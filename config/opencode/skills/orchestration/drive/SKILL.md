@@ -41,7 +41,7 @@ In a driven run, for work the user asked for, present the workflow card in the r
 A request for an explanation, comparison, or design still approves no edits, under COLLAB.md's mutation boundary.
 At in-scope forks, take the recommended option and record the reason in the reply.
 Review the work and commit reviewed work once its checks pass, without asking.
-At finished-work boundaries, queue compaction without asking under COLLAB.md's context rules.
+At finished-work boundaries, queue compaction without asking under the `compact` tool's rule.
 
 Stop and ask with `question` at COLLAB.md's approval boundaries, for scope growth beyond the user's request, when a repair limit runs out, or when evidence breaks the plan's premise.
 After the user answers a stop, continue the run within that answer.

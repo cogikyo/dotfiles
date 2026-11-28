@@ -139,6 +139,8 @@ A merge commit may keep its generated subject when it already names both parents
 ## Create each commit
 
 Create each reviewed commit without asking once its checks pass and Collab has run any required `build/scribe` pass for comments or docs.
+Brief a comment pass as a cut: name the hunks and ask for the fewest comments that stop a reader's wrong belief.
+Leave out lists of kinds of facts to keep, such as contracts, signs, or units, because scribe reads them as a checklist.
 Run hooks normally.
 Only stage and return a command when the user explicitly requests manual execution.
 If an explicit instruction says to skip hooks, return a command with `--no-verify` and do not run it.

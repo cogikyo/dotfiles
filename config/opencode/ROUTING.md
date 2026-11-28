@@ -1,6 +1,6 @@
 # Routing
 
-## Precedence and accounts
+## Precedence and Accounts
 
 - **The user's picks** of model, effort, or account override this page.
 - **Model order:** an explicit `model`, then the `step` card's model.
@@ -68,6 +68,75 @@ A model without an effort note follows the defaults under Effort.
 11. **Grok 4.7**, `xai/grok-4.7`
     - **`x` tool:** it runs X search; when xAI is capped, tell web scouts to skip it.
 
+## Agents
+
+An agent is a role: a prompt, its tools, and what it may write.
+Pick the agent for the job, then the model and effort for that agent.
+An agent without a note here generally follows the Effort defaults.
+
+**Scout** agents answer an open question and change nothing.
+
+- `scout/session`: what happened in one session, or across concurrent ones.
+- `scout/code`: how local code behaves, and who reads or writes what.
+- `scout/web`: the options and prior art for a need; breadth over verdicts.
+- `scout/dirty`: uncommitted work and what other sessions are touching; Sonnet is fast enough.
+- `scout/library`: whether a helper or dependency already does the job.
+  - Run it before a build adds a helper, a parser, or a tool.
+- `scout/context`: a first map of an unfamiliar area; skip it when the files are known.
+  - Cheap and fast is better here; it can map noisy areas first, which saves context for other scouts.
+
+**Build** agents write, each in its own lane.
+
+- `build/general`: the default, for a bounded task you already understand.
+- `build/scribe`: prose, docs, and comments, including those inside a larger build.
+- `build/patch`: exact edits you have already worked out; `medium` is usually enough.
+- `build/owner`: one large, open objective it must scope and decide for itself; almost always `xhigh`.
+
+**Review** agents judge work through one lens and change nothing.
+
+- `review/debug`: correctness and root cause; the default code review.
+- `review/simplify`: cognitive load, slop, and dead code in a diff.
+- `review/security`: trust boundaries, with an exploit path behind each finding.
+- `review/architect`: system shape, boundaries, and ownership.
+- `review/design`: an interface against its product intent.
+- `review/critic`: plans, option sets, and acceptance criteria.
+- `review/copy`: the words on an interface; run it before committing UI text.
+- `review/entropy`: drift across a codebase, for sweeps and retros; usually `xhigh`.
+- `review/profile`: performance shape, with evidence the path is hot.
+
+**Verify** agents check a stated claim, or run the real thing.
+
+- `verify/test`: runs suites and commands, with a live shell and network.
+- `verify/decide`: settles a critical call and returns one packet.
+  - Generally Fable, or Opus `xhigh`.
+  - **Council:** try Astra here too, and compare the packets to learn who decides best.
+- `verify/source`: a claim against local or upstream source.
+- `verify/web`: a claim against current public docs.
+- `verify/browser`: rendered pages, interactions, and screenshots.
+
+Scouts, reviewers, and `verify/source` run a caged shell with no network or credentials, and `verify/web` has no shell, so live commands go to `verify/test`.
+
+Only Collab launches children, except three agents that may launch read-only one-shots in the foreground.
+
+- `verify/decide` and `build/owner` may launch reviewers, verifiers, and scouts.
+- `review/entropy` may launch scouts and the source and web verifiers.
+- None launches builders or a decider, and their children launch nothing.
+- `lanes` does not list these helpers; owner and entropy reports name the ones they used.
+
+## Lanes
+
+A lane is a named child that keeps its context, so a follow-up costs less than a fresh brief.
+
+- **Lane:** every writing child, and read-only work that will get follow-ups or stands as its own concern.
+- **One-shot:** scouts, verifiers, and fresh reviewers whose independence matters.
+- **Resume** a lane when the work needs what it already knows.
+  - Check its size in `lanes` first; past roughly 200K, prefer a fresh lane.
+  - When the follow-up needs that context, run `lanes_compact` and then resume.
+- **Fresh lane:** a different owner, an unrelated concern, or independence from earlier rounds.
+- **Quick fixes** go to `build/patch` or a small fresh lane, not a large lane with an old cache.
+- **Parallel lanes** can share one worktree when their writes are mostly disjoint.
+  - A failed patch means re-read and adjust.
+
 ## Effort
 
 Pick effort per task from speed, stakes, and usage headroom.
@@ -83,7 +152,7 @@ Pick effort per task from speed, stakes, and usage headroom.
 - **`max`**: generally only when the user asks.
   - Long unattended workflows with plenty of usage may tastefully weave in a few.
 
-## Seats and councils
+## Seats and Councils
 
 One strong seat at `xhigh` can cover several concerns with one read and one report.
 Separate seats pay off when models catch different things or a miss costs a lot.
@@ -102,7 +171,7 @@ A council gives models from different providers the same brief, blind to each ot
 - **Spare usage:** with quota and time to spare, an extra seat costs little; run it.
 - **Comparison:** each council shows which model did better on that kind of work.
   - Trust in a model is how rarely it gets things wrong, weighed with cost and taste.
-  - Design and copy have no settled pick yet, so council them when usage allows.
+  - Design leans Fable for now; copy has no settled pick, so council both when usage allows.
 
 **Keep the record comparable:**
 
@@ -136,6 +205,8 @@ Each provider trips on different things, so the fix is usually another provider.
 - Check `usage_status` before a launch outside `claude` and `cursor`.
 - **Trend** gets no new jobs near the top of its 5-hour window; the plugin enforces it.
 - **Cursor:** its small Opus and Sonnet pool suits short, bounded jobs.
+- **Keep usage out of replies:** the plugins switch accounts, and the user already sees usage.
+  - Mention a cap only when no fit model is left and the work has to stop.
 
 ## Plugin automation
 
