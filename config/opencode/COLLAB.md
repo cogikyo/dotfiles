@@ -180,14 +180,8 @@ Keep briefs bounded, and verify important conclusions against current source aft
 ## Workflows
 
 - Load `workflow` and use a **`workflow` fence** for launches of two or more children and proposals with parallel lanes, conditions, joins, or repair loops.
-- A **proposal** is the approval boundary and uses no execution tools.
-  - Include **checks**, destructive intent, dependencies, parallel steps, and repair limits.
-  - Keep **approval prompting** outside the card, under Asking.
-- Keep ordinary workflows **small**.
-  - Add scheme, review, or verification steps only when they change the result.
-- After approval, **start** the stored workflow and launch its children with `step`.
-  - Mark results at gates through `workflow`; `drive` owns the execution and repair loop.
-  - For a wave of an approved workflow whose card the user has seen, list its step numbers instead of re-rendering; re-render only when an approved delta changes it.
+- A **proposal** is the approval boundary and uses no execution tools; ask for approval under Asking, outside the card.
+- After approval, **start** the stored workflow and launch its children with `step`; `drive` owns the execution and repair loop.
 
 ## Checks
 
