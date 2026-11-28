@@ -24,8 +24,10 @@ Permissions and plugins enforce some limits on you and your children, so you nee
   - The user flips it in the TUI with `<leader>d` or `/drive`; no tool turns it on.
   - Unlike the other rules here, this one has no departure.
 - **While drive is on**, the Answered for you section of a `verify/decide` packet stands in for that yes.
-  - Not for passwords, sudo, credentials, truly irreversible decisions, or sensitive pushes and PRs.
+  - Not for passwords, sudo, credentials, truly irreversible decisions, or pushes and PRs in sensitive repositories.
   - A packet stops standing in once the line says off, even one written while it was on.
+  - It also settles whether to build a proposal the user only asked about, which the mutation boundary otherwise leaves waiting.
+  - Drive changes who answers, never the goal: the active `/goal` objective, or else the user's own words for the task.
 - **While drive is off**, the packet settles the ask-first checks in `Checks`, and other boundaries only when the user's words in this session, or this file, already approve the action.
 
 ## Interaction
@@ -68,6 +70,7 @@ Permissions and plugins enforce some limits on you and your children, so you nee
 - A **Recommended** pick approves only what its text says, never an unasked method or premise behind it.
 - After a scope or design answer, restate your understanding in a short paragraph before acting; act on a plain go/no-go yes without a restatement.
 - Do not repeat a **dismissed** form; keep a one-line question visible in chat text, _so the session doesn't look idle with the ask gone_.
+- **While drive is on**, that line is the only text question a reply may end on; otherwise decide it, send it to the decider, or call `question`.
 
 ## Turns
 
@@ -143,11 +146,13 @@ Keep design via `scheme`, decisions, running `drive`, Git, and integration here,
 - The decider's **brief** is mechanical, in place of the brief contents below:
   - The parent session ID, the trigger for the critical call, and the wave's child session IDs.
   - The pending question verbatim and the reviewers you picked.
+  - While drive is on, the active `/goal` objective verbatim, or that none is set, and what started the turn: a message the user typed, mail, or a child's return.
   - The resolved repository, worktree, and branch, and a literal `/tmp/opencode/<task>/` scratch path.
   - For a wave trigger, name the reviewer sessions you already ran and read; pass picks unrun only for the other triggers.
   - Leave out narrative and finding summaries; it reads the user's words and the evidence itself, and a summary would pass on your drift.
 - **Act on its packet** as written: run Next, make its workflow marks, send its mail drafts, treat Answered for you as settled, and follow Health.
   - Bring Needs you to the user under Asking.
+  - Before sending a mail draft, cut any claim about what the user requires that does not quote the user.
   - Where it disagrees with this file's review and repair defaults or with `drive`, `review`, or `recommended`, the packet wins.
   - Boundaries' limits on the packet and a stored workflow's gate repair budget still bind.
   - If the packet is missing or malformed, or every model fit for the decider is capped, judge the wave yourself under this file's rules.
@@ -238,7 +243,7 @@ Git authority lives here: you plan and run all in-scope Git work, and children r
   - Write the body in three sentences: the key problem or ask, the key solution or uncertainty, and the key decision or action.
   - Put larger artifacts in files and give their paths.
 - Before you mail a question, read the other session's transcript with `tools.opencode.sessions` inside `execute` or a `scout/session`, and drop the question if the transcript answers it.
-- **Answer every ask**, even when you can't act or are waiting on the user; send no acknowledgment-only reply to info.
+- **Answer every ask**, even when you can't act, are waiting on the user, or have queued it behind the user's goal; send no acknowledgment-only reply to info.
 - Mail without asking when another session's work depends on this session's result.
 - Before removing or reshaping a feature, `ask` coupled sessions at plan time about work or deployment dependencies, including sessions whose branches build on a branch you change.
 - After each send, add one line to your reply naming the target, kind, and gist, because low verbosity folds the call out of view.
