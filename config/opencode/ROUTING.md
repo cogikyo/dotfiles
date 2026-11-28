@@ -1,11 +1,9 @@
 # Routing
 
-## Precedence and Accounts
+## Precedence
 
 - **The user's picks** of model, effort, or account override this page.
 - **Model order:** an explicit `model`, then the `step` card's model.
-- **Accounts:** write `claude/<model>#<variant>` so the plugin picks the account.
-  - `anthropic`, `anthropic-personal`, and `anthropic-cullyn` pin one account.
 
 ## Models
 
@@ -28,7 +26,7 @@ A model without an effort note follows the defaults under Effort.
    - Fable `xhigh` is the strongest seat here; save it for the toughest calls.
 
 3. **Neon**, `gemini/gemini-4-neon`
-   - Unsettled: its reviews have found real bugs, but its prose can run wordy, maybe?
+   - Unsettled: its reviews have found real bugs, but its prose has been poor so far.
    - It does best at debug, simplify, and security review. Could it build well?
    - It runs through a bridge at this time that withholds two things:
      - It gets no agent prompt, so name its role and skill files in the brief.
@@ -68,75 +66,6 @@ A model without an effort note follows the defaults under Effort.
 11. **Grok 4.7**, `xai/grok-4.7`
     - **`x` tool:** it runs X search; when xAI is capped, tell web scouts to skip it.
 
-## Agents
-
-An agent is a role: a prompt, its tools, and what it may write.
-Pick the agent for the job, then the model and effort for that agent.
-An agent without a note here generally follows the Effort defaults.
-
-**Scout** agents answer an open question and change nothing.
-
-- `scout/session`: what happened in one session, or across concurrent ones.
-- `scout/code`: how local code behaves, and who reads or writes what.
-- `scout/web`: the options and prior art for a need; breadth over verdicts.
-- `scout/dirty`: uncommitted work and what other sessions are touching; Sonnet is fast enough.
-- `scout/library`: whether a helper or dependency already does the job.
-  - Run it before a build adds a helper, a parser, or a tool.
-- `scout/context`: a first map of an unfamiliar area; skip it when the files are known.
-  - Cheap and fast is better here; it can map noisy areas first, which saves context for other scouts.
-
-**Build** agents write, each in its own lane.
-
-- `build/general`: the default, for a bounded task you already understand.
-- `build/scribe`: prose, docs, and comments, including those inside a larger build.
-- `build/patch`: exact edits you have already worked out; `medium` is usually enough.
-- `build/owner`: one large, open objective it must scope and decide for itself; almost always `xhigh`.
-
-**Review** agents judge work through one lens and change nothing.
-
-- `review/debug`: correctness and root cause; the default code review.
-- `review/simplify`: cognitive load, slop, and dead code in a diff.
-- `review/security`: trust boundaries, with an exploit path behind each finding.
-- `review/architect`: system shape, boundaries, and ownership.
-- `review/design`: an interface against its product intent.
-- `review/critic`: plans, option sets, and acceptance criteria.
-- `review/copy`: the words on an interface; run it before committing UI text.
-- `review/entropy`: drift across a codebase, for sweeps and retros; usually `xhigh`.
-- `review/profile`: performance shape, with evidence the path is hot.
-
-**Verify** agents check a stated claim, or run the real thing.
-
-- `verify/test`: runs suites and commands, with a live shell and network.
-- `verify/decide`: settles a critical call and returns one packet.
-  - Generally Fable, or Opus `xhigh`.
-  - **Council:** try Astra here too, and compare the packets to learn who decides best.
-- `verify/source`: a claim against local or upstream source.
-- `verify/web`: a claim against current public docs.
-- `verify/browser`: rendered pages, interactions, and screenshots.
-
-Scouts, reviewers, and `verify/source` run a caged shell with no network or credentials, and `verify/web` has no shell, so live commands go to `verify/test`.
-
-Only Collab launches children, except three agents that may launch read-only one-shots in the foreground.
-
-- `verify/decide` and `build/owner` may launch reviewers, verifiers, and scouts.
-- `review/entropy` may launch scouts and the source and web verifiers.
-- None launches builders or a decider, and their children launch nothing.
-- `lanes` does not list these helpers; owner and entropy reports name the ones they used.
-
-## Lanes
-
-A lane is a named child that keeps its context, so a follow-up costs less than a fresh brief.
-
-- **Lane:** every writing child, and read-only work that will get follow-ups or stands as its own concern.
-- **One-shot:** scouts, verifiers, and fresh reviewers whose independence matters.
-- **Resume** a lane when the work needs what it already knows.
-  - Check its size in `lanes` first; past roughly 200K, prefer a fresh lane.
-  - When the follow-up needs that context, run `lanes_compact` and then resume.
-- **Fresh lane:** a different owner, an unrelated concern, or independence from earlier rounds.
-- **Quick fixes** go to `build/patch` or a small fresh lane, not a large lane with an old cache.
-- **Parallel lanes** can share one worktree when their writes are mostly disjoint.
-  - A failed patch means re-read and adjust.
-
 ## Effort
 
 Pick effort per task from speed, stakes, and usage headroom.
@@ -150,7 +79,133 @@ Pick effort per task from speed, stakes, and usage headroom.
   - A bug resisting fixes also calls for it.
   - It can slow things down, so be wary when more iteration is expected.
 - **`max`**: generally only when the user asks.
-  - Long unattended workflows with plenty of usage may tastefully weave in a few.
+  - Long unattended workflows with plenty of weekly headroom may tastefully weave in a few.
+
+## Agents
+
+An agent is a role: a prompt, its tools, and what it may write.
+Pick the agent for the job, then the model and effort from its family's defaults.
+A note under an agent overrides those defaults.
+
+### Scout
+
+Scouts answer an open question and change nothing, which keeps noisy results out of the parent's context.
+
+> [!INFO] Defaults
+>
+> - **Models:** Opus for depth; Sonnet or Hydrogen for speed.
+> - **Effort:** `high`; `xhigh` is fine when usage allows.
+
+- `scout/session`: what happened in one session, or across concurrent ones.
+- `scout/code`: how local code behaves, and who reads or writes what.
+- `scout/web`: the options and prior art for a need; breadth over verdicts.
+  - Council it: DeepSeek, Sol, Opus, and Sonnet each find sources the others miss.
+  - Grok Bot is the best web scout; Collab runs it beside the council through its skill.
+- `scout/dirty`: uncommitted work and what other sessions are touching.
+- `scout/library`: whether a helper or dependency already does the job.
+- `scout/context`: a first map of an unfamiliar area; skip it when the files are known.
+
+### Build
+
+Builders write, each in its own lane.
+
+> [!INFO] Defaults
+>
+> - **Models:** Opus > Neon. Fable for complex and innovative UI-heavy work.
+> - **Effort:** `high`.
+
+- `build/general`: the default, for a bounded task you already understand.
+- `build/scribe`: prose, docs, and comments, including those inside a larger build.
+  - Opus follows the prose rules best.
+  - For a large document, Neon can draft and Opus then cuts it down.
+- `build/patch`: exact edits you have already worked out.
+  - `medium` is usually enough.
+- `build/owner`: one large, open objective it must scope and decide for itself.
+  - Almost always `xhigh`.
+
+### Review
+
+Reviewers judge work through one lens and change nothing.
+
+> [!INFO] Defaults
+>
+> - **Models:** Neon > Opus > Sol; try to review with different model than builder.
+> - **Effort:** `high`, or one seat at `xhigh` covering several lenses.
+
+- `review/debug`: correctness and root cause; the default code review.
+- `review/simplify`: cognitive load, slop, and dead code in a diff.
+  - Often run after getting things working, often worth doing Council on larger change sets.
+- `review/security`: trust boundaries, with an exploit path behind each finding.
+  - Each model refuses and get false positives, Neon seems least likely at this time.
+- `review/architect`: system shape, boundaries, and ownership.
+  - Council it almost always; the design has to make sense to more than one model.
+- `review/design`: an interface against its product intent.
+  - Not sure who is best at this at this time.
+- `review/critic`: plans, option sets, and acceptance criteria.
+  - Opus filters Sol and Astra findings well.
+- `review/copy`: the words on an interface; run it before committing UI text.
+  - Builders always add too much, a variation on simplify focused on removing common redundancies.
+- `review/entropy`: drift across a codebase, for sweeps and retros.
+  - Usually `xhigh` running on Fable, it can launch its own sub agents as needed to decide.
+- `review/profile`: performance shape, with evidence the path is hot.
+  - Add it when a change could drive heavy resource use.
+  - After making it right, often good to make it fast.
+
+### Verify
+
+Verifiers check a stated claim, or run the real thing.
+
+> [!INFO] Defaults
+>
+> - **Models:** Neon, Sol, Opus; based on usage.
+> - **Effort:** `high`.
+
+- `verify/test`: runs suites and commands, with a live shell and network.
+- `verify/decide`: settles a critical call and returns one packet.
+  - Generally Fable, or Opus `xhigh`.
+  - **Council:** try Astra here too, and compare the packets to learn who decides best.
+- `verify/source`: a claim against local or upstream source.
+- `verify/web`: a claim against current public docs.
+- `verify/browser`: rendered pages, interactions, and screenshots.
+
+### Limits
+
+**Caged shells:** scouts, reviewers, and `verify/source` have no network or credentials, and `verify/web` has no shell.
+Live commands go to `verify/test`.
+
+**Launching:** only Collab launches children, except three agents that launch read-only one-shots in the foreground.
+
+- `verify/decide` and `build/owner` may launch reviewers, verifiers, and scouts.
+- `review/entropy` may launch scouts and the source and web verifiers.
+- None launches builders or a decider, and their children launch nothing.
+- `lanes` does not list these helpers; owner and entropy reports name the ones they used.
+
+## Lanes
+
+A lane is a named child that keeps its context, so a follow-up costs less than a fresh brief.
+A one-shot is an unnamed child that reports once.
+
+**Lane or one-shot:**
+
+- **Lane:** every writing child, and read-only work that will get follow-ups or stands as its own concern.
+- **One-shot:** scouts, verifiers, and fresh reviewers whose independence matters.
+
+### Resume or start fresh
+
+Resume a lane when the work needs what it already knows, and start fresh when it doesn't.
+
+- **Resume** with a delta: what changed, the feedback, and the new ask.
+  - Let the lane re-read files instead of pasting them.
+  - Repairs go back to the lane that built the change.
+- **Start fresh** for a different owner, an unrelated concern, or independence from earlier rounds.
+  - Quick fixes go to `build/patch` or a small fresh lane, not a large lane with an old cache.
+- **Past roughly 200K**, run `lanes_compact` first when the follow-up needs that context; otherwise start fresh.
+
+### Sharing and closing
+
+- Parallel lanes can **share a worktree** when their writes are mostly disjoint.
+  - A failed patch means re-read and adjust.
+- **Close** a lane when its work is done; lanes linked to workflow steps close with the workflow.
 
 ## Seats and Councils
 
@@ -161,7 +216,6 @@ Separate seats pay off when models catch different things or a miss costs a lot.
 - **More seats** suit security, production, and design verdicts, and web research.
 - **Lenses:** split seats by risk, or repeat one lens across models to compare them.
 - **Duplicates:** two seats with one model and one lens mostly repeat each other.
-- **Sol and Astra seats** spend weekly OpenAI credits that otherwise go unused.
 
 **Why run a council:**
 
@@ -171,20 +225,13 @@ A council gives models from different providers the same brief, blind to each ot
 - **Spare usage:** with quota and time to spare, an extra seat costs little; run it.
 - **Comparison:** each council shows which model did better on that kind of work.
   - Trust in a model is how rarely it gets things wrong, weighed with cost and taste.
-  - Design leans Fable for now; copy has no settled pick, so council both when usage allows.
+  - Design and copy need this most.
 
 **Keep the record comparable:**
 
 - Give every seat the same brief and baseline.
 - In the synthesis, name the seat behind each finding and say whether it held.
   - A later sweep can then score each model without anyone logging by hand.
-
-**What each model catches:**
-
-- **Security:** Neon and Sol each found leaks the other missed.
-- **Review:** Neon has found real bugs that Sol missed.
-- **Opus** filters Sol and Astra findings well, as a critic or a verdict seat.
-- **Web:** DeepSeek, Sol, Opus, and Sonnet each found sources the others missed.
 
 ## Refusals
 
@@ -201,18 +248,20 @@ Each provider trips on different things, so the fix is usually another provider.
 
 ## Usage
 
-- **Caps are facts to weigh** against the task's stakes and the reset time.
-- Check `usage_status` before a launch outside `claude` and `cursor`.
-- **Trend** gets no new jobs near the top of its 5-hour window; the plugin enforces it.
+A cap is a fact to weigh against the task's stakes and the reset time.
+
+- **Spare usage**, such as near a weekly reset, buys `xhigh` and extra council seats.
+- **Tight usage** means one strong seat, or the same job on another provider.
+- **Sol and Astra seats** spend weekly OpenAI credits that otherwise go unused.
 - **Cursor:** its small Opus and Sonnet pool suits short, bounded jobs.
+- Check `usage_status` before a launch outside `claude` and `cursor`.
 - **Keep usage out of replies:** the plugins switch accounts, and the user already sees usage.
   - Mention a cap only when no fit model is left and the work has to stop.
 
-## Plugin automation
+**What the plugins do on their own:**
 
-- **On its own,** the lanes plugin picks the Anthropic account for `claude/` models.
-  - It moves a capped Claude model to the same model on Cursor.
-  - Its launch notes show the pool's headroom and reset time.
-- **The caller** chooses the model and effort.
-  - A launch without a model errors and points to this page.
-  - A capped model errors and lists the open options, so the caller picks again.
+- Write `claude/<model>#<variant>`, and the lanes plugin picks the Anthropic account.
+  - `anthropic`, `anthropic-personal`, and `anthropic-cullyn` pin one account.
+- A capped Claude model moves to the same model on Cursor.
+- Trend gets no new jobs near the top of its 5-hour window.
+- A launch with no model, or a capped one, errors and lists the open options.

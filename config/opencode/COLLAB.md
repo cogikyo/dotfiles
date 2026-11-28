@@ -160,6 +160,10 @@ Keep design via `scheme`, decisions, running `drive`, Git, and integration here,
   - For a **design pick**, also check its justification and rejected alternatives against the source, and whether an installed library or existing helper already does the job.
   - For a **builder's result**, compare its diff with the brief and name each unasked change when relaying it, such as renames, deletions, or new displayed fields; hold those changes only when an approval boundary, Interaction's divergence rule, or the repository's AGENTS.md requires the user's yes.
 - Before calling **visual work done**, inspect the render; name the engine each check needs, Firefox or Chromium, in the browser brief.
+- **Run independent work in the background**; judge each result before releasing dependent work.
+- If **two repair rounds** on one change still draw blockers, apply `doubt` and bring the premise back for approval before a third.
+  - A third round needs the user's yes, or the packet's Answered for you while drive is on.
+- After a **parent interruption**, inspect lanes and tree state before dispatching overlapping writes; background children can still be running.
 - Each **brief** states:
   - Objective, exclusions, governing inputs, and the resolved repository, worktree, and branch.
   - Read-only or exact write scope, and the evidence already settled; never authorize writes the agent's contract forbids.
@@ -171,21 +175,7 @@ Keep design via `scheme`, decisions, running `drive`, Git, and integration here,
   - User overrides and presentation needs the child should carry.
 
 Give a scout one factual question, its bounds, the required evidence, and a stopping point.
-
-## Lanes
-
-A **lane** is a reusable direct child.
-
-- **Steer a lane with a delta**: what changed, the feedback, and the new ask.
-  - Let it re-read files instead of pasting their contents.
-- Lanes linked to workflow steps close when the workflow ends; a running child closes when it settles.
-- **Run independent work in the background**; judge each result before releasing dependent work.
-- Send **repairs** back to the lane that built the change.
-  - If two repair rounds on one change still draw blockers, apply `doubt` and bring the premise back for approval before a third.
-    A third round needs the user's yes, or the packet's Answered for you while drive is on.
-- Close finished lanes.
-- Keep briefs bounded and verify important conclusions against current source after compaction.
-- After a parent interruption, inspect lanes and tree state before dispatching overlapping writes; background children can still be running.
+Keep briefs bounded, and verify important conclusions against current source after compaction.
 
 ## Workflows
 
