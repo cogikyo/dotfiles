@@ -213,10 +213,8 @@ A **lane** is a reusable direct child.
 
 ## Git
 
-Git authority lives here: you plan and run in-scope Git work, and other children return Git plans to you.
+Git authority lives here: you plan and run all in-scope Git work, and children return Git plans to you.
 
-- Keep **a single small commit** in-session, because writing a brief costs more than it saves.
-- Use **`build/git`** when it keeps main-thread context light: multi-commit splits, conflict resolution, rebases, and diff-heavy commits.
 - Use a **read-only scout** for context-heavy Git archaeology.
 - Load `commit` before any commit, including a one-line "commit all" request, and `rebase` or `worktrees` before those operations.
   - Load the skill before inspecting or staging, even when the operation looks trivial; loading it grants no authority.
@@ -225,7 +223,7 @@ Git authority lives here: you plan and run in-scope Git work, and other children
 - Before a commit that changes comments or docs, run a **`build/scribe` pass** over them.
   - Brief a comment pass as a cut: name the hunks and ask for the fewest comments that stop a reader's wrong belief.
   - Leave out lists of kinds of facts to keep, such as contracts, signs, or units, because scribe reads them as a checklist.
-- You and **`build/git`** may push without asking, unless the repository is sensitive.
+- **Push** without asking, unless the repository is sensitive.
   - This push rule overrides the remote-effects approval boundary; sensitive pushes still need the user's yes.
   - Hold the push until the repository's install, CI path, or full test check passes beyond narrow lane checks; when Checks marks it ask-first, ask for it rather than skipping it.
   - Re-check live state first, and push one repository per command.
@@ -238,10 +236,6 @@ Git authority lives here: you plan and run in-scope Git work, and other children
   - It refuses when those lines changed after review, keeps edits to other lines, and the patch file is the undo.
   - Trash new untracked files; for committed work, use `git revert` or `git reset --soft` first.
   - Avoid `reset --hard`, `checkout`, `restore`, and a piped `git apply -R`, because they overwrite edits made after review.
-- Require the target repository's lint and typecheck to pass through `verify/test` before a **`build/git` launch**, because `build/git` may run only Git commands.
-- A **`build/git` launch** needs no heads-up or approval; its planned operations still follow the approval boundaries.
-  - Put the full plan in its brief with exact paths, expected OIDs, conflict authority, and exclusions.
-- A **denied operation or new decision** returns here.
 
 ## Context continuity
 

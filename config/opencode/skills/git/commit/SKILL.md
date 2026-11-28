@@ -5,7 +5,7 @@ description: Use for any commit, including "commit all" or "commit this", and fo
 
 # Commit
 
-**Approved scope** means this session's reviewed changes or the active brief's exact scope; it needs no user yes.
+**Approved scope** means this session's reviewed changes or the exact scope the user named; it needs no user yes.
 
 ## Preflight
 
@@ -26,7 +26,7 @@ An ordinary commit edits no content; only an active merge's conflicted files may
 
 ## Select stories
 
-Commit one atomic story at a time, and repeat across stories unless the active brief limits the workflow to one commit.
+Commit one atomic story at a time, and repeat across stories unless the user limits the work to one commit.
 Do not ask the user how to split when the diff makes it clear.
 A clean worktree is not the goal; leave unrelated or later work dirty.
 With several approved stories, commit them all, then report any unapproved or blocked remainder.
@@ -42,7 +42,7 @@ Strong split signals include:
 - Body bullets describe concerns without one shared intent.
 - The scope contains distinct features, fixes, or maintenance work.
 
-When the active brief limits the workflow to one commit and more than one story is present, propose a split and stop; otherwise use the split as the commit sequence.
+When the user limits the work to one commit and more than one story is present, propose a split and stop; otherwise use the split as the commit sequence.
 Keep one coherent cross-file behavior together even when it touches many files.
 
 ### Stage one story
@@ -140,7 +140,7 @@ A merge commit may keep its generated subject when it already names both parents
 
 Create each reviewed commit without asking once its checks pass and Collab has run any required `build/scribe` pass for comments or docs.
 Run hooks normally.
-Only stage and return a command when the active brief explicitly requests manual execution.
+Only stage and return a command when the user explicitly requests manual execution.
 If an explicit instruction says to skip hooks, return a command with `--no-verify` and do not run it.
 
 Permission denies `--no-verify` and `--allow-empty`; also leave hooks and Git configuration as they are.
@@ -173,7 +173,7 @@ If a rebase is active, stop this workflow without aborting it and return for a s
 4. Stage only explicit resolved paths.
 5. Inspect `git diff --cached` and the remaining unmerged paths after each resolution.
 6. Complete the merge with one merge commit.
-7. Keep the existing merge message unless the approved brief supplies a replacement.
+7. Keep the existing merge message unless the user supplies a replacement.
 
 Abort only when explicitly requested and doing so preserves all pre-existing work.
 If safe continuation or abort is uncertain, stop and report the exact OIDs and conflicted paths.

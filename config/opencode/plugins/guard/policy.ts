@@ -38,7 +38,7 @@ export function readOnly(agent: string | undefined) {
   );
 }
 
-export const owners = new Set(["collab", "build/git"]);
+export const owners = new Set(["collab"]);
 const credentials = [
   /(?:^|[\s/=@<>:])\.claude(?:-[\w-]+)?\/\.credentials\.json(?![\w.-])/u,
   /(?:^|[\s/=@<>:])opencode[\w-]*\/(?:opencode\/)?auth\.json(?![\w.-])/u,
