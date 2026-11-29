@@ -27,6 +27,7 @@
     :orientation "v" :space-evenly false
     (eventbox :cursor "pointer" :timeout "1s"
       :onclick toggle
+      ;; Text goes into bell-held as codepoints so the shell command carries only digits, brackets, and commas.
       :onrightclick {notices.count > 0 ? "eww update bell-held='${jq(bell-held, '. + [${jq(n, '[(.summary, .body | . // "" | .[:61] | explode), (.icon // "" | explode), ${notices.count}, ${notices.quiet ? 2 : notices.paused ? 1 : 0}]')}] | unique')}'; hyprd notify close ${n.id}" : toggle}
       (box :class "bell-head" :orientation "v" :halign "end" :space-evenly false
         (box :halign "end" :space-evenly false
@@ -44,6 +45,7 @@
             )
           )
         )
+        ;; The slidedown revealers stay closed: their copies of notices dismissed this hover only hold the head's width, since Hyprland doesn't resend the pointer when the pill shrinks.
         (revealer :transition "slideleft" :duration "250ms" :reveal hovered
           (box :orientation "v" :space-evenly false
             (for g in {jq(bell-held, 'map(.[4] as $g | {summary: (.[0] | implode), body: (.[1] | implode), icon: (.[2] | implode), color: "", count: .[3], glyph: (["", "󰂚", "󰂛"] | .[$g])})')}
