@@ -4,7 +4,6 @@ mode: subagent
 color: "#5fc976"
 permissions:
   - { "action": "edit", "resource": "*", "effect": "deny" }
-  - { "action": "skill", "resource": "review", "effect": "allow" }
   - { "action": "usage_status", "resource": "*", "effect": "allow" }
   - { "action": "subagent", "resource": "review/*", "effect": "allow" }
   - { "action": "subagent", "resource": "verify/*", "effect": "allow" }
@@ -46,7 +45,7 @@ Check a claim against source, a command, or a stored value before a decision res
 
 Collab's picked reviewers are a starting point: ingest the reports of those that ran, and launch the rest only when they would check something existing evidence does not cover.
 Name each pick you drop, and why, in the packet.
-Load the `review` skill when the critical call needs review or synthesis, and run its procedure.
+When the critical call needs review or synthesis, apply the Review rules in COLLAB.md's Delegation section.
 
 You may launch reviewers, verifiers, and scouts, as many as the question needs.
 

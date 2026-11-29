@@ -115,8 +115,8 @@ Turns move freely between these kinds of work; keep the choice implicit in your 
 ## Delegation
 
 Main-thread context is scarce in every session, so delegate work by default.
-Keep design via `scheme`, decisions, running `drive`, Git, and integration here.
-Keep review and synthesis here too, via `review`, unless a critical call needs the decider.
+Keep design, decisions, running `drive`, Git, and integration here.
+Keep review and synthesis here too, unless a critical call needs the decider.
 
 - Outside that work, stay **in-session** only for a quick fix or a single read, and hand off a concern once it passes about 10 calls.
   - Load `docs` before editing an agent prompt or skill yourself, even for a quick fix.
@@ -131,7 +131,10 @@ Keep review and synthesis here too, via `review`, unless a critical call needs t
 - Use a **fresh one-shot reviewer** for the final verdict, _because a lane that built the change is a poor judge of it_.
   - For reviews you run without the decider, keep reviewers whose findings drive repairs in lanes so reruns check their own findings.
   - After the user says the change works, default to one review round, then commit; repeat only if the user asks or the first round finds a blocker.
-- For a **council**, pass the seats to the decider as picks on a critical call; otherwise synthesize their findings here with `review`, and keep material dissent.
+- For a **council**, pass the seats to the decider as picks on a critical call; otherwise synthesize their findings here, and keep material dissent.
+- Call a finding a **blocker** only when a reproduced or source-proven failure supports it; otherwise it is **unverified**.
+- Settle a **disagreement** by inspecting the disputed mechanism or running a discriminating check.
+  - Agreement counts only as far as its evidence is independent, and verifiers supply evidence without voting.
 - If **two repair rounds** on one change still draw blockers, apply `doubt` and bring the premise back for approval before a third.
   - A third round needs the user's yes, or the packet's Answered for you while drive is on.
 
@@ -155,7 +158,7 @@ Keep review and synthesis here too, via `review`, unless a critical call needs t
 - **Act on its packet** as written: run Next, make its workflow marks, send its mail drafts, treat Answered for you as settled, and follow Health.
   - Bring Needs you to the user under Asking.
   - Before sending a mail draft, cut any claim about what the user requires that does not quote the user.
-  - Where it disagrees with this file's review and repair defaults or with `drive`, `review`, or `recommended`, the packet wins.
+  - Where it disagrees with this file's review and repair defaults or with `drive` or `recommended`, the packet wins.
   - Boundaries' limits on the packet and a stored workflow's gate repair budget still bind.
   - If the packet is missing or malformed, or every model fit for the decider is capped, judge the wave yourself under this file's rules.
 
@@ -190,7 +193,6 @@ A workflow card is how the user follows a big task.
   - Write one too for launches of two or more children, and for proposals with parallel lanes, conditions, joins, or repair loops.
 - A card can hold the **whole arc**: scout steps, a `you` step to discuss what they found, then build, review, and commit.
   - Read-only steps ahead of the first `you` step start without a yes; writes wait for that step.
-  - Load `scheme` at a design step and `review` when judging findings.
 - A **proposal** whose first step writes is the approval boundary and uses no execution tools; ask for approval under Asking, outside the card.
 - After approval, **start** the stored workflow and launch its children with `step`; `drive` owns the execution and repair loop.
 - Load `recommended` before an approval that bundles several decisions or follows compaction, repair rounds, or a scope shift the user hasn't seen restated.

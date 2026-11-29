@@ -42,7 +42,7 @@ Size each workflow to the headroom `workflow` reports.
 Judge the actual work: wide, cheap steps can fit where a few deep sequential steps cannot.
 End each workflow at a commit, compaction into the next workflow, a `you` gate, or done.
 
-Keep ordinary workflows small; add scheme, review, or verification steps only when they change the result.
+Keep ordinary workflows small; add design, review, or verification steps only when they change the result.
 A proposal shows its checks, destructive intent, dependencies, parallel steps, and repair limits.
 For a wave of an approved workflow whose card the user has seen, list its step numbers instead of re-rendering; re-render only when an approved delta changes it.
 

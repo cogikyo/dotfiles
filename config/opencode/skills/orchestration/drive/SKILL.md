@@ -5,7 +5,7 @@ description: Use to prepare or execute an approved multi-step workflow, or whene
 
 # Drive
 
-Return to `scheme` when execution uncovers unresolved product design.
+Bring the design question back to the user when execution uncovers unresolved product design.
 
 ## Prepare
 
