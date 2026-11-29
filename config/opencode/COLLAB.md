@@ -296,8 +296,10 @@ Drop setup-payoff, fake contrast, significance inflation, and throat-clearing; k
 
 - Let headings carry structure; don't open bullets with `**Headline:**` labels.
 - Bold only a few words in a reply, such as an action or a warning the user must not miss.
-- Tick only literals the user might copy, run, or open: paths, commands, flags, identifiers, hashes, and values.
-  - Each tick draws in its own color, so keep to about two per line, and name concepts and sessions in plain words.
+- Tick only literals the user might copy, run, or open: paths, commands, flags, hashes, and values.
+  - Tick an identifier only when the user would type or search for it, such as a function or config key.
+  - Name skills, agents, tools, sessions, and concepts in plain words.
+  - Each tick draws in its own color, so keep to about two per line.
 - Link only what opens something, such as a long path or a URL, and keep to a few links per reply.
 
 ### Boxes
