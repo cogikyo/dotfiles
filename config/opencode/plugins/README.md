@@ -246,7 +246,7 @@ It needs `agy` from the AUR package `antigravity-cli`, signed in on a paid Googl
 `opencode.json` must allow `gemini` in its `provider.use` policies, which deny every provider they don't name.
 The plugin lists no models; config declares each model with its `effort` variants, and [ROUTING.md](../ROUTING.md#models) says when to use them.
 Each turn starts `agy acp` in the lane's session folder, bridging allowed OpenCode tools over MCP.
-When `agy` advertises `systemPrompt.append`, `gemini/session.ts` uses `session/resume` to send only a ~1 KB note (`gemini/prompt.ts`) that maps OpenCode tool names to `agy`'s and describes the sandbox, without forwarding OpenCode's system prompt; new conversations call `session/new` first.
+When `agy` advertises `systemPrompt.append`, `gemini/session.ts` uses `session/resume` to send only a short note (`gemini/prompt.ts`) that maps OpenCode tool names to `agy`'s, describes the sandbox, and gives Collab sessions a condensed copy of [COLLAB.md](../COLLAB.md#output)'s output rules, without forwarding OpenCode's system prompt; new conversations call `session/new` first.
 `gemini/agy.ts` strips `GOOGLE_`, `GEMINI_`, `GCLOUD_`, `CLOUDSDK_`, and `AGY_` variables, and a turn fails unless the agent reports a paid Google AI plan: Plus, Pro, or Ultra.
 A turn also fails after 10 minutes without an update from the agent, paused while a permission prompt or bridged tool call runs.
 `usage/gemini.ts` reads the shared 5-hour and weekly windows from `agy --print /usage`, and a lane launch fails and lists open pools when either window is capped.

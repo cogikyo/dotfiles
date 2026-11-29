@@ -1,6 +1,6 @@
 import path from "node:path";
 import { scratch } from "../guard/paths.ts";
-import { readOnly } from "../guard/policy.ts";
+import { owners, readOnly } from "../guard/policy.ts";
 import type { Owner } from "./gate.ts";
 
 const refused = [
@@ -12,6 +12,15 @@ const refused = [
   "schedule",
   "swarm",
   "run_workflow",
+];
+
+const replies = [
+  "The user reads your replies in a terminal about 100 columns wide, and a wrapped line makes them lose their place.",
+  "- Use `##` for sections, `###` for groups, and `####` for an item that needs several lines; under a heading, write mostly one-line bullets with nested detail.",
+  "- Fit each bullet and sentence in about 85 cells; split a long one at a comma into a child bullet.",
+  "- Don't open bullets with `**Headline:**` labels, and bold only a few words in a reply.",
+  "- Tick only literals the user might copy, run, or open, about two per line; name skills, agents, tools, sessions, and concepts in plain words.",
+  "- Link only what opens something, a few per reply; write a path longer than about 40 cells as a link labeled with its file name.",
 ];
 
 export function preface(owner: Owner) {
@@ -26,6 +35,7 @@ export function preface(owner: Owner) {
     return [
       ...lines,
       "- `$OPENCODE_SCRATCH` is unset in `run_command`; put scratch files under `/tmp/opencode/`.",
+      ...(owners.has(owner.agent ?? "") ? replies : []),
     ].join("\n");
   const dir = path.join(scratch, owner.session);
   return [
