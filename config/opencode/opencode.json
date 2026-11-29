@@ -139,8 +139,6 @@
     { "action": "skill", "resource": "recommended", "effect": "deny" },
     { "action": "skill", "resource": "report", "effect": "deny" },
     { "action": "skill", "resource": "retro", "effect": "deny" },
-    { "action": "skill", "resource": "review", "effect": "deny" },
-    { "action": "skill", "resource": "scheme", "effect": "deny" },
     { "action": "skill", "resource": "workflow", "effect": "deny" },
     { "action": "skill", "resource": "x", "effect": "deny" },
     { "action": "question", "resource": "*", "effect": "deny" },
