@@ -92,3 +92,5 @@ Stable, scan-friendly files and directories can exceed these numbers.
 - If nothing warrants changing, say so.
   - State material coverage limits once.
 - A no-change verdict is not general approval to ship.
+- For a code diff, read the entries for its languages in `~/.config/opencode/skills/improve/weeds/checklist.md`.
+  - Mark each sighting the diff adds as `weed: <name>`.

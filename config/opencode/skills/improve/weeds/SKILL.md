@@ -21,7 +21,7 @@ In a sensitive repository, as `COLLAB.md`'s Boundaries defines it, show the chec
 ## Checklist
 
 The checklist at `~/.config/opencode/skills/improve/weeds/checklist.md` is the only memory, and a `/weeds` run is its only writer.
-Reviewers read it by path from any repository, because `COLLAB.md` puts the path in every code-review brief.
+Reviewers read it by path from any repository, because each code reviewer's prompt names it.
 
 An entry is a heading and five field lines:
 
@@ -58,12 +58,12 @@ Each run gives every entry one verdict:
 - **Seen:** a review report since the entry's `judged` date carried its label.
 - **Quiet:** at least 20 code reviews in the entry's languages carried no label for it.
   - Each counted review was created after the entry's `judged` date, so two runs on one day never count the same reviews.
-  - Each counted review was briefed with the checklist path.
+  - Each counted review read the checklist.
   - Each reviewed code whose code-writing lanes all ran the current code model.
   - The floor of 20 is a first guess.
 - **No evidence:** fewer than 20 such reviews; write nothing, so the next run counts from the same `judged` date.
 
-A review counts as briefed when its first user message contains `weeds/checklist.md`.
+A review counts as having read it when its tool calls include a read of `weeds/checklist.md`.
 Judge a review's languages from its brief and report.
 
 ## Model tags
@@ -88,7 +88,7 @@ Read from each entry's `judged` date, and from each candidate's first-seen date.
 - Entry verdicts and tags come from `review/*` reports.
 - A candidate's repositories come from labelled sightings in any session, including a `/weeds` run's own report.
 - Resolve each sighting's session directory with `git rev-parse --path-format=absolute --git-common-dir`; distinct common directories are distinct repositories, so worktrees of one repository count once.
-- Count briefed reviews for each entry's quiet test in the same pass.
+- Count the reviews that read the checklist for each entry's quiet test in the same pass.
 
 A `scout/session` one-shot can run the pull when it would take more than about ten calls; brief it with this section and Model tags.
 

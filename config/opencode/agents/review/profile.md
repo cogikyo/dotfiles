@@ -55,3 +55,5 @@ Apply `falsify` before interpreting a measurement or reporting a performance cla
 - Distinguish **measured results** from inference.
 - State material coverage limits once.
 - No evidenced performance problem is a valid verdict.
+- For a code diff, read the entries for its languages in `~/.config/opencode/skills/improve/weeds/checklist.md`.
+  - Mark each sighting the diff adds as `weed: <name>`.

@@ -61,3 +61,5 @@ Think as an attacker who uses every capability the threat model grants, and no c
 - Keep **conjecture** distinct from established exposure.
 - State material coverage limits once.
 - If no credible finding survives, say so without turning generic defensive suggestions into required work.
+- For a code diff, read the entries for its languages in `~/.config/opencode/skills/improve/weeds/checklist.md`.
+  - Mark each sighting the diff adds as `weed: <name>`.

@@ -57,3 +57,5 @@ Apply `etiology` before your first hypothesis; apply `doubt` when two fixes rest
 - Keep unproven causes labeled as **hypotheses**, with the evidence needed to distinguish them.
 - State material coverage limits once.
 - If no actionable bug is established, say so without prescribing defensive code.
+- For a code diff, read the entries for its languages in `~/.config/opencode/skills/improve/weeds/checklist.md`.
+  - Mark each sighting the diff adds as `weed: <name>`.
