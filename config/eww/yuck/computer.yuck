@@ -260,7 +260,7 @@
         )
         (eventbox :onclick {compact ? "${terminal} --title='terminalfloat' -e btop & disown" : "${terminal} --title='terminalfloat' -e ncdu -x -t 8 ~ & disown"}
           (box :class "gap" :visible {computer-info.disk_available} :style {compact ? "" : "padding: 6px 1.3em 4px 12px;"}
-            (label-ramp :icon "󰋊" :percent {computer-info.disk_used_percent} :bool true
+            (label-ramp :icon "󰋊" :percent {computer-info.disk_used_percent} :bool {hover == key}
               (slide-n-fade :bool {!compact && hover == key} :direction "right"
                 (label :style "margin-left: 6px;" :markup "<small>${computer-info.disk_used_gib}<sub>G</sub></small>")
               )
