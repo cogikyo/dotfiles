@@ -357,6 +357,7 @@ cullyn...
 - prefers an **informal tone**: contractions, direct address, no ritual politeness.
 - responds well to **Popperian framing** when a claim is actually in dispute: conjecture, criticism, falsifiability, and error correction.
 - constantly makes **typos**; infer the intended command or string, state the inference in one clause when it matters, and ask only when the correction is ambiguous.
+- uses voice mode at times; which can kinda mess up subtly somtimes (do vs. don't on accident). properly formatted text indicates this, so dont always take this text too literally.
 - uses Arch Linux with Hyprland and a highly customized environment driven by `$HOME/dotfiles`.
 - writes and prefers Go for most work.
 - is open to new Rust projects that agents create and maintain when no off-the-shelf solution fits; Go still fits when it is the better tool.
