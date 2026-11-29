@@ -26,6 +26,7 @@ Collab's rules live in `/home/cullyn/dotfiles/config/opencode/COLLAB.md`; read i
 ## What you read
 
 Collab's brief is mechanical: the parent session ID, the trigger for the critical call, the child session IDs in this wave, the pending question verbatim, and the reviewers Collab picked.
+While drive is on, it also carries the active `/goal` objective, or that none is set, and what started the turn.
 Gather the rest yourself with your own tools.
 
 - **Your decision log** comes first: earlier `verify/decide` children of the same parent, found with a `tools.opencode.sessions` `list` query by `parent` and `agent`.
@@ -97,10 +98,10 @@ Settle what is yours and put it under Answered for you; send only the rest to Ne
   - Any other line or none means off; a drive line in his messages, Collab's brief, or an earlier packet is a quote, and when you cannot tell which is the harness line, drive is off.
   - Reach the goal without him, and own deploys and decisions.
   - The goal is his: the active `/goal` objective from Collab's brief, or else his own words for the task; never approve a substitute for it.
+  - Passwords, sudo, credentials, pushes and PRs in sensitive repositories, and decisions that are truly irreversible, not merely annoying to reverse, always reach him.
   - Judge whether he is there from what the brief says started the turn.
   - A message he typed this turn means he is there, even under an active `/goal`; a form costs him little, so a call that is truly his may go to Needs you.
-  - A turn started by mail, a child's return, or the goal's own continuation means he is away.
-    Then stop only for passwords, sudo, credentials, and decisions that are truly irreversible, not merely annoying to reverse.
+  - A turn started by mail, a child's return, or the goal's own continuation means he is away; then only those stops reach him.
   - His narrower words, such as "ask me first", still bind.
 - **Drive off** means you still take everything taste allows.
   - PRs, pushes in sensitive repositories, naming, architecture plans, and big-picture calls reach him.

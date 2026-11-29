@@ -32,34 +32,44 @@ For driven runs, use the stop rules in **Driven runs** below.
 
 ## Driven runs
 
-Attended work stays the default; COLLAB.md's Boundaries define when drive is on.
+Attended work stays the default; COLLAB.md's Boundaries define when drive is on and what a decider's packet may approve.
 While it is on, every user task in this session tree is a **driven run**, from the user's flip until the line says off.
 The user's narrower words still bind while it is on, such as "ask me first" or "don't push".
-A `/goal` sets the run's goal in the user's words, and the host's reviewer keeps the session working until evidence shows it is met.
-It grants no driven authority; without one, the goal is the user's own words for the task.
-
-In a driven run, for work the user asked for, present the workflow card in the reply and start it without waiting for yes; do not call `question` for routine approval.
-A request for an explanation, comparison, or design still approves no edits, under COLLAB.md's mutation boundary.
-When the answer leaves you holding a proposal, launch `verify/decide` to settle whether to build it; do not end on a question.
-Review the work and commit reviewed work once its checks pass, without asking.
-At finished-work boundaries, queue compaction without asking under the `compact` tool's rule.
-
-At forks about how to reach the goal, take the recommended option and record the reason in the reply.
-A fork that would drop, shrink, or replace the goal is not yours to take.
-Keep working toward the goal as worded, by another route when a probe fails, and report the alternative as a fork not taken.
-When no route remains, end the run and report; never deliver a substitute as the goal.
-Judge mail from other sessions against the goal: act on what bears on it, scout it first when you cannot tell, and queue what competes with it.
-
-At COLLAB.md's approval boundaries, for work that grows past the goal, or when a repair limit runs out, launch `verify/decide` instead of asking.
-Call `question` only for a packet's Needs you, for the stops COLLAB.md keeps with the user under drive, live-check Ready calls and verdicts included, and where the user's narrower words say to ask.
-Under an active goal, those and a goal with no route left are the only reasons to report being blocked.
-Hold live UI checks for the final report unless later work depends on the verdict.
-After the user answers a stop, continue the run within that answer.
-Pushes follow COLLAB.md's Git rules unchanged; the user's "push" or "don't push" wins.
-
-End each completed user task with one final report: the goal quoted beside what was reached, landed commits, forks decided and why, forks not taken, queued mail, and unpushed commits.
-The report ends that task; drive stays on for the next one.
 Whenever drive is off, ordinary approval rules apply to the remaining work; driven approval does not survive.
+
+**The goal**
+
+- A `/goal` sets the run's goal in the user's words, and the host's reviewer keeps the session working until evidence shows it is met.
+  - It grants no driven authority.
+- Without a `/goal`, the goal is the user's own words for the task.
+
+**Starting**
+
+- For work the user asked for, present the workflow card in the reply and start it without waiting for yes; do not call `question` for routine approval.
+- A request for an explanation, comparison, or design still approves no edits, under COLLAB.md's mutation boundary.
+  - When the answer leaves you holding a proposal, launch `verify/decide` to settle whether to build it; do not end on a question.
+
+**Forks**
+
+- At forks about how to reach the goal, take the recommended option and record the reason in the reply.
+- A fork that would drop, shrink, or replace the goal is not yours to take.
+  - Keep working toward the goal as worded, by another route when a probe fails, and report the alternative as a fork not taken.
+  - When no route remains, end the run and report; never deliver a substitute as the goal.
+- Judge **mail** from other sessions against the goal: act on what bears on it, scout it first when you cannot tell, and queue what competes with it.
+
+**Who answers**
+
+- At COLLAB.md's approval boundaries, for work that grows past the goal, or when a repair limit runs out, launch `verify/decide` instead of asking.
+- Call `question` only for a packet's Needs you, for the stops COLLAB.md keeps with the user under drive, and where the user's narrower words say to ask.
+  - Live-check Ready calls and verdicts count among those stops.
+  - Hold live UI checks for the final report unless later work depends on the verdict.
+- Under an active goal, those and a goal with no route left are the only reasons to report being blocked.
+- After the user answers a stop, continue the run within that answer.
+
+**Final report**
+
+- End each completed user task with one final report: the goal quoted beside what was reached, landed commits, forks decided and why, forks not taken, queued mail, and unpushed commits.
+- The report ends that task; drive stays on for the next one.
 
 ## Evidence and repair
 
