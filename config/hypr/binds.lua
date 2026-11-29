@@ -206,13 +206,13 @@ super("Print", "Screenshot + annotate",   "hyprd screenshot annotate")
 -- │ lock                                                                          │
 -- ╰───────────────────────────────────────────────────────────────────────────────╯
 
-super("Q",         "Lock screen",    "hyprd lock full")
-super("SHIFT + Q", "Wake displays", function()
+super("Q", "Lock screen", "hyprd lock full")
+hl.bind("SUPER + SHIFT + Q", function()
 	hl.dispatch(hl.dsp.dpms({ action = "off" }))
 	hl.timer(function()
 		hl.dispatch(hl.dsp.dpms({ action = "on" }))
 	end, { timeout = 1000, type = "oneshot" })
-end)
+end, { locked = true, description = "Wake displays" })
 
 hl.define_submap("lockbarrier", function()
 	hl.bind("catchall", hl.dsp.no_op())
