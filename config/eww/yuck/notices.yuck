@@ -4,10 +4,11 @@
 )
 
 (defvar notices-open false)
+(defvar bell-held "[]")
 
 (defwidget bell [compact key]
   (eventbox
-    :onhover "eww update hover=${key}"
+    :onhover "eww update bell-held='[]' hover=${key}"
     :onhoverlost {compact ? "eww update hover=''" : "eww update hover='' notices-open=false"}
     :onmiddleclick "hyprd quiet"
     (bell-pill
@@ -26,19 +27,34 @@
     :orientation "v" :space-evenly false
     (eventbox :cursor "pointer" :timeout "1s"
       :onclick toggle
-      :onrightclick {notices.count > 0 ? "hyprd notify close ${n.id}" : toggle}
-      (box :class "bell-head" :halign "end" :space-evenly false
-        (slide-n-fade :direction "left" :duration "250ms"
-          :bool {notices.toast.id > 0 || (notices.count > 0 && (hovered || !(notices.quiet || notices.paused)))}
-          (bell-message :n n :compact compact :full hovered)
+      :onrightclick {notices.count > 0 ? "eww update bell-held='${jq(bell-held, '. + [${jq(n, '[(.summary, .body | . // "" | .[:61] | explode), (.icon // "" | explode), ${notices.count}, ${notices.quiet ? 2 : notices.paused ? 1 : 0}]')}] | unique')}'; hyprd notify close ${n.id}" : toggle}
+      (box :class "bell-head" :orientation "v" :halign "end" :space-evenly false
+        (box :halign "end" :space-evenly false
+          (slide-n-fade :direction "left" :duration "250ms"
+            :bool {notices.toast.id > 0 || (notices.count > 0 && (hovered || !(notices.quiet || notices.paused)))}
+            (bell-message :n n :compact compact :full hovered)
+          )
+          (slide-n-fade :direction "left" :duration "250ms" :bool {hovered && notices.count > 0}
+            (label :class "bell-count" :text {notices.count > 0 ? notices.count : 1})
+          )
+          (slide-n-fade :direction "left" :duration "250ms" :bool {notices.count == 0 || notices.quiet || notices.paused}
+            (label
+              :class "tr-c bell-icon ${notices.quiet ? "bell-quiet" : notices.count > 0 ? "bell-active" : ""}"
+              :text {notices.quiet ? "󰂛" : notices.count > 0 ? "󰂚" : "󰂜"}
+            )
+          )
         )
-        (slide-n-fade :direction "left" :duration "250ms" :bool {hovered && notices.count > 0}
-          (label :class "bell-count" :text {notices.count > 0 ? notices.count : 1})
-        )
-        (slide-n-fade :direction "left" :duration "250ms" :bool {notices.count == 0 || notices.quiet || notices.paused}
-          (label
-            :class "tr-c bell-icon ${notices.quiet ? "bell-quiet" : notices.count > 0 ? "bell-active" : ""}"
-            :text {notices.quiet ? "󰂛" : notices.count > 0 ? "󰂚" : "󰂜"}
+        (revealer :transition "slideleft" :duration "250ms" :reveal hovered
+          (box :orientation "v" :space-evenly false
+            (for g in {jq(bell-held, 'map(.[4] as $g | {summary: (.[0] | implode), body: (.[1] | implode), icon: (.[2] | implode), color: "", count: .[3], glyph: (["", "󰂚", "󰂛"] | .[$g])})')}
+              (revealer :transition "slidedown" :reveal false
+                (box :space-evenly false
+                  (bell-message :n g :compact compact :full true)
+                  (label :class "bell-count" :text {g.count})
+                  (label :class "tr-c bell-icon" :visible {g.glyph != ""} :text {g.glyph})
+                )
+              )
+            )
           )
         )
       )
