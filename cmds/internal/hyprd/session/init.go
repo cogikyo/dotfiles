@@ -2,10 +2,8 @@
 package session
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"html"
 	"io/fs"
 	"net"
 	"os"
@@ -15,7 +13,6 @@ import (
 
 	"dotfiles/cmds/internal/config"
 	"dotfiles/cmds/internal/hyprd/browser"
-	"dotfiles/cmds/internal/hyprd/detach"
 	"dotfiles/cmds/internal/hyprd/hypr"
 	"dotfiles/cmds/internal/hyprd/notify"
 	"dotfiles/cmds/internal/hyprd/state"
@@ -33,23 +30,17 @@ func dispatchStartup(h *hypr.Client) {
 	}
 }
 
-type NotifyFunc func(app, urgency, title, body string)
-
 // Init manages session startup and delays widgets, browsers, and sessions until the full lock is released.
 type Init struct {
-	hypr   *hypr.Client
-	state  *state.State
-	lock   *Lock
-	share  *Share
-	notify NotifyFunc
+	hypr    *hypr.Client
+	state   *state.State
+	lock    *Lock
+	share   *Share
+	notices *notify.Notifier
 }
 
-func NewInit(h *hypr.Client, s *state.State, lock *Lock, share *Share) *Init {
-	return &Init{hypr: h, state: s, lock: lock, share: share}
-}
-
-func (i *Init) SetNotify(fn NotifyFunc) {
-	i.notify = fn
+func NewInit(h *hypr.Client, s *state.State, lock *Lock, share *Share, notices *notify.Notifier) *Init {
+	return &Init{hypr: h, state: s, lock: lock, share: share, notices: notices}
 }
 
 // Execute applies the background, optionally waits for the network, then waits for full lock release before restoring widgets, browsers, and sessions.
@@ -71,8 +62,8 @@ func (i *Init) Execute() (string, error) {
 		online = i.waitNetwork(init.NetworkTimeout)
 		if online {
 			fmt.Println("hyprd init: network ready")
-		} else if next == "" && i.notify != nil {
-			i.notify("attention", "critical", "Network", fmt.Sprintf("Failed to connect after %ds", init.NetworkTimeout))
+		} else if next == "" {
+			i.notices.Send("attention", "critical", "Network", fmt.Sprintf("Failed to connect after %ds", init.NetworkTimeout))
 		}
 	}
 
@@ -185,21 +176,14 @@ func (i *Init) promptSetup(next string, online bool) {
 	if !online {
 		body = "Plug in Ethernet or join Wi-Fi: nmcli --ask device wifi connect <SSID>\n" + next
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "hyprd init: setup prompt: %v\n", err)
-		return
-	}
-	cmd := "kitty --title terminalfloat --hold -e " + filepath.Join(home, ".local", "bin", "dctl") + " setup"
-	notifier := notify.NewNotifier(i.hypr, i.state, i.state.GetConfig(), nil)
-	args := append([]string{"hl.dsp.exec_cmd(" + hypr.LuaQuote(cmd) + ")"},
-		notifier.PromptArgs("dctl", "critical", "Finish setting up", html.EscapeString(body), "Run setup")...)
-	if err := detach.Unit(context.Background(), "setup-prompt", setupPrompt, args...); err != nil {
-		fmt.Fprintf(os.Stderr, "hyprd init: setup prompt: %v\n", err)
-	}
+	i.notices.Prompt("setup", "dctl", notify.Critical, "Finish setting up", body, "Run setup", notify.Route{Kind: notify.RouteSetup})
 }
 
-const setupPrompt = `dispatch=$1
-shift
-[ "$(dunstify "$@")" = default ] || exit 0
-exec hyprctl dispatch "$dispatch"`
+// SetupCommand returns the command the setup prompt runs, which opens dctl setup in a floating terminal.
+func SetupCommand() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return "kitty --title terminalfloat --hold -e " + filepath.Join(home, ".local", "bin", "dctl") + " setup", nil
+}

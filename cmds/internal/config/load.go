@@ -43,9 +43,13 @@ func LoadHypr() HyprConfig {
 		logConfigError("hyprd", err)
 	}
 	warnMissing(&cfg)
-	cfg.Notify.UrgencySounds = lowercaseKeys(cfg.Notify.UrgencySounds)
 	cfg.Notify.AppSounds = lowercaseKeys(cfg.Notify.AppSounds)
 	cfg.Notify.ActionFocusApps = lowercaseKeys(cfg.Notify.ActionFocusApps)
+	cfg.Notify.StackApps = lowercaseSlice(cfg.Notify.StackApps)
+	cfg.Notify.Hidden = lowercaseKeys(cfg.Notify.Hidden)
+	for app, needles := range cfg.Notify.Hidden {
+		cfg.Notify.Hidden[app] = lowercaseSlice(needles)
+	}
 	cfg.Notify.SilentApps = lowercaseSlice(cfg.Notify.SilentApps)
 	cfg.Notify.KittySilentPatterns = lowercaseSlice(cfg.Notify.KittySilentPatterns)
 	return cfg
@@ -90,6 +94,9 @@ func warnMissing(cfg *HyprConfig) {
 	}
 	if cfg.Notify.Styles == nil {
 		warn("notify.styles")
+	}
+	if cfg.Notify.Urgency == nil {
+		warn("notify.urgency")
 	}
 	if len(cfg.Displays) == 0 {
 		warn("displays")

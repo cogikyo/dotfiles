@@ -16,12 +16,7 @@ ShellRoot {
     property string pending: ""
     property bool busy: false
     property var weather: null
-    property var tally: ({})
-    property var seen: ({})
-    property var hides: []
-    readonly property var notices: Object.entries(tally)
-        .map(([app, count]) => ({ app: app, count: count }))
-        .sort((a, b) => b.count - a.count || a.app.localeCompare(b.app))
+    property var notices: []
     readonly property var player: {
         const all = Mpris.players.values
         return all.find(p => p.isPlaying) ?? all.find(p => p.identity === "Spotify") ?? all[0] ?? null
@@ -98,53 +93,27 @@ ShellRoot {
         onTriggered: forecast.running = true
     }
 
-    function hidden(app, summary, body) {
-        return hides.some(rule => [["appname", app], ["summary", summary], ["body", body]]
-            .every(([key, value]) => rule[key] === undefined || new RegExp(rule[key]).test(value)))
-    }
-
     Process {
-        command: ["dunstctl", "rules", "--json"]
-        running: true
-        stdout: StdioCollector {
-            onStreamFinished: {
-                try {
-                    shell.hides = JSON.parse(text).data[0]
-                        .map(rule => Object.entries(rule).reduce((out, [key, value]) => Object.assign(out, { [key]: value.data }), {}))
-                        .filter(rule => rule.enabled && (rule.skip_display || rule.format === ""))
-                } catch (e) {
-                    console.warn("lock dunst rules:", e)
-                }
-            }
-        }
-    }
-
-    Process {
-        command: ["busctl", "--user", "monitor", "--json=short", "--match", "type=method_call,interface=org.freedesktop.Notifications,member=Notify"]
+        id: noticeFeed
+        command: [Quickshell.env("HOME") + "/.local/bin/hyprd", "subscribe", "notifications"]
         running: true
         stdout: SplitParser {
             onRead: line => {
-                let app, replaces, summary, body, hints
                 try {
-                    [app, replaces, , summary, body, , hints] = JSON.parse(line).payload.data
+                    shell.notices = JSON.parse(line).data.lock ?? []
                 } catch (e) {
                     console.warn("lock notices:", e)
-                    return
                 }
-                if (shell.hidden(app, summary, body))
-                    return
-                if (replaces !== 0) {
-                    const content = JSON.stringify([summary, body])
-                    if (shell.seen[replaces] === content)
-                        return
-                    shell.seen[replaces] = content
-                }
-                const key = hints?.["desktop-entry"]?.data === "opencode" ? "opencode" : app
-                const count = key === "Grok Bot" ? 1 : (shell.tally[key] ?? 0) + 1
-                shell.tally = Object.assign({}, shell.tally, { [key]: count })
             }
         }
-        onExited: code => console.warn("lock notices: busctl exited", code)
+        onExited: code => console.warn("lock notices: hyprd subscribe exited", code)
+        onRunningChanged: if (!running) noticeRetry.restart()
+    }
+
+    Timer {
+        id: noticeRetry
+        interval: 3000
+        onTriggered: noticeFeed.running = true
     }
 
     property var feed: null

@@ -238,39 +238,7 @@ func cmdLock() {
 }
 func cmdShare() { sendCommand("share " + strings.Join(os.Args[2:], " ")) }
 
-func cmdQuiet() {
-	paused := notifypkg.DunstPaused()
-	on := !paused
-	switch strings.Join(os.Args[2:], " ") {
-	case "", "toggle":
-	case "on":
-		on = true
-	case "off":
-		on = false
-	case "status":
-		printQuiet(paused)
-		return
-	default:
-		fmt.Fprintln(os.Stderr, "usage: hyprd quiet [toggle|on|off|status]")
-		os.Exit(1)
-	}
-	if on {
-		_ = exec.Command("dunstctl", "close-all").Run()
-	}
-	if err := exec.Command("dunstctl", "set-paused", strconv.FormatBool(on)).Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "hyprd quiet: %v\n", err)
-		os.Exit(1)
-	}
-	printQuiet(on)
-}
-
-func printQuiet(on bool) {
-	if on {
-		fmt.Println("quiet: on")
-		return
-	}
-	fmt.Println("quiet: off")
-}
+func cmdQuiet() { sendCommand("quiet " + strings.Join(os.Args[2:], " ")) }
 func cmdQuery() { sendCommand("query " + strings.Join(os.Args[2:], " ")) }
 func cmdBG()    { sendCommand("bg " + requireArg("usage: hyprd bg {static|video}")) }
 func cmdWS()    { sendCommand("ws " + requireArg("usage: hyprd ws <number|up|down>")) }
@@ -310,13 +278,7 @@ func cmdTabs() {
 	_ = requireArg("usage: hyprd tabs init <profile> <pid> | tabs refresh <position|name|current|all> [pid] | tabs host <alias> [--kitty-pid <pid> --os-window <id>]")
 	sendCommand("tabs " + strings.Join(os.Args[2:], " "))
 }
-func cmdNotify() {
-	if len(os.Args) > 2 && os.Args[2] == "pane" {
-		sendCommand("notify " + strings.Join(os.Args[2:], " "))
-		return
-	}
-	notifypkg.CmdNotify(client, os.Args[2:])
-}
+func cmdNotify()  { notifypkg.CmdNotify(client, os.Args[2:]) }
 func cmdAccent()  { sendCommand("accent " + strings.Join(os.Args[2:], " ")) }
 func cmdRebuild() { sendCommand("rebuild") }
 func cmdView()    { sendCommand("view") }
@@ -431,6 +393,9 @@ func cmdStatus() {
 		fmt.Println(resp)
 	} else {
 		fmt.Println("running")
+		if resp, err := client.Send("notify status"); err == nil {
+			fmt.Println(resp)
+		}
 	}
 }
 
@@ -509,7 +474,7 @@ Lock:
   hyprd lock full        Full lock (supervises the Quickshell lock with pre/post hooks)
   hyprd share            Toggle screen-share mode
   hyprd share on|off     Enter/exit screen-share mode explicitly
-  hyprd quiet [on|off|status]  Toggle notification popups and sounds
+  hyprd quiet [on|off|status]  Toggle notification toasts and sounds
 
 OpenCode:
   hyprd opencode queue          Refresh after three quiet polls; notify on completion
@@ -533,7 +498,7 @@ Browser:
 
 Query/Subscribe (for eww):
   hyprd query [topic]    Get state (workspace|hidden|split|display|three-body|all)
-  hyprd subscribe [...]  Stream events (workspace split view navigate)
+  hyprd subscribe [...]  Stream events (workspace split view navigate notifications)
   hyprd view             Recompute which Kitty panes are in view
 
 Screenshot:
@@ -558,7 +523,10 @@ VPN:
 
 Notifications:
   hyprd notify hook opencode           Read OpenCode notify JSON from argv/stdin
-	  hyprd notify dunst                   Handle Dunst script callbacks
   hyprd notify kitty-finish <command>  Emit kitty command-finish notification
-  hyprd notify pane focus|rearm|end <pid> <window> <group> <token>  Handle pane notification waiter callbacks`)
+  hyprd notify invoke <id>             Run a notice's action and focus route
+  hyprd notify close <id>              Close a notice
+  hyprd notify replay <id>             Rerun a closed notice's route, or focus its app
+  hyprd notify dismiss                 Close the toast, or collapse it when pinned
+  hyprd notify clear                   Close every open notice, pinned ones included`)
 }

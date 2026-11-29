@@ -1,0 +1,192 @@
+(deflisten notices
+  :initial '{"count":0,"quiet":false,"paused":false,"toast":{"id":0,"app":"","summary":"","body":"","icon":"","urgency":"normal","color":"","time":"","pinned":false,"action":"","replay":false},"open":[],"history":[],"lock":[]}'
+  'hyprd subscribe notifications | jq --unbuffered -c ".data"'
+)
+
+(defvar notices-open false)
+
+(defwidget bell [compact key]
+  (eventbox
+    :onhover "eww update hover=${key}"
+    :onhoverlost {compact ? "eww update hover=''" : "eww update hover='' notices-open=false"}
+    :onmiddleclick "hyprd quiet"
+    (bell-pill
+      :compact compact
+      :hovered {hover == key}
+      :open {!compact && notices-open}
+      :toggle {compact ? "eww open --toggle notice-history" : "eww update notices-open=${!notices-open}"}
+      :n {notices.toast.id > 0 ? notices.toast : notices.count > 0 ? notices.open[0] : arraylength(notices.history) > 0 ? notices.history[0] : notices.toast}
+    )
+  )
+)
+
+(defwidget bell-pill [compact hovered open toggle n]
+  (box
+    :class "computerbox bell ${hovered ? "computerbox-hover" : ""} ${open ? "bell-open" : ""}"
+    :orientation "v" :space-evenly false
+    (eventbox :cursor "pointer" :timeout "1s"
+      :onclick toggle
+      :onrightclick {notices.count > 0 ? "hyprd notify close ${n.id}" : toggle}
+      (box :class "bell-head" :halign "end" :space-evenly false
+        (slide-n-fade :direction "left" :duration "250ms"
+          :bool {notices.toast.id > 0 || (notices.count > 0 && (hovered || !(notices.quiet || notices.paused)))}
+          (bell-message :n n :compact compact :full hovered)
+        )
+        (slide-n-fade :direction "left" :duration "250ms" :bool {hovered && notices.count > 0}
+          (label :class "bell-count" :text {notices.count > 0 ? notices.count : 1})
+        )
+        (slide-n-fade :direction "left" :duration "250ms" :bool {notices.count == 0 || notices.quiet || notices.paused}
+          (label
+            :class "tr-c bell-icon ${notices.quiet ? "bell-quiet" : notices.count > 0 ? "bell-active" : ""}"
+            :text {notices.quiet ? "󰂛" : notices.count > 0 ? "󰂚" : "󰂜"}
+          )
+        )
+      )
+    )
+    (revealer :transition "slideleft" :duration "250ms" :reveal open
+      (box :class "bell-span")
+    )
+    (revealer :transition "slidedown" :duration "250ms" :reveal open
+      ;; A closed slidedown revealer still requests its child's natural width; the scroll drops it, so only bell-span sets the pill's width.
+      (scroll :hscroll true :vscroll false
+        (notice-sheet :done "eww update notices-open=false")
+      )
+    )
+  )
+)
+
+(defwidget bell-message [n compact full]
+  (box :class "bell-message" :space-evenly false
+    (notice-icon :n n :size 18)
+    (notice-fold :n n :field "summary" :short {n.body == "" ? (compact ? 34 : 44) : (compact ? 18 : 32)} :long {n.body == "" ? (compact ? 60 : 56) : (compact ? 30 : 36)} :full full :class "notice-summary" :color {n.color})
+    (revealer :transition "slideleft" :duration "250ms" :reveal {n.body != "" && (full || notices.toast.id > 0)}
+      (box :space-evenly false
+        (label :class "notice-body bell-message-dot" :text "·")
+        (notice-fold :n n :field "body" :short {compact ? 16 : (strlength(n.summary) > 32 ? 12 : 44 - strlength(n.summary))} :long {compact ? (strlength(n.summary) > 18 ? 42 : 60 - strlength(n.summary)) : (strlength(n.summary) > 36 ? 20 : 56 - strlength(n.summary))} :full full :class "notice-body")
+      )
+    )
+  )
+)
+
+(defwidget notice-fold [n field short long full class ?color]
+  (fold :full full :class class :color color
+    :parts {jq(n, '(.${field} | split([10] | implode) | join(" ")) // "" | length as $n | (if $n > ${short} then .[:${short - 1}] | rtrimstr(" ") else . end) as $h | ($h | length) as $k | {head: $h, tail: (if $n > ${long} then .[$k:${long - 1}] | rtrimstr(" ") else .[$k:] end), cut: ($n > ${short}), more: ($n > ${long})}')}
+  )
+)
+
+(defwidget fold [parts full class ?color]
+  (box :space-evenly false
+    (label :class class :show-truncated false :style {color == "" ? "" : "color: ${color};"} :text {parts.head})
+    (revealer :transition "slideleft" :duration "250ms" :reveal full
+      (label :class class :show-truncated false :unindent false :style {color == "" ? "" : "color: ${color};"} :text {parts.tail})
+    )
+    (revealer :transition "slideleft" :duration "250ms" :reveal {full ? parts.more : parts.cut}
+      (label :class class :style {color == "" ? "" : "color: ${color};"} :text "…")
+    )
+  )
+)
+
+(defwidget notice-sheet [done]
+  (box :class "notices" :orientation "v" :space-evenly false
+    (shown :if {notices.count > 0}
+      (notice-scroll :rows {notices.open}
+        (box :orientation "v" :space-evenly false
+          (for n in {notices.open}
+            (notice-open :n n :done done)
+          )
+        )
+      )
+    )
+    (shown :if {arraylength(notices.history) > 0}
+      (box :class {notices.count > 0 ? "notices-divided" : ""} :orientation "v" :space-evenly false
+        (label :class "notices-section" :xalign 0 :text "History")
+        (notice-scroll :rows {notices.history}
+          (box :orientation "v" :space-evenly false
+            (for n in {notices.history}
+              (notice-old :n n :done done)
+            )
+          )
+        )
+      )
+    )
+    (shown :if {notices.count == 0 && arraylength(notices.history) == 0}
+      (label :class "notices-empty" :xalign 0 :text "No notifications")
+    )
+  )
+)
+
+(defwidget notice-scroll [rows]
+  (revealer :transition "none" :reveal {arraylength(rows) > 0}
+    (scroll :vscroll true :hscroll false
+      :height {jq(rows, 'map(if .body == "" then 38 else 64 end) | add // 0 | [., 520] | min')}
+      (children)
+    )
+  )
+)
+
+(defwidget shown [if]
+  (revealer :transition "none" :reveal if
+    (children)
+  )
+)
+
+(defwindow notice-history
+  :monitor 0
+  :stacking "fg"
+  :exclusive false
+  :focusable false
+  :geometry (geometry :anchor "top right" :x "0px" :y "36px")
+  (eventbox
+    :onhoverlost "eww close notice-history"
+    :onmiddleclick "hyprd quiet"
+    (box :class "notice-panel"
+      (notice-sheet :done "eww close notice-history")
+    )
+  )
+)
+
+(defwidget notice-icon [n size ?tip]
+  (image
+    :path {n.icon}
+    :image-width size :image-height size
+    :fill-svg {matches(n.icon, "-symbolic[.]svg$") ? n.color : ""}
+    :tooltip tip
+  )
+)
+
+(defwidget notice-open [n done]
+  (eventbox :cursor "pointer" :timeout "1s"
+    :onclick "hyprd notify invoke ${n.id}; ${done}"
+    :onrightclick "hyprd notify close ${n.id}"
+    :tooltip {n.body == "" ? n.summary : "${n.summary}
+${n.body}"}
+    (box :class "notice" :space-evenly false :spacing 10
+      (box :orientation "v" :space-evenly false :hexpand true
+        (box :space-evenly false :spacing 8
+          (label :class "notice-time" :text {n.time})
+          (label :class "notice-summary" :hexpand true :xalign 1 :limit-width 8 :style {n.color == "" ? "" : "color: ${n.color};"} :text {n.summary})
+        )
+        (label :class "notice-body" :xalign 1 :limit-width 8 :visible {n.body != ""} :text {n.body})
+      )
+      (notice-icon :n n :size 22 :tip {n.app})
+    )
+  )
+)
+
+(defwidget notice-old [n done]
+  (eventbox :cursor {n.replay ? "pointer" : "default"} :timeout "1s"
+    :onclick {n.replay ? "hyprd notify replay ${n.id}; ${done}" : ""}
+    :tooltip {n.body == "" ? n.summary : "${n.summary}
+${n.body}"}
+    (box :class "notice notice-old" :space-evenly false :spacing 10
+      (notice-icon :n n :size 22 :tip {n.app})
+      (box :orientation "v" :space-evenly false :hexpand true
+        (box :space-evenly false :spacing 8
+          (label :class "notice-summary" :hexpand true :xalign 0 :limit-width 8 :text {n.summary})
+          (label :class "notice-time" :text {n.time})
+        )
+        (label :class "notice-body" :xalign 0 :limit-width 8 :visible {n.body != ""} :text {n.body})
+      )
+    )
+  )
+)

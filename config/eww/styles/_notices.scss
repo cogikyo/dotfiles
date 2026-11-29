@@ -1,0 +1,105 @@
+$bell-radius: 33px;
+$notices-width: 800px;
+
+.bell {
+  border-radius: $bell-radius * 17 / 420 $bell-radius $bell-radius * 69 / 420;
+  padding: 0;
+
+  &-head {
+    padding: 6px 1.3em 4px;
+  }
+
+  &-icon {
+    color: $blu-2;
+  }
+
+  &-active {
+    color: $orn-3;
+  }
+
+  &-quiet {
+    color: $slt-5;
+  }
+
+  &-message {
+    image {
+      margin-right: 8px;
+    }
+
+    &-dot {
+      margin: 0 8px;
+    }
+  }
+
+  &-count {
+    color: $orn-3;
+    margin-left: 14px;
+  }
+
+  &-span {
+    min-width: $notices-width;
+  }
+
+  &-open {
+    border-bottom: 2px solid $orn-3;
+  }
+}
+
+.notices {
+  padding: 4px 1.3em 4px;
+
+  &-section {
+    color: $blu-2;
+    font-size: 0.8em;
+    padding: 6px 0 2px;
+  }
+
+  &-divided {
+    border-top: 1px solid $slt-3;
+    margin-top: 10px;
+    padding-top: 6px;
+  }
+
+  &-empty {
+    color: $blu-2;
+    padding-bottom: 6px;
+  }
+}
+
+.notice {
+  padding: 6px 0;
+
+  &-old &-summary,
+  &-old &-body {
+    color: $blu-2;
+  }
+
+  &-summary {
+    color: $blu-3;
+  }
+
+  &-time {
+    color: $blu-2;
+    font-size: 0.8em;
+  }
+
+  &-body {
+    color: $fg;
+  }
+
+  &-panel {
+    background-color: $bg;
+    border-top: 1px solid $blu-2;
+    border-left: 3px solid $blu-1;
+    border-radius: 10px;
+    box-shadow: 3px 2px 3px 1px rgba($blu-0, 0.42);
+    margin: 0 8px 8px 0;
+    padding: 0 14px 10px;
+    min-width: 760px;
+    font-family: $font-mono;
+
+    .notices {
+      padding: 0;
+    }
+  }
+}

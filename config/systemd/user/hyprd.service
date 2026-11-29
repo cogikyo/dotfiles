@@ -1,5 +1,6 @@
 [Unit]
 Description=Hyprland window management daemon
+ConditionEnvironment=HYPRLAND_INSTANCE_SIGNATURE
 
 [Service]
 ExecStart=%h/.local/bin/hyprd

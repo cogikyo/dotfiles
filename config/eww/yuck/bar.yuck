@@ -11,6 +11,7 @@
     (box :class "bar-side" :valign "start" :space-evenly false
       (date :compact true)
       (box :hexpand true :halign "end" :space-evenly false
+        (bell :compact true :key "notices")
         (eventbox
           :onhover "eww update hover=computer"
           :onhoverlost "eww update hover=''"

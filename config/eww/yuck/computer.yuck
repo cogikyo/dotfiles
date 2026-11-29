@@ -2,12 +2,16 @@
 ;; window
 
 (defwindow computer
-  :monitor 0 :stacking "bottom" :exclusive false :focusable false
+  :namespace "eww-computer"
+  :monitor 0 :stacking "fg" :exclusive false :focusable false
   :geometry (geometry :anchor "top right" :x "80px")
   (box
     :halign "end" :space-evenly false :spacing 0
     :class "tr-m"
-    (network :compact false :key "network") (cpu :compact false :key "cpu") (memory :compact false :key "memory")
+    (box :valign "start" (bell :compact false :key "notices"))
+    (box :valign "start" :space-evenly false
+      (network :compact false :key "network") (cpu :compact false :key "cpu") (memory :compact false :key "memory")
+    )
   )
 )
 

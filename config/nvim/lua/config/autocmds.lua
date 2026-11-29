@@ -175,12 +175,6 @@ au("BufWritePost", {
 	command = ":silent !ewwd open",
 })
 
-au("BufWritePost", {
-	group = "DunstRestart",
-	pattern = "dunstrc",
-	command = ":silent !pkill dunst; dunst & dunstify -u low 'dunst restarted' 'config change detected'",
-})
-
 -- ╭─────────────────────────────────────────────────────────────────────────────╮
 -- │ search: auto-clear highlights after timeout                                │
 -- ╰─────────────────────────────────────────────────────────────────────────────╯

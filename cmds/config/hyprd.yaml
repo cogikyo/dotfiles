@@ -268,30 +268,23 @@ notify:
   default_volume: 79 # percentage; 100 = paplay 65536. Per-event volume overrides this.
 
   # ├─ visual styles ────────────────────────────────────────────────────────────┤
-  styles:
-    primary:
-      background: "#49353130"
-      foreground: "#f2a170"
-      frame: "#ea834b"
-    secondary:
-      background: "#25284180"
-      foreground: "#8aa4f3"
-      frame: "#6380ec80"
-    tertiary:
-      background: "#2a2d4580"
-      foreground: "#b29ae8"
-      frame: "#9376d880"
-    success:
-      background: "#2a3d2580"
-      foreground: "#95cb79"
-      frame: "#73ad5a80"
-    error:
-      background: "#49313130"
-      foreground: "#f34658"
-      frame: "#ea4b53"
+  styles: # accent color of a notice in the bell pill and its workspace icon
+    primary: { foreground: "#f2a170" }
+    secondary: { foreground: "#8aa4f3" }
+    tertiary: { foreground: "#b29ae8" }
+    success: { foreground: "#95cb79" }
+    error: { foreground: "#f34658" }
+
+  # ├─ app notices ──────────────────────────────────────────────────────────────┤
+  # Toast is how long a notice shows when its sender leaves the timeout to hyprd.
+  # The notice stays open in the bell count after its toast collapses.
+  urgency:
+    low: { style: secondary, toast: 4000, sound: none }
+    normal: { style: primary, toast: 6000, sound: moondrop }
+    critical: { style: error, toast: 8000, sound: gems }
 
   # ├─ agent events ─────────────────────────────────────────────────────────────┤
-  # Persistent = timeout 0. Urgency derived: critical if timeout > 0, normal otherwise.
+  # Timeout is the toast length, after which the notice closes; 0 pins it until acted on.
   agent_events:
     start:
       style: secondary
@@ -329,11 +322,6 @@ notify:
       volume: 79
 
   # ├─ sound routing ────────────────────────────────────────────────────────────┤
-  urgency_sounds: # common urgency levels
-    low: none
-    normal: moondrop
-    critical: gems
-
   app_sounds: # app-specific sounds override urgency-based sounds when both match.
     timer: jackpot
     attention: discovery
@@ -344,11 +332,9 @@ notify:
     grok bot: paprika
 
   # ├─ activation targets ───────────────────────────────────────────────────────┤
-  # Keys match the dunst app name or desktop-entry; class is the live Hyprland class.
-  # Apps listed here are focused when their notification is activated (click or Alt+C),
-  # even when the sending app offers no action of its own.
-  # Routes last only while the latest notification for that target remains active.
-  # Repeated notifications for one target coalesce into the newest route.
+  # Keys match the notifying app name or desktop-entry; class is the live Hyprland class.
+  # Activating the notice (click or Alt+C) focuses the window, even when the app offers no action.
+  # Focusing the window closes that app's open notices.
   action_focus_apps:
     Slack: { workspace: 1, class: slack }
     Grok Bot: { workspace: 1, class: grok-bot }
@@ -356,7 +342,13 @@ notify:
     Firefox Developer Edition: { workspace: 1, class: firefox-developer-edition }
     firefox-developer-edition: { workspace: 1, class: firefox-developer-edition }
 
-  # ├─ silence filters ──────────────────────────────────────────────────────────┤
+  # ├─ stacking ─────────────────────────────────────────────────────────────────┤
+  stack_apps: # a newer notice from these apps replaces the open one
+    - Grok Bot
+
+  # ├─ filters ──────────────────────────────────────────────────────────────────┤
+  hidden: # app -> summary substrings; matching notices never show, count, or sound
+    kitty: [opencode, approval requested]
   silent_apps: # these suppress sounds without suppressing the notification itself.
     - Spotify
     - discord

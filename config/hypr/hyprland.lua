@@ -37,13 +37,7 @@ end
 -- ╰───────────────────────────────────────────────────────────────────────────────╯
 
 hl.on("hyprland.start", function()
-	local lane = require("machine").lane or ""
-	for _, command in ipairs({
-		lane == "" and "dunst" or "taskset -c " .. lane .. " dunst",
-		"hyprpaper",
-	}) do
-		hl.exec_cmd(command)
-	end
+	hl.exec_cmd("hyprpaper")
 	hl.exec_cmd("hyprd init") -- imports env, starts daemons, runs boot sequence
 
 	-- GTK theming via gsettings — Wayland reads dconf, not settings.ini.
@@ -339,7 +333,7 @@ hl.window_rule({
 
 hl.layer_rule({ match = { namespace = [[^(hyprpaper)$]] }, order = 1 })
 hl.layer_rule({ match = { namespace = [[^(mpvpaper)$]] }, order = 0 })
-hl.layer_rule({ match = { namespace = [[^(eww-music)$]] }, no_anim = true })
+hl.layer_rule({ match = { namespace = [[^(eww-music|eww-computer)$]] }, no_anim = true })
 hl.layer_rule({
 	name = "launcher",
 	match = { namespace = [[^(rofi)$]] },
@@ -408,7 +402,7 @@ hl.config({
 		no_hardware_cursors = true,
 	},
 	layers = {
-		-- Keep the top-layer eww music window below fullscreen video.
+		-- Keep the top-layer eww music and computer windows below fullscreen video.
 		allow_new_top_layers_over_existing_fullscreen = false,
 	},
 	master = {

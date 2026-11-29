@@ -32,7 +32,7 @@ Apply `converge` before changing state-mutating commands or setup stages.
 - `internal/dctl/binaries/` → `Names` drives ISO builds, installer placement, and CLI updates.
 - Register setup stages in execution order in `internal/dctl/cli/setup.go`; consecutive root stages share one sudo child, and background work must finish before later root work or stages that need sudo.
 - `luks.Needs` is computed from the non-optional phase-1 catalog; keep lock stages after phase 1 in `internal/dctl/cli/setup.go`.
-- `internal/machine` writes `/etc/dctl/machine` as `key=value` data with required keys `preset`, `cpu`, `gpus`, `form`, `backlight`, `wifi`, `wlan`, `yubikeys`, and `lane`; `../config/hypr/machine.lua` consumes only `lane` and `backlight`.
+- `internal/machine` writes `/etc/dctl/machine` as `key=value` data with required keys `preset`, `cpu`, `gpus`, `form`, `backlight`, `wifi`, `wlan`, `yubikeys`, and `lane`; `../config/hypr/machine.lua` returns `lane` and `backlight` only when both are valid, and only `backlight` has a Lua consumer (`binds.lua`).
   - Keep `internal/machine` standard-library-only; prompts belong to `internal/dctl/setup.AskMachine`.
   - The hostname is an installer answer written to `/etc/hostname`; it is not a record key.
 - `internal/dctl/packages/targets.go` owns the ISO groups under `/opt/dctl/targets/`: `common` (base, AUR, local recipes not in `cogikyo.lst`), `amd`, and `intel`.
@@ -43,6 +43,7 @@ Apply `converge` before changing state-mutating commands or setup stages.
 - Keep `internal/config/hyprd.go` → `ThreeBody` launch titles/session paths aligned with `../config/kitty/sessions/`.
 - Keep each `config/hyprd.yaml` → `displays` profile's `split`, `gaps_out`, and `monocle` fitted to Hyprland's gaps/ratios and Kitty's cell size at that profile's `font_size`.
 - `../config/kitty/kitty.conf` includes `~/.local/state/hyprd/kitty.conf` by literal path; `internal/hyprd/kitty/font.go` writes it.
+- `internal/hyprd/notify/view.go` → `View` fields feed `../config/eww/yuck/notices.yuck`, including its `:initial` JSON, and the `lock` tally in `../config/quickshell/lock/shell.qml`; keep them aligned.
 - `hyprd health investigate` in `cmd/hyprd/health.go` finds the `dotfiles` session and the agents profile's `learn` tab in `config/hyprd.yaml` by name; keep them aligned.
 - `hyprd browser snapshot` writes tracked files under `internal/hyprd/browser/sessions/`.
 - `internal/ui` sets `DOTFILES_TREE=open` to continue a parent's tree or `closed` to start separate sections after a blank line; `dctl setup` passes it through sudo.

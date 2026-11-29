@@ -75,7 +75,6 @@ wireplumber
 
 # desktop
 adw-gtk-theme
-dunst
 greetd
 grim
 hypridle
@@ -86,6 +85,7 @@ hyprpicker
 hyprpolkitagent
 kitty
 kvantum
+libnotify
 papirus-icon-theme
 playerctl
 qt6-multimedia

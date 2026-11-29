@@ -14,6 +14,7 @@ import (
 
 	"dotfiles/cmds/internal/daemon"
 	"dotfiles/cmds/internal/hyprd/hypr"
+	notifypkg "dotfiles/cmds/internal/hyprd/notify"
 	"dotfiles/cmds/internal/hyprd/session"
 	"dotfiles/cmds/internal/hyprd/state"
 	"dotfiles/cmds/internal/hyprd/windows"
@@ -25,6 +26,7 @@ type EventLoop struct {
 	hypr            *hypr.Client
 	state           *state.State
 	share           *session.Share
+	notices         *notifypkg.Notifier
 	subs            *daemon.SubscriptionManager
 	accent          *Accent
 	view            *View
@@ -38,11 +40,12 @@ const (
 	fallbackMonitor = "FALLBACK"
 )
 
-func NewEventLoop(hypr *hypr.Client, state *state.State, share *session.Share, subs *daemon.SubscriptionManager, accent *Accent, view *View, done <-chan struct{}) *EventLoop {
+func NewEventLoop(hypr *hypr.Client, state *state.State, share *session.Share, notices *notifypkg.Notifier, subs *daemon.SubscriptionManager, accent *Accent, view *View, done <-chan struct{}) *EventLoop {
 	return &EventLoop{
 		hypr:            hypr,
 		state:           state,
 		share:           share,
+		notices:         notices,
 		subs:            subs,
 		accent:          accent,
 		view:            view,
@@ -65,6 +68,9 @@ func (e *EventLoop) Run() error {
 
 	if err := e.syncState(); err != nil {
 		fmt.Fprintf(os.Stderr, "hyprd: initial sync failed: %v\n", err)
+	}
+	if win, err := e.hypr.ActiveWindow(); err == nil && win != nil {
+		e.notices.Focus(win.Class)
 	}
 
 	scanner := bufio.NewScanner(conn)
@@ -180,8 +186,8 @@ func (e *EventLoop) handleEvent(line string) {
 		}
 
 	case "activewindow", "activewindowv2":
-		if class, _, _ := strings.Cut(data, ","); event == "activewindow" && e.state.ClearAttention(class) {
-			e.notifyWorkspace()
+		if class, _, _ := strings.Cut(data, ","); event == "activewindow" {
+			e.notices.Focus(class)
 		}
 		e.applyAccent()
 		e.state.LockLayout()
@@ -451,5 +457,5 @@ func (e *EventLoop) notifyWorkspace() {
 	if e.subs == nil {
 		return
 	}
-	e.subs.Notify("workspace", workspacePayload(e.state))
+	e.subs.Notify("workspace", workspacePayload(e.state, e.notices.Attention()))
 }

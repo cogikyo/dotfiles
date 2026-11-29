@@ -55,7 +55,7 @@ end
 alt("A", "Editor",  "hyprd three-body editor")
 alt("C", "Agents",  "hyprd three-body agents")
 alt("R", "Browser", "hyprd three-body browser")
-alt("X", "Dismiss", "dunstctl close")
+alt("X", "Dismiss", "hyprd notify dismiss")
 
 -- ├┤ tabs ├───────────────────────────────────────────────────────────────────────┤
 keyboard(split, function()

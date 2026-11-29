@@ -26,8 +26,8 @@ In the table below, domain paths are relative to `cmds/internal/hyprd/`, entrypo
 | Hyprland event → state update                      | `events.go`                                                                    |
 | Adding a new daemon command                        | add file in `wm/`, register in `daemon.go`                                     |
 | Adding a new CLI-only tool                         | add file in `cli/`, register in `main.go`                                      |
-| Notification styling and sounds                    | `config/hyprd.yaml` → `notify.*`, logic in `notify/handler.go`                 |
-| Notification activation (click or Alt+C)           | `notify/actions.go` — pending app routes + D-Bus ActionInvoked listener        |
+| Notification server, styling, and sounds           | `config/hyprd.yaml` → `notify.*`, logic in `notify/notifier.go`                |
+| Notice state, toasts, and activation               | `notify/store.go` — open notices, history, toast and focus routes              |
 | Kitty tab profiles (editor/agents/leadpier)        | `config/hyprd.yaml` → `tabs.*`, logic in `kitty/select.go` + `kitty/manage.go` |
 | Interactive session picker                         | `session/picker.go` → `Picker.Execute`                                         |
 | Firefox session snapshots                          | `browser/` — snapshot, restore, profile discovery                              |
@@ -101,7 +101,7 @@ After a monitor hotplug, hyprd re-places monocle windows and re-centers off-scre
 
 ```bash
 hyprd three-body editor      # focus/launch editor window
-hyprd three-body agents      # focus/launch agents (checks notifications first)
+hyprd three-body agents      # focus/launch agents (checks notifications first; under fullscreen, only pane notices)
 hyprd three-body browser     # focus/launch browser window
 hyprd shadow                 # toggle active/shadow slave
 hyprd shadow list            # list windows parked on shadow workspace
@@ -205,10 +205,10 @@ Startup also relaunches a lock when the compositor is locked without a client, a
 `hyprd rebuild` refuses while supervision is active; a lock requested during its restart handoff is deferred to the restarted daemon.
 
 On the first launch, the desktop cover runs after hyprd enters `lockbarrier` and before the lock client starts, with 2-second timeouts on cover helper commands.
-It saves the workspace, switches to the empty workspace 7, stops desktop GLava when on battery, tags the remaining GLava windows `lock`, pauses dunst, closes eww widgets, and applies the saved wallpaper mode.
+It saves the workspace, switches to the empty workspace 7, stops desktop GLava when on battery, tags the remaining GLava windows `lock`, holds notification toasts, closes eww widgets, and applies the saved wallpaper mode.
 The `glava-lock` rule in `config/hypr/hyprland.lua` drops tagged desktop GLava windows to 0.01 opacity.
 The opacity stays above 0 because Hyprland skips drawing a window at 0, which stops its frame callbacks and would stall GLava.
-Release removes the tag, restarts desktop GLava if the display profile wants it, restores the saved workspace, applies the saved wallpaper mode, and restores dunst and widgets.
+Release removes the tag, restarts desktop GLava if the display profile wants it, restores the saved workspace, applies the saved wallpaper mode, restores widgets, and toasts the newest held notice.
 It also reconnects the configured Bluetooth device, except when releasing the greeter's boot lock.
 Lock and release do not touch Spotify or other media players.
 
@@ -218,8 +218,8 @@ The lock UI shows the still image unless Hyprland reports that the focused works
 Until its first check returns, the lock surface on the focused monitor stays clear, and other monitors show the still; the still appears if the check fails or takes longer than 1 second.
 After the first check, each Hyprland window, workspace, monitor, and layer event shows the still and starts a new check, and a passing check hides the still again after 500 ms.
 
-The lock UI counts incoming notices that pass dunst's display rules and groups OpenCode notices under `opencode`.
-For a nonzero replacement ID, only a changed summary or body adds to the count; Grok Bot stays at one.
+The lock UI shows the `lock` tally from `hyprd subscribe notifications`: open notices per app, with OpenCode notices grouped under `opencode`.
+Grok Bot stays at one because each new Grok Bot notice replaces its open one.
 Known apps use tinted single-color SVG icons from `config/quickshell/lock/icons/`; other apps show their names.
 
 ### Browser
@@ -299,14 +299,39 @@ hyprd screenshot annotate     # region screenshot → satty annotation → clipb
 
 ```bash
 hyprd notify hook opencode            # read OpenCode notify JSON from argv/stdin
-hyprd notify dunst                    # handle Dunst script callbacks
 hyprd notify kitty-finish <command>   # emit kitty command-finish notification
-hyprd notify pane focus|rearm|end ... # handle pane notification waiter callbacks
+hyprd notify invoke <id>              # run a notice's action and focus route
+hyprd notify close <id>               # close a notice
+hyprd notify replay <id>              # rerun a closed notice's route, or focus its app; it stays closed
+hyprd notify dismiss                  # close the toast; a pinned toast only collapses (Alt+X)
+hyprd notify clear                    # close every open notice, pinned ones included
+hyprd quiet [on|off|status]           # hold toasts and silence sounds
+hyprd subscribe notifications         # stream the bell pill and lock screen feed
 ```
+
+Hyprd is the session's notification server: it owns `org.freedesktop.Notifications`, and `hyprd status` reports whether it is the `owner` or `queued` behind another server.
+`share/dbus-1/services/org.freedesktop.Notifications.service` lets D-Bus start `hyprd.service` when an app notifies before hyprd runs.
+App notices and hyprd's own notices share one store, `$XDG_STATE_HOME/hyprd/notify.json`, which keeps up to 100 open notices, the last 30 closed ones, and quiet across restarts.
+
+A notice stays open and counts in the bell until you act on it or close it, its sender closes it, or you focus the window that `notify.action_focus_apps` routes it to.
+Its toast collapses when the toast time passes; transient notices and hyprd's short feedback, such as kitty command finishes, close then instead.
+Pinned notices, such as OpenCode waits and health or setup prompts, toast until acted on or dismissed.
+Quiet, share mode, and the full lock hold new toasts; on resume, the newest held notice toasts and the rest stay open.
+Sounds play during the full lock but not under quiet or share mode.
+The bell pill shows the toast with no bell beside it; once the toast has collapsed, it shows the icon and summary of the newest open notice.
+With nothing open, or while quiet or share mode holds toasts, it shows only a bell, which is slashed under quiet.
+Hovering the pill extends the message to the left on one line and adds the count of open notices.
+A click on the pill opens a list inside it: the open notices, aligned right, then the closed ones under History.
+A second click or leaving the pill closes the list.
+With notices open, a right click on the pill closes the notice it shows, even a pinned one; with none open, a right click toggles the list.
+A middle click anywhere on the pill toggles quiet.
+In the list, a click on an open notice acts on it and closes the list, and a right click closes that notice.
+A click on a closed notice that can replay runs `hyprd notify replay` and closes the list; the notice stays closed.
+The compact bar opens the same list in the `notice-history` window, which closes when the pointer leaves it.
 
 OpenCode events are `start`, `complete`, `lane`, `idle`, `permission`, `question`, `error`, and `viewed`; `viewed` clears the pane's notices.
 The configured `lane` event shows a green 2.5-second toast and plays `civ6-notification`.
-Hyprd tags OpenCode notices with desktop-entry `opencode` and dispatches notifications and sounds while locked.
+Hyprd tags OpenCode notices with desktop-entry `opencode`, and stores them and plays their sounds while locked.
 The [TUI plugin](../../../config/opencode/plugins/README.md#hyprd) owns reminder timing; hyprd applies no idle backoff.
 
 ### System health
@@ -373,7 +398,7 @@ Used by eww widgets and OpenCode for real-time state.
 
 ```bash
 hyprd query [topic]      # get state as JSON (workspace|hidden|split|display|three-body|all)
-hyprd subscribe [...]    # stream events (workspace split view navigate)
+hyprd subscribe [...]    # stream events (workspace split view navigate notifications)
 hyprd view               # recompute which Kitty panes are in view
 ```
 
@@ -413,7 +438,7 @@ eww integration:
 
 - `background` — mpvpaper display, video, and socket; `hyprd bg` owns the mode
 - `init` — network wait and initial workspace
-- `notify` — sounds, icons, per-style appearance
+- `notify` — sounds, toast times, accent styles, focus routes, and filters
 - `displays` — [display profiles](#display-profiles)
 - `tabs` — kitty tab profiles (editor, agents, leadpier)
 - `sessions` — layouts grouped by workspace and keyed by name; `init: true` launches on boot in workspace order (at most one per workspace); `after: <session>` opens right after that init session finishes opening

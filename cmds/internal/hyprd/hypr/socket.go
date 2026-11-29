@@ -85,7 +85,11 @@ type Window struct {
 	Pid            int    `json:"pid"`
 	Mapped         bool   `json:"mapped"`
 	FocusHistoryID int    `json:"focusHistoryID"`
+	Fullscreen     int    `json:"fullscreen"`
 }
+
+// Covering reports true fullscreen, which draws over top-layer surfaces such as eww; a maximized window does not.
+func (w *Window) Covering() bool { return w.Fullscreen&2 != 0 }
 
 // WsRef is a workspace id/name pair embedded in other Hyprland types.
 type WsRef struct {

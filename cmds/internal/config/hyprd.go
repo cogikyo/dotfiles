@@ -238,14 +238,16 @@ type ShadowConfig struct {
 
 // NotifyConfig defines notification routing, presentation, and sound policy.
 type NotifyConfig struct {
-	DefaultVolume       int                    `yaml:"default_volume"`        // percentage (100 = paplay 65536)
-	Styles              map[string]VisualStyle `yaml:"styles"`                // named color themes for dunst hints
-	AgentEvents         map[string]AgentEvent  `yaml:"agent_events"`          // event class -> style + sound + timing
-	UrgencySounds       map[string]string      `yaml:"urgency_sounds"`        // urgency -> sound name (or "none")
-	AppSounds           map[string]string      `yaml:"app_sounds"`            // app name -> sound name; takes precedence over urgency
-	ActionFocusApps     map[string]FocusTarget `yaml:"action_focus_apps"`     // dunst app name or desktop-entry -> window focused when its notification is activated
-	SilentApps          []string               `yaml:"silent_apps"`           // external app names that suppress sound entirely
-	KittySilentPatterns []string               `yaml:"kitty_silent_patterns"` // substrings in kitty notification content that suppress sound
+	DefaultVolume       int                      `yaml:"default_volume"`        // percentage (100 = paplay 65536)
+	Styles              map[string]VisualStyle   `yaml:"styles"`                // named accents for notices
+	Urgency             map[string]UrgencyPolicy `yaml:"urgency"`               // urgency -> style, toast, and sound for app notices
+	AgentEvents         map[string]AgentEvent    `yaml:"agent_events"`          // event class -> style + sound + timing
+	AppSounds           map[string]string        `yaml:"app_sounds"`            // app name -> sound name; takes precedence over urgency
+	ActionFocusApps     map[string]FocusTarget   `yaml:"action_focus_apps"`     // app name or desktop-entry -> window focused when its notice is activated
+	StackApps           []string                 `yaml:"stack_apps"`            // apps whose newest notice replaces their open one
+	Hidden              map[string][]string      `yaml:"hidden"`                // app -> summary substrings that drop a notice entirely
+	SilentApps          []string                 `yaml:"silent_apps"`           // external app names that suppress sound entirely
+	KittySilentPatterns []string                 `yaml:"kitty_silent_patterns"` // substrings in kitty notification content that suppress sound
 }
 
 // FocusTarget names the window a notification activation should focus.
@@ -258,11 +260,16 @@ type FocusTarget struct {
 	Title     string `yaml:"title"`
 }
 
-// VisualStyle defines dunst color hints for a notification theme.
+// VisualStyle is a notice accent: the eww pill's text color and the recolored workspace icon.
 type VisualStyle struct {
-	Background string `yaml:"background"`
 	Foreground string `yaml:"foreground"`
-	Frame      string `yaml:"frame"`
+}
+
+// UrgencyPolicy styles app notices of one urgency.
+type UrgencyPolicy struct {
+	Style string `yaml:"style"`
+	Toast int    `yaml:"toast"` // ms a notice toasts when its sender leaves the timeout to the server
+	Sound string `yaml:"sound"` // sound name, or "none"
 }
 
 // AgentEvent binds a visual style to sound and timing for an agent event class.
@@ -270,44 +277,7 @@ type AgentEvent struct {
 	Style   string `yaml:"style"`
 	Sound   string `yaml:"sound"`
 	Volume  int    `yaml:"volume"`  // percentage (100 = paplay 65536); 0 defers to default_volume
-	Timeout int    `yaml:"timeout"` // ms; 0 means persistent
-}
-
-// ResolvedStyle flattens an AgentEvent and its VisualStyle for notification dispatch.
-type ResolvedStyle struct {
-	Sound      string
-	Volume     int
-	Timeout    int
-	Urgency    string
-	Persistent bool
-	Background string
-	Foreground string
-	Frame      string
-}
-
-// ResolveEvent combines an AgentEvent with its VisualStyle into a dispatch-ready struct.
-func (c *NotifyConfig) ResolveEvent(name string) ResolvedStyle {
-	event, ok := c.AgentEvents[name]
-	if !ok {
-		return ResolvedStyle{}
-	}
-	visual := c.Styles[event.Style]
-
-	urgency := "normal"
-	if event.Timeout > 0 {
-		urgency = "critical"
-	}
-
-	return ResolvedStyle{
-		Sound:      event.Sound,
-		Volume:     event.Volume,
-		Timeout:    event.Timeout,
-		Urgency:    urgency,
-		Persistent: event.Timeout == 0,
-		Background: visual.Background,
-		Foreground: visual.Foreground,
-		Frame:      visual.Frame,
-	}
+	Timeout int    `yaml:"timeout"` // toast ms, after which the notice closes; 0 pins it until acted on
 }
 
 // ╭──────────────────────────────────────────────────────────────────────────────╮

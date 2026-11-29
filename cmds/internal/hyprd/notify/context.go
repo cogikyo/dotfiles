@@ -1,86 +1,126 @@
 package notify
 
 import (
-	"bytes"
 	"context"
+	"errors"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
 	"dotfiles/cmds/internal/config"
 	"dotfiles/cmds/internal/hyprd/kitty"
 	"dotfiles/cmds/internal/hyprd/wm"
-	"errors"
-	"fmt"
-	"hash/fnv"
-	"os"
-	"path/filepath"
-	"regexp"
-	"slices"
-	"strconv"
-	"strings"
 )
 
-var rootFill = regexp.MustCompile(`\sfill="[^"]*"`)
+var opencodeTitles = map[string]string{
+	"start":      "Working",
+	"complete":   "Jobs done",
+	"lane":       "Lane done",
+	"idle":       "Waiting for input",
+	"permission": "Permission needed",
+	"question":   "Question asked",
+	"error":      "Session error",
+}
 
-func (n *Notifier) resolveContext(req NotifyRequest, fallbackApp string) *kittyContext {
-	ctx := &kittyContext{
-		PID:      req.KittyPID,
-		WindowID: req.KittyWindowID,
-		App:      strings.TrimSpace(req.App),
-	}
+// Request is a hook event that the CLI or the OpenCode plugin sends over the hyprd socket.
+type Request struct {
+	Source               string `json:"source"`
+	Event                string `json:"event"`
+	App                  string `json:"app,omitempty"`
+	Command              string `json:"command,omitempty"`
+	Message              string `json:"message,omitempty"`
+	LastAssistantMessage string `json:"last_assistant_message,omitempty"`
+	KittyPID             int    `json:"kitty_pid,omitempty"`
+	KittyWindowID        int    `json:"kitty_window_id,omitempty"`
+}
 
-	if ctx.PID == 0 && usesKittyEnv(req.Source) {
-		ctx.PID = envInt("KITTY_PID")
-	}
-	if ctx.WindowID == 0 && usesKittyEnv(req.Source) {
-		ctx.WindowID = envInt("KITTY_WINDOW_ID")
-	}
+type kittyContext struct {
+	PID         int
+	WindowID    int
+	TabID       string
+	WorkspaceID int
+	App         string
+}
 
-	if ctx.PID == 0 && usesKittyEnv(req.Source) && allowKittyScanFallback(req.Source) {
-		if found := n.findKittyContext([]string{req.Source}); found != nil {
-			ctx = found
+// Hook handles a hook event; a viewed ack applies at once so it orders against notices still resolving.
+func (n *Notifier) Hook(req Request) error {
+	switch {
+	case req.Source == "opencode" && req.Event == "viewed":
+		if req.KittyPID > 0 && req.KittyWindowID > 0 {
+			n.store.Ack(req.KittyPID, req.KittyWindowID)
 		}
+	case req.Source == "opencode":
+		if _, ok := opencodeTitles[req.Event]; !ok {
+			return errors.New("unknown opencode event: " + req.Event)
+		}
+		birth := n.store.Stamp()
+		go n.opencode(req, birth)
+	case req.Source == "kitty":
+		command := strings.TrimSpace(req.Command)
+		if command == "" || strings.HasPrefix(command, "opencode") {
+			return nil
+		}
+		n.store.Post(&Notice{
+			App:       "kitty",
+			Summary:   "\uf253 Finished",
+			Body:      clip(command, 1024),
+			Urgency:   Normal,
+			Hold:      5 * time.Second,
+			Transient: true,
+		}, 0)
+	default:
+		return errors.New("unknown notify source: " + req.Source)
 	}
+	return nil
+}
 
+func (n *Notifier) opencode(req Request, birth uint64) {
+	ctx := n.resolveContext(req)
+	if ctx.PID <= 0 || ctx.WindowID <= 0 || ctx.App == "" || strings.EqualFold(ctx.App, "opencode") {
+		return
+	}
+	message := req.Message
+	if req.Event == "complete" {
+		message = req.LastAssistantMessage
+	}
+	cfg := &n.config().Notify
+	event := cfg.AgentEvents[req.Event]
+	notice := &Notice{
+		App:     ctx.App,
+		Entry:   "opencode",
+		Summary: preferredSummary(message, opencodeTitles[req.Event], 80),
+		Icon:    workspaceIcon(ctx.WorkspaceID),
+		Urgency: Normal,
+		Style:   event.Style,
+		Route:   &Route{Kind: RoutePane, PID: ctx.PID, Window: ctx.WindowID},
+		Key:     "pane:" + strconv.Itoa(ctx.PID) + ":" + strconv.Itoa(ctx.WindowID) + ":" + req.Event,
+		Hold:    time.Duration(event.Timeout) * time.Millisecond,
+	}
+	notice.Transient = notice.Hold > 0
+	if _, fresh := n.store.Post(notice, birth); fresh {
+		n.play(event.Sound, event.Volume)
+	}
+}
+
+func (n *Notifier) resolveContext(req Request) *kittyContext {
+	ctx := &kittyContext{PID: req.KittyPID, WindowID: req.KittyWindowID, App: strings.TrimSpace(req.App)}
 	if ctx.PID > 0 {
 		ctx.WorkspaceID = n.hypr.WorkspaceForPID(ctx.PID)
 	}
 	if ctx.PID > 0 && ctx.WindowID > 0 {
-		ctx.TabID, ctx.App = n.tabContext(ctx.PID, ctx.WindowID)
+		ctx.TabID, ctx.App = tabContext(ctx.PID, ctx.WindowID)
 	}
 	if ctx.WorkspaceID == 0 {
-		ctx.WorkspaceID = n.activeWorkspaceID()
-	}
-	if ctx.App == "" {
-		ctx.App = fallbackApp
+		if ws, err := n.hypr.ActiveWorkspace(); err == nil {
+			ctx.WorkspaceID = ws
+		}
 	}
 	return ctx
 }
 
-func allowKittyScanFallback(source string) bool {
-	// OpenCode can have multiple concurrent sessions. Guessing by foreground
-	// process can attach a notification to the wrong tab, so require explicit
-	// kitty metadata from the plugin for focus actions.
-	return source != "opencode"
-}
-
-func usesKittyEnv(source string) bool {
-	switch source {
-	case "opencode":
-		return true
-	default:
-		return false
-	}
-}
-
-func (n *Notifier) activeWorkspaceID() int {
-	wsID, err := n.hypr.ActiveWorkspace()
-	if err != nil {
-		return 0
-	}
-	return wsID
-}
-
-func (n *Notifier) tabContext(pid, windowID int) (string, string) {
-	client := kitty.NewClient(pid)
-	windows, err := client.FullState(context.Background())
+func tabContext(pid, windowID int) (string, string) {
+	windows, err := kitty.NewClient(pid).FullState(context.Background())
 	if err != nil {
 		return "", ""
 	}
@@ -88,11 +128,7 @@ func (n *Notifier) tabContext(pid, windowID int) (string, string) {
 		for _, tab := range win.Tabs {
 			for _, pane := range tab.Windows {
 				if pane.ID == windowID {
-					tabID := ""
-					if pane.Env != nil {
-						tabID = pane.Env["KITTY_TAB_ID"]
-					}
-					return tabID, tabIcon(tab.Title)
+					return pane.Env["KITTY_TAB_ID"], tabIcon(tab.Title)
 				}
 			}
 		}
@@ -100,171 +136,20 @@ func (n *Notifier) tabContext(pid, windowID int) (string, string) {
 	return "", ""
 }
 
-// findKittyContext scans kitty control sockets for a foreground process matching any of the given names.
-func (n *Notifier) findKittyContext(processes []string) *kittyContext {
-	matches := func(cmdline []string) bool {
-		for _, part := range cmdline {
-			lower := strings.ToLower(part)
-			for _, process := range processes {
-				if process != "" && strings.Contains(lower, strings.ToLower(process)) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-
-	paths, err := filepath.Glob("/tmp/kitty-*")
-	if err != nil {
-		return nil
-	}
-
-	var best *kittyContext
-	bestScore := -1
-
-	for _, path := range paths {
-		info, err := os.Stat(path)
-		if err != nil || info.Mode()&os.ModeSocket == 0 {
-			continue
-		}
-
-		pid, err := strconv.Atoi(strings.TrimPrefix(filepath.Base(path), "kitty-"))
-		if err != nil {
-			continue
-		}
-
-		client := kitty.NewClient(pid)
-		windows, err := client.FullState(context.Background())
-		if err != nil {
-			continue
-		}
-
-		for _, win := range windows {
-			for _, tab := range win.Tabs {
-				for _, pane := range tab.Windows {
-					for _, proc := range pane.ForegroundProcesses {
-						if matches(proc.Cmdline) {
-							goto matched
-						}
-					}
-					continue
-				matched:
-					score := 0
-					if tab.IsFocused {
-						score++
-					}
-					if pane.IsFocused {
-						score += 2
-					}
-					if score > bestScore {
-						bestScore = score
-						best = &kittyContext{
-							PID:         pid,
-							WindowID:    pane.ID,
-							TabID:       pane.Env["KITTY_TAB_ID"],
-							WorkspaceID: n.hypr.WorkspaceForPID(pid),
-							App:         tabIcon(tab.Title),
-						}
-					}
-				}
-			}
-		}
-	}
-
-	return best
-}
-
-// workspaceIconPath writes the workspace's symbolic master recolored to color under the runtime dir and returns that path.
-//
-// The master's root <svg> element carries the only fill, so replacing it recolors the whole icon.
-func (n *Notifier) workspaceIconPath(ctx *kittyContext, color string) string {
-	if ctx == nil {
-		return ""
-	}
-	name := workspaceIcons[ctx.WorkspaceID]
-	hex := strings.TrimPrefix(color, "#")
-	if len(hex) == 8 {
-		hex = hex[:6]
-	}
-	if name == "" || len(hex) != 6 {
-		return ""
-	}
-
-	master, err := os.ReadFile(filepath.Join(config.ExpandPath(iconsDir), "ws-"+name+"-symbolic.svg"))
-	if err != nil {
-		return ""
-	}
-	start := bytes.Index(master, []byte("<svg"))
-	end := bytes.IndexByte(master[max(start, 0):], '>')
-	if start < 0 || end < 0 {
-		logf("icon %s: no root <svg> tag", name)
-		return ""
-	}
-	fill := rootFill.FindIndex(master[start : start+end])
-	if fill == nil {
-		logf("icon %s: root <svg> has no fill", name)
-		return ""
-	}
-	icon := slices.Concat(master[:start+fill[0]+1], []byte(`fill="#`+hex+`"`), master[start+fill[1]:])
-
-	runtime := os.Getenv("XDG_RUNTIME_DIR")
-	if runtime == "" {
-		logf("icon %s: XDG_RUNTIME_DIR is unset", name)
-		return ""
-	}
-	dir := filepath.Join(runtime, "hyprd", "icons")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		logf("icon %s: %v", name, err)
-		return ""
-	}
-	path := filepath.Join(dir, "ws-"+name+"-"+hex+".svg")
-	tmp, err := os.CreateTemp(dir, ".ws-*.svg")
-	if err != nil {
-		logf("icon %s: %v", name, err)
-		return ""
-	}
-	_, err = tmp.Write(icon)
-	err = errors.Join(err, tmp.Close())
-	if err == nil {
-		err = os.Rename(tmp.Name(), path)
-	}
-	if err != nil {
-		_ = os.Remove(tmp.Name())
-		logf("icon %s: %v", name, err)
-		return ""
-	}
-	return path
-}
-
-func (n *Notifier) focusContext(ctx *kittyContext) {
-	if ctx == nil {
-		return
-	}
-
-	if ctx.PID > 0 {
-		_ = wm.NewThreeBody(n.hypr, n.state).ShowPane(context.Background(), ctx.PID, ctx.WindowID, ctx.TabID)
+func (n *Notifier) focusPane(pid, window int) {
+	tabID, _ := tabContext(pid, window)
+	if err := wm.NewThreeBody(n.hypr, n.state).ShowPane(context.Background(), pid, window, tabID); err != nil {
+		logf("focus pane pid=%d window=%d: %v", pid, window, err)
 	}
 }
 
-func paneNotificationID(ctx *kittyContext) int {
-	if ctx == nil || ctx.PID <= 0 || ctx.WindowID <= 0 {
-		return 0
+// workspaceIcon returns the workspace's symbolic icon, which the pill recolors to the notice's accent.
+func workspaceIcon(ws int) string {
+	name := workspaceIcons[ws]
+	if name == "" {
+		return ""
 	}
-	return 100000 + ctx.PID*1000 + ctx.WindowID
-}
-
-func replacementNotificationID(ctx *kittyContext, group string) int {
-	if paneNotificationID(ctx) == 0 {
-		return 0
-	}
-	group = strings.TrimSpace(group)
-	if group == "" {
-		group = "default"
-	}
-
-	h := fnv.New32a()
-	_, _ = fmt.Fprintf(h, "%d:%d:%s", ctx.PID, ctx.WindowID, group)
-	return 100000 + int(h.Sum32()%2000000000)
+	return resolveIcon(filepath.Join(config.ExpandPath(iconsDir), "ws-"+name+"-symbolic.svg"))
 }
 
 func preferredSummary(primary, fallback string, max int) string {
@@ -275,14 +160,7 @@ func preferredSummary(primary, fallback string, max int) string {
 	if text == "" {
 		text = sanitizeLine(fallback)
 	}
-	if text == "" {
-		return ""
-	}
-	runes := []rune(text)
-	if len(runes) > max {
-		return string(runes[:max])
-	}
-	return text
+	return clip(text, max)
 }
 
 func isSDKSummaryMarker(text string) bool {

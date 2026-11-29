@@ -4,17 +4,14 @@ import (
 	"cmp"
 	"context"
 	"dotfiles/cmds/internal/config"
-	"dotfiles/cmds/internal/hyprd/detach"
 	"dotfiles/cmds/internal/hyprd/health"
 	"dotfiles/cmds/internal/hyprd/kitty"
 	notifypkg "dotfiles/cmds/internal/hyprd/notify"
 	"dotfiles/cmds/internal/hyprd/wm"
 	"errors"
 	"fmt"
-	"html"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -42,12 +39,14 @@ func (d *Daemon) startHealth() (stop func()) {
 	}
 }
 
+const errHealthUnavailable = "error: health monitor unavailable"
+
 func (d *Daemon) handleHealth(arg string) string {
-	if d.health == nil {
-		return "error: health monitor unavailable"
-	}
 	if fields := strings.Fields(arg); len(fields) > 0 && fields[0] == "investigate" {
 		return d.handleInvestigate(fields[1:])
+	}
+	if d.health == nil {
+		return errHealthUnavailable
 	}
 	window := health.Window
 	if arg != "" {
@@ -78,6 +77,9 @@ func (d *Daemon) handleHealth(arg string) string {
 }
 
 func (d *Daemon) handleInvestigate(args []string) string {
+	if d.health == nil {
+		return errHealthUnavailable
+	}
 	var ids []string
 	dryRun := false
 	for _, arg := range args {
@@ -103,7 +105,7 @@ func (d *Daemon) handleInvestigate(args []string) string {
 	go func() {
 		if err := d.investigate(plan); err != nil {
 			fmt.Fprintf(os.Stderr, "hyprd health: investigate: %v\n", err)
-			d.notify("hyprd", "normal", "Health investigation failed", err.Error())
+			d.notices.Send("hyprd", "normal", "Health investigation failed", err.Error())
 		}
 	}()
 	return "investigating " + strings.Join(findingIDs(found), " ")
@@ -116,28 +118,11 @@ func (d *Daemon) healthOpened(ctx context.Context, found []health.Finding) {
 	}
 	lines := make([]string, len(found))
 	for i, f := range found {
-		lines[i] = html.EscapeString(f.Summary)
+		lines[i] = f.Summary
 	}
-	notifier := notifypkg.NewNotifier(d.hypr, d.state, d.config.Load(), d.notifyWorkspace)
-	ids := findingIDs(found)
-	args := append(append([]string{strconv.Itoa(len(ids))}, ids...),
-		notifier.PromptArgs("health", "normal", title, strings.Join(lines, "\n"), "Investigate")...)
-	if err := detach.Unit(ctx, "health-prompt", healthPrompt, args...); err != nil {
-		fmt.Fprintf(os.Stderr, "hyprd health: notify: %v\n", err)
-	}
+	d.notices.Prompt("health", "health", notifypkg.Normal, title, strings.Join(lines, "\n"), "Investigate",
+		notifypkg.Route{Kind: notifypkg.RouteHealth, IDs: findingIDs(found)})
 }
-
-// healthPrompt takes n, n finding IDs, then dunstify args; the loop keeps only the IDs.
-const healthPrompt = `n=$1
-shift
-[ "$(shift "$n"; dunstify "$@")" = default ] || exit 0
-i=0
-for arg do
-	shift
-	if [ "$i" -lt "$n" ]; then set -- "$@" "$arg"; fi
-	i=$((i + 1))
-done
-exec hyprd health investigate "$@"`
 
 type investigation struct {
 	workspace int

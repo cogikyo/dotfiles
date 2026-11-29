@@ -2,11 +2,11 @@ package session
 
 import (
 	"dotfiles/cmds/internal/hyprd/hypr"
+	"dotfiles/cmds/internal/hyprd/notify"
 	"dotfiles/cmds/internal/hyprd/state"
 	"dotfiles/cmds/internal/hyprd/windows"
 	"dotfiles/cmds/internal/hyprd/wm"
 	"fmt"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -14,14 +14,15 @@ import (
 
 // Share serializes display and screen-share changes to outer gaps.
 type Share struct {
-	hypr  *hypr.Client
-	state *state.State
-	lock  *Lock
-	mu    sync.Mutex
+	hypr    *hypr.Client
+	state   *state.State
+	lock    *Lock
+	notices *notify.Notifier
+	mu      sync.Mutex
 }
 
-func NewShare(h *hypr.Client, s *state.State, lock *Lock) *Share {
-	return &Share{hypr: h, state: s, lock: lock}
+func NewShare(h *hypr.Client, s *state.State, lock *Lock, notices *notify.Notifier) *Share {
+	return &Share{hypr: h, state: s, lock: lock, notices: notices}
 }
 
 // Execute toggles screen-share mode by default, with explicit on/off/status verbs for scripts.
@@ -58,8 +59,7 @@ func (s *Share) enter() (string, error) {
 	}
 	splitErr := s.retuneSplit()
 
-	runCommand("dunstctl", "close-all")
-	runCommand("dunstctl", "set-paused", "true")
+	s.notices.Sync()
 	startDetached("ewwd", "close")
 	SyncGLava(s.state, s.lock.Locked())
 
@@ -74,9 +74,7 @@ func (s *Share) exit() (string, error) {
 
 	startDetached("ewwd", "restore")
 	SyncGLava(s.state, s.lock.Locked())
-	time.AfterFunc(time.Second, func() {
-		runCommand("dunstctl", "set-paused", "false")
-	})
+	time.AfterFunc(time.Second, s.notices.Sync)
 
 	return withSplitErr("share: off", splitErr), nil
 }
@@ -121,12 +119,4 @@ func (s *Share) switchGaps(on bool) error {
 		return fmt.Errorf("share: %w", err)
 	}
 	return nil
-}
-
-func runCommand(name string, args ...string) error {
-	out, err := exec.Command(name, args...).CombinedOutput()
-	if err != nil && len(out) > 0 {
-		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return err
 }

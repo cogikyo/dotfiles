@@ -51,6 +51,7 @@ type Daemon struct {
 	pickerCtl *session.Picker
 	accentCtl *Accent
 	opencode  *opencodepkg.Controller
+	notices   *notifypkg.Notifier
 	views     *kitty.Tracker
 	view      *View
 	health    *health.Monitor
@@ -77,23 +78,18 @@ func New() (*Daemon, error) {
 		restartCh: make(chan struct{}, 1),
 	}
 	d.config.Store(&cfg)
-	d.lockCtl.SetNotify(d.notify)
+	d.notices = notifypkg.New(hyprClient, stateStore, d.config.Load, lockCtl.Blackout)
+	d.notices.OnChange = d.publishNotices
+	d.notices.Run = d.runRoute
+	d.lockCtl.SetNotices(d.notices)
 	if err := d.lockCtl.Adopt(); err != nil {
 		return nil, fmt.Errorf("adopt lock: %w", err)
 	}
 	d.views = kitty.NewTracker(hyprClient)
 	d.opencode = opencodepkg.New(d.views, func(title, body string) {
-		notifier := notifypkg.NewNotifier(d.hypr, d.state, d.config.Load(), d.notifyWorkspace)
-		if err := notifier.Handle(notifypkg.NotifyRequest{
-			Source:  "send",
-			App:     "hyprd",
-			Summary: title,
-			Body:    body,
-		}); err != nil {
-			fmt.Fprintf(os.Stderr, "hyprd opencode notify: %v\n", err)
-		}
+		d.notices.Send("hyprd", "normal", title, body)
 	})
-	d.shareCtl = session.NewShare(hyprClient, stateStore, lockCtl)
+	d.shareCtl = session.NewShare(hyprClient, stateStore, lockCtl, d.notices)
 	if d.health, err = health.New(d.healthOpened); err != nil {
 		fmt.Fprintf(os.Stderr, "hyprd health: %v\n", err)
 	}
@@ -117,8 +113,11 @@ func (d *Daemon) Run() error {
 		return err
 	}
 	fmt.Printf("hyprd: listening on %s\n", SocketPath)
+	if err := d.notices.Start(); err != nil {
+		fmt.Fprintf(os.Stderr, "hyprd: notifications: %v\n", err)
+	}
 
-	events := NewEventLoop(d.hypr, d.state, d.shareCtl, d.server.Subs, d.accentCtl, d.view, d.server.Done())
+	events := NewEventLoop(d.hypr, d.state, d.shareCtl, d.notices, d.server.Subs, d.accentCtl, d.view, d.server.Done())
 	go func() {
 		if err := events.Run(); err != nil {
 			fmt.Fprintf(os.Stderr, "hyprd: event loop error: %v\n", err)
@@ -140,12 +139,14 @@ func (d *Daemon) Run() error {
 	case sig := <-sigCh:
 		fmt.Printf("\nhyprd: received %s, shutting down\n", sig)
 		stopHealth()
+		d.notices.Stop()
 		d.server.Shutdown()
 		return nil
 	case <-d.restartCh:
 		time.Sleep(50 * time.Millisecond)
 		fmt.Println("hyprd: restarting...")
 		stopHealth()
+		d.notices.Stop()
 		d.server.Shutdown()
 		return d.execSelf()
 	}
@@ -154,7 +155,11 @@ func (d *Daemon) Run() error {
 // sendInitialState seeds a new subscriber with current values so eww widgets don't flicker.
 func (d *Daemon) sendInitialState(sub *daemon.Subscriber, topics []string) {
 	if sub.WantsTopic("workspace") {
-		sub.SendEvent("workspace", workspacePayload(d.state))
+		sub.SendEvent("workspace", workspacePayload(d.state, d.notices.Attention()))
+	}
+
+	if sub.WantsTopic("notifications") {
+		sub.SendEvent("notifications", d.notices.View())
 	}
 
 	if sub.WantsTopic("split") {
@@ -273,7 +278,7 @@ func (d *Daemon) handleCommand(command string) string {
 		if arg == "" {
 			return "error: workspace target required"
 		}
-		ws := wm.NewWS(d.hypr, d.state)
+		ws := wm.NewWS(d.hypr, d.state, d.notices.Attention())
 		result, err := ws.Execute(arg)
 		if err != nil {
 			return fmt.Sprintf("error: %v", err)
@@ -374,7 +379,13 @@ func (d *Daemon) handleCommand(command string) string {
 	case "project":
 		return d.handleProject(arg)
 	case "notify":
-		return d.handleNotify(arg)
+		return d.notices.Handle(arg)
+	case "quiet":
+		result, err := d.notices.Quiet(arg)
+		if err != nil {
+			return fmt.Sprintf("error: %v", err)
+		}
+		return result
 	case "accent":
 		result, err := d.accentCtl.Execute(arg)
 		if err != nil {
@@ -464,12 +475,9 @@ func (d *Daemon) handleThreeBody(arg string) string {
 		return "usage: three-body {editor|agents|browser}"
 	}
 	if name == "agents" {
-		notifier := notifypkg.NewNotifier(d.hypr, d.state, d.config.Load(), d.notifyWorkspace)
-		result, handled, err := notifier.ActivateDisplayed()
-		if err != nil {
-			return fmt.Sprintf("error: %v", err)
-		}
-		if handled {
+		active, err := d.hypr.ActiveWindow()
+		covered := err == nil && active != nil && active.Covering()
+		if result, ok := d.notices.Activate(!covered); ok {
 			return result
 		}
 	}
@@ -505,29 +513,32 @@ func (d *Daemon) handleBrowser(arg string) string {
 	return result
 }
 
-func (d *Daemon) handleNotify(arg string) string {
-	notifier := notifypkg.NewNotifier(d.hypr, d.state, d.config.Load(), d.notifyWorkspace)
-	if pane, ok := strings.CutPrefix(arg, "pane "); ok {
-		return notifier.Pane(pane)
-	}
-
-	var req notifypkg.NotifyRequest
-	if err := json.Unmarshal([]byte(arg), &req); err != nil {
-		return fmt.Sprintf("error: parse notify request: %v", err)
-	}
-
-	req = notifier.Prepare(req)
-	if !notifier.CanDispatch(req) {
-		return "missing-context"
-	}
-
-	go func() {
-		if err := notifier.Handle(req); err != nil {
-			fmt.Fprintf(os.Stderr, "hyprd notify: %v\n", err)
+// runRoute performs the notice routes that belong to the daemon rather than the window manager.
+func (d *Daemon) runRoute(r notifypkg.Route) {
+	switch r.Kind {
+	case notifypkg.RouteHealth:
+		if msg, failed := strings.CutPrefix(d.handleInvestigate(r.IDs), "error: "); failed {
+			fmt.Fprintf(os.Stderr, "hyprd notify: health: %s\n", msg)
+			d.notices.Send("hyprd", "normal", "Health investigation failed", msg)
 		}
-	}()
+	case notifypkg.RouteSetup:
+		cmd, err := session.SetupCommand()
+		if err == nil {
+			err = d.hypr.Exec(cmd)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "hyprd notify: setup: %v\n", err)
+		}
+	}
+}
 
-	return "ok"
+// publishNotices sends the notification feed and the workspace attention it derives.
+func (d *Daemon) publishNotices() {
+	if d.server == nil || d.server.Subs == nil {
+		return
+	}
+	d.server.Subs.Notify("notifications", d.notices.View())
+	d.notifyWorkspace()
 }
 
 // handleRebuild uses shared gobuild settings and schedules an in-place restart after the binary swap.
@@ -654,20 +665,7 @@ func (d *Daemon) handleProject(arg string) string {
 }
 
 func (d *Daemon) newInit() *session.Init {
-	init := session.NewInit(d.hypr, d.state, d.lockCtl, d.shareCtl)
-	init.SetNotify(d.notify)
-	return init
-}
-
-func (d *Daemon) notify(app, urgency, title, body string) {
-	notifier := notifypkg.NewNotifier(d.hypr, d.state, d.config.Load(), d.notifyWorkspace)
-	notifier.Handle(notifypkg.NotifyRequest{
-		Source:  "send",
-		App:     app,
-		Urgency: urgency,
-		Summary: title,
-		Body:    body,
-	})
+	return session.NewInit(d.hypr, d.state, d.lockCtl, d.shareCtl, d.notices)
 }
 
 // watchConfig hot-reloads ~/dotfiles/cmds/config/hyprd.yaml on change.
@@ -737,7 +735,7 @@ func (d *Daemon) watchConfig(done <-chan struct{}) {
 func (d *Daemon) query(topic string) (string, error) {
 	switch topic {
 	case "workspace":
-		data := workspacePayload(d.state)
+		data := workspacePayload(d.state, d.notices.Attention())
 		jsonData, err := json.Marshal(data)
 		return string(jsonData), err
 
@@ -786,10 +784,10 @@ func (d *Daemon) query(topic string) (string, error) {
 	}
 }
 
-func workspacePayload(s *state.State) map[string]any {
+// workspacePayload takes attention, the lowercased classes that open notices route focus to.
+func workspacePayload(s *state.State, attention []string) map[string]any {
 	current := s.GetWorkspace()
 	occupied := s.GetOccupied()
-	attention := s.GetAttention()
 
 	return map[string]any{
 		"current":       current,
@@ -815,5 +813,5 @@ func (d *Daemon) notifyWorkspace() {
 	if d.server == nil || d.server.Subs == nil {
 		return
 	}
-	d.server.Subs.Notify("workspace", workspacePayload(d.state))
+	d.server.Subs.Notify("workspace", workspacePayload(d.state, d.notices.Attention()))
 }

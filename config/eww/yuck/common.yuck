@@ -24,12 +24,14 @@
   )
 )
 
-(defwidget slide-n-fade [direction bool]
+(defwidget slide-n-fade [direction bool ?duration]
   (revealer
     :transition "slide${direction}"
+    :duration {duration == "" ? "500ms" : duration}
     :reveal bool
     (revealer
       :transition "crossfade"
+      :duration {duration == "" ? "500ms" : duration}
       :reveal bool
       (children)
     )

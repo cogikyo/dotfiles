@@ -22,7 +22,7 @@ type TimerState struct {
 	AlarmActive bool   `json:"alarm_active"`
 }
 
-// Timer runs two independent minute-granularity countdowns with dunstify notifications.
+// Timer runs two independent minute-granularity countdowns with notify-send notifications.
 //
 // Action-driven: Start emits one snapshot and blocks; transitions flow through HandleAction.
 type Timer struct {
@@ -192,13 +192,13 @@ func (t *Timer) handleTimerAction(args []string) (string, error) {
 			t.timerRunning = true
 			t.timerStop = make(chan struct{})
 			go t.timerCountdownLoop()
-			t.notifyDunst("attention", " timer started", 3000, "low")
+			t.post("attention", " timer started", 3000, "low")
 		}
 
 	case "reset":
 		t.stopTimerCountdownLocked()
 		t.resetTimerValues()
-		t.notifyDunst("", " timer reset", 1000, "low")
+		t.post("", " timer reset", 1000, "low")
 
 	case "up", "down":
 		if len(args) < 2 {
@@ -245,13 +245,13 @@ func (t *Timer) handleAlarmAction(args []string) (string, error) {
 			t.alarmRunning = true
 			t.alarmStop = make(chan struct{})
 			go t.alarmCountdownLoop()
-			t.notifyDunst("attention", "󰀠 alarm started", 3000, "low")
+			t.post("attention", "󰀠 alarm started", 3000, "low")
 		}
 
 	case "reset":
 		t.stopAlarmCountdownLocked()
 		t.resetAlarmValues()
-		t.notifyDunst("", "󰹱 alarm reset", 1000, "low")
+		t.post("", "󰹱 alarm reset", 1000, "low")
 
 	case "up", "down":
 		if len(args) < 2 {
@@ -357,7 +357,7 @@ func (t *Timer) timerCountdownLoop() {
 			return false
 		},
 		func() {
-			t.notifyDunst("timer", " timer done!", 0, "normal")
+			t.post("timer", " timer done!", 0, "normal")
 			t.updateAndNotify()
 		},
 	)
@@ -376,7 +376,7 @@ func (t *Timer) alarmCountdownLoop() {
 			return false
 		},
 		func() {
-			t.notifyDunst("timer", "󰀠 alarm done!", 0, "normal")
+			t.post("timer", "󰀠 alarm done!", 0, "normal")
 			t.resetAlarmValues()
 			t.updateAndNotify()
 		},
@@ -413,21 +413,21 @@ func (t *Timer) stopAlarmCountdownLocked() {
 	}
 }
 
-// notifyDunst posts a dunstify notification.
-func (t *Timer) notifyDunst(appName, message string, timeoutMs int, urgency string) {
+// post sends a notification; a positive timeout marks short feedback that closes when its toast ends.
+func (t *Timer) post(appName, message string, timeoutMs int, urgency string) {
 	args := []string{}
 	if appName != "" {
-		args = append(args, "-a", appName)
+		args = append(args, "--app-name="+appName)
 	}
 	if timeoutMs > 0 {
-		args = append(args, "-t", strconv.Itoa(timeoutMs))
+		args = append(args, "--expire-time="+strconv.Itoa(timeoutMs), "--transient")
 	}
 	if urgency != "" {
-		args = append(args, "-u", urgency)
+		args = append(args, "--urgency="+urgency)
 	}
 	args = append(args, "--", message)
 
-	if err := exec.Command("dunstify", args...).Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "ewwd: dunstify error: %v\n", err)
+	if err := exec.Command("notify-send", args...).Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "ewwd: notify-send: %v\n", err)
 	}
 }

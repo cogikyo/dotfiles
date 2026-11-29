@@ -14,11 +14,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"dotfiles/cmds/internal/hyprd/detach"
 	"dotfiles/cmds/internal/hyprd/hypr"
+	"dotfiles/cmds/internal/hyprd/notify"
 	"dotfiles/cmds/internal/hyprd/state"
 )
 
@@ -61,7 +63,8 @@ type Lock struct {
 	running     func() bool
 	stopForeign func()
 	endSession  func() error
-	notify      NotifyFunc
+	notices     *notify.Notifier
+	blackout    atomic.Bool
 	intent      string
 	mu          sync.Mutex
 	saved       *lockState
@@ -83,8 +86,8 @@ func NewLock(h *hypr.Client, s *state.State) *Lock {
 	}
 }
 
-func (l *Lock) SetNotify(fn NotifyFunc) {
-	l.notify = fn
+func (l *Lock) SetNotices(n *notify.Notifier) {
+	l.notices = n
 }
 
 func (l *Lock) Execute(arg string) (string, error) {
@@ -92,6 +95,11 @@ func (l *Lock) Execute(arg string) (string, error) {
 		return "", errors.New("usage: lock full")
 	}
 	return l.Full()
+}
+
+// Blackout reports whether the lock cover is up, from cover until session restore finishes; notices hold their toasts meanwhile.
+func (l *Lock) Blackout() bool {
+	return l.blackout.Load()
 }
 
 // Locked reports whether a full lock is active.
@@ -348,8 +356,8 @@ func (l *Lock) checkRelease(err error) error {
 }
 
 func (l *Lock) alert(body string) {
-	if l.notify != nil {
-		go l.notify("hyprd", "critical", "Lock failed", body)
+	if l.notices != nil {
+		go l.notices.Send("hyprd", "critical", "Lock failed", body)
 	}
 }
 
@@ -383,7 +391,7 @@ func (l *Lock) cover() {
 	}
 	SyncGLava(l.state, true)
 	l.tagGLava("+" + glavaTag)
-	enterBlackout()
+	l.enterBlackout()
 	cfg := l.state.GetConfig()
 	go func() {
 		if err := EnsureBG(&cfg.Background); err != nil {
@@ -611,10 +619,16 @@ func (l *Lock) capture() *lockState {
 	return &lockState{workspace: ws}
 }
 
-func enterBlackout() {
-	coverRun("dunstctl", "close-all")
-	coverRun("dunstctl", "set-paused", "true")
+func (l *Lock) enterBlackout() {
+	l.setBlackout(true)
 	closeEwwWidgets()
+}
+
+func (l *Lock) setBlackout(on bool) {
+	l.blackout.Store(on)
+	if l.notices != nil {
+		l.notices.Sync()
+	}
 }
 
 func coverRun(name string, args ...string) ([]byte, error) {
@@ -639,6 +653,7 @@ func closeEwwWidgets() {
 
 // exitBlackout requires l.mu to be held.
 func (l *Lock) exitBlackout(saved *lockState) error {
+	defer l.setBlackout(false)
 	videoUntil.Store(0)
 	cfg := l.state.GetConfig()
 	l.tagGLava("-" + glavaTag)
@@ -654,8 +669,6 @@ func (l *Lock) exitBlackout(saved *lockState) error {
 		connectBluetooth(bt.Device)
 	}
 	restoreEwwWidgets(false)
-
-	exec.Command("dunstctl", "set-paused", "false").Run()
 	return nil
 }
 

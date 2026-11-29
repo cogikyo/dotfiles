@@ -1,6 +1,7 @@
 (include "./yuck/common.yuck")
 (include "./yuck/today.yuck")
 (include "./yuck/computer.yuck")
+(include "./yuck/notices.yuck")
 (include "./yuck/music.yuck")
 (include "./yuck/workspaces.yuck")
 (include "./yuck/picker.yuck")

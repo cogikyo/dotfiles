@@ -20,12 +20,14 @@ const (
 
 // WS dispatches workspace switches (numeric) and window moves ("up"/"down") across managed workspaces.
 type WS struct {
-	hypr  *hypr.Client
-	state *state.State
+	hypr      *hypr.Client
+	state     *state.State
+	attention []string
 }
 
-func NewWS(h *hypr.Client, s *state.State) *WS {
-	return &WS{hypr: h, state: s}
+// NewWS takes the lowercased classes that open notices route focus to; a switch to the chat workspace focuses one.
+func NewWS(h *hypr.Client, s *state.State, attention []string) *WS {
+	return &WS{hypr: h, state: s, attention: attention}
 }
 
 // Execute accepts "up", "down", or a workspace ID.
@@ -50,20 +52,19 @@ func (w *WS) Execute(wsArg string) (string, error) {
 	return fmt.Sprintf("ws %d", ws), nil
 }
 
-// chatUrgency orders the chat bodies whose unseen notifications a switch to the chat workspace focuses.
+// chatUrgency orders the chat bodies whose open notices a switch to the chat workspace focuses.
 var chatUrgency = []string{"editor", "agents", "browser"}
 
-// enterChat switches to the chat workspace and focuses the most urgent body with unseen notifications.
+// enterChat switches to the chat workspace and focuses the most urgent body with open notices.
 //
 // The arrival is recorded before any focus so the workspace event that follows publishes it.
-// Focusing the body switches workspace in one step, so no other chat window takes focus first and clears its attention.
+// Focusing the body switches workspace in one step, so no other chat window takes focus first and closes its notices.
 func (w *WS) enterChat() (string, error) {
 	prev := w.state.GetArrival()
-	attention := w.state.GetAttention()
 	tb := NewThreeBody(w.hypr, w.state)
 	for _, name := range chatUrgency {
 		spec, _ := bodySpec(name, chatWorkspace)
-		if !slices.Contains(attention, strings.ToLower(spec.Class)) {
+		if !slices.Contains(w.attention, strings.ToLower(spec.Class)) {
 			continue
 		}
 		w.state.SetArrival(chatWorkspace, spec.Class)

@@ -137,12 +137,14 @@ func links(r paths.Root) ([]link, error) {
 		link{r.Share("fonts"), filepath.Join(r.Home, ".local", "share", "fonts")},
 		link{r.Share("themes"), filepath.Join(r.Home, ".local", "share", "themes")},
 	)
-	apps, err := filepath.Glob(r.Share("applications", "*.desktop"))
-	if err != nil {
-		return nil, err
-	}
-	for _, src := range apps {
-		out = append(out, link{src, filepath.Join(r.Home, ".local", "share", "applications", filepath.Base(src))})
+	for _, files := range [][2]string{{"applications", "*.desktop"}, {"dbus-1/services", "*.service"}} {
+		srcs, err := filepath.Glob(r.Share(files[0], files[1]))
+		if err != nil {
+			return nil, err
+		}
+		for _, src := range srcs {
+			out = append(out, link{src, filepath.Join(r.Home, ".local", "share", files[0], filepath.Base(src))})
+		}
 	}
 	return out, nil
 }
