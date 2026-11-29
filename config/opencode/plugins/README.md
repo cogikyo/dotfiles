@@ -253,6 +253,11 @@ A turn also fails after 10 minutes without an update from the agent, paused whil
 `agy` sums usage over every model call in a turn, so `gemini/model.ts` splits its last `usage_update` context size across prompt and output tokens, which OpenCode sums against the context window.
 Output keeps the turn's summed count, capped one token below that size because OpenCode ignores zero-prompt readings.
 
+Pasted PNG, JPEG, GIF, and WebP images go to `agy` as ACP image blocks after the prompt text, taken from the user messages `agy` has not seen yet.
+When `gemini/history.ts` replays earlier turns as text because their `agy` session cannot be resumed, those turns' images become `[image]` markers in place, and every user image is attached in order after the text.
+Gemini's tool calls are stored as hosted tool rows, which other providers cannot replay, so `context`, `compaction`, and `generate` hooks in `gemini/server.ts` rewrite them as `[tool call]` and `[tool result]` text when the session runs on another provider.
+They find Gemini's assistant messages through `ctx.session.context` and leave other providers' hosted tools, such as Anthropic's `web_search`, untouched.
+
 The agent's settings live in `${XDG_STATE_HOME:-~/.local/state}/opencode/gemini/`, passed as `--gemini-dir`; the user's own `~/.gemini` is left alone.
 On every start, the plugin rewrites `antigravity-cli/settings.json` to `{"toolPermission":"strict"}` so every tool call reaches the plugin as an ACP `session/request_permission`, and rewrites `config/hooks.json` to one `PreToolUse` hook on every tool that runs `gemini/hook.ts`.
 Copies of the plugin loaded from different checkouts share this folder and overwrite each other's hook path.
@@ -299,8 +304,10 @@ Known gaps:
 - `ls` inside cage shows hidden file names, the same as native read-only agents.
 - `agy`'s profile stores each turn's MCP config, including its token, and bridged results.
   - Guard hides and denies that profile for every agent, except `antigravity-cli/brain`, where `agy` saves overflowed tool output that lanes read back.
-- Bridged images are not resized.
+- Bridged and pasted images are not resized.
 - MCP cancel notifications are ignored.
+- The tool-row rewrite finds Gemini messages through `ctx.session.context`, which loads from the latest compaction boundary.
+  - Gemini rows behind another model's native compaction window would be missed; native compaction is not configured today.
 
 ## Guard
 

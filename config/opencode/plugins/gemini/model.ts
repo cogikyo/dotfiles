@@ -156,9 +156,12 @@ async function follow(session: Session, gate: Gate, transcript: Transcript, firs
       );
       return result;
     }
-    const next = await session.prompt(
-      `OpenCode refused these tool calls, so they did not run:\n${refused.join("\n")}\nContinue the task within these limits.`,
-    );
+    const next = await session.prompt([
+      {
+        type: "text",
+        text: `OpenCode refused these tool calls, so they did not run:\n${refused.join("\n")}\nContinue the task within these limits.`,
+      },
+    ]);
     result = { ...next, usage: add(result.usage, next.usage) };
   }
 }

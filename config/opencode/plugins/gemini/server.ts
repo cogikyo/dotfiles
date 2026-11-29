@@ -1,6 +1,7 @@
 import { Plugin, Provider } from "@opencode/plugin";
 import { binary } from "./agy.ts";
 import { holds, type Owner } from "./gate.ts";
+import { flatten, hosted } from "./history.ts";
 import { Gemini } from "./model.ts";
 import { catalog } from "./tools.ts";
 
@@ -21,6 +22,20 @@ export default Plugin.define({
         event.headers["x-opencode-agent"] = event.agent;
       },
       { providerID: id },
+    );
+    await Promise.all(
+      (["context", "compaction", "generate"] as const).map((kind) =>
+        ctx.session.hook(kind, async (event) => {
+          if (event.model.providerID === id || !event.messages.some(hosted)) return;
+          const stored = await ctx.session.context({ sessionID: event.sessionID });
+          const gemini = new Set(
+            stored.flatMap((message) =>
+              message.type === "assistant" && message.model.providerID === id ? [message.id] : [],
+            ),
+          );
+          event.messages = flatten(event.messages, gemini);
+        }),
+      ),
     );
     await ctx.permission.hook("evaluate", (event) => {
       const reason = event.source && holds.get(`${event.sessionID} ${event.source.messageID} ${event.source.id}`);

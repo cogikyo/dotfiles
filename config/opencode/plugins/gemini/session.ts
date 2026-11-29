@@ -30,6 +30,8 @@ export type Usage = {
 
 export type Result = { stopReason: string; usage?: Usage };
 
+export type Block = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+
 export function add(a: Usage | undefined, b: Usage | undefined): Usage | undefined {
   if (!a || !b) return a ?? b;
   return {
@@ -158,8 +160,8 @@ export class Session {
     if (effort !== undefined) await this.choose("thought_level", effort);
   }
 
-  async prompt(text: string): Promise<Result> {
-    const reply = this.agent.request("session/prompt", { sessionId: this.id, prompt: [{ type: "text", text }] });
+  async prompt(prompt: Block[]): Promise<Result> {
+    const reply = this.agent.request("session/prompt", { sessionId: this.id, prompt });
     this.reply = reply.catch(() => undefined);
     const watchdog = new Promise<never>((_, reject) => {
       this.stalled = reject;
