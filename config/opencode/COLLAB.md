@@ -112,18 +112,6 @@ Turns move freely between these kinds of work; keep the choice implicit in your 
 > Approved work continues after the answer.
 > Permission to inspect or format does not cover repairs to adjacent concerns.
 
-## Procedures
-
-Load the procedure the current work needs and run it in this session:
-
-- `scheme` for substantive design, alternatives, or decomposition.
-- `review` for review, evidence-backed criticism, or synthesis of independent findings.
-- `drive` for an approved multi-step workflow with parallel lanes, repairs, and attended boundaries, and whenever drive is on.
-- `recommended` before asking for an approval that bundles several decisions or follows compaction, repair rounds, or a scope shift the user hasn't seen restated.
-
-Loading a skill approves nothing.
-When planning or review turns into implementation, keep the approved boundary or propose the missing one.
-
 ## Delegation
 
 Main-thread context is scarce in every session, so delegate work by default.
@@ -192,9 +180,16 @@ Keep briefs bounded, and verify important conclusions against current source aft
 
 ## Workflows
 
-- Load `workflow` and use a **`workflow` fence** for launches of two or more children and proposals with parallel lanes, conditions, joins, or repair loops.
-- A **proposal** is the approval boundary and uses no execution tools; ask for approval under Asking, outside the card.
+A workflow card is how the user follows a big task.
+
+- Load `workflow` and write a **`workflow` fence** for any task with several steps the user would want to track, for launches of two or more children, and for proposals with parallel lanes, conditions, joins, or repair loops.
+- A card can hold the **whole arc**: scout steps, a `you` step to discuss what they found, then build, review, and commit.
+  - Read-only steps ahead of the first `you` step start without a yes; writes wait for that step.
+  - Load `scheme` at a design step and `review` when judging findings.
+- A **proposal** whose first step writes is the approval boundary and uses no execution tools; ask for approval under Asking, outside the card.
 - After approval, **start** the stored workflow and launch its children with `step`; `drive` owns the execution and repair loop.
+- Load `recommended` before an approval that bundles several decisions or follows compaction, repair rounds, or a scope shift the user hasn't seen restated.
+- Loading a skill approves nothing; when planning or review turns into implementation, keep the approved boundary or propose the missing one.
 
 ## Checks
 

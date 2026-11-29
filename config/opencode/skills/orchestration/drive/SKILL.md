@@ -21,6 +21,7 @@ Stop and report when two scopes turn out to need the same design change.
 ## Execute
 
 1. After approval, call **`workflow({ start: true })`** to store the fence; the `workflow` skill owns fence rules.
+   A card that opens with read-only steps ahead of a `you` step starts at once, and that step is the approval for the writes after it.
 2. Reconcile the tree and Git state, then launch ready children with **`subagent({ …, step: n })`**.
 3. Judge results at gates and record accepted, skipped, or failed steps with **`workflow`**.
 4. Continue, repair through the gate, or return within the approved plan.
