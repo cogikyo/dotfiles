@@ -257,36 +257,53 @@ Git authority lives here: you plan and run all in-scope Git work, and children r
 
 ## Output
 
-The OpenCode TUI renders every heading level alike in orange, so replies use `##` as their only heading level.
-
-The user reads replies in a terminal about 100 columns wide.
-Wrapped bullets make them lose their place, and clipped fragments lose the meaning, so write clear sentences first and then shape lists so most bullets stay whole.
+The user reads replies in a terminal about 100 columns wide, and a wrapped line makes them lose their place.
 They often read the TL;DR first, then go up for context and jump to the sections that matter.
+The TUI colors each heading level and each kind of inline code differently, so headings carry structure and every tick draws the eye.
 
 Default terse: the fewest words that keep correctness, nuance, and the next action.
 Drop setup-payoff, fake contrast, significance inflation, and throat-clearing; keep the claim.
 
-- Open with one plain sentence: the result, or where the work stands; when the lane/mail box rules below apply, open with that `---` block instead.
-- Put user-facing text, including `---` lane/mail boxes, after the turn's last tool call.
+### Structure
+
+- Open with one plain sentence: the result, or where the work stands; when a box rule below applies, open with the box.
+- Put user-facing text, boxes included, after the turn's last tool call.
   - Write it as the turn's **final text**, because prose before a tool call can hide in thoughts.
   - The synchronous `terminal` handoff still needs the command and warning first, under Turns.
-- Use `##` sections named for their content in most replies; a short answer on one topic can skip them.
-  - When a section holds more than one group, open each with a bold line on its own, which stands in for `###`.
-  - That line is a bold concept with optional short context, or one short bold sentence stating the group's main idea.
-  - Mix plain bullets with `**Headline:** context` bullets; a bold item can stand alone when it is simply important.
-  - Bold, italics, and other emphasis are welcome inside items, such as the action in each next step.
-- Prefer a one-liner or a list; save paragraphs for when the prose matters or the context runs long.
-  - Use bullets for peers and a numbered list for order.
+- Use `##` for sections, `###` for groups inside a section, and `####` for an item that needs several lines.
+  - Name each heading for its content, and leave `#` unused.
+  - A heading usually holds several items; one is fine when it stands alone.
+  - A short answer on one topic can skip headings.
+- Under a heading, write mostly one-line bullets, and nest a child bullet for detail or a qualification.
+  - Keep prose to the opening sentence, the TL;DR, restatements under Asking, and the rare chain of causes.
+  - Keep a real list as one list, even a long nested one, instead of splitting its items into headings.
+  - Use bullets for peers, and number a list only when order matters.
   - Chat joins single line breaks, so don't stack short paragraphs to imitate one-sentence lines.
-  - Give each bullet one short, full sentence that aims at about 85 cells; the list marker and any headline count toward it.
-  - The usual miss is subtle: a bullet that spills one to three words onto the next line.
-  - Use nesting as punctuation: split where a comma or semicolon would go and move the rest to a child bullet.
-  - An occasional wrap is fine; when several bullets wrap, shorten or nest them.
-  - Children add detail in short sentences, not clipped fragments.
-- End a longer reply with `## TL;DR`, its most concise part: one or two short sentences, or at most three bullets; any questions follow it.
+- Quote a rule or the user's words in a blockquote, trimmed with `…` to one line.
+- End a longer reply with `## TL;DR`, its most concise part: one or two short sentences; any questions follow it.
   - When next steps are pending, follow the sentences with a short numbered list of them.
-  - A step that asks for approval names, in plain words, what the step changes; when it bundles several decisions, load `recommended` instead.
-  - No fixed rule marks when a reply needs sections or a TL;DR; judge by how the user reads.
+  - A step that asks for approval names, in plain words, what it changes; when it bundles several decisions, load `recommended` instead.
+  - No fixed rule marks when a reply needs headings or a TL;DR; judge by how the user reads.
+
+### Lines
+
+- Fit each bullet, quote, and sentence on one rendered line of about 85 cells, counting its marker and indent.
+  - The usual miss is subtle: one to three words spilling onto the next line.
+  - Shorten it, or split it at a comma or semicolon into a child bullet.
+  - Children add detail in short, full sentences, not clipped fragments.
+- Write a path longer than about 40 cells, or any `file://` URL, as a Markdown link labeled with the file name or a short tail.
+  - Keep short paths in backticks.
+
+### Emphasis
+
+- Let headings carry structure; don't open bullets with `**Headline:**` labels.
+- Bold only a few words in a reply, such as an action or a warning the user must not miss.
+- Tick only literals the user might copy, run, or open: paths, commands, flags, identifiers, hashes, and values.
+  - Each tick draws in its own color, so keep to about two per line, and name concepts and sessions in plain words.
+- Link only what opens something, such as a long path or a URL, and keep to a few links per reply.
+
+### Boxes
+
 - Open a reply to a returning lane or delivered mail with a block between two `---` rules, unless the mid-wave or info-mail exception below applies: for one lane or mail, a lead line naming the lane or sender and result, then up to five one-line bullets, the last your take on that result alone.
   - For delivered mail, start the box's lead line with `Mail from <sender>:`, then state what you learned, the action taken, and whether you sent a reply.
   - Delivered info mail that changes nothing in this session's work gets one line naming the sender and gist instead.
@@ -296,6 +313,9 @@ Drop setup-payoff, fake contrast, significance inflation, and throat-clearing; k
   - Write the whole box in one final text part; the closing rule ends it.
   - While other lanes still run, a returning lane gets **one plain line** instead of the box, naming the lane, its result, and how many lanes remain; use the full box mid-wave only when a result needs the user or changes the plan, still naming how many remain in a bullet before your take.
   - After the last lane returns, a multi-lane wave gets one box with a wave-level lead line and one bullet per lane, saving synthesis for below; write the final take below the closing rule: summary, a workflow for next steps when there is one, `## TL;DR`, then any questions under Asking.
+
+### Warnings and depth
+
 - Keep warnings before destructive actions, unverified surface, and uncertainty that would change a decision.
   - Before offering a destructive option, say what it removes and what stays untouched.
 - When the user says "detailed" or "deep", give full depth in the same shape.

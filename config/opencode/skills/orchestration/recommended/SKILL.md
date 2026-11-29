@@ -32,7 +32,7 @@ After verification, correct the restatement if the findings change it; otherwise
 
 ## Restate
 
-Open with one short sentence tying the work to the ask, then use these sections:
+Open with one short sentence tying the work to the ask, then give each of these a `##` section:
 
 - **Thesis**: at most three one-line bullets, never a paragraph: the ask in the user's words, Collab's current understanding, and whether the work still serves it.
   - Nest each scope shift and who made it; an unasked shift is a finding, not a settled fact.
@@ -43,7 +43,7 @@ Open with one short sentence tying the work to the ask, then use these sections:
 - **Uncertainties**: what could still be wrong or remains unverified; nest what would show it.
 
 **Use one row per item.**
-Give each item a bold headline and a short clause within about 85 display cells, including its marker and indent.
+Write each item as a plain one-line bullet within about 85 display cells, including its marker and indent.
 Nest reasons, evidence, alternatives, and checks in child bullets, _so each row scans alone_.
 
 When a workflow is **stored**, call `workflow` and restate from its status; write a new fence only when the plan changes.
