@@ -792,12 +792,14 @@ A single word is a `key` when it holds a dot path (`a.b`) or starts with `-` or 
 `danger` covers privilege commands such as `sudo`, recursive or forced `rm`, disk writers such as `dd` and `mkfs`, history rewrites such as `git push --force` and `git reset --hard`, service stops, forced kills, power commands, and `dctl install` or `dctl iso usb|release`, anywhere in a `&&`, `;`, or `|` chain.
 Plain `rm file` and `trash` stay `command`, and the rule table is `DANGER` in `transcript/kind.ts`.
 Links also draw in `code.path` when they target a `file:` URL, whether from a path in prose, a `file://` URL, or a Markdown `[label](file:///…)` link.
+That includes a code span already colored by kind, such as `notices.yuck` drawn as a `key`, that [Paths](#paths) then links; the link paint replaces the kind's color and bold but keeps bold from a heading or `**strong**`.
 With `icons`, a link gets a globe, and a file link gets a glyph for its extension, a folder glyph for a directory, or a plain file glyph.
 A [Paths](#paths) commit link instead draws in `code.number` with a commit glyph.
 The glyph is a separate span in the link color without underline or link target, so it joins the copied text and a click on it does nothing; table cells and session links get none.
+File and commit links draw without the theme's link underline; web links keep it.
 `transcript/icons.ts` holds the extension table, which uses nvim-web-devicons glyphs, and xplr's `node_types.lua` in `config/xplr/` supplied the folder glyph.
 A missing key keeps the theme's color, except that a missing `code.danger` uses `code.command` and a missing `code.key` uses `code.symbol`; headings keep their bold and level-1 underline, and session links keep their underline but are bold only when their value says `bold`.
-Code inside a link and a span that is still streaming keep `markdown.code`.
+Code inside a web link and a span that is still streaming keep `markdown.code`, unless [Paths](#paths) links the span to a file or commit.
 Only spans drawn in Vagari's `markdown.code`, `markdown.link`, `markdown.linkText`, `markdown.heading`, and `text.base` colors change, so other themes and the muted reasoning style keep their colors, even when another plugin hooks reasoning blocks.
 A bad name or key shows a `Vagari theme` error toast, and the last good colors stay.
 

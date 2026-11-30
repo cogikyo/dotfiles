@@ -6,7 +6,11 @@ import {
   type Renderable,
   type RGBA,
 } from "@opentui/core";
+import { scheme } from "../paths/commit.ts";
 import type { Paint } from "./paint.ts";
+
+// `recolor` keeps a repainted span's prior look here; spread copies symbol keys, so it survives later hooks, and the host never reads it.
+const unpainted = Symbol("unpainted");
 
 // The host runs OpenTUI 0.9.9; node_modules types are 0.8.0, which predate inline hooks.
 export type Span = {
@@ -18,6 +22,7 @@ export type Span = {
   readonly code: boolean;
   readonly math?: string;
   readonly target?: string;
+  readonly [unpainted]?: { readonly fg?: RGBA; readonly attributes?: number };
 };
 export type Context = {
   readonly source: string;
@@ -35,7 +40,7 @@ export type Look = {
   code(text: string, fg: RGBA | undefined): Paint | undefined;
   heading(level: number, fg: RGBA | undefined): Paint | undefined;
   session(fg: RGBA | undefined): Paint | undefined;
-  link(url: string, fg: RGBA | undefined): Link | undefined;
+  link(url: string, fg: RGBA | undefined, code: boolean): Link | undefined;
 };
 
 type Accessor<T> = PropertyDescriptor & {
@@ -113,6 +118,8 @@ const badge = ({ link: _link, target: _target, ...span }: Span, glyph: string, {
   attributes: (span.attributes ?? 0) & ~TextAttributes.UNDERLINE,
   code: false,
 });
+
+export const local = (url: string) => url.startsWith("file:") || url.startsWith(scheme);
 
 const idle = (renderer: CliRenderer) => renderer.idle().catch(() => undefined);
 
@@ -192,7 +199,7 @@ export function patch(renderer: CliRenderer, look: Look) {
     return spans.map((span) => {
       if (!span.code || settled-- <= 0 || span.link) return span;
       const paint = look.code(context.conceal ? span.text : span.text.replace(/^`+\s?|\s?`+$/g, ""), span.fg);
-      return paint ? embolden(span, paint) : span;
+      return paint ? { ...embolden(span, paint), [unpainted]: { fg: span.fg, attributes: span.attributes } } : span;
     });
   };
   const relink = (spans: Span[], context: Context) => {
@@ -202,15 +209,18 @@ export function patch(renderer: CliRenderer, look: Look) {
         const paint = span.target?.startsWith("ses_") && look.session(span.fg);
         return paint ? [embolden(span, paint)] : [span];
       }
-      const found = look.link(span.link.url, span.fg ?? fallback);
+      const plain = { ...span, ...span[unpainted] };
+      const found = look.link(span.link.url, plain.fg ?? fallback, span.code);
       if (!found) return [span];
+      const drop = local(span.link.url) ? TextAttributes.UNDERLINE : 0;
+      const base = { ...plain, attributes: (plain.attributes ?? 0) & ~drop };
       const before = spans[at - 1];
       const glyph = found.icon;
       const lead =
         glyph && !context.tableCell && !continues(spans, at, span.link.url) && before?.text !== `${glyph} `
-          ? [badge(span, glyph, found.paint)]
+          ? [badge(base, glyph, found.paint)]
           : [];
-      return [...lead, embolden(span, found.paint)];
+      return [...lead, embolden(base, found.paint)];
     });
   };
   const hooks = pair<Hook>((base) => (spans, context) => relink(base(recolor(spans, context), context), context));

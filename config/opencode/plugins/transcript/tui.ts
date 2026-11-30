@@ -7,7 +7,7 @@ import { scheme } from "../paths/commit.ts";
 import { Compiler, isTree, load, source, type Tree } from "../vagari/build.ts";
 import { glyph } from "./icons.ts";
 import { kind, kinds, type Probe } from "./kind.ts";
-import { patch } from "./markdown.ts";
+import { local, patch } from "./markdown.ts";
 import { paint, type Paint } from "./paint.ts";
 
 type Palette = {
@@ -115,7 +115,7 @@ export default Plugin.define({
 
     let patched: ReturnType<typeof patch>;
     try {
-      // Each callback recolors only text the host drew in the theme's markdown anchor color, so other styling is left alone.
+      // Each callback recolors only text the host drew in the theme's markdown anchor colors, and `link` also restyles a file or commit link in a code span drawn in the markdown code color, so other styling is left alone.
       patched = patch(context.renderer, {
         code(text, fg) {
           if (!palette || !probe || !fg?.equals(palette.code)) return undefined;
@@ -125,10 +125,11 @@ export default Plugin.define({
         },
         heading: (level, fg) => (palette && fg?.equals(palette.heading) ? palette.headings.get(level) : undefined),
         session: (fg) => (palette && fg?.equals(palette.link) ? palette.session : undefined),
-        link(url, fg) {
+        link(url, fg, code) {
           if (!palette || !probe) return undefined;
           const { path, number } = palette.kinds;
           const drawn = [palette.body, palette.link, palette.linkText, path?.fg, number?.fg];
+          if (code && local(url)) drawn.push(palette.code);
           if (!drawn.some((color) => fg?.equals(color))) return undefined;
           const chosen = url.startsWith("file:") ? path : url.startsWith(scheme) ? number : palette.web;
           return chosen && { paint: chosen, icon: palette.icons ? glyph(url, probe.directory) : undefined };
