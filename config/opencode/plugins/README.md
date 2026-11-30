@@ -3,7 +3,7 @@
 This guide covers the local plugins for OpenCode V2.
 OpenCode discovers immediate plugin directories and loads their server and TUI entrypoints from source.
 `opencode.json` owns agents and permissions; `cli.json` owns terminal settings and built-in plugin exclusions.
-The sidebar shows usage, lanes, Mail, Workflow, then browser, with Markdown Context below them; claims that share a placement render in plugin directory-name order.
+The sidebar shows the artifact row under the title, then usage, lanes, Mail, Workflow, then browser, with Markdown Context below them; claims that share a placement render in plugin directory-name order.
 Run `bun run check` from `config/opencode` for type, lint, and format checks.
 For renderer checks, `uv run plugins/capture.py SESSION [--dir DIR] [--seconds N] [--keys TEXT] [--size COLSxROWS] [--out FILE]` captures a real TUI screen in a pty; offscreen fixtures can miss host render nodes.
 `dctl update bun` installs plugin dependencies from `config/opencode/bun.lock` with `bun install --frozen-lockfile --ignore-scripts`.
@@ -14,7 +14,7 @@ Plugin types under-declare the host; some extra fields, such as `titleView` on `
 The server runs one copy of each plugin per loaded location, and a copy's `ctx.event.subscribe` can receive other locations' session events, so a handler that acts on a session should first check that `event.location` matches `ctx.location`.
 Execution and inbox events can omit `event.location`; `compact/server.ts` handles those with state that is safe to update in any copy.
 
-Sidebar, retitle, and drive keep named slash and palette commands in `mode: "global"` layers so they remain available during autocomplete.
+Sidebar, retitle, drive, and artifact keep named slash and palette commands in `mode: "global"` layers so they remain available during autocomplete.
 Their four leader binds use separate base-mode inline layers, so they do not fire in dialogs and have no shortcut hints in the palette.
 
 ## Lanes
@@ -445,7 +445,7 @@ Every plugin copy sees each rename, so the copies share one in-process claim per
 A pinned title gets the new name in caps, and any tag prefix stays.
 `<leader>shift+r` (`/caps`) pins the title by writing it in caps, or unpins it with a fresh Title Case title.
 Clicking the sidebar title copies the shown session's `Title (ses_…)` to the clipboard via OSC 52.
-V2 has no sidebar-title slot, so the plugin hooks the native title node.
+V2 has no sidebar-title slot, so the plugin hooks the native title node, which `retitle/title.ts` finds through private fields.
 If that lookup breaks, one warning toast appears; retitle keybinds still work.
 
 ## Hyprd
@@ -564,6 +564,26 @@ Only top-level sessions can call it, and the new session is not a lane.
 The plugin does not ask for permission through `ctx.permission.assert`, so the user's request in chat is the approval; the guard's `opencode api` denial points here.
 If the prompt fails, the error names the created session, so the agent does not retry and create a duplicate.
 There is no persistent state, key, or TUI slot.
+
+## Artifact
+
+`artifact/server.ts` attaches a root session to an artifact: a durable thing it tends, such as a site, preview environment, page, or directory.
+An attached session shows one centered sidebar row under its title, an anchor glyph and the artifact name in the theme's interactive color; a click runs `xdg-open` on the first link.
+While the row shows, it removes the host's blank line under the title through `retitle/title.ts`'s private-field lookup and restores it when the row goes, so a host layout change can leave the blank line in place.
+`/artifact` lists the links, then the other sessions attached; a link opens with `xdg-open`, and a session opens in place.
+
+The `artifact` tool, for root sessions only, shows the artifact, links, and other sessions with `{}`, or lists existing names when unattached.
+`attach` with optional `links` binds the session, moving any earlier binding; a new name needs `links`, and links change only when given.
+`detach` removes the binding; artifact records are never deleted.
+A name is one line of 1 to 40 characters without `/`, and a link is an http or https URL or an absolute path.
+Plugin KV holds `artifact/<name>` as `{ links }` and `bind/<sessionID>` as the artifact name.
+Other sessions are found by scanning `bind/`, hiding sessions that are gone or whose [title tag](#sessions) has a state.
+Listing them also removes the `bind/` keys of sessions that are gone; a `session.deleted` handler would miss them, since that event reaches only the plugin copy at the deleted session's location.
+
+For an attached session, the `context` hook adds a fixed line naming the artifact and its first link, pointing to the tool, and asking the agent to read live state at the source before saying what the artifact serves.
+The line depends only on those two values, because Anthropic requests carry system text in the first user message (see [Anthropic](#anthropic)) and any change rebuilds the prompt cache.
+It rides every request, so it survives compaction.
+`artifact/rpc.ts` defines the `state` method and the `changed` event the TUI follows after each attach, link change, or detach.
 
 ## Diagram
 

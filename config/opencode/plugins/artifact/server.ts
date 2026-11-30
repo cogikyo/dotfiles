@@ -1,0 +1,211 @@
+import { Plugin } from "@opencode/plugin";
+import { Effect, Equivalence, Fiber, Schema } from "effect";
+import path from "node:path";
+import { plain } from "../mail/mail.ts";
+import { tag } from "../sessions/tags.ts";
+import { api, type View } from "./rpc.ts";
+
+const ARTIFACT = "artifact/";
+const BIND = "bind/";
+
+const Name = Schema.String.annotate({
+  description:
+    "Artifact name to attach this session to: one line of 1 to 40 characters without `/`. A new name needs `links`.",
+}).pipe(
+  Schema.decodeTo(
+    Schema.Trim.check(
+      Schema.isPattern(/^[^/\p{Cc}]{1,40}$/u, {
+        message: "An artifact name is one line of 1 to 40 characters without `/`.",
+      }),
+    ),
+  ),
+);
+
+const web = (value: string) => /^https?:\/\//u.test(value) && URL.canParse(value);
+
+const Link = Schema.Trim.check(
+  Schema.makeFilter((value: string) => !/\p{Cc}/u.test(value) && (path.isAbsolute(value) || web(value)), {
+    message: "A link is an http or https URL or an absolute filesystem path.",
+  }),
+);
+
+const Links = Schema.Array(Link).check(Schema.isMinLength(1, { message: "Give at least one link." }));
+
+const Artifact = Schema.Struct({ links: Links });
+type Artifact = typeof Artifact.Type;
+const valid = Schema.is(Artifact);
+
+const Input = Schema.Struct({
+  attach: Schema.optionalKey(Name),
+  links: Schema.optionalKey(Links).annotate({
+    description:
+      "With `attach`: http or https URLs or absolute filesystem paths, the main one first. Replaces the artifact's links; omit to keep them.",
+  }),
+  detach: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description: "Remove this session's attachment; the artifact itself stays.",
+  }),
+});
+type Input = typeof Input.Type;
+
+const description = [
+  "Show or change the artifact this session tends: a durable thing such as a site, preview environment, page, or directory.",
+  "Call with {} to show its name, links, and the other sessions attached to it.",
+  "`attach` binds this session to an artifact, moving any earlier binding; `detach` removes the binding.",
+  "Only root sessions can call it.",
+].join(" ");
+
+// Keep this text a function of name and link only: Anthropic requests carry system text in the first user message, so any change rebuilds the prompt cache.
+function line(name: string, link: string) {
+  return [
+    `This session is attached to the artifact "${name}" (${link}).`,
+    "Call `artifact` for its links and the other sessions attached to it.",
+    "Before stating what the artifact serves or runs, read its live state at its source.",
+  ].join(" ");
+}
+
+function explain(error: unknown) {
+  return error instanceof Error ? error.message : JSON.stringify(error);
+}
+
+const missing = Schema.is(Schema.Struct({ _tag: Schema.Literal("Session.NotFoundError") }));
+
+const same = Equivalence.Array(Equivalence.String);
+
+function render(view: View) {
+  return [
+    `Artifact "${view.name}"`,
+    "Links:",
+    ...view.links.map((link) => `- ${link}`),
+    view.sessions.length ? "Other sessions:" : "Other sessions: none.",
+    ...view.sessions.map((session) => `- ${session.title} (${session.id})`),
+  ].join("\n");
+}
+
+function store(ctx: Plugin.Context) {
+  const scan = async (prefix: string, after?: string): Promise<{ key: string; value: unknown }[]> => {
+    const page = await ctx.storage.scan({ prefix, after, limit: 1000 });
+    return page.next ? [...page.entries, ...(await scan(prefix, page.next))] : [...page.entries];
+  };
+
+  const bound = async (sessionID: string) => {
+    const value = await ctx.storage.get(BIND + sessionID);
+    return typeof value === "string" ? value : undefined;
+  };
+
+  const record = async (name: string): Promise<Artifact | undefined> => {
+    const value = await ctx.storage.get(ARTIFACT + name);
+    return valid(value) ? value : undefined;
+  };
+
+  const members = async (name: string, self: string) => {
+    const ids = (await scan(BIND))
+      .filter((entry) => entry.value === name)
+      .map((entry) => entry.key.slice(BIND.length))
+      .filter((id) => id !== self);
+    const found = await Promise.all(
+      ids.map((sessionID) =>
+        ctx.session.get({ sessionID }).catch(async (error: unknown) => {
+          if (!missing(error)) throw error;
+          // Clean up here: `session.deleted` reaches only the plugin copy at the session's location, but this lookup is global.
+          await ctx.storage.remove(BIND + sessionID);
+        }),
+      ),
+    );
+    return found.flatMap((session) =>
+      session && !tag(session.title)?.state ? [{ id: session.id, title: plain(session) }] : [],
+    );
+  };
+
+  const view = async (sessionID: string): Promise<View | undefined> => {
+    const name = await bound(sessionID);
+    const found = name === undefined ? undefined : await record(name);
+    if (name === undefined || !found) return;
+    return { name, links: found.links, sessions: await members(name, sessionID) };
+  };
+
+  const names = async () => (await scan(ARTIFACT)).map((entry) => entry.key.slice(ARTIFACT.length));
+
+  return { bound, record, view, names };
+}
+
+async function show(kv: ReturnType<typeof store>, sessionID: string) {
+  const artifact = await kv.view(sessionID);
+  if (artifact) return render(artifact);
+  const names = (await kv.names()).map((name) => `"${name}"`);
+  return names.length
+    ? `Not attached to an artifact. Existing artifacts: ${names.join(", ")}.`
+    : "Not attached to an artifact, and none exist yet.";
+}
+
+export default Plugin.define({
+  id: "artifact",
+  async setup(ctx) {
+    const fiber = Fiber.getCurrent();
+    if (!fiber) throw new Error("artifact: setup started outside the plugin fiber");
+    const log = Effect.runForkWith(fiber.context);
+    const fail = (what: string, error: unknown) =>
+      log(Effect.logError(`artifact: ${what} failed`, { error: explain(error) }));
+
+    const kv = store(ctx);
+    const { bound, record, view } = kv;
+
+    const rpc = await ctx.rpc.register(api, {
+      state: async ({ sessionID }) => {
+        const artifact = await view(sessionID);
+        return artifact ? { artifact } : {};
+      },
+    });
+
+    const attach = async (sessionID: string, name: string, links?: readonly string[]) => {
+      const found = await record(name);
+      if (!found && !links) throw new Error(`artifact: "${name}" is new; give it at least one link in \`links\``);
+      const was = await bound(sessionID);
+      const relink = links !== undefined && !(found && same(found.links, links));
+      if (relink) await ctx.storage.set(ARTIFACT + name, { links });
+      if (was !== name) await ctx.storage.set(BIND + sessionID, name);
+      if (relink || was !== name) await rpc.events.emit("changed", {});
+      return `Attached to "${name}".`;
+    };
+
+    const detach = async (sessionID: string) => {
+      const was = await bound(sessionID);
+      if (was === undefined) return "Not attached to an artifact.";
+      await ctx.storage.remove(BIND + sessionID);
+      await rpc.events.emit("changed", {});
+      return `Detached from "${was}"; the artifact stays.`;
+    };
+
+    const run = (input: Input, sessionID: string) => {
+      if (input.attach !== undefined && input.detach) throw new Error("artifact: pass `attach` or `detach`, not both");
+      if (input.links && input.attach === undefined) throw new Error("artifact: `links` goes with `attach`");
+      if (input.detach) return detach(sessionID);
+      if (input.attach !== undefined) return attach(sessionID, input.attach, input.links);
+      return show(kv, sessionID);
+    };
+
+    await ctx.session.hook("context", async (event) => {
+      try {
+        const name = await bound(event.sessionID);
+        const found = name === undefined ? undefined : await record(name);
+        if (name !== undefined && found) event.system.push({ type: "text", text: line(name, found.links[0]) });
+      } catch (error) {
+        fail("context", error);
+      }
+    });
+
+    await ctx.tool.transform((editor) =>
+      editor.add({
+        name: "artifact",
+        description,
+        input: Input,
+        options: { codemode: false },
+        execute: async (input, context) => {
+          const session = await ctx.session.get({ sessionID: context.sessionID });
+          if (session.parentID)
+            throw new Error("artifact: only root sessions attach to artifacts; report to your parent instead");
+          return { content: await run(input, session.id) };
+        },
+      }),
+    );
+  },
+});
