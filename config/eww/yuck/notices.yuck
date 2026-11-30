@@ -186,7 +186,7 @@ ${n.body}"}
         )
         (label :class "notice-body" :xalign 1 :limit-width 8 :visible {n.body != ""} :text {n.body})
       )
-      (notice-icon :n n :size 22 :tip {n.app})
+      (notice-icon :n n :size 26 :tip {n.app})
     )
   )
 )
@@ -197,7 +197,7 @@ ${n.body}"}
     :tooltip {n.body == "" ? n.summary : "${n.summary}
 ${n.body}"}
     (box :class "notice notice-old" :space-evenly false :spacing 10
-      (notice-icon :n n :size 22 :tip {n.app})
+      (notice-icon :n n :size 26 :tip {n.app})
       (box :orientation "v" :space-evenly false :hexpand true
         (box :space-evenly false :spacing 8
           (label :class "notice-summary" :hexpand true :xalign 0 :limit-width 8 :text {n.summary})
