@@ -463,6 +463,7 @@ Except for mail, desktop notices are limited to open sessions outside the focuse
 Successful children send a `lane` notice with the detail `<lane> done`; one-shot children use their agent name, such as `verify/test done`.
 Root turns skip completion notices when no user message started the turn and all lane notices that woke it report `completed`, because each lane already sent its own notice; if the TUI has not loaded the start of the turn, the notice is sent anyway.
 User turns, turns woken by failed or cancelled lanes, and turns woken only by other notices still send completion notices.
+Root turns also skip the completion notice while a question or permission in the session's family is still waiting.
 Titles and details use the first line containing a letter or digit, skipping Markdown rules such as `---`.
 Mail sends a `lane` notice whose title is the recipient and whose detail is the mail-kind glyph, sender, and subject, unless the target is displayed and focused.
 Only TUIs with both Kitty pane identifiers claim `$XDG_RUNTIME_DIR/opencode-mail/<mailID>` with an exclusive file create so at most one sends the notice; without `XDG_RUNTIME_DIR`, the directory is under the system temp directory.

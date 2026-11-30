@@ -162,6 +162,13 @@ async function asked(client: Client, directories: string[], signal: AbortSignal)
   };
 }
 
+async function waiting(client: Client, data: Data, id: string, signal: AbortSignal) {
+  const members = family(data, id);
+  const directories = members.flatMap((member) => data.session.get(member)?.location.directory ?? []);
+  const asks = await asked(client, [...new Set(directories)], signal);
+  return [...(asks?.permissions ?? []), ...(asks?.forms ?? [])].some((ask) => members.includes(ask.sessionID));
+}
+
 function reminders(
   { data, client, ui }: Plugin.Context,
   signal: AbortSignal,
@@ -241,7 +248,7 @@ function woke(data: Data, event: { id: string; data: { sessionID: string } }) {
 export default Plugin.define({
   id: "notify",
   setup(context) {
-    const { data, ui } = context;
+    const { data, client, ui } = context;
     const seen = new Set<string>();
     const ended = new Set<string>();
     const [focus, setFocus] = store(context);
@@ -281,6 +288,8 @@ export default Plugin.define({
       }
       if (outcome === "failed") return send("error", { title: title(top), message: error });
       if (outcome === "woke") return;
+      const pending = await waiting(client, data, top, abort.signal);
+      if (abort.signal.aborted || pending) return;
       send("complete", { title: title(top), message: reply(data, top) });
     };
 
