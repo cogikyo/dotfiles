@@ -71,7 +71,7 @@
   ],
   "session": {
     "verbosity": "low",
-    "thinking": "hide",
+    "thinking": "show",
     "sidebar": "auto",
     "grouping": "auto"
   },
