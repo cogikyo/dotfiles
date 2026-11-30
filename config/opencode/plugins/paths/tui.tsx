@@ -2,11 +2,13 @@ import { Plugin } from "@opencode/plugin/tui";
 import type { CliRenderer, MouseEvent, Renderable } from "@opentui/core";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createRoot, onCleanup } from "solid-js";
 import { locate } from "../byline/scroll.ts";
 import { parse, resolver, show } from "./commit.ts";
+import { finder } from "./files.ts";
 import { split, type Span } from "./split.ts";
 
 type Context = Plugin.Context;
@@ -31,6 +33,7 @@ export default Plugin.define({
     const broken = new WeakSet<Markdown>();
     const home = homedir();
     const commit = resolver();
+    const files = finder();
 
     const wire = (markdown: Markdown, session: string) => {
       let wiring = wired.get(markdown);
@@ -38,8 +41,12 @@ export default Plugin.define({
         const fresh: Wiring = {
           wrapper: (spans, inline) => {
             const repo = directory(context, session);
-            const sha = (token: string) => (repo ? commit(repo, token) : undefined);
-            return split(fresh.base ? fresh.base(spans, inline) : spans, home, existsSync, sha);
+            return split(fresh.base ? fresh.base(spans, inline) : spans, {
+              home,
+              exists: existsSync,
+              commit: (token) => (repo ? commit(repo, token) : undefined),
+              relative: (path) => (repo ? files(repo, path) : []),
+            });
           },
           base: undefined,
           baseFilter: undefined,
@@ -114,7 +121,7 @@ function sync(markdown: Markdown, wiring: Wiring) {
   if (rehook) markdown.inlineHook = wiring.wrapper;
 }
 
-// Every linked path holds a slash, and every linked hash sits in a code span.
+// Every linked prose path holds a slash, and every linked relative path or hash sits in a code span.
 const needles = ["/", "`"];
 
 function extend(filter: readonly string[] | undefined, hooked: boolean) {
@@ -164,7 +171,7 @@ function click(context: Context, session: string, event: MouseEvent) {
     return;
   }
   event.stopPropagation();
-  open(context, file);
+  open(context, file).catch((error) => fail(context, error instanceof Error ? error.message : String(error)));
 }
 
 function plain(renderer: CliRenderer, event: MouseEvent) {
@@ -173,11 +180,17 @@ function plain(renderer: CliRenderer, event: MouseEvent) {
   return selection?.isStart === true && selection.behavior === "cell";
 }
 
-function open(context: Context, file: string) {
-  const child = spawn("xdg-open", [file], { detached: true, stdio: "ignore" });
+async function open(context: Context, file: string) {
+  const folder = (await stat(file)).isDirectory();
+  const [command, ...args] = folder ? ["hyprd", "edit", file] : ["gio", "open", file];
+  // gio hands its fds to the app it launches, which holds them for its lifetime.
+  const child = spawn(command, args, { detached: true, stdio: folder ? ["ignore", "pipe", "pipe"] : "ignore" });
+  let said = "";
+  child.stdout?.on("data", (chunk) => (said += chunk));
+  child.stderr?.on("data", (chunk) => (said += chunk));
   child.once("error", (error) => fail(context, error.message || file));
   child.once("exit", (code) => {
-    if (code) fail(context, `xdg-open exited ${code}: ${file}`);
+    if (code !== 0) fail(context, said.trim() || `${command} ${args[0]} exited ${code}: ${file}`);
   });
   child.unref();
 }

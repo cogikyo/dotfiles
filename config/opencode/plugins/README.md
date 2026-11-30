@@ -815,18 +815,28 @@ Disposing restores the prototype and every hooked renderable.
 
 ## Paths
 
-`paths/tui.tsx` links file paths and git commit hashes in transcript Markdown; a plain click runs `xdg-open` on a file and opens lazygit on a commit.
+`paths/tui.tsx` links file paths and git commit hashes in transcript Markdown; a plain click opens a file with `gio open`, a directory in the workspace nvim, and a commit in lazygit.
 Stock OpenCode does not open these links: its `openUrl` rejects anything but http(s) with an error toast, so the plugin handles the click on each transcript Markdown itself.
 It chains the host's `ses_` session-link hook, adds `/` and a backtick to that hook's filter, and coexists with [Transcript](#transcript)'s prototype setter wrapping.
 
-`paths/split.ts` links only absolute and `~/` paths, and `file:///` URLs, that exist when the block renders; a trailing `:line` stays outside the link.
+`paths/split.ts` links absolute and `~/` paths, and `file:///` URLs, that exist when the block renders; a trailing `:line` stays outside the link.
 A `file://` URL links to itself, other schemes such as `http://` are left to OpenTUI's own autolinks, and [Transcript](#transcript) draws every `file:` link in the path color.
 A code span links only when it holds nothing but the path, so commands stay copyable.
 Fenced code blocks and tool output never link.
 A file created after its paragraph rendered stays plain until that block runs the hook again.
 
-Through `config/mimeapps.list`, text and source types open with `share/applications/hyprd-edit.desktop` (`hyprd edit %f`), in the workspace nvim.
-`file` sniffs the type from the file's contents, and a type missing from that list falls through to xdg-open's browser fallback.
+A code span also links a relative path when it holds a slash or ends in a name with an extension, so bare words such as `dctl` or `main` stay plain; relative paths in prose never link.
+The path links when it exists under the session's directory.
+Otherwise `paths/files.ts` matches it by whole trailing components against that directory's `git ls-files -co --exclude-standard` listing and the directories it implies, so `notices.yuck` or `plugins/artifact/` link from the repository root.
+A path that starts with `./` or `../` links only under the session's directory.
+A path that matches several files links only when exactly one of them lies inside a directory that another link in the same paragraph, list item, or heading points to.
+Each directory's listing is reused for 5 seconds, and outside a git checkout only paths under the session's directory link.
+
+A plain click on a file runs `gio open`, which picks the type by file name and falls back through parent MIME types to `text/plain`.
+`config/mimeapps.list` maps `text/plain` and other text types to `share/applications/hyprd-edit.desktop` (`hyprd edit %f`), which opens the file in the workspace nvim.
+xdg-open is avoided because on Hyprland it sniffs contents with `file`, which types `context.go` as `text/x-Algol68` and `README.md` as `text/html`, and it sends unmapped types to the browser.
+A directory runs `hyprd edit <dir>` instead, since `gio open` would hand it to kitty, the `inode/directory` default.
+A failed `hyprd edit` shows its output in an `Open failed` toast, and a failed `gio open` shows its exit code, since the app gio launches inherits its output.
 
 A commit hash is 7 to 40 lowercase hex characters with at least one digit, so a word such as `deadbeef` stays plain.
 It links only when it fills a whole code span and `git rev-parse` resolves it to a commit from the session's directory, so hashes in prose and from other repositories stay plain.
