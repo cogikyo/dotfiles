@@ -448,13 +448,15 @@ It replays the latest workspace and view state to new listeners; navigation requ
 Browser workspace controls, statusline animations, and `hyprd/open.ts` consume this bus.
 
 `hyprd/notify.ts` sends permission, question, complete, idle, error, lane, and viewed events to `/tmp/hyprd.sock` using the TUI's Kitty pane identity.
+Each notice except mail carries the root session's title, which hyprd shows as the summary.
+Its detail becomes the body: the reply for `complete`, the first question for `question`, the action for `permission`, and the error text for `error`; idle reminders have none.
 It needs `KITTY_PID` and `KITTY_WINDOW_ID` and follows child requests to their root.
 Except for mail, desktop notices are limited to open sessions outside the focused view.
-Successful children send a `lane` notice with `<lane> done`; one-shot children use their agent name, such as `verify/test done`.
+Successful children send a `lane` notice with the detail `<lane> done`; one-shot children use their agent name, such as `verify/test done`.
 Root turns skip completion notices when no user message started the turn and all lane notices that woke it report `completed`, because each lane already sent its own notice; if the TUI has not loaded the start of the turn, the notice is sent anyway.
 User turns, turns woken by failed or cancelled lanes, and turns woken only by other notices still send completion notices.
-Notice text uses the first line containing a letter or digit, skipping Markdown rules such as `---`.
-Mail sends a `lane` notice with recipient, sender, and subject, unless the target is displayed and focused.
+Titles and details use the first line containing a letter or digit, skipping Markdown rules such as `---`.
+Mail sends a `lane` notice whose title is the recipient and whose detail is the mail-kind glyph, sender, and subject, unless the target is displayed and focused.
 Only TUIs with both Kitty pane identifiers claim `$XDG_RUNTIME_DIR/opencode-mail/<mailID>` with an exclusive file create so at most one sends the notice; without `XDG_RUNTIME_DIR`, the directory is under the system temp directory.
 Claim errors count as not claimed and suppress that TUI's notice.
 Other notification deduplication and timers live in memory.

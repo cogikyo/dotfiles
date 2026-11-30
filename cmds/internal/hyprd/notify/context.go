@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"path/filepath"
@@ -25,14 +26,14 @@ var opencodeTitles = map[string]string{
 
 // Request is a hook event that the CLI or the OpenCode plugin sends over the hyprd socket.
 type Request struct {
-	Source               string `json:"source"`
-	Event                string `json:"event"`
-	App                  string `json:"app,omitempty"`
-	Command              string `json:"command,omitempty"`
-	Message              string `json:"message,omitempty"`
-	LastAssistantMessage string `json:"last_assistant_message,omitempty"`
-	KittyPID             int    `json:"kitty_pid,omitempty"`
-	KittyWindowID        int    `json:"kitty_window_id,omitempty"`
+	Source        string `json:"source"`
+	Event         string `json:"event"`
+	App           string `json:"app,omitempty"`
+	Command       string `json:"command,omitempty"`
+	Title         string `json:"title,omitempty"`
+	Message       string `json:"message,omitempty"`
+	KittyPID      int    `json:"kitty_pid,omitempty"`
+	KittyWindowID int    `json:"kitty_window_id,omitempty"`
 }
 
 type kittyContext struct {
@@ -80,16 +81,13 @@ func (n *Notifier) opencode(req Request, birth uint64) {
 	if ctx.PID <= 0 || ctx.WindowID <= 0 || ctx.App == "" || strings.EqualFold(ctx.App, "opencode") {
 		return
 	}
-	message := req.Message
-	if req.Event == "complete" {
-		message = req.LastAssistantMessage
-	}
 	cfg := &n.config().Notify
 	event := cfg.AgentEvents[req.Event]
 	notice := &Notice{
 		App:     ctx.App,
 		Entry:   "opencode",
-		Summary: preferredSummary(message, opencodeTitles[req.Event], 80),
+		Summary: clip(cmp.Or(sanitizeLine(req.Title), opencodeTitles[req.Event]), 80),
+		Body:    clip(sanitizeLine(req.Message), 200),
 		Icon:    workspaceIcon(ctx.WorkspaceID),
 		Urgency: Normal,
 		Style:   event.Style,
@@ -150,26 +148,6 @@ func workspaceIcon(ws int) string {
 		return ""
 	}
 	return resolveIcon(filepath.Join(config.ExpandPath(iconsDir), "ws-"+name+"-symbolic.svg"))
-}
-
-func preferredSummary(primary, fallback string, max int) string {
-	text := sanitizeLine(primary)
-	if isSDKSummaryMarker(text) {
-		text = ""
-	}
-	if text == "" {
-		text = sanitizeLine(fallback)
-	}
-	return clip(text, max)
-}
-
-func isSDKSummaryMarker(text string) bool {
-	switch strings.ToLower(strings.TrimSpace(text)) {
-	case "tool-calls", "stop", "length", "content-filter", "pause", "other", "unknown":
-		return true
-	default:
-		return false
-	}
 }
 
 // sanitizeLine returns the first non-blank line with markdown noise stripped.

@@ -318,9 +318,9 @@ Its toast collapses when the toast time passes; transient notices and hyprd's sh
 Pinned notices, such as OpenCode waits and health or setup prompts, toast until acted on or dismissed.
 Quiet, share mode, and the full lock hold new toasts; on resume, the newest held notice toasts and the rest stay open.
 Sounds play during the full lock but not under quiet or share mode.
-The bell pill shows the toast with no bell beside it; once the toast has collapsed, it shows the icon and summary of the newest open notice.
+The bell pill shows the toast's icon and summary with no bell beside it; once the toast has collapsed, it shows the icon and summary of the newest open notice.
 With nothing open, or while quiet or share mode holds toasts, it shows only a bell, which is slashed under quiet.
-Hovering the pill extends the message to the left on one line and adds the count of open notices.
+Hovering the pill extends the message to the left on one line, appends any body to the summary, and adds the count of open notices.
 A click on the pill opens a list inside it: the open notices, aligned right, then the closed ones under History.
 A second click or leaving the pill closes the list.
 With notices open, a right click on the pill closes the notice it shows, even a pinned one; with none open, a right click toggles the list.
@@ -331,6 +331,8 @@ The compact bar opens the same list in the `notice-history` window, which closes
 
 OpenCode events are `start`, `complete`, `lane`, `idle`, `permission`, `question`, `error`, and `viewed`; `viewed` clears the pane's notices.
 The configured `lane` event shows a green 2.5-second toast and plays `civ6-notification`.
+An OpenCode notice's summary is the request's `title`, or an event label such as `Jobs done` when the title is empty.
+Its body is the first line of the request's `message`.
 Hyprd tags OpenCode notices with desktop-entry `opencode`, and stores them and plays their sounds while locked.
 The [TUI plugin](../../../config/opencode/plugins/README.md#hyprd) owns reminder timing; hyprd applies no idle backoff.
 

@@ -115,13 +115,13 @@ func opencodeRequest(args []string) Request {
 		event = args[0]
 	}
 	return Request{
-		Source:               "opencode",
-		Event:                clip(event, 128),
-		App:                  clip(payloadString(payload, "app"), 128),
-		Message:              clip(payloadString(payload, "message"), 512),
-		LastAssistantMessage: clip(payloadString(payload, "last_assistant_message", "last-assistant-message"), 512),
-		KittyPID:             envInt("KITTY_PID"),
-		KittyWindowID:        envInt("KITTY_WINDOW_ID"),
+		Source:        "opencode",
+		Event:         clip(event, 128),
+		App:           clip(payloadString(payload, "app"), 128),
+		Title:         clip(payloadString(payload, "title"), 128),
+		Message:       clip(payloadString(payload, "message"), 256),
+		KittyPID:      envInt("KITTY_PID"),
+		KittyWindowID: envInt("KITTY_WINDOW_ID"),
 	}
 }
 
@@ -148,13 +148,9 @@ func readOptionalStdin() string {
 	return string(data)
 }
 
-func payloadString(payload map[string]any, keys ...string) string {
-	for _, key := range keys {
-		if s, ok := payload[key].(string); ok {
-			return s
-		}
-	}
-	return ""
+func payloadString(payload map[string]any, key string) string {
+	s, _ := payload[key].(string)
+	return s
 }
 
 func looksLikeJSON(value string) bool {

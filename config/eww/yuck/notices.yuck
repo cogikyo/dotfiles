@@ -76,8 +76,8 @@
 (defwidget bell-message [n compact full]
   (box :class "bell-message" :space-evenly false
     (notice-icon :n n :size 18)
-    (notice-fold :n n :field "summary" :short {n.body == "" ? (compact ? 34 : 44) : (compact ? 18 : 32)} :long {n.body == "" ? (compact ? 60 : 56) : (compact ? 30 : 36)} :full full :class "notice-summary" :color {n.color})
-    (revealer :transition "slideleft" :duration "250ms" :reveal {n.body != "" && (full || notices.toast.id > 0)}
+    (notice-fold :n n :field "summary" :short {n.body != "" && full ? (compact ? 18 : 32) : (compact ? 34 : 44)} :long {n.body != "" && full ? (compact ? 30 : 36) : (compact ? 60 : 56)} :full full :class "notice-summary" :color {n.color})
+    (revealer :transition "slideleft" :duration "250ms" :reveal {n.body != "" && full}
       (box :space-evenly false
         (label :class "notice-body bell-message-dot" :text "·")
         (notice-fold :n n :field "body" :short {compact ? 16 : (strlength(n.summary) > 32 ? 12 : 44 - strlength(n.summary))} :long {compact ? (strlength(n.summary) > 18 ? 42 : 60 - strlength(n.summary)) : (strlength(n.summary) > 36 ? 20 : 56 - strlength(n.summary))} :full full :class "notice-body")

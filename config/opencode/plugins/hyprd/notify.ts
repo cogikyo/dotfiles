@@ -72,7 +72,7 @@ async function post(letter: mail.Mail, sessionID: string, { focused, open, shown
   const near = [sessionID, letter.from].some((id) => open(id) || shown() === id);
   if (!watching) await sleep(near ? NEAR_MS : FAR_MS, undefined, { signal }).catch(() => undefined);
   if (signal.aborted || !pane.kitty_pid || !pane.kitty_window_id || !claim(letter.id) || watching) return;
-  send("lane", { message: `${mail.glyphs[letter.kind]} ${letter.recipient} ← ${letter.sender}: ${letter.subject}` });
+  send("lane", { title: letter.recipient, message: `${mail.glyphs[letter.kind]} ${letter.sender}: ${letter.subject}` });
 }
 
 const line = (text: string) =>
@@ -85,14 +85,15 @@ const line = (text: string) =>
     .slice(0, LINE_MAX)
     .join("");
 
-function send(event: Kind, fields: { message?: string; last_assistant_message?: string } = {}) {
+type Notice = { title?: string; message?: string };
+
+function send(event: Kind, { title, message }: Notice = {}) {
   if (!pane.kitty_pid || !pane.kitty_window_id) return;
-  const { message, last_assistant_message: last } = fields;
   const body = {
     source: "opencode",
     event,
+    title: title && line(title),
     message: message && line(message),
-    last_assistant_message: last && line(last),
     ...pane,
   };
   void request(SOCKET, `notify ${JSON.stringify(body)}`).catch(() => undefined);
@@ -118,26 +119,28 @@ function lane(session: Session) {
   return session.agent ?? "Lane";
 }
 
+const prompt = ({ title, fields: [field] }: Asks["forms"][number]) =>
+  [field.description, field.title, title].map((text) => line(text ?? "")).find(Boolean);
+
 const family = (data: Data, id: string) => [...new Set([id, ...data.session.family(id)])];
 
 function reminder(data: Data, id: string, { permissions, forms }: Asks, shown: boolean) {
   const info = data.session.get(id);
-  const title = info?.title ?? "OpenCode";
+  const title = info?.title;
   const members = family(data, id);
   const asks = [...permissions, ...forms].map((ask) => ask.id).toSorted();
   const idles = members.toSorted().map((member) => data.session.get(member)?.time.idle);
   const key = JSON.stringify([asks, idles, data.session.status(id)]);
 
-  if (permissions[0])
-    return { key, kind: "permission" as const, after: ASK_MS, message: `${title}: ${permissions[0].action}` };
-  if (forms[0]) return { key, kind: "question" as const, after: ASK_MS, message: `${title}: ${forms[0].title}` };
+  if (permissions[0]) return { key, kind: "permission" as const, after: ASK_MS, title, message: permissions[0].action };
+  if (forms[0]) return { key, kind: "question" as const, after: ASK_MS, title, message: prompt(forms[0]) };
   const busy = members.some(
     (member) =>
       data.session.status(member) === "running" ||
       data.session.pending.list(member).some((item) => item.type !== "synthetic"),
   );
   if (!shown || busy || info?.time.idle === undefined || tag(title)?.state) return { key };
-  return { key, kind: "idle" as const, after: IDLE_MS, message: title };
+  return { key, kind: "idle" as const, after: IDLE_MS, title };
 }
 
 // Read the server: after a TUI restart, the store lacks background tabs' lane asks.
@@ -188,7 +191,7 @@ function reminders(
     if (!paused) clock.elapsed += TICK_MS;
     if (clock.elapsed < due.after) return;
     clock.elapsed = 0;
-    send(due.kind, { message: due.message });
+    send(due.kind, due);
   };
   const tick = async () => {
     const open = roots();
@@ -256,14 +259,14 @@ export default Plugin.define({
     const open = (id: string) =>
       ui.tabs.enabled() ? ui.tabs.list().some((tab) => tab.sessionID === id) : shown() === id;
     const quiet = (id: string) => !open(id) || (focus.focused && shown() === id);
-    const title = (id: string) => data.session.get(id)?.title ?? "OpenCode";
+    const title = (id: string) => data.session.get(id)?.title;
     const reset = reminders(context, abort.signal, shown, quiet);
 
-    const ask = async (kind: "permission" | "question", id: string, sessionID: string, label: string) => {
+    const ask = async (kind: "permission" | "question", id: string, sessionID: string, label?: string) => {
       if (seen.has(id)) return;
       seen.add(id);
       const top = await root(sessionID);
-      if (!abort.signal.aborted && !quiet(top)) send(kind, { message: `${title(top)}: ${label}` });
+      if (!abort.signal.aborted && !quiet(top)) send(kind, { title: title(top), message: label });
     };
 
     const finish = async (sessionID: string, outcome: "succeeded" | "woke" | "failed", error = "") => {
@@ -273,12 +276,12 @@ export default Plugin.define({
       if (abort.signal.aborted || quiet(top)) return;
       if (top !== sessionID) {
         const child = data.session.get(sessionID);
-        if (child && outcome !== "failed") send("lane", { message: `${lane(child)} done` });
+        if (child && outcome !== "failed") send("lane", { title: title(top), message: `${lane(child)} done` });
         return;
       }
-      if (outcome === "failed") return send("error", { message: `${title(top)}: ${error}` });
+      if (outcome === "failed") return send("error", { title: title(top), message: error });
       if (outcome === "woke") return;
-      send("complete", { message: title(top), last_assistant_message: reply(data, top) ?? title(top) });
+      send("complete", { title: title(top), message: reply(data, top) });
     };
 
     const onFocus = () => {
@@ -301,7 +304,7 @@ export default Plugin.define({
       }),
       data.on("permission.replied", (event) => seen.delete(event.data.requestID)),
       data.on("form.created", (event) => {
-        void ask("question", event.data.form.id, event.data.form.sessionID, event.data.form.title);
+        void ask("question", event.data.form.id, event.data.form.sessionID, prompt(event.data.form));
       }),
       data.on("form.replied", (event) => seen.delete(event.data.id)),
       data.on("form.cancelled", (event) => seen.delete(event.data.id)),
