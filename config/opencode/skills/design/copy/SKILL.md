@@ -14,6 +14,10 @@ Work on **words**; load `hierarchy`, `color`, or `motion` when the approved scop
 - Give each string **one job** and say each idea once.
   - _Readers should not have to separate new information from repetition._
 - Prefer a better label, familiar icon, or layout over explanatory text.
+  - Familiar means recognized without hover; otherwise pair the icon with a word.
+- Change a value's **form** before adding words around it.
+  - Use position, a bar, an avatar, link styling, or a chip that is itself the control.
+  - Keep exact numerals visible when the reader copies or compares them.
 - Use the product's dominant term for each concept.
 
 ## Truth
@@ -34,6 +38,7 @@ Apply the parent's test to these word-level tells:
   - A prefix such as "Sort by:" when the value names itself.
 - **Filler claims:** vague promises that do not explain what the reader can do.
   - Replace "Supercharge your workflow" with a specific, supported benefit or remove it.
+- **Explaining harder:** vs-comparison strings, ⓘ hints, or tooltips stacked on a value whose form could change.
 
 ## Surfaces
 

@@ -12,10 +12,12 @@ Use `hierarchy` for visual ordering; this skill owns palette and color meaning.
 Let **neutrals dominate** and use color as an accent.
 
 - Use **one accent per view** for primary action, current selection, or state.
+  - A default, off, or unchanged value is not a state worth the accent; keep it neutral so changes stand out.
   - Avoid assigning new accents to ordinary content for decoration.
   - Required semantic colors, such as error and warning, keep distinct roles rather than becoming extra accents.
 - Treat **saturation and color contrast** as emphasis.
-  - Keep supporting surfaces quieter than the meaningful accent.
+  - Keep supporting surfaces quieter than the accent: mute siblings before adding color to the target.
+  - Muted values must not look disabled.
   - Reuse the project's palette and tokens before introducing a new color.
 - Give color **consistent meaning** across the product.
   - A hue used for danger should not also decorate an unrelated feature.

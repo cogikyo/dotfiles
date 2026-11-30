@@ -20,7 +20,8 @@ The answer depends on the content, so find it on the rendered view instead of pl
 
 - Spread emphasis across size, weight, icon, color, format, and position so each value carries at most one strong treatment.
   - _Stacking size, weight, color, and a badge on one element makes it shout and flattens everything around it._
-- Let structure name a value before a label does: position, a format such as currency or monospace, or an icon with one meaning.
+- Let structure name a value or control before a label does: position, a format such as currency or monospace, or an icon with one meaning.
+  - A control in the column it governs, such as select-all over row checkboxes, needs no visible label but keeps an `aria-label`.
   - Keep the label when nothing else names the field, and keep the full name in `title` or `aria-label` when it goes.
 - Repeat an element's identity, such as its icon or color, wherever it appears.
 - Keep key lines on one row; truncate the lowest-priority value first, with the full value in `title`.
