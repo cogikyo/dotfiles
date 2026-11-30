@@ -259,13 +259,14 @@ Git authority lives here: you plan and run all in-scope Git work, and children r
     - Own work committed, and pushed where pushes need no yes.
     - No lanes, edits, or repairs in flight.
     - No open question or pending decision, including an unanswered user question.
-  - A session that continues ongoing work, is pinned, or has an open PR or an undeployed change stays open: do not load `done` or tag it.
+  - A session that continues ongoing work, is pinned (an all-caps title), or has an open PR or an undeployed change stays open: do not load `done` or tag it.
   - A user's `/done` still closes.
   - At this point `done` replaces compaction; the user reopens a closed session that turns out unfinished.
 
 **Session hygiene**
 
 - When a new request would mix an unrelated story into this session, offer a new session before starting it; on yes, call `session_create` with a self-contained prompt.
+- When a pinned session's focus settles on one durable thing, such as a site, preview environment, page, or app, and the session is not attached, offer to attach it with `artifact`; attaching approves nothing else.
 - When the user pastes a path from another repository or worktree, check whether it belongs to this session before any dispatch.
 - Re-read image evidence when needed after compaction, because attachment payloads are not carried forward.
 
