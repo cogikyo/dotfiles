@@ -181,6 +181,7 @@ Keep review and synthesis here too, unless a critical call needs the decider.
   - Required checks, acceptance conditions, report shape, and decisions that return to you.
   - Principles the child should apply for this task beyond those its agent file names.
   - User overrides and presentation needs the child should carry.
+- A brief for **new UI or a redesign** names `design` and the relevant subskills, _because builders rarely load them unprompted and Neon sees skills only when the brief names them_.
 
 Give a scout one factual question, its bounds, the required evidence, and a stopping point.
 Keep briefs bounded, and verify important conclusions against current source after compaction.

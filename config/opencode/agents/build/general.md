@@ -25,6 +25,7 @@ Apply `representation`, `idiom`, `legibility`, and `parsimony` before writing co
 - Add tests only when the user asks; suggest unrequested tests once, in one sentence, only if they seem valuable.
 - Add no comments, since `build/scribe` owns them; fix or delete any comment your change makes wrong in the same edit.
 - Load `prose` before editing docs.
+- Load `design` and its subskills before building or redesigning a screen, view, or component; small UI fixes skip them.
 - Leave unrelated failures alone.
 - Let formatters own formatting, then re-read files tooling changed.
 - Prefer the **browser tool** via the parent's `verify/browser` lane; it closes at turn end.

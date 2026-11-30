@@ -1,6 +1,6 @@
 ---
 name: design
-description: Use when building or reviewing product interfaces, visual design, or copy.
+description: Use before building or redesigning a screen, view, or component, for design or copy reviews, and when the user says a UI looks bad; small UI fixes skip it.
 ---
 
 # Design
