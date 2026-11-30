@@ -82,9 +82,8 @@ A dismissed question or permission prompt can leave a stale execution claim; the
 A staged revert blocks the wake, as does a failed last turn that ended after the mail parked.
 An in-memory `waking` set prevents duplicate wakes in the service process; cross-process races are accepted because one service process hosts the sessions.
 
-Parked `ask` mail withdraws a `question` popup after 5 minutes, and urgent mail withdraws it after 5 seconds, checked every 2 seconds, unless the session's last typing report is less than 5 minutes old, even for urgent mail.
-Non-urgent `info` mail waits until the form or prompt closes, then arrives as usual.
-The same `ask`/urgent and mail-age rules set permission prompts aside by rejecting them with feedback, never approving them.
+Parked mail of either kind withdraws a `question` popup after 5 minutes, and urgent mail withdraws it after 5 seconds, checked every 2 seconds, unless the session's last typing report is less than 5 minutes old, even for urgent mail.
+The same mail-age rules set permission prompts aside by rejecting them with feedback, never approving them.
 The host rejects the session's whole pending permission batch, including `terminal` requests.
 Terminal popups and permission prompts have no other exemption; open Kitty windows and child sessions' prompts and popups are untouched.
 `patience` and `poll` in `mail/store.ts` own these timings.
