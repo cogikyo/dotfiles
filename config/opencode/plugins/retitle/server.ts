@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin";
 import { Effect, Fiber } from "effect";
 import { located, opened } from "../mail/store.ts";
-import { tag } from "../sessions/tags.ts";
+import { split, tag, title as fallback } from "../sessions/tags.ts";
 import { api, pinned } from "./rpc.ts";
 
 const TRIGGER = 2;
@@ -12,6 +12,8 @@ const SAMPLED = 4;
 const LATEST = 3;
 const MESSAGE_CHARS = 400;
 const MAX_CHARS = 36;
+const MAX_WORDS = 4;
+const FIXING = Symbol.for("opencode.retitle.fixing");
 const ORCHESTRATOR =
   "Orchestrator mode: the user gave this session an all-caps title. Keep decisions, synthesis, Git, and the user conversation here; send every edit, investigation, data pull, and check to children.";
 const MINOR = new Set([
@@ -110,16 +112,55 @@ function clean(raw: string) {
     .replace(/[*`]/gu, "")
     .replace(/^["'“”‘’]+|["'“”‘’.]+$/gu, "")
     .trim();
-  const cased = titleCase(title);
-  return clip(cased, MAX_CHARS);
+  return fit(title);
+}
+
+function fit(title: string) {
+  return titleCase(clip(cut(title), MAX_CHARS));
+}
+
+const tokens = (title: string) => title.split(/\s+/u).filter(Boolean);
+
+const alnum = (token: string) => /[\p{L}\p{N}]/u.test(token);
+
+const filler = (token = "") => !alnum(token) || MINOR.has(token.toLowerCase());
+
+const count = (title: string) => tokens(title).filter(alnum).length;
+
+function cut(title: string) {
+  const all = tokens(title);
+  const kept: string[] = [];
+  let words = 0;
+  for (const token of all) {
+    if (alnum(token) && ++words > MAX_WORDS) break;
+    kept.push(token);
+  }
+  if (kept.length === all.length) return kept.join(" ");
+  while (kept.length > 1 && filler(kept.at(-1))) kept.pop();
+  return kept.join(" ");
+}
+
+function shortening(title: string) {
+  return [
+    `Shorten this coding session title to at most ${MAX_WORDS} words in Title Case, keeping its concrete subject: ${title}`,
+    "Reply with the title only.",
+  ].join("\n");
+}
+
+// Every plugin copy sees each global rename, so one claims the session and the rest mark it for a recheck.
+function fixing() {
+  const host = globalThis as typeof globalThis & { [FIXING]?: Map<string, boolean> };
+  return (host[FIXING] ??= new Map());
 }
 
 function titleCase(title: string) {
-  const words = title.split(" ");
+  const words = tokens(title);
+  const first = words.findIndex(alnum);
+  const last = words.findLastIndex(alnum);
   return words
     .map((word, index) => {
       if (/\p{Lu}/u.test(word)) return word;
-      if (index > 0 && index < words.length - 1 && MINOR.has(word)) return word;
+      if (index > first && index < last && MINOR.has(word)) return word;
       return word.replace(/\p{Ll}/u, (letter) => letter.toUpperCase());
     })
     .join(" ");
@@ -191,7 +232,48 @@ export default Plugin.define({
         throw new Error("retitle: sessions flagged REFUSALS keep their messages away from the title model");
       const title = await generate(sessionID, undefined);
       if (!title) throw new Error("retitle: the title model returned no title");
-      return write(sessionID, caps ? title.toUpperCase() : title);
+      const { prefix } = split(session.title ?? "");
+      return write(sessionID, prefix + (caps ? title.toUpperCase() : title));
+    };
+
+    const comply = async (plain: string) => {
+      if (count(plain) <= MAX_WORDS) return pinned(plain) ? tokens(plain).join(" ") : titleCase(plain);
+      const short = await ctx.agent
+        .get({ agentID: "title" })
+        .then(({ data: agent }) =>
+          ctx.generate.text({ prompt: shortening(plain), model: agent.model }, { signal: controller.signal }),
+        )
+        .then(({ text }) => clean(text))
+        .catch((error: unknown) => {
+          log(Effect.logWarning("retitle: shortening failed; cutting instead", { error: String(error) }));
+          return "";
+        });
+      const title = short || fit(plain);
+      return pinned(plain) ? title.toUpperCase() : title;
+    };
+
+    const check = async (sessionID: string) => {
+      const session = await ctx.session.get({ sessionID });
+      if (session.parentID || !session.title) return;
+      const { prefix, plain } = split(session.title);
+      if (plain === fallback({ time: session.time })) return;
+      const next = await comply(plain);
+      if (!next || next === plain || controller.signal.aborted) return;
+      const latest = await ctx.session.get({ sessionID });
+      if (latest.title === session.title) await ctx.session.update({ sessionID, title: prefix + next });
+    };
+
+    const enforce = async (sessionID: string) => {
+      const claims = fixing();
+      if (claims.has(sessionID)) return void claims.set(sessionID, true);
+      try {
+        do {
+          claims.set(sessionID, false);
+          await check(sessionID);
+        } while (claims.get(sessionID));
+      } finally {
+        claims.delete(sessionID);
+      }
     };
 
     await ctx.rpc.register(api, {
@@ -236,6 +318,12 @@ export default Plugin.define({
           states.delete(event.data.sessionID);
           owned.delete(event.data.sessionID);
         }
+        if (event.type === "session.created" || event.type === "session.renamed" || event.type === "session.forked")
+          enforce(event.data.sessionID).catch((error: unknown) =>
+            log(
+              Effect.logError("retitle: title rule failed", { sessionID: event.data.sessionID, error: String(error) }),
+            ),
+          );
         if (event.type === "session.execution.succeeded" && owned.delete(event.data.sessionID)) {
           retitle(event.data.sessionID).catch((error: unknown) =>
             log(Effect.logError("retitle: failed", { sessionID: event.data.sessionID, error: String(error) })),

@@ -1,8 +1,10 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { Schema } from "effect";
+import { split } from "../sessions/tags.ts";
 
 export function pinned(title: string | undefined) {
-  return !!title && /\p{L}/u.test(title) && !/\p{Ll}/u.test(title);
+  const { plain } = split(title ?? "");
+  return /\p{Lu}/u.test(plain) && !/\p{Ll}/u.test(plain);
 }
 
 const input = { sessionID: Schema.String };

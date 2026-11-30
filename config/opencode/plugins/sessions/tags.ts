@@ -22,6 +22,11 @@ function read(title?: string) {
 
 export const tag = (title?: string): Tag | undefined => read(title)?.tag;
 
+export function split(title: string) {
+  const plain = read(title)?.plain ?? title;
+  return { prefix: title.slice(0, title.length - plain.length), plain };
+}
+
 export type Change = { readonly state?: State; readonly flags?: readonly Flag[]; readonly add?: readonly Flag[] };
 
 export function revise(current: Tag | undefined, change: Change): Tag {

@@ -425,16 +425,24 @@ It also appends that pointer when shell output contains `sudo: a terminal is req
 Auto-retitle skips any tagged title, and manual retitle refuses a `REFUSALS` title (see [Sessions](#sessions)).
 It asks the configured `title` agent's model for a two-to-four-word title naming the session's main work, keeping the current title when it still fits.
 It generates the title without a temporary child session.
-A title containing letters but no lowercase letters stays pinned.
+A title whose body, after any tag prefix, has capital letters and no lowercase letters stays pinned.
 Counters live in memory, and the resulting title lives on the session.
 
 Context comes from full stored session history, using the first two qualifying user messages, up to four spread samples, and the latest three.
 The trigger and message context skip non-user items and messages under three words after removing image markers.
 
-Generated titles are Title Case and at most 36 characters, so they fit on one sidebar line; words that already contain a capital keep their casing.
+Generated titles are Title Case, at most four words, and at most 36 characters, so they fit on one sidebar line; words that already contain a capital keep their casing.
+
+Every root title must be Title Case or all caps and at most four words, not counting a tag prefix, because desktop notices show it.
+On each root creation, fork, or rename, the plugin fixes a casing-only miss in place.
+It asks the `title` model to shorten a longer title to four words, sending only the current title, so `REFUSALS` sessions qualify too.
+If that call fails, it cuts the title at four words instead.
+A shortened all-caps title stays in caps, and the tag prefix is kept as written.
+Untitled sessions and the `New session - <time>` fallback are left alone.
+Every plugin copy sees each rename, so the copies share one in-process claim per session; a rename seen during a fix makes the claim holder check again.
 
 `retitle/tui.tsx` adds `<leader>s` (`/retitle`) to retitle the root now with the same stored context, omitting the current title from the prompt.
-A pinned title gets the new name in caps.
+A pinned title gets the new name in caps, and any tag prefix stays.
 `<leader>shift+r` (`/caps`) pins the title by writing it in caps, or unpins it with a fresh Title Case title.
 Clicking the sidebar title copies the shown session's `Title (ses_…)` to the clipboard via OSC 52.
 V2 has no sidebar-title slot, so the plugin hooks the native title node.
