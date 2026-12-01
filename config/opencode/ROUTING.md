@@ -122,6 +122,7 @@ Builders write, each in its own lane.
   - `medium` is usually enough.
 - `build/owner`: one large, open objective it must scope and decide for itself.
   - Almost always `xhigh`.
+  - Give more runs to Neon for time being when headroom allows, I want to see how it does.
 
 ### Review
 
