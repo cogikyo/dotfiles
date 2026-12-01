@@ -171,7 +171,9 @@ Verifiers check a stated claim, or run the real thing.
 ### Limits
 
 **Caged shells:** scouts, reviewers, and `verify/source` have no network or credentials, and `verify/web` has no shell.
-Live commands go to `verify/test`.
+Commands that touch a running system or the network go to `verify/test`.
+
+- When a caged child names a check it couldn't run, run it yourself or send it to `verify/test`.
 
 **Launching:** only Collab launches children, except three agents that launch read-only one-shots in the foreground.
 
