@@ -170,6 +170,7 @@ The follow-up is suppressed by user input, including queued input, an assistant 
 `drive/server.ts` stores one drive state per root session in plugin KV `root/<root>`: `{ on, at }`, with `at` as a UTC time without milliseconds.
 The user flips it in the TUI with `<leader>d`, `/drive`, or Toggle drive in the palette; no tool turns it on.
 `drive_off` turns it off for the caller's tree; only a root session may call it, and children get an error.
+Any flip from on to off also pauses the root's active `/goal` in the background; turning drive back on leaves the goal paused, and a failed pause only logs `drive: goal pause failed`.
 State survives compaction and restart, and a session made with `session_create` starts off.
 The plugin removes a key on `session.deleted` and sweeps keys of already-deleted sessions at setup.
 

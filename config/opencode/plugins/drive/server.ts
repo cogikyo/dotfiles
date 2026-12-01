@@ -1,4 +1,5 @@
 import { Plugin } from "@opencode/plugin";
+import { Goal } from "@opencode/schema/goal";
 import { Effect, Fiber, Schema } from "effect";
 import { api } from "./rpc.ts";
 
@@ -41,6 +42,11 @@ async function sweep(
   );
   await Promise.all(gone.filter((id) => id !== undefined).map(forget));
   if (page.next) await sweep(ctx, forget, fail, page.next);
+}
+
+async function pause(ctx: Plugin.Context, sessionID: string) {
+  const goal = await ctx.rpc(Goal.Definition).get({ sessionID });
+  if (goal?.status === "active") await ctx.session.command({ sessionID, name: "goal", text: "pause" });
 }
 
 export default Plugin.define({
@@ -87,6 +93,7 @@ export default Plugin.define({
       const next = { on, at: new Date().toISOString().replace(/\.\d+Z$/, "Z") };
       await ctx.storage.set(PREFIX + id, next);
       await rpc.events.emit("changed", { root: id, on });
+      if (!on) pause(ctx, id).catch((error: unknown) => fail("goal pause", error));
       return next;
     };
 
