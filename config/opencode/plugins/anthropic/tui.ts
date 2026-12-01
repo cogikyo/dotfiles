@@ -3,8 +3,11 @@ import { claudeAccounts } from "./accounts.ts";
 import { ranked, reopens, survey } from "./pool.ts";
 
 const models = [
-  { id: "claude-fable-5-2", variant: "high" },
-  { id: "claude-opus-5-5", variant: "xhigh" },
+  { providerID: "claude", modelID: "claude-opus-5-5", variant: "xhigh" },
+  { providerID: "claude", modelID: "claude-fable-5-2", variant: "high" },
+  { providerID: "gemini", modelID: "gemini-4-neon", variant: "xhigh" },
+  { providerID: "gemini", modelID: "gemini-4-carbon", variant: "high" },
+  { providerID: "openai", modelID: "gpt-6.2-astra", variant: "high" },
 ] as const;
 
 type Ref = { providerID: string; modelID: string };
@@ -42,11 +45,11 @@ export default Plugin.define({
 
     const toggle = async (route: string) => {
       const start = context.ui.model.current();
-      const index = models.findIndex((model) => model.id === start?.modelID);
+      const index = models.findIndex((model) => model.modelID === start?.modelID);
       const model = models[(index + 1) % models.length];
-      const { account, capped } = await pick(model.id);
+      const claude = model.providerID === "claude" ? await pick(model.modelID) : undefined;
       if (where() !== route || key(context.ui.model.current()) !== key(start)) return;
-      const target = { providerID: account.id, modelID: model.id };
+      const target = { providerID: claude?.account.id ?? model.providerID, modelID: model.modelID };
       if (!reach(context, target)) {
         const now = context.ui.model.current();
         const moved = key(now) === key(start) ? "" : `; selection is now ${key(now)}`;
@@ -57,10 +60,10 @@ export default Plugin.define({
         });
       }
       context.ui.model.variant.set(model.variant);
-      if (capped)
+      if (claude?.capped)
         context.ui.toast.show({
           variant: "warning",
-          message: `Both main accounts are capped for ${model.id}; using ${account.label}, which reopens first`,
+          message: `Both main accounts are capped for ${model.modelID}; using ${claude.account.label}, which reopens first`,
         });
     };
 
@@ -69,7 +72,7 @@ export default Plugin.define({
       commands: [
         {
           id: "anthropic.model.toggle",
-          title: "Toggle main model",
+          title: "Cycle main model",
           group: "Agent",
           bind: "ctrl+m",
           run() {

@@ -222,11 +222,11 @@ Locks are `${XDG_RUNTIME_DIR}/opencode/usage-sidebar-<provider>.lock`, or `/tmp/
 It uses local credential refresh and vendored request-shaping modules from `opencode-claude-auth` 2.2.1.
 See [account state and login](anthropic/README.md) before changing auth code.
 
-`anthropic/tui.ts` binds `ctrl+m` to toggle the prompt's model between Fable 5.2 at `high` and Opus 5.5 at `xhigh`; other models switch to Fable.
-`pool.ts` picks Cogikyo or Cullyn from usage caches.
+`anthropic/tui.ts` binds `ctrl+m` to cycle the prompt's model through the `models` list at the top of the file: Opus, Fable, Neon, Carbon, then Astra, each at a fixed variant; other models switch to Opus.
+For Opus and Fable, `pool.ts` picks Cogikyo or Cullyn from usage caches.
 When both accounts are capped, it picks the one that reopens first and shows a warning toast.
 The TUI plugin API has no model setter, so it steps `model.cycle_favorite`; each step enters the recent-models list.
-The chosen account's target model must be a favorite, or an error toast names it.
+Each target, on the chosen account for Claude models, must be a favorite, or an error toast names it.
 On a main session's first turn, if its model is the agent or config default on Cogikyo or Cullyn and `session_create` did not pin it, `anthropic/index.ts` moves it to the ranked Cogikyo or Cullyn pick.
 
 `anthropic/claude-auth/transforms.js` moves non-core system text to the first user message and keeps its cache breakpoint when fewer than four other breakpoints remain.
