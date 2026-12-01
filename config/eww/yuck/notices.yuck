@@ -75,7 +75,7 @@
 
 (defwidget bell-message [n compact full]
   (box :class "bell-message" :space-evenly false
-    (notice-icon :n n :size 18)
+    (notice-icon :n n :size 22)
     (notice-fold :n n :field "summary" :short {n.body != "" && full ? (compact ? 18 : 32) : (compact ? 34 : 44)} :long {n.body != "" && full ? (compact ? 30 : 36) : (compact ? 60 : 56)} :full full :class "notice-summary" :color {n.color})
     (revealer :transition "slideleft" :duration "250ms" :reveal {n.body != "" && full}
       (box :space-evenly false
