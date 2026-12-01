@@ -50,6 +50,9 @@ uv
 zathura
 zathura-pdf-mupdf
 
+# local
+grok-bot-bin
+
 # aur
 android-cli
 antigravity-cli
@@ -57,7 +60,6 @@ brave-bin
 claude-code
 clickhouse-client-bin
 elan-lean
-grok-bot-bin
 hex-bin
 pandoc-bin
 slack-desktop

@@ -5,7 +5,7 @@ description: Use when the user asks to talk to Grok Bot or one of its bots by na
 
 # Grok Bot
 
-Grok Bot is xAI/Cursor's desktop agent app (AUR `grok-bot-bin`).
+Grok Bot is xAI/Cursor's desktop agent app (local recipe `packages/grok-bot-bin/`).
 Its bots are persistent cloud agents with their own computer, browser-use tools, connectors, and routines that OpenCode lacks.
 There is no public API.
 `bot.ts` drives the running desktop app over the Chrome DevTools Protocol (CDP).
