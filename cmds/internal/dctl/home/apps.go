@@ -9,10 +9,12 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"syscall"
 
+	"dotfiles/cmds/internal/dctl/execx"
 	"dotfiles/cmds/internal/dctl/paths"
 	"dotfiles/cmds/internal/dctl/setup"
 )
@@ -96,6 +98,47 @@ func librepods(r paths.Root) setup.Item {
 				return err
 			}
 			return os.Chmod(devices, 0o600)
+		},
+	}
+}
+
+func yarn(r paths.Root, run execx.Runner) setup.Item {
+	bin := filepath.Join(r.Home, ".local", "bin")
+	shim := func() (string, error) {
+		corepack, err := exec.LookPath("corepack")
+		if err != nil {
+			return "", err
+		}
+		dist, err := filepath.EvalSymlinks(corepack)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(filepath.Dir(dist), "yarn.js"), nil
+	}
+	return setup.Item{
+		Name: "home-yarn",
+		Check: func(context.Context) error {
+			want, err := shim()
+			switch {
+			case errors.Is(err, exec.ErrNotFound):
+				return nil
+			case err != nil:
+				return err
+			}
+			if have := filepath.Join(bin, "yarn"); !same(have, want) {
+				return fmt.Errorf("%s does not resolve to Corepack's %s", have, want)
+			}
+			return nil
+		},
+		Fix: func(ctx context.Context) error {
+			if _, err := shim(); errors.Is(err, exec.ErrNotFound) {
+				return nil
+			}
+			if err := os.MkdirAll(bin, 0o755); err != nil {
+				return err
+			}
+			_, err := run.Output(ctx, "", "corepack", "enable", "--install-directory", bin, "yarn")
+			return err
 		},
 	}
 }

@@ -93,6 +93,7 @@ func Stage(r paths.Root, run execx.Runner) setup.Stage {
 			Fix:   func(context.Context) error { return seed(r.Share("zoom", "zoomus.conf"), zoom) },
 		},
 		librepods(r),
+		yarn(r, run),
 		{
 			Name: "home-shell",
 			Check: func(ctx context.Context) error {

@@ -19,6 +19,7 @@ yq
 zoxide
 
 # development
+corepack
 fd
 git
 go

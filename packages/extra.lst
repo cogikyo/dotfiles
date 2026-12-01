@@ -4,6 +4,7 @@ base-devel
 bun
 chromium
 clang
+corepack
 delve
 devtools
 discord
@@ -46,7 +47,6 @@ sqlc
 staticcheck
 tailwindcss-language-server
 uv
-yarn
 zathura
 zathura-pdf-mupdf
 

@@ -12,6 +12,7 @@ darwin*) eval "$(/opt/homebrew/bin/brew shellenv)" ;;
 esac
 export GOPATH="$HOME/.go"
 export GOPRIVATE="git.linecode.dev/*"
+export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 
 export PAGER=less
 export MANPAGER='nvim +Man!'

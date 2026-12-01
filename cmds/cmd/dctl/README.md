@@ -252,6 +252,8 @@ Independent stages can still run.
 - For blocked phase-1 stages, summary `WAIT` rows list every unmet prerequisite.
 - Home linking backs up conflicting files but refuses to replace real directories.
   - `home` links `config/android/androidrc` to `~/.androidrc` to disable Android CLI metrics and crash reports.
+- `home` runs `corepack enable yarn` into `~/.local/bin`, so each repo's pinned Yarn runs.
+  - It skips until `extra` installs `corepack`; run `dctl setup home` or `dctl update` after.
 - Secrets ask for the YubiKey's PIV PIN or the age recovery phrase.
 - Enter the SSH key's passphrase when prompted.
   - Register rejected keys with GitHub; review changed host-key fingerprints manually.
