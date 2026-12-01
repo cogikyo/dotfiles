@@ -42,12 +42,13 @@ function steps(flow: Flow) {
 }
 
 export function start(prior: Flow | undefined, source: string): Flow {
-  const { steps: next, errors } = parse(source);
+  const { title, steps: next, errors } = parse(source);
   if (errors.length)
     throw new Error(
       ["The workflow fence has errors:", ...errors.map(({ line, message }) => `line ${line}: ${message}`)].join("\n"),
     );
   if (!next.length) throw new Error("The workflow fence has no steps.");
+  if (prior?.status === "active") running(prior, title);
   const fresh: Flow = {
     rev: (prior?.rev ?? 0) + 1,
     source,
@@ -88,6 +89,20 @@ export function start(prior: Flow | undefined, source: string): Flow {
       .map(({ n, headline }) => marked({ n, headline }, prior.marks[n])),
   };
   return { ...fresh, marks, ticks, rounds, links, diff };
+}
+
+function running(prior: Flow, title: string) {
+  const current = parse(prior.source);
+  const short = topic(current.title);
+  if (short === topic(title)) return;
+  const count = current.steps.filter(({ n }) => settled(prior, n)).length;
+  throw new Error(
+    [
+      `Workflow rev ${prior.rev} "${current.title}" is still running (${count}/${current.steps.length} steps settled).`,
+      `If this revises it, keep the heading's short title "${short}".`,
+      "If it is a different task, finish this one first with workflow({ end: true }) in its own call, then start the new one.",
+    ].join("\n"),
+  );
 }
 
 export function update(flow: Flow, change: Change): Flow {

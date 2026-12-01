@@ -861,6 +861,8 @@ Start and status show root context, headroom to the 500K compact nudge, and unfi
 A new revision matches steps by owner and headline, carries unchanged results, and reports added, renumbered, changed, and dropped steps.
 A gate's result carries only when the steps it judges, through its `after` dependencies and repair loop, are unchanged.
 Changed checklists reset ticks and unlink the child; `end: true` deletes the workflow, so the next start begins at revision 1.
+While a workflow is active, `start` refuses a fence whose heading has a different short title, so a new task cannot silently replace a running card.
+Keep the short title to revise it, end the old workflow in a separate call first, or let `/replan` pause it.
 
 `subagent({ …, step: n })` links a child and appends the step's checklist to its brief.
 The child can tick only its own items with `workflow({ check: [n…] })`; Collab owns step marks and repairs.
