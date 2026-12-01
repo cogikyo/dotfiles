@@ -2,6 +2,7 @@
 
 pkgname=grok-bot-bin
 _feed='https://api2.cursor.sh/updates/api/update/linux-x64/sand/0.0.0/00000000-0000-0000-0000-000000000000/stable'
+# makepkg re-sources this file under fakeroot; reuse the first fetch there.
 if (( INFAKEROOT )) && [[ -n ${_grok_bot_release-} ]]; then
     _release=$_grok_bot_release
 else

@@ -98,6 +98,7 @@ func (l Lists) Apps(p machine.Profile) []string {
 	return l.Extra
 }
 
+// Offline lists the local recipes the ISO ships, excluding Extra and Cogikyo.
 func (l Lists) Offline() []string {
 	return slices.DeleteFunc(l.Recipes(machine.Profile{}), func(name string) bool { return slices.Contains(l.Extra, name) })
 }
