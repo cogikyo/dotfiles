@@ -27,7 +27,7 @@ See the [dctl guide](../cmds/cmd/dctl/README.md) for package setup and ISO build
 - `brew.lst` lists canonical Homebrew formula names and `cask:<token>` casks; macOS `dctl setup` installs missing entries and never removes unlisted ones.
 - Name local recipe directories after the package; the loader uses directory names as package names.
 - Ship keys for `validpgpkeys` under `<pkg>/keys/pgp/*.asc`; ISO builds fail before building if a required fingerprint is absent from the build keyring.
-- The package loader requires base, both vendor, AUR, extra, and cogikyo lists; only base, both vendor sets, AUR, and local recipes not in `cogikyo.lst` enter the ISO targets and offline payload.
+- The package loader requires base, both vendor, AUR, extra, and cogikyo lists; only base, both vendor sets, AUR, and local recipes not in `extra.lst` or `cogikyo.lst` enter the ISO targets and offline payload.
 - Installation, package setup, and reconciliation select vendor lists from `/etc/dctl/machine`; `linux-firmware-intel`, `linux-firmware-mediatek`, and `linux-firmware-realtek` remain in base.
 - Put cogikyo-only packages, including local recipes, in `cogikyo.lst`.
   `dctl setup extra`, reconciliation, and local recipe updates select them only with `cogikyo=on` in `/etc/dctl/machine` (absent means off).

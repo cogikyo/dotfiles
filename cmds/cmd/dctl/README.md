@@ -273,7 +273,7 @@ Setup installs missing official packages and starts extra applications in the ba
 Missing AUR and local base packages need manual installation.
 
 - `packages` reads base, selected AMD/Intel vendor, AUR, and local inputs under `packages/`.
-  - Local recipes named in `cogikyo.lst` are Cogikyo-only and belong to `extra`, not this stage.
+  - Local recipes named in `extra.lst` or `cogikyo.lst` belong to `extra`, not this stage.
   - Intel adds `sof-firmware`; `linux-firmware-intel`, `linux-firmware-mediatek`, and `linux-firmware-realtek` stay in base.
   - Missing official packages trigger `pacman -Syu --noconfirm --needed`.
   - No official packages missing means no upgrade from this stage.
@@ -564,7 +564,7 @@ dctl iso build --fresh
 ```
 
 - Bundles a depth-1 clone; working-tree changes and full history are excluded.
-- Resolves base, both AMD/Intel vendor sets, AUR, and non-Cogikyo local recipes; missing packages stop the build.
+- Resolves base, both AMD/Intel vendor sets, AUR, and local recipes not in `extra.lst` or `cogikyo.lst`; missing packages stop the build.
 - `extra.lst` and `cogikyo.lst` must exist, but their packages are not in the offline payload; use `dctl setup extra` after installation.
 - Declared recipe PGP keys must be provided under recipe `keys/pgp/*.asc`.
 - Uses `/var/cache/dctl-iso/` for caching; concurrent builds are refused.

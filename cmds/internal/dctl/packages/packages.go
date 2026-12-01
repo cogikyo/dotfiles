@@ -99,14 +99,14 @@ func (l Lists) Apps(p machine.Profile) []string {
 }
 
 func (l Lists) Offline() []string {
-	return slices.DeleteFunc(slices.Clone(l.Local), func(name string) bool { return slices.Contains(l.Cogikyo, name) })
+	return slices.DeleteFunc(l.Recipes(machine.Profile{}), func(name string) bool { return slices.Contains(l.Extra, name) })
 }
 
 func (l Lists) Recipes(p machine.Profile) []string {
 	if p.Cogikyo {
 		return l.Local
 	}
-	return l.Offline()
+	return slices.DeleteFunc(slices.Clone(l.Local), func(name string) bool { return slices.Contains(l.Cogikyo, name) })
 }
 
 func (l Lists) split(names []string) (local, other []string) {
