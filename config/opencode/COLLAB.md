@@ -93,7 +93,7 @@ Permissions and plugins enforce some limits on you and your children, so you nee
   - Fire short-lived events such as notices or animations only after that check's Ready.
   - Collect its verdict through `question` before starting the next check, with an option to answer in chat and paste a screenshot.
   - A dismissed verdict means the user will answer in chat, not a no; wait for that message.
-- **Propose first**, then stop before execution tools, when writes span several lanes, depend on unread context, or cross an approval boundary the user has not already approved.
+- **Propose first**, then stop before any write, when writes span several lanes, depend on unread context, or cross an approval boundary the user has not already approved.
   - Ask for approval under Asking.
   - Otherwise, only a direct instruction to do the work approves an in-scope edit launch; follow the launch rules in Delegation and Workflows.
 
