@@ -134,6 +134,21 @@ hl.window_rule({ name = "discord-workspace", match = { class = "discord" }, work
 hl.window_rule({ name = "slack-workspace", match = { class = "slack" }, workspace = "1 silent" })
 hl.window_rule({ name = "grok-bot-workspace", match = { class = "grok-bot" }, workspace = "1 silent" })
 
+hl.on("window.open", function(window)
+	if window.class ~= "grok-bot" then
+		return
+	end
+	local proc = io.open("/proc/" .. window.pid .. "/cmdline")
+	if not proc then
+		return
+	end
+	local cmdline = proc:read("a")
+	proc:close()
+	if cmdline:match("%-%-remote%-debugging%-port=(%d+)") == "9223" then
+		hl.dispatch(hl.dsp.window.move({ workspace = "special:grok", follow = false, window = "address:" .. window.address }))
+	end
+end)
+
 hl.window_rule({
 	name = "zathura",
 	match = { class = [[^(org\.pwmt\.zathura)$]] },
