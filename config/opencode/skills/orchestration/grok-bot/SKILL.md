@@ -32,7 +32,9 @@ Each instance must run with its debugging port enabled.
 The tracked entries `share/applications/grok-bot.desktop` and `grok-bot-x.desktop` pass `--remote-debugging-port`.
 Starting `grok-bot` from a terminal skips these flags.
 If an app runs without its port, ask the user before quitting it, because this requires a restart.
-To start a down pool, run the `setsid -f gtk-launch` command that `bot.ts` prints; this is **untested**.
+To start a down pool, run the `setsid -f gtk-launch` command that `bot.ts` prints.
+The `x` app counts nobody at the computer while the screen is locked or after its window goes 10 minutes without focus; a hidden window counts as unfocused.
+It then wakes no bot's box, so `ask` refuses and sends nothing; have the user focus that pool's window, then retry.
 
 ## Commands
 

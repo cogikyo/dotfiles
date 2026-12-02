@@ -73,8 +73,10 @@ const watchRun = (key, id, leaseMs) => {
       if (typeof agent?.isRunning !== "boolean") throw new Error("the bot run status is unavailable");
       const snapshot = tasks.get();
       if (snapshot.status === "loading") return;
-      if (snapshot.status !== "empty" && snapshot.status !== "ready")
-        throw new Error("the bot's background tasks are " + snapshot.status);
+      if (snapshot.status !== "empty" && snapshot.status !== "ready") {
+        const why = [snapshot.failure?.code, snapshot.failure?.sandBoxBlockReason].filter(Boolean).join(": ");
+        throw new Error("the bot's background tasks are " + snapshot.status + (why ? " (" + why + ")" : ""));
+      }
       return {
         running: agent.isRunning || agent.isRunningTurn === true,
         background: snapshot.status === "ready" && snapshot.value.length > 0,
@@ -459,6 +461,12 @@ async function ask(probes: Probe[], name: string, prompt: string, timeout = Stri
   const target = await choose(found);
   console.error(`pool: ${target.pool} (pin follow-ups with --pool ${target.pool})`);
   const { page, agent } = target;
+  const phase = await page.eval<string>("return await window.desktop.main.getBoxHostPhase();");
+  if (phase === "away") {
+    throw new Error(
+      `the ${target.pool} app counts nobody at this computer (window unfocused 10+ minutes, or screen locked) and won't wake ${agent.name}'s box; focus that window and retry; nothing was sent`,
+    );
+  }
   const before = await open(page, agent);
   const key = JSON.stringify(`grok-bot-ask:${crypto.randomUUID()}`);
   const timeoutS = Number(timeout);
