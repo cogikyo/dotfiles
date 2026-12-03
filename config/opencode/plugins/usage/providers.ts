@@ -4,6 +4,7 @@ export type UsageProviderSpec = {
   id: string;
   label: string;
   staleAfterMS: number;
+  host?: string;
 };
 export const usageProviders = {
   openai: {
@@ -31,6 +32,12 @@ export const usageProviders = {
     label: "Gemini",
     staleAfterMS: 10 * 60_000,
   },
+  colab: {
+    id: "colab",
+    label: "Colab",
+    staleAfterMS: 10 * 60_000,
+    host: "gemini",
+  },
   xai: {
     id: "xai",
     label: "xAI",
@@ -47,7 +54,7 @@ export const usageProviders = {
     staleAfterMS: 2 * 60_000,
   },
 } as const satisfies Record<string, UsageProviderSpec>;
-export const usageProviderList = Object.values(usageProviders);
+export const usageProviderList: UsageProviderSpec[] = Object.values(usageProviders);
 
 export function usageProvider(providerID: string) {
   return usageProviderList.find((provider) => provider.id === providerID);

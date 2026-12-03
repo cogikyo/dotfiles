@@ -3,7 +3,7 @@ import { Plugin } from "@opencode/plugin/tui";
 import { createSignal, For, Show } from "solid-js";
 import { hover, spinner } from "../context/section.tsx";
 import { colors } from "../statusline/palette.ts";
-import { usageProviderList } from "./providers.ts";
+import { usageProvider, usageProviderList } from "./providers.ts";
 import { Definition } from "./rpc.ts";
 import type { ProviderUsage } from "./types.ts";
 
@@ -130,7 +130,7 @@ function Dashboard(props: {
   const theme = () => props.context.theme;
   return (
     <box flexDirection="column" gap={0} paddingLeft={1}>
-      <For each={props.providers}>
+      <For each={props.providers.filter((provider) => !usageProvider(provider.id)?.host)}>
         {(provider) => (
           <box flexDirection="column" gap={0}>
             <Header
@@ -163,32 +163,63 @@ function Dashboard(props: {
                 }
               >
                 <For each={rows(provider.windows)}>
-                  {({ window, scoped }) => {
-                    const reset = () =>
-                      window.resetAt && !scoped ? formatReset(window.resetAt, props.now) : undefined;
-                    const pct = window.usedPercent;
-                    return (
-                      <Row
-                        context={props.context}
-                        label={window.label}
-                        percent={pct !== undefined ? formatPercent(pct) : DASH.padEnd(PERCENT_WIDTH, " ")}
-                        percentColor={pct !== undefined ? pressureColor(pct) : theme().text.muted}
-                        bar={pct !== undefined ? usageBar(pct) : "░".repeat(BAR_WIDTH)}
-                        barColor={pct !== undefined ? pressureColor(pct) : theme().text.muted}
-                        marker={paceMarker(window.label, window.resetAt, props.now)}
-                        markerColor={paceColor(props.context, window, props.now)}
-                        duration={reset()?.duration ?? ""}
-                        exact={reset()?.exact ?? ""}
-                      />
-                    );
-                  }}
+                  {({ window, scoped }) => (
+                    <Meter context={props.context} window={window} scoped={scoped} now={props.now} />
+                  )}
                 </For>
               </Show>
+              <For each={props.providers.filter((guest) => usageProvider(guest.id)?.host === provider.id)}>
+                {(guest) => (
+                  <For each={hosted(guest)}>
+                    {({ window, note }) => (
+                      <Meter context={props.context} window={window} scoped={false} now={props.now} note={note} />
+                    )}
+                  </For>
+                )}
+              </For>
             </Show>
           </box>
         )}
       </For>
     </box>
+  );
+}
+
+function Meter(props: {
+  context: Plugin.Context;
+  window: Usage["windows"][number];
+  scoped: boolean;
+  now: number;
+  note?: string;
+}) {
+  const muted = () => props.context.theme.text.muted;
+  const columns = () => {
+    if (props.note !== undefined) return { duration: "", exact: props.note };
+    const { units, resetAt } = props.window;
+    if (units) {
+      return { duration: `${Math.floor(units.balance)}u`.padEnd(DURATION_WIDTH - 1, " "), exact: hourly(units.rate) };
+    }
+    return resetAt && !props.scoped ? formatReset(resetAt, props.now) : { duration: "", exact: "" };
+  };
+  const fill = () => {
+    const pct = props.window.usedPercent;
+    return pct === undefined
+      ? undefined
+      : { percent: formatPercent(pct), bar: usageBar(pct), color: pressureColor(pct) };
+  };
+  return (
+    <Row
+      context={props.context}
+      label={props.window.label}
+      percent={fill()?.percent ?? DASH.padEnd(PERCENT_WIDTH, " ")}
+      percentColor={fill()?.color ?? muted()}
+      bar={fill()?.bar ?? "░".repeat(BAR_WIDTH)}
+      barColor={fill()?.color ?? muted()}
+      marker={paceMarker(props.window.label, props.window.resetAt, props.now)}
+      markerColor={paceColor(props.context, props.window, props.now)}
+      duration={columns().duration}
+      exact={columns().exact}
+    />
   );
 }
 
@@ -290,6 +321,16 @@ function rows(windows: Usage["windows"]) {
       scoped: window.label !== "W" && Math.abs(Date.parse(window.resetAt ?? "") - weekly) <= SAME_RESET_MS,
     }))
     .filter(({ window, scoped }) => !scoped || Math.round(window.usedPercent ?? 0) > 0);
+}
+
+function hosted(guest: Usage): { window: Usage["windows"][number]; note?: string }[] {
+  const labels = guest.placeholders ?? guest.windows.map((window) => window.label);
+  if (guest.note) return labels.map((label) => ({ window: { label }, note: guest.note }));
+  return (guest.windows.length ? guest.windows : labels.map((label) => ({ label }))).map((window) => ({ window }));
+}
+
+function hourly(rate: number) {
+  return rate === 0 ? "0/h" : `${rate.toFixed(1)}/h`;
 }
 
 function formatReset(resetAt: string, now: number) {

@@ -2,6 +2,7 @@ export type UsageWindow = {
   label: string;
   usedPercent?: number;
   resetAt?: string;
+  units?: { balance: number; rate: number };
 };
 
 export type NoteKind = "info" | "warn" | "error";

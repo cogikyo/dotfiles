@@ -123,15 +123,15 @@ function inspectWindows(windows: UsageWindow[], fetchedAt: number | undefined, n
 }
 
 function inspectWindow(window: UsageWindow, fetchedAt: number | undefined, now: number): CachedUsageWindow | undefined {
-  const { label, usedPercent } = window;
+  const { label, usedPercent, units } = window;
   if (!WINDOW_LABEL.test(label)) return undefined;
   if (usedPercent !== undefined && (usedPercent < 0 || usedPercent > 100)) return undefined;
 
-  if (window.resetAt === undefined) return { label, usedPercent, postReset: false };
+  if (window.resetAt === undefined) return { label, usedPercent, units, postReset: false };
   const resetMS = Date.parse(window.resetAt);
   if (!Number.isFinite(resetMS)) return undefined;
   const postReset = resetMS <= now && (fetchedAt === undefined || fetchedAt <= resetMS);
-  return { label, usedPercent, resetAt: new Date(resetMS).toISOString(), postReset };
+  return { label, usedPercent, resetAt: new Date(resetMS).toISOString(), units, postReset };
 }
 
 function unknownCache(issue: ProviderCacheIssue): ProviderCacheView {

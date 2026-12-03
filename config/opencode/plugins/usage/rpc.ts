@@ -5,6 +5,7 @@ const Window = Schema.Struct({
   label: Schema.String,
   usedPercent: Schema.optional(Schema.Finite),
   resetAt: Schema.optional(Schema.String),
+  units: Schema.optional(Schema.Struct({ balance: Schema.Finite, rate: Schema.Finite })),
 });
 
 export const Usage = Schema.Struct({

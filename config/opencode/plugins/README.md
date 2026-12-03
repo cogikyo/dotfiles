@@ -232,6 +232,8 @@ When the model row's run is shorter than 7 cells, `drive/arrows.ts` draws no che
 OpenAI and OpenCode Go use V2 integration credentials, Anthropic uses the fixed Claude directories, and xAI uses Grok CLI auth.
 xAI's `G` row is the X Grok Bot window's weekly usage, read through `grok-bot/bot.ts --pool x pools --json`.
 `G` shows `--` while that window is down or unresponsive, and appears only when the Grok CLI billing reads.
+Gemini's `C` row is the Colab provider, drawn under Gemini: it reads `skills/domains/colab/job.sh colab usage` and its bar fills as units are spent against the 1,000-unit monthly grant, with remaining units and rate in place of a reset time.
+Colab keeps its own cache so lane launches never read its units as a Gemini cap; it shows `--` with a note when the read fails.
 Cursor exchanges the bridge's API key at `~/.local/share/dotfiles/cursor-api-key` for a dashboard token and shows `no auth` only when that file is missing.
 Caches are `${XDG_CACHE_HOME:-~/.cache}/opencode/usage-sidebar/<provider>.json`.
 Locks are `${XDG_RUNTIME_DIR}/opencode/usage-sidebar-<provider>.lock`, or `/tmp/opencode-<uid>/usage-sidebar-<provider>.lock` without that variable.

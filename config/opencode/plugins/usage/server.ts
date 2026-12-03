@@ -4,7 +4,9 @@ import { cursorUsage } from "./cursor.ts";
 import { opencodeGoUsage } from "./opencode-go.ts";
 import { openaiUsage } from "./openai.ts";
 import { geminiUsage } from "./gemini.ts";
+import { colabUsage } from "./colab.ts";
 import { refresh } from "./poll.ts";
+import { usageProvider } from "./providers.ts";
 import { Schema } from "effect";
 import { Definition, Snapshot } from "./rpc.ts";
 import { renderUsageStatus } from "./status.ts";
@@ -40,6 +42,7 @@ export default Plugin.define({
       anthropicPersonalUsage,
       anthropicCullynUsage,
       geminiUsage,
+      colabUsage,
       xaiUsage,
       cursorUsage,
       opencodeGoUsage(credentials),
@@ -51,7 +54,7 @@ export default Plugin.define({
       if (running && !providerID) return running;
       const task = Promise.all(
         adapters.map((adapter) =>
-          refresh(adapter, adapter.id === providerID).catch(() => ({
+          refresh(adapter, forced(adapter.id, providerID)).catch(() => ({
             id: adapter.id,
             label: adapter.label,
             placeholders: adapter.placeholders,
@@ -94,3 +97,7 @@ export default Plugin.define({
     return () => clearInterval(timer);
   },
 });
+
+function forced(id: string, providerID: string | undefined) {
+  return providerID !== undefined && (id === providerID || usageProvider(id)?.host === providerID);
+}

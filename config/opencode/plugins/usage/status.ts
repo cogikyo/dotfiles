@@ -25,6 +25,11 @@ export function renderProviderStatus(label: string, view: ProviderCacheView, now
 function renderWindow(view: ProviderCacheView, window: ProviderCacheView["windows"][number], now: number) {
   const current = !view.issue && !window.postReset;
   const remaining = current && window.usedPercent !== undefined ? `${Math.round(100 - window.usedPercent)}%` : "?";
+  if (window.units) {
+    const { balance, rate } = window.units;
+    const units = current ? `balance=${balance.toFixed(2)}u rate=${rate.toFixed(2)}/h` : "balance=? rate=?";
+    return `${window.label} remaining=${remaining} ${units}`;
+  }
   const reset = window.resetAt ?? "?";
   const proximity = window.resetAt ? formatProximity(Date.parse(window.resetAt) - now) : "?";
   return `${window.label} remaining=${remaining} reset=${reset} (${proximity})`;
