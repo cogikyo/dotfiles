@@ -1,5 +1,5 @@
 import { usageProviders } from "./providers.ts";
-import { heldCount, normalizePercent, num, record, str, tally, type Json } from "./types.ts";
+import { expiryMS, heldCount, normalizePercent, num, record, str, tally, type Json } from "./types.ts";
 import type { HeldReset, ProviderAdapter, ProviderUsage, Resets, StoredCredentials, UsageWindow } from "./types.ts";
 
 const { id, label, staleAfterMS } = usageProviders.openai;
@@ -41,6 +41,7 @@ async function load(credentials: StoredCredentials, previous?: ProviderUsage): P
   const response = await fetch(USAGE_URL, {
     method: "GET",
     headers,
+    redirect: "error",
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!response.ok) return usage([], `${response.status}`);
@@ -62,17 +63,23 @@ async function load(credentials: StoredCredentials, previous?: ProviderUsage): P
 async function resets(count: number | undefined, previous: Resets | undefined, headers: Headers, now = Date.now()) {
   if (count === undefined || !Number.isInteger(count) || count < 0) return undefined;
   if (count === 0) return { held: [], fetchedAt: now };
-  const known = previous && heldCount(previous) === count ? previous : undefined;
+  const known = reusable(previous, count, now);
   if (known?.fetchedAt !== undefined && now - known.fetchedAt < DETAIL_MS) return known;
   const detail = await fetchCredits(headers);
   if (detail) return creditResets(count, detail, now);
   return known ?? { held: [{ kind: "full", count }] };
 }
 
+export function reusable(previous: Resets | undefined, count: number, now: number) {
+  if (!previous || heldCount(previous) !== count) return undefined;
+  return previous.held.every((reset) => expiryMS(reset) > now) ? previous : undefined;
+}
+
 async function fetchCredits(headers: Headers) {
   const response = await fetch(CREDITS_URL, {
     method: "GET",
     headers,
+    redirect: "error",
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   }).catch(() => undefined);
   if (!response?.ok) return undefined;

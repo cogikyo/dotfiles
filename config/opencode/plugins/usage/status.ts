@@ -1,7 +1,7 @@
 import { inspectProviderCache, type ProviderCacheView } from "./cache.ts";
 import { describe, overclock, readOverrides, targets, type Overclock } from "./overclock.ts";
 import { usageProviderList } from "./providers.ts";
-import type { Resets } from "./types.ts";
+import { expiryMS, type Resets } from "./types.ts";
 
 export async function renderUsageStatus(now = Date.now()) {
   const overrides = await readOverrides(now);
@@ -37,8 +37,9 @@ export function renderProviderStatus(label: string, view: ProviderCacheView, now
 
 function renderResets(resets: Resets, now: number) {
   if (resets.note) return `? (${resets.note})`;
-  if (resets.held.length === 0) return "none";
-  return resets.held
+  const live = resets.held.filter((reset) => expiryMS(reset) > now);
+  if (live.length === 0) return "none";
+  return live
     .map(({ kind, count, expiresAt }) => {
       const proximity = expiresAt ? ` (${formatProximity(Date.parse(expiresAt) - now)})` : "";
       return `${kind}=${count} expires=${expiresAt ?? "?"}${proximity}`;

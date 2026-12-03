@@ -239,22 +239,25 @@ Caches are `${XDG_CACHE_HOME:-~/.cache}/opencode/usage-sidebar/<provider>.json`.
 Locks are `${XDG_RUNTIME_DIR}/opencode/usage-sidebar-<provider>.lock`, or `/tmp/opencode-<uid>/usage-sidebar-<provider>.lock` without that variable.
 
 An overclocked Anthropic or OpenAI provider with banked usage resets gets an `R` row: the count per kind and the time to the soonest expiry.
-`usage_status` lists each held reset's kind and expiry whether or not the provider is overclocked.
+`usage_status` lists each unexpired held reset's kind and expiry whether or not the provider is overclocked, and shows `none` when every reset has expired.
 Anthropic reads `cedar_ember` from its usage request with `cedar_ember=1&skip_spend=1`, sent as `claude-cli/<version>` from `claude --version`.
 Any other User-Agent gets a `surface`-ineligible answer, which the row shows as `unread: surface` instead of zero.
 A grant that gives back the weekly limit is a Fable reset; every other grant is a full reset.
-OpenAI counts `available_count` from `wham/usage` and reads expiries from `wham/rate-limit-reset-credits` only when that count changes or the last read is over an hour old.
+OpenAI counts `available_count` from `wham/usage` and reads expiries from `wham/rate-limit-reset-credits` when that count changes, a cached expiry has passed, or the last read is over an hour old.
 
 The plugin never redeems resets, since redeeming spends one for good.
-`bun run check` runs `usage/readonly.ts`, which fails when a `usage/` file names a redeem route, an offer-flow query flag, or a request method other than GET.
+`bun run check` runs `usage/readonly.ts`, which scans the whole text of each `usage/` file and ignores case.
+It fails when a file names a redeem route, an offer-flow query flag, or `curl` or `wget`.
+It also fails on a `POST`, `PUT`, `PATCH`, or `DELETE` string, or on a `method` option that is not a literal GET.
 Cursor's dashboard reads are Connect RPC POSTs, so only `cursor.ts` may POST.
 
 Overclock tells agents to spend a provider's usage hard.
 A provider is overclocked automatically while it holds a banked reset that expires within 7 days.
-Right-click a provider heading to flip its state until that provider's next `W` reset, or for 7 days when it has no `W` window.
-A flip back to the automatic state clears the override instead of storing one.
+Right-click a provider heading to flip its state until that provider's next `W` reset, or for 7 days when no upcoming `W` reset is known.
+When no usage has been read or the cached `W` reset has passed, the right-click refreshes that provider first.
+A flip back to the automatic state removes the override instead of storing one.
 An overclocked heading gets a flame glyph and its name in the theme's error color, except the active account's name, which stays orange.
-Only the server writes overrides, through the `overclock` RPC method, to `overclock.json` in the cache directory as `{ "<provider>": { "on": true, "until": "<ISO time>" } }`; expired entries are ignored.
+Only the server writes overrides, through the `overclock` RPC method, one file per provider at `overclock/<provider>.json` in the cache directory, as `{ "on": true, "until": "<ISO time>" }`; expired files are ignored.
 While any provider is overclocked, each session request gets one system line naming them by launch name, with `claude` in place of the Anthropic accounts when all are on.
 `usage_status` reports each provider's overclock state and whether it is automatic or manual.
 

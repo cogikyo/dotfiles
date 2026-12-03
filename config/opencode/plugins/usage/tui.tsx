@@ -268,6 +268,7 @@ function Header(props: {
     props.onOverclock();
   };
   const toggle = (event: MouseEvent) => {
+    if (event.button !== MouseButton.LEFT) return;
     event.stopPropagation();
     props.onToggle();
   };

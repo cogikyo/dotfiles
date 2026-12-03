@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { heldResets } from "./anthropic.ts";
-import { creditResets } from "./openai.ts";
-import { num, record, type Json } from "./types.ts";
+import { creditResets, reusable } from "./openai.ts";
+import { renderProviderStatus } from "./status.ts";
+import { num, record, type HeldReset, type Json } from "./types.ts";
 
 const NOW = Date.parse("2026-12-03T21:00:00Z");
 
@@ -72,5 +73,35 @@ describe("OpenAI reset credits", () => {
       { kind: "full", count: 1, expiresAt: "2026-12-12T12:00:00.123Z" },
       { kind: "full", count: 2 },
     ]);
+  });
+
+  test("reuses cached expiries only while the count matches and none has expired", () => {
+    const previous = creditResets(count, fixture("openai-credits.json"), NOW);
+    expect(reusable(previous, count, NOW)).toBe(previous);
+    expect(reusable(previous, count - 1, NOW)).toBeUndefined();
+    expect(reusable(previous, count, Date.parse("2026-12-12T12:00:00.123Z"))).toBeUndefined();
+  });
+});
+
+function status(held: HeldReset[]) {
+  return renderProviderStatus(
+    "OpenAI",
+    { fetchedAt: NOW, ageMS: 0, windows: [], resets: { held, fetchedAt: NOW } },
+    NOW,
+  );
+}
+
+describe("usage_status resets", () => {
+  const expired = { kind: "full", count: 1, expiresAt: "2026-12-03T20:00:00.000Z" } as const;
+  const live = { kind: "full", count: 1, expiresAt: "2026-12-10T21:00:00.000Z" } as const;
+
+  test("lists only held resets that have not expired", () => {
+    const line = status([expired, live]);
+    expect(line).toContain(`resets: full=1 expires=${live.expiresAt}`);
+    expect(line).not.toContain(expired.expiresAt);
+  });
+
+  test("shows none once every held reset has expired", () => {
+    expect(status([expired])).toContain("resets: none");
   });
 });

@@ -45,6 +45,7 @@ function createUsage({ id, label, staleAfterMS }: UsageProviderSpec, configDir: 
   async function fetchUsage(token: string): Promise<ProviderUsage> {
     const response = await fetch(USAGE_URL, {
       method: "GET",
+      redirect: "error",
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: "application/json",

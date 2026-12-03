@@ -8,10 +8,12 @@ import { expiryMS, type HeldReset, type Resets, type UsageWindow } from "./types
 
 const WEEK_MS = 7 * 24 * 60 * 60_000;
 
+type Usage = { windows: readonly UsageWindow[]; resets?: Resets };
+
 const Override = Schema.Struct({ on: Schema.Boolean, until: Schema.String });
 export type Override = typeof Override.Type;
 export type Overrides = Record<string, Override>;
-const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Override)));
+const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Override));
 
 export type Overclock = { on: boolean; auto?: HeldReset; until?: string };
 
@@ -25,11 +27,18 @@ export function overclock(resets: Resets | undefined, override: Override | undef
   return { on: auto !== undefined, auto };
 }
 
+export function end(windows: readonly UsageWindow[], now: number) {
+  if (windows.length === 0) return undefined;
+  const reset = windows.find((window) => window.label === "W")?.resetAt;
+  if (reset === undefined) return now + WEEK_MS;
+  const ms = Date.parse(reset);
+  return ms > now ? ms : undefined;
+}
+
 export function flip(state: Overclock, windows: readonly UsageWindow[], now: number): Override | undefined {
   const on = !state.on;
   if (on === (state.auto !== undefined)) return undefined;
-  const weekly = Date.parse(windows.find((window) => window.label === "W")?.resetAt ?? "");
-  return { on, until: new Date(weekly > now ? weekly : now + WEEK_MS).toISOString() };
+  return { on, until: new Date(end(windows, now) ?? now + WEEK_MS).toISOString() };
 }
 
 export function describe(state: Overclock) {
@@ -46,34 +55,38 @@ export function line(on: readonly string[]) {
   return `Overclock is on for ${names.join(", ")}: spend these pools hard and ignore their headroom; a hard cap still stops a launch.`;
 }
 
-function file() {
-  return path.join(cacheDir(), "overclock.json");
+function file(providerID: string) {
+  return path.join(cacheDir(), "overclock", `${providerID}.json`);
+}
+
+async function readOverride(providerID: string, now: number) {
+  const text = await fs.readFile(file(providerID), "utf8").catch(() => undefined);
+  const decoded = text === undefined ? Option.none() : decode(text);
+  return Option.isSome(decoded) && Date.parse(decoded.value.until) > now ? decoded.value : undefined;
 }
 
 export async function readOverrides(now = Date.now()): Promise<Overrides> {
-  const text = await fs.readFile(file(), "utf8").catch(() => undefined);
-  const decoded = text === undefined ? Option.none() : decode(text);
-  if (Option.isNone(decoded)) return {};
-  return Object.fromEntries(
-    Object.entries(decoded.value).filter(([id, { until }]) => targets.includes(id) && Date.parse(until) > now),
-  );
+  const read = await Promise.all(targets.map(async (id) => ({ id, override: await readOverride(id, now) })));
+  return Object.fromEntries(read.flatMap(({ id, override }) => (override ? [[id, override] as const] : [])));
 }
 
-export async function readOverclocked(now = Date.now()) {
+export type Clock = { id: string; resets?: Resets; override?: Override };
+
+export async function readClocks(now = Date.now()): Promise<Clock[]> {
   const overrides = await readOverrides(now);
-  const states = await Promise.all(
-    targets.map(async (id) => ({
-      id,
-      on: overclock((await readProviderCache(id)).usage?.resets, overrides[id], now).on,
-    })),
+  return Promise.all(
+    targets.map(async (id) => ({ id, resets: (await readProviderCache(id)).usage?.resets, override: overrides[id] })),
   );
-  return states.filter((state) => state.on).map(({ id }) => id);
 }
 
-export async function toggle(providerID: string, now = Date.now()) {
+export function overclocked(clocks: readonly Clock[], now: number) {
+  return clocks.filter(({ resets, override }) => overclock(resets, override, now).on).map(({ id }) => id);
+}
+
+export async function toggle(providerID: string, usage: Usage | undefined, now = Date.now()) {
   if (!targets.includes(providerID)) throw new Error(`usage: no overclock for ${providerID}`);
-  const { usage } = await readProviderCache(providerID);
-  const { [providerID]: current, ...rest } = await readOverrides(now);
+  const current = await readOverride(providerID, now);
   const next = flip(overclock(usage?.resets, current, now), usage?.windows ?? [], now);
-  await writeJSON(file(), next ? { ...rest, [providerID]: next } : rest);
+  if (next) await writeJSON(file(providerID), next);
+  else await fs.rm(file(providerID), { force: true });
 }

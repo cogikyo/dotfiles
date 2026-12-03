@@ -5,7 +5,7 @@ import { opencodeGoUsage } from "./opencode-go.ts";
 import { openaiUsage } from "./openai.ts";
 import { geminiUsage } from "./gemini.ts";
 import { colabUsage } from "./colab.ts";
-import { line, readOverclocked, toggle } from "./overclock.ts";
+import { end, line, overclocked, readClocks, toggle } from "./overclock.ts";
 import { refresh } from "./poll.ts";
 import { usageProvider } from "./providers.ts";
 import { Schema } from "effect";
@@ -51,12 +51,19 @@ export default Plugin.define({
 
     let latest: Snapshot | undefined;
     let running: Promise<Snapshot> | undefined;
-    let overclocked = await readOverclocked();
-    const publish = async (providers: Snapshot["providers"]) => {
-      overclocked = await readOverclocked();
-      latest = Schema.decodeUnknownSync(Snapshot)(JSON.parse(JSON.stringify({ providers, overclock: overclocked })));
-      await rpc.events.emit("updated", latest);
-      return latest;
+    let clocks = await readClocks();
+    let published: Promise<unknown> = Promise.resolve();
+    const publish = (rows?: Snapshot["providers"]) => {
+      const task = published.then(async () => {
+        clocks = await readClocks();
+        const providers = rows ?? latest?.providers ?? [];
+        const overclock = overclocked(clocks, Date.now());
+        latest = Schema.decodeUnknownSync(Snapshot)(JSON.parse(JSON.stringify({ providers, overclock })));
+        await rpc.events.emit("updated", latest);
+        return latest;
+      });
+      published = task.catch(() => undefined);
+      return task;
     };
     const poll = (providerID?: string) => {
       if (running && !providerID) return running;
@@ -84,13 +91,16 @@ export default Plugin.define({
       list: async () => latest ?? poll(),
       refresh: async ({ providerID }) => poll(providerID),
       overclock: async ({ providerID }) => {
-        await toggle(providerID);
-        return publish((latest ?? (await poll())).providers);
+        const known = latest ?? (await poll());
+        const usage = (snapshot: Snapshot) => snapshot.providers.find(({ id }) => id === providerID);
+        const fresh = end(usage(known)?.windows ?? [], Date.now()) ? known : await poll(providerID);
+        await toggle(providerID, usage(fresh));
+        return publish();
       },
     });
 
     await ctx.session.hook("context", (event) => {
-      const text = line(overclocked);
+      const text = line(overclocked(clocks, Date.now()));
       if (text) event.system.push({ type: "text", text });
     });
 
