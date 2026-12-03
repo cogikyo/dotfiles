@@ -4,7 +4,7 @@ export type UsageProviderSpec = {
   id: string;
   label: string;
   staleAfterMS: number;
-  host?: string;
+  host?: string; // drawn in this provider's sidebar section but cached apart, so its lane caps never count it
 };
 export const usageProviders = {
   openai: {

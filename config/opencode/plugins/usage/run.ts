@@ -1,8 +1,9 @@
-const limit = 25;
+const limit = 25; // limit + grace stays under cache.ts's 30 s stale-lock age
 const grace = 3;
 
 export type Ran = { output: string; errors: string; code: number; timedOut: boolean };
 
+/** Bounds the read with `timeout` inside its own session, because Bun's `timeout` kills only `setsid` and the session's children keep the pipes open. */
 export async function run(command: string[], env?: Record<string, string>): Promise<Ran> {
   const proc = Bun.spawn(["setsid", "--wait", "timeout", "-k", `${grace}`, `${limit}`, ...command], {
     ...(env && { env }),
