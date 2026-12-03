@@ -79,6 +79,7 @@ Root snapshots cannot restore the boot images or the other subvolumes.
 | `@`          | `/`                     |
 | `@home`      | `/home`                 |
 | `@log`       | `/var/log`              |
+| `@nix`       | `/nix`                  |
 | `@pkg`       | `/var/cache/pacman/pkg` |
 | `@snapshots` | `/.snapshots`           |
 

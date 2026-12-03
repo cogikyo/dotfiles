@@ -25,7 +25,7 @@ type subvolume struct{ name, path string }
 
 var (
 	rootfs    = subvolume{"@", "/"}
-	mounts    = []subvolume{rootfs, {"@home", "/home"}, {"@log", "/var/log"}, {"@pkg", "/var/cache/pacman/pkg"}}
+	mounts    = []subvolume{rootfs, {"@home", "/home"}, {"@log", "/var/log"}, {"@nix", "/nix"}, {"@pkg", "/var/cache/pacman/pkg"}}
 	snapshots = subvolume{"@snapshots", "/.snapshots"}
 )
 

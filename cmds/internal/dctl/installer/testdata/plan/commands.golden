@@ -12,6 +12,7 @@ mount /dev/mapper/root /mnt
 btrfs subvolume create /mnt/@
 btrfs subvolume create /mnt/@home
 btrfs subvolume create /mnt/@log
+btrfs subvolume create /mnt/@nix
 btrfs subvolume create /mnt/@pkg
 btrfs subvolume create /mnt/@snapshots
 umount /mnt
@@ -19,6 +20,7 @@ umount /mnt
 mount --mkdir -o noatime,compress=zstd,subvol=/@ /dev/mapper/root /mnt
 mount --mkdir -o noatime,compress=zstd,subvol=/@home /dev/mapper/root /mnt/home
 mount --mkdir -o noatime,compress=zstd,subvol=/@log /dev/mapper/root /mnt/var/log
+mount --mkdir -o noatime,compress=zstd,subvol=/@nix /dev/mapper/root /mnt/nix
 mount --mkdir -o noatime,compress=zstd,subvol=/@pkg /dev/mapper/root /mnt/var/cache/pacman/pkg
 mount --mkdir -o noatime,fmask=0077,dmask=0077 /dev/nvme0n1p1 /mnt/boot
 # firstboot
