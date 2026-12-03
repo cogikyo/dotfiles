@@ -3,4 +3,5 @@ Description=Empty trash items older than 30 days
 
 [Service]
 Type=oneshot
+ExecStartPre=-/usr/bin/find %h/.local/share/Trash/files -type d ! -perm -u+w -exec chmod u+w {} +
 ExecStart=/usr/bin/trash-empty -f 30
