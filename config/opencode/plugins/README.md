@@ -166,11 +166,19 @@ Its first line names the session ID and directs Collab to the [`recommended` ski
 Child sessions keep model summaries and delegate-scope instructions.
 
 The checkpoint uses the latest successfully ended workflow as its boundary, or session start if none has ended.
-It records stored workflow status, open lanes and a count of closed lanes, live `git status --short --branch` and `git worktree list`, and the last reply.
+It records stored workflow status, open lanes and a count of closed lanes, mail, live `git status --short --branch` and `git worktree list`, and the last reply.
 It quotes user messages and question-form answers since the boundary verbatim, newest first, and puts older user words in a separate section.
 The renderer trims history toward a 64,000-character budget, roughly 16K tokens.
 History cuts show `[omitted: …]` with a message ID range or `[clipped: …]` inside a message.
 Failed sections show `Unavailable: <reason>`.
+
+The Mail section lists letters by peer, mail ID, and subject, never by body.
+**Open mail** lists up to 12 unread, owed, waiting, or asked letters, newest first.
+**Recent receipts** list up to 8 of the newest delivered inbound letters that are not open.
+Letters with a peer currently tagged `REFUSALS` are left out of both lists and out of the omitted counts.
+Letters from closed peers stay in receipts, including an unanswered ask that mail no longer counts as owed.
+The section stays within 4,000 characters, taken from the history budget.
+Subjects shorten before rows drop, and dropped rows get a count per category.
 
 After root compaction, the plugin waits for a successful idle session and queues a wake-up follow-up.
 The follow-up is suppressed by user input, including queued input, an assistant reply after compaction, a superseding compaction, or a failure or non-shutdown interruption between the compaction request and idle.

@@ -4,7 +4,7 @@ import { Event } from "@opencode/schema/event";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { TokenUsage } from "@opencode/schema/token-usage";
 import { Effect, Fiber, Schema } from "effect";
-import { located } from "../mail/store.ts";
+import { ledger, located } from "../mail/store.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { Ends, recovery, render } from "./checkpoint.ts";
 import { history } from "./history.ts";
@@ -169,13 +169,14 @@ export default Plugin.define({
 
     const checkpoint = async (sessionID: string) => {
       const at = Date.now();
-      const [entries, flow, lanes, git] = await Promise.all([
+      const [entries, flow, lanes, mail, git] = await Promise.all([
         section("history", async () => history(sessionID, file)),
         section("workflow", () => live.tracked(ctx, sessionID)),
         section("lanes", () => live.lanes(ctx, sessionID)),
+        section("mail", async () => live.screened(ledger(sessionID, file), file)),
         section("git", async () => live.git((await ctx.session.get({ sessionID })).location.directory)),
       ]);
-      return render({ sessionID, at, workflow: flow, lanes, git, history: entries });
+      return render({ sessionID, at, workflow: flow, lanes, mail, git, history: entries });
     };
 
     const size = async (sessionID: string) => {

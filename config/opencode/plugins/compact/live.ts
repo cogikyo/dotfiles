@@ -1,6 +1,9 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { Plugin } from "@opencode/plugin";
+import type { Ledger } from "../mail/mail.ts";
+import { sessions } from "../mail/store.ts";
+import { tag } from "../sessions/tags.ts";
 import { children, fact } from "../workflow/progress.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { status } from "../workflow/state.ts";
@@ -50,6 +53,19 @@ export async function lanes(ctx: Context, sessionID: string) {
     rows.length ? rows.join("\n") : "No open lanes.",
     ...(closed ? [`${closed} closed lanes not listed.`] : []),
   ].join("\n");
+}
+
+export function screened(ledger: Ledger, file: string): Ledger {
+  const refused = new Set(
+    sessions(file)
+      .filter((session) => tag(session.title ?? undefined)?.flags.includes("refusals"))
+      .map((session) => session.id),
+  );
+  return {
+    ...ledger,
+    received: ledger.received.filter(({ mail }) => !refused.has(mail.from)),
+    sent: ledger.sent.filter(({ mail }) => !refused.has(mail.to)),
+  };
 }
 
 export async function git(directory: string) {
