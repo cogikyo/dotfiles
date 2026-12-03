@@ -21,7 +21,44 @@
       </div>
     </header>
     <main id="stage"><div id="board"></div></main>
-    <section id="below"></section>
+    <section id="below" hidden>
+      <div id="session" class="bar sub">
+        <button id="record"></button>
+        <input id="label" list="labels" maxlength="40" placeholder="session name" aria-label="Session name" autocomplete="off" spellcheck="false" />
+        <datalist id="labels"></datalist>
+        <button id="reset">Reset</button>
+        <button id="clear"></button>
+        <span id="capture"></span>
+        <nav id="heat" class="seg" aria-label="Heat"></nav>
+      </div>
+      <div id="stats">
+        <section id="sessions">
+          <div class="head">
+            <h2>Sessions</h2>
+            <span>Time</span>
+            <span>Presses</span>
+            <span title="Short backspace runs per typed character">Backspaced</span>
+            <span title="Hyprland binds pressed">Binds</span>
+            <span title="Time in mouse mode">Mouse</span>
+            <span>Layers</span>
+          </div>
+          <div class="rows"></div>
+        </section>
+        <section id="backspaced">
+          <h2>Backspaced keys</h2>
+          <div class="rows"></div>
+        </section>
+        <section id="symbols">
+          <h2>Symbols</h2>
+          <div class="rows"></div>
+        </section>
+        <section id="binds">
+          <h2>Binds</h2>
+          <div class="rows"></div>
+        </section>
+      </div>
+      <p id="nostats" hidden>Stats need a rebuilt keys server: <code>dctl update --only keys</code></p>
+    </section>
     <div id="tip"></div>
   </body>
 </html>

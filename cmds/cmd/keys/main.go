@@ -1,15 +1,20 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
+	"time"
 
 	"dotfiles/cmds/internal/dctl/paths"
 )
@@ -73,13 +78,32 @@ func main() {
 		},
 	}
 
+	bindsLua := filepath.Join(configDir, "hypr", "binds.lua")
+	stats := newStatsService(defaultStatsDeps(s.vil, bindsLua))
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/state", s.handleState)
+	stats.registerRoutes(mux, *addr)
 	mux.Handle("GET /fonts/", http.StripPrefix("/fonts/", http.FileServer(http.Dir(root.Share("fonts")))))
 	mux.Handle("GET /", noCache(http.FileServer(http.Dir(s.static))))
 
+	srv := &http.Server{Addr: *addr, Handler: mux}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		<-ctx.Done()
+		stats.Close()
+		shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutCtx); err != nil {
+			slog.Warn("keys: shutdown", "err", err)
+		}
+	}()
+
 	slog.Info("keys listening", "addr", "http://"+*addr, "static", s.static)
-	if err := http.ListenAndServe(*addr, mux); err != nil {
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		stats.Close()
 		slog.Error("keys: serve", "err", err)
 		os.Exit(1)
 	}

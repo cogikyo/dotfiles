@@ -1,5 +1,6 @@
 import { names } from "./names.js";
 import { decode, keysym, modSet } from "./qmk.js";
+import * as stats from "./stats.js";
 
 const POLL_MS = 1000;
 const MODS = ["ctrl", "shift", "alt", "super"];
@@ -315,6 +316,11 @@ function render() {
   renderCrumbs();
   renderStatus();
   renderBoard();
+  renderStats();
+}
+
+function renderStats() {
+  stats.render({ show: ui.app === "keys", model, layerName, comboText });
 }
 
 function switchApp(id) {
@@ -337,6 +343,7 @@ function renderLayers() {
   $("layers").replaceChildren(...model.layers.map((layer, i) => {
     const b = el("button", layer === ui.layer ? "on" : "", layerName(layer));
     b.dataset.layer = layer;
+    b.append(el("span", "count"));
     if (i < 9) b.dataset.kbd = String(i + 1);
     b.onclick = () => { ui.layer = layer; render(); };
     return b;
@@ -483,6 +490,7 @@ function renderBoard() {
     board.append(key);
   }
   markPressed();
+  markHeat();
   tip();
 }
 
@@ -509,15 +517,24 @@ function cap(eff) {
   return c;
 }
 
+function tagged(tag, text) {
+  const row = el("div", "row");
+  row.append(el("span", "tag", tag), text);
+  return row;
+}
+
+function tally(k) {
+  const heat = ui.app === "keys" && stats.heat(ui.layer, k.id);
+  if (!heat) return [];
+  const share = (100 * heat.backspaced / heat.presses).toFixed(1);
+  return [tagged("presses", heat.presses.toLocaleString("en-US")), heat.backspaced && tagged("backspaced", `${heat.backspaced} · ${share}%`)].filter(Boolean);
+}
+
 function notes(eff) {
   if (ui.app === "keys") {
     if (eff.kind === "user" && eff.name && eff.text !== eff.name) return [el("div", "about", eff.text)];
     if (eff.kind !== "td" || !eff.actions) return [];
-    return Object.entries(eff.actions).map(([k, d]) => {
-      const row = el("div", "row");
-      row.append(el("span", "tag", DANCE[k]), d.text);
-      return row;
-    });
+    return Object.entries(eff.actions).map(([k, d]) => tagged(DANCE[k], d.text));
   }
   const h = hit(eff);
   if (!h) return [];
@@ -543,7 +560,7 @@ function tip() {
   const box = $("tip");
   const k = model.keys.find((x) => x.id === ui.hover);
   const node = k && $("board").querySelector(`[data-id="${k.id}"]`);
-  const rows = node ? notes(model.cell(ui.layer, k).eff) : [];
+  const rows = node ? [...tally(k), ...notes(model.cell(ui.layer, k).eff)] : [];
   if (!rows.length) return box.classList.remove("on");
   box.replaceChildren(...rows);
   box.classList.add("on");
@@ -557,6 +574,22 @@ function tip() {
 function markPressed() {
   const ids = new Set([...ui.pressed].map(codeId));
   for (const key of $("board").querySelectorAll(".key")) key.classList.toggle("pressed", ids.has(key.dataset.base));
+}
+
+function markHeat() {
+  const app = ui.app !== "keys";
+  $("board").dataset.heat = app ? "" : stats.mode();
+  for (const key of $("board").querySelectorAll(".key")) {
+    const heat = app ? null : stats.heat(ui.layer, key.dataset.id);
+    if (heat?.band) key.dataset.band = heat.band;
+    else delete key.dataset.band;
+  }
+  for (const b of $("layers").children) {
+    const presses = app ? 0 : stats.presses(b.dataset.layer);
+    const count = b.querySelector(".count");
+    count.hidden = !presses;
+    count.textContent = presses.toLocaleString("en-US");
+  }
 }
 
 function heldMods(ev) {
@@ -618,6 +651,7 @@ document.addEventListener("mousedown", (ev) => {
   if (ev.target.closest("button")) ev.preventDefault();
 });
 document.addEventListener("keydown", (ev) => {
+  if (ev.target instanceof HTMLInputElement) return;
   if (ev.key === "Tab") ev.preventDefault();
   ui.pressed.add(ev.code);
   if (model) markPressed();
@@ -672,4 +706,10 @@ async function poll() {
   }
 }
 
+stats.watch(() => {
+  if (!model) return;
+  markHeat();
+  tip();
+  renderStats();
+});
 poll();

@@ -67,6 +67,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html {
   font-size: 20px;
 }
@@ -86,7 +90,8 @@ body {
   font: 1rem/1.3 var(--ui);
 }
 
-button {
+button,
+input {
   font: inherit;
   color: inherit;
   background: none;
@@ -227,10 +232,6 @@ header {
   background: var(--panel);
 }
 
-#scoped[hidden] {
-  display: none;
-}
-
 #scoped.on {
   border-color: var(--info);
   color: var(--info);
@@ -315,6 +316,279 @@ header {
 
 #below {
   flex: 1;
+  min-height: 0;
+  padding: 1.6rem 1.4rem 1.4rem;
+  overflow-y: auto;
+}
+
+#session {
+  gap: 0.6rem;
+}
+
+#record,
+#reset,
+#label {
+  height: calc(2.3rem + 10px);
+  padding: 0 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--corner);
+  background: var(--panel);
+  color: var(--dim);
+  font: 500 1rem var(--ui);
+  outline: none;
+  transition: all 0.25s var(--snap);
+}
+
+#record:hover,
+#reset:hover,
+#label:focus {
+  border-color: var(--active);
+  color: var(--active);
+}
+
+#record {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+#record::before {
+  content: "";
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--err);
+}
+
+#record.on {
+  border-color: var(--err);
+  color: var(--err);
+  background: color-mix(in srgb, var(--err) 10%, var(--panel));
+}
+
+#record.on::before {
+  border-inline: 0.2rem solid var(--err);
+  border-radius: 0;
+  background: none;
+}
+
+#label {
+  width: 11rem;
+  color: var(--text);
+}
+
+#label::placeholder {
+  color: var(--muted);
+}
+
+#clear {
+  padding: 0 0.4rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  transition: color 0.25s var(--snap);
+}
+
+#clear:hover {
+  color: var(--active);
+}
+
+#clear.armed {
+  color: var(--err);
+}
+
+#capture {
+  display: flex;
+  gap: 1rem;
+  min-width: 0;
+  margin-left: 0.6rem;
+  overflow: hidden;
+}
+
+#capture .error {
+  color: var(--err);
+}
+
+#heat {
+  margin-left: auto;
+}
+
+#heat button {
+  text-transform: capitalize;
+}
+
+#nostats {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+#nostats code {
+  font: 0.85rem var(--mono);
+  font-variant-ligatures: none;
+  color: var(--dim);
+}
+
+#stats {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 1.6rem 2.8rem;
+  margin-top: 1.4rem;
+}
+
+#stats h2,
+#sessions .head span {
+  margin: 0;
+  font: 600 0.8rem/2rem var(--display);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+#stats h3 {
+  margin: 0.5rem 0 0;
+  font: 500 0.8rem/1.6rem var(--ui);
+  color: var(--muted);
+}
+
+#stats h3:first-child {
+  margin-top: 0;
+}
+
+#stats .row {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  height: 2.1rem;
+  margin-bottom: 2px;
+  font-size: 0.95rem;
+  white-space: nowrap;
+}
+
+#stats .none {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 2.1rem;
+  color: var(--muted);
+}
+
+#stats .rail {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--bar, var(--active)) 70%, var(--raise)) var(--share), var(--raise) 0) left bottom / 100% 3px no-repeat;
+}
+
+#stats .bad {
+  --bar: var(--err);
+}
+
+#stats .lead {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 0;
+}
+
+#stats .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#stats kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.7rem;
+  height: 1.55rem;
+  padding: 0 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--raise);
+  font: 0.9rem var(--mono);
+  color: var(--layer, var(--text));
+}
+
+#stats .aside,
+#stats .of,
+#stats .state {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+#stats .aside,
+#stats .of,
+#stats .num {
+  font-family: var(--mono);
+}
+
+#stats .num {
+  min-width: 3.2rem;
+  text-align: right;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+#stats .miss {
+  color: var(--err);
+}
+
+#sessions .head,
+#sessions .row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 4rem 4.6rem 6.6rem 3.6rem 4rem 8rem;
+  gap: 1.2rem;
+}
+
+#sessions .head span {
+  text-align: right;
+}
+
+#sessions .head span:last-child {
+  text-align: left;
+}
+
+#sessions .row {
+  width: calc(100% + 1.2rem);
+  margin-inline: -0.6rem;
+  padding: 0 0.6rem;
+  border-radius: var(--corner-in);
+  text-align: left;
+  color: var(--dim);
+  transition: all 0.25s var(--snap);
+}
+
+#sessions .row:hover {
+  box-shadow: inset 0 0 0 1px var(--active);
+  color: var(--active);
+}
+
+#sessions .row.on {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 12%, var(--raise));
+}
+
+#sessions .state.recording {
+  color: var(--err);
+}
+
+#sessions .mix {
+  display: flex;
+  height: 0.5rem;
+  border-radius: 0.25rem;
+  overflow: hidden;
+}
+
+#sessions .mix i {
+  background: var(--layer);
+}
+
+@media (max-width: 1500px) {
+  #stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #sessions {
+    grid-column: 1 / -1;
+  }
 }
 
 #board {
@@ -438,6 +712,68 @@ body[data-app="keys"] .inherited .cap,
 body[data-app="keys"] .inherited .cap > * {
   color: var(--muted);
   opacity: 1;
+}
+
+[data-heat="presses"] {
+  --hot: var(--active);
+}
+
+[data-heat="backspaced"] {
+  --hot: var(--err);
+}
+
+[data-band] {
+  --edge: 100%;
+  --ring: 0px;
+  --ink: var(--text);
+  --ink-hold: var(--tip);
+}
+
+[data-band="1"] {
+  --fill: 10%;
+  --edge: 55%;
+}
+
+[data-band="2"] {
+  --fill: 20%;
+}
+
+[data-band="3"] {
+  --fill: 80%;
+}
+
+[data-band="4"] {
+  --fill: 100%;
+}
+
+[data-band="3"],
+[data-band="4"] {
+  --ink: var(--panel);
+  --ink-hold: var(--panel);
+}
+
+[data-heat="presses"] [data-band="3"] {
+  --fill: 20%;
+  --ring: 2px;
+  --ink: var(--text);
+  --ink-hold: var(--tip);
+}
+
+body[data-app="keys"] .key[data-band]::before {
+  outline: var(--ring) solid var(--hot);
+  background: color-mix(in srgb, var(--hot) var(--fill), var(--raise));
+}
+
+body[data-app="keys"] .key[data-band]:not(:hover, .pressed)::before {
+  border-color: color-mix(in srgb, var(--hot) var(--edge), var(--border));
+}
+
+body[data-app="keys"] .key[data-band] .cap :is(.main, .shift, .mods, .double) {
+  color: var(--ink);
+}
+
+body[data-app="keys"] .key[data-band] .cap .hold {
+  color: var(--ink-hold);
 }
 
 .free .cap {
