@@ -113,6 +113,18 @@ A third tiled window opening on workspaces 1–5 parks the previous slave as the
 `special:shadow` is never shown.
 Outside monocle, focusing a parked window swaps it into its own workspace's slave slot instead, and an unowned one tiles on the target or active workspace.
 
+### Grok Bot
+
+```bash
+hyprd grok-bot [x|trend]         # focus the pool's workspace (opens it if not open)
+hyprd grok-bot open [x|trend]    # open the pool on its workspace without stealing focus
+hyprd grok-bot restart [x]       # silently restart the x pool on grok-bot-x
+```
+
+hyprd identifies the `x` Grok Bot window by `--remote-debugging-port=9223` and isolates it on the named workspace `grok-bot-x` (floating at monocle size, centered, like `browser-qa-<slot>`).
+The `trend` instance (`--remote-debugging-port=9222`) stays on workspace 1 under three-body.
+`hyprd grok-bot restart x` skips killing an `x` process started within the last 20 seconds so concurrent callers converge on the fresh window.
+
 ### Sessions & layouts
 
 ```bash

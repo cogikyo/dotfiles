@@ -73,6 +73,8 @@ func main() {
 		cmdShadow()
 	case "browser-qa":
 		cmdBrowserQA()
+	case "grok-bot":
+		cmdGrokBot()
 	case "project":
 		cmdProject()
 	case "lock":
@@ -266,6 +268,14 @@ func cmdBrowserQA() {
 		os.Exit(1)
 	}
 	sendCommand("browser-qa " + strconv.Itoa(slot))
+}
+func cmdGrokBot() {
+	arg := strings.Join(os.Args[2:], " ")
+	if _, _, err := parseGrokBotCommand(arg); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	sendCommand(strings.TrimSpace("grok-bot " + arg))
 }
 func cmdFocus() {
 	_ = requireArg("usage: hyprd focus <class> [title]")
@@ -462,6 +472,11 @@ Shadow workspace (special:shadow):
 
 Browser QA workspaces (browser-qa-<slot>):
   hyprd browser-qa <slot>    Focus one marked Chromium workspace
+
+Grok Bot workspaces (grok-bot-x):
+  hyprd grok-bot [x|trend]         Focus pool workspace (opens if not open)
+  hyprd grok-bot open [x|trend]    Open pool on its workspace without stealing focus
+  hyprd grok-bot restart [x]       Silently restart the x pool on grok-bot-x
 
 Sessions:
   hyprd picker open      Open interactive layout picker overlay

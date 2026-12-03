@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -55,6 +56,7 @@ type Daemon struct {
 	views     *kitty.Tracker
 	view      *View
 	health    *health.Monitor
+	grokMu    sync.Mutex
 	restartCh chan struct{}
 }
 
@@ -342,6 +344,8 @@ func (d *Daemon) handleCommand(command string) string {
 		return d.handleShadow(arg)
 	case "browser-qa":
 		return d.handleBrowserQA(arg)
+	case "grok-bot":
+		return d.handleGrokBot(arg)
 	case "init":
 		init := d.newInit()
 		result, err := init.Execute()

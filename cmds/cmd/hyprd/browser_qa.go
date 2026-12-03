@@ -43,7 +43,7 @@ func (e *EventLoop) syncBrowserQA(clients []hypr.Window) {
 	}
 	for _, assignment := range assignments {
 		window := windows[assignment.Address]
-		if err := e.placeBrowserQA(window, assignment.Workspace, !e.browserQAPlaced[assignment.Address]); err != nil {
+		if err := placeIsolatedWindow(e.hypr, e.state, window, assignment.Workspace, !e.browserQAPlaced[assignment.Address]); err != nil {
 			fmt.Fprintf(os.Stderr, "hyprd browser-qa: %v\n", err)
 			continue
 		}
@@ -105,36 +105,40 @@ func browserQAWorkspace(slot int) string {
 	return "browser-qa-" + strconv.Itoa(slot)
 }
 
-func (e *EventLoop) placeBrowserQA(window hypr.Window, workspace string, newAssignment bool) error {
+func placeIsolatedWindow(h *hypr.Client, s *state.State, window hypr.Window, workspace string, newAssignment bool) error {
 	changed := false
 	if window.Workspace.Name != workspace {
-		if err := e.hypr.MoveWindowToWorkspace(window.Address, "name:"+workspace, false); err != nil {
+		if err := h.MoveWindowToWorkspace(window.Address, "name:"+workspace, false); err != nil {
 			return fmt.Errorf("move %s: %w", window.Address, err)
 		}
 		changed = true
 	}
 	if !window.Floating {
-		if err := e.hypr.SetWindowFloating(window.Address); err != nil {
+		if err := h.SetWindowFloating(window.Address); err != nil {
 			return fmt.Errorf("float %s: %w", window.Address, err)
 		}
 		changed = true
 	}
-	w, h, err := windows.MonocleSize(e.hypr, e.state)
+	w, ht, err := windows.MonocleSize(h, s)
 	if err != nil {
 		return fmt.Errorf("size %s: %w", window.Address, err)
 	}
-	if window.Size != [2]int{w, h} {
-		if err := e.hypr.ResizeWindowExact(window.Address, w, h); err != nil {
+	if window.Size != [2]int{w, ht} {
+		if err := h.ResizeWindowExact(window.Address, w, ht); err != nil {
 			return fmt.Errorf("resize %s: %w", window.Address, err)
 		}
 		changed = true
 	}
 	if changed || newAssignment {
-		if err := e.hypr.CenterWindows(window.Address); err != nil {
+		if err := h.CenterWindows(window.Address); err != nil {
 			return fmt.Errorf("center %s: %w", window.Address, err)
 		}
 	}
 	return nil
+}
+
+func isIsolatedClient(pid int) bool {
+	return processHasArg(pid, browserQAMarker) || processHasArg(pid, grokBotXMarker)
 }
 
 func processHasArg(pid int, arg string) bool {
@@ -146,12 +150,27 @@ func processHasArg(pid int, arg string) bool {
 	if err != nil {
 		return false
 	}
-	for processArg := range bytes.FieldsFuncSeq(cmdline, func(r rune) bool {
-		return r == 0 || r == ' ' || r == '\t' || r == '\n' || r == '\r'
-	}) {
+	return cmdlineHasArg(cmdline, arg)
+}
+
+func cmdlineHasArg(cmdline []byte, arg string) bool {
+	for processArg := range bytes.FieldsFuncSeq(cmdline, cmdlineDelimiter) {
 		if string(processArg) == arg {
 			return true
 		}
 	}
 	return false
+}
+
+func cmdlineHasPrefix(cmdline []byte, prefix string) bool {
+	for processArg := range bytes.FieldsFuncSeq(cmdline, cmdlineDelimiter) {
+		if bytes.HasPrefix(processArg, []byte(prefix)) {
+			return true
+		}
+	}
+	return false
+}
+
+func cmdlineDelimiter(r rune) bool {
+	return r == 0 || r == ' ' || r == '\t' || r == '\n' || r == '\r'
 }

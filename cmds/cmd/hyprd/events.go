@@ -32,6 +32,7 @@ type EventLoop struct {
 	view            *View
 	done            <-chan struct{}
 	browserQAPlaced map[string]bool
+	grokBotPlaced   map[string]bool
 	settle          *time.Timer
 }
 
@@ -51,6 +52,7 @@ func NewEventLoop(hypr *hypr.Client, state *state.State, share *session.Share, n
 		view:            view,
 		done:            done,
 		browserQAPlaced: make(map[string]bool),
+		grokBotPlaced:   make(map[string]bool),
 	}
 }
 
@@ -140,6 +142,7 @@ func (e *EventLoop) refreshClients() error {
 
 	e.state.SetOccupied(slices.Sorted(maps.Keys(wsSet)))
 	e.syncBrowserQA(clients)
+	e.syncGrokBot(clients)
 	return nil
 }
 
@@ -367,7 +370,7 @@ func (e *EventLoop) autoPark(data string) {
 		return
 	}
 	i := slices.IndexFunc(clients, func(c hypr.Window) bool { return c.Address == addr })
-	if i < 0 || clients[i].Floating || clients[i].Workspace.ID != wsID || windows.IsIgnored(clients[i].Class) {
+	if i < 0 || clients[i].Floating || clients[i].Workspace.ID != wsID || windows.IsIgnored(clients[i].Class) || isIsolatedClient(clients[i].Pid) {
 		return
 	}
 	if windows.Parked(e.state.GetThreeBody(wsID), clients) != nil {
