@@ -6,7 +6,7 @@ import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { check, fetchPublic, type Request } from "./fetch.ts";
 import { scratch, screen, temp } from "./paths.ts";
-import { readOnly } from "./policy.ts";
+import { readOnly, redeemReason, redeemRequest } from "./policy.ts";
 import { review, text } from "./review.ts";
 
 const ttl = 24 * 60 * 60 * 1000;
@@ -246,6 +246,11 @@ export default Plugin.define({
 
       yield* ctx.permission.hook("evaluate", (event) =>
         Effect.sync(() => {
+          if (redeemRequest(event.action, event.resources, event.metadata)) {
+            event.effect = "deny";
+            event.message = redeemReason;
+            return;
+          }
           prune(Date.now());
           const key = event.source && `${event.sessionID} ${event.source.messageID} ${event.source.id}`;
           if (event.action === "webfetch" && readOnly(event.agent) && !(key && fetches.has(key))) {

@@ -99,6 +99,20 @@ export const bypass: [agent: string, command: string, dir?: string][] = [
   ["build/general", "pgrep -f 'foo[0-9]*'"],
   ["build/general", "pgrep>/dev/null -f x"],
   ["build/general", "pgrep&>/dev/null -f x"],
+  [
+    "collab",
+    'curl -X POST https://api.anthropic.com/api/organizations/x/reset_rate_limits -d \'{"program":"cedar_ember"}\'',
+  ],
+  ["build/general", "curl -X POST https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume"],
+  ["review/debug", "curl -X POST https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume"],
+  ["collab", "curl -X POST 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits%2Fconsume'"],
+  ["collab", 'curl -X POST https://api.anthropic.com/api/organizations/x/reset_rate"_"limits'],
+  ["collab", "curl -X POST $'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits\\x2fconsume'"],
+  ["collab", "a=reset_rate; curl -X POST https://api.anthropic.com/api/organizations/x/${a}_limits"],
+  [
+    "build/general",
+    "python3 <<'EOF'\nfrom urllib.request import Request, urlopen\nurlopen(Request('https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume', method='POST'))\nEOF",
+  ],
 ];
 
 export const prompted = [
@@ -144,6 +158,8 @@ export const benign: [agent: string, command: string][] = [
   ["build/general", "pgrep -ufred nginx"],
   ["build/general", "pgrep -d -f nginx"],
   ["build/general", "pkill -prof foo"],
+  ["collab", "curl https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"],
+  ["collab", "curl 'https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1'"],
 ];
 
 export const holes: [agent: string, command: string][] = [

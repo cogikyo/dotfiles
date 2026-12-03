@@ -4,7 +4,7 @@ import path from "node:path";
 import { commitRejection } from "./commit.ts";
 import { relocated } from "./dirs.ts";
 import { confine, expand, home, kept, located, scratch, screen, secrets, within } from "./paths.ts";
-import { credential, inspect, readOnly } from "./policy.ts";
+import { credential, inspect, readOnly, redeemReason, redeems } from "./policy.ts";
 import { enter, quote } from "./shell.ts";
 
 const cage = path.join(home, ".local/bin/cage");
@@ -83,6 +83,7 @@ async function confined(call: Call): Promise<Review> {
 export async function review(call: Call): Promise<Review> {
   const stray = relocated(call.tool, call.input);
   if (stray) return { problem: stray };
+  if (call.tool === "execute" && redeems(text(call.input, "code") ?? "")) return { problem: redeemReason };
   const restricted = readOnly(call.agent);
   if (restricted && !allowed.includes(call.tool)) {
     return {

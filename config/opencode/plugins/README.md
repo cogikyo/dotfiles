@@ -358,6 +358,10 @@ For all agents, including `collab`, it denies Git options that run a program, su
 For every agent outside the read-only set, including `collab`, it also denies dangerous `git -c`, `--config`, and `--config-env` settings (including short clusters like `-4c` and abbreviations like `--conf=`).
 For all agents, `systemd-run` requires `--collect` (`-G`) or a `CollectMode=` property; use `-p CollectMode=inactive` to retain failed units deliberately, accepting hyprd health alerts.
 It also denies `systemd-run` unit names starting with `cogikyo-` (`-u`/`--unit`), protecting the voice-loop bus rights granted to `cogikyo-voice.scope`, which Cullyn's key creates.
+For every agent, it denies shell commands and Code Mode `execute` scripts naming `reset_rate_limits` or `rate-limit-reset-credits/consume`, the routes that redeem banked usage resets; the user redeems resets in the provider UI.
+The permission `evaluate` hook also denies these routes by URL for Code Mode fetches and each redirect hop, and by command for automation shell actions.
+Shell matching is text-only, after decoding `%XX` escapes and dropping quotes and backslashes, so a command that builds the URL at run time still gets past it.
+The read routes, `oauth/usage` and `rate-limit-reset-credits` without `/consume`, stay allowed.
 For every agent and tool, it rejects inputs naming nonexistent default XDG user dirs relocated by `user-dirs.dirs`, except fields used to find or fix stale references and `subagent` prompts, and lists the configured dirs in the denial.
 Use `x` for X search, `tools.opencode.sessions` inside `execute` for history, and `session_create` for new sessions.
 Prefer `workdir`; V2 resolves each remaining `cd` argument against it, so chained relative changes can cause false external-directory prompts.

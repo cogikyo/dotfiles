@@ -55,6 +55,22 @@ const profileReason =
 const geminiPath = /(?:\.local\/state|XDG_STATE_HOME)\}?\/opencode\/gemini(?![\w.-])([^\s'"`;|&<>)]*)/gu;
 const brainTail = `/${path.relative(gemini, brain)}`;
 const geminiReason = `agy's profile \`${tilde(gemini)}\` holds its bridge token, MCP config, hooks, and bridged results; agents must not read or write it`;
+// Shell text matching is only a speed bump: a command can build the URL at run time.
+const redeem = /reset_rate_limits|rate-limit-reset-credits[/.]*consume/iu;
+export const redeemReason =
+  "`reset_rate_limits` (Anthropic) and `rate-limit-reset-credits/consume` (OpenAI) redeem banked usage resets, which spends them for good; agents must never call them; the user redeems resets in the provider UI";
+
+export function redeems(word: string) {
+  const decoded = word.replace(/%([\da-f]{2})/giu, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+  return redeem.test(decoded.replace(/['"\\]/gu, ""));
+}
+
+export function redeemRequest(action: string, resources: readonly string[], metadata?: Record<string, unknown>) {
+  if (action === "webfetch") return resources.some((url) => redeems(url) || redeems(URL.parse(url)?.href ?? ""));
+  if (action !== "shell") return false;
+  const command = metadata?.command;
+  return [...resources, ...(typeof command === "string" ? [command] : [])].some(redeems);
+}
 
 function geminiArg(arg: string) {
   return [...arg.matchAll(geminiPath)].some(
@@ -822,6 +838,7 @@ export function inspect(
       "agent shells may not start `cogikyo-*` systemd units, since those names carry voice-loop rights on cogikyo's bus; Cullyn starts them from his key or terminal instead",
     );
   }
+  if ([source, ...[...launched, ...spaced].flatMap(({ command }) => command)].some(redeems)) found.add(redeemReason);
   if (commands.some(([name]) => name === "grok"))
     found.add("grok is disabled in the shell; use the `x` tool for X search");
   if ([...launched, ...spaced].some(({ command }) => selfMatches(command))) {
