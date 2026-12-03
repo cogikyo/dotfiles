@@ -265,8 +265,9 @@ A cap is a fact to weigh against the task's stakes and the reset time.
 
 > [!IMPORTANT] Temporary, through Dec 6 2026: spend usage hard.
 >
-> - The user has banked resets on OpenAI and both personal Anthropic accounts, expiring Dec 12.
-> - They plan to redeem them as pools run out, so a capped pool comes back.
+> - The user holds banked resets and plans to redeem them as pools run out, so a capped pool comes back.
+>   - Anthropic's full resets expire Dec 10, 2 PM PT, on both personal accounts and on trend.
+>   - OpenAI's two expire Dec 12 and Dec 26; the Fable resets last until March.
 > - Treat every pool as spare: `xhigh` by default, full councils, Fable on hard calls.
 > - `max` is fine on long unattended runs and stubborn bugs.
 > - Delete this callout after Dec 6.
