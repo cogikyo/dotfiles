@@ -131,6 +131,10 @@ hl.gesture({ fingers = 3, direction = "right", mods = "SUPER", action = swipe(-1
 super("P",     "App Launcher",       "pkill -x rofi || rofi -show drun")
 super("Space", "Drop-down terminal", hl.dsp.workspace.toggle_special("dropdown"))
 
+local terminal = "kitty --title terminalfloat -e"
+super("Semicolon", "Unicode picker",
+	terminal .. [[ sh -c 'c=$(kitten unicode_input) && [ -n "$c" ] && printf %s "$c" | wl-copy']])
+
 local function keymap()
 	for _, window in ipairs(hl.get_windows()) do
 		if window.class == "chrome-127.0.0.1__-Default" then
@@ -162,7 +166,6 @@ end)
 local player = "playerctl --player=spotify"
 local audio = "wpctl"
 local backlight = require("machine").backlight == "yes"
-local terminal = "kitty --title terminalfloat -e"
 
 local function display(vcp, percent)
 	if backlight then
