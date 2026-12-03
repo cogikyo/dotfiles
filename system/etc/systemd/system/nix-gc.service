@@ -1,0 +1,9 @@
+[Unit]
+Description=Collect garbage in the Nix store
+After=nix-daemon.socket
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/nix-store --gc
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
