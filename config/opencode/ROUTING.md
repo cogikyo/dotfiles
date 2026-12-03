@@ -263,6 +263,16 @@ Each provider trips on different things, so the fix is usually another provider.
 
 A cap is a fact to weigh against the task's stakes and the reset time.
 
+> [!IMPORTANT] Temporary, through Dec 6 2026: spend usage hard.
+>
+> - The user has banked resets on OpenAI and both personal Anthropic accounts, expiring Dec 12.
+> - They plan to redeem them as pools run out, so a capped pool comes back.
+> - Treat every pool as spare: `xhigh` by default, full councils, Fable on hard calls.
+> - `max` is fine on long unattended runs and stubborn bugs.
+> - Delete this callout after Dec 6.
+
+Unused weekly usage is lost at reset, and a banked reset is lost at expiry, so saving seats buys nothing this week.
+
 - **Spare usage**, such as near a weekly reset, buys `xhigh` and extra council seats.
 - **Tight usage** means one strong seat, or the same job on another provider.
 - **Sol and Astra seats** spend weekly OpenAI credits that otherwise go unused.
