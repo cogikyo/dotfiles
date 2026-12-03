@@ -5,6 +5,7 @@ import { opencodeGoUsage } from "./opencode-go.ts";
 import { openaiUsage } from "./openai.ts";
 import { geminiUsage } from "./gemini.ts";
 import { colabUsage } from "./colab.ts";
+import { line, readOverclocked, toggle } from "./overclock.ts";
 import { refresh } from "./poll.ts";
 import { usageProvider } from "./providers.ts";
 import { Schema } from "effect";
@@ -50,6 +51,13 @@ export default Plugin.define({
 
     let latest: Snapshot | undefined;
     let running: Promise<Snapshot> | undefined;
+    let overclocked = await readOverclocked();
+    const publish = async (providers: Snapshot["providers"]) => {
+      overclocked = await readOverclocked();
+      latest = Schema.decodeUnknownSync(Snapshot)(JSON.parse(JSON.stringify({ providers, overclock: overclocked })));
+      await rpc.events.emit("updated", latest);
+      return latest;
+    };
     const poll = (providerID?: string) => {
       if (running && !providerID) return running;
       const task = Promise.all(
@@ -63,11 +71,7 @@ export default Plugin.define({
             noteKind: "error" as const,
           })),
         ),
-      ).then(async (providers) => {
-        latest = Schema.decodeUnknownSync(Snapshot)(JSON.parse(JSON.stringify({ providers })));
-        await rpc.events.emit("updated", latest);
-        return latest;
-      });
+      ).then(publish);
       const clear = () => {
         if (running === task) running = undefined;
       };
@@ -79,13 +83,22 @@ export default Plugin.define({
     const rpc = await ctx.rpc.register(Definition, {
       list: async () => latest ?? poll(),
       refresh: async ({ providerID }) => poll(providerID),
+      overclock: async ({ providerID }) => {
+        await toggle(providerID);
+        return publish((latest ?? (await poll())).providers);
+      },
+    });
+
+    await ctx.session.hook("context", (event) => {
+      const text = line(overclocked);
+      if (text) event.system.push({ type: "text", text });
     });
 
     await ctx.tool.transform((editor) =>
       editor.add({
         name: "usage_status",
         description:
-          "Read the local usage-sidebar cache and report per-provider remaining headroom, freshness, and reset timing. Fast cache read; stale or unknown values are never presented as current capacity.",
+          "Read the local usage-sidebar cache and report per-provider remaining headroom, freshness, reset timing, and overclock state. Fast cache read; stale or unknown values are never presented as current capacity.",
         input: { type: "object", properties: {}, additionalProperties: false },
         execute: async () => ({ content: await renderUsageStatus() }),
       }),

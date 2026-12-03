@@ -7,10 +7,17 @@ export type UsageWindow = {
 
 export type NoteKind = "info" | "warn" | "error";
 
+export type ResetKind = "full" | "fable";
+
+export type HeldReset = { kind: ResetKind; count: number; expiresAt?: string };
+
+export type Resets = { held: HeldReset[]; fetchedAt?: number; note?: string };
+
 export type ProviderUsage = {
   id: string;
   label: string;
   windows: UsageWindow[];
+  resets?: Resets;
   note?: string;
   noteKind?: NoteKind;
   placeholders?: string[];
@@ -36,7 +43,7 @@ export type ProviderAdapter = {
     rateLimitBackoffMS: number;
     staleAfterMS: number;
   };
-  load(): Promise<ProviderUsage>;
+  load(previous?: ProviderUsage): Promise<ProviderUsage>;
 };
 
 export function normalizePercent(value: number | undefined): number | undefined {
@@ -48,6 +55,28 @@ export function normalizePercent(value: number | undefined): number | undefined 
 export function declaredWindows(usage: ProviderUsage, placeholders?: string[]) {
   if (!placeholders) return usage.windows;
   return usage.windows.filter((window) => placeholders.includes(window.label));
+}
+
+export function tally(entries: HeldReset[]): HeldReset[] {
+  const merged = new Map<string, HeldReset>();
+  for (const { kind, count, expiresAt } of entries) {
+    if (!Number.isInteger(count) || count <= 0) continue;
+    const ms = Date.parse(expiresAt ?? "");
+    const expiry = Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+    const key = `${kind} ${expiry}`;
+    const held = merged.get(key);
+    if (held) held.count += count;
+    else merged.set(key, expiry ? { kind, count, expiresAt: expiry } : { kind, count });
+  }
+  return [...merged.values()].toSorted((a, b) => expiryMS(a) - expiryMS(b));
+}
+
+export function expiryMS(reset: HeldReset) {
+  return reset.expiresAt ? Date.parse(reset.expiresAt) : Infinity;
+}
+
+export function heldCount(resets: Resets) {
+  return resets.held.reduce((sum, reset) => sum + reset.count, 0);
 }
 
 export type Json = Readonly<Record<string, unknown>>;

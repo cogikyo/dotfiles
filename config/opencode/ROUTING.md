@@ -263,16 +263,14 @@ Each provider trips on different things, so the fix is usually another provider.
 
 A cap is a fact to weigh against the task's stakes and the reset time.
 
-> [!IMPORTANT] Temporary, through Dec 6 2026: spend usage hard.
+> [!IMPORTANT] When the overclock line names a provider, treat its pools as spare.
 >
-> - The user holds banked resets and plans to redeem them as pools run out, so a capped pool comes back.
->   - Anthropic's full resets expire Dec 10, 2 PM PT, on both personal accounts and on trend.
->   - OpenAI's two expire Dec 12 and Dec 26; the Fable resets last until March.
-> - Treat every pool as spare: `xhigh` by default, full councils, Fable on hard calls.
-> - `max` is fine on long unattended runs and stubborn bugs.
-> - Delete this callout after Dec 6.
+> - Its seats run `xhigh` by default, and `max` is fine on long unattended runs.
+> - Run full councils, and use Fable on hard calls when an Anthropic account is named.
+> - Prefer its models when fit is close.
 
-Unused weekly usage is lost at reset, and a banked reset is lost at expiry, so saving seats buys nothing this week.
+The user overclocks a provider whose usage would otherwise be lost, and a banked reset that expires within 7 days turns overclock on by itself.
+The line uses launch names: `claude` when every Anthropic account is on, otherwise the account IDs that pin one.
 
 - **Spare usage**, such as near a weekly reset, buys `xhigh` and extra council seats.
 - **Tight usage** means one strong seat, or the same job on another provider.

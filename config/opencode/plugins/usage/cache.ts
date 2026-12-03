@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { Option, Schema } from "effect";
 import { Usage } from "./rpc.ts";
-import { num, record, str, type NoteKind, type ProviderUsage, type UsageWindow } from "./types.ts";
+import { num, record, str, type NoteKind, type ProviderUsage, type Resets, type UsageWindow } from "./types.ts";
 
 export type CachedProviderUsage = {
   fetchedAt?: number;
@@ -22,6 +22,7 @@ export type ProviderCacheView = {
   fetchedAt?: number;
   ageMS?: number;
   windows: CachedUsageWindow[];
+  resets?: Resets;
   issue?: ProviderCacheIssue;
 };
 
@@ -88,7 +89,12 @@ export async function inspectProviderCache(
   const windows = inspectWindows(cache.usage?.windows ?? [], fetchedAt, now);
   if (!windows) return unknownCache("malformed");
 
-  const view = { fetchedAt, ageMS: cacheAgeMS(fetchedAt, now), windows } satisfies ProviderCacheView;
+  const view = {
+    fetchedAt,
+    ageMS: cacheAgeMS(fetchedAt, now),
+    windows,
+    resets: cache.usage?.resets,
+  } satisfies ProviderCacheView;
   const issue = cacheIssue(view, error, staleAfterMS, now);
   return issue ? { ...view, issue } : view;
 }
@@ -143,11 +149,14 @@ export async function readProviderCache(providerID: string): Promise<CachedProvi
 }
 
 export async function writeProviderCache(providerID: string, cache: CachedProviderUsage) {
-  const file = cachePath(providerID);
+  await writeJSON(cachePath(providerID), cache);
+}
+
+export async function writeJSON(file: string, value: unknown) {
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const temp = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
   try {
-    await fs.writeFile(temp, `${JSON.stringify(cache, null, 2)}\n`);
+    await fs.writeFile(temp, `${JSON.stringify(value, null, 2)}\n`);
     await fs.rename(temp, file);
   } catch (error) {
     await fs.rm(temp, { force: true }).catch(() => undefined);
@@ -155,7 +164,7 @@ export async function writeProviderCache(providerID: string, cache: CachedProvid
   }
 }
 
-function cacheDir() {
+export function cacheDir() {
   const xdg = process.env.XDG_CACHE_HOME?.trim();
   const root = xdg ? path.resolve(xdg) : path.join(os.homedir(), ".cache");
   return path.join(root, "opencode", "usage-sidebar");

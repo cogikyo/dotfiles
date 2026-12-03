@@ -6,7 +6,7 @@
     "typecheck": "tsc -p .",
     "lint": "oxlint plugins",
     "fmt": "oxfmt plugins",
-    "check": "tsc -p . && oxlint plugins && oxfmt --check plugins"
+    "check": "tsc -p . && oxlint plugins && oxfmt --check plugins && bun plugins/usage/readonly.ts"
   },
   "devDependencies": {
     "@opencode/plugin": "2.2.5",

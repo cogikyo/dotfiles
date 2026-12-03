@@ -2,12 +2,16 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { claudeAccounts } from "../anthropic/accounts.ts";
 import { usageProviders, type UsageProviderSpec } from "./providers.ts";
-import { normalizePercent, num, record, str, text, type Json } from "./types.ts";
-import type { ProviderAdapter, ProviderUsage, UsageWindow } from "./types.ts";
+import { run } from "./run.ts";
+import { normalizePercent, num, record, str, tally, text, type Json } from "./types.ts";
+import type { HeldReset, ProviderAdapter, ProviderUsage, Resets, UsageWindow } from "./types.ts";
 
 const FETCH_TIMEOUT_MS = 15_000;
 const HOURLY = "H";
 const WEEKLY = "W";
+const USAGE_URL = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1";
+const CLI_VERSION = /^(\d+\.\d+\.\d+)\b/;
+const FALLBACK_VERSION = "2.1.335";
 
 export const anthropicUsage = createUsage(usageProviders.anthropic, claudeAccounts.trend.configDir);
 export const anthropicPersonalUsage = createUsage(usageProviders.anthropicPersonal, claudeAccounts.cogikyo.configDir);
@@ -39,11 +43,13 @@ function createUsage({ id, label, staleAfterMS }: UsageProviderSpec, configDir: 
   }
 
   async function fetchUsage(token: string): Promise<ProviderUsage> {
-    const response = await fetch("https://api.anthropic.com/api/oauth/usage", {
+    const response = await fetch(USAGE_URL, {
+      method: "GET",
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: "application/json",
-        "User-Agent": "opencode-usage",
+        "Content-Type": "application/json",
+        "User-Agent": `claude-cli/${await cliVersion()} (external, cli)`,
         "anthropic-beta": "oauth-2025-04-20",
         "anthropic-version": "2023-06-01",
       },
@@ -52,16 +58,47 @@ function createUsage({ id, label, staleAfterMS }: UsageProviderSpec, configDir: 
     if (!response.ok) return usage([], `${response.status}`);
 
     const payload = record(await response.json()) ?? {};
-    const limits = Array.isArray(payload.limits) ? payload.limits : [];
-    const windows = [
-      usageWindow(HOURLY, record(payload.five_hour)),
-      usageWindow(WEEKLY, record(payload.seven_day)),
-      ...limits.map((limit) => scopedWindow(record(limit))),
-    ].filter((window) => window !== undefined);
-
+    const windows = usageWindows(payload);
     if (windows.length === 0) return usage([], "no windows");
-    return usage(windows);
+    return { ...usage(windows), resets: heldResets(record(payload.cedar_ember)) };
   }
+}
+
+let version: Promise<string> | undefined;
+
+function cliVersion() {
+  version ??= run(["claude", "--version"]).then(
+    ({ output, code }) => (code === 0 && CLI_VERSION.exec(output)?.[1]) || FALLBACK_VERSION,
+    () => FALLBACK_VERSION,
+  );
+  return version;
+}
+
+export function usageWindows(payload: Json): UsageWindow[] {
+  const limits = Array.isArray(payload.limits) ? payload.limits : [];
+  return [
+    usageWindow(HOURLY, record(payload.five_hour)),
+    usageWindow(WEEKLY, record(payload.seven_day)),
+    ...limits.map((limit) => scopedWindow(record(limit))),
+  ].filter((window) => window !== undefined);
+}
+
+export function heldResets(block: Json | undefined, now = Date.now()): Resets {
+  if (!block) return { held: [], note: "unread: missing" };
+  if (block.eligible !== true) {
+    return block.ineligible_reason === "surface" ? { held: [], note: "unread: surface" } : { held: [], fetchedAt: now };
+  }
+  const grants = Array.isArray(block.grants) ? block.grants : [];
+  return {
+    held: tally(grants.map((grant) => heldGrant(record(grant))).filter((held) => held !== undefined)),
+    fetchedAt: now,
+  };
+}
+
+function heldGrant(grant: Json | undefined): HeldReset | undefined {
+  const left = num(grant?.resets_left);
+  if (!grant || grant.paused === true || left === undefined || left <= 0) return undefined;
+  return { kind: grant.gives_back_weekly === true ? "fable" : "full", count: left, expiresAt: str(grant.ends_at) };
 }
 
 async function readCredentials(configDir: string) {

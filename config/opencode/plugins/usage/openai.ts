@@ -1,8 +1,11 @@
 import { usageProviders } from "./providers.ts";
-import { normalizePercent, num, record, str, type Json } from "./types.ts";
-import type { ProviderAdapter, ProviderUsage, StoredCredentials, UsageWindow } from "./types.ts";
+import { heldCount, normalizePercent, num, record, str, tally, type Json } from "./types.ts";
+import type { HeldReset, ProviderAdapter, ProviderUsage, Resets, StoredCredentials, UsageWindow } from "./types.ts";
 
 const { id, label, staleAfterMS } = usageProviders.openai;
+const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
+const CREDITS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
+const DETAIL_MS = 60 * 60_000;
 const FETCH_TIMEOUT_MS = 15_000;
 const DAY_SECONDS = 24 * 60 * 60;
 const WEEK_SECONDS = 7 * DAY_SECONDS;
@@ -19,11 +22,11 @@ export function openaiUsage(credentials: StoredCredentials): ProviderAdapter {
       rateLimitBackoffMS: 10 * 60_000,
       staleAfterMS,
     },
-    load: () => load(credentials),
+    load: (previous) => load(credentials, previous),
   };
 }
 
-async function load(credentials: StoredCredentials): Promise<ProviderUsage> {
+async function load(credentials: StoredCredentials, previous?: ProviderUsage): Promise<ProviderUsage> {
   const credential = await codexCredential(credentials);
   if (!credential) return { ...usage([], "usage needs Codex login"), noteKind: "warn" };
 
@@ -35,13 +38,15 @@ async function load(credentials: StoredCredentials): Promise<ProviderUsage> {
   });
   if (accountID) headers.set("ChatGPT-Account-Id", accountID);
 
-  const response = await fetch("https://chatgpt.com/backend-api/wham/usage", {
+  const response = await fetch(USAGE_URL, {
+    method: "GET",
     headers,
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!response.ok) return usage([], `${response.status}`);
 
-  const rateLimit = record(record(await response.json())?.rate_limit);
+  const payload = record(await response.json());
+  const rateLimit = record(payload?.rate_limit);
   const windows = rateLimit
     ? [
         usageWindow(record(rateLimit.primary_window), rateLimit),
@@ -50,7 +55,48 @@ async function load(credentials: StoredCredentials): Promise<ProviderUsage> {
     : [];
 
   if (windows.length === 0) return usage([], "no windows");
-  return usage(windows);
+  const count = num(record(payload?.rate_limit_reset_credits)?.available_count);
+  return { ...usage(windows), resets: await resets(count, previous?.resets, headers) };
+}
+
+async function resets(count: number | undefined, previous: Resets | undefined, headers: Headers, now = Date.now()) {
+  if (count === undefined || !Number.isInteger(count) || count < 0) return undefined;
+  if (count === 0) return { held: [], fetchedAt: now };
+  const known = previous && heldCount(previous) === count ? previous : undefined;
+  if (known?.fetchedAt !== undefined && now - known.fetchedAt < DETAIL_MS) return known;
+  const detail = await fetchCredits(headers);
+  if (detail) return creditResets(count, detail, now);
+  return known ?? { held: [{ kind: "full", count }] };
+}
+
+async function fetchCredits(headers: Headers) {
+  const response = await fetch(CREDITS_URL, {
+    method: "GET",
+    headers,
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  }).catch(() => undefined);
+  if (!response?.ok) return undefined;
+  return record(await response.json().catch(() => undefined));
+}
+
+export function creditResets(count: number, detail: Json, now = Date.now()): Resets {
+  const credits = Array.isArray(detail.credits) ? detail.credits : [];
+  const listed = tally(
+    credits
+      .map((credit) => record(credit))
+      .filter((credit) => credit?.status === "available")
+      .map((credit): HeldReset => ({ kind: "full", count: 1, expiresAt: str(credit?.expires_at) })),
+  );
+  const held: HeldReset[] = [];
+  let left = count;
+  for (const reset of listed) {
+    if (left === 0) break;
+    const taken = Math.min(left, reset.count);
+    held.push({ ...reset, count: taken });
+    left -= taken;
+  }
+  if (left > 0) held.push({ kind: "full", count: left });
+  return { held: tally(held), fetchedAt: now };
 }
 
 async function codexCredential(credentials: StoredCredentials) {

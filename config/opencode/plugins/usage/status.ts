@@ -1,6 +1,10 @@
 import { inspectProviderCache, type ProviderCacheView } from "./cache.ts";
+import { describe, overclock, readOverrides, targets, type Overclock } from "./overclock.ts";
 import { usageProviderList } from "./providers.ts";
+import type { Resets } from "./types.ts";
+
 export async function renderUsageStatus(now = Date.now()) {
+  const overrides = await readOverrides(now);
   const providers = await Promise.all(
     usageProviderList.map(async (provider) => ({
       provider,
@@ -10,16 +14,36 @@ export async function renderUsageStatus(now = Date.now()) {
 
   return [
     "Cached provider headroom (read-only; stale/error/unknown values are not current):",
-    ...providers.map(({ provider, view }) => renderProviderStatus(provider.label, view, now)),
+    ...providers.map(({ provider, view }) =>
+      renderProviderStatus(
+        provider.label,
+        view,
+        now,
+        targets.includes(provider.id) ? overclock(view.resets, overrides[provider.id], now) : undefined,
+      ),
+    ),
   ].join("\n");
 }
 
-export function renderProviderStatus(label: string, view: ProviderCacheView, now = Date.now()) {
+export function renderProviderStatus(label: string, view: ProviderCacheView, now = Date.now(), clock?: Overclock) {
   const fetched = view.fetchedAt ? new Date(view.fetchedAt).toISOString() : "?";
   const windows = view.windows.length
     ? view.windows.map((window) => renderWindow(view, window, now)).join("; ")
     : "windows=?";
-  return `${label} [${providerState(view)}] fetched=${fetched} age=${formatAge(view.ageMS)} | ${windows}`;
+  const resets = view.resets ? ` | resets: ${renderResets(view.resets, now)}` : "";
+  const overclocked = clock ? ` | overclock: ${describe(clock)}` : "";
+  return `${label} [${providerState(view)}] fetched=${fetched} age=${formatAge(view.ageMS)} | ${windows}${resets}${overclocked}`;
+}
+
+function renderResets(resets: Resets, now: number) {
+  if (resets.note) return `? (${resets.note})`;
+  if (resets.held.length === 0) return "none";
+  return resets.held
+    .map(({ kind, count, expiresAt }) => {
+      const proximity = expiresAt ? ` (${formatProximity(Date.parse(expiresAt) - now)})` : "";
+      return `${kind}=${count} expires=${expiresAt ?? "?"}${proximity}`;
+    })
+    .join("; ");
 }
 
 function renderWindow(view: ProviderCacheView, window: ProviderCacheView["windows"][number], now: number) {

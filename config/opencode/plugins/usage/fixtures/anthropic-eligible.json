@@ -1,0 +1,48 @@
+{
+  "cedar_ember": {
+    "eligible": true,
+    "ineligible_reason": null,
+    "grants": [
+      {
+        "id": "grant-full",
+        "type": "weekly",
+        "resets_left": 1,
+        "ends_at": "2026-12-10T22:00:00+00:00",
+        "paused": false,
+        "gives_back_weekly": false
+      },
+      {
+        "id": "grant-fable-a",
+        "type": "full",
+        "resets_left": 1,
+        "ends_at": "2027-03-09T07:59:00+00:00",
+        "paused": false,
+        "gives_back_weekly": true
+      },
+      {
+        "id": "grant-fable-b",
+        "type": "full",
+        "resets_left": 1,
+        "ends_at": "2027-03-09T07:59:00+00:00",
+        "paused": false,
+        "gives_back_weekly": true
+      },
+      {
+        "id": "grant-spent",
+        "type": "full",
+        "resets_left": 0,
+        "ends_at": "2027-01-15T08:00:00+00:00",
+        "paused": false,
+        "gives_back_weekly": true
+      },
+      {
+        "id": "grant-paused",
+        "type": "full",
+        "resets_left": 1,
+        "ends_at": "2026-12-20T22:00:00+00:00",
+        "paused": true,
+        "gives_back_weekly": false
+      }
+    ]
+  }
+}

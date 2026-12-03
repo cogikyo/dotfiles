@@ -1,0 +1,29 @@
+{
+  "available_count": 2,
+  "credits": [
+    {
+      "id": "credit-1",
+      "reset_type": "codex_rate_limits",
+      "status": "available",
+      "expires_at": "2026-12-12T12:00:00.123456Z"
+    },
+    {
+      "id": "credit-2",
+      "reset_type": "codex_rate_limits",
+      "status": "redeemed",
+      "expires_at": "2026-12-05T00:00:00Z"
+    },
+    {
+      "id": "credit-3",
+      "reset_type": "codex_rate_limits",
+      "status": "redeeming",
+      "expires_at": "2026-12-20T00:00:00Z"
+    },
+    {
+      "id": "credit-4",
+      "reset_type": "codex_rate_limits",
+      "status": "available",
+      "expires_at": null
+    }
+  ]
+}

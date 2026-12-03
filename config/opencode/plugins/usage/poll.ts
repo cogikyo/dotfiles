@@ -24,7 +24,7 @@ async function fetchAndCache(adapter: ProviderAdapter, force: boolean) {
 
   let usage: ProviderUsage;
   try {
-    usage = await adapter.load();
+    usage = await adapter.load(latest.usage);
   } catch {
     return recordError(adapter, latest, "unavailable");
   }
@@ -97,6 +97,7 @@ function cleanUsage(usage: ProviderUsage): ProviderUsage {
     id: usage.id,
     label: usage.label,
     windows: usage.windows,
+    resets: usage.resets,
     note: usage.note,
     noteKind: usage.noteKind,
   };

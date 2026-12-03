@@ -228,7 +228,7 @@ When the model row's run is shorter than 7 cells, `drive/arrows.ts` draws no che
 
 `usage/server.ts` polls provider usage once per minute, subject to adapter intervals and backoff.
 `usage_status` only reads the local cache and reports capacity, freshness, and reset timing.
-`usage/tui.tsx` prepends root-session usage rows to `sidebar.content`; click a provider heading to refresh it.
+`usage/tui.tsx` prepends root-session usage rows to `sidebar.content`; left-click a provider heading to refresh it.
 OpenAI and OpenCode Go use V2 integration credentials, Anthropic uses the fixed Claude directories, and xAI uses Grok CLI auth.
 xAI's `G` row is the X Grok Bot window's weekly usage, read through `grok-bot/bot.ts --pool x pools --json`.
 `G` shows `--` while that window is down or unresponsive, and appears only when the Grok CLI billing reads.
@@ -237,6 +237,26 @@ Colab keeps its own cache so lane launches never read its units as a Gemini cap;
 Cursor exchanges the bridge's API key at `~/.local/share/dotfiles/cursor-api-key` for a dashboard token and shows `no auth` only when that file is missing.
 Caches are `${XDG_CACHE_HOME:-~/.cache}/opencode/usage-sidebar/<provider>.json`.
 Locks are `${XDG_RUNTIME_DIR}/opencode/usage-sidebar-<provider>.lock`, or `/tmp/opencode-<uid>/usage-sidebar-<provider>.lock` without that variable.
+
+An overclocked Anthropic or OpenAI provider with banked usage resets gets an `R` row: the count per kind and the time to the soonest expiry.
+`usage_status` lists each held reset's kind and expiry whether or not the provider is overclocked.
+Anthropic reads `cedar_ember` from its usage request with `cedar_ember=1&skip_spend=1`, sent as `claude-cli/<version>` from `claude --version`.
+Any other User-Agent gets a `surface`-ineligible answer, which the row shows as `unread: surface` instead of zero.
+A grant that gives back the weekly limit is a Fable reset; every other grant is a full reset.
+OpenAI counts `available_count` from `wham/usage` and reads expiries from `wham/rate-limit-reset-credits` only when that count changes or the last read is over an hour old.
+
+The plugin never redeems resets, since redeeming spends one for good.
+`bun run check` runs `usage/readonly.ts`, which fails when a `usage/` file names a redeem route, an offer-flow query flag, or a request method other than GET.
+Cursor's dashboard reads are Connect RPC POSTs, so only `cursor.ts` may POST.
+
+Overclock tells agents to spend a provider's usage hard.
+A provider is overclocked automatically while it holds a banked reset that expires within 7 days.
+Right-click a provider heading to flip its state until that provider's next `W` reset, or for 7 days when it has no `W` window.
+A flip back to the automatic state clears the override instead of storing one.
+An overclocked heading gets a flame glyph and its name in the theme's error color, except the active account's name, which stays orange.
+Only the server writes overrides, through the `overclock` RPC method, to `overclock.json` in the cache directory as `{ "<provider>": { "on": true, "until": "<ISO time>" } }`; expired entries are ignored.
+While any provider is overclocked, each session request gets one system line naming them by launch name, with `claude` in place of the Anthropic accounts when all are on.
+`usage_status` reports each provider's overclock state and whether it is automatic or manual.
 
 ## Anthropic
 
