@@ -10,14 +10,7 @@
 Roughly ordered by the user's current trust and preference, which changes often.
 A model without an effort note follows the defaults under Effort.
 
-1. **Opus**, `claude/claude-opus-5-5`
-   - The best default: the least likely to get things wrong, at a fair cost and speed.
-   - It still writes sloppy work at times, so its builds need review.
-   - It can be more thorough than appropriate, both a strength and a weakness.
-     - When it misfires, it causes churn and wastes time and tokens.
-     - Other times that thoroughness is critical; the line is hard to judge, and Fable can help.
-
-2. **Fable**, `claude/claude-fable-5-2`
+1. **Fable**, `claude/claude-fable-5-2`
    - Stronger than Opus on the hardest decisions and broad, open-ended reviews.
    - It costs about twice as much per token, runs slower, and can be less thorough.
    - Its effort levels sit one step above Opus's.
@@ -25,12 +18,22 @@ A model without an effort note follows the defaults under Effort.
      - Sometimes Fable one level down is cheaper, better, and faster on a task than Opus.
    - Fable `xhigh` is the strongest seat here; save it for the toughest calls.
 
+2. **Opus**, `claude/claude-opus-5-5`
+   - The best default: the least likely to get things wrong, at a fair cost and speed.
+   - It still writes sloppy work at times, so its builds need review.
+   - It can be more thorough than appropriate, both a strength and a weakness.
+     - When it misfires, it causes churn and wastes time and tokens.
+     - Other times that thoroughness is critical; the line is hard to judge, and Fable can help.
+
 3. **Neon**, `gemini/gemini-4-neon`
    - Unsettled: its reviews have found real bugs, but its prose has been poor so far.
    - It does best at debug, simplify, and security review. Could it build well?
    - It runs through a bridge at this time that withholds two things:
      - It gets no agent prompt, so name its role and skill files in the brief.
      - It gets no delegation tools, so keep owner, entropy, and decide off `gemini/`.
+   - Can be more verbose in docs, prose. Gets the picture though, often. Good to review docs.
+   - I am stating to like it more than opus maybe?
+     - Still have so much anthropic usage that is not best default, but earning respect.
 
 4. **Sol**, `openai/gpt-6.2-sol`
    - **Strengths:** running tests and commands, web work, and review.
@@ -53,6 +56,7 @@ A model without an effort note follows the defaults under Effort.
 
 8. **Hydrogen**, `gemini/gemini-4-hydrogen`
    - Fast but shallow in review, with no good read on it yet beyond simple scouts.
+     - Some recent results make it seme quite promising as a scout, use it more often.
    - It could be better, but could be slower.
    - Use it on council scouts, so comparisons can be collected.
 
