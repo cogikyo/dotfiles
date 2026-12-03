@@ -8,6 +8,8 @@ const POOLS_MS = 5_000;
 const CALL_MS = 15_000;
 const CONNECT_MS = 15_000;
 const POLL_MS = 2_000;
+const START_MS = 120_000;
+const STARTING = new Set(["connecting", "waking", "creating"]);
 const SETTLE_POLLS = 3;
 const WORKING = 2;
 const UNTRACKED = 3;
@@ -239,19 +241,59 @@ function normalize(name: string) {
   return name.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-async function connect(pinned: Pool | undefined, windowMs: number): Promise<Probe[]> {
+async function hyprd(...args: string[]) {
+  const res = await Bun.$`hyprd ${args}`.quiet().nothrow();
+  const out = (res.stderr.toString() || res.stdout.toString()).trim();
+  if (res.exitCode !== 0) throw new Error(`hyprd ${args.join(" ")} failed: ${out || `exit ${res.exitCode}`}`);
+  return res.stdout.toString().trim();
+}
+
+async function waitForPage(port: number, ms: number): Promise<Page | Down> {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const res = await Page.open(port, Math.max(0, deadline - Date.now()));
+    if (res instanceof Page) return res;
+    if (res.state !== "down" || Date.now() >= deadline) return res;
+    await Bun.sleep(Math.min(250, deadline - Date.now()));
+  }
+}
+
+async function waitForApp(page: Page, ms: number, agentId?: string) {
+  const deadline = Date.now() + ms;
+  const check = agentId
+    ? `return typeof window.desktop?.main?.getBoxHostPhase === "function" && agents().some((a) => a.id === ${JSON.stringify(agentId)});`
+    : `return typeof window.desktop?.main?.getBoxHostPhase === "function" && agents().length > 0;`;
+  for (;;) {
+    const ready = await page.eval<boolean>(check).catch(() => false);
+    if (ready) return;
+    if (Date.now() >= deadline) throw new Error("the Grok Bot renderer did not finish loading");
+    await Bun.sleep(250);
+  }
+}
+
+async function connect(pinned: Pool | undefined, windowMs: number, autoOpen: boolean): Promise<Probe[]> {
   return Promise.all(
     (pinned ? [pinned] : names).map(async (pool): Promise<Probe> => {
-      const page = await Page.open(POOLS[pool].port, windowMs);
+      let page = await Page.open(POOLS[pool].port, windowMs);
+      if (!(page instanceof Page) && page.state === "down" && autoOpen && (pool === "x" || pinned === pool)) {
+        try {
+          await hyprd("grok-bot", "open", pool);
+          page = await waitForPage(POOLS[pool].port, CONNECT_MS);
+          if (page instanceof Page) await waitForApp(page, CONNECT_MS);
+        } catch (error) {
+          if (page instanceof Page) page.close();
+          return { pool, state: "down", error: message(error) };
+        }
+      }
       return page instanceof Page ? { pool, state: "live", page } : { pool, ...page };
     }),
   );
 }
 
 function unavailable(pool: Pool, { state, error }: Down) {
-  const { port, entry } = POOLS[pool];
+  const { port } = POOLS[pool];
   return state === "down"
-    ? `the ${pool} pool is not running on port ${port}; launch it with: setsid -f gtk-launch ${entry}`
+    ? `the ${pool} pool is not running on port ${port}; open it with: hyprd grok-bot open ${pool}`
     : `the ${pool} pool on port ${port} is unresponsive (${error}), so the window may be frozen`;
 }
 
@@ -454,18 +496,66 @@ function untracked({ pool, agent }: Target, what: string, error: unknown) {
   process.exitCode = UNTRACKED;
 }
 
+function phase(page: Page) {
+  return page.eval<string>("return await window.desktop.main.getBoxHostPhase();");
+}
+
+function anyRunning(page: Page) {
+  return page.eval<boolean>(`
+    const client = findProps((p) => typeof p.client?.roster?.agentNow === "function")?.client;
+    if (!client) return false;
+    return agents().some((a) => {
+      const ag = client.roster.agentNow(a.id);
+      return ag?.isRunning === true || ag?.isRunningTurn === true;
+    });
+  `);
+}
+
+function away({ pool, agent }: Target) {
+  return new Error(
+    `the ${pool} app counts nobody at this computer (window unfocused 10+ minutes, or screen locked) and won't wake ${agent.name}'s box; focus that window and retry; nothing was sent`,
+  );
+}
+
+async function wake(probes: Probe[], target: Target): Promise<Target> {
+  if (target.pool !== "x") throw away(target);
+  if (await anyRunning(target.page)) {
+    await hyprd("grok-bot", "open", "x");
+    return target;
+  }
+  console.error("the x app is away; restarting it silently on grok-bot-x");
+  target.page.close();
+  await hyprd("grok-bot", "restart", "x");
+  const reopened = await waitForPage(POOLS.x.port, CONNECT_MS);
+  if (!(reopened instanceof Page)) {
+    throw new Error(`the x pool did not come back on port ${POOLS.x.port} (${reopened.error}); nothing was sent`);
+  }
+  const index = probes.findIndex((p) => p.pool === "x");
+  if (index >= 0) probes[index] = { pool: "x", state: "live", page: reopened };
+  await waitForApp(reopened, CONNECT_MS, target.agent.id);
+  const next: Target = { ...target, page: reopened };
+  if ((await phase(reopened)) === "away") throw away(next);
+  return next;
+}
+
 async function ask(probes: Probe[], name: string, prompt: string, timeout = String(ASK_S)) {
   const text = prompt === "-" ? await Bun.stdin.text() : prompt;
   if (!text.trim()) throw new Error("empty prompt");
   const found = await holders(probes, name);
-  const target = await choose(found);
+  let target: Target = await choose(found);
   console.error(`pool: ${target.pool} (pin follow-ups with --pool ${target.pool})`);
+  if ((await phase(target.page)) === "away") {
+    target = await wake(probes, target);
+  } else if (target.pool === "x") {
+    await hyprd("grok-bot", "open", "x");
+  }
   const { page, agent } = target;
-  const phase = await page.eval<string>("return await window.desktop.main.getBoxHostPhase();");
-  if (phase === "away") {
-    throw new Error(
-      `the ${target.pool} app counts nobody at this computer (window unfocused 10+ minutes, or screen locked) and won't wake ${agent.name}'s box; focus that window and retry; nothing was sent`,
-    );
+  const startBy = Date.now() + START_MS;
+  for (let current = await phase(page); STARTING.has(current); current = await phase(page)) {
+    if (Date.now() >= startBy) {
+      throw new Error(`${agent.name}'s box is still ${current} after ${START_MS / 1000}s; nothing was sent`);
+    }
+    await Bun.sleep(POLL_MS);
   }
   const before = await open(page, agent);
   const key = JSON.stringify(`grok-bot-ask:${crypto.randomUUID()}`);
@@ -607,6 +697,7 @@ type Command = {
   min: number;
   max: number;
   windowMs: number;
+  autoOpen: boolean;
   check?: (args: string[]) => string | undefined;
   run: (probes: Probe[], ...args: string[]) => Promise<void>;
 };
@@ -617,15 +708,17 @@ const COMMANDS: Record<string, Command> = {
     min: 0,
     max: 1,
     windowMs: 0,
+    autoOpen: false,
     check: ([flag]) => (flag === undefined || flag === "--json" ? undefined : `unknown pools option ${flag}`),
     run: pools,
   },
-  roster: { usage: "roster", min: 0, max: 0, windowMs: CONNECT_MS, run: roster },
+  roster: { usage: "roster", min: 0, max: 0, windowMs: CONNECT_MS, autoOpen: true, run: roster },
   read: {
     usage: "read <bot> [count]",
     min: 1,
     max: 2,
     windowMs: CONNECT_MS,
+    autoOpen: true,
     check: ([, count]) =>
       count === undefined || /^[1-9]\d*$/.test(count) ? undefined : "count must be a positive integer",
     run: read,
@@ -635,13 +728,14 @@ const COMMANDS: Record<string, Command> = {
     min: 2,
     max: 3,
     windowMs: CONNECT_MS,
+    autoOpen: true,
     check: ([, , timeout]) => {
       const seconds = timeout === undefined ? ASK_S : Number(timeout);
       return seconds > 0 && seconds <= DAY_S ? undefined : `timeout must be over 0 and at most ${DAY_S} seconds`;
     },
     run: ask,
   },
-  file: { usage: "file <bot> <attachment-name>", min: 2, max: 2, windowMs: CONNECT_MS, run: file },
+  file: { usage: "file <bot> <attachment-name>", min: 2, max: 2, windowMs: CONNECT_MS, autoOpen: true, run: file },
 };
 
 const USAGE = [
@@ -670,7 +764,7 @@ if ("error" in parsed) {
 }
 const { pool: pinned, command, args } = parsed;
 
-const probes = await connect(pinned, command.windowMs);
+const probes = await connect(pinned, command.windowMs, command.autoOpen);
 try {
   await command.run(probes, ...args);
 } catch (error) {
