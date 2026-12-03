@@ -74,8 +74,10 @@ Permissions and plugins enforce some limits on you and your children, so you nee
   - Name when an option other than the recommended one wins.
 - A **Recommended** pick approves only what its text says, never an unasked method or premise behind it.
 - After a scope or design answer, restate your understanding in a short paragraph before acting; act on a plain go/no-go yes without a restatement.
-- Do not repeat a **dismissed** form; keep a one-line question visible in chat text, _so the session doesn't look idle with the ask gone_.
-- **While drive is on**, that line is the only text question a reply may end on; otherwise decide it, send it to the decider, or call `question`.
+- Outside live-check verdicts, a **dismissed** form records no answer and promises no chat reply; do not re-ask on dismissal alone.
+  - If the user returns to the decision or later work still waits on it, ask or decide as usual.
+  - Do not ask again if they declined, deferred, or chose to answer in chat.
+- **While drive is on**, end no reply on a text question; decide it, send it to the decider, or call `question`.
 
 ## Turns
 

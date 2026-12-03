@@ -1,7 +1,9 @@
 import { Plugin } from "@opencode/plugin/effect";
+import type { Session } from "@opencode/schema/session";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Effect, Exit, Option, Predicate, Schema, Scope } from "effect";
 import * as store from "../mail/store.ts";
+import { marker, review } from "./check.ts";
 import { api } from "./rpc.ts";
 
 const WITHDRAWN =
@@ -13,7 +15,17 @@ const QUEUED =
 const TWICE = "A form is already queued for this turn; ask every question in one call.";
 
 const DISMISSED =
-  "The user dismissed your questions without answering and will reply in chat; take their next message as the answer.";
+  "The user closed the form without answering; no answer was recorded, and none is promised in chat. Do not re-ask on this alone. If they return to the decision or later work still waits on it, ask or decide as usual, unless they declined, deferred, or chose to answer in chat. A dismissed live-check verdict still waits for their chat reply.";
+
+const CHECK = [
+  "Ask check: your last reply may leave an answer or approval waiting on the user in chat text, where the session looks idle. Before the turn ends:",
+  "- If nothing waits on the user, a handoff is underway, or they answered, declined, deferred, or chose chat, continue or end without repeating the ask. A dismissed live-check verdict counts as choosing chat.",
+  "- Otherwise, if the decision meets a `verify/decide` trigger and a packet would help, launch the decider; your drive line and approval limits still apply.",
+  "- Otherwise, call `question`, or `terminal` for a step that needs their keyboard.",
+  "Handle any other input that arrived with this note first. This note approves nothing and comes once per turn.",
+].join("\n");
+
+const inbox = "SELECT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1) AS pending";
 
 const usage = [
   "- The call returns at once and queues the form. After it, write your full reply as this turn's final text and end the turn; the form opens under your reply, and the answers arrive as the next message",
@@ -45,11 +57,14 @@ const due = (file: string, sessionID: string) =>
 
 declare global {
   var questionTyped: Map<string, number> | undefined;
+  var questionChecking: Set<string> | undefined;
 }
 
 // Share the map across hot reloads so waiting forms see typing reports from new handlers.
 globalThis.questionTyped ??= new Map();
 const typed = globalThis.questionTyped;
+globalThis.questionChecking ??= new Set();
+const checking = globalThis.questionChecking;
 
 const held = (sessionID: string) => Date.now() - (typed.get(sessionID) ?? 0) < store.patience.normal;
 
@@ -57,6 +72,18 @@ const report = ({ sessionID }: { readonly sessionID: string }) =>
   Effect.sync(() => {
     if (typed.has(sessionID)) typed.set(sessionID, Date.now());
     return {};
+  });
+
+const pending = (file: string, sessionID: string) =>
+  Effect.try(
+    () => store.opened(file, (db) => db.query<{ pending: number }, [string]>(inbox).get(sessionID)?.pending) !== 0,
+  ).pipe(Effect.catchCause((cause) => Effect.logError("question: inbox check failed", cause).pipe(Effect.as(true))));
+
+const alone = <E>(sessionID: string, effect: Effect.Effect<void, E>) =>
+  Effect.suspend(() => {
+    if (checking.has(sessionID)) return Effect.void;
+    checking.add(sessionID);
+    return effect.pipe(Effect.ensuring(Effect.sync(() => checking.delete(sessionID))));
   });
 
 const withdraw = (file: string, sessionID: string) =>
@@ -151,16 +178,38 @@ export default Plugin.define({
         });
       });
 
-      yield* ctx.session.hook("experimental.idle", ({ sessionID }) =>
+      const nudge = (sessionID: Session.ID, messageID: string) =>
+        alone(
+          sessionID,
+          Effect.gen(function* () {
+            if (yield* pending(file, sessionID)) return;
+            yield* ctx.session.synthetic({
+              sessionID,
+              text: CHECK,
+              description: "Ask check",
+              metadata: { ...marker, messageID },
+              resume: false,
+            });
+          }),
+        );
+
+      yield* ctx.session.hook("experimental.idle", ({ sessionID, background }) =>
         Effect.gen(function* () {
           const entry = queued.get(sessionID);
-          if (!entry) return;
           queued.delete(sessionID);
-          const { time } = yield* ctx.session.get({ sessionID }).pipe(Effect.orDie);
-          if (current(entry, time)) yield* open(entry);
+          const session = yield* ctx.session.get({ sessionID }).pipe(Effect.orDie);
+          if (entry && current(entry, session.time)) return yield* open(entry);
+          const messages = yield* ctx.session.context({ sessionID }).pipe(Effect.orDie);
+          const verdict = review({ sessionID, session, messages, background });
+          if (verdict.action === "warn")
+            return yield* Effect.logWarning("question: text ask left after its check", {
+              sessionID,
+              messageID: verdict.messageID,
+            });
+          if (verdict.action === "nudge") yield* nudge(sessionID, verdict.messageID);
         }).pipe(
           Effect.catchCause((cause) =>
-            Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError("question: queued form failed", cause),
+            Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError("question: idle hook failed", cause),
           ),
         ),
       );
