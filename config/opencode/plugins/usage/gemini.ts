@@ -1,5 +1,6 @@
 import { binary, environment } from "../gemini/agy.ts";
 import { usageProviders } from "./providers.ts";
+import { run } from "./run.ts";
 import { num, record, str, type Json } from "./types.ts";
 import type { ProviderAdapter, ProviderUsage, UsageWindow } from "./types.ts";
 
@@ -23,19 +24,9 @@ export const geminiUsage: ProviderAdapter = {
 };
 
 async function load(): Promise<ProviderUsage> {
-  let proc: Bun.Subprocess<"ignore", "pipe", "ignore">;
-  try {
-    proc = Bun.spawn(["setsid", "--wait", binary, "--print", "/usage", "--output-format", "json"], {
-      env: environment(),
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "ignore",
-      timeout: 30_000,
-    });
-  } catch {
-    return note(`no ${binary}`);
-  }
-  const [output, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+  const { output, code, timedOut } = await run([binary, "--print", "/usage", "--output-format", "json"], environment());
+  if (timedOut) return note("timeout");
+  if (code === 127) return note(`no ${binary}`);
   if (code !== 0) return note(`exit ${code}`);
 
   const reply = record(parse(output));
