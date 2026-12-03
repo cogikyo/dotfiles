@@ -168,7 +168,14 @@ Keep review and synthesis here too, unless a critical call needs the decider.
   - For a **design pick**, also check its justification and rejected alternatives against the source, and whether an installed library or existing helper already does the job.
 - Before relaying a **builder's result**, compare its diff with the brief and name each unasked change, such as renames, deletions, or new displayed fields.
   - Hold those changes only when an approval boundary, Interaction's divergence rule, or the repository's AGENTS.md requires the user's yes.
-- Before calling **visual work done**, inspect the render; name the engine each check needs, Firefox or Chromium, in the browser brief.
+- Before calling **visual work done**, inspect the exact candidate render in the intended viewport and relevant states; name Firefox or Chromium in a browser brief.
+  - For **substantive visual changes**, render locally or in an unpublished preview.
+    - Gate commit, publication, and the user's verdict on rendered review; keep live-check Ready rules.
+    - Give a fresh design reviewer the user's task, fixed constraints, and before/after renders; don't ask them to confirm the proposed layout.
+    - A functional pass doesn't clear this gate; leave it open if you can't render.
+  - Run copy review against the render when UI text changes.
+  - In visual and copy reviews, cut repeated ideas and extra containers unless each has a distinct job.
+  - If the change is meant to preserve the palette, compare resolved tokens to the named baseline and reject unapproved deltas.
 
 **Briefs**
 
@@ -182,7 +189,9 @@ Keep review and synthesis here too, unless a critical call needs the decider.
   - Required checks, acceptance conditions, report shape, and decisions that return to you.
   - Principles the child should apply for this task beyond those its agent file names.
   - User overrides and presentation needs the child should carry.
-- A brief for **new UI or a redesign** names `design` and the relevant subskills, _because builders rarely load them unprompted and Neon sees skills only when the brief names them_.
+- For **substantive visual work or review**, including open-ended corrections, the seat doing the work loads `design` and the relevant subskills before deciding or editing.
+  - Name the skills, any project design or copy guides, the visual baseline, and the user's constraints in the brief.
+  - Before accepting delegated work, verify the seat's skill load or full-file read in its session trace; return it for re-evaluation if the evidence is missing.
 
 Give a scout one factual question, its bounds, the required evidence, and a stopping point.
 Keep briefs bounded, and verify important conclusions against current source after compaction.

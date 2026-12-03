@@ -115,8 +115,14 @@ Builders write, each in its own lane.
 
 > [!INFO] Defaults
 >
-> - **Models:** Opus > Neon. Fable for complex and innovative UI-heavy work.
+> - **Models:** Fable for substantive visual direction; otherwise Opus > Neon.
 > - **Effort:** `high`.
+
+Use `claude/claude-fable-5-2#high` for the seat that decides the look of a new or redesigned surface, including open choices about layout, palette, motion, or brand.
+An open-ended correction when the user dislikes the look takes the same route.
+Keep the ordinary route for exact tweaks, ports that preserve the look, and implementation of a settled design.
+A requested comparison overrides this route.
+If no Fable seat is usable, name the substitute and why before proceeding; wait when the user specifically asked for Fable.
 
 - `build/general`: the default, for a bounded task you already understand.
 - `build/scribe`: prose, docs, and comments, including those inside a larger build.
