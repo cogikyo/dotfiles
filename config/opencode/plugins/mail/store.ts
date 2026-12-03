@@ -86,11 +86,19 @@ const blocking = `
     AND inbox.time_created <= iif(json_extract(inbox.payload, '$.metadata.urgent'), ?3, ?4)
   LIMIT 1`;
 
-const roots = "SELECT id, parent_id AS parentID, title FROM session_v2 WHERE parent_id IS NULL";
+const roots = `
+  SELECT id, parent_id AS parentID, title, directory, workspace_id AS workspaceID, time_created AS created
+  FROM session_v2 WHERE parent_id IS NULL`;
 
 const peers = "SELECT id, parent_id AS parentID, title FROM session_v2 WHERE id IN (SELECT value FROM json_each(?1))";
 
 type Session = { id: string; parentID: string | null; title: string | null };
+
+export type Place = { directory: string; workspaceID: string | null; created: number };
+
+export type Root = Session & Place;
+
+const placed = "SELECT directory, workspace_id AS workspaceID, time_created AS created FROM session_v2 WHERE id = ?1";
 
 type Row = { meta: string | null; parked: number };
 
@@ -143,7 +151,10 @@ export const stale = (before: number, file: string) =>
     return [...Map.groupBy(pending, (item) => item.sessionID).values()].map(([oldest]) => oldest);
   });
 
-export const sessions = (file: string) => opened(file, (db) => db.query<Session, []>(roots).all());
+export const sessions = (file: string) => opened(file, (db) => db.query<Root, []>(roots).all());
+
+export const place = (id: string, file: string) =>
+  opened(file, (db) => db.query<Place, [string]>(placed).get(id) ?? undefined);
 
 /** Parked-mail age in milliseconds before a blocking prompt can be withdrawn or set aside. */
 export const patience = { urgent: 5_000, normal: 5 * 60_000 };

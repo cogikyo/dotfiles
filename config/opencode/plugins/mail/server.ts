@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import { Plugin } from "@opencode/plugin";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Effect, Fiber, Schema, SchemaTransformation } from "effect";
@@ -21,7 +22,12 @@ const Input = Schema.Struct({
     "Plain text of at most 4000 characters. Put large artifacts in files and reference them by absolute path.",
     Schema.isMaxLength(4000),
   ),
-  replyTo: Schema.optional(trimmed("Mail ID this answers.", Schema.isPattern(/^\s*msg_[A-Za-z0-9]+\s*$/u))),
+  replyTo: Schema.optional(
+    trimmed(
+      "ID of the incoming mail from the target that this answers. Omit it when following up on mail you sent.",
+      Schema.isPattern(/^\s*msg_[A-Za-z0-9]+\s*$/u),
+    ),
+  ),
   urgent: Schema.optional(
     Schema.Boolean.annotate({
       description: "Set only when the work cannot wait for what the target is blocked on; otherwise send normal mail.",
@@ -40,8 +46,10 @@ const description = [
   "Send a message to the agent in another top-level session.",
   "Running targets read mail at their next step without interrupting tools; idle wakes are attempted immediately through safety guards.",
   `Question popups are withdrawn after any mail waits ${span(store.patience.normal)}, or after urgent mail waits ${span(store.patience.urgent)}, unless the user is typing in the form. Permission prompts are set aside the same way, never approved.`,
-  "Use kind info to share something and ask when you need a reply; answer an ask with replyTo set to its mail ID.",
-  "Only top-level sessions can send, and only to open top-level sessions.",
+  "A successful send means the mail is queued in the target, not that the target has read it.",
+  "Use kind info for a handoff that needs no response and ask only when your work depends on the reply; answer an ask with replyTo set to its mail ID. A follow-up to mail you sent is a new send without replyTo.",
+  "Before sending, check what the target already knows or has pending, and name what it must do or decide now. Send no mail that only acknowledges or confirms receipt; read shared results instead of asking for a receipt. Settle a shared instruction once before fanning it out, and send it only to affected owners.",
+  "Only top-level sessions can send, and only to open top-level sessions; close a session only after its final handoff.",
   "Subjects are one line of at most 80 characters; bodies are at most 4000 characters.",
 ].join(" ");
 
@@ -66,12 +74,14 @@ function text(mail: Mail, directory: string) {
   ].join("\n");
 }
 
+const named = (title?: string | null) => retag(title ?? "", { flags: [] });
+
 function resolve(to: string, file: string) {
   if (to.startsWith("ses_")) return to;
   const roots = store
     .sessions(file)
     .filter(mailable)
-    .map((row) => ({ id: row.id, name: retag(row.title ?? "", { flags: [] }) }))
+    .map((row) => ({ id: row.id, name: named(row.title) }))
     .filter((row) => row.name.trim());
   const exact = roots.filter((row) => row.name === to);
   if (exact.length === 1) return exact[0].id;
@@ -89,7 +99,7 @@ function resolve(to: string, file: string) {
   throw new Error(`mail: ${reason}${list ? `; close matches:${list}` : ""}`);
 }
 
-function refuse(session: { id: string; parentID?: string; title?: string }, role: "caller" | "target") {
+function refuse(session: { id: string; parentID?: string; title?: string }, role: "caller" | "target", hint = "") {
   if (mailable(session)) return;
   const marked = tag(session.title);
   if (role === "caller") {
@@ -98,7 +108,61 @@ function refuse(session: { id: string; parentID?: string; title?: string }, role
   }
   if (session.parentID) throw new Error(`mail: ${session.id} is a child session; mail its top-level session`);
   if (marked?.flags.includes("refusals")) throw new Error(`mail: ${session.id} does not accept mail`);
-  throw new Error(`mail: ${session.id} is ${marked?.state}`);
+  throw new Error(`mail: ${session.id} is ${marked?.state}${hint}`);
+}
+
+function successor(name: string, place: store.Place, caller: string, file: string) {
+  if (!name.trim()) return "";
+  const [match, ...more] = store
+    .sessions(file)
+    .filter(
+      (row) =>
+        row.id !== caller &&
+        mailable(row) &&
+        row.created > place.created &&
+        row.directory === place.directory &&
+        row.workspaceID === place.workspaceID &&
+        named(row.title) === name,
+    );
+  if (!match || more.length) return "";
+  return `; possible replacement, not mailed: "${flat(name)}" (${match.id}) is a newer open session with the same title and location. Check its handoff before sending to that ID`;
+}
+
+async function reachable(id: string, place: store.Place) {
+  if (place.workspaceID !== null) return;
+  const found = await stat(place.directory).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
+    throw error;
+  });
+  if (found?.isDirectory()) return;
+  throw new Error(
+    `mail: not queued; ${id} is located at ${place.directory}, which ${found ? "is not a directory" : "does not exist"} on this host. Move that session to an existing directory, or mail a confirmed open session instead.`,
+  );
+}
+
+async function admit(ctx: Plugin.Context, file: string, caller: string, input: { to: string; replyTo?: string }) {
+  const to = resolve(input.to, file);
+  if (to === caller) throw new Error("mail: a session cannot mail itself");
+  const target = await ctx.session.get({ sessionID: to }).catch(() => undefined);
+  if (!target) throw new Error(`mail: no session ${to}`);
+  const { replyTo } = input;
+  const row = store.place(target.id, file);
+  const place = row?.directory === target.location.directory ? row : undefined;
+  const marked = tag(target.title);
+  const hint =
+    place && !replyTo && !target.parentID && marked?.state === "closed" && !marked.flags.includes("refusals")
+      ? successor(named(target.title), place, caller, file)
+      : "";
+  refuse(target, "target", hint);
+  if (
+    replyTo &&
+    !store.ledger(caller, file).received.some(({ mail }) => mail.id === replyTo && mail.from === target.id)
+  )
+    throw new Error(
+      `mail: ${replyTo} is not a mail this session received from ${target.id}; a follow-up to mail you sent is a new send without replyTo`,
+    );
+  if (place) await reachable(target.id, place);
+  return target;
 }
 
 const children = new Map<string, Promise<boolean>>();
@@ -222,18 +286,8 @@ export default Plugin.define({
         execute: async (input, context) => {
           const caller = await ctx.session.get({ sessionID: context.sessionID });
           refuse(caller, "caller");
-          const to = resolve(input.to, file);
-          if (to === caller.id) throw new Error("mail: a session cannot mail itself");
-          const target = await ctx.session.get({ sessionID: to }).catch(() => undefined);
-          if (!target) throw new Error(`mail: no session ${to}`);
-          refuse(target, "target");
+          const target = await admit(ctx, file, caller.id, input);
           const { replyTo } = input;
-          if (
-            replyTo &&
-            !store.ledger(caller.id, file).received.some(({ mail }) => mail.id === replyTo && mail.from === target.id)
-          )
-            throw new Error(`mail: ${replyTo} is not a mail this session received from ${target.id}`);
-
           const mail: Mail = {
             source,
             kind: input.kind,
@@ -259,7 +313,7 @@ export default Plugin.define({
           });
           wake(Date.now(), target.id);
           return {
-            content: `Sent ${mail.urgent ? "urgent " : ""}${mail.kind} mail ${mail.id} to "${mail.recipient}" (${mail.to}).`,
+            content: `Queued ${mail.urgent ? "urgent " : ""}${mail.kind} mail ${mail.id} for "${mail.recipient}" (${mail.to}); delivery unconfirmed.`,
             metadata: mail,
           };
         },

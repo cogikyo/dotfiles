@@ -66,7 +66,7 @@ Their one-shots also need `model`.
 
 `mail/server.ts` exposes `mail` with `to`, required `kind` (`info` or `ask`), `subject`, `body`, and optional `replyTo` and `urgent` for cross-session handoffs, including across directories.
 `to` accepts a top-level session ID or an exact title with its tag stripped; missing or ambiguous title matches fail and list up to eight close matches when available.
-`replyTo` must name a mail message this session received from the target.
+`replyTo` must name a mail message this session received from the target; a follow-up to the caller's own sent mail is a new send without `replyTo`.
 Subjects are single lines of at most 80 characters, and bodies are plain text of at most 4000 characters.
 Callers and targets must be open, non-`REFUSALS`, top-level sessions, as defined by `mailable()` in `mail/mail.ts`.
 Title matching uses the same rule; self and missing targets are refused.
@@ -75,7 +75,19 @@ This trust is a prompt rule; the plugin checks no authority.
 `info` expects no reply, and acknowledgment-only replies are forbidden.
 `ask` expects a `mail` reply with `replyTo`, even when the answer is that the agent can't act or is waiting on the user.
 `urgent` is independent of `kind`.
+The tool description also asks senders to check what the target already knows or has pending, to send no receipt-only mail, and to settle a shared instruction before fanning it out.
 
+Before admission, the server reads the target's `session_v2` row by ID for `directory` and `workspace_id`, because the plugin `session.get` response omits `location.workspaceID`.
+A target with no workspace is server-local: if its directory is missing or not a directory, the send fails with the path and "not queued".
+Workspace-backed targets get no location check.
+Targets whose row is missing or whose row directory differs from the `session.get` location get neither the check nor the replacement hint below.
+The check covers admission only; a directory can disappear later, and an existing one does not prove the target will run.
+
+Refusing a closed top-level target names a possible replacement when the send has no `replyTo` and exactly one newer mailable top-level session, other than the caller, has the same stripped title, directory, and workspace.
+Closed `REFUSALS` targets and archived or research targets get no hint.
+The hint routes nothing; the sender checks that session's handoff and retries with its ID.
+
+A successful send returns `Queued … delivery unconfirmed` with the mail ID; the host has admitted the mail to the target's inbox, and a later drain can still fail.
 Sending mail immediately attempts to wake an idle target; a running target gets it at its next step, without interrupting a long tool.
 At setup and every 10 seconds, a backstop sweep attempts wakes for mail parked at least 10 seconds.
 A dismissed question or permission prompt can leave a stale execution claim; the server gives the local `session.wait` probe one second and skips the wake unless it succeeds.
