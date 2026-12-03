@@ -127,8 +127,8 @@ func TestExtraInstallsOfficialBeforeAUR(t *testing.T) {
 	}
 	want := []string{
 		"sudo -n pacman -Syu --noconfirm",
-		"yay -S --needed --noconfirm --sudoflags=-n --answerclean None --answerdiff None --answeredit None --repo base-devel docker",
-		"yay -S --needed --noconfirm --sudoflags=-n --answerclean None --answerdiff None --answeredit None --aur lazydocker spotify",
+		"yay -S --needed --noconfirm --sudoflags=-n --answerclean None --answerdiff None --answeredit None --cleanafter --repo base-devel docker",
+		"yay -S --needed --noconfirm --sudoflags=-n --answerclean None --answerdiff None --answeredit None --cleanafter --aur lazydocker spotify",
 	}
 	if !slices.Equal(installs, want) {
 		t.Fatalf("installs %q, want %q", installs, want)

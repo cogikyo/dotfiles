@@ -101,7 +101,7 @@ func TestNoconfirm(t *testing.T) {
 		if err := steps[0].Run(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if want := map[bool]string{false: "yay -Sua --ignore eww,yubikey-tools", true: "yay -Sua --ignore eww,yubikey-tools --noconfirm"}[all]; f.calls[0] != want {
+		if want := map[bool]string{false: "yay -Sua --cleanafter --ignore eww,yubikey-tools", true: "yay -Sua --cleanafter --ignore eww,yubikey-tools --noconfirm"}[all]; f.calls[0] != want {
 			t.Errorf("all=%v: %q, want %q", all, f.calls[0], want)
 		}
 	}

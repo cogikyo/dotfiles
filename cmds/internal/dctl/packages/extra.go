@@ -177,7 +177,7 @@ func install(ctx context.Context, run execx.Runner, names []string, sudo ...stri
 		if len(step.names) == 0 {
 			continue
 		}
-		args := slices.Concat([]string{"-S", "--needed", "--noconfirm"}, sudo, []string{"--answerclean", "None", "--answerdiff", "None", "--answeredit", "None", step.flag}, step.names)
+		args := slices.Concat([]string{"-S", "--needed", "--noconfirm"}, sudo, []string{"--answerclean", "None", "--answerdiff", "None", "--answeredit", "None", "--cleanafter", step.flag}, step.names)
 		if err := run.Run(ctx, "", "yay", args...); err != nil {
 			return err
 		}

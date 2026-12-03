@@ -50,7 +50,7 @@ func Steps(u *ui.UI, root paths.Root, run execx.Runner, all, dirty bool, only []
 				if err != nil {
 					return err
 				}
-				args := []string{"-Sua"}
+				args := []string{"-Sua", "--cleanafter"}
 				if len(l.Local) > 0 {
 					args = append(args, "--ignore", strings.Join(l.Local, ","))
 				}
