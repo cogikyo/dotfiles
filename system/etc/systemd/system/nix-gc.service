@@ -1,6 +1,7 @@
 [Unit]
 Description=Collect garbage in the Nix store
 After=nix-daemon.socket
+ConditionPathExists=/usr/bin/nix-store
 
 [Service]
 Type=oneshot

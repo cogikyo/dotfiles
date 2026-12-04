@@ -1,8 +1,8 @@
 [Unit]
-Description=Collect garbage in the Nix store weekly
+Description=Collect garbage in the Nix store daily
 
 [Timer]
-OnCalendar=weekly
+OnCalendar=daily
 Persistent=true
 
 [Install]
