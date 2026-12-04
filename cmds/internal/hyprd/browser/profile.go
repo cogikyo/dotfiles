@@ -3,16 +3,16 @@ package browser
 import (
 	"bufio"
 	"cmp"
-	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"syscall"
 
 	"dotfiles/cmds/internal/config"
+
+	"golang.org/x/sys/unix"
 )
 
 type firefoxProfile struct {
@@ -23,21 +23,20 @@ type firefoxProfile struct {
 type iniFile map[string]map[string]string
 
 func (p firefoxProfile) running() bool {
-	target, err := os.Readlink(filepath.Join(p.Root, "lock"))
+	f, err := os.Open(filepath.Join(p.Root, ".parentlock"))
 	if err != nil {
 		return false
 	}
-	i := strings.LastIndexByte(target, ':')
-	pid, err := strconv.Atoi(strings.TrimPrefix(target[i+1:], "+"))
-	if err != nil || pid <= 0 {
+	defer f.Close()
+	lk := unix.Flock_t{Type: unix.F_WRLCK, Whence: io.SeekStart}
+	if err := unix.FcntlFlock(f.Fd(), unix.F_OFD_GETLK, &lk); err != nil {
 		return false
 	}
-	err = syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+	return lk.Type != unix.F_UNLCK
 }
 
-// discoverFirefoxProfile resolves a profile: raw path > profiles.ini name > installs.ini default > Default=1.
-func discoverFirefoxProfile(raw string) (firefoxProfile, error) {
+// discoverFirefoxProfile resolves the default profile: installs.ini default > Default=1.
+func discoverFirefoxProfile() (firefoxProfile, error) {
 	root, err := firefoxRoot()
 	if err != nil {
 		return firefoxProfile{}, err
@@ -55,30 +54,6 @@ func discoverFirefoxProfile(raw string) (firefoxProfile, error) {
 		if err != nil {
 			return firefoxProfile{}, err
 		}
-	}
-
-	if raw != "" {
-		candidate := config.ExpandPath(raw)
-		if isDir(candidate) {
-			return firefoxProfile{
-				Root: filepath.Clean(candidate),
-				Name: filepath.Base(candidate),
-			}, nil
-		}
-
-		for _, section := range profiles.sections() {
-			if !strings.HasPrefix(section, "Profile") {
-				continue
-			}
-			profilePath := resolveFirefoxProfilePath(root, profiles.get(section, "Path"), profiles.get(section, "IsRelative") != "0")
-			if raw == profiles.get(section, "Name") || raw == profiles.get(section, "Path") || raw == filepath.Base(profilePath) {
-				return firefoxProfile{
-					Root: profilePath,
-					Name: cmp.Or(profiles.get(section, "Name"), filepath.Base(profilePath)),
-				}, nil
-			}
-		}
-		return firefoxProfile{}, fmt.Errorf("profile %q not found", raw)
 	}
 
 	for _, section := range installs.sections() {
@@ -204,9 +179,4 @@ func profileNameForPath(profiles iniFile, root, target string) string {
 func fileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
-}
-
-func isDir(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.IsDir()
 }

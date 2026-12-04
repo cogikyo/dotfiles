@@ -143,7 +143,7 @@ func (b *Browser) executeLaunch(args []string) (string, error) {
 		}
 	}
 
-	profile, err := discoverFirefoxProfile("")
+	profile, err := discoverFirefoxProfile()
 	if err != nil {
 		return "", err
 	}
@@ -396,12 +396,9 @@ func (b *Browser) snapshotFromIPC(name, selector string, ipcWins []ipcWindow) (s
 	case selector == "" || selector == "active":
 		w, client, ws, ok := b.pickActiveOrWorkspaceIPCWindow(ipcWins)
 		if !ok {
-			w = pickBestIPCWindow(ipcWins)
-		} else {
-			pickedAddr = client.Address
-			workspace = ws
+			return "", errors.New("no Firefox window is focused or on the current workspace; pass ws<N> to pick one")
 		}
-		picked = w
+		picked, pickedAddr, workspace = w, client.Address, ws
 
 	case strings.HasPrefix(strings.ToLower(selector), "ws"):
 		wsNum, err := strconv.Atoi(selector[2:])
@@ -471,23 +468,24 @@ func (b *Browser) snapshotFromIPC(name, selector string, ipcWins []ipcWindow) (s
 }
 
 func (b *Browser) pickActiveOrWorkspaceIPCWindow(ipcWins []ipcWindow) (ipcWindow, hypr.Window, int, bool) {
-	if b.hypr != nil {
-		if active := b.activeFirefoxWindow(); active != nil {
-			if w, ok := b.resolveClientIPCWindowForSnapshot(*active, ipcWins, nil); ok {
-				return w, *active, b.clientOwnerWorkspace(*active), true
+	if b.hypr == nil {
+		for _, w := range ipcWins {
+			if w.Active {
+				return w, hypr.Window{}, 0, true
 			}
 		}
-		if wsID, err := b.currentWorkspaceID(); err == nil && wsID > 0 {
-			if client, ok := b.workspaceFirefoxClient(wsID); ok {
-				if w, ok := b.resolveClientIPCWindowForSnapshot(client, ipcWins, nil); ok {
-					return w, client, wsID, true
-				}
-			}
+		return ipcWindow{}, hypr.Window{}, 0, false
+	}
+	if active := b.activeFirefoxWindow(); active != nil {
+		if w, ok := b.resolveClientIPCWindowForSnapshot(*active, ipcWins, nil); ok {
+			return w, *active, b.clientOwnerWorkspace(*active), true
 		}
 	}
-	for _, w := range ipcWins {
-		if w.Active {
-			return w, hypr.Window{}, 0, true
+	if wsID, err := b.currentWorkspaceID(); err == nil && wsID > 0 {
+		if client, ok := b.workspaceFirefoxClient(wsID); ok {
+			if w, ok := b.resolveClientIPCWindowForSnapshot(client, ipcWins, nil); ok {
+				return w, client, wsID, true
+			}
 		}
 	}
 	return ipcWindow{}, hypr.Window{}, 0, false

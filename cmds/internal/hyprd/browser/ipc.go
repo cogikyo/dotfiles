@@ -264,7 +264,7 @@ func (b *Browser) ensureFirefoxIPC(targetWorkspace int) (starting bool, err erro
 		return true, b.waitForIPCReady(ipcLaunchTimeout, false)
 	}
 
-	profile, err := discoverFirefoxProfile("")
+	profile, err := discoverFirefoxProfile()
 	if err != nil {
 		return false, err
 	}
@@ -276,7 +276,6 @@ func (b *Browser) ensureFirefoxIPC(targetWorkspace int) (starting bool, err erro
 		return false, fmt.Errorf("firefox is running without hyprd IPC (%s); install firefox.cfg (dctl setup system) and restart Firefox", b.ipcSocketPath())
 	}
 
-	_ = os.Remove(b.ipcSocketPath())
 	if err := b.launchBlankFirefox(profile, targetWorkspace); err != nil {
 		return false, err
 	}
