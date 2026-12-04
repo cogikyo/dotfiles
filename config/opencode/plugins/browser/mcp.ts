@@ -22,6 +22,7 @@ export const chrome: Engine = {
     "--isolated",
     "--executablePath=/usr/bin/chromium",
     "--chromeArg=--opencode-browser-qa",
+    "--chromeArg=--mute-audio",
     "--no-usage-statistics",
     "--no-page-id-routing",
     "--redactNetworkHeaders",
@@ -35,6 +36,7 @@ export const firefox: Engine = {
     "@mozilla/firefox-devtools-mcp@0.10.7",
     "--headless",
     "--firefox-path=/usr/bin/firefox-developer-edition",
+    "--pref=media.volume_scale=0.0",
     "--tools=pages,snapshot,input,screenshot,script,utilities,console,network,debugging",
   ],
 };

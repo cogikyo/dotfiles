@@ -675,6 +675,8 @@ Chromium keeps mobile, touch, DPR, performance traces, Lighthouse, and LeadPier 
 Firefox viewport resizing checks layout, not mobile-device behavior.
 
 `browser/mcp.ts` launches Chromium with `--no-page-id-routing` and network-scheme allowlist patterns.
+Both engines start muted: Chromium with `--mute-audio` and Firefox with `media.volume_scale=0.0`, so QA audio never reaches the speakers.
+`config/chromium-flags.conf` adds `--mute-audio` to every Chromium that `/usr/bin/chromium` starts, which covers headed and command-line launches outside this plugin; headless Puppeteer and Playwright already pass that flag.
 Firefox has no URL allowlist; the plugin limits direct `navigate_page` and `new_page` URLs in both engines to HTTP(S) or `about:blank`.
 The catalog cache key is `catalog/<engine>/<hash of launch command>`.
 Both engines need `npx` and their executable: `/usr/bin/chromium` or `/usr/bin/firefox-developer-edition`.
