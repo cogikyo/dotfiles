@@ -3,7 +3,7 @@ import { Option, Schema } from "effect";
 import { fileURLToPath } from "node:url";
 import { located } from "../mail/store.ts";
 import { available } from "./model.ts";
-import { flags, retag, revise, states, tag, title } from "./tags.ts";
+import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
 
 const cap = 1000;
 const timeout = 30_000;
@@ -103,7 +103,9 @@ const TagInput = Schema.Struct({
     Schema.String.annotate({ description: "Top-level session to tag; omit for this session." }),
   ),
   state: Schema.optional(
-    Schema.Literals(states).annotate({ description: "Why the session is finished; omit to keep its current state." }),
+    Schema.Literals([...states, reopen]).annotate({
+      description: "Set a closing state, or `open` to reopen a closed session; omit to keep the current state.",
+    }),
   ),
   flags: Schema.optional(
     Schema.Array(Schema.Literals(flags)).annotate({
@@ -121,7 +123,7 @@ const TagOutput = Schema.Struct({ sessionID: Schema.String, title: Schema.String
 
 const tagDescription = [
   "Tag a top-level session by replacing its title tag with an optional state and flags, keeping the rest of the title.",
-  "A state marks the session closed; omit it to keep the current state, so a live session stays open.",
+  "`closed`, `archived`, and `research` mark the session closed; `open` reopens only a `closed` session (no-op if already open, refuses `archived`, `research`, or an uncleared `todo` flag); omit `state` to keep the current state.",
   "`flags` replaces flags (`refusals` stays even with `[]`); `add` adds to them, after `flags` if both are passed; omit both to keep them. Repeating a call changes nothing.",
   "Only top-level sessions can call it.",
 ].join(" ");
@@ -190,13 +192,15 @@ export default Plugin.define({
             const current = tag(session.title);
             if (current?.flags.includes("refusals") && session.id !== caller.id)
               throw new Error(`session_tag: ${sessionID} is hidden from agents by the refusals flag`);
-            const next = retag(title(session), revise(current, input));
-            const changed = next !== session.title;
-            if (changed) await ctx.session.update({ sessionID, title: next });
-            return {
-              output: { sessionID, title: next },
-              content: `${changed ? "Tagged" : "Already tagged"} session ${sessionID}: ${next}`,
-            };
+            const wanted = revise(current, input);
+            const shown = title(session);
+            if (same(current, wanted))
+              return { output: { sessionID, title: shown }, content: `Already tagged session ${sessionID}: ${shown}` };
+            const next = retag(shown, wanted);
+            if (!same(tag(next), wanted))
+              throw new Error(`session_tag: ${sessionID}'s title starts with another tag; rename it before retagging`);
+            await ctx.session.update({ sessionID, title: next });
+            return { output: { sessionID, title: next }, content: `Tagged session ${sessionID}: ${next}` };
           });
         },
       });

@@ -567,11 +567,11 @@ Visible text results and query errors replace exact hidden-title copies with `[h
 Plain-title copies are included only with at least two words and 10 characters, excluding default titles; matching is case-sensitive and covers up to two JSON-escape layers.
 
 `sessions/server.ts` exposes `tools.opencode.session_tag` in Code Mode with optional lowercase `state`, `flags`, and `add` (at least one required).
-It rewrites the title tag, keeps any `refusals` flag and the rest of the title, and skips unchanged titles.
-Omitting `state` keeps the current one, leaving a live session open.
+It rewrites the title tag, keeps any `refusals` flag and the rest of the title, and writes nothing when the tag is unchanged.
+Omitting `state` keeps the current one; `state: "open"` clears a `CLOSED` state and keeps the flags, and refuses `ARCHIVED` and `RESEARCH` sessions.
 `flags` replaces flags, `add` adds (after `flags` if both are passed), and omitting both keeps them.
-It refuses a `todo` flag on a session without a state, so open sessions never show `[TODO]`.
-It refuses another session flagged `REFUSALS` without echoing its title.
+It refuses a `todo` flag on a session without a state, so it never writes an open `[TODO]` tag; to reopen a session flagged `todo`, pass `flags` without it.
+It refuses another session flagged `REFUSALS` without echoing its title, and asks for a rename when the retagged title would parse as a different tag, such as a second bracketed prefix left in front.
 Only top-level sessions can call it or be tagged; `sessionID` defaults to the caller, and a missing title becomes `New session - <ISO time>`.
 
 `sessions/server.ts` also exposes `tools.opencode.session_model` to switch a top-level session's stored model to a `provider/model#variant` ref.
