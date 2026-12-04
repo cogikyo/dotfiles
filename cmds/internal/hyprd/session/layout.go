@@ -458,7 +458,7 @@ func (l *Layout) arrangePair(s config.Session, master, slave *hypr.Window) error
 }
 
 func (l *Layout) arrangeThreeBody(s config.Session, windowsByRole map[string]*hypr.Window) error {
-	masterRole, slaveRole, shadowRole := l.initialRoles(s)
+	masterRole, slaveRole, shadowRole := s.Roles()
 	master := windowsByRole[masterRole]
 	slave := windowsByRole[slaveRole]
 	shadow := windowsByRole[shadowRole]
@@ -532,28 +532,4 @@ func (l *Layout) focusWindow(address string, timeout time.Duration) (bool, error
 		time.Sleep(50 * time.Millisecond)
 	}
 	return false, nil
-}
-
-func (l *Layout) initialRoles(s config.Session) (master, slave, shadow string) {
-	master = s.Layout.Master
-	slave = s.Layout.Slave
-	shadow = s.Layout.Shadow
-	if master == "" {
-		if s.Command != "" {
-			master = s.Name
-		} else if len(s.Body) > 0 {
-			master = s.Body[0]
-		}
-	}
-	if slave == "" {
-		if s.Command != "" && s.Browser.Snapshot != "" {
-			slave = "browser"
-		} else if len(s.Body) > 1 {
-			slave = s.Body[1]
-		}
-	}
-	if shadow == "" && len(s.Body) > 2 {
-		shadow = s.Body[2]
-	}
-	return master, slave, shadow
 }

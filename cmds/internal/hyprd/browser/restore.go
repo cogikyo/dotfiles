@@ -146,10 +146,8 @@ func (b *Browser) ensureSnapshotWindow(snap Snapshot, targetWS int, force, dryRu
 		if dryRun {
 			return fmt.Sprintf("snapshot %q already open (addr=%s ws=%s)", snap.Name, existing.Address, formatWS(existing.Workspace)), existing.Address, nil
 		}
-		if targetWS > 0 && existing.Workspace.ID != targetWS {
-			if err := b.moveWindowToWorkspace(existing.Address, targetWS); err != nil {
-				return "", existing.Address, err
-			}
+		if err := b.place(snap.Name, existing.Address, targetWS); err != nil {
+			return "", existing.Address, err
 		}
 		b.recordBrowserLayout(snap.Name, existing.Address, winID, cmp.Or(targetWS, existing.Workspace.ID))
 		if targetWS > 0 {
@@ -174,10 +172,8 @@ func (b *Browser) ensureSnapshotWindow(snap Snapshot, targetWS int, force, dryRu
 		if err != nil {
 			return "", "", err
 		}
-		if targetWS > 0 && existing.Workspace.ID != targetWS {
-			if err := b.moveWindowToWorkspace(existing.Address, targetWS); err != nil {
-				return "", existing.Address, err
-			}
+		if err := b.place(snap.Name, existing.Address, targetWS); err != nil {
+			return "", existing.Address, err
 		}
 		b.recordBrowserLayout(snap.Name, existing.Address, resp.WindowID, cmp.Or(targetWS, existing.Workspace.ID))
 		return fmt.Sprintf("reset %q in place (%s)", snap.Name, formatSnapshotSummary(targetWS, tabCount, groupCount)), existing.Address, nil
@@ -210,10 +206,8 @@ func (b *Browser) ensureSnapshotWindow(snap Snapshot, targetWS int, force, dryRu
 			return "", "", fmt.Errorf("locate restored Firefox window for %q: %w", snap.Name, err)
 		}
 		addr = win.Address
-		if targetWS > 0 && win.Workspace.ID != targetWS {
-			if err := b.moveWindowToWorkspace(addr, targetWS); err != nil {
-				return "", addr, err
-			}
+		if err := b.place(snap.Name, addr, targetWS); err != nil {
+			return "", addr, err
 		}
 	}
 
@@ -527,8 +521,13 @@ func pickBestCreatedWindow(candidates []hypr.Window, wantTitle string, targetWS 
 	return candidates[0]
 }
 
-func (b *Browser) moveWindowToWorkspace(address string, workspace int) error {
+func (b *Browser) place(name, address string, workspace int) error {
 	if b.hypr == nil || address == "" || workspace <= 0 {
+		return nil
+	}
+	b.state.LockLayout()
+	defer b.state.UnlockLayout()
+	if b.state.GetThreeBody(workspace).Has(address) {
 		return nil
 	}
 	clients, err := b.hypr.Clients()
@@ -539,21 +538,42 @@ func (b *Browser) moveWindowToWorkspace(address string, workspace int) error {
 	if window == nil {
 		return fmt.Errorf("Firefox window %s disappeared", address)
 	}
-	if window.Workspace.ID == workspace {
-		return nil
-	}
-	if b.state != nil {
-		for ws, tb := range b.state.AllThreeBody() {
-			if ws == workspace || !tb.Has(window.Address) {
-				continue
-			}
-			if parked := windows.Parked(tb, clients); parked != nil && parked.Address != window.Address {
-				if err := windows.Unpark(b.hypr, parked.Address, ws); err != nil {
-					return err
-				}
-			}
-			b.state.ClearThreeBody(ws)
+	if window.Workspace.ID != workspace {
+		if err := b.move(window, workspace, clients); err != nil {
+			return err
 		}
+		if clients, err = b.hypr.Clients(); err != nil {
+			return err
+		}
+	}
+	return windows.Adopt(b.hypr, b.state, clients, address, workspace, b.isShadow(name, workspace))
+}
+
+func (b *Browser) isShadow(name string, workspace int) bool {
+	cfg := b.state.GetConfig()
+	if cfg == nil || name == "" {
+		return false
+	}
+	for _, s := range cfg.Sessions {
+		if s.Workspace == workspace && s.Browser.Snapshot == name {
+			_, _, shadow := s.Roles()
+			return shadow == "browser"
+		}
+	}
+	return false
+}
+
+func (b *Browser) move(window *hypr.Window, workspace int, clients []hypr.Window) error {
+	for ws, tb := range b.state.AllThreeBody() {
+		if ws == workspace || !tb.Has(window.Address) {
+			continue
+		}
+		if parked := windows.Parked(tb, clients); parked != nil && parked.Address != window.Address {
+			if err := windows.Unpark(b.hypr, parked.Address, ws); err != nil {
+				return err
+			}
+		}
+		b.state.ClearThreeBody(ws)
 	}
 	if window.Workspace.Name == windows.ShadowWorkspace {
 		return windows.Unpark(b.hypr, window.Address, workspace)

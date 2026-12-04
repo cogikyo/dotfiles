@@ -133,7 +133,11 @@ func (b *Browser) executeLaunch(args []string) (string, error) {
 	wsID, _ := b.currentWorkspaceID()
 	if wsID > 0 && b.state != nil {
 		if session, ok := b.state.ActiveSession(wsID); ok && session.Browser.Snapshot != "" && snapshotExists(session.Browser.Snapshot) {
-			return b.RestoreSnapshot(session.Browser.Snapshot, RestoreOptions{Workspace: wsID})
+			res, err := b.RestoreSnapshot(session.Browser.Snapshot, RestoreOptions{Workspace: wsID})
+			if err != nil {
+				return "", err
+			}
+			return res, b.focusWorkspaceFirefox(wsID)
 		}
 	}
 
@@ -180,12 +184,7 @@ func (b *Browser) openBlankLiveWindow(url string, targetWS int) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if targetWS > 0 && win.Workspace.ID != targetWS {
-		if err := b.moveWindowToWorkspace(win.Address, targetWS); err != nil {
-			return win.Address, err
-		}
-	}
-	return win.Address, nil
+	return win.Address, b.place("", win.Address, targetWS)
 }
 
 func (b *Browser) executeWindows(args []string) (string, error) {

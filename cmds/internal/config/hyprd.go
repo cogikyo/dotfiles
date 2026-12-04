@@ -533,6 +533,30 @@ type SessionLayout struct {
 	Shadow string `yaml:"shadow" json:"shadow"`
 }
 
+func (s Session) Roles() (master, slave, shadow string) {
+	master = s.Layout.Master
+	slave = s.Layout.Slave
+	shadow = s.Layout.Shadow
+	if master == "" {
+		if s.Command != "" {
+			master = s.Name
+		} else if len(s.Body) > 0 {
+			master = s.Body[0]
+		}
+	}
+	if slave == "" {
+		if s.Command != "" && s.Browser.Snapshot != "" {
+			slave = "browser"
+		} else if len(s.Body) > 1 {
+			slave = s.Body[1]
+		}
+	}
+	if shadow == "" && len(s.Body) > 2 {
+		shadow = s.Body[2]
+	}
+	return master, slave, shadow
+}
+
 // BrowserConfig names the snapshot restored into a session's Firefox window.
 type BrowserConfig struct {
 	Snapshot string `yaml:"snapshot,omitempty" json:"snapshot,omitempty"`

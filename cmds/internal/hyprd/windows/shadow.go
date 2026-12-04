@@ -31,6 +31,27 @@ func Park(h *hypr.Client, w hypr.Window, wsID int) error {
 	return Fit(h, w.Address, wsID)
 }
 
+func Adopt(h *hypr.Client, s *state.State, clients []hypr.Window, addr string, wsID int, shadow bool) error {
+	if wsID < 1 || wsID > 5 || s.Arranging(wsID) || s.GetMonocle(wsID) != nil || Parked(s.GetThreeBody(wsID), clients) != nil {
+		return nil
+	}
+	tiled := Tiled(clients, wsID)
+	slaves := GetSlaves(tiled)
+	j := SlaveIndex(slaves, addr)
+	if len(tiled) != 3 || len(slaves) != 2 || j < 0 {
+		return nil
+	}
+	active, parked := slaves[j], slaves[1-j]
+	if shadow {
+		active, parked = parked, active
+	}
+	if err := Park(h, parked, wsID); err != nil {
+		return fmt.Errorf("park %s: %w", parked.Address, err)
+	}
+	s.SetThreeBody(wsID, &state.ThreeBodyState{Master: tiled[0].Address, Active: active.Address, Shadow: parked.Address})
+	return nil
+}
+
 // Find returns the client with address, or nil.
 func Find(clients []hypr.Window, address string) *hypr.Window {
 	i := slices.IndexFunc(clients, func(c hypr.Window) bool { return c.Address == address })

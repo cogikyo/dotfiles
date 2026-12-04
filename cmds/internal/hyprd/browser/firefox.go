@@ -161,6 +161,20 @@ func (b *Browser) focusFirefoxOpenTarget(target firefoxOpenTarget) error {
 	return b.hypr.FocusWindow(target.Window.Address)
 }
 
+func (b *Browser) focusWorkspaceFirefox(wsID int) error {
+	b.state.LockLayout()
+	defer b.state.UnlockLayout()
+	clients, err := b.hypr.Clients()
+	if err != nil {
+		return err
+	}
+	target, ok := firefoxOpenTargetForWorkspace(clients, wsID, b.threeBodyState(wsID))
+	if !ok {
+		return nil
+	}
+	return b.focusFirefoxOpenTarget(target)
+}
+
 func (b *Browser) swapThreeBodyShadowIntoView(workspaceID int, shadowAddress string) error {
 	tiled, err := windows.GetTiledWindows(b.hypr, workspaceID)
 	if err != nil {

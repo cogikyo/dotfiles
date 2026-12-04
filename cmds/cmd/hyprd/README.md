@@ -109,7 +109,7 @@ hyprd shadow list            # list windows parked on shadow workspace
 
 Each workspace has a master, one visible slave, and at most one shadow parked on `special:shadow`.
 The shadow floats at its workspace's slave size, so a toggle or `hyprd swap` trades slots without resizing the app.
-A third tiled window opening on workspaces 1–5 parks the previous slave as the shadow; further windows tile normally.
+A third tiled window opening on workspaces 1–5 becomes the visible slave and parks the previous slave as the shadow, without changing the focused workspace; further windows tile normally.
 `special:shadow` is never shown.
 Outside monocle, focusing a parked window swaps it into its own workspace's slave slot instead, and an unowned one tiles on the target or active workspace.
 
@@ -259,7 +259,7 @@ Its `tabs` list holds loose URLs and `group:` blocks in tab-bar order, after an 
 
 Command meanings:
 
-- `launch` restores the active session's snapshot, and fails if that restore fails.
+- `launch` restores the active session's snapshot and focuses it, swapping a parked shadow into view; it fails if the restore fails.
   - Without a snapshot, it opens a new-tab window; `hyprd three-body browser` uses it.
 - `open` opens a URL in the current workspace's Firefox, swapping a parked shadow into view first.
   - When the workspace has no Firefox, it opens a new window instead of using another workspace's.
@@ -273,6 +273,8 @@ Command meanings:
   - Capture strips HTTP(S) query strings and fragments so restored tabs load app defaults.
 - `show` prints the saved `snapshot.yaml`.
 - `restore` opens the snapshot as a new window, or moves its open window to the target workspace.
+  - It never changes the focused workspace.
+  - As the workspace's third tiled window, it takes the slave or shadow role its session gives the browser.
   - `--force` resets the open window in place, and `--group <name>` replaces or adds one tab group in it.
   - `--ws <n>` overrides the target workspace, and `--dry-run` reports the action without taking it.
 

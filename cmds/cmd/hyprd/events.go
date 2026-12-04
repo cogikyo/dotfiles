@@ -360,7 +360,7 @@ func (e *EventLoop) autoPark(data string) {
 	addr, rest, _ := strings.Cut(data, ",")
 	name, _, _ := strings.Cut(rest, ",")
 	wsID, err := strconv.Atoi(name)
-	if err != nil || wsID < 1 || wsID > 5 || e.state.Arranging(wsID) || e.state.SpawningBrowser() || e.state.GetMonocle(wsID) != nil {
+	if err != nil || e.state.SpawningBrowser() {
 		return
 	}
 	addr = hexAddress(addr)
@@ -369,28 +369,12 @@ func (e *EventLoop) autoPark(data string) {
 		fmt.Fprintf(os.Stderr, "hyprd auto-park: %v\n", err)
 		return
 	}
-	i := slices.IndexFunc(clients, func(c hypr.Window) bool { return c.Address == addr })
-	if i < 0 || clients[i].Floating || clients[i].Workspace.ID != wsID || windows.IsIgnored(clients[i].Class) || isIsolatedClient(clients[i].Pid) {
+	if w := windows.Find(clients, addr); w == nil || isIsolatedClient(w.Pid) {
 		return
 	}
-	if windows.Parked(e.state.GetThreeBody(wsID), clients) != nil {
-		return
+	if err := windows.Adopt(e.hypr, e.state, clients, addr, wsID, false); err != nil {
+		fmt.Fprintf(os.Stderr, "hyprd auto-park: %v\n", err)
 	}
-	tiled := windows.Tiled(clients, wsID)
-	slaves := windows.GetSlaves(tiled)
-	j := windows.SlaveIndex(slaves, addr)
-	if len(tiled) != 3 || len(slaves) != 2 || j < 0 {
-		return
-	}
-	prev := slaves[1-j].Address
-	if err := windows.Park(e.hypr, slaves[1-j], wsID); err != nil {
-		fmt.Fprintf(os.Stderr, "hyprd auto-park: park %s: %v\n", prev, err)
-		return
-	}
-	if err := e.hypr.FocusWindow(addr); err != nil {
-		fmt.Fprintf(os.Stderr, "hyprd auto-park: focus %s: %v\n", addr, err)
-	}
-	e.state.SetThreeBody(wsID, &state.ThreeBodyState{Master: tiled[0].Address, Active: addr, Shadow: prev})
 }
 
 func (e *EventLoop) refit() {
