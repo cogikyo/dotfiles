@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -121,23 +122,25 @@ func warnMissing(cfg *HyprConfig) {
 			name    string
 			presets SplitPresets
 		}{{"normal", profile.Split.Normal}, {"share", profile.Split.Share}} {
-			for _, preset := range []struct {
-				name, ratio string
-				optional    bool
-			}{
-				{"narrow", mode.presets.Narrow, true},
-				{"default", mode.presets.Default, false},
-				{"wide", mode.presets.Wide, false},
-				{"mobile", mode.presets.Mobile, true},
-			} {
-				if preset.optional && preset.ratio == "" {
+			for _, name := range splitPresetNames {
+				ratio := mode.presets.Get(name)
+				if ratio == "" && name != "even" && name != "wide" {
 					continue
 				}
-				if f, err := strconv.ParseFloat(preset.ratio, 64); err != nil || f <= 0 || f >= 1 {
-					warnProfile("split.%s.%s %q is not a ratio in (0, 1)", mode.name, preset.name, preset.ratio)
+				if f, err := strconv.ParseFloat(ratio, 64); err != nil || f <= 0 || f >= 1 {
+					warnProfile("split.%s.%s %q is not a ratio in (0, 1)", mode.name, name, ratio)
 				}
 			}
 		}
+	}
+	warnPreset := func(key, preset string) {
+		if preset != "" && !slices.Contains(splitPresetNames, preset) {
+			fmt.Fprintf(os.Stderr, "hyprd: warning: split.%s %q is not a split preset\n", key, preset)
+		}
+	}
+	warnPreset("default", cfg.Split.Default)
+	for ws, preset := range cfg.Split.Workspaces {
+		warnPreset(fmt.Sprintf("workspaces.%d", ws), preset)
 	}
 }
 

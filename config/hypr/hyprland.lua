@@ -407,7 +407,7 @@ hl.config({
 	},
 	master = {
 		allow_small_split = true,
-		mfact = 0.4749,
+		mfact = 0.4131,
 		new_status = "slave",
 		new_on_top = false,
 		new_on_active = "none",

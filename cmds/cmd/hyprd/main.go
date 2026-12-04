@@ -446,9 +446,9 @@ Window commands:
   hyprd float            Toggle floating (centered at monocle size)
   hyprd swap             Toggle swap between master and slave
   hyprd cycle left|right Cycle monocle windows, otherwise focus left/right
-  hyprd split wide       Wide from default, mobile (if set) from wide, otherwise default
-  hyprd split narrow     Narrow (if set) from default, otherwise default
-  hyprd split default    Set default split ratio
+  hyprd split cycle      Cycle narrow, even, broad (reversed on broad-start workspaces)
+  hyprd split wide       Wide from start, mobile (if set) from wide, otherwise start
+  hyprd split default    Return to the workspace's starting preset
   hyprd ws <n>           Switch to workspace n, focus master
   hyprd ws up|down       Move active window between workspaces 1..6, skipping music (6)
   hyprd focus <class> [title]  Focus window, unhide if hidden

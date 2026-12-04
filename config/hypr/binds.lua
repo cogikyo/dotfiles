@@ -243,7 +243,7 @@ keyboard(svalboard, function()
 	super("Backspace",     "Toggle shadow",  "hyprd shadow")
 	super("M",             "Swap master",    "hyprd swap")
 	super("B",             "Toggle monocle", "hyprd monocle")
-	super("K",             "Split narrow",   "hyprd split narrow")
+	super("K",             "Split cycle",    "hyprd split cycle")
 	super("U",             "Split wide",     "hyprd split wide")
 
 	for _, key in ipairs({ "A", "S", "E", "T", "G" }) do
@@ -321,7 +321,7 @@ keyboard(corne, function()
 	alt("Backspace",              "Toggle shadow",  "hyprd shadow")
 	alt("Z",                      "Swap master",    "hyprd swap")
 	alt("SHIFT + Z",              "Split wide",     "hyprd split wide")
-	super("Comma",                "Split narrow",   "hyprd split narrow")
+	super("Comma",                "Split cycle",    "hyprd split cycle")
 	bind("CTRL + SHIFT + Escape", "Toggle monocle", "hyprd monocle")
 
 	super("K", "Force kill window", "hyprctl kill")

@@ -68,9 +68,9 @@ Use a scratch build for build-only checks; `hyprd rebuild` changes the running d
 ```bash
 hyprd monocle                # toggle zoom and park the other layout members
 hyprd float                  # toggle floating, centered at monocle size
-hyprd split wide             # wide from default, mobile (if set) from wide, otherwise default
-hyprd split narrow           # narrow (if set) from default, otherwise default
-hyprd split default          # select the default ratio
+hyprd split cycle            # cycle narrow, even, broad (reversed on broad-start workspaces)
+hyprd split wide             # wide from start, mobile (if set) from wide, otherwise start
+hyprd split default          # return to the workspace's starting preset
 hyprd hide                   # move slave to special workspace
 hyprd swap                   # exchange master/slave positions
 hyprd cycle left|right       # cycle monocle windows, otherwise focus left/right
@@ -431,7 +431,8 @@ A `match` holds when every field it sets holds: `description` equals Hyprland's 
 A monitor without a usable physical size has no density, so `min_ppi` never matches it; this covers EDIDs that report 0 or only an aspect ratio, as TVs often do.
 Each profile sets the eww window set (`eww`), unlocked GLava (`glava`), Kitty's `font_size`, `split` presets, `gaps_out`, `monocle` sizing, and `shadow`, each with normal and share variants where they apply.
 `shadow` sets Hyprland's shadow `range` and `color_inactive`, and the alpha (`active_alpha`) of the active shadow, whose hue follows `hyprd accent`.
-The `narrow` and `mobile` split presets are optional; an unset preset resolves to `default`.
+Split presets, narrowest master first, are `narrow`, `even`, `broad`, `wide`, and `mobile`; only `even` and `wide` are required, and an unset preset falls back to the workspace's start, then `even`.
+Top-level `split` sets each workspace's start: `default`, overridden by number under `workspaces`.
 
 On a profile change, hyprd applies the gaps and shadow, reseeds and refreshes the split, and restarts eww if the window set or monitor changed.
 It writes the font size to `~/.local/state/hyprd/kitty.conf`, which `config/kitty/kitty.conf` includes, and runs `load-config` on every `/tmp/kitty-<pid>` socket.

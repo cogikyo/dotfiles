@@ -242,7 +242,7 @@ func (l *Layout) arrangeCommand(s config.Session, windowsByRole map[string]*hypr
 func (l *Layout) arrangeBody(s config.Session, windowsByRole map[string]*hypr.Window) error {
 	l.state.LockLayout()
 	defer l.state.UnlockLayout()
-	if _, err := wm.NewSplit(l.hypr, l.state).Apply("default"); err != nil {
+	if _, err := wm.NewSplit(l.hypr, l.state).Reset(); err != nil {
 		return fmt.Errorf("set layout split: %w", err)
 	}
 	if err := l.arrangeThreeBody(s, windowsByRole); err != nil {

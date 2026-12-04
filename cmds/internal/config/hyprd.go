@@ -26,6 +26,7 @@ type HyprConfig struct {
 	Notify     NotifyConfig          `yaml:"notify"`
 	VPN        VPNConfig             `yaml:"vpn"`
 	Displays   DisplayProfiles       `yaml:"displays"`
+	Split      SplitStart            `yaml:"split"`
 	Tabs       map[string]TabProfile `yaml:"tabs"`
 	Sessions   SessionsConfig        `yaml:"sessions"`
 	Open       OpenConfig            `yaml:"open"`
@@ -137,30 +138,60 @@ type SplitConfig struct {
 
 // SplitPresets defines named master-slave split ratios (stringified floats 0-1).
 type SplitPresets struct {
-	Narrow  string `yaml:"narrow"`
-	Default string `yaml:"default"`
-	Wide    string `yaml:"wide"`
-	Mobile  string `yaml:"mobile"`
+	Narrow string `yaml:"narrow"`
+	Even   string `yaml:"even"`
+	Broad  string `yaml:"broad"`
+	Wide   string `yaml:"wide"`
+	Mobile string `yaml:"mobile"`
 }
 
-// Ratio resolves preset for the share mode; unknown or unset presets resolve to "default".
-func (c SplitConfig) Ratio(preset string, share bool) (name, mfact string) {
-	p := c.Normal
-	if share {
-		p = c.Share
-	}
-	switch preset {
+// splitPresetNames lists preset names from narrowest to widest master.
+var splitPresetNames = []string{"narrow", "even", "broad", "wide", "mobile"}
+
+// Get returns the named preset's ratio, or "" when the name is unknown or unset.
+func (p SplitPresets) Get(name string) string {
+	switch name {
 	case "narrow":
-		mfact = p.Narrow
+		return p.Narrow
+	case "even":
+		return p.Even
+	case "broad":
+		return p.Broad
 	case "wide":
-		mfact = p.Wide
+		return p.Wide
 	case "mobile":
-		mfact = p.Mobile
+		return p.Mobile
 	}
-	if mfact == "" {
-		return "default", p.Default
+	return ""
+}
+
+func (c SplitConfig) Presets(share bool) SplitPresets {
+	if share {
+		return c.Share
 	}
-	return preset, mfact
+	return c.Normal
+}
+
+// Ratio returns the first set preset among preset, fallback, and "even", with its mfact.
+func (c SplitConfig) Ratio(preset, fallback string, share bool) (name, mfact string) {
+	p := c.Presets(share)
+	for _, name := range []string{preset, fallback} {
+		if mfact := p.Get(name); mfact != "" {
+			return name, mfact
+		}
+	}
+	return "even", p.Even
+}
+
+// SplitStart names each workspace's starting preset; display profiles hold the ratios.
+type SplitStart struct {
+	Default    string         `yaml:"default"`
+	Workspaces map[int]string `yaml:"workspaces"`
+}
+
+// For returns ws's starting preset, falling back to Default.
+func (s SplitStart) For(ws int) string {
+	return cmp.Or(s.Workspaces[ws], s.Default)
 }
 
 type GapsOutConfig struct {
