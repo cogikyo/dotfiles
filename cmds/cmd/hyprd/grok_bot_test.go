@@ -15,9 +15,6 @@ func TestParseGrokBotCommand(t *testing.T) {
 		{"open", "open", "x", false},
 		{"open x", "open", "x", false},
 		{"open trend", "open", "trend", false},
-		{"restart", "restart", "x", false},
-		{"restart x", "restart", "x", false},
-		{"restart trend", "", "", true},
 		{"focus", "", "", true},
 		{"open foo", "", "", true},
 		{"open x extra", "", "", true},
@@ -43,11 +40,8 @@ func TestCmdlineMatching(t *testing.T) {
 	if !cmdlineHasArg(mainProc, grokBotXMarker) {
 		t.Fatal("expected space-separated main cmdline to match 9223")
 	}
-	if cmdlineHasPrefix(mainProc, "--type=") {
-		t.Fatal("expected main cmdline not to have --type=")
-	}
-	if !cmdlineHasArg(renderer, grokBotXMarker) || !cmdlineHasPrefix(renderer, "--type=") {
-		t.Fatal("expected renderer cmdline to have both 9223 and --type=")
+	if !cmdlineHasArg(renderer, grokBotXMarker) {
+		t.Fatal("expected NUL-separated renderer cmdline to match 9223")
 	}
 	if cmdlineHasArg(trendProc, grokBotXMarker) {
 		t.Fatal("expected trend cmdline not to match 9223")

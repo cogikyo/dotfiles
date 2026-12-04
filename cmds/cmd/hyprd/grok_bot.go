@@ -1,15 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"dotfiles/cmds/internal/hyprd/hypr"
@@ -18,7 +13,6 @@ import (
 
 const (
 	grokBotClass       = "grok-bot"
-	grokBotExeName     = "grok-bot"
 	grokBotXMarker     = "--remote-debugging-port=9223"
 	grokBotTrendMarker = "--remote-debugging-port=9222"
 	grokBotXWorkspace  = "grok-bot-x"
@@ -26,10 +20,8 @@ const (
 	grokBotTrendEntry  = "grok-bot"
 	grokBotTrendWS     = 1
 
-	grokBotUsage        = "usage: grok-bot [open|restart] [x|trend]"
+	grokBotUsage        = "usage: grok-bot [open] [x|trend]"
 	grokBotOpenTimeout  = 9 * time.Second
-	grokBotStopTimeout  = 4 * time.Second
-	grokBotFreshWindow  = 20 * time.Second
 	grokBotPollInterval = 150 * time.Millisecond
 )
 
@@ -62,19 +54,12 @@ func parseGrokBotCommand(arg string) (action, pool string, err error) {
 		switch fields[0] {
 		case "x", "trend":
 			return "focus", fields[0], nil
-		case "open", "restart":
-			return fields[0], "x", nil
+		case "open":
+			return "open", "x", nil
 		}
 	case 2:
-		switch fields[0] {
-		case "open":
-			if fields[1] == "x" || fields[1] == "trend" {
-				return "open", fields[1], nil
-			}
-		case "restart":
-			if fields[1] == "x" {
-				return "restart", "x", nil
-			}
+		if fields[0] == "open" && (fields[1] == "x" || fields[1] == "trend") {
+			return "open", fields[1], nil
 		}
 	}
 	return "", "", errors.New(grokBotUsage)
@@ -103,8 +88,6 @@ func (d *Daemon) handleGrokBot(arg string) string {
 		} else {
 			result, err = d.openGrokBotX()
 		}
-	case "restart":
-		result, err = d.restartGrokBotX()
 	case "focus":
 		if pool == "trend" {
 			result, err = d.focusGrokBotTrend()
@@ -181,37 +164,6 @@ func (d *Daemon) openGrokBotTrend() (*hypr.Window, bool, error) {
 	return win, true, nil
 }
 
-func (d *Daemon) restartGrokBotX() (string, error) {
-	pids := grokBotMainPIDs(grokBotXMarker)
-	for _, pid := range pids {
-		if procFresh(pid, grokBotFreshWindow) {
-			return d.openGrokBotX()
-		}
-	}
-	for _, pid := range pids {
-		_ = syscall.Kill(pid, syscall.SIGTERM)
-	}
-	if len(pids) > 0 {
-		deadline := time.Now().Add(grokBotStopTimeout)
-		for time.Now().Before(deadline) {
-			alive := slices.ContainsFunc(pids, pidAlive)
-			if !alive {
-				break
-			}
-			time.Sleep(grokBotPollInterval)
-		}
-		for _, pid := range pids {
-			if pidAlive(pid) {
-				return "", fmt.Errorf("%s (pid %d) did not exit within %s", grokBotXEntry, pid, grokBotStopTimeout)
-			}
-		}
-	}
-	if _, err := d.openGrokBotX(); err != nil {
-		return "", err
-	}
-	return "restarted name:" + grokBotXWorkspace, nil
-}
-
 func (d *Daemon) waitGrokBotWindow(marker string, timeout time.Duration) (*hypr.Window, error) {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -235,53 +187,4 @@ func findGrokBotWindow(clients []hypr.Window, marker string) *hypr.Window {
 		}
 	}
 	return nil
-}
-
-func grokBotMainPIDs(marker string) []int {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return nil
-	}
-	var pids []int
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil || pid <= 0 {
-			continue
-		}
-		exe, err := os.Readlink(filepath.Join("/proc", entry.Name(), "exe"))
-		if err != nil || strings.TrimSuffix(filepath.Base(exe), " (deleted)") != grokBotExeName {
-			continue
-		}
-		cmdline, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "cmdline"))
-		if err != nil || !cmdlineHasArg(cmdline, marker) || cmdlineHasPrefix(cmdline, "--type=") {
-			continue
-		}
-		pids = append(pids, pid)
-	}
-	return pids
-}
-
-func procFresh(pid int, window time.Duration) bool {
-	info, err := os.Stat(filepath.Join("/proc", strconv.Itoa(pid)))
-	if err != nil {
-		return false
-	}
-	return time.Since(info.ModTime()) < window
-}
-
-func pidAlive(pid int) bool {
-	if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
-		return false
-	}
-	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
-	if err != nil {
-		return false
-	}
-	if i := bytes.LastIndexByte(stat, ')'); i >= 0 && i+2 < len(stat) && stat[i+2] == 'Z' {
-		return false
-	}
-	return true
 }

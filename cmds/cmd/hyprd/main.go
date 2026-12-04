@@ -476,7 +476,6 @@ Browser QA workspaces (browser-qa-<slot>):
 Grok Bot workspaces (grok-bot-x):
   hyprd grok-bot [x|trend]         Focus pool workspace (opens if not open)
   hyprd grok-bot open [x|trend]    Open pool on its workspace without stealing focus
-  hyprd grok-bot restart [x]       Silently restart the x pool on grok-bot-x
 
 Sessions:
   hyprd picker open      Open interactive layout picker overlay

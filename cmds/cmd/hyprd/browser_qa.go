@@ -162,15 +162,6 @@ func cmdlineHasArg(cmdline []byte, arg string) bool {
 	return false
 }
 
-func cmdlineHasPrefix(cmdline []byte, prefix string) bool {
-	for processArg := range bytes.FieldsFuncSeq(cmdline, cmdlineDelimiter) {
-		if bytes.HasPrefix(processArg, []byte(prefix)) {
-			return true
-		}
-	}
-	return false
-}
-
 func cmdlineDelimiter(r rune) bool {
 	return r == 0 || r == ' ' || r == '\t' || r == '\n' || r == '\r'
 }
