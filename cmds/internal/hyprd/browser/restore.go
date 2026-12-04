@@ -103,7 +103,7 @@ func (b *Browser) EnsureSessionWindow(name string, workspace int) (string, error
 }
 
 func (b *Browser) restoreSnapshotGroup(snap Snapshot, groupName string, targetWS int, dryRun bool) (string, error) {
-	group, ok := snap.FindGroup(groupName)
+	group, groupID, ok := snap.FindGroup(groupName)
 	if !ok {
 		avail := snap.GroupNames()
 		if len(avail) == 0 {
@@ -128,7 +128,7 @@ func (b *Browser) restoreSnapshotGroup(snap Snapshot, groupName string, targetWS
 		}
 	}
 
-	resp, err := b.ipcRestoreGroup(windowID, snap.Name, group)
+	resp, err := b.ipcRestoreGroup(windowID, snap.Name, groupID, group)
 	if err != nil {
 		return "", err
 	}

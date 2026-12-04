@@ -7,12 +7,16 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 )
 
-var snapshotNamePattern = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+var (
+	snapshotNamePattern = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+	groupSlugPattern    = regexp.MustCompile(`[^a-z0-9]+`)
+)
 
 // Snapshot is the single-source declarative definition of one Firefox window.
 type Snapshot struct {
@@ -309,18 +313,44 @@ func (s Snapshot) GroupNames() []string {
 	return names
 }
 
-// FindGroup locates a tab group by case-insensitive name.
-func (s Snapshot) FindGroup(name string) (SnapshotItem, bool) {
+// FindGroup locates a tab group by case-insensitive name and returns it with its stable group ID.
+func (s Snapshot) FindGroup(name string) (SnapshotItem, string, bool) {
 	want := strings.TrimSpace(name)
 	if want == "" {
-		return SnapshotItem{}, false
+		return SnapshotItem{}, "", false
 	}
-	for _, item := range s.Tabs {
+	ids := s.groupIDs()
+	for i, item := range s.Tabs {
 		if item.IsGroup() && strings.EqualFold(item.Group, want) {
-			return item, true
+			return item, ids[i], true
 		}
 	}
-	return SnapshotItem{}, false
+	return SnapshotItem{}, "", false
+}
+
+func (s Snapshot) groupIDs() []string {
+	ids := make([]string, len(s.Tabs))
+	taken := make(map[string]bool)
+	prefix := "hyprd-" + cmp.Or(groupSlug(s.Name), "snapshot") + "-"
+	for i, item := range s.Tabs {
+		if !item.IsGroup() || !slices.ContainsFunc(item.Tabs, func(t SnapshotTab) bool {
+			return strings.TrimSpace(t.URL) != ""
+		}) {
+			continue
+		}
+		base := prefix + cmp.Or(groupSlug(item.Group), "group")
+		id := base
+		for n := 2; taken[id]; n++ {
+			id = fmt.Sprintf("%s-%d", base, n)
+		}
+		taken[id] = true
+		ids[i] = id
+	}
+	return ids
+}
+
+func groupSlug(name string) string {
+	return strings.Trim(groupSlugPattern.ReplaceAllString(strings.ToLower(name), "-"), "-")
 }
 
 // ToWindowState builds the Firefox SessionStore window object applied by firefox.cfg.
@@ -329,7 +359,7 @@ func (s Snapshot) ToWindowState() map[string]any {
 		tabs             []map[string]any
 		groups           []map[string]any
 		firstUncollapsed int
-		groupNum         int
+		ids              = s.groupIDs()
 	)
 
 	for _, p := range s.Pinned {
@@ -346,7 +376,7 @@ func (s Snapshot) ToWindowState() map[string]any {
 		}
 	}
 
-	for _, item := range s.Tabs {
+	for i, item := range s.Tabs {
 		if item.IsGroup() {
 			var valid []SnapshotTab
 			for _, t := range item.Tabs {
@@ -357,8 +387,7 @@ func (s Snapshot) ToWindowState() map[string]any {
 			if len(valid) == 0 {
 				continue
 			}
-			groupNum++
-			gid := fmt.Sprintf("g-%d", groupNum)
+			gid := ids[i]
 			groups = append(groups, map[string]any{
 				"id":        gid,
 				"name":      item.Group,

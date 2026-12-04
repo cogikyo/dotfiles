@@ -191,7 +191,7 @@ func (b *Browser) ipcApply(layout, windowID string, reuseBlank bool, winState ma
 	return resp, nil
 }
 
-func (b *Browser) ipcRestoreGroup(windowID, layout string, group SnapshotItem) (ipcRestoreGroupResponse, error) {
+func (b *Browser) ipcRestoreGroup(windowID, layout, groupID string, group SnapshotItem) (ipcRestoreGroupResponse, error) {
 	tabs := make([]map[string]string, 0, len(group.Tabs))
 	for _, tab := range group.Tabs {
 		if strings.TrimSpace(tab.URL) == "" {
@@ -208,6 +208,7 @@ func (b *Browser) ipcRestoreGroup(windowID, layout string, group SnapshotItem) (
 		"windowId": windowID,
 		"layout":   layout,
 		"group": map[string]any{
+			"id":        groupID,
 			"name":      group.Group,
 			"color":     group.Color,
 			"collapsed": group.Collapsed,
