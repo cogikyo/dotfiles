@@ -178,6 +178,7 @@
   ],
   "compaction": {
     "auto": true,
+    "background": false,
     "buffer": 25000
   },
   "formatter": {
