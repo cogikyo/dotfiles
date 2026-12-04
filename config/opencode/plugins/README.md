@@ -396,6 +396,7 @@ For every agent, it denies shell commands and Code Mode `execute` scripts naming
 The permission `evaluate` hook also denies these routes by URL for Code Mode fetches and each redirect hop, and by command for automation shell actions.
 Shell matching is text-only, after decoding `%XX` escapes and dropping quotes and backslashes, so a command that builds the URL at run time still gets past it.
 The read routes, `oauth/usage` and `rate-limit-reset-credits` without `/consume`, stay allowed.
+For every agent, it denies shell assignments of `GOCACHE` or `GOMODCACHE`, or of `XDG_CACHE_HOME` on a `go` command, since a per-task Go cache starts every build cold.
 For every agent and tool, it rejects inputs naming nonexistent default XDG user dirs relocated by `user-dirs.dirs`, except fields used to find or fix stale references and `subagent` prompts, and lists the configured dirs in the denial.
 Use `x` for X search, `tools.opencode.sessions` inside `execute` for history, and `session_create` for new sessions.
 Prefer `workdir`; V2 resolves each remaining `cd` argument against it, so chained relative changes can cause false external-directory prompts.

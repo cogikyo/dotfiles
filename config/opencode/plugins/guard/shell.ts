@@ -2,7 +2,13 @@ import path from "node:path";
 import { expand, home, temp, within } from "./paths.ts";
 
 export type Command = readonly [name: string, ...args: string[]];
-export type Launch = { command: Command; dir: string | undefined; dirs?: ReadonlySet<string>; guess?: Guess };
+export type Launch = {
+  command: Command;
+  dir: string | undefined;
+  dirs?: ReadonlySet<string>;
+  env?: readonly string[];
+  guess?: Guess;
+};
 type Guess = { wrapper: string; flag: string };
 type Start = { at: number; guess?: Guess };
 
@@ -29,6 +35,7 @@ export const opaque: Command = [""];
 export const streamed: Command = [""];
 export const redirection = ">";
 export const unseen: Command = [""];
+const bare: Command = [""];
 const assignment = /^[A-Za-z_]\w*=/u;
 const redirect = /^(?:\d+|\{[A-Za-z_]\w*\})?(?:[<>]|&>)/u;
 const heredoc =
@@ -79,6 +86,7 @@ const shells = new Set(["bash", "dash", "ksh", "sh", "zsh"]);
 const devices = /^(?:-|\/(?:dev|proc)\/.*)$/u;
 const outputs = /^(?:\d+|\{[A-Za-z_]\w*\})?(?:>&|&>>?|>>?\|?)/u;
 const tracers = new Set(["strace", "ltrace"]);
+const setters = new Set(["env", "sudo", "time"]);
 const glued = /(?<=[^\s<>&|;()])(?<!(?:^|[\s<>&|;()])(?:\d+|\{[A-Za-z_]\w*\}))(?=&>|[<>])/gu;
 const operator = /^(?:\d+|\{[A-Za-z_]\w*\})?(?:&>>?|>>?\|?|<<<|<<-?|<>|>&|<&|<)$/u;
 const takes = /^--[^=]+$|^-[^-]*[A-Za-z]$/u;
@@ -339,21 +347,30 @@ function unheredoc(source: string, bodies: string[], unquoted: string[]) {
 function peel(words: string[], scope: Scope, from: Start[] = [{ at: 0 }]) {
   const launched: Launch[] = [];
   const leaves: { index: number; dir: string | undefined }[] = [];
-  const queue = from.map(({ at, guess }) => ({ index: skip(words, at), dir: scope.dir, guess }));
+  const queue = from.map(({ at, guess }) => ({ ...skip(words, at, at === 0), dir: scope.dir, guess }));
   const covered = new Set(queue.map(({ index }) => index));
   const seen = new Set(queue.map(({ index }) => `${index}:${scope.dir}`));
   let moved = false;
   let dir = scope.dir;
   for (const head of queue) {
-    const { index, guess } = head;
+    const { index, env, guess } = head;
     dir = head.dir;
-    if (index >= words.length) continue;
+    if (index >= words.length) {
+      if (env.length) launched.push({ command: bare, dir, env });
+      continue;
+    }
     const name = path.basename(words[index]);
     const command: Command = [
       name,
       ...words.slice(index + 1).map((arg, at) => (name === "rm" ? (scope.temporary.get(index + at + 1) ?? arg) : arg)),
     ];
-    launched.push({ command, dir, ...(scope.paths ? { dirs: scope.paths.dirs } : {}), ...(guess ? { guess } : {}) });
+    launched.push({
+      command,
+      dir,
+      ...(scope.paths ? { dirs: scope.paths.dirs } : {}),
+      ...(env.length ? { env } : {}),
+      ...(guess ? { guess } : {}),
+    });
     if (scope.paths) {
       const next = literalDestination(command, dir);
       const base = literalDestination(command, scope.paths.base);
@@ -369,11 +386,12 @@ function peel(words: string[], scope: Scope, from: Start[] = [{ at: 0 }]) {
       continue;
     }
     for (const start of next) {
-      const at = skip(words, start.at);
+      const skipped = skip(words, start.at, !start.guess && setters.has(name));
+      const at = skipped.index;
       if (seen.has(`${at}:${dir}`)) continue;
       seen.add(`${at}:${dir}`);
       covered.add(at);
-      queue.push({ index: at, dir, guess: start.guess });
+      queue.push({ ...skipped, dir, guess: start.guess });
     }
   }
   for (const leaf of leaves) launched.push(...nested(words, leaf.index, { ...scope, dir: leaf.dir }, covered));
@@ -381,14 +399,17 @@ function peel(words: string[], scope: Scope, from: Start[] = [{ at: 0 }]) {
   return { launched, moved, dir };
 }
 
-function skip(words: readonly string[], index: number) {
+function skip(words: readonly string[], index: number, assigns: boolean) {
+  const env: string[] = [];
   while (index < words.length) {
     const word = words[index];
     if (redirect.test(word)) index += operator.test(word) ? 2 : 1;
-    else if (assignment.test(word) || keywords.has(word)) index++;
-    else break;
+    else if (keywords.has(word)) index++;
+    else if (!assignment.test(word)) break;
+    else if (assigns) env.push(words[index++]);
+    else index++;
   }
-  return index;
+  return { index, env };
 }
 
 function writes(words: string[], dir: string | undefined): Launch[] {

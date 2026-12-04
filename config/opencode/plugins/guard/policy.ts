@@ -707,6 +707,16 @@ function selfMatches([name, ...args]: Command) {
   return !/^\[\w\]\w/u.test(pattern) || pattern.includes("|");
 }
 
+const caches = /^GO(?:MOD)?CACHE=/u;
+const declarations = new Set(["export", "typeset", "declare", "local", "readonly"]);
+
+function recaches({ command: [name, ...args], env = [] }: Launch) {
+  if (env.some((word) => caches.test(word))) return true;
+  if (name === "go" && env.some((word) => word.startsWith("XDG_CACHE_HOME="))) return true;
+  const sets = declarations.has(name) || (name === "go" && args[0] === "env" && args.includes("-w"));
+  return sets && args.some((word) => caches.test(word));
+}
+
 function dangers({ args }: { args: string[] }) {
   return args.flatMap((arg, at) => {
     const [flag, attached] = arg.split(/=(.*)/su);
@@ -844,6 +854,11 @@ export function inspect(
   if ([...launched, ...spaced].some(({ command }) => selfMatches(command))) {
     found.add(
       "`pgrep -f` and `pkill -f` also match the shell tool's own `zsh -c` wrapper, so wait loops never end and `pkill -f` kills its own shell; bracket the first letter (`pgrep -f '[s]tream.sh'`), wait on a saved PID with `kill -0 $pid` or `tail --pid=$pid -f /dev/null`, or start the job as a background shell call that notifies on exit",
+    );
+  }
+  if ([...launched, ...spaced].some(recaches)) {
+    found.add(
+      "Go's build and module caches are already set and writable, so leave `GOCACHE` and `GOMODCACHE` as they are and don't move them through `XDG_CACHE_HOME`; a per-task cache makes every build start cold",
     );
   }
   if (commands.some(([name, ...args]) => (name === "opencode" || name === "opencode-v2") && args.includes("api"))) {
