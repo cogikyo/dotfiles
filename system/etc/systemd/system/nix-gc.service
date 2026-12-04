@@ -5,6 +5,6 @@ ConditionPathExists=/usr/bin/nix-store
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/nix-store --gc
+ExecStart=/usr/bin/nix-store --gc --quiet
 CPUSchedulingPolicy=idle
 IOSchedulingClass=idle
