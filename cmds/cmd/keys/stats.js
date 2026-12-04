@@ -217,9 +217,9 @@ function symbol(eff) {
 function row(cls, share, lead, end) {
   const r = el("div", `row rail ${cls}`);
   const start = el("span", "lead");
-  start.append(...lead.filter(Boolean));
+  start.append(...lead);
   r.style.setProperty("--share", `${100 * share}%`);
-  r.append(start, ...end.filter(Boolean));
+  r.append(start, ...end);
   return r;
 }
 
@@ -300,13 +300,9 @@ function renderLists(model, layerName, comboText) {
   list("symbols", top.map(([s, n]) => row("", n / top[0][1], [el("kbd", "", s)], [el("span", "num", count(n))])));
 
   const binds = session.binds.toSorted((a, b) => b.presses - a.presses).slice(0, TOP);
-  list("binds", binds.map((b) => {
-    const r = row("", b.presses / binds[0].presses,
-      [el("span", "name", names.hyprland?.[b.label]?.name ?? b.label), el("span", "aside", comboText(b.chord))],
-      [b.misfires ? el("span", "of miss", `${b.misfires} misfired`) : null, el("span", "num", count(b.presses))]);
-    if (b.misfires) r.title = `${b.misfires} of ${b.presses} followed within 2 s by a different bind of the same family`;
-    return r;
-  }));
+  list("binds", binds.map((b) => row("", b.presses / binds[0].presses,
+    [el("span", "name", names.hyprland?.[b.label]?.name ?? b.label), el("span", "aside", comboText(b.chord))],
+    [el("span", "num", count(b.presses))])));
 }
 
 function draw({ model, layerName, comboText }) {

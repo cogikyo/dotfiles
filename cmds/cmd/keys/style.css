@@ -526,10 +526,6 @@ header {
   font-variant-numeric: tabular-nums;
 }
 
-#stats .miss {
-  color: var(--err);
-}
-
 #sessions .head,
 #sessions .row {
   display: grid;

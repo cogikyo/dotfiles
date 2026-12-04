@@ -6,6 +6,7 @@ import (
 	encbin "encoding/binary"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -320,44 +321,29 @@ func TestBackspaceAttribution(t *testing.T) {
 	})
 }
 
-func TestBindFamilyAndMisfires(t *testing.T) {
+func TestBindScopeAndPresses(t *testing.T) {
 	luaSrc := `
 alt("A", "Editor", "hyprd three-body editor")
-alt("C", "Agents", "hyprd three-body agents")
 keyboard(svalboard, function()
 	super("S", "Workspace 1 (chat)", "hyprd ws 1")
-	super("E", "Workspace 2 (misc)", "hyprd ws 2")
 	super("T", "Workspace 3 (work)", "hyprd ws 3")
-	super("B", "Toggle monocle", "hyprd monocle")
 end)
 keyboard(laptop, function()
 	super("S", "Toggle shadow", "hyprd shadow")
+	super("K", "Kill", "hyprd kill")
 end)
 `
-	sval, nonSval := parseBindsLua(luaSrc)
-	if nonSval["super:s"] != true {
-		t.Fatalf("expected laptop super:s in nonSval")
-	}
-	wsFam1 := bindFamily(sval["super:t"].dispatcher, sval["super:t"].arg)
-	wsFam2 := bindFamily(sval["super:e"].dispatcher, sval["super:e"].arg)
-	monFam := bindFamily(sval["super:b"].dispatcher, sval["super:b"].arg)
-	if wsFam1 != "hyprd:ws" || wsFam2 != "hyprd:ws" {
-		t.Fatalf("ws families = %q, %q; want hyprd:ws", wsFam1, wsFam2)
-	}
-	if monFam != "hyprd:monocle" {
-		t.Fatalf("monocle family = %q, want hyprd:monocle", monFam)
+	off := offBoardChords(luaSrc)
+	if len(off) != 1 || !off["super:k"] {
+		t.Fatalf("off-board chords = %v, want only super:k", off)
 	}
 
-	km := testKeymap()
 	tr := newTracker()
-	tr.setKeymap(km, nil, "")
+	tr.setKeymap(testKeymap(), nil, "")
 	tr.setBinds(map[string]hyprBind{
-		"super:t": {Chord: Chord{Mods: []string{"super"}, Key: "t"}, Label: "Workspace 3 (work)", Family: wsFam1},
-		"super:e": {Chord: Chord{Mods: []string{"super"}, Key: "e"}, Label: "Workspace 2 (misc)", Family: wsFam2},
-		"super:s": {Chord: Chord{Mods: []string{"super"}, Key: "s"}, Label: "Workspace 1 (chat)", Family: wsFam1},
-		"super:b": {Chord: Chord{Mods: []string{"super"}, Key: "b"}, Label: "Toggle monocle", Family: monFam},
+		"super:t": {Chord: Chord{Mods: []string{"super"}, Key: "t"}, Label: "Workspace 3 (work)"},
+		"super:e": {Chord: Chord{Mods: []string{"super"}, Key: "e"}, Label: "Workspace 2 (misc)"},
 	})
-
 	base := time.Date(2026, 12, 3, 20, 0, 0, 0, time.UTC)
 	tr.start(nil, false, base)
 
@@ -366,41 +352,23 @@ end)
 		tapKey(tr, row, col, kc, at.Add(20*time.Millisecond), 30*time.Millisecond)
 		tr.handleConsoleKey(consoleKeyEvent{Row: 0, Col: 1, Keycode: kcLGui, Pressed: false}, at.Add(70*time.Millisecond))
 	}
-
-	// The only misfire: Super+T, then Super+E in its family, across a focus event.
 	pressSuper(1, 2, parseQMKString("KC_T"), base)
-	tr.handleFocus(base.Add(150 * time.Millisecond))
-	pressSuper(2, 2, parseQMKString("KC_E"), base.Add(600*time.Millisecond))
+	pressSuper(2, 2, parseQMKString("KC_E"), base.Add(300*time.Millisecond))
+	pressSuper(1, 2, parseQMKString("KC_T"), base.Add(600*time.Millisecond))
+	// Super+S is not in the bind table, so it counts as a key press only.
+	pressSuper(3, 2, parseQMKString("KC_S"), base.Add(900*time.Millisecond))
 
-	// A plain key between binds clears the pending bind.
-	tapKey(tr, 4, 2, parseQMKString("KC_A"), base.Add(900*time.Millisecond), 30*time.Millisecond)
-	pressSuper(3, 2, parseQMKString("KC_S"), base.Add(1200*time.Millisecond))
-
-	// Repeating the same bind is never a misfire.
-	pressSuper(3, 0, parseQMKString("KC_B"), base.Add(5*time.Second))
-	pressSuper(3, 0, parseQMKString("KC_B"), base.Add(5800*time.Millisecond))
-
-	// Pointer motion between binds clears the pending bind.
-	pressSuper(1, 2, parseQMKString("KC_T"), base.Add(8*time.Second))
-	tr.handleMouseReport(mouseReportEvent{Motion: true}, base.Add(8300*time.Millisecond))
-	pressSuper(2, 2, parseQMKString("KC_E"), base.Add(8700*time.Millisecond))
-
-	// Binds more than 2s apart are never a misfire.
-	pressSuper(1, 2, parseQMKString("KC_T"), base.Add(12*time.Second))
-	pressSuper(2, 2, parseQMKString("KC_E"), base.Add(14500*time.Millisecond))
-
-	st := tr.snapshot(base.Add(16 * time.Second))
-	if st.Current.Totals.Misfires != 1 {
-		t.Fatalf("totals.misfires = %d, want 1 (binds=%+v)", st.Current.Totals.Misfires, st.Current.Binds)
+	st := tr.snapshot(base.Add(2 * time.Second))
+	got := map[string]int{}
+	for _, b := range st.Current.Binds {
+		got[b.Label] = b.Presses
 	}
-	if got := st.Current.Layers["0"].Keys["1,2"].Misfires; got != 1 {
-		t.Fatalf("cell (1,2) misfires = %d, want 1", got)
+	want := map[string]int{"Workspace 3 (work)": 2, "Workspace 2 (misc)": 1}
+	if !maps.Equal(got, want) {
+		t.Fatalf("bind presses = %v, want %v", got, want)
 	}
-	if got := st.Current.Layers["0"].Keys["3,0"].Misfires; got != 0 {
-		t.Fatalf("cell (3,0) misfires = %d, want 0 (same bind repeat)", got)
-	}
-	if got := st.Current.Layers["0"].Keys["2,2"].Misfires; got != 0 {
-		t.Fatalf("cell (2,2) misfires = %d, want 0", got)
+	if st.Current.Binds[0].Label != "Workspace 3 (work)" {
+		t.Fatalf("binds[0] = %q, want the most-pressed bind first", st.Current.Binds[0].Label)
 	}
 }
 
@@ -773,7 +741,7 @@ func TestHTTPMembraneAndRoutes(t *testing.T) {
 	}
 }
 
-func TestSchemaMatchesApprovedFixtures(t *testing.T) {
+func TestEmptyStatsHasNoNull(t *testing.T) {
 	tr := newTracker()
 	raw, err := json.Marshal(tr.snapshot(time.Unix(0, 0)))
 	if err != nil {
@@ -782,18 +750,37 @@ func TestSchemaMatchesApprovedFixtures(t *testing.T) {
 	if bytes.Contains(raw, []byte("null")) {
 		t.Fatalf("empty stats JSON contains null: %s", raw)
 	}
+}
 
-	for _, path := range []string{"/tmp/opencode/keystats/stats.json", "/tmp/opencode/keystats/stats-empty.json"} {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		var st Stats
-		dec := json.NewDecoder(bytes.NewReader(data))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&st); err != nil {
-			t.Fatalf("fixture %s failed strict decode: %v", path, err)
-		}
+func TestLoadStateDropsUnknownFields(t *testing.T) {
+	stateFile := filepath.Join(t.TempDir(), "stats.json")
+	blob := `{"status":"recording","current":{"label":"old","totals":{"presses":3,"misfires":1},` +
+		`"layers":{"0":{"presses":3,"keys":{"1,2":{"presses":3,"backspaced":0,"misfires":1}}}},` +
+		`"binds":[{"chord":{"mods":["super"],"key":"t"},"label":"Workspace 3 (work)","pos":"1,2","presses":3,"misfires":1}]},` +
+		`"history":[]}`
+	if err := os.WriteFile(stateFile, []byte(blob), 0o600); err != nil {
+		t.Fatalf("write state: %v", err)
+	}
+	svc := newStatsService(statsDeps{
+		statePath: stateFile,
+		now:       func() time.Time { return time.Date(2026, 12, 3, 20, 0, 0, 0, time.UTC) },
+		discover:  func() svalNodes { return svalNodes{} },
+		loadBinds: func(string) map[string]hyprBind { return map[string]hyprBind{} },
+		isLocked:  func() bool { return false },
+		runHID:    func(ctx context.Context, _ func(captureEvent)) { <-ctx.Done() },
+		runHypr:   func(ctx context.Context, _ func(hyprEvent)) { <-ctx.Done() },
+	})
+	defer svc.Close()
+
+	st := svc.Snapshot()
+	if st.Status != statusPaused || st.Current.Label != "old" || st.Current.Totals.Presses != 3 {
+		t.Fatalf("restored = status %q label %q totals %+v", st.Status, st.Current.Label, st.Current.Totals)
+	}
+	if len(st.Current.Binds) != 1 || st.Current.Binds[0].Presses != 3 {
+		t.Fatalf("restored binds = %+v", st.Current.Binds)
+	}
+	if got := st.Current.Layers["0"].Keys["1,2"].Presses; got != 3 {
+		t.Fatalf("restored cell presses = %d, want 3", got)
 	}
 }
 

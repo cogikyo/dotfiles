@@ -48,7 +48,7 @@ The keyboard controls above are off while the session name field has focus.
 - Hover a key to see its press and backspaced counts; the layer buttons show presses per layer.
 
 **Backspaced keys** ranks keys by backspaced share and groups them by layer.
-**Symbols** ranks printed symbols by presses, and **Binds** ranks Hyprland binds by presses and shows their misfires.
+**Symbols** ranks printed symbols by presses, and **Binds** ranks Hyprland binds by presses.
 
 ## Stats
 
@@ -62,12 +62,8 @@ No key order, per-key timestamps, or n-grams reach disk, logs, or HTTP; backspac
 The `/api/stats` routes answer only loopback requests and reject requests from other sites' pages.
 A session that was recording when `keys` stopped restores as `paused`, so recording never starts without user action.
 
-Two counts follow rules the window does not show:
-
-- **Backspaced:** a run of up to 5 backspaces credits only the earliest key it removed.
-  - Longer runs and a held backspace count as bulk deletes and credit no key.
-- **Misfire:** a different bind of the same kind, such as another workspace switch, within 2 s charges the first bind.
-  - A non-modifier key press, click, or pointer motion in between cancels it; focus changes do not.
+The **Backspaced** count follows a rule the window does not show: a run of up to 5 backspaces credits only the earliest key it removed.
+Longer runs and a held backspace count as bulk deletes and credit no key.
 
 ## Update the keymap and names
 

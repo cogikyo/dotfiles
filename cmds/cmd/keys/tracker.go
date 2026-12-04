@@ -28,7 +28,6 @@ const (
 	bkspHoldThreshold = 450 * time.Millisecond
 	bkspRunGap        = 1500 * time.Millisecond
 	typedIdleReset    = 4 * time.Second
-	misfireWindow     = 2 * time.Second
 	maxIntervalCap    = 30 * time.Second
 )
 
@@ -62,7 +61,6 @@ type Totals struct {
 	Typed       int `json:"typed"`
 	Backspaces  int `json:"backspaces"`
 	Corrections int `json:"corrections"`
-	Misfires    int `json:"misfires"`
 }
 
 type Layer struct {
@@ -73,15 +71,13 @@ type Layer struct {
 type Cell struct {
 	Presses    int `json:"presses"`
 	Backspaced int `json:"backspaced"`
-	Misfires   int `json:"misfires"`
 }
 
 type BindStat struct {
-	Chord    Chord  `json:"chord"`
-	Label    string `json:"label"`
-	Pos      string `json:"pos"`
-	Presses  int    `json:"presses"`
-	Misfires int    `json:"misfires"`
+	Chord   Chord  `json:"chord"`
+	Label   string `json:"label"`
+	Pos     string `json:"pos"`
+	Presses int    `json:"presses"`
 }
 
 type Mouse struct {
@@ -99,14 +95,6 @@ type typedEntry struct {
 	layer int
 	pos   string
 	at    time.Time
-}
-
-type pendingBind struct {
-	ck     string
-	family string
-	layer  int
-	pos    string
-	at     time.Time
 }
 
 type tracker struct {
@@ -132,8 +120,6 @@ type tracker struct {
 	bkspLast   time.Time
 	bkspDownAt time.Time
 	bkspBulk   bool
-
-	pending *pendingBind
 
 	mouseActive   bool
 	mouseSince    time.Time
@@ -199,9 +185,6 @@ func cloneSession(s Session) Session {
 		out.Binds[i] = cp
 	}
 	slices.SortFunc(out.Binds, func(a, b BindStat) int {
-		if c := cmp.Compare(b.Misfires, a.Misfires); c != 0 {
-			return c
-		}
 		if c := cmp.Compare(b.Presses, a.Presses); c != 0 {
 			return c
 		}
@@ -344,7 +327,6 @@ func (t *tracker) closeTransient(ts time.Time) {
 	t.bkspCount = 0
 	t.bkspDownAt = time.Time{}
 	t.bkspBulk = false
-	t.pending = nil
 	t.prevMouseBtns = 0
 }
 
@@ -385,10 +367,8 @@ func (t *tracker) handleMouseReport(ev mouseReportEvent, ts time.Time) {
 		t.commitBkspRun(ts, true)
 		t.buf = t.buf[:0]
 		t.bkspBulk = false
-		t.pending = nil
 	}
 	if ev.Motion {
-		t.pending = nil
 		if !t.mouseActive {
 			t.mouseActive = true
 			t.mouseSince = ts
@@ -451,15 +431,12 @@ func (t *tracker) handleConsoleKey(ev consoleKeyEvent, ts time.Time) {
 	t.bkspBulk = false
 
 	if c, ok := chordFromUsage(base, activeMods); ok {
-		ck := chordKey(c)
-		if hb, found := t.binds[ck]; found {
+		if hb, found := t.binds[chordKey(c)]; found {
 			t.buf = t.buf[:0]
-			t.handleBindPress(ck, hb, layer, credited, posStr, ts)
+			t.current.Binds[t.findOrAddBind(hb, posStr)].Presses++
 			return
 		}
 	}
-
-	t.pending = nil
 
 	if nonShiftMods != 0 || isNavigationUsage(base) {
 		t.buf = t.buf[:0]
@@ -494,7 +471,6 @@ func isLayerOp(kc uint16, tapCount uint8) bool {
 
 func (t *tracker) handleBackspacePress(ts time.Time) {
 	t.current.Totals.Backspaces++
-	t.pending = nil
 	t.bkspDownAt = ts
 	if t.bkspCount > 0 && ts.Sub(t.bkspLast) > bkspRunGap {
 		t.commitBkspRun(ts, true)
@@ -544,28 +520,6 @@ func (t *tracker) commitBkspRun(ts time.Time, force bool) {
 	t.bkspCount = 0
 }
 
-func (t *tracker) handleBindPress(ck string, hb hyprBind, layer int, credited bool, pos string, ts time.Time) {
-	idx := t.findOrAddBind(hb, pos)
-	t.current.Binds[idx].Presses++
-
-	if t.pending != nil && ts.Sub(t.pending.at) <= misfireWindow {
-		if t.pending.ck != ck && hb.Family != "" && t.pending.family == hb.Family {
-			t.chargeBindMisfire(t.pending)
-		}
-	}
-	pl := -1
-	if credited {
-		pl = layer
-	}
-	t.pending = &pendingBind{
-		ck:     ck,
-		family: hb.Family,
-		layer:  pl,
-		pos:    pos,
-		at:     ts,
-	}
-}
-
 func (t *tracker) findOrAddBind(hb hyprBind, pos string) int {
 	ck := chordKey(hb.Chord)
 	for i := range t.current.Binds {
@@ -579,19 +533,6 @@ func (t *tracker) findOrAddBind(hb hyprBind, pos string) int {
 		Pos:   pos,
 	})
 	return len(t.current.Binds) - 1
-}
-
-func (t *tracker) chargeBindMisfire(pb *pendingBind) {
-	t.current.Totals.Misfires++
-	for i := range t.current.Binds {
-		if chordKey(t.current.Binds[i].Chord) == pb.ck && t.current.Binds[i].Pos == pb.pos {
-			t.current.Binds[i].Misfires++
-			break
-		}
-	}
-	if pb.layer >= 0 {
-		t.creditCellMisfire(pb.layer, pb.pos)
-	}
 }
 
 func (t *tracker) creditCellPress(layer int, pos string) {
@@ -615,18 +556,6 @@ func (t *tracker) creditCellBackspaced(layer int, pos string) {
 	}
 	c := l.Keys[pos]
 	c.Backspaced++
-	l.Keys[pos] = c
-	t.current.Layers[lk] = l
-}
-
-func (t *tracker) creditCellMisfire(layer int, pos string) {
-	lk := strconv.Itoa(layer)
-	l, ok := t.current.Layers[lk]
-	if !ok {
-		return
-	}
-	c := l.Keys[pos]
-	c.Misfires++
 	l.Keys[pos] = c
 	t.current.Layers[lk] = l
 }

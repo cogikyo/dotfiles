@@ -9,20 +9,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 )
 
 type hyprBind struct {
-	Chord  Chord
-	Label  string
-	Family string
-}
-
-type luaAction struct {
-	dispatcher string
-	arg        string
+	Chord Chord
+	Label string
 }
 
 type hyprEvent struct {
@@ -53,18 +46,15 @@ func loadBindTable(bindsLuaPath string) map[string]hyprBind {
 		Keycode     int    `json:"keycode"`
 		Mouse       bool   `json:"mouse"`
 		Description string `json:"description"`
-		Dispatcher  string `json:"dispatcher"`
-		Arg         string `json:"arg"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return out
 	}
 
-	var svalLua map[string]luaAction
-	var nonSvalLua map[string]bool
+	var offBoard map[string]bool
 	if bindsLuaPath != "" {
 		if src, err := os.ReadFile(bindsLuaPath); err == nil {
-			svalLua, nonSvalLua = parseBindsLua(string(src))
+			offBoard = offBoardChords(string(src))
 		}
 	}
 
@@ -84,87 +74,25 @@ func loadBindTable(bindsLuaPath string) map[string]hyprBind {
 		}
 		c := press(m, key)
 		ck := chordKey(c)
-		if _, exists := out[ck]; exists {
+		if _, exists := out[ck]; exists || offBoard[ck] {
 			continue
 		}
-		if len(svalLua) > 0 {
-			if _, ok := svalLua[ck]; !ok && nonSvalLua[ck] {
-				continue
-			}
-		}
-		disp, arg := b.Dispatcher, b.Arg
-		if act, ok := svalLua[ck]; ok && isOpaqueLuaDispatch(disp, arg) {
-			disp, arg = act.dispatcher, act.arg
-		}
-		out[ck] = hyprBind{
-			Chord:  c,
-			Label:  b.Description,
-			Family: bindFamily(disp, arg),
-		}
+		out[ck] = hyprBind{Chord: c, Label: b.Description}
 	}
 	return out
-}
-
-func isOpaqueLuaDispatch(disp, arg string) bool {
-	if !strings.HasPrefix(disp, "HL.Dispatcher(") {
-		return false
-	}
-	_, err := strconv.Atoi(strings.TrimSpace(arg))
-	return err == nil
-}
-
-func bindFamily(dispatcher, arg string) string {
-	switch dispatcher {
-	case "movewindow", "HL.Dispatcher(move)":
-		return "movewindow"
-	case "fullscreen", "HL.Dispatcher(fullscreen)":
-		return "fullscreen"
-	case "togglespecialworkspace", "HL.Dispatcher(toggle_special)":
-		if a := strings.TrimSpace(arg); a != "" {
-			if _, err := strconv.Atoi(a); err != nil {
-				return "special:" + a
-			}
-		}
-		return "special"
-	case "exec", "HL.Dispatcher(exec_cmd)":
-		fields := strings.Fields(arg)
-		if len(fields) >= 2 && fields[0] == "hyprd" {
-			switch fields[1] {
-			case "ws":
-				if len(fields) >= 3 {
-					if _, err := strconv.Atoi(fields[2]); err == nil {
-						return "hyprd:ws"
-					}
-				}
-				return "hyprd:ws-move"
-			case "tab":
-				if len(fields) >= 4 && fields[3] == "group" {
-					return "hyprd:tab-group"
-				}
-				return "hyprd:tab"
-			default:
-				return "hyprd:" + fields[1]
-			}
-		}
-		return ""
-	default:
-		return ""
-	}
 }
 
 var (
 	reKeyboardStart = regexp.MustCompile(`^keyboard\((\w+),\s*function\(\)`)
 	reSubmapStart   = regexp.MustCompile(`^hl\.define_submap\(`)
-	reHelperBind    = regexp.MustCompile(`^(super|alt|bind)\(\s*"([^"]+)"\s*,\s*(?:"[^"]*"|nil)\s*,\s*(.+)\)\s*$`)
-	reHLBind        = regexp.MustCompile(`^hl\.bind\(\s*"([^"]+)"\s*,\s*(.+?)\s*,\s*\{`)
-	reExecCmd       = regexp.MustCompile(`hl\.dsp\.exec_cmd\(\s*"([^"]+)"\s*\)`)
-	reToggleSpecial = regexp.MustCompile(`hl\.dsp\.workspace\.toggle_special\(\s*"([^"]+)"\s*\)`)
+	reHelperBind    = regexp.MustCompile(`^(super|alt|bind)\(\s*"([^"]+)"\s*,\s*(?:"[^"]*"|nil)\s*,\s*.+\)\s*$`)
+	reHLBind        = regexp.MustCompile(`^hl\.bind\(\s*"([^"]+)"\s*,\s*.+?\s*,\s*\{`)
 )
 
-// parseBindsLua reads chord actions from binds.lua, since j/binds reports Lua actions as opaque IDs.
-func parseBindsLua(src string) (sval map[string]luaAction, nonSval map[string]bool) {
-	sval = make(map[string]luaAction)
-	nonSval = make(map[string]bool)
+// offBoardChords returns chords that binds.lua binds only in its laptop or corne keyboard blocks.
+func offBoardChords(src string) map[string]bool {
+	onBoard := make(map[string]bool)
+	offBoard := make(map[string]bool)
 
 	scope := ""
 	blockDepth := 0
@@ -200,7 +128,7 @@ func parseBindsLua(src string) (sval map[string]luaAction, nonSval map[string]bo
 			continue
 		}
 
-		var keySpec, actionExpr string
+		var keySpec string
 		if m := reHelperBind.FindStringSubmatch(line); m != nil {
 			switch m[1] {
 			case "super":
@@ -210,10 +138,8 @@ func parseBindsLua(src string) (sval map[string]luaAction, nonSval map[string]bo
 			default:
 				keySpec = m[2]
 			}
-			actionExpr = strings.TrimSpace(m[3])
 		} else if m := reHLBind.FindStringSubmatch(line); m != nil {
 			keySpec = m[1]
-			actionExpr = strings.TrimSpace(m[2])
 		} else {
 			continue
 		}
@@ -224,14 +150,15 @@ func parseBindsLua(src string) (sval map[string]luaAction, nonSval map[string]bo
 		}
 		ck := chordKey(c)
 		if scope == "laptop" || scope == "corne" {
-			nonSval[ck] = true
-			continue
-		}
-		if _, exists := sval[ck]; !exists {
-			sval[ck] = parseLuaAction(actionExpr)
+			offBoard[ck] = true
+		} else {
+			onBoard[ck] = true
 		}
 	}
-	return sval, nonSval
+	for ck := range onBoard {
+		delete(offBoard, ck)
+	}
+	return offBoard
 }
 
 func parseLuaChord(spec string) (Chord, bool) {
@@ -259,28 +186,6 @@ func parseLuaChord(spec string) (Chord, bool) {
 		return Chord{}, false
 	}
 	return press(m, key), true
-}
-
-func parseLuaAction(expr string) luaAction {
-	if len(expr) >= 2 && expr[0] == '"' && expr[len(expr)-1] == '"' {
-		return luaAction{dispatcher: "exec", arg: expr[1 : len(expr)-1]}
-	}
-	if m := reExecCmd.FindStringSubmatch(expr); m != nil {
-		return luaAction{dispatcher: "exec", arg: m[1]}
-	}
-	if m := reToggleSpecial.FindStringSubmatch(expr); m != nil {
-		return luaAction{dispatcher: "togglespecialworkspace", arg: m[1]}
-	}
-	switch {
-	case strings.Contains(expr, "hl.dsp.window.move("):
-		return luaAction{dispatcher: "movewindow"}
-	case strings.Contains(expr, "hl.dsp.window.fullscreen("):
-		return luaAction{dispatcher: "fullscreen"}
-	case strings.Contains(expr, "hl.dsp.window.close("):
-		return luaAction{dispatcher: "killactive"}
-	default:
-		return luaAction{}
-	}
 }
 
 func lockIntentPath() string {
