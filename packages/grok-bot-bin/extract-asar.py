@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Extract, pack, or inject a file into an Electron asar archive."""
+"""Extract, pack, or patch an Electron asar archive."""
+
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 _BLOCK_SIZE = 4 * 1024 * 1024
@@ -124,21 +127,78 @@ def pack(src: Path, asar_path: Path, unpacked: set[str]) -> None:
     asar_path.write_bytes(prefix + header_pickle + b"".join(blobs))
 
 
-def inject_tray(asar_path: Path, unpacked_dir: Path, tray_path: Path) -> None:
-    """Keep the asar packed. Add a main-process wrapper and rewrite package.json."""
+def _rewrite(
+    asar_path: Path, unpacked_dir: Path, edit: Callable[[Path, set[str]], None]
+) -> None:
     keep_unpacked = unpacked_paths(asar_path)
-    with tempfile.TemporaryDirectory(prefix="asar-inject-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="asar-rewrite-") as tmp:
         dest = Path(tmp) / "app"
         extract(asar_path, dest)
         if unpacked_dir.is_dir():
             shutil.copytree(unpacked_dir, dest, dirs_exist_ok=True)
+        edit(dest, keep_unpacked)
+        pack(dest, asar_path, keep_unpacked)
+
+
+def inject_tray(asar_path: Path, unpacked_dir: Path, tray_path: Path) -> None:
+    """Keep the asar packed. Add a main-process wrapper and rewrite package.json."""
+
+    def edit(dest: Path, _unpacked: set[str]) -> None:
         tray_dest = dest / "dist" / "electron-main" / "linux-tray.cjs"
         shutil.copyfile(tray_path, tray_dest)
         pkg_path = dest / "package.json"
         data = json.loads(pkg_path.read_text())
         data["main"] = "dist/electron-main/linux-tray.cjs"
         pkg_path.write_text(json.dumps(data, indent=2) + "\n")
-        pack(dest, asar_path, keep_unpacked)
+
+    _rewrite(asar_path, unpacked_dir, edit)
+
+
+_AWAY_PARK_GATE = "sand_desktop_away_park"
+_GATE_CHECK = re.compile(rb"checkFeatureGate\(([\w$]+),[\w$]+\)\{")
+_GATE_CONST = re.compile(rb'[\w$]+="' + _AWAY_PARK_GATE.encode() + rb'"')
+_AWAY_RULE = re.compile(
+    rb"(([\w$]+)\.isSuspended\|\|\2\.isScreenLocked)"
+    rb"\|\|\2\.unfocusedSinceMs!==null&&[\w$]+-\2\.unfocusedSinceMs>=[\w$]+"
+)
+
+
+def _gate_off(text: bytes) -> bytes:
+    sites = list(_GATE_CHECK.finditer(text))
+    consts = list(_GATE_CONST.finditer(text))
+    if len(sites) != 1 or len(consts) != 1:
+        raise SystemExit(
+            "disable-away-park: expected one checkFeatureGate(a,b){ definition "
+            f"and one {_AWAY_PARK_GATE!r} constant in main-app.cjs; found "
+            f"{len(sites)} and {len(consts)}. Re-check the app's away-park code."
+        )
+    match = sites[0]
+    guard = b'if(%s==="%s")return!1;' % (match[1], _AWAY_PARK_GATE.encode())
+    return text[: match.end()] + guard + text[match.end() :]
+
+
+def _presence_rule(text: bytes) -> bytes:
+    text, count = _AWAY_RULE.subn(rb"\1", text)
+    if count != 1:
+        raise SystemExit(
+            "disable-away-park: expected one isSuspended||isScreenLocked||"
+            f"unfocusedSinceMs away rule in main-app.cjs; found {count}. "
+            "Re-check the app's presence code."
+        )
+    return text
+
+
+def disable_away_park(asar_path: Path, unpacked_dir: Path) -> None:
+    def edit(dest: Path, unpacked: set[str]) -> None:
+        rel = "dist/electron-main/main-app.cjs"
+        if rel in unpacked:
+            raise SystemExit(
+                f"disable-away-park: {rel} is unpacked; patch would be lost"
+            )
+        path = dest / rel
+        path.write_bytes(_presence_rule(_gate_off(path.read_bytes())))
+
+    _rewrite(asar_path, unpacked_dir, edit)
 
 
 def main() -> int:
@@ -148,10 +208,14 @@ def main() -> int:
     if len(sys.argv) == 5 and sys.argv[1] == "inject-tray":
         inject_tray(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]))
         return 0
+    if len(sys.argv) == 4 and sys.argv[1] == "disable-away-park":
+        disable_away_park(Path(sys.argv[2]), Path(sys.argv[3]))
+        return 0
     print(
         "usage:\n"
         f"  {sys.argv[0]} <archive.asar> <dest-dir>\n"
-        f"  {sys.argv[0]} inject-tray <archive.asar> <asar.unpacked> <linux-tray.cjs>",
+        f"  {sys.argv[0]} inject-tray <archive.asar> <asar.unpacked> <linux-tray.cjs>\n"
+        f"  {sys.argv[0]} disable-away-park <archive.asar> <asar.unpacked>",
         file=sys.stderr,
     )
     return 2
