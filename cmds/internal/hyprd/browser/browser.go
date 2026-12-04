@@ -5,6 +5,7 @@
 package browser
 
 import (
+	"cmp"
 	"dotfiles/cmds/internal/hyprd/detach"
 	"dotfiles/cmds/internal/hyprd/hypr"
 	"dotfiles/cmds/internal/hyprd/state"
@@ -16,16 +17,18 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"text/tabwriter"
 	"time"
 )
 
 const (
-	browserUsage         = "usage: browser {launch|open|windows|snapshot|show|restore}"
+	browserUsage         = "usage: browser {launch|open|windows|snapshot|show|list|restore}"
 	browserLaunchUsage   = "usage: browser launch"
 	browserOpenUsage     = "usage: browser open <url>"
 	browserWindowsUsage  = "usage: browser windows [--all]"
 	browserSnapshotUsage = "usage: browser snapshot [--all | <name> [active|ws<N>|largest|index]]"
 	browserShowUsage     = "usage: browser show <name>"
+	browserListUsage     = "usage: browser list"
 	browserRestoreUsage  = "usage: browser restore <name> [--force] [--group <name>] [--ws <n>] [--dry-run]"
 )
 
@@ -59,6 +62,8 @@ func (b *Browser) Execute(args string) (string, error) {
 		return b.executeSnapshot(parts[1:])
 	case "show":
 		return b.executeShow(parts[1:])
+	case "list":
+		return executeList(parts[1:])
 	case "restore":
 		return b.executeRestore(parts[1:])
 	default:
@@ -574,6 +579,100 @@ func (b *Browser) executeShow(args []string) (string, error) {
 		return "", err
 	}
 	return strings.TrimRight(string(data), "\n"), nil
+}
+
+func executeList(args []string) (string, error) {
+	if len(args) != 0 {
+		return "", errors.New(browserListUsage)
+	}
+	root, err := repoSessionsRoot()
+	if err != nil {
+		return "", err
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return "", err
+	}
+	var snaps []Snapshot
+	for _, entry := range entries {
+		if !entry.IsDir() || !fileExists(filepath.Join(root, entry.Name(), "snapshot.yaml")) {
+			continue
+		}
+		snap, _, err := loadSnapshot(entry.Name())
+		if err != nil {
+			return "", err
+		}
+		snaps = append(snaps, snap)
+	}
+	if len(snaps) == 0 {
+		return "no snapshots in " + root, nil
+	}
+	slices.SortFunc(snaps, func(a, b Snapshot) int {
+		if a.Workspace != b.Workspace {
+			if a.Workspace == 0 || b.Workspace == 0 {
+				return cmp.Compare(b.Workspace, a.Workspace)
+			}
+			return cmp.Compare(a.Workspace, b.Workspace)
+		}
+		return cmp.Compare(a.Name, b.Name)
+	})
+
+	var out strings.Builder
+	for i, snap := range snaps {
+		if i > 0 {
+			out.WriteString("\n")
+		}
+		ws := "ws -"
+		if snap.Workspace > 0 {
+			ws = fmt.Sprintf("ws%d", snap.Workspace)
+		}
+		fmt.Fprintf(&out, "%s  %s\n", snap.Name, ws)
+		tw := tabwriter.NewWriter(&out, 0, 0, 2, ' ', 0)
+		loose := 0
+		for _, p := range snap.Pinned {
+			if strings.TrimSpace(p.URL) != "" {
+				loose++
+			}
+		}
+		for _, item := range snap.Tabs {
+			if !item.IsGroup() {
+				if strings.TrimSpace(item.URL) != "" {
+					loose++
+				}
+				continue
+			}
+			n := 0
+			for _, t := range item.Tabs {
+				if strings.TrimSpace(t.URL) != "" {
+					n++
+				}
+			}
+			if n == 0 {
+				continue
+			}
+			mark := ""
+			if item.Collapsed {
+				mark = "collapsed"
+			}
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", item.Group, cmp.Or(item.Color, "blue"), tabCount(n), mark)
+		}
+		_ = tw.Flush()
+		if loose > 0 {
+			fmt.Fprintf(&out, "  %s loose\n", tabCount(loose))
+		}
+	}
+	lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimRight(line, " ")
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+func tabCount(n int) string {
+	if n == 1 {
+		return "1 tab"
+	}
+	return fmt.Sprintf("%d tabs", n)
 }
 
 func shellQuoteCommand(parts []string) string {

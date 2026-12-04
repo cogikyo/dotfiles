@@ -227,7 +227,7 @@ func cmdSplit()   { sendCommand("split " + strings.Join(os.Args[2:], " ")) }
 func cmdPicker()  { sendCommand("picker " + strings.Join(os.Args[2:], " ")) }
 func cmdLayout()  { sendCommand("layout " + strings.Join(os.Args[2:], " ")) }
 func cmdBrowser() {
-	_ = requireArg("usage: hyprd browser {launch|open|windows|snapshot|show|restore} ...")
+	_ = requireArg("usage: hyprd browser {launch|open|windows|snapshot|show|list|restore} ...")
 	sendCommand("browser " + strings.Join(os.Args[2:], " "))
 }
 func cmdProject() { sendCommand("project " + strings.Join(os.Args[2:], " ")) }
@@ -507,6 +507,7 @@ Browser:
   hyprd browser windows [--all]
   hyprd browser snapshot [--all | <name> [active|ws<N>|largest|index]]
   hyprd browser show <name>
+  hyprd browser list
   hyprd browser restore <name> [--force] [--group <name>] [--ws <n>] [--dry-run]
 
 Query/Subscribe (for eww):

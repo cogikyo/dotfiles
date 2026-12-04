@@ -240,6 +240,7 @@ hyprd browser open <url>
 hyprd browser windows [--all]
 hyprd browser snapshot [--all | <name> [active|ws<N>|largest|index]]
 hyprd browser show <name>
+hyprd browser list
 hyprd browser restore <name> [--force] [--group <name>] [--ws <n>] [--dry-run]
 ```
 
