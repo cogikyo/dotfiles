@@ -5,5 +5,7 @@ tabs:
     - group: cullyn
       color: pink
       tabs:
-        - url: https://x.com/i/history/likes
-          title: History / X
+        - url: https://github.com/cogikyo/dotfiles
+          title: "cogikyo/dotfiles: \U0001F359 an Arch enabled PDE (Personalized Development Environment)"
+        - url: https://x.com/home
+          title: Home / X
