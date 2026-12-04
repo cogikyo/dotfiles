@@ -1,3 +1,7 @@
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
 const POOLS = {
   trend: { port: 9222, entry: "grok-bot" },
   x: { port: 9223, entry: "grok-bot-x" },
@@ -538,45 +542,113 @@ async function wake(probes: Probe[], target: Target): Promise<Target> {
   return next;
 }
 
+function ownerSession() {
+  if (process.env.OPENCODE_SESSION_ID) return process.env.OPENCODE_SESSION_ID;
+  const raw = process.env.OPENCODE_GEMINI_OWNER;
+  if (!raw) return undefined;
+  try {
+    const parsed = record(JSON.parse(raw));
+    return typeof parsed?.session === "string" ? parsed.session : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+type RunStatus = "running" | "idle" | "error" | "interrupted";
+
+function trackAsk(target: Target) {
+  const sessionID = ownerSession();
+  if (!sessionID) return (_status: RunStatus) => {};
+  const stateHome = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state");
+  const dir = join(stateHome, "opencode", "grok-bot");
+  const slug = normalize(target.agent.name) || "bot";
+  const file = join(dir, `${sessionID}-${target.pool}-${slug}.json`);
+  const tmp = `${file}.${process.pid}.tmp`;
+  const startedAt = Date.now();
+  const write = (status: RunStatus, finishedAt?: number) => {
+    const payload = JSON.stringify({
+      pid: process.pid,
+      name: target.agent.name,
+      pool: target.pool,
+      sessionID,
+      status,
+      startedAt,
+      ...(finishedAt === undefined ? {} : { finishedAt }),
+    });
+    try {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(tmp, payload);
+      renameSync(tmp, file);
+    } catch {}
+  };
+  write("running");
+  let done = false;
+  const finish = (status: RunStatus) => {
+    if (done) return;
+    done = true;
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+    write(status, Date.now());
+  };
+  const onSignal = (signal: NodeJS.Signals) => {
+    finish("interrupted");
+    process.kill(process.pid, signal);
+  };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
+  return finish;
+}
+
 async function ask(probes: Probe[], name: string, prompt: string, timeout = String(ASK_S)) {
   const text = prompt === "-" ? await Bun.stdin.text() : prompt;
   if (!text.trim()) throw new Error("empty prompt");
   const found = await holders(probes, name);
   let target: Target = await choose(found);
   console.error(`pool: ${target.pool} (pin follow-ups with --pool ${target.pool})`);
-  if ((await phase(target.page)) === "away") {
-    target = await wake(probes, target);
-  } else if (target.pool === "x") {
-    await hyprd("grok-bot", "open", "x");
-  }
-  const { page, agent } = target;
-  const startBy = Date.now() + START_MS;
-  for (let current = await phase(page); STARTING.has(current); current = await phase(page)) {
-    if (Date.now() >= startBy) {
-      throw new Error(`${agent.name}'s box is still ${current} after ${START_MS / 1000}s; nothing was sent`);
-    }
-    await Bun.sleep(POLL_MS);
-  }
-  const before = await open(page, agent);
-  const key = JSON.stringify(`grok-bot-ask:${crypto.randomUUID()}`);
-  const timeoutS = Number(timeout);
-  const run = `globalThis[${key}].read()`;
+  const finish = trackAsk(target);
+  let outcome: RunStatus = "idle";
   try {
-    await page.eval(`watchRun(${key}, ${JSON.stringify(agent.id)}, ${timeoutS * 1000 + 3 * CALL_MS});`);
-    const deadline = Date.now() + CONNECT_MS;
-    for (;;) {
-      const state = await page.eval<Run | undefined>(`return ${run};`);
-      if (state) {
-        if (state.running || state.background) throw new Error(`${agent.name} is already working; nothing was sent`);
-        break;
-      }
-      if (Date.now() >= deadline) throw new Error(`${agent.name}'s background tasks did not load; nothing was sent`);
-      await Bun.sleep(250);
+    if ((await phase(target.page)) === "away") {
+      target = await wake(probes, target);
+    } else if (target.pool === "x") {
+      await hyprd("grok-bot", "open", "x");
     }
-    await compose(target, text);
-    await submit(target, before, run, timeoutS);
+    const { page, agent } = target;
+    const startBy = Date.now() + START_MS;
+    for (let current = await phase(page); STARTING.has(current); current = await phase(page)) {
+      if (Date.now() >= startBy) {
+        throw new Error(`${agent.name}'s box is still ${current} after ${START_MS / 1000}s; nothing was sent`);
+      }
+      await Bun.sleep(POLL_MS);
+    }
+    const before = await open(page, agent);
+    const key = JSON.stringify(`grok-bot-ask:${crypto.randomUUID()}`);
+    const timeoutS = Number(timeout);
+    const run = `globalThis[${key}].read()`;
+    try {
+      await page.eval(`watchRun(${key}, ${JSON.stringify(agent.id)}, ${timeoutS * 1000 + 3 * CALL_MS});`);
+      const deadline = Date.now() + CONNECT_MS;
+      for (;;) {
+        const state = await page.eval<Run | undefined>(`return ${run};`);
+        if (state) {
+          if (state.running || state.background) throw new Error(`${agent.name} is already working; nothing was sent`);
+          break;
+        }
+        if (Date.now() >= deadline) throw new Error(`${agent.name}'s background tasks did not load; nothing was sent`);
+        await Bun.sleep(250);
+      }
+      await compose(target, text);
+      await submit(target, before, run, timeoutS);
+    } finally {
+      await page.eval(`globalThis[${key}]?.stop();`, PROBE_MS).catch(() => {});
+    }
+    if (process.exitCode === WORKING) outcome = "interrupted";
+    else if (process.exitCode) outcome = "error";
+  } catch (error) {
+    outcome = "error";
+    throw error;
   } finally {
-    await page.eval(`globalThis[${key}]?.stop();`, PROBE_MS).catch(() => {});
+    finish(outcome);
   }
 }
 

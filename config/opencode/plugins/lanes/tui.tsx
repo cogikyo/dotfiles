@@ -1,21 +1,18 @@
 import { MouseButton, type MouseEvent } from "@opentui/core";
 import { Plugin } from "@opencode/plugin/tui";
-import { createEffect, createMemo, createResource, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import { configured } from "../compact/limits.ts";
 import { hover, Section, spinner } from "../context/section.tsx";
 import { colors, roles } from "../statusline/palette.ts";
-import { asks, show, type Ask } from "./grok.ts";
+import { dismiss, readRuns, show, watchRuns, type Run } from "./grok.ts";
 import { strain, usage, type Usage } from "./label.ts";
 import { api } from "./rpc.ts";
 
 type Context = Plugin.Context;
 type Session = ReturnType<Context["data"]["session"]["list"]>[number];
-type Shell = ReturnType<Context["data"]["shell"]["list"]>[number];
-type Location = Session["location"];
 type Status = "running" | "idle" | "error" | "interrupted";
 type Action = "steer" | "interrupt" | "continue" | "open";
 type Row = Usage & { session: Session; name: string; status: Status };
-type Bot = { ask: Ask; shell: Shell };
 
 const glyph = {
   idle: "\u{f03e6}",
@@ -37,23 +34,6 @@ function lanes(context: Context, rootID: string) {
     .list()
     .filter((session) => session.parentID === rootID && session.metadata?.closed === undefined)
     .filter((session) => laneOf(session) !== undefined || status(context, session) !== "idle");
-}
-
-function locations(context: Context, family: Set<string>) {
-  const refs = new Map<string, Location>();
-  for (const id of family) {
-    const location = context.data.session.get(id)?.location;
-    if (location) refs.set(location.directory, location);
-  }
-  return [...refs.values()];
-}
-
-function bots(context: Context, family: Set<string>, places: Location[]): Bot[] {
-  return places
-    .flatMap((location) => context.data.shell.list(location))
-    .filter((shell) => shell.status === "running")
-    .filter((shell) => typeof shell.metadata.sessionID === "string" && family.has(shell.metadata.sessionID))
-    .flatMap((shell) => asks(shell.command).map((ask) => ({ ask, shell })));
 }
 
 function row(context: Context, session: Session): Row {
@@ -120,11 +100,12 @@ function Sidebar(props: { context: Context; sessionID: string }) {
       .map((session) => row(props.context, session))
       .toSorted((left, right) => left.name.localeCompare(right.name)),
   );
+  const [runs, setRuns] = createSignal<readonly Run[]>([]);
+  onCleanup(watchRuns(setRuns));
   const family = createMemo(
     () => new Set(root() ? [props.sessionID, ...props.context.data.session.family(props.sessionID)] : []),
   );
-  const places = createMemo(() => locations(props.context, family()));
-  const asking = createMemo(() => bots(props.context, family(), places()));
+  const asking = createMemo(() => runs().filter((entry) => family().has(entry.sessionID)));
   const sessions = createMemo(() => rows().map((entry) => entry.session), [], {
     equals: (left, right) => left.length === right.length && left.every((session, at) => session === right[at]),
   });
@@ -132,12 +113,11 @@ function Sidebar(props: { context: Context; sessionID: string }) {
     model: Math.max(0, ...rows().map((entry) => entry.model.length)),
     spent: Math.max(0, ...rows().map((entry) => entry.spent.length)),
   }));
-  const frame = spinner(() => asking().length > 0 || rows().some((entry) => entry.status === "running"));
+  const frame = spinner(
+    () => asking().some((entry) => entry.status === "running") || rows().some((entry) => entry.status === "running"),
+  );
   createEffect(() => {
     for (const entry of rows()) void props.context.data.session.message.sync(entry.session.id);
-  });
-  createEffect(() => {
-    for (const location of places()) void props.context.data.shell.sync(location);
   });
 
   return (
@@ -146,7 +126,7 @@ function Sidebar(props: { context: Context; sessionID: string }) {
         <For each={sessions()}>
           {(session) => <Lane context={props.context} session={session} width={width()} frame={frame()} />}
         </For>
-        <For each={asking()}>{(bot) => <Grok context={props.context} bot={bot} frame={frame()} />}</For>
+        <For each={asking()}>{(run) => <Grok context={props.context} run={run} frame={frame()} />}</For>
       </Section>
     </Show>
   );
@@ -236,26 +216,66 @@ function Lane(props: { context: Context; session: Session; width: { model: numbe
   );
 }
 
-function Grok(props: { context: Context; bot: Bot; frame: string }) {
+function Grok(props: { context: Context; run: Run; frame: string }) {
   const [hovered, setHovered] = createSignal(false);
+  const [aimed, setAimed] = createSignal(false);
+  const [room, setRoom] = createSignal<number>();
   const theme = () => props.context.theme.text;
   const fail = (message: string) => props.context.ui.toast.show({ title: "Grok Bot", message, variant: "error" });
+  const closable = () => props.run.status !== "running";
+  const icon = () => {
+    if (aimed() && closable()) return glyph.error;
+    if (props.run.status === "running") return props.frame;
+    return props.run.status === "error" ? glyph.error : glyph.idle;
+  };
+  const tone = () => {
+    if (aimed() && closable()) return theme().muted;
+    if (props.run.status === "running") return colors.green;
+    if (props.run.status === "error") return colors.red;
+    return props.run.status === "interrupted" ? colors.yellow : theme().muted;
+  };
+  const title = () => {
+    const value = props.run.name;
+    const max = room();
+    return max === undefined || value.length <= max ? value : `${value.slice(0, Math.max(0, max - 1))}…`;
+  };
 
   return (
     <box
       flexDirection="row"
-      onMouseUp={() => void show(props.bot.ask, props.bot.shell.file, fail)}
+      onMouseUp={(event) => {
+        if (event.button === Number(MouseButton.RIGHT)) return;
+        show(props.run.pool, fail);
+      }}
       onMouseOver={() => setHovered(true)}
       onMouseOut={() => setHovered(false)}
     >
-      <text fg={colors.green} wrapMode="none" flexShrink={0}>{`${props.frame} `}</text>
-      <box flexGrow={1} flexShrink={1} minWidth={0}>
+      <text
+        fg={tone()}
+        wrapMode="none"
+        flexShrink={0}
+        onMouseOver={() => setAimed(true)}
+        onMouseOut={() => setAimed(false)}
+        onMouseUp={(event) => {
+          if (!closable() || event.button === Number(MouseButton.RIGHT)) return;
+          event.stopPropagation();
+          dismiss([props.run]);
+        }}
+      >{`${icon()} `}</text>
+      <box
+        flexGrow={1}
+        flexShrink={1}
+        minWidth={0}
+        onSizeChange={function () {
+          setRoom(this.width);
+        }}
+      >
         <text fg={hovered() ? hover : theme().base} wrapMode="none">
-          {props.bot.ask.name}
+          {title()}
         </text>
       </box>
       <text fg={theme().muted} wrapMode="none" flexShrink={0}>
-        {` [grok-bot${props.bot.ask.pool ? ` ${props.bot.ask.pool}` : ""}]`}
+        {` [grok-bot ${props.run.pool}]`}
       </text>
     </box>
   );
@@ -305,8 +325,17 @@ export default Plugin.define({
             const route = context.ui.router.current();
             if (route.type !== "session") return;
             const rootID = context.data.session.root(route.sessionID);
+            const family = new Set([rootID, ...context.data.session.family(rootID)]);
+            const idleBots = readRuns().filter((run) => run.status !== "running" && family.has(run.sessionID));
+            dismiss(idleBots);
             const idle = lanes(context, rootID).filter((child) => status(context, child) !== "running");
-            await close(context, rootID, idle);
+            if (idle.length || idleBots.length === 0) await close(context, rootID, idle);
+            else {
+              context.ui.toast.show({
+                message: `Closed ${idleBots.length} Grok Bot${idleBots.length === 1 ? "" : "s"}`,
+                variant: "info",
+              });
+            }
           },
         },
       ],
