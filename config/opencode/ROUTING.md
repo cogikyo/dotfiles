@@ -141,6 +141,7 @@ Reviewers judge work through one lens and change nothing.
 > [!INFO] Defaults
 >
 > - **Models:** Neon > Opus > Sol; try to review with different model than builder.
+> - **Fallback:** Astra, readily, when a preferred seat is held back, capped, or built the change.
 > - **Effort:** `high`, or one seat at `xhigh` covering several lenses.
 
 - `review/debug`: correctness and root cause; the default code review.
@@ -275,6 +276,9 @@ The line uses launch names: `claude` when every Anthropic account is on, otherwi
 - **Spare usage**, such as near a weekly reset, buys `xhigh` and extra council seats.
 - **Tight usage** means one strong seat, or the same job on another provider.
 - **Sol and Astra seats** spend weekly OpenAI credits that otherwise go unused.
+- **Gemini** keeps a 10% weekly reserve while ahead of pace, unless the user asks for it or overclocks it.
+  - Ahead of pace means its weekly remaining share is below the share of the week left before reset.
+  - At the reserve, route Neon and Hydrogen work to another seat, Astra first for reviews.
 - **Cursor:** its small Opus and Sonnet pool suits short, bounded jobs.
 - Check `usage_status` before a launch outside `claude` and `cursor`.
 - **Keep usage out of replies:** the plugins switch accounts, and the user already sees usage.
