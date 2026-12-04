@@ -3,8 +3,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const POOLS = {
-  trend: { port: 9222, entry: "grok-bot" },
-  x: { port: 9223, entry: "grok-bot-x" },
+  trend: { port: 9222 },
+  x: { port: 9223 },
 } as const;
 const FLOOR = 95;
 const PROBE_MS = 3_000;
@@ -262,11 +262,9 @@ async function waitForPage(port: number, ms: number): Promise<Page | Down> {
   }
 }
 
-async function waitForApp(page: Page, ms: number, agentId?: string) {
+async function waitForApp(page: Page, ms: number) {
   const deadline = Date.now() + ms;
-  const check = agentId
-    ? `return typeof window.desktop?.main?.getBoxHostPhase === "function" && agents().some((a) => a.id === ${JSON.stringify(agentId)});`
-    : `return typeof window.desktop?.main?.getBoxHostPhase === "function" && agents().length > 0;`;
+  const check = `return typeof window.desktop?.main?.getBoxHostPhase === "function" && agents().length > 0;`;
   for (;;) {
     const ready = await page.eval<boolean>(check).catch(() => false);
     if (ready) return;
@@ -283,7 +281,10 @@ async function connect(pinned: Pool | undefined, windowMs: number, autoOpen: boo
         try {
           await hyprd("grok-bot", "open", pool);
           page = await waitForPage(POOLS[pool].port, CONNECT_MS);
-          if (page instanceof Page) await waitForApp(page, CONNECT_MS);
+          if (!(page instanceof Page)) {
+            throw new Error(`port ${POOLS[pool].port} gave no usable DevTools page after opening (${page.error})`);
+          }
+          await waitForApp(page, CONNECT_MS);
         } catch (error) {
           if (page instanceof Page) page.close();
           return { pool, state: "down", error: message(error) };
@@ -296,9 +297,11 @@ async function connect(pinned: Pool | undefined, windowMs: number, autoOpen: boo
 
 function unavailable(pool: Pool, { state, error }: Down) {
   const { port } = POOLS[pool];
-  return state === "down"
+  if (state === "unresponsive")
+    return `the ${pool} pool on port ${port} is unresponsive (${error}), so the window may be frozen`;
+  return error === "not running"
     ? `the ${pool} pool is not running on port ${port}; open it with: hyprd grok-bot open ${pool}`
-    : `the ${pool} pool on port ${port} is unresponsive (${error}), so the window may be frozen`;
+    : `opening the ${pool} pool on port ${port} failed (${error})`;
 }
 
 function running(probes: Probe[]): Live[] {
@@ -504,42 +507,10 @@ function phase(page: Page) {
   return page.eval<string>("return await window.desktop.main.getBoxHostPhase();");
 }
 
-function anyRunning(page: Page) {
-  return page.eval<boolean>(`
-    const client = findProps((p) => typeof p.client?.roster?.agentNow === "function")?.client;
-    if (!client) return false;
-    return agents().some((a) => {
-      const ag = client.roster.agentNow(a.id);
-      return ag?.isRunning === true || ag?.isRunningTurn === true;
-    });
-  `);
-}
-
-function away({ pool, agent }: Target) {
+function away({ agent }: Target) {
   return new Error(
-    `the ${pool} app counts nobody at this computer (window unfocused 10+ minutes, or screen locked) and won't wake ${agent.name}'s box; focus that window and retry; nothing was sent`,
+    `${agent.name}'s box is away (the app counts nobody present): the screen is locked, the machine is suspended, or the running window isn't the patched build (pacman -Q grok-bot-bin pkgrel 3 or later, window restarted after install); nothing was sent`,
   );
-}
-
-async function wake(probes: Probe[], target: Target): Promise<Target> {
-  if (target.pool !== "x") throw away(target);
-  if (await anyRunning(target.page)) {
-    await hyprd("grok-bot", "open", "x");
-    return target;
-  }
-  console.error("the x app is away; restarting it silently on grok-bot-x");
-  target.page.close();
-  await hyprd("grok-bot", "restart", "x");
-  const reopened = await waitForPage(POOLS.x.port, CONNECT_MS);
-  if (!(reopened instanceof Page)) {
-    throw new Error(`the x pool did not come back on port ${POOLS.x.port} (${reopened.error}); nothing was sent`);
-  }
-  const index = probes.findIndex((p) => p.pool === "x");
-  if (index >= 0) probes[index] = { pool: "x", state: "live", page: reopened };
-  await waitForApp(reopened, CONNECT_MS, target.agent.id);
-  const next: Target = { ...target, page: reopened };
-  if ((await phase(reopened)) === "away") throw away(next);
-  return next;
 }
 
 function ownerSession() {
@@ -603,24 +574,23 @@ async function ask(probes: Probe[], name: string, prompt: string, timeout = Stri
   const text = prompt === "-" ? await Bun.stdin.text() : prompt;
   if (!text.trim()) throw new Error("empty prompt");
   const found = await holders(probes, name);
-  let target: Target = await choose(found);
+  const target = await choose(found);
   console.error(`pool: ${target.pool} (pin follow-ups with --pool ${target.pool})`);
-  const finish = trackAsk(target);
+  let finish = (_status: RunStatus) => {};
   let outcome: RunStatus = "idle";
   try {
-    if ((await phase(target.page)) === "away") {
-      target = await wake(probes, target);
-    } else if (target.pool === "x") {
-      await hyprd("grok-bot", "open", "x");
-    }
+    if (target.pool === "x") await hyprd("grok-bot", "open", "x");
     const { page, agent } = target;
     const startBy = Date.now() + START_MS;
-    for (let current = await phase(page); STARTING.has(current); current = await phase(page)) {
+    let current = await phase(page);
+    while (STARTING.has(current)) {
       if (Date.now() >= startBy) {
         throw new Error(`${agent.name}'s box is still ${current} after ${START_MS / 1000}s; nothing was sent`);
       }
       await Bun.sleep(POLL_MS);
+      current = await phase(page);
     }
+    if (current === "away") throw away(target);
     const before = await open(page, agent);
     const key = JSON.stringify(`grok-bot-ask:${crypto.randomUUID()}`);
     const timeoutS = Number(timeout);
@@ -638,6 +608,7 @@ async function ask(probes: Probe[], name: string, prompt: string, timeout = Stri
         await Bun.sleep(250);
       }
       await compose(target, text);
+      finish = trackAsk(target);
       await submit(target, before, run, timeoutS);
     } finally {
       await page.eval(`globalThis[${key}]?.stop();`, PROBE_MS).catch(() => {});

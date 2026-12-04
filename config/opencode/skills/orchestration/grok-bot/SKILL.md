@@ -34,8 +34,8 @@ Starting `grok-bot` from a terminal skips these flags.
 If an app runs without its port, ask the user before quitting it, because this requires a restart.
 To start a down pool manually, run `hyprd grok-bot open <pool>`; `roster`, `read`, `ask`, and `file` open `x` (or a pinned down pool) automatically without stealing focus.
 hyprd isolates `x` on the named workspace `grok-bot-x`, while `trend` stays on workspace 1; `hyprd grok-bot [x|trend]` switches to that pool's workspace.
-The `x` app counts nobody at the computer while the screen is locked or after its window goes 10 minutes without focus, and then wakes no bot's box.
-When `x` is away and idle, `ask` restarts it silently on `grok-bot-x` via `hyprd grok-bot restart x` and waits up to 2 minutes for the box to start; if it stays away or is `trend`, `ask` refuses and sends nothing.
+The `grok-bot-bin` package patches the app so bots stay awake while their window is unfocused.
+`ask` refuses a box as away only when the screen is locked, the machine is suspended, or the running window isn't the patched build (`pacman -Q grok-bot-bin` shows pkgrel 3 or later, and the window restarted after install).
 
 ## Commands
 
