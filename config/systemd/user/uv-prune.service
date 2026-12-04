@@ -1,0 +1,9 @@
+[Unit]
+Description=Prune dangling uv cache entries and cached environments
+ConditionPathExists=/usr/bin/uv
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/uv cache prune
+Nice=19
+IOSchedulingClass=idle

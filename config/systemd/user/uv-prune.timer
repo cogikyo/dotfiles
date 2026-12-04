@@ -1,0 +1,9 @@
+[Unit]
+Description=Prune the uv cache weekly
+
+[Timer]
+OnCalendar=weekly
+Persistent=true
+
+[Install]
+WantedBy=timers.target
