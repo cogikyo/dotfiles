@@ -134,6 +134,8 @@ super("Space", "Drop-down terminal", hl.dsp.workspace.toggle_special("dropdown")
 local terminal = "kitty --title terminalfloat -e"
 super("Semicolon", "Unicode picker",
 	terminal .. [[ sh -c 'c=$(kitten unicode_input) && [ -n "$c" ] && printf %s "$c" | wl-copy']])
+super("SHIFT + Semicolon", "Emoji picker",
+	[[pkill -x rofi || rofimoji --action copy --skin-tone neutral --use-icons --selector-args="-theme-str 'entry { placeholder: \"Search emoji\"; }'"]])
 
 local function keymap()
 	for _, window in ipairs(hl.get_windows()) do
