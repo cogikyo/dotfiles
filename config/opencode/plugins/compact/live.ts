@@ -1,4 +1,7 @@
 import { execFile } from "node:child_process";
+import { readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import path from "node:path";
 import { promisify } from "node:util";
 import type { Plugin } from "@opencode/plugin";
 import type { Ledger } from "../mail/mail.ts";
@@ -14,6 +17,27 @@ const TIMEOUT = 2000;
 
 type Context = Plugin.Context;
 type Info = Awaited<ReturnType<Context["session"]["get"]>>;
+
+export type Notes =
+  | { state: "written"; file: string; at: number; text: string }
+  | { state: "missing"; file: string }
+  | { state: "unreadable"; file: string; reason: string };
+
+export function standing(sessionID: string) {
+  return path.join(homedir(), ".local/state/opencode/standing", `${sessionID}.md`);
+}
+
+export async function notes(sessionID: string): Promise<Notes> {
+  const file = standing(sessionID);
+  try {
+    const info = await stat(file);
+    if (!info.isFile()) return { state: "unreadable", file, reason: "not a regular file" };
+    return { state: "written", file, at: info.mtimeMs, text: await readFile(file, "utf8") };
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return { state: "missing", file };
+    return { state: "unreadable", file, reason: explain(error) };
+  }
+}
 
 export async function within<T>(ms: number, work: Promise<T>) {
   let timer: ReturnType<typeof setTimeout> | undefined;

@@ -18,16 +18,19 @@ If nothing changed since the last restatement, say so and briefly restate Thesis
 
 In the first turn after root compaction, **restate from the checkpoint and `workflow` status** without waiting for verification, drawing the thesis from **User words**.
 Before replying, launch one background `scout/session` leaf to verify the checkpoint.
-Bound the leaf to the session ID in the recovery line, give it the checkpoint's **Boundary**, and ask it to report only discrepancies and additions:
+Bound the leaf to the session ID in the recovery line, give it the checkpoint's **Boundary**, **Standing**, and **Mail** sections, and ask it to report only discrepancies and additions:
 
 - Check **Last reply** and **Workflow** completion claims against records.
   - Verify that mail was sent, commits landed, and checks ran as claimed.
 - Find decisions or approvals from before the boundary that still bind.
 - Read the messages identified by `[omitted: …]` and `[clipped: …]` markers when they could change the work.
+- Read the mail listed under the checkpoint's **Mail since …** line and this session's replies after that point.
+  - Report promises, waiting items, holds, relayed rules, and decisions the standing file lacks.
 
 Until the leaf reports, you may read, answer, restate, and ask.
 **Wait for the report** before writing, launching any other lane, committing, or pushing, even in a driven run.
-If the launch is refused, the leaf ends without a report, or `lanes` still shows it running about 15 minutes after launch, run the three checks yourself with `sessions` and Git and use that evidence in place of the report to lift the gate.
+If the launch is refused, the leaf ends without a report, or `lanes` still shows it running about 15 minutes after launch, run the four checks yourself with `sessions` and Git and use that evidence in place of the report to lift the gate.
+If this session owes anything past the turn, update its standing file from the findings, the leaf's or your own, before any other write.
 After verification, correct the restatement if the findings change it; otherwise continue silently.
 
 ## Restate

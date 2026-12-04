@@ -28,12 +28,12 @@ export function opened<T>(file: string, run: (db: Database) => T) {
 
 // Query host tables so unanswered asks do not depend on the TUI's loaded history window.
 const received = `
-  SELECT json_extract(data, '$.metadata') AS meta, 0 AS parked FROM session_message
+  SELECT json_extract(data, '$.metadata') AS meta, 0 AS parked, time_created AS delivered FROM session_message
   WHERE session_id = ?1 AND type = 'synthetic' AND json_extract(data, '$.metadata.source') = ?2
     AND json_extract(data, '$.metadata.to') = ?1
     AND EXISTS (SELECT 1 FROM session_v2 WHERE id = json_extract(data, '$.metadata.from'))
   UNION ALL
-  SELECT json_extract(payload, '$.metadata'), 1 FROM session_inbox
+  SELECT json_extract(payload, '$.metadata'), 1, NULL FROM session_inbox
   WHERE session_id = ?1 AND type = 'synthetic' AND json_extract(payload, '$.metadata.source') = ?2`;
 
 const sent = `
@@ -100,7 +100,7 @@ export type Root = Session & Place;
 
 const placed = "SELECT directory, workspace_id AS workspaceID, time_created AS created FROM session_v2 WHERE id = ?1";
 
-type Row = { meta: string | null; parked: number };
+type Row = { meta: string | null; parked: number; delivered?: number | null };
 
 type Overdue = {
   id: string;
@@ -116,7 +116,9 @@ type Overdue = {
 const letters = (rows: Row[]): Letter[] =>
   rows.flatMap((row) => {
     const mail = row.meta ? read(JSON.parse(row.meta)) : undefined;
-    return mail ? [{ mail, parked: row.parked === 1 }] : [];
+    return mail
+      ? [{ mail, parked: row.parked === 1, ...(typeof row.delivered === "number" ? { delivered: row.delivered } : {}) }]
+      : [];
   });
 
 export const ledger = (sessionID: string, file: string): Ledger =>

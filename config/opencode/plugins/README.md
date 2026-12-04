@@ -145,6 +145,7 @@ After host updates, recheck wrapped forms publishing a location so the popup app
 `compact/server.ts` exposes `compact` with no input, queuing compaction after the current turn.
 After a successful root `workflow end` at or above 300K tokens, the tool's `execute.after` hook immediately queues compaction without asking; it runs when the turn ends.
 The tool result tells the agent to end the turn without starting new work.
+The tool description, root nudges, and workflow-end result also tell a root session that owes anything past the turn to update its standing file first.
 Root sessions receive four escalating nudges, each sent at most once per compaction cycle; a step that crosses several levels gets only the highest.
 A good spot means a commit landed or the task is done, with no lanes, edits, or repairs in flight and no open question, including an unanswered user question.
 With a running workflow, the matching spot is a step boundary where the workflow can end and re-scope the rest; the plugin compacts after the turn that ends it.
@@ -172,13 +173,19 @@ The renderer trims history toward a 64,000-character budget, roughly 16K tokens.
 History cuts show `[omitted: …]` with a message ID range or `[clipped: …]` inside a message.
 Failed sections show `Unavailable: <reason>`.
 
+The Standing section, right after Boundary, quotes the session's standing file, `~/.local/state/opencode/standing/<sessionID>.md`, verbatim with its write time.
+It is labeled as the session's own notes, which approve nothing and yield to the user's words.
+Past 12,000 characters it keeps the head and adds a clip marker naming the file; a missing file gets one line telling the session to create it if it owes anything past the turn.
+
 The Mail section lists letters by peer, mail ID, and subject, never by body.
 **Open mail** lists up to 12 unread, owed, waiting, or asked letters, newest first.
-**Recent receipts** list up to 8 of the newest delivered inbound letters that are not open.
+**Mail since** lists other sent and received letters, newest first, after the standing file's last write, else the previous compaction, else session start.
+Received letters count from their delivery time and sent letters from their send time.
+The anchor line shows times in UTC, and the previous-compaction fallback names that compaction's message ID and seq.
 Letters with a peer currently tagged `REFUSALS` are left out of both lists and out of the omitted counts.
-Letters from closed peers stay in receipts, including an unanswered ask that mail no longer counts as owed.
-The section stays within 4,000 characters, taken from the history budget.
-Subjects shorten before rows drop, and dropped rows get a count per category.
+Letters from closed peers can appear under Mail since, including an unanswered ask that mail no longer counts as owed.
+The section stays within 6,000 characters, taken from the history budget.
+Open-mail subjects shorten before open rows drop; Mail since rows fill the remaining room, and dropped rows get a count per category.
 
 After root compaction, the plugin waits for a successful idle session and queues a wake-up follow-up.
 The follow-up is suppressed by user input, including queued input, an assistant reply after compaction, a superseding compaction, or a failure or non-shutdown interruption between the compaction request and idle.

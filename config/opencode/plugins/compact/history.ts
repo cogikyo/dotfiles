@@ -14,7 +14,8 @@ export type Entry =
   | { kind: "user"; id: string; seq: number; at: number; text: string; files: number }
   | { kind: "answer"; id: string; seq: number; at: number; text: string }
   | { kind: "assistant"; id: string; seq: number; at: number; finish?: string; parts: readonly Part[] }
-  | { kind: "idle"; id: string; seq: number; at: number; outcome?: string };
+  | { kind: "idle"; id: string; seq: number; at: number; outcome?: string }
+  | { kind: "compaction"; id: string; seq: number; at: number };
 
 type Row = {
   seq: number;
@@ -47,7 +48,8 @@ const rows = `
   FROM session_message m
   WHERE m.session_id = ?1 AND (m.type IN ('user', 'assistant', 'idle') OR (m.type = 'synthetic'
     AND json_extract(m.data, '$.metadata.source') = 'question'
-    AND json_extract(m.data, '$.metadata.state') = 'answered'))
+    AND json_extract(m.data, '$.metadata.state') = 'answered')
+    OR (m.type = 'compaction' AND json_extract(m.data, '$.status') = 'completed'))
   ORDER BY m.seq`;
 
 function entry(row: Row): Entry {
@@ -55,6 +57,7 @@ function entry(row: Row): Entry {
   if (row.type === "user") return { ...base, kind: "user", text: row.text ?? "", files: row.files ?? 0 };
   if (row.type === "synthetic") return { ...base, kind: "answer", text: row.text ?? "" };
   if (row.type === "idle") return { ...base, kind: "idle", outcome: row.outcome ?? undefined };
+  if (row.type === "compaction") return { ...base, kind: "compaction" };
   const parts = Schema.decodeUnknownSync(Parts)(row.parts ?? "[]").filter(Schema.is(Part));
   return { ...base, kind: "assistant", finish: row.finish ?? undefined, parts };
 }

@@ -28,7 +28,7 @@ export const Mail = Schema.Struct({
 export type Mail = typeof Mail.Type;
 export type Kind = Mail["kind"];
 
-export const Letter = Schema.Struct({ mail: Mail, parked: Schema.Boolean });
+export const Letter = Schema.Struct({ mail: Mail, parked: Schema.Boolean, delivered: Schema.optional(Schema.Number) });
 export type Letter = typeof Letter.Type;
 
 export const Ledger = Schema.Struct({

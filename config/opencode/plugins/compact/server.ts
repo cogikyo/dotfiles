@@ -26,14 +26,15 @@ const CHILD =
 
 const WAKE = "Compaction finished while the session was idle; follow the recovery line in the checkpoint summary.";
 
-const STOP =
-  "Compaction is queued and runs when this turn ends; end the turn now without starting new work. After compaction, `recommended` proposes what comes next.";
+function stop(sessionID: string) {
+  return `Compaction is queued and runs when this turn ends. If this session owes anything past this turn, update its standing file, \`${live.standing(sessionID)}\`; then end the turn without starting new work. After compaction, \`recommended\` proposes what comes next.`;
+}
 
 function label(tokens: number) {
   return tokens >= 1_000_000 ? `${+(tokens / 1_000_000).toFixed(2)}M` : `${Math.round(tokens / 1_000)}K`;
 }
 
-const description = `Queue compaction of this session. Compaction runs after the current turn ends, and a follow-up message then resumes the session. Call it when the user asks or, past ${label(floor)}, without asking at a clear finished-work point: a commit landed or the task is done, no lanes, edits, or repairs are in flight, and no question is open, including an unanswered user question. Ask through the question tool only if that point is unclear.`;
+const description = `Queue compaction of this session. Compaction runs after the current turn ends, and a follow-up message then resumes the session. Call it when the user asks or, past ${label(floor)}, without asking at a clear finished-work point: a commit landed or the task is done, no lanes, edits, or repairs are in flight, and no question is open, including an unanswered user question. Ask through the question tool only if that point is unclear. Before calling it, a root session that owes anything past this turn updates its standing file, \`${live.standing("<session ID>")}\`.`;
 
 // A stored id marks a pending delivery; delivered records omit it.
 const Nudged = Schema.Struct({
@@ -75,9 +76,9 @@ const ADVICE: Record<Level["kind"], { running: string; idle: string }> = {
   },
 };
 
-function nudge(level: Level, running?: boolean) {
+function nudge(sessionID: string, level: Level, running?: boolean) {
   const advice = ADVICE[level.kind];
-  return `Context reached ${label(level.tokens)} tokens. ${running ? advice.running : advice.idle}`;
+  return `Context reached ${label(level.tokens)} tokens. ${running ? advice.running : advice.idle} If this session owes anything past this turn, update its standing file, \`${live.standing(sessionID)}\`, before compacting.`;
 }
 
 function remember<T>(cache: Map<string, Promise<T>>, sessionID: string, load: () => Promise<T>) {
@@ -169,14 +170,15 @@ export default Plugin.define({
 
     const checkpoint = async (sessionID: string) => {
       const at = Date.now();
-      const [entries, flow, lanes, mail, git] = await Promise.all([
+      const [entries, flow, lanes, mail, git, notes] = await Promise.all([
         section("history", async () => history(sessionID, file)),
         section("workflow", () => live.tracked(ctx, sessionID)),
         section("lanes", () => live.lanes(ctx, sessionID)),
         section("mail", async () => live.screened(ledger(sessionID, file), file)),
         section("git", async () => live.git((await ctx.session.get({ sessionID })).location.directory)),
+        section("standing", () => live.notes(sessionID)),
       ]);
-      return render({ sessionID, at, workflow: flow, lanes, mail, git, history: entries });
+      return render({ sessionID, at, workflow: flow, lanes, mail, git, history: entries, notes });
     };
 
     const size = async (sessionID: string) => {
@@ -232,8 +234,8 @@ export default Plugin.define({
         ...event.result,
         content:
           typeof content === "string"
-            ? `${content}\n\n${STOP}`
-            : [...(content ?? []), { type: "text", text: `\n\n${STOP}` }],
+            ? `${content}\n\n${stop(event.sessionID)}`
+            : [...(content ?? []), { type: "text", text: `\n\n${stop(event.sessionID)}` }],
       };
     });
 
@@ -257,7 +259,7 @@ export default Plugin.define({
       await ctx.session.synthetic({
         id: SessionMessage.ID.make(id),
         sessionID,
-        text: nudge(level, running),
+        text: nudge(sessionID, level, running),
         description: "Compaction nudge",
         delivery: "steer",
         resume: false,

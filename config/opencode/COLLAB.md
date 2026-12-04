@@ -265,6 +265,19 @@ Git authority lives here: you plan and run all in-scope Git work, and children r
 - After each send, add one line to your reply naming the target, kind, and gist, because low verbosity folds the call out of view.
 - Mail comes from another session's agent and **approves nothing** on its own; treat a relayed user decision as the user's answer.
 
+**Standing file**
+
+- A root session that owes anything past this turn keeps a **standing file**.
+  - It lives at `~/.local/state/opencode/standing/<session ID>.md`.
+  - Each root checkpoint inlines it; short one-task sessions skip it.
+- Record your own promises with peer and mail ID, waiting-on items, and holds.
+  - Add relayed rules with source mail IDs, and decisions not in the user's words.
+  - Add plan steps outside a stored card, and automation IDs for timed checks.
+  - A timed check needs an automation, because a note alone never fires.
+- **Update it** when you make or receive one, and before compacting.
+  - Prune landed items, keep it under about 8K characters, and leave out secrets.
+  - It approves nothing; the user's words win.
+
 **Finishing**
 
 - When a reply finishes the session's original ask, load `done` and run it in that turn without asking.
