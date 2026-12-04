@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,16 +19,12 @@ import (
 	"dotfiles/cmds/internal/hyprd/wm"
 )
 
-const (
-	sessionWindowTimeout       = 15 * time.Second
-	sessionBrowserClaimTimeout = 5 * time.Second
-)
+const sessionWindowTimeout = 15 * time.Second
 
 // Layout opens and arranges per-workspace sessions defined in config.
 type Layout struct {
-	hypr                  *hypr.Client
-	state                 *state.State
-	batchRestoredBrowsers map[string]struct{}
+	hypr  *hypr.Client
+	state *state.State
 }
 
 func NewLayout(h *hypr.Client, s *state.State) *Layout {
@@ -157,9 +154,15 @@ func (l *Layout) openSession(s config.Session) (string, error) {
 		return "", err
 	}
 
+	b := browser.NewBrowser(l.hypr, l.state)
+	preservedBrowserAddr := ""
+	if s.Browser.Snapshot != "" {
+		preservedBrowserAddr = b.TrackedWindowAddress(s.Browser.Snapshot)
+	}
+
 	for _, c := range clients {
 		if c.Workspace.ID == s.Workspace && !c.Pinned && !windows.IsIgnored(c.Class) {
-			if preserveSessionBrowserWindow(s, c) {
+			if preservedBrowserAddr != "" && c.Address == preservedBrowserAddr {
 				continue
 			}
 			if err := l.hypr.CloseWindow(c.Address); err != nil {
@@ -179,18 +182,27 @@ func (l *Layout) openSession(s config.Session) (string, error) {
 			return "", err
 		}
 		roles := []string{s.Name}
+		browserAddr := ""
 
-		if s.Browser.Snapshot != "" || len(s.Browser.AllURLs()) > 0 {
-			if err := l.launchSessionBrowser(s); err != nil {
+		if s.Browser.Snapshot != "" {
+			addr, err := b.EnsureSessionWindow(s.Browser.Snapshot, s.Workspace)
+			if err != nil {
 				return "", err
 			}
-			roles = append(roles, "browser")
+			browserAddr = addr
+			roles = appendUniqueRole(roles, "browser")
+		}
+		if s.Layout.Master != "" {
+			roles = appendUniqueRole(roles, s.Layout.Master)
 		}
 		if s.Layout.Slave != "" {
-			roles = append(roles, s.Layout.Slave)
+			roles = appendUniqueRole(roles, s.Layout.Slave)
+		}
+		if s.Layout.Shadow != "" {
+			roles = appendUniqueRole(roles, s.Layout.Shadow)
 		}
 
-		windowsByRole := l.waitForSessionRoles(s, roles, sessionWindowTimeout)
+		windowsByRole := l.waitForSessionRoles(s, roles, browserAddr, sessionWindowTimeout)
 		if err := l.arrangeCommand(s, windowsByRole); err != nil {
 			return "", err
 		}
@@ -200,15 +212,18 @@ func (l *Layout) openSession(s config.Session) (string, error) {
 		return "", fmt.Errorf("session %q has no body or command", s.Name)
 	}
 
+	browserAddr := ""
 	for _, name := range s.Body {
 		tbw, ok := config.ThreeBody[name]
 		if !ok {
 			return "", fmt.Errorf("session %q references unknown three-body window %q", s.Name, name)
 		}
 		if name == "browser" || strings.Contains(strings.ToLower(tbw.Class), "firefox") {
-			if err := l.launchSessionBrowser(s); err != nil {
+			addr, err := b.EnsureSessionWindow(s.Browser.Snapshot, s.Workspace)
+			if err != nil {
 				return "", err
 			}
+			browserAddr = addr
 			continue
 		}
 
@@ -217,7 +232,7 @@ func (l *Layout) openSession(s config.Session) (string, error) {
 			return "", err
 		}
 	}
-	windowsByRole := l.waitForSessionRoles(s, s.Body, sessionWindowTimeout)
+	windowsByRole := l.waitForSessionRoles(s, s.Body, browserAddr, sessionWindowTimeout)
 	if err := l.arrangeBody(s, windowsByRole); err != nil {
 		return "", err
 	}
@@ -227,7 +242,11 @@ func (l *Layout) openSession(s config.Session) (string, error) {
 func (l *Layout) arrangeCommand(s config.Session, windowsByRole map[string]*hypr.Window) error {
 	l.state.LockLayout()
 	defer l.state.UnlockLayout()
-	if commandWindow := windowsByRole[s.Name]; commandWindow != nil {
+	if s.Layout.Shadow != "" {
+		if err := l.arrangeThreeBody(s, windowsByRole); err != nil {
+			return err
+		}
+	} else if commandWindow := windowsByRole[s.Name]; commandWindow != nil {
 		slave := cmp.Or(windowsByRole[s.Layout.Slave], windowsByRole["browser"])
 		if err := l.arrangePair(s, commandWindow, slave); err != nil {
 			return err
@@ -306,34 +325,6 @@ func (l *Layout) withSessionLaunchEnv(s config.Session, bodyName, cmd, homeDir s
 	return fmt.Sprintf("env %s %s", strings.Join(env, " "), cmd)
 }
 
-func (l *Layout) launchSessionBrowser(s config.Session) error {
-	b := browser.NewBrowser(l.hypr, l.state)
-
-	if b.UsesExactRestore(s.Browser) {
-		if l.browserRestoredInBatch(s.Name) {
-			return l.claimBrowserWindow(b, s)
-		}
-		open, err := b.LayoutWindowIsOpen(s.Browser.Snapshot)
-		if err != nil {
-			return err
-		}
-		if open {
-			return l.claimBrowserWindow(b, s)
-		}
-
-		cfg := s.Browser
-		cfg.Force = true
-		if _, err := b.RestoreConfiguredSnapshot(cfg, false); err != nil {
-			return err
-		}
-		if err := l.claimBrowserWindow(b, s); err != nil {
-			fmt.Fprintf(os.Stderr, "layout: claim browser window for %s: %v\n", s.Name, err)
-		}
-		return nil
-	}
-	return fmt.Errorf("session %q browser layout requires exact browser snapshot restore", s.Name)
-}
-
 func validateSessionBrowser(s config.Session) error {
 	if !sessionUsesBrowser(s) {
 		return nil
@@ -341,21 +332,14 @@ func validateSessionBrowser(s config.Session) error {
 	if strings.TrimSpace(s.Browser.Snapshot) == "" {
 		return fmt.Errorf("session %q browser layout requires explicit browser snapshot config", s.Name)
 	}
-	if !(&browser.Browser{}).UsesExactRestore(s.Browser) {
-		return fmt.Errorf("session %q browser layout requires exact browser snapshot restore", s.Name)
-	}
 	return nil
-}
-
-func validateBrowserBody(s config.Session) error {
-	return validateSessionBrowser(s)
 }
 
 func sessionUsesBrowser(s config.Session) bool {
 	if sessionBodyHasBrowser(s) {
 		return true
 	}
-	return s.Command != "" && (s.Browser.Snapshot != "" || len(s.Browser.AllURLs()) > 0)
+	return s.Command != "" && s.Browser.Snapshot != ""
 }
 
 func sessionBodyHasBrowser(s config.Session) bool {
@@ -371,27 +355,11 @@ func sessionBodyHasBrowser(s config.Session) bool {
 	return false
 }
 
-func preserveSessionBrowserWindow(s config.Session, c hypr.Window) bool {
-	if s.Browser.Snapshot == "" || !sessionFirefoxWindow(c) {
-		return false
+func appendUniqueRole(roles []string, role string) []string {
+	if role == "" || slices.Contains(roles, role) {
+		return roles
 	}
-	return browser.SnapshotMatchesWindowTitle(s.Browser.Snapshot, c.Title)
-}
-
-func sessionFirefoxWindow(c hypr.Window) bool {
-	return strings.Contains(strings.ToLower(c.Class), "firefox") || strings.Contains(strings.ToLower(c.InitialClass), "firefox")
-}
-
-func (l *Layout) markBatchRestoredBrowsers(sessions []config.Session) {
-	l.batchRestoredBrowsers = make(map[string]struct{}, len(sessions))
-	for _, session := range sessions {
-		l.batchRestoredBrowsers[session.Name] = struct{}{}
-	}
-}
-
-func (l *Layout) browserRestoredInBatch(name string) bool {
-	_, ok := l.batchRestoredBrowsers[name]
-	return ok
+	return append(roles, role)
 }
 
 func (l *Layout) execOnWorkspace(workspace int, cmd string) error {
@@ -401,24 +369,7 @@ func (l *Layout) execOnWorkspace(workspace int, cmd string) error {
 	return nil
 }
 
-func (l *Layout) claimBrowserWindow(b *browser.Browser, s config.Session) error {
-	deadline := time.Now().Add(sessionBrowserClaimTimeout)
-	var lastErr error
-	for time.Now().Before(deadline) {
-		l.state.LockLayout()
-		err := b.ClaimWindowForSnapshot(s.Browser.Snapshot, s.Workspace)
-		l.state.UnlockLayout()
-		if err == nil {
-			return nil
-		} else {
-			lastErr = err
-		}
-		time.Sleep(250 * time.Millisecond)
-	}
-	return lastErr
-}
-
-func (l *Layout) waitForSessionRoles(s config.Session, roles []string, timeout time.Duration) map[string]*hypr.Window {
+func (l *Layout) waitForSessionRoles(s config.Session, roles []string, browserAddr string, timeout time.Duration) map[string]*hypr.Window {
 	found := make(map[string]*hypr.Window)
 	deadline := time.Now().Add(timeout)
 	for {
@@ -433,7 +384,7 @@ func (l *Layout) waitForSessionRoles(s config.Session, roles []string, timeout t
 					if c.Workspace.ID != s.Workspace || c.Pinned || windows.IsIgnored(c.Class) {
 						continue
 					}
-					if l.matchesRole(s, c, role) {
+					if l.matchesRole(s, c, role, browserAddr) {
 						found[role] = c
 						break
 					}
@@ -450,9 +401,12 @@ func (l *Layout) waitForSessionRoles(s config.Session, roles []string, timeout t
 	}
 }
 
-func (l *Layout) matchesRole(s config.Session, w *hypr.Window, role string) bool {
+func (l *Layout) matchesRole(s config.Session, w *hypr.Window, role, browserAddr string) bool {
 	if role == "browser" {
-		return strings.Contains(strings.ToLower(w.Class), "firefox")
+		if browserAddr != "" {
+			return w.Address == browserAddr
+		}
+		return browser.IsFirefoxWindow(*w)
 	}
 	if tbw, ok := config.ThreeBody[role]; ok {
 		return windows.MatchesTarget(w, tbw.Class, tbw.Title)
@@ -584,11 +538,19 @@ func (l *Layout) initialRoles(s config.Session) (master, slave, shadow string) {
 	master = s.Layout.Master
 	slave = s.Layout.Slave
 	shadow = s.Layout.Shadow
-	if master == "" && len(s.Body) > 0 {
-		master = s.Body[0]
+	if master == "" {
+		if s.Command != "" {
+			master = s.Name
+		} else if len(s.Body) > 0 {
+			master = s.Body[0]
+		}
 	}
-	if slave == "" && len(s.Body) > 1 {
-		slave = s.Body[1]
+	if slave == "" {
+		if s.Command != "" && s.Browser.Snapshot != "" {
+			slave = "browser"
+		} else if len(s.Body) > 1 {
+			slave = s.Body[1]
+		}
 	}
 	if shadow == "" && len(s.Body) > 2 {
 		shadow = s.Body[2]

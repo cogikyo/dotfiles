@@ -1,0 +1,19 @@
+name: slack
+workspace: 1
+selected: 1
+tabs:
+    - group: leadpier
+      color: green
+      tabs:
+        - url: https://git.linecode.dev/
+          title: cullyn - Dashboard - Linecode
+        - url: https://beta.leadpier.com/dashboard
+          title: LeadPier (2) | Dashboard
+    - group: chat
+      color: yellow
+      collapsed: true
+      tabs:
+        - url: https://web.telegram.org/k/
+          title: Telegram Web
+        - url: https://messages.google.com/web/u/0/conversations
+          title: 'Google Messages for web: Conversations'

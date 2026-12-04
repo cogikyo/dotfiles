@@ -360,7 +360,7 @@ func (e *EventLoop) autoPark(data string) {
 	addr, rest, _ := strings.Cut(data, ",")
 	name, _, _ := strings.Cut(rest, ",")
 	wsID, err := strconv.Atoi(name)
-	if err != nil || wsID < 1 || wsID > 5 || e.state.Arranging(wsID) || e.state.GetMonocle(wsID) != nil {
+	if err != nil || wsID < 1 || wsID > 5 || e.state.Arranging(wsID) || e.state.SpawningBrowser() || e.state.GetMonocle(wsID) != nil {
 		return
 	}
 	addr = hexAddress(addr)

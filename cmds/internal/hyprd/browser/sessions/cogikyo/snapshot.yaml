@@ -1,0 +1,13 @@
+name: cogikyo
+workspace: 4
+selected: 1
+tabs:
+    - group: cogikyo
+      color: blue
+      tabs:
+        - url: https://dash.cogikyo.com/
+          title: https://dash.cogikyo.com/
+        - url: https://lab.cogikyo.com/
+          title: Status
+        - url: https://wiki.cogikyo.com/anatomy
+          title: Anatomy

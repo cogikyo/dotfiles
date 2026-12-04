@@ -235,40 +235,51 @@ Known apps use tinted single-color SVG icons from `config/quickshell/lock/icons/
 ### Browser
 
 ```bash
-hyprd browser windows [--all]
-hyprd browser snapshot <name> [active|largest|index]
-hyprd browser show <name>
-hyprd browser hypr <name>
-hyprd browser restore <name> [--force] [--dry-run]
 hyprd browser launch
+hyprd browser open <url>
+hyprd browser windows [--all]
+hyprd browser snapshot [--all | <name> [active|ws<N>|largest|index]]
+hyprd browser show <name>
+hyprd browser restore <name> [--force] [--group <name>] [--ws <n>] [--dry-run]
 ```
 
-Browser snapshots are the Firefox layout primitive for sessions. The normal flow is:
+Browser snapshots are the Firefox layout primitive for sessions.
+Each workspace session gets one Firefox window, and all windows share the default Firefox Developer Edition profile, with its cookies, logins, extensions, and shortcuts.
+The normal flow is:
 
-1. Arrange the Firefox window how you want it.
-2. Save it with `hyprd browser snapshot <name>`; use `largest` or a numeric window index if the active window is not the one you want.
-3. Reference it in `cmds/config/hyprd.yaml` as `browser: <name>`.
-4. Open the session with `hyprd layout <session>` or let `hyprd init` restore init sessions at boot.
+1. Arrange the Firefox window and its tab groups.
+2. Save it with `hyprd browser snapshot <name>`, or save every configured workspace window with `hyprd browser snapshot --all`.
+3. Reference it in `cmds/config/hyprd.yaml` as `browser: <name>`, shorthand for `browser: {snapshot: <name>}`.
+4. Open the session with `hyprd layout <session>`, or let `hyprd init` open all init sessions at boot.
 
-`browser: <name>` is shorthand for an exact restore of that snapshot.
-Session layouts require an explicit snapshot and exact restore; a URL-only browser map is invalid.
+Session layouts that use a browser require an explicit snapshot.
+A snapshot lives in `browser/sessions/<name>/snapshot.yaml`.
+Its `tabs` list holds loose URLs and `group:` blocks in tab-bar order, after an optional `pinned` list.
 
 Command meanings:
 
-- `windows` lists Firefox windows from the sessionstore; without `--all`, trivial/new-tab windows are filtered out.
-- `snapshot` writes a named snapshot under `browser/sessions/` from the selected Firefox window. Selectors are `active`, `largest`, or a 1-based window index.
-- `show` prints the saved snapshot YAML summary.
-- `hypr` prints a launch config generated from the snapshot; mostly useful for inspection now that session config can use `browser: <name>`.
-- `restore` adds the snapshot as a window in the main Firefox profile. Use `--force` when Firefox is running.
-- `launch` clears the profile sessionstore and opens a clean new-tab window; this is used internally by the three-body browser command for non-snapshot launches.
+- `launch` restores the active session's snapshot, and fails if that restore fails.
+  - Without a snapshot, it opens a new-tab window; `hyprd three-body browser` uses it.
+- `open` opens a URL in the current workspace's Firefox, swapping a parked shadow into view first.
+  - When the workspace has no Firefox, it opens a new window instead of using another workspace's.
+- `windows` lists live windows with workspace, layout tag, tab count, and groups.
+  - Without `--all`, it hides single-tab blank or new-tab windows.
+- `snapshot` saves a live window to its `snapshot.yaml` and tags the window with the snapshot name.
+  - The default `active` selector takes the focused Firefox, else the current workspace's, including a parked shadow.
+  - `ws<N>` and `--all` prefer the window already tracked for that snapshot.
+  - `--all` saves one window for each workspace whose session configures a snapshot.
+  - When the window has tab groups, only grouped tabs are saved.
+  - Capture strips HTTP(S) query strings and fragments so restored tabs load app defaults.
+- `show` prints the saved `snapshot.yaml`.
+- `restore` opens the snapshot as a new window, or moves its open window to the target workspace.
+  - `--force` resets the open window in place, and `--group <name>` replaces or adds one tab group in it.
+  - `--ws <n>` overrides the target workspace, and `--dry-run` reports the action without taking it.
 
-Snapshots taken from the active Firefox window record its home workspace.
-`browser restore` claims that window there; edit its `snapshot.yaml` `workspace` value to change the destination.
-
-All snapshots share the main Firefox profile, including cookies, logins, extensions, and shortcuts.
-Each snapshot remains isolated as a separate Firefox window with its own pinned tabs, groups, and tabs.
-Opening a layout while Firefox runs stops and relaunches Firefox, preserving existing windows and adding the requested snapshot window.
-Opening a layout reuses an existing Firefox window when its selected tab title already matches the snapshot.
+hyprd drives Firefox through a user-only Unix socket at `$XDG_RUNTIME_DIR/hyprd-firefox.sock`, served by `system/usr/lib/firefox-developer-edition/firefox.cfg`.
+The bridge starts only when `hyprd.ipc.enabled` is set, as `config/firefox/user.js` does, and skips headless and OpenCode agent profiles.
+`windows` and `snapshot` fail when the bridge is down.
+`restore` starts Firefox when hyprd's profile is not running, fails when Firefox runs without the bridge, and never restarts Firefox.
+hyprd tracks restored windows by Hyprland address and Firefox window ID, so page-title changes do not lose them; title matching only pairs untracked windows.
 
 ### Dictation
 

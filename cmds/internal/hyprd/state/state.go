@@ -18,21 +18,23 @@ type State struct {
 	mu     sync.RWMutex
 	layout sync.Mutex
 
-	Workspace          int                     `json:"workspace"`
-	OccupiedWorkspaces []int                   `json:"occupied_workspaces"`
-	Hidden             map[string]*HiddenState `json:"hidden,omitempty"`
-	DisplacedMasters   map[int]string          `json:"displaced_masters,omitempty"`
-	ThreeBody          map[int]*ThreeBodyState `json:"three_body,omitempty"`
-	ProjectPaths       map[int]string          `json:"project_paths,omitempty"`
-	Monocle            map[int]*MonocleState   `json:"monocle,omitempty"`
-	SplitMarks         map[int]SplitMark       `json:"split_marks,omitempty"`
-	ActiveSessions     map[int]string          `json:"active_sessions,omitempty"`
-	ScreenShare        bool                    `json:"screen_share"`
-	BrowserQA          []BrowserQAWindow       `json:"browser_qa"`
-	pendingLaunches    map[string]time.Time    `json:"-"`
-	arranging          map[int]bool            `json:"-"`
-	arrival            string                  `json:"-"`
-	arrivalWS          int                     `json:"-"`
+	Workspace          int                            `json:"workspace"`
+	OccupiedWorkspaces []int                          `json:"occupied_workspaces"`
+	Hidden             map[string]*HiddenState        `json:"hidden,omitempty"`
+	DisplacedMasters   map[int]string                 `json:"displaced_masters,omitempty"`
+	ThreeBody          map[int]*ThreeBodyState        `json:"three_body,omitempty"`
+	ProjectPaths       map[int]string                 `json:"project_paths,omitempty"`
+	Monocle            map[int]*MonocleState          `json:"monocle,omitempty"`
+	SplitMarks         map[int]SplitMark              `json:"split_marks,omitempty"`
+	ActiveSessions     map[int]string                 `json:"active_sessions,omitempty"`
+	ScreenShare        bool                           `json:"screen_share"`
+	BrowserQA          []BrowserQAWindow              `json:"browser_qa"`
+	BrowserLayouts     map[string]BrowserLayoutWindow `json:"browser_layouts,omitempty"`
+	pendingLaunches    map[string]time.Time           `json:"-"`
+	arranging          map[int]bool                   `json:"-"`
+	spawningBrowser    int                            `json:"-"`
+	arrival            string                         `json:"-"`
+	arrivalWS          int                            `json:"-"`
 	display            Display
 	config             *config.HyprConfig
 }
@@ -49,6 +51,7 @@ func NewState(cfg *config.HyprConfig) *State {
 		SplitMarks:         make(map[int]SplitMark),
 		ActiveSessions:     make(map[int]string),
 		BrowserQA:          []BrowserQAWindow{},
+		BrowserLayouts:     make(map[string]BrowserLayoutWindow),
 		pendingLaunches:    make(map[string]time.Time),
 		arranging:          make(map[int]bool),
 		config:             cfg,
@@ -230,6 +233,9 @@ func (s *State) Restore(data []byte) error {
 	}
 	if snap.ActiveSessions != nil {
 		s.ActiveSessions = snap.ActiveSessions
+	}
+	if snap.BrowserLayouts != nil {
+		s.BrowserLayouts = snap.BrowserLayouts
 	}
 	if s.pendingLaunches == nil {
 		s.pendingLaunches = make(map[string]time.Time)

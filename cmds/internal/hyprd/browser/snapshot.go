@@ -2,16 +2,11 @@ package browser
 
 import (
 	"cmp"
-	"dotfiles/cmds/internal/config"
-	"dotfiles/cmds/internal/hyprd/hypr"
-	"dotfiles/cmds/internal/hyprd/windows"
-	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
-	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -19,46 +14,434 @@ import (
 
 var snapshotNamePattern = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
-type browserWindowSummary struct {
-	browserSnapshotWindow `yaml:",inline"`
-	Browser               config.BrowserConfig `yaml:"-"`
-	Tabs                  []browserTabSummary  `yaml:"-"`
+// Snapshot is the single-source declarative definition of one Firefox window.
+type Snapshot struct {
+	Name      string         `yaml:"name"`
+	Workspace int            `yaml:"workspace,omitempty"`
+	Selected  int            `yaml:"selected,omitempty"`
+	Pinned    []SnapshotTab  `yaml:"pinned,omitempty"`
+	Tabs      []SnapshotItem `yaml:"tabs,omitempty"`
 }
 
-type browserTabSummary struct {
-	Position   int    `yaml:"position"`
-	Title      string `yaml:"title,omitempty"`
-	URL        string `yaml:"url,omitempty"`
-	Pinned     bool   `yaml:"pinned,omitempty"`
-	Hidden     bool   `yaml:"hidden,omitempty"`
-	GroupID    string `yaml:"group_id,omitempty"`
-	Group      string `yaml:"group,omitempty"`
-	GroupColor string `yaml:"group_color,omitempty"`
-	Collapsed  bool   `yaml:"collapsed,omitempty"`
+// SnapshotTab represents a single tab URL with an optional display title.
+// In YAML it accepts either a bare URL string or a {url, title} mapping.
+type SnapshotTab struct {
+	URL   string `yaml:"url"`
+	Title string `yaml:"title,omitempty"`
 }
 
-type browserSnapshotSummary struct {
-	Name      string                `yaml:"name"`
-	Workspace int                   `yaml:"workspace,omitempty"`
-	Window    browserSnapshotWindow `yaml:"window"`
-	Browser   config.BrowserConfig  `yaml:"browser"`
-	Tabs      []browserTabSummary   `yaml:"tabs,omitempty"`
+func (t *SnapshotTab) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		t.URL = strings.TrimSpace(value.Value)
+		return nil
+	}
+	type rawTab SnapshotTab
+	var raw rawTab
+	if err := value.Decode(&raw); err != nil {
+		return err
+	}
+	raw.URL = strings.TrimSpace(raw.URL)
+	*t = SnapshotTab(raw)
+	return nil
 }
 
-type browserSnapshotWindow struct {
-	SelectedTab          int    `yaml:"selected_tab"`
-	TabCount             int    `yaml:"tab_count"`
-	GroupCount           int    `yaml:"group_count"`
-	SelectedTitle        string `yaml:"selected_title,omitempty"`
-	SelectedURL          string `yaml:"selected_url,omitempty"`
-	HyprOrderMatchesTabs bool   `yaml:"hypr_order_matches_tabs"`
+// SnapshotItem is either a loose tab (URL set) or a tab group (Group set) in tab-bar order.
+// In YAML it accepts a bare URL string, a {url, title} tab, or a {group, color, collapsed, tabs} group.
+type SnapshotItem struct {
+	URL       string        `yaml:"url,omitempty"`
+	Title     string        `yaml:"title,omitempty"`
+	Group     string        `yaml:"group,omitempty"`
+	Color     string        `yaml:"color,omitempty"`
+	Collapsed bool          `yaml:"collapsed,omitempty"`
+	Tabs      []SnapshotTab `yaml:"tabs,omitempty"`
 }
 
-func (b *Browser) writeSnapshot(name string, _ firefoxProfile, windowIndex, workspace int, store *firefoxSessionStore) (string, error) {
-	slug, err := slugifySnapshotName(name)
+func (i SnapshotItem) IsGroup() bool {
+	return strings.TrimSpace(i.Group) != ""
+}
+
+func (i *SnapshotItem) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		i.URL = strings.TrimSpace(value.Value)
+		return nil
+	}
+	type rawItem SnapshotItem
+	var raw rawItem
+	if err := value.Decode(&raw); err != nil {
+		return err
+	}
+	raw.URL = strings.TrimSpace(raw.URL)
+	raw.Group = strings.TrimSpace(raw.Group)
+	*i = SnapshotItem(raw)
+	return nil
+}
+
+// UnmarshalSnapshot parses a declarative snapshot.yaml.
+func UnmarshalSnapshot(data []byte) (Snapshot, error) {
+	var snap Snapshot
+	if err := yaml.Unmarshal(data, &snap); err != nil {
+		return Snapshot{}, err
+	}
+	return snap, nil
+}
+
+// SnapshotFromIPCTabs converts a live Firefox tab list into a Snapshot, skipping hidden tabs.
+func SnapshotFromIPCTabs(name string, workspace, selected int, tabs []ipcTab) Snapshot {
+	snap := Snapshot{
+		Name:      name,
+		Workspace: workspace,
+	}
+
+	var (
+		pinnedTabs   []SnapshotTab
+		unpinnedTabs []ipcTab
+		oldToNew     = make(map[int]int, len(tabs))
+	)
+	for i, tab := range tabs {
+		if tab.Hidden || strings.TrimSpace(tab.URL) == "" {
+			continue
+		}
+		if tab.Pinned {
+			pinnedTabs = append(pinnedTabs, SnapshotTab{URL: tab.URL, Title: tab.Title})
+			oldToNew[i+1] = len(pinnedTabs)
+		} else {
+			unpinnedTabs = append(unpinnedTabs, tab)
+			// Final index filled in once pinned count is known.
+			oldToNew[i+1] = -len(unpinnedTabs)
+		}
+	}
+
+	for oldIdx, mapped := range oldToNew {
+		if mapped < 0 {
+			oldToNew[oldIdx] = len(pinnedTabs) + (-mapped)
+		}
+	}
+
+	snap.Pinned = pinnedTabs
+
+	var (
+		items       []SnapshotItem
+		lastGroupID string
+	)
+	for _, tab := range unpinnedTabs {
+		entry := SnapshotTab{URL: tab.URL, Title: tab.Title}
+		if tab.GroupID != "" {
+			if len(items) > 0 && items[len(items)-1].IsGroup() && lastGroupID == tab.GroupID {
+				items[len(items)-1].Tabs = append(items[len(items)-1].Tabs, entry)
+				continue
+			}
+			lastGroupID = tab.GroupID
+			items = append(items, SnapshotItem{
+				Group:     cmp.Or(tab.Group, tab.GroupID),
+				Color:     tab.GroupColor,
+				Collapsed: tab.Collapsed,
+				Tabs:      []SnapshotTab{entry},
+			})
+			continue
+		}
+		lastGroupID = ""
+		items = append(items, SnapshotItem{URL: tab.URL, Title: tab.Title})
+	}
+	snap.Tabs = items
+
+	if mapped, ok := oldToNew[selected]; ok && mapped > 0 {
+		snap.Selected = mapped
+	} else if total, _ := snap.Stats(); total > 0 {
+		snap.Selected = 1
+	}
+
+	return snap
+}
+
+// FilterCapturedSnapshot drops loose and pinned tabs when the window has any tab group.
+// It also strips HTTP(S) query strings and fragments so restored tabs load app defaults.
+func FilterCapturedSnapshot(snap Snapshot) Snapshot {
+	hasGroups := false
+	for _, item := range snap.Tabs {
+		if item.IsGroup() && len(item.Tabs) > 0 {
+			hasGroups = true
+			break
+		}
+	}
+
+	out := Snapshot{
+		Name:      snap.Name,
+		Workspace: snap.Workspace,
+	}
+
+	if !hasGroups {
+		for _, p := range snap.Pinned {
+			if u := cleanSnapshotURL(p.URL); u != "" {
+				out.Pinned = append(out.Pinned, SnapshotTab{URL: u, Title: p.Title})
+			}
+		}
+	}
+
+	oldIdx := len(snap.Pinned)
+	newIdx := len(out.Pinned)
+	mappedSelected := 0
+	if !hasGroups && snap.Selected >= 1 && snap.Selected <= len(snap.Pinned) {
+		mappedSelected = snap.Selected
+	}
+
+	for _, item := range snap.Tabs {
+		if item.IsGroup() {
+			var cleanTabs []SnapshotTab
+			for _, t := range item.Tabs {
+				oldIdx++
+				if u := cleanSnapshotURL(t.URL); u != "" {
+					cleanTabs = append(cleanTabs, SnapshotTab{URL: u, Title: t.Title})
+					newIdx++
+					if oldIdx == snap.Selected {
+						mappedSelected = newIdx
+					}
+				}
+			}
+			if len(cleanTabs) > 0 {
+				out.Tabs = append(out.Tabs, SnapshotItem{
+					Group:     item.Group,
+					Color:     item.Color,
+					Collapsed: item.Collapsed,
+					Tabs:      cleanTabs,
+				})
+			}
+			continue
+		}
+
+		oldIdx++
+		if hasGroups {
+			continue
+		}
+		if u := cleanSnapshotURL(item.URL); u != "" {
+			newIdx++
+			if oldIdx == snap.Selected {
+				mappedSelected = newIdx
+			}
+			out.Tabs = append(out.Tabs, SnapshotItem{URL: u, Title: item.Title})
+		}
+	}
+
+	if mappedSelected > 0 {
+		out.Selected = mappedSelected
+	} else {
+		out.Selected = firstUncollapsedTabIndex(out)
+	}
+	return out
+}
+
+func firstUncollapsedTabIndex(s Snapshot) int {
+	idx := 0
+	for _, p := range s.Pinned {
+		if strings.TrimSpace(p.URL) != "" {
+			return 1
+		}
+	}
+	for _, item := range s.Tabs {
+		if item.IsGroup() {
+			for _, t := range item.Tabs {
+				if strings.TrimSpace(t.URL) == "" {
+					continue
+				}
+				idx++
+				if !item.Collapsed {
+					return idx
+				}
+			}
+			continue
+		}
+		if strings.TrimSpace(item.URL) != "" {
+			idx++
+			return idx
+		}
+	}
+	if idx > 0 {
+		return 1
+	}
+	return 0
+}
+
+func cleanSnapshotURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return raw
+	}
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	u.RawFragment = ""
+	return u.String()
+}
+
+// Stats returns the total tab count and non-empty group count in s.
+func (s Snapshot) Stats() (tabs, groups int) {
+	tabs += len(s.Pinned)
+	for _, item := range s.Tabs {
+		if item.IsGroup() {
+			n := 0
+			for _, t := range item.Tabs {
+				if strings.TrimSpace(t.URL) != "" {
+					n++
+				}
+			}
+			if n > 0 {
+				groups++
+				tabs += n
+			}
+		} else if strings.TrimSpace(item.URL) != "" {
+			tabs++
+		}
+	}
+	return tabs, groups
+}
+
+// GroupNames returns the ordered names of all non-empty tab groups in s.
+func (s Snapshot) GroupNames() []string {
+	var names []string
+	for _, item := range s.Tabs {
+		if item.IsGroup() && len(item.Tabs) > 0 {
+			names = append(names, item.Group)
+		}
+	}
+	return names
+}
+
+// FindGroup locates a tab group by case-insensitive name.
+func (s Snapshot) FindGroup(name string) (SnapshotItem, bool) {
+	want := strings.TrimSpace(name)
+	if want == "" {
+		return SnapshotItem{}, false
+	}
+	for _, item := range s.Tabs {
+		if item.IsGroup() && strings.EqualFold(item.Group, want) {
+			return item, true
+		}
+	}
+	return SnapshotItem{}, false
+}
+
+// ToWindowState builds the Firefox SessionStore window object applied by firefox.cfg.
+func (s Snapshot) ToWindowState() map[string]any {
+	var (
+		tabs             []map[string]any
+		groups           []map[string]any
+		firstUncollapsed int
+		groupNum         int
+	)
+
+	for _, p := range s.Pinned {
+		if strings.TrimSpace(p.URL) == "" {
+			continue
+		}
+		tabs = append(tabs, map[string]any{
+			"entries": []map[string]string{{"url": p.URL, "title": cmp.Or(p.Title, p.URL)}},
+			"index":   1,
+			"pinned":  true,
+		})
+		if firstUncollapsed == 0 {
+			firstUncollapsed = len(tabs)
+		}
+	}
+
+	for _, item := range s.Tabs {
+		if item.IsGroup() {
+			var valid []SnapshotTab
+			for _, t := range item.Tabs {
+				if strings.TrimSpace(t.URL) != "" {
+					valid = append(valid, t)
+				}
+			}
+			if len(valid) == 0 {
+				continue
+			}
+			groupNum++
+			gid := fmt.Sprintf("g-%d", groupNum)
+			groups = append(groups, map[string]any{
+				"id":        gid,
+				"name":      item.Group,
+				"color":     cmp.Or(item.Color, "blue"),
+				"collapsed": item.Collapsed,
+			})
+			for _, t := range valid {
+				tabs = append(tabs, map[string]any{
+					"entries": []map[string]string{{"url": t.URL, "title": cmp.Or(t.Title, t.URL)}},
+					"index":   1,
+					"groupId": gid,
+				})
+				if !item.Collapsed && firstUncollapsed == 0 {
+					firstUncollapsed = len(tabs)
+				}
+			}
+			continue
+		}
+
+		if strings.TrimSpace(item.URL) == "" {
+			continue
+		}
+		tabs = append(tabs, map[string]any{
+			"entries": []map[string]string{{"url": item.URL, "title": cmp.Or(item.Title, item.URL)}},
+			"index":   1,
+		})
+		if firstUncollapsed == 0 {
+			firstUncollapsed = len(tabs)
+		}
+	}
+
+	if len(tabs) == 0 {
+		tabs = append(tabs, map[string]any{
+			"entries": []map[string]string{{"url": firefoxNewtab + "/", "title": "New Tab"}},
+			"index":   1,
+		})
+	}
+
+	selected := s.Selected
+	if selected < 1 || selected > len(tabs) {
+		selected = cmp.Or(firstUncollapsed, 1)
+	}
+
+	window := map[string]any{
+		"tabs":     tabs,
+		"selected": selected,
+		"extData":  map[string]string{layoutExtDataKey: s.Name},
+	}
+	if len(groups) > 0 {
+		window["groups"] = groups
+	}
+	return window
+}
+
+func loadSnapshot(name string) (Snapshot, string, error) {
+	dir, err := resolveSnapshotDir(name)
+	if err != nil {
+		return Snapshot{}, "", err
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "snapshot.yaml"))
+	if err != nil {
+		return Snapshot{}, "", err
+	}
+	snap, err := UnmarshalSnapshot(data)
+	if err != nil {
+		return Snapshot{}, "", fmt.Errorf("parse snapshot %q: %w", name, err)
+	}
+	if snap.Name == "" {
+		slug, err := slugifySnapshotName(name)
+		if err != nil {
+			return Snapshot{}, "", err
+		}
+		snap.Name = slug
+	}
+	return snap, dir, nil
+}
+
+func writeSnapshotFile(snap Snapshot) (string, error) {
+	slug, err := slugifySnapshotName(snap.Name)
 	if err != nil {
 		return "", err
 	}
+	snap.Name = slug
 
 	root, err := repoSessionsRoot()
 	if err != nil {
@@ -68,365 +451,19 @@ func (b *Browser) writeSnapshot(name string, _ firefoxProfile, windowIndex, work
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-
-	windowSummary := summarizeFirefoxWindow(store.Windows[windowIndex])
-	summary := browserSnapshotSummary{
-		Name:      slug,
-		Workspace: workspace,
-		Window:    windowSummary.browserSnapshotWindow,
-		Browser:   windowSummary.Browser,
-		Tabs:      windowSummary.Tabs,
-	}
-
-	summaryData, err := yaml.Marshal(summary)
+	data, err := yaml.Marshal(snap)
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "snapshot.yaml"), summaryData, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "snapshot.yaml"), data, 0o644); err != nil {
 		return "", err
 	}
-
 	return dir, nil
 }
 
-// summarizeFirefoxWindow projects a session-store window into a launch-ready BrowserConfig.
-//
-// Pinned tabs go to Pinned, ungrouped visible to URLs, grouped to Groups.
-// HyprOrderMatchesTabs is true when URL-mode restore preserves the original tab order.
-func summarizeFirefoxWindow(window firefoxWindow) browserWindowSummary {
-	groupByID := make(map[string]firefoxGroup, len(window.Groups))
-	for _, group := range window.Groups {
-		groupByID[group.ID] = group
-	}
-
-	var summaryTabs []browserTabSummary
-	for i, tab := range window.Tabs {
-		entry := selectedEntry(tab)
-		groupID := tabGroupID(tab)
-		group := groupByID[groupID]
-		summaryTabs = append(summaryTabs, browserTabSummary{
-			Position:   i + 1,
-			Title:      entry.Title,
-			URL:        entry.URL,
-			Pinned:     tab.Pinned,
-			Hidden:     tab.Hidden,
-			GroupID:    groupID,
-			Group:      groupName(group, groupID),
-			GroupColor: group.Color,
-			Collapsed:  group.Collapsed,
-		})
-	}
-
-	browserCfg := config.BrowserConfig{}
-	groupURLs := map[string][]string{}
-	for _, tab := range summaryTabs {
-		if tab.Hidden || tab.URL == "" {
-			continue
-		}
-		switch {
-		case tab.Pinned:
-			browserCfg.Pinned = append(browserCfg.Pinned, tab.URL)
-		case tab.GroupID == "":
-			browserCfg.URLs = append(browserCfg.URLs, tab.URL)
-		default:
-			groupURLs[tab.GroupID] = append(groupURLs[tab.GroupID], tab.URL)
-		}
-	}
-
-	seenGroups := map[string]struct{}{}
-	for _, group := range window.Groups {
-		if group.ID == "" {
-			continue
-		}
-		seenGroups[group.ID] = struct{}{}
-		browserCfg.Groups = append(browserCfg.Groups, config.BrowserGroup{
-			Name:      groupName(group, group.ID),
-			Color:     group.Color,
-			Collapsed: group.Collapsed,
-			URLs:      groupURLs[group.ID],
-		})
-	}
-
-	for _, tab := range summaryTabs {
-		if tab.GroupID == "" {
-			continue
-		}
-		if _, ok := seenGroups[tab.GroupID]; ok {
-			continue
-		}
-		seenGroups[tab.GroupID] = struct{}{}
-		browserCfg.Groups = append(browserCfg.Groups, config.BrowserGroup{
-			Name: cmp.Or(tab.Group, tab.GroupID),
-			URLs: groupURLs[tab.GroupID],
-		})
-	}
-
-	var liveOrder []string
-	for _, tab := range summaryTabs {
-		if !tab.Hidden && tab.URL != "" {
-			liveOrder = append(liveOrder, tab.URL)
-		}
-	}
-
-	return browserWindowSummary{
-		browserSnapshotWindow: browserSnapshotWindow{
-			SelectedTab:          max(window.Selected, 1),
-			TabCount:             len(window.Tabs),
-			GroupCount:           len(window.Groups),
-			SelectedTitle:        selectedTabTitle(window),
-			SelectedURL:          selectedTabURL(window),
-			HyprOrderMatchesTabs: slices.Equal(browserCfg.AllURLs(), liveOrder),
-		},
-		Browser: browserCfg,
-		Tabs:    summaryTabs,
-	}
-}
-
-// SnapshotSelectedTitle returns the selected tab title from a named snapshot's metadata.
-func SnapshotSelectedTitle(name string) (string, error) {
-	dir, err := resolveSnapshotDir(name)
-	if err != nil {
-		return "", err
-	}
-	summary, err := readSnapshotSummary(dir)
-	if err != nil {
-		return "", err
-	}
-	return summary.Window.SelectedTitle, nil
-}
-
-// LayoutWindowTitles returns current and snapshot titles in live-match priority order.
-func (b *Browser) LayoutWindowTitles(name string) ([]string, error) {
-	dir, err := resolveSnapshotDir(name)
-	if err != nil {
-		return nil, err
-	}
-	summary, err := readSnapshotSummary(dir)
-	if err != nil {
-		return nil, err
-	}
-
-	current, found, liveErr := b.currentLayoutWindowTitle(summary.Name)
-	if liveErr != nil {
-		// A missing or mid-flush live session must retain the pre-stamp title behavior.
-		found = false
-	}
-	return layoutTitleCandidates(current, found, summary.Window.SelectedTitle), nil
-}
-
-func layoutTitleCandidates(current string, found bool, snapshot string) []string {
-	var titles []string
-	if found && strings.TrimSpace(current) != "" {
-		titles = append(titles, current)
-	}
-	if strings.TrimSpace(snapshot) != "" && (len(titles) == 0 || snapshot != titles[0]) {
-		titles = append(titles, snapshot)
-	}
-	return titles
-}
-
-func layoutTitleMatches(windowTitle string, titles []string) bool {
-	windowTitle = trimFirefoxTitle(windowTitle)
-	for _, title := range titles {
-		if titlesMatch(windowTitle, title) {
-			return true
-		}
-	}
-	return false
-}
-
-func layoutWindowForTitles(clients []hypr.Window, titles []string) (hypr.Window, bool) {
-	for _, title := range titles {
-		for _, client := range clients {
-			if IsFirefoxWindow(client) && titlesMatch(trimFirefoxTitle(client.Title), title) {
-				return client, true
-			}
-		}
-	}
-	return hypr.Window{}, false
-}
-
-func (b *Browser) layoutWindow(snapshot string) (hypr.Window, bool, error) {
-	if b.hypr == nil {
-		return hypr.Window{}, false, fmt.Errorf("no hyprland client")
-	}
-	titles, err := b.LayoutWindowTitles(snapshot)
-	if err != nil {
-		return hypr.Window{}, false, err
-	}
-	clients, err := b.hypr.Clients()
-	if err != nil {
-		return hypr.Window{}, false, err
-	}
-	window, found := layoutWindowForTitles(clients, titles)
-	return window, found, nil
-}
-
-// LayoutWindowIsOpen reports whether Hyprland has the snapshot's current or fallback window title.
-func (b *Browser) LayoutWindowIsOpen(snapshot string) (bool, error) {
-	_, found, err := b.layoutWindow(snapshot)
-	return found, err
-}
-
-// SnapshotMatchesWindowTitle reports whether a Firefox title matches the live layout title or its snapshot fallback.
-func SnapshotMatchesWindowTitle(snapshot, windowTitle string) bool {
-	titles, err := (&Browser{}).LayoutWindowTitles(snapshot)
-	if err != nil {
-		return false
-	}
-	return layoutTitleMatches(windowTitle, titles)
-}
-
-// ClaimWindow finds a Firefox window matching the snapshot's selected title and moves it to the target workspace.
-func (b *Browser) ClaimWindow(snapshot string, workspace int) error {
-	if b.hypr == nil {
-		return fmt.Errorf("no hyprland client")
-	}
-
-	window, found, err := b.layoutWindow(snapshot)
-	if err != nil {
-		return err
-	}
-	if !found {
-		return fmt.Errorf("no Firefox window for snapshot %q", snapshot)
-	}
-	if window.Workspace.ID == workspace {
-		return nil
-	}
-	if b.state != nil {
-		for ws, tb := range b.state.AllThreeBody() {
-			if ws == workspace || !tb.Has(window.Address) {
-				continue
-			}
-			clients, err := b.hypr.Clients()
-			if err != nil {
-				return err
-			}
-			if parked := windows.Parked(tb, clients); parked != nil && parked.Address != window.Address {
-				if err := windows.Unpark(b.hypr, parked.Address, ws); err != nil {
-					return err
-				}
-			}
-			b.state.ClearThreeBody(ws)
-		}
-	}
-	if window.Workspace.Name == windows.ShadowWorkspace {
-		return windows.Unpark(b.hypr, window.Address, workspace)
-	}
-	return b.hypr.MoveWindowToWorkspace(window.Address, strconv.Itoa(workspace), false)
-}
-
-// buildSessionPayload constructs minimal Firefox session JSON from snapshot metadata.
-//
-// This avoids storing raw Firefox session data (which contains cookies, formdata, storage).
-func buildSessionPayload(dir string) ([]byte, error) {
-	meta, err := readSnapshotSummary(dir)
-	if err != nil {
-		return nil, err
-	}
-
-	tabs := make([]map[string]any, 0, len(meta.Tabs))
-	for _, tab := range meta.Tabs {
-		t := map[string]any{
-			"entries": []map[string]string{{"url": tab.URL, "title": tab.Title}},
-			"index":   1,
-		}
-		if tab.Pinned {
-			t["pinned"] = true
-		}
-		if tab.Hidden {
-			t["hidden"] = true
-		}
-		if tab.GroupID != "" {
-			t["groupId"] = tab.GroupID
-		}
-		tabs = append(tabs, t)
-	}
-
-	seen := map[string]bool{}
-	var groups []map[string]any
-	for _, tab := range meta.Tabs {
-		if tab.GroupID == "" || seen[tab.GroupID] {
-			continue
-		}
-		seen[tab.GroupID] = true
-		groups = append(groups, map[string]any{
-			"id":        tab.GroupID,
-			"name":      tab.Group,
-			"color":     tab.GroupColor,
-			"collapsed": tab.Collapsed,
-		})
-	}
-
-	window := map[string]any{
-		"tabs":     tabs,
-		"selected": meta.Window.SelectedTab,
-		"extData":  map[string]string{layoutExtDataKey: meta.Name},
-	}
-	if len(groups) > 0 {
-		window["groups"] = groups
-	}
-
-	session := map[string]any{
-		"version":        []any{"sessionrestore", 1},
-		"windows":        []any{window},
-		"selectedWindow": 1,
-		"_closedWindows": []any{},
-	}
-	return json.MarshalIndent(session, "", "  ")
-}
-
-func buildCombinedSessionPayload(dirs []string) ([]byte, error) {
-	if len(dirs) == 0 {
-		return nil, fmt.Errorf("no browser snapshots to restore")
-	}
-
-	combined := map[string]any{
-		"version":        []any{"sessionrestore", 1},
-		"windows":        []any{},
-		"selectedWindow": 1,
-		"_closedWindows": []any{},
-	}
-	windows := make([]json.RawMessage, 0, len(dirs))
-	for _, dir := range dirs {
-		payload, err := buildSessionPayload(dir)
-		if err != nil {
-			return nil, err
-		}
-		var doc struct {
-			Windows []json.RawMessage `json:"windows"`
-		}
-		if err := json.Unmarshal(payload, &doc); err != nil {
-			return nil, fmt.Errorf("parse generated session for %s: %w", dir, err)
-		}
-		if len(doc.Windows) == 0 {
-			return nil, fmt.Errorf("snapshot %s generated no Firefox windows", dir)
-		}
-		windows = append(windows, doc.Windows...)
-	}
-	combined["windows"] = windows
-	return json.MarshalIndent(combined, "", "  ")
-}
-
-func readSnapshotSummary(dir string) (browserSnapshotSummary, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "snapshot.yaml"))
-	if err != nil {
-		return browserSnapshotSummary{}, err
-	}
-	var summary browserSnapshotSummary
-	if err := yaml.Unmarshal(data, &summary); err != nil {
-		return browserSnapshotSummary{}, err
-	}
-	return summary, nil
-}
-
-// loadSnapshotPayload returns Firefox session JSON generated from a named snapshot's metadata.
-func loadSnapshotPayload(name string) ([]byte, error) {
-	dir, err := resolveSnapshotDir(name)
-	if err != nil {
-		return nil, err
-	}
-	return buildSessionPayload(dir)
+func snapshotExists(name string) bool {
+	_, err := resolveSnapshotDir(name)
+	return err == nil
 }
 
 func resolveSnapshotDir(name string) (string, error) {
@@ -434,44 +471,26 @@ func resolveSnapshotDir(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-
-	for _, root := range snapshotRoots() {
-		dir := filepath.Join(root, slug)
-		if fileExists(filepath.Join(dir, "snapshot.yaml")) {
-			return dir, nil
-		}
+	root, err := repoSessionsRoot()
+	if err != nil {
+		return "", err
 	}
-	return "", fmt.Errorf("no snapshot found for %q", slug)
+	dir := filepath.Join(root, slug)
+	if !fileExists(filepath.Join(dir, "snapshot.yaml")) {
+		return "", fmt.Errorf("no snapshot found for %q", slug)
+	}
+	return dir, nil
 }
 
-// repoSessionsRoot is the canonical snapshot root tracked with the dotfiles reorg under cmds/internal/hyprd.
 func repoSessionsRoot() (string, error) {
+	if dotfiles := strings.TrimSpace(os.Getenv("DOTFILES")); dotfiles != "" {
+		return filepath.Join(dotfiles, "cmds", "internal", "hyprd", "browser", "sessions"), nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
 	return filepath.Join(home, "dotfiles", "cmds", "internal", "hyprd", "browser", "sessions"), nil
-}
-
-// legacyBrowserStateRoot is read-only compatibility for snapshots from the pre-hyprd browser helper.
-func legacyBrowserStateRoot() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".local", "state", "firefox-sessions"), nil
-}
-
-// snapshotRoots lists snapshot lookup roots in precedence order: repo, then legacy state.
-func snapshotRoots() []string {
-	var roots []string
-	if root, err := repoSessionsRoot(); err == nil {
-		roots = append(roots, root)
-	}
-	if root, err := legacyBrowserStateRoot(); err == nil {
-		roots = append(roots, root)
-	}
-	return roots
 }
 
 func slugifySnapshotName(name string) (string, error) {

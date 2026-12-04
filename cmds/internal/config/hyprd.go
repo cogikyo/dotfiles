@@ -533,17 +533,12 @@ type SessionLayout struct {
 	Shadow string `yaml:"shadow" json:"shadow"`
 }
 
-// BrowserConfig declares a snapshot restore or URL/tab-group launch for the browser body member.
+// BrowserConfig names the snapshot restored into a session's Firefox window.
 type BrowserConfig struct {
-	Snapshot string         `yaml:"snapshot,omitempty" json:"snapshot,omitempty"`
-	Mode     string         `yaml:"mode,omitempty" json:"mode,omitempty"`
-	Force    bool           `yaml:"force,omitempty" json:"force,omitempty"`
-	Pinned   []string       `yaml:"pinned,omitempty" json:"pinned,omitempty"`
-	Groups   []BrowserGroup `yaml:"groups,omitempty" json:"groups,omitempty"`
-	URLs     []string       `yaml:"urls,omitempty" json:"urls,omitempty"`
+	Snapshot string `yaml:"snapshot,omitempty" json:"snapshot,omitempty"`
 }
 
-// UnmarshalYAML accepts `browser: snapshot-name` as the common exact-restore shorthand.
+// UnmarshalYAML accepts `browser: snapshot-name` as shorthand for `browser: {snapshot: snapshot-name}`.
 func (b *BrowserConfig) UnmarshalYAML(value *yaml.Node) error {
 	if value.Kind == yaml.ScalarNode {
 		b.Snapshot = strings.TrimSpace(value.Value)
@@ -557,27 +552,4 @@ func (b *BrowserConfig) UnmarshalYAML(value *yaml.Node) error {
 	}
 	*b = BrowserConfig(raw)
 	return nil
-}
-
-// BrowserGroup defines a named set of URLs in a Firefox tab group.
-type BrowserGroup struct {
-	Name      string   `yaml:"name" json:"name"`
-	Color     string   `yaml:"color,omitempty" json:"color,omitempty"`
-	Collapsed bool     `yaml:"collapsed,omitempty" json:"collapsed,omitempty"`
-	URLs      []string `yaml:"urls" json:"urls"`
-}
-
-// ╭──────────────────────────────────────────────────────────────────────────────╮
-// │ methods                                                                      │
-// ╰──────────────────────────────────────────────────────────────────────────────╯
-
-// AllURLs returns every URL in open order: pinned, groups, then loose URLs.
-func (b *BrowserConfig) AllURLs() []string {
-	var urls []string
-	urls = append(urls, b.Pinned...)
-	for _, g := range b.Groups {
-		urls = append(urls, g.URLs...)
-	}
-	urls = append(urls, b.URLs...)
-	return urls
 }

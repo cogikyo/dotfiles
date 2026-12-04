@@ -3,11 +3,14 @@ package browser
 import (
 	"bufio"
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 
 	"dotfiles/cmds/internal/config"
 )
@@ -18,6 +21,20 @@ type firefoxProfile struct {
 }
 
 type iniFile map[string]map[string]string
+
+func (p firefoxProfile) running() bool {
+	target, err := os.Readlink(filepath.Join(p.Root, "lock"))
+	if err != nil {
+		return false
+	}
+	i := strings.LastIndexByte(target, ':')
+	pid, err := strconv.Atoi(strings.TrimPrefix(target[i+1:], "+"))
+	if err != nil || pid <= 0 {
+		return false
+	}
+	err = syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
 
 // discoverFirefoxProfile resolves a profile: raw path > profiles.ini name > installs.ini default > Default=1.
 func discoverFirefoxProfile(raw string) (firefoxProfile, error) {
@@ -182,45 +199,6 @@ func profileNameForPath(profiles iniFile, root, target string) string {
 		}
 	}
 	return filepath.Base(target)
-}
-
-// setFirefoxPref upserts a user_pref line in the profile's prefs.js.
-//
-// Firefox prefs are last-write-wins, but keeping one line avoids prefs.js churn.
-func setFirefoxPref(profile firefoxProfile, key, value string) error {
-	prefsPath := filepath.Join(profile.Root, "prefs.js")
-	line := fmt.Sprintf("user_pref(\"%s\", %s);", key, value)
-
-	data, err := os.ReadFile(prefsPath)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("read pref %s: %w", key, err)
-	}
-
-	prefix := fmt.Sprintf("user_pref(\"%s\",", key)
-	var lines []string
-	replaced := false
-	for raw := range strings.SplitSeq(strings.TrimRight(string(data), "\n"), "\n") {
-		if strings.HasPrefix(strings.TrimSpace(raw), prefix) {
-			if replaced {
-				continue
-			}
-			lines = append(lines, line)
-			replaced = true
-			continue
-		}
-		if raw != "" || len(data) > 0 {
-			lines = append(lines, raw)
-		}
-	}
-	if !replaced {
-		lines = append(lines, line)
-	}
-
-	contents := strings.Join(lines, "\n") + "\n"
-	if err := os.WriteFile(prefsPath, []byte(contents), 0o644); err != nil {
-		return fmt.Errorf("set pref %s: %w", key, err)
-	}
-	return nil
 }
 
 func fileExists(path string) bool {

@@ -59,8 +59,10 @@ sessions:
   1: # communication-focused sessions.
     slack:
       command: sh -c 'slack & exec gtk-launch grok-bot'
+      browser: slack
       layout:
         slave: grok-bot
+        shadow: browser
       init: true
 
     discord:
@@ -80,11 +82,11 @@ sessions:
 
     type:
       init: true
-      after: leadpier
-      command: sh -c 'Vial & exec firefox-developer-edition --new-window https://monkeytype.com/'
+      command: Vial
       class: Vial
+      browser: type
       layout:
-        slave: firefox-developer-edition
+        slave: browser
 
     inkscape:
       command: inkscape
@@ -141,6 +143,12 @@ sessions:
       body:
         - editor
         - agents
+        - browser
+      layout:
+        master: editor
+        slave: agents
+        shadow: browser
+      browser: cogikyo
 
   # ├─ workspace 5 ──────────────────────────────────────────────────────────────┤
   5: # personal infrastructure and dotfiles work.
@@ -150,6 +158,12 @@ sessions:
       body:
         - editor
         - agents
+        - browser
+      layout:
+        master: editor
+        slave: agents
+        shadow: browser
+      browser: dotfiles
 
 open:
   workspace: 4

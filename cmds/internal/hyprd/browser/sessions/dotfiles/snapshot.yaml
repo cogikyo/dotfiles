@@ -1,0 +1,9 @@
+name: dotfiles
+workspace: 5
+selected: 1
+tabs:
+    - group: cullyn
+      color: pink
+      tabs:
+        - url: https://x.com/i/history/likes
+          title: History / X

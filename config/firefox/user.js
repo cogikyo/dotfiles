@@ -1,6 +1,7 @@
 // Startup behavior.
 user_pref("browser.startup.page", 1);
 user_pref("browser.sessionstore.resume_from_crash", false);
+user_pref("hyprd.ipc.enabled", true);
 
 // Browser chrome and repo-managed userChrome.css.
 user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);

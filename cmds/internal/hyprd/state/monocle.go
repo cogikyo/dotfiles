@@ -50,6 +50,11 @@ func (s *State) ClearWindowState(addr string) *ThreeBodyState {
 	defer s.mu.Unlock()
 
 	delete(s.Hidden, addr)
+	for name, bw := range s.BrowserLayouts {
+		if bw.Address == addr {
+			delete(s.BrowserLayouts, name)
+		}
+	}
 	for ws, a := range s.DisplacedMasters {
 		if a == addr {
 			delete(s.DisplacedMasters, ws)

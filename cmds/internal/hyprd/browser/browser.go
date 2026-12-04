@@ -1,14 +1,10 @@
-// Package browser provides Firefox workspace routing plus session snapshot and restore primitives for hyprd.
+// Package browser provides Firefox workspace routing plus live session snapshot and restore primitives for hyprd.
 //
-// External URL opens enter through `hyprd browser open`, usually from repo-managed desktop entries.
-// Routing is workspace-local.
-// The active window's workspace is used first; the focused monitor's workspace is the fallback.
-// Three-body state owns browser selection and can swap a shadow Firefox into view before CLI remoting.
-// No browser on another workspace is used as a fallback.
+// Window inspection, creation, in-place resets, and single-group restores go through the firefox.cfg bridge at `$XDG_RUNTIME_DIR/hyprd-firefox.sock`.
+// All windows share one Firefox profile, and restores never restart Firefox.
 package browser
 
 import (
-	"dotfiles/cmds/internal/config"
 	"dotfiles/cmds/internal/hyprd/detach"
 	"dotfiles/cmds/internal/hyprd/hypr"
 	"dotfiles/cmds/internal/hyprd/state"
@@ -17,28 +13,27 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
-
-	"gopkg.in/yaml.v3"
 )
 
 const (
-	browserUsage         = "usage: browser {launch|open|windows|snapshot|show|hypr|restore}"
+	browserUsage         = "usage: browser {launch|open|windows|snapshot|show|restore}"
 	browserLaunchUsage   = "usage: browser launch"
 	browserOpenUsage     = "usage: browser open <url>"
 	browserWindowsUsage  = "usage: browser windows [--all]"
-	browserSnapshotUsage = "usage: browser snapshot <name> [active|largest|index]"
+	browserSnapshotUsage = "usage: browser snapshot [--all | <name> [active|ws<N>|largest|index]]"
 	browserShowUsage     = "usage: browser show <name>"
-	browserHyprUsage     = "usage: browser hypr <name>"
-	browserRestoreUsage  = "usage: browser restore <name> [--force] [--dry-run]"
+	browserRestoreUsage  = "usage: browser restore <name> [--force] [--group <name>] [--ws <n>] [--dry-run]"
 )
 
-// Browser exposes Firefox session commands backed by Hyprland and hyprd state.
+// Browser exposes Firefox session commands backed by Hyprland, hyprd state, and firefox.cfg IPC.
 type Browser struct {
-	hypr  *hypr.Client
-	state *state.State
+	hypr       *hypr.Client
+	state      *state.State
+	socketPath string // optional override for tests
 }
 
 // NewBrowser returns a Browser wired to the given Hyprland and state backends (either may be nil).
@@ -46,7 +41,7 @@ func NewBrowser(h *hypr.Client, s *state.State) *Browser {
 	return &Browser{hypr: h, state: s}
 }
 
-// Execute dispatches a browser subcommand (e.g. "snapshot work active").
+// Execute dispatches a browser subcommand (e.g. "snapshot leadpier", "restore leadpier --force").
 func (b *Browser) Execute(args string) (string, error) {
 	parts := strings.Fields(args)
 	if len(parts) == 0 {
@@ -64,8 +59,6 @@ func (b *Browser) Execute(args string) (string, error) {
 		return b.executeSnapshot(parts[1:])
 	case "show":
 		return b.executeShow(parts[1:])
-	case "hypr":
-		return b.executeHypr(parts[1:])
 	case "restore":
 		return b.executeRestore(parts[1:])
 	default:
@@ -76,8 +69,8 @@ func (b *Browser) Execute(args string) (string, error) {
 // executeOpen routes a URL to the Firefox instance owned by the current workspace.
 //
 // The active window chooses the workspace when possible; the focused monitor is only a fallback.
-// Firefox CLI remoting runs after the target is focused or swapped into view.
-// If no workspace-owned Firefox exists, this starts a new window instead of falling across workspaces.
+// Three-body state owns browser selection and swaps a parked shadow Firefox into view before opening.
+// When firefox.cfg IPC is active, tabs open directly inside the matched windowId without remoting races.
 func (b *Browser) executeOpen(args []string) (string, error) {
 	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
 		return "", fmt.Errorf(browserOpenUsage)
@@ -95,179 +88,170 @@ func (b *Browser) executeOpen(args []string) (string, error) {
 		return "", err
 	}
 
-	cmd := b.browserCommandParts()
 	if ok {
+		if matched, matchedOK := b.matchHyprClientToIPC(target.Window); matchedOK && matched.WindowID != "" {
+			if err := b.ipcOpenTab(matched.WindowID, url); err == nil {
+				return "opened browser URL", nil
+			}
+		}
 		time.Sleep(250 * time.Millisecond)
-		cmd = append(cmd, "--new-tab", url)
-	} else {
-		cmd = append(cmd, "--new-window", url)
+		cmd := append(b.browserCommandParts(), "--new-tab", url)
+		if err := detach.Start(exec.Command(cmd[0], cmd[1:]...)); err != nil {
+			return "", err
+		}
+		return "opened browser URL", nil
 	}
+
+	wsID, _ := b.currentWorkspaceID()
+	if _, err := b.ipcPing(); err == nil {
+		if _, err := b.openBlankLiveWindow(url, wsID); err == nil {
+			return "opened browser URL", nil
+		}
+	}
+
+	cmd := append(b.browserCommandParts(), "--new-window", url)
 	if err := detach.Start(exec.Command(cmd[0], cmd[1:]...)); err != nil {
 		return "", err
 	}
-
 	return "opened browser URL", nil
 }
 
-// ResolveLaunchConfig populates cfg from the named snapshot, falling back to inline URLs if the snapshot is missing.
-func (b *Browser) ResolveLaunchConfig(cfg config.BrowserConfig) (config.BrowserConfig, error) {
-	if cfg.Snapshot == "" {
-		return cfg, nil
+// executeLaunch opens a workspace browser for three-body (Alt+R).
+//
+// It restores the active session's snapshot when that snapshot exists, and fails if the restore fails.
+// Otherwise it opens a new-tab window through the bridge, or with `--new-window` when the bridge is unreachable.
+func (b *Browser) executeLaunch(args []string) (string, error) {
+	if len(args) != 0 {
+		return "", errors.New(browserLaunchUsage)
 	}
 
-	snapshotCfg, err := b.SnapshotConfig(cfg.Snapshot)
-	if err != nil {
-		if len(cfg.AllURLs()) > 0 {
-			return cfg, nil
+	wsID, _ := b.currentWorkspaceID()
+	if wsID > 0 && b.state != nil {
+		if session, ok := b.state.ActiveSession(wsID); ok && session.Browser.Snapshot != "" && snapshotExists(session.Browser.Snapshot) {
+			return b.RestoreSnapshot(session.Browser.Snapshot, RestoreOptions{Workspace: wsID})
 		}
-		return config.BrowserConfig{}, err
-	}
-	snapshotCfg.Snapshot = cfg.Snapshot
-	return snapshotCfg, nil
-}
-
-// SnapshotConfig returns the BrowserConfig for the first window of the named snapshot.
-func (b *Browser) SnapshotConfig(name string) (config.BrowserConfig, error) {
-	_, store, err := b.loadSnapshotSession(name)
-	if err != nil {
-		return config.BrowserConfig{}, err
-	}
-	if len(store.Windows) == 0 {
-		return config.BrowserConfig{}, fmt.Errorf("snapshot %q has no windows", name)
-	}
-	return summarizeFirefoxWindow(store.Windows[0]).Browser, nil
-}
-
-// UsesExactRestore reports whether cfg should restore through Firefox session files.
-func (b *Browser) UsesExactRestore(cfg config.BrowserConfig) bool {
-	return browserMode(cfg) == "exact"
-}
-
-// RestoreConfiguredSnapshot merges cfg.Snapshot as an exact window in the main Firefox profile.
-func (b *Browser) RestoreConfiguredSnapshot(cfg config.BrowserConfig, dryRun bool) (string, error) {
-	if !b.UsesExactRestore(cfg) {
-		return "", fmt.Errorf("browser restore mode %q is not exact", browserMode(cfg))
-	}
-	if cfg.Snapshot == "" {
-		return "", fmt.Errorf("browser exact restore requires snapshot")
 	}
 
-	dir, _, err := b.loadSnapshotSession(cfg.Snapshot)
-	if err != nil {
-		return "", err
+	if _, err := b.ipcPing(); err == nil {
+		if _, err := b.openBlankLiveWindow(firefoxNewtab+"/", wsID); err == nil {
+			return "launched browser", nil
+		}
 	}
+
 	profile, err := discoverFirefoxProfile("")
 	if err != nil {
 		return "", err
 	}
-	return b.restoreSnapshotExact(cfg.Snapshot, dir, profile, browserForce(cfg), dryRun)
-}
-
-// RestoreConfiguredSnapshots restores multiple exact snapshot layouts into one shared Firefox profile.
-func (b *Browser) RestoreConfiguredSnapshots(configs []config.BrowserConfig, dryRun bool) (string, error) {
-	if len(configs) == 0 {
-		return "", fmt.Errorf("no browser snapshots to restore")
-	}
-
-	dirs := make([]string, 0, len(configs))
-	for _, cfg := range configs {
-		if !b.UsesExactRestore(cfg) {
-			return "", fmt.Errorf("browser restore mode %q is not exact", browserMode(cfg))
-		}
-		if cfg.Snapshot == "" {
-			return "", fmt.Errorf("browser exact restore requires snapshot")
-		}
-		dir, _, err := b.loadSnapshotSession(cfg.Snapshot)
-		if err != nil {
+	cmd := append(b.browserCommandParts(), "--profile", profile.Root, "--new-window", firefoxNewtab)
+	if b.hypr != nil {
+		if err := b.hypr.Exec(shellQuoteCommand(cmd)); err != nil {
 			return "", err
 		}
-		dirs = append(dirs, dir)
+	} else {
+		if err := detach.Start(exec.Command(cmd[0], cmd[1:]...)); err != nil {
+			return "", err
+		}
 	}
-
-	profile, err := discoverFirefoxProfile("")
-	if err != nil {
-		return "", err
-	}
-	payload, err := buildCombinedSessionPayload(dirs)
-	if err != nil {
-		return "", err
-	}
-	return b.injectAndLaunch(payload, profile, true, dryRun)
+	return "launched browser", nil
 }
 
-// ClaimWindowForSnapshot finds the restored Firefox window for snapshot and moves it to workspace.
-func (b *Browser) ClaimWindowForSnapshot(snapshot string, workspace int) error {
-	return b.ClaimWindow(snapshot, workspace)
+func (b *Browser) openBlankLiveWindow(url string, targetWS int) (string, error) {
+	browserOpMu.Lock()
+	defer browserOpMu.Unlock()
+
+	if b.state != nil {
+		b.state.SetSpawningBrowser(true)
+		defer b.state.SetSpawningBrowser(false)
+	}
+	before := b.firefoxAddressSet()
+	resp, err := b.ipcOpenBlank(url)
+	if err != nil {
+		return "", err
+	}
+	if b.hypr == nil {
+		return "", nil
+	}
+	win, err := b.waitForFirefoxWindow(before, resp.Title, false, targetWS)
+	if err != nil {
+		return "", err
+	}
+	if targetWS > 0 && win.Workspace.ID != targetWS {
+		if err := b.moveWindowToWorkspace(win.Address, targetWS); err != nil {
+			return win.Address, err
+		}
+	}
+	return win.Address, nil
 }
 
 func (b *Browser) executeWindows(args []string) (string, error) {
 	all := false
 	for _, arg := range args {
-		switch {
-		case arg == "--all":
+		if arg == "--all" {
 			all = true
-		default:
+		} else {
 			return "", fmt.Errorf(browserWindowsUsage)
 		}
 	}
 
-	profile, err := discoverFirefoxProfile("")
+	ipcWins, err := b.ipcWindows()
 	if err != nil {
 		return "", err
 	}
-	store, err := b.loadFirefoxSession(profile)
-	if err != nil {
-		return "", err
+	return b.formatLiveWindows(ipcWins, all), nil
+}
+
+func (b *Browser) formatLiveWindows(ipcWins []ipcWindow, all bool) string {
+	var ffClients []hypr.Window
+	if b.hypr != nil {
+		if clients, err := b.hypr.Clients(); err == nil {
+			ffClients = firefoxClients(clients)
+		}
 	}
 
-	activeTitle := b.currentFirefoxTitle()
-	var lines []string
-	lines = append(lines, fmt.Sprintf("profile: %s (%s)", profile.Name, profile.Root))
-	lines = append(lines, fmt.Sprintf("session: %s", store.Source))
-	if activeTitle != "" {
-		lines = append(lines, fmt.Sprintf("active_hypr_title: %s", activeTitle))
-	}
-
-	for i, window := range store.Windows {
-		if !all && !windowIsInteresting(window) {
+	lines := []string{fmt.Sprintf("source: live IPC (%s)", b.ipcSocketPath())}
+	for i, w := range ipcWins {
+		snap := SnapshotFromIPCTabs(w.Layout, 0, w.Selected, w.Tabs)
+		tabCount, groupCount := snap.Stats()
+		if !all && !ipcWindowIsInteresting(w) {
 			continue
 		}
-		summary := summarizeFirefoxWindow(window)
 		mark := " "
-		if titlesMatch(activeTitle, summary.SelectedTitle) {
+		if w.Active {
 			mark = "*"
 		}
-
 		var tags []string
-		if windowIsInteresting(window) {
-			tags = append(tags, "interesting")
+		if client, ok := b.matchIPCWindowToClient(w, ffClients, 0); ok {
+			tags = append(tags, "ws="+formatWS(client.Workspace))
 		}
-		if summary.GroupCount > 0 {
-			tags = append(tags, fmt.Sprintf("groups=%d", summary.GroupCount))
+		if w.Layout != "" {
+			tags = append(tags, "layout="+w.Layout)
+		}
+		if groupCount > 0 {
+			tags = append(tags, fmt.Sprintf("groups=%s", strings.Join(snap.GroupNames(), ",")))
 		}
 		tagSuffix := ""
 		if len(tags) > 0 {
 			tagSuffix = " " + strings.Join(tags, " ")
 		}
-
 		lines = append(lines, fmt.Sprintf(
-			"%s %02d tabs=%d selected=%d title=%q url=%q%s",
-			mark, i+1, summary.TabCount, summary.SelectedTab, summary.SelectedTitle, summary.SelectedURL, tagSuffix,
+			"%s %02d id=%s tabs=%d title=%q%s",
+			mark, i+1, w.WindowID, tabCount, trimFirefoxTitle(w.Title), tagSuffix,
 		))
 	}
-
-	return strings.Join(lines, "\n"), nil
+	return strings.Join(lines, "\n")
 }
 
 func (b *Browser) executeSnapshot(args []string) (string, error) {
+	if len(args) == 1 && args[0] == "--all" {
+		return b.snapshotAllWorkspaces()
+	}
+
 	var positional []string
 	for _, arg := range args {
-		switch {
-		case strings.HasPrefix(arg, "--"):
+		if strings.HasPrefix(arg, "--") {
 			return "", fmt.Errorf(browserSnapshotUsage)
-		default:
-			positional = append(positional, arg)
 		}
+		positional = append(positional, arg)
 	}
 	if len(positional) < 1 || len(positional) > 2 {
 		return "", fmt.Errorf(browserSnapshotUsage)
@@ -279,31 +263,302 @@ func (b *Browser) executeSnapshot(args []string) (string, error) {
 		selector = positional[1]
 	}
 
-	profile, err := b.snapshotProfile(selector)
+	ipcWins, err := b.ipcWindows()
 	if err != nil {
 		return "", err
 	}
-	store, err := b.loadFirefoxSession(profile)
-	if err != nil {
-		return "", err
-	}
-
-	windowIndex, err := b.resolveWindowIndex(store, selector)
-	if err != nil {
-		return "", err
-	}
-
-	workspace := 0
-	if selector == "active" {
-		if active := b.activeFirefoxWindow(); active != nil && active.Workspace.ID > 0 {
-			workspace = active.Workspace.ID
-		}
-	}
-	return b.writeSnapshot(name, profile, windowIndex, workspace, store)
+	return b.snapshotFromIPC(name, selector, ipcWins)
 }
 
-func (b *Browser) snapshotProfile(string) (firefoxProfile, error) {
-	return discoverFirefoxProfile("")
+func (b *Browser) snapshotAllWorkspaces() (string, error) {
+	if b.state == nil || b.hypr == nil {
+		return "", fmt.Errorf("snapshot --all requires running hyprd daemon")
+	}
+	cfg := b.state.GetConfig()
+	if cfg == nil {
+		return "", fmt.Errorf("no hyprd config loaded")
+	}
+
+	type wsTarget struct {
+		ws       int
+		snapshot string
+	}
+	byWS := map[int]wsTarget{}
+	for _, s := range cfg.Sessions {
+		if s.Browser.Snapshot == "" {
+			continue
+		}
+		active := b.state.GetActiveSession(s.Workspace)
+		if active == s.Name {
+			byWS[s.Workspace] = wsTarget{ws: s.Workspace, snapshot: s.Browser.Snapshot}
+		} else if s.Init {
+			if _, exists := byWS[s.Workspace]; !exists {
+				byWS[s.Workspace] = wsTarget{ws: s.Workspace, snapshot: s.Browser.Snapshot}
+			}
+		}
+	}
+	if len(byWS) == 0 {
+		return "", fmt.Errorf("no sessions with configured browser snapshots")
+	}
+
+	workspaces := make([]int, 0, len(byWS))
+	for ws := range byWS {
+		workspaces = append(workspaces, ws)
+	}
+	slices.Sort(workspaces)
+
+	clients, err := b.hypr.Clients()
+	if err != nil {
+		return "", err
+	}
+	ipcWins, err := b.ipcWindows()
+	if err != nil {
+		return "", err
+	}
+
+	var (
+		lines   []string
+		saved   int
+		usedID  = map[string]struct{}{}
+		tagErrs []error
+	)
+	for _, ws := range workspaces {
+		target := byWS[ws]
+		w, client, err := b.snapshotTarget(target.snapshot, ws, clients, ipcWins, usedID)
+		if err != nil {
+			lines = append(lines, fmt.Sprintf("ws%d %s: skipped (%v)", ws, target.snapshot, err))
+			continue
+		}
+		usedID[w.WindowID] = struct{}{}
+		snap := FilterCapturedSnapshot(SnapshotFromIPCTabs(target.snapshot, ws, w.Selected, w.Tabs))
+		if _, err := writeSnapshotFile(snap); err != nil {
+			return "", err
+		}
+		b.recordBrowserLayout(snap.Name, client.Address, w.WindowID, ws)
+		tabs, groups := snap.Stats()
+		line := fmt.Sprintf("ws%d %s: saved (%s)", ws, snap.Name, formatSnapshotSummary(0, tabs, groups))
+		if err := b.ipcTag(w.WindowID, snap.Name); err != nil {
+			err = fmt.Errorf("ws%d %s: tag Firefox window %s: %w", ws, snap.Name, w.WindowID, err)
+			tagErrs = append(tagErrs, err)
+			line += "; tag failed: " + err.Error()
+		}
+		lines = append(lines, line)
+		saved++
+	}
+	if saved == 0 {
+		return strings.Join(lines, "\n"), fmt.Errorf("no workspace Firefox windows were snapshotted")
+	}
+	return strings.Join(lines, "\n"), errors.Join(tagErrs...)
+}
+
+func (b *Browser) snapshotTarget(name string, ws int, clients []hypr.Window, ipcWins []ipcWindow, used map[string]struct{}) (ipcWindow, hypr.Window, error) {
+	if client, winID, found := b.findLiveLayoutWindow(name, ws); found && b.clientOwnerWorkspace(client) == ws {
+		if _, taken := used[winID]; !taken {
+			for _, w := range ipcWins {
+				if w.WindowID == winID {
+					return w, client, nil
+				}
+			}
+		}
+	}
+	target, ok := firefoxOpenTargetForWorkspace(clients, ws, b.threeBodyState(ws))
+	if !ok {
+		return ipcWindow{}, hypr.Window{}, errors.New("no Firefox window")
+	}
+	w, ok := b.resolveClientIPCWindowForSnapshot(target.Window, ipcWins, used)
+	if !ok {
+		return ipcWindow{}, hypr.Window{}, errors.New("could not match Firefox window")
+	}
+	return w, target.Window, nil
+}
+
+func (b *Browser) snapshotFromIPC(name, selector string, ipcWins []ipcWindow) (string, error) {
+	if len(ipcWins) == 0 {
+		return "", fmt.Errorf("no open Firefox windows")
+	}
+
+	slug, err := slugifySnapshotName(name)
+	if err != nil {
+		return "", err
+	}
+	var (
+		picked     ipcWindow
+		pickedAddr string
+		workspace  int
+	)
+
+	switch {
+	case selector == "" || selector == "active":
+		w, client, ws, ok := b.pickActiveOrWorkspaceIPCWindow(ipcWins)
+		if !ok {
+			w = pickBestIPCWindow(ipcWins)
+		} else {
+			pickedAddr = client.Address
+			workspace = ws
+		}
+		picked = w
+
+	case strings.HasPrefix(strings.ToLower(selector), "ws"):
+		wsNum, err := strconv.Atoi(selector[2:])
+		if err != nil || wsNum <= 0 {
+			return "", fmt.Errorf("invalid workspace selector %q", selector)
+		}
+		if b.hypr == nil {
+			return "", fmt.Errorf("workspace selector %q requires running hyprd daemon", selector)
+		}
+		clients, err := b.hypr.Clients()
+		if err != nil {
+			return "", err
+		}
+		w, client, err := b.snapshotTarget(slug, wsNum, clients, ipcWins, nil)
+		if err != nil {
+			return "", fmt.Errorf("%w on workspace %d", err, wsNum)
+		}
+		picked = w
+		pickedAddr = client.Address
+		workspace = wsNum
+
+	case selector == "largest":
+		picked = pickBestIPCWindow(ipcWins)
+		if b.hypr != nil {
+			if clients, err := b.hypr.Clients(); err == nil {
+				if c, ok := b.matchIPCWindowToClient(picked, firefoxClients(clients), 0); ok {
+					pickedAddr = c.Address
+					workspace = b.clientOwnerWorkspace(c)
+				}
+			}
+		}
+
+	default:
+		idx, err := strconv.Atoi(selector)
+		if err != nil {
+			return "", fmt.Errorf("unknown window selector %q", selector)
+		}
+		if idx < 1 || idx > len(ipcWins) {
+			return "", fmt.Errorf("window index %d is out of range (1..%d)", idx, len(ipcWins))
+		}
+		picked = ipcWins[idx-1]
+		if b.hypr != nil {
+			if clients, err := b.hypr.Clients(); err == nil {
+				if c, ok := b.matchIPCWindowToClient(picked, firefoxClients(clients), 0); ok {
+					pickedAddr = c.Address
+					workspace = b.clientOwnerWorkspace(c)
+				}
+			}
+		}
+	}
+
+	if workspace <= 0 {
+		workspace = b.sessionWorkspaceForSnapshot(slug)
+	}
+	snap := FilterCapturedSnapshot(SnapshotFromIPCTabs(slug, workspace, picked.Selected, picked.Tabs))
+	dir, err := writeSnapshotFile(snap)
+	if err != nil {
+		return "", err
+	}
+	b.recordBrowserLayout(slug, pickedAddr, picked.WindowID, workspace)
+	path := filepath.Join(dir, "snapshot.yaml")
+	if err := b.ipcTag(picked.WindowID, slug); err != nil {
+		return "", fmt.Errorf("saved %q -> %s but could not tag Firefox window %s: %w", slug, path, picked.WindowID, err)
+	}
+	tabs, groups := snap.Stats()
+	return fmt.Sprintf("saved %q -> %s (%s)", slug, path, formatSnapshotSummary(workspace, tabs, groups)), nil
+}
+
+func (b *Browser) pickActiveOrWorkspaceIPCWindow(ipcWins []ipcWindow) (ipcWindow, hypr.Window, int, bool) {
+	if b.hypr != nil {
+		if active := b.activeFirefoxWindow(); active != nil {
+			if w, ok := b.resolveClientIPCWindowForSnapshot(*active, ipcWins, nil); ok {
+				return w, *active, b.clientOwnerWorkspace(*active), true
+			}
+		}
+		if wsID, err := b.currentWorkspaceID(); err == nil && wsID > 0 {
+			if client, ok := b.workspaceFirefoxClient(wsID); ok {
+				if w, ok := b.resolveClientIPCWindowForSnapshot(client, ipcWins, nil); ok {
+					return w, client, wsID, true
+				}
+			}
+		}
+	}
+	for _, w := range ipcWins {
+		if w.Active {
+			return w, hypr.Window{}, 0, true
+		}
+	}
+	return ipcWindow{}, hypr.Window{}, 0, false
+}
+
+func (b *Browser) workspaceFirefoxClient(wsID int) (hypr.Window, bool) {
+	if b.hypr == nil || wsID <= 0 {
+		return hypr.Window{}, false
+	}
+	clients, err := b.hypr.Clients()
+	if err != nil {
+		return hypr.Window{}, false
+	}
+	target, ok := firefoxOpenTargetForWorkspace(clients, wsID, b.threeBodyState(wsID))
+	if !ok {
+		return hypr.Window{}, false
+	}
+	return target.Window, true
+}
+
+func (b *Browser) clientOwnerWorkspace(c hypr.Window) int {
+	if c.Workspace.ID > 0 {
+		return c.Workspace.ID
+	}
+	if b.state != nil {
+		for ws, tb := range b.state.AllThreeBody() {
+			if tb.Has(c.Address) {
+				return ws
+			}
+		}
+	}
+	return 0
+}
+
+func (b *Browser) resolveClientIPCWindowForSnapshot(client hypr.Window, ipcWins []ipcWindow, used map[string]struct{}) (ipcWindow, bool) {
+	if b.state != nil {
+		if _, tracked, ok := b.state.BrowserLayoutByAddress(client.Address); ok && tracked.WindowID != "" {
+			for _, w := range ipcWins {
+				if w.WindowID == tracked.WindowID {
+					return w, true
+				}
+			}
+		}
+	}
+	exclude := b.trackedWindowIDsForOtherAddresses(client.Address)
+	for id := range used {
+		exclude[id] = struct{}{}
+	}
+	return matchClientFromIPCList(client, ipcWins, exclude)
+}
+
+func ipcWindowIsInteresting(w ipcWindow) bool {
+	if len(w.Tabs) > 1 {
+		return true
+	}
+	for _, t := range w.Tabs {
+		if t.Pinned || t.GroupID != "" {
+			return true
+		}
+		if _, trivial := trivialBrowserURLs[t.URL]; !trivial {
+			return true
+		}
+	}
+	return false
+}
+
+func pickBestIPCWindow(wins []ipcWindow) ipcWindow {
+	best := wins[0]
+	bestTabs, bestGroups := SnapshotFromIPCTabs("", 0, best.Selected, best.Tabs).Stats()
+	for _, cand := range wins[1:] {
+		candTabs, candGroups := SnapshotFromIPCTabs("", 0, cand.Selected, cand.Tabs).Stats()
+		if candGroups > bestGroups || (candGroups == bestGroups && candTabs > bestTabs) {
+			best, bestTabs, bestGroups = cand, candTabs, candGroups
+		}
+	}
+	return best
 }
 
 func (b *Browser) executeShow(args []string) (string, error) {
@@ -314,43 +569,11 @@ func (b *Browser) executeShow(args []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, "snapshot.yaml")
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(filepath.Join(dir, "snapshot.yaml"))
 	if err != nil {
 		return "", err
 	}
 	return strings.TrimRight(string(data), "\n"), nil
-}
-
-func (b *Browser) executeHypr(args []string) (string, error) {
-	if len(args) != 1 {
-		return "", fmt.Errorf(browserHyprUsage)
-	}
-	cfg, err := b.SnapshotConfig(args[0])
-	if err != nil {
-		return "", err
-	}
-	doc := map[string]config.BrowserConfig{"browser": cfg}
-	out, err := yaml.Marshal(doc)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimRight(string(out), "\n"), nil
-}
-
-func browserMode(cfg config.BrowserConfig) string {
-	mode := strings.ToLower(strings.TrimSpace(cfg.Mode))
-	if mode == "" {
-		if cfg.Snapshot != "" {
-			return "exact"
-		}
-		return "urls"
-	}
-	return mode
-}
-
-func browserForce(cfg config.BrowserConfig) bool {
-	return cfg.Force
 }
 
 func shellQuoteCommand(parts []string) string {
@@ -359,32 +582,4 @@ func shellQuoteCommand(parts []string) string {
 		quoted[i] = strconv.Quote(part)
 	}
 	return strings.Join(quoted, " ")
-}
-
-// executeLaunch clears prior session state and launches Firefox cleanly via Hyprland.
-// Three-body browser launches should not inherit artifacts from a previous exact restore.
-func (b *Browser) executeLaunch(args []string) (string, error) {
-	if len(args) != 0 {
-		return "", errors.New(browserLaunchUsage)
-	}
-
-	profile, err := discoverFirefoxProfile("")
-	if err != nil {
-		return "", err
-	}
-	if err := clearSessionStore(profile); err != nil {
-		return "", err
-	}
-
-	cmd := append(b.browserCommandParts(), "--profile", profile.Root, "--new-window", firefoxNewtab)
-	if b.hypr != nil {
-		if err := b.hypr.Exec(shellQuoteCommand(cmd)); err != nil {
-			return "", err
-		}
-	} else {
-		if err := detach.Start(exec.Command(cmd[0], cmd[1:]...)); err != nil {
-			return "", err
-		}
-	}
-	return "launched browser (session cleared)", nil
 }

@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"dotfiles/cmds/internal/config"
-	"dotfiles/cmds/internal/hyprd/browser"
 	"dotfiles/cmds/internal/hyprd/hypr"
 	"dotfiles/cmds/internal/hyprd/notify"
 	"dotfiles/cmds/internal/hyprd/state"
@@ -84,10 +82,6 @@ func (i *Init) Execute() (string, error) {
 	layout := NewLayout(i.hypr, i.state)
 	initSessions := cfg.Sessions.InitSessions()
 
-	if err := layout.restoreInitBrowsers(initSessions); err != nil {
-		return "", fmt.Errorf("browser restore: %w", err)
-	}
-
 	for _, session := range initSessions {
 		result, err := layout.openSession(session)
 		if err != nil {
@@ -108,35 +102,6 @@ func (i *Init) Execute() (string, error) {
 
 	fmt.Println("hyprd init: complete")
 	return "init: complete", nil
-}
-
-func (l *Layout) restoreInitBrowsers(sessions []config.Session) error {
-	var browserSessions []config.Session
-	b := browser.NewBrowser(l.hypr, l.state)
-	for _, session := range sessions {
-		if session.Browser.Snapshot == "" || !b.UsesExactRestore(session.Browser) {
-			continue
-		}
-		browserSessions = append(browserSessions, session)
-	}
-	if len(browserSessions) == 0 {
-		return nil
-	}
-
-	configs := make([]config.BrowserConfig, 0, len(browserSessions))
-	for _, session := range browserSessions {
-		configs = append(configs, session.Browser)
-	}
-	if _, err := b.RestoreConfiguredSnapshots(configs, false); err != nil {
-		return err
-	}
-	l.markBatchRestoredBrowsers(browserSessions)
-	for _, session := range browserSessions {
-		if err := l.claimBrowserWindow(b, session); err != nil {
-			return fmt.Errorf("claim browser window for %s: %w", session.Name, err)
-		}
-	}
-	return nil
 }
 
 func (i *Init) waitNetwork(timeout int) bool {
