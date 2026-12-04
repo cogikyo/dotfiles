@@ -12,7 +12,9 @@ export const temp = "/tmp/opencode";
 export const firefox = [".mozilla/firefox", ".config/mozilla/firefox"].map((root) => path.join(home, root));
 
 const stores = [".local/share", ".local/state"].map((store) => path.join(home, store));
-const opencodeSecret = /^(?:auth\.json|account\.json|opencode\.db(?:-wal|-shm)?|service(?:-[\w.-]+)?\.json)$/u;
+const opencodeDatabase = /^opencode\.db(?:-wal|-shm)?$/u;
+const opencodeDatabaseFiles = ["opencode.db", "opencode.db-wal", "opencode.db-shm"];
+const opencodeSecret = /^(?:auth\.json|account\.json|service(?:-[\w.-]+)?\.json)$/u;
 const claudeStores = [
   ".credentials.json",
   ".claude.json",
@@ -93,15 +95,16 @@ export function secrets() {
       dirs.push(path.join(store, name), path.join(store, name, "opencode"));
     }
   }
-  const files = dirs.flatMap((dir) =>
-    entries(dir)
-      .filter((entry) => opencodeSecret.test(entry.name))
-      .map((entry) => path.join(dir, entry.name)),
-  );
+  const files = dirs.flatMap((dir) => {
+    const found = entries(dir);
+    const names = found.filter((entry) => opencodeSecret.test(entry.name)).map((entry) => entry.name);
+    if (found.some((entry) => opencodeDatabase.test(entry.name))) names.push(...opencodeDatabaseFiles);
+    return names.map((name) => path.join(dir, name));
+  });
   const claude = entries(home)
     .filter((entry) => (entry.isDirectory() || entry.isSymbolicLink()) && entry.name.startsWith(".claude"))
     .flatMap((entry) => claudeStores.map((store) => path.join(home, entry.name, store)));
-  return [...fixed, profile, ...firefox, ...claude, ...files, ...unlisted];
+  return [...new Set([...fixed, profile, ...firefox, ...claude, ...files, ...unlisted])].toSorted();
 }
 
 function canonical(target: string) {

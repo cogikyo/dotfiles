@@ -312,14 +312,17 @@ A `model.request` hook in `gemini/server.ts` passes the lane's agent in `x-openc
 `gemini/calls.ts` translates `read_file`, `write_file`, `edit_file`, `run_command`, `manage_task` (`list`, `status`, and `kill` only), and `search_web` into OpenCode tool inputs and permission checks.
 Both `gemini/hook.ts` and `gemini/calls.ts` admit only those six tools and bridged `mcp_opencode_*` names; sub-agents, interaction requests, other `manage_task` actions, other MCP servers, and unknown tools are refused.
 For native tools, `gemini/hook.ts` denies calls with no session, then runs `gemini/calls.ts` and [guard's](#guard) shared `guard/review.ts` for every agent, denying refusals in-turn.
-At approval, `gemini/gate.ts` runs those checks again and builds permission checks from the input guard approved, including rewritten working directories and resolved symlink targets.
+At approval, `gemini/gate.ts` runs those checks again in a new `gemini/hook.ts --check` process, which builds permission checks from the input guard approved, including rewritten working directories and resolved symlink targets.
+The gate refuses the call when that process runs past 8 seconds, exits nonzero, or returns a malformed reply.
 Each check goes through `ctx.permission.assert`, applying the lane agent's rules, session overrides, saved "always" rules, and `permission.evaluate` hooks (including guard's and Gemini's git-push ask holds); `ask` rules show a native prompt.
 
 Calls refused at approval (such as permission-rule denials or approval-time changes the hook cannot see) are answered `reject_once`, and after `agy` ends its turn, `gemini/model.ts` sends the refusal reasons back as a follow-up prompt.
 At most two follow-ups run per turn, and their output adds to the turn's total; after that, the turn ends with the last reasons shown.
 A plain user decline ends the stream as declined without a follow-up.
 When guard rewrites a call (caging read-only `run_command` through [cage](../../../cmds/cmd/cage/README.md), folding a leading `cd`, or resolving a read-only `read_file` `Path` to its realpath), `gemini/hook.ts` returns that `overwrite` and writes a marker under `cages/<toolCallId>` in the profile directory.
-`gemini/gate.ts` refuses any call needing a rewrite with separate messages when the marker is missing or when its recorded rewrite differs from what guard requires; after 8 seconds, `gemini/hook.ts` falls back to `force_ask` so `gemini/gate.ts` still judges it.
+`gemini/gate.ts` refuses a call with separate messages when guard requires a rewrite and the marker is missing, or when the marker differs from what guard requires, including a marker for a call guard no longer rewrites.
+Guard's hide list is sorted and deduplicated, and names `opencode.db`, `opencode.db-wal`, and `opencode.db-shm` together whenever any of them exists in a store directory, so sidecars appearing or vanishing beside a database between hook and gate do not change the caged command.
+After 8 seconds, `gemini/hook.ts` falls back to `force_ask` so `gemini/gate.ts` still judges the call.
 For read-only agents, `write_file` runs natively through `agy` under the lane's `shell` permission, limited by `gemini/calls.ts` to regular files directly in `~/.local/state/opencode/scratch/<session-id>`.
 It refuses `..` in `Path`, subdirectories, `tmp` and `cache`, symlinks, non-regular files, and hard links; `edit_file` is refused and points to `write_file`.
 
@@ -332,13 +335,14 @@ It leaves out tools `agy` already has natively (`shell`, `read`, `write`, `edit`
 `gemini/schema.ts` reduces each tool's input schema to the subset Gemini's function declarations accept and drops any tool it cannot reduce, because one rejected declaration fails the whole turn.
 
 When `agy` calls a bridged tool, `gemini/gate.ts` matches the approved permission request on exact arguments (ignoring the `toolSummary` field `agy` adds) and refuses a mismatch.
-It then runs guard's review on the raw input, decodes it with the tool's schema, and runs the tool as the lane's session and agent.
+It then runs guard's review on the raw input in a `gemini/hook.ts --check` process with the same refusals, decodes it with the tool's schema, and runs the tool as the lane's session and agent.
 Text output over 8 KiB is written to `~/.local/state/opencode/scratch/<session-id>/output/<call-id>.txt`, returning the head up to 8 KiB and that path.
 Code Mode `execute` is not bridged because a plugin cannot run a Code Mode program, so Gemini lanes call each tool directly.
-Both `gemini/shim.ts` and `gemini/hook.ts` start Bun with `--config=/dev/null --no-env-file`, so a repository's `bunfig.toml` cannot preload code.
+`gemini/shim.ts`, `gemini/hook.ts`, and the gate's `--check` runs start Bun with `--config=/dev/null --no-env-file`, so a repository's `bunfig.toml` cannot preload code.
 
 The host caches each provider's SDK and language models for the server's lifetime, keyed on provider, package, and variant settings (`core/src/aisdk.ts`).
-Gemini plugin edits reach only variants the running server has not used yet; to reload an already-used variant, restart the background server with `opencode service restart`.
+Each `--check` process loads `gemini/hook.ts`, `gemini/calls.ts`, and guard from disk, so check edits reach running Gemini lanes on their next tool call.
+The gate and the modules it imports, `gemini/calls.ts` included, load once per variant, so their edits reach only variants the running server has not used yet; to reload an already-used variant, restart the background server with `opencode service restart`.
 
 Known gaps:
 

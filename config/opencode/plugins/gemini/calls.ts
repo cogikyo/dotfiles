@@ -114,13 +114,15 @@ export function mark(id: string, overwrite: Record<string, unknown>) {
   writeFileSync(path.join(cages, id), JSON.stringify(overwrite));
 }
 
-export async function wrapped(id: string, overwrite: Record<string, unknown>) {
+export async function wrapped(id: string, overwrite: Record<string, unknown> | undefined) {
   if (!/^[\w-]+$/.test(id)) return "missing";
   const marker = path.join(cages, id);
-  const marked = await readFile(marker, "utf8").catch(() => undefined);
+  const marked = await readFile(marker, "utf8").catch((error: NodeJS.ErrnoException) =>
+    error.code === "ENOENT" ? undefined : null,
+  );
   await rm(marker, { force: true });
-  if (marked === undefined) return "missing";
-  return marked === JSON.stringify(overwrite) ? "applied" : "differs";
+  if (marked === undefined) return overwrite ? "missing" : "applied";
+  return overwrite && marked === JSON.stringify(overwrite) ? "applied" : "differs";
 }
 
 function rewritten(
