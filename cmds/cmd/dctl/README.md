@@ -183,6 +183,10 @@ The `system` stage creates users declared in `system/etc/sysusers.d/*.conf` with
 It creates missing paths from `system/etc/tmpfiles.d/*.conf` during setup with `systemd-tmpfiles --create` (`f`/`d` entries, literal absolute paths only).
 It checks units in its `running` list, currently only `sshd.service`, and starts them if inactive.
 
+The stage runs `systemctl daemon-reload` after copying changed files under `/etc/systemd/`, except user units, or while systemd still reports an overlay unit as stale.
+It runs `try-restart` on changed timers; other changed active units keep their old settings until you restart them, and the stage lists them.
+An install chroot skips all of this.
+
 - Root stages other than lock stages are checked as the user first; only stages that are not OK and lock stages need sudo.
   - `dctl setup home` checks `packages`; if it is OK, `system` and `network` are not checked and no sudo is needed.
 - Consecutive root stages share one sudo child; user stages stay in your session.

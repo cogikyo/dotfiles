@@ -28,8 +28,8 @@ func Stage(root, overlay string) setup.Stage {
 	return setup.Stage{Name: "system", Root: true, Items: []setup.Item{
 		{
 			Name:  "system-files",
-			Check: func(context.Context) error { return check(root, overlay) },
-			Fix:   func(context.Context) error { return apply(root, overlay) },
+			Check: func(ctx context.Context) error { return check(ctx, execx.OSRunner{}, root, overlay) },
+			Fix:   func(ctx context.Context) error { return apply(ctx, execx.OSRunner{}, root, overlay) },
 		},
 		{
 			Name:  "system-users",
@@ -131,7 +131,7 @@ func (f file) drift(root *os.Root) (string, error) {
 	return "", nil
 }
 
-func check(rootDir, overlay string) error {
+func check(ctx context.Context, run execx.Runner, rootDir, overlay string) error {
 	list, err := files(rootDir, overlay)
 	if err != nil {
 		return err
@@ -141,7 +141,7 @@ func check(rootDir, overlay string) error {
 		return err
 	}
 	defer root.Close()
-	var drift, unknown []string
+	var drift, changed, unknown []string
 	for _, f := range list {
 		reason, err := f.drift(root)
 		switch {
@@ -149,6 +149,7 @@ func check(rootDir, overlay string) error {
 			unknown = append(unknown, f.rel+" ("+err.Error()+")")
 		case reason != "":
 			drift = append(drift, f.rel+" ("+reason+")")
+			changed = append(changed, f.rel)
 		}
 	}
 	var problems []string
@@ -158,13 +159,19 @@ func check(rootDir, overlay string) error {
 	if len(unknown) > 0 {
 		problems = append(problems, setup.List(fmt.Sprintf("cannot inspect %d of %d files", len(unknown), len(list)), unknown))
 	}
+	switch r, err := outdated(ctx, run, rootDir, list, changed); {
+	case err != nil:
+		problems = append(problems, "cannot inspect loaded units: "+err.Error())
+	case r.needed():
+		problems = append(problems, r.plan())
+	}
 	if len(problems) > 0 {
 		return errors.New(strings.Join(problems, "\n"))
 	}
 	return nil
 }
 
-func apply(rootDir, overlay string) error {
+func apply(ctx context.Context, run execx.Runner, rootDir, overlay string) error {
 	list, err := files(rootDir, overlay)
 	if err != nil {
 		return err
@@ -174,6 +181,7 @@ func apply(rootDir, overlay string) error {
 		return err
 	}
 	defer root.Close()
+	var changed []string
 	for _, f := range list {
 		reason, err := f.drift(root)
 		if err != nil {
@@ -190,8 +198,13 @@ func apply(rootDir, overlay string) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", f.rel, err)
 		}
+		changed = append(changed, f.rel)
 	}
-	return nil
+	r, err := outdated(ctx, run, rootDir, list, changed)
+	if err != nil {
+		return err
+	}
+	return r.apply(ctx, run)
 }
 
 func write(root *os.Root, rel string, data []byte, mode fs.FileMode) error {

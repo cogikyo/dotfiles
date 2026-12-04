@@ -49,7 +49,7 @@ func mode(t *testing.T, path string) os.FileMode {
 func TestApply(t *testing.T) {
 	src, root := overlay(t), t.TempDir()
 	record(t, root)
-	if err := check(root, src); err == nil {
+	if err := check(t.Context(), nil, root, src); err == nil {
 		t.Fatal("empty root reported clean")
 	}
 	if err := os.MkdirAll(filepath.Join(root, "etc"), 0o755); err != nil {
@@ -62,10 +62,10 @@ func TestApply(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "etc", "a.conf")); err != nil {
 		t.Fatal(err)
 	}
-	if err := apply(root, src); err != nil {
+	if err := apply(t.Context(), nil, root, src); err != nil {
 		t.Fatal(err)
 	}
-	if err := check(root, src); err != nil {
+	if err := check(t.Context(), nil, root, src); err != nil {
 		t.Fatalf("after apply: %v", err)
 	}
 	if got := mode(t, filepath.Join(root, "etc", "a.conf")); got != 0o644 {
@@ -88,7 +88,7 @@ func TestApply(t *testing.T) {
 	if err := machine.Write(filepath.Join(root, machine.Path), p); err != nil {
 		t.Fatal(err)
 	}
-	if err := apply(root, src); err != nil {
+	if err := apply(t.Context(), nil, root, src); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(filepath.Join(root, "etc", "modprobe.d", "blacklist-wifi.conf")); !os.IsNotExist(err) {
@@ -99,7 +99,7 @@ func TestApply(t *testing.T) {
 func TestApplyReplacesAtomically(t *testing.T) {
 	src, root := overlay(t), t.TempDir()
 	record(t, root)
-	if err := apply(root, src); err != nil {
+	if err := apply(t.Context(), nil, root, src); err != nil {
 		t.Fatal(err)
 	}
 	target := filepath.Join(root, "etc", "a.conf")
@@ -111,7 +111,7 @@ func TestApplyReplacesAtomically(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src, "etc", "a.conf"), []byte("new"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := apply(root, src); err != nil {
+	if err := apply(t.Context(), nil, root, src); err != nil {
 		t.Fatal(err)
 	}
 	now, err := os.Stat(target)
@@ -136,7 +136,7 @@ func TestApplyRefusesSymlinkEscape(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "usr")); err != nil {
 		t.Fatal(err)
 	}
-	if err := apply(root, src); err == nil {
+	if err := apply(t.Context(), nil, root, src); err == nil {
 		t.Fatal("apply followed a symlink out of the root")
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
@@ -172,7 +172,7 @@ func TestUnreadableTarget(t *testing.T) {
 	}
 	src, root := overlay(t), t.TempDir()
 	record(t, root)
-	if err := apply(root, src); err != nil {
+	if err := apply(t.Context(), nil, root, src); err != nil {
 		t.Fatal(err)
 	}
 	usr := filepath.Join(root, "usr")
@@ -180,13 +180,13 @@ func TestUnreadableTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(usr, 0o755) })
-	if err := check(root, src); err == nil || !strings.Contains(err.Error(), "cannot inspect 1 of 11 files") {
+	if err := check(t.Context(), nil, root, src); err == nil || !strings.Contains(err.Error(), "cannot inspect 1 of 11 files") {
 		t.Errorf("unreadable only: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "etc", "a.conf"), []byte("drift"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := check(root, src); err == nil || !strings.Contains(err.Error(), "1 of 11 files differ") {
+	if err := check(t.Context(), nil, root, src); err == nil || !strings.Contains(err.Error(), "1 of 11 files differ") {
 		t.Errorf("unreadable plus drift: %v", err)
 	}
 }
@@ -242,7 +242,7 @@ func TestUsers(t *testing.T) {
 	if err := os.WriteFile(conf, []byte("u tunnel - \"SSH reverse tunnel\" / /usr/bin/nologin\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := apply(root, src); err != nil {
+	if err := apply(t.Context(), nil, root, src); err != nil {
 		t.Fatal(err)
 	}
 	if err := checkUsers(root, src); err == nil || !strings.Contains(err.Error(), "tunnel") {
