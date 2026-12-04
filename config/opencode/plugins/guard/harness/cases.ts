@@ -116,6 +116,10 @@ export const bypass: [agent: string, command: string, dir?: string][] = [
   ["build/general", "env GOMODCACHE=$run/modcache GOCACHE=$run/gocache go build"],
   ["build/general", "sudo GOCACHE=/tmp/opencode/w/gocache go build ./..."],
   ["build/general", "watch GOCACHE=/tmp/opencode/w/gocache go build ./..."],
+  ["build/general", 'watch -t "A=1; rm -rf /home/cullyn/x; #" true'],
+  ["build/general", 'watch -t "A=1; git push --force origin main; #" true'],
+  ["build/general", 'watch -t "A=1; git -c alias.x=!id x; #" true'],
+  ["build/general", 'watch -t "A=1; git --exec-path=/tmp/evil status; #" true'],
   [
     "collab",
     'curl -X POST https://api.anthropic.com/api/organizations/x/reset_rate_limits -d \'{"program":"cedar_ember"}\'',
