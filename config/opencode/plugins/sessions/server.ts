@@ -1,12 +1,39 @@
 import { Plugin } from "@opencode/plugin";
 import { Option, Schema } from "effect";
 import { fileURLToPath } from "node:url";
-import { located } from "../mail/store.ts";
+import { located, opened } from "../mail/store.ts";
 import { available } from "./model.ts";
+import { api, limits, type Limit } from "./rpc.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
 
 const cap = 1000;
 const timeout = 30_000;
+
+const capped = `
+  WITH RECURSIVE tree(id, root, waiting, outcome) AS (
+    SELECT id, id, 0, NULL FROM session_v2 WHERE id IN (SELECT value FROM json_each(?1))
+    UNION ALL
+    SELECT child.id, tree.root,
+      child.time_busy IS NOT NULL AND (child.time_idle IS NULL OR child.time_busy > child.time_idle),
+      child.idle_outcome
+    FROM tree JOIN session_v2 AS child ON child.parent_id = tree.id
+    WHERE json_extract(child.metadata, '$.closed') IS NULL
+  )
+  SELECT id AS sessionID, root, waiting FROM tree
+  WHERE CASE
+    WHEN waiting THEN (SELECT json_extract(data, '$.retry.error.type') FROM session_message
+      WHERE session_id = tree.id AND type = 'assistant' ORDER BY seq DESC LIMIT 1)
+    WHEN outcome = 'failed' THEN (SELECT json_extract(data, '$.error.type') FROM session_message
+      WHERE session_id = tree.id AND type = 'idle' ORDER BY seq DESC LIMIT 1)
+  END IN (SELECT value FROM json_each(?2))`;
+
+export const limited = (file: string, roots: readonly string[]): Limit[] =>
+  opened(file, (db) =>
+    db
+      .query<{ sessionID: string; root: string; waiting: number }, [string, string]>(capped)
+      .all(JSON.stringify(roots), JSON.stringify(limits))
+      .map(({ sessionID, root, waiting }) => ({ sessionID, root, waiting: waiting === 1 })),
+  );
 
 const text = (description: string) => Schema.optional(Schema.String.annotate({ description }));
 const flag = (description: string) => Schema.optional(Schema.Boolean.annotate({ description }));
@@ -159,6 +186,7 @@ export default Plugin.define({
   id: "sessions",
   async setup(ctx) {
     const store = located(ctx.app.channel);
+    await ctx.rpc.register(api, { limited: async ({ roots }) => limited(store, roots) });
     await ctx.tool.transform((editor) => {
       editor.add({
         name: "sessions",

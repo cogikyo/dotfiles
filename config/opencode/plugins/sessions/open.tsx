@@ -6,6 +6,7 @@ import { desks, show, type Desks } from "../hyprd/open.ts";
 import { pressure } from "../statusline/palette.ts";
 import {
   inbox,
+  limited,
   located,
   order,
   projectName,
@@ -216,7 +217,8 @@ export async function open(picker: Picker, kind: Kind) {
       ? undefined
       : seats(context, mailed, loading, () => live().map((session) => session.location.directory));
     const rank = seated?.rank ?? (() => urgency(context, mailed));
-    const row = rows(mailed, seated?.near);
+    const limits = limited(context, () => live().map((session) => session.id));
+    const row = rows(mailed, seated?.near, limits);
     const option = (category: string, session: Session, footerColor?: RGBA): Option<string> => ({
       ...row(context, session, session.id === current, { ...footer(context, session), footerColor }),
       category,

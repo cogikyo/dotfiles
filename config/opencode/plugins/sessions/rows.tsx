@@ -1,12 +1,13 @@
 import type { DialogSelectOption } from "@opencode/plugin/tui/context";
 import { RGBA, TextAttributes } from "@opentui/core";
 import path from "node:path";
-import { createEffect, createMemo, createSignal, Match, onCleanup, Switch, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, Match, onCleanup, Switch, untrack, type JSX } from "solid-js";
 import { spinner } from "../context/section.tsx";
 import { envelope, mailable } from "../mail/mail.ts";
 import { api } from "../mail/rpc.ts";
 import { colors, roles } from "../statusline/palette.ts";
 import { mix } from "../statusline/working.tsx";
+import { api as sessions, limit, type Limit } from "./rpc.ts";
 import type { Context, Session, Source } from "./source.ts";
 import { tag, title, type State } from "./tags.ts";
 
@@ -51,6 +52,10 @@ export const located = (context: Context): Located | undefined => context.locati
 
 const TITLE_WIDTH = 61;
 
+const LINE_WIDTH = 79;
+
+const LIMITED = "child limited";
+
 const dialog = (context: Context) => context.theme.surface("dialog");
 
 function members(context: Context, sessionID: string) {
@@ -85,6 +90,56 @@ export function inbox(context: Context): Mailed {
   ).map((type) => context.data.on(type, () => void load()));
   onCleanup(() => offs.forEach((off) => off()));
   return (sessionID) => parked().has(sessionID);
+}
+
+export type Limited = (sessionID: string) => boolean;
+
+type Change = { readonly data: { readonly sessionID: string; readonly error?: { readonly type: string } } };
+
+export function limited(context: Context, parents: () => readonly string[]): Limited {
+  const [found, setFound] = createSignal<readonly Limit[]>([]);
+  const roots = createMemo(() => parents().toSorted(), [], {
+    equals: (a, b) => a.length === b.length && a.every((id, at) => id === b[at]),
+  });
+  let issued = 0;
+  const load = (ids: readonly string[]) => {
+    const mine = ++issued;
+    context.client
+      .rpc(sessions)
+      .limited({ roots: ids })
+      .then((list) => mine === issued && setFound(list))
+      .catch(() => undefined);
+  };
+  createEffect(() => load(roots()));
+  const reload = () => load(untrack(roots));
+  const settle = ({ data }: Change) => {
+    if ((data.error && limit(data.error)) || untrack(found).some((item) => item.sessionID === data.sessionID)) reload();
+  };
+  const offs = [
+    context.data.on("server.connected", reload),
+    ...(
+      [
+        "session.retry.scheduled",
+        "session.step.started",
+        "session.execution.started",
+        "session.execution.succeeded",
+        "session.execution.failed",
+        "session.execution.interrupted",
+        "session.metadata.updated",
+        "session.deleted",
+      ] as const
+    ).map((type) => context.data.on(type, settle)),
+  ];
+  onCleanup(() => offs.forEach((off) => off()));
+  const shown = createMemo(
+    () =>
+      new Set(
+        found()
+          .filter((item) => !item.waiting || context.data.session.status(item.sessionID) === "running")
+          .map((item) => item.root),
+      ),
+  );
+  return (sessionID) => shown().has(sessionID);
 }
 
 export const running = (context: Context, sessionID: string) =>
@@ -143,7 +198,7 @@ function Mark(props: { context: Context; sessionID: string; current: boolean; ac
   );
 }
 
-export const rows = (mailed?: Mailed, near?: Near) =>
+export const rows = (mailed?: Mailed, near?: Near, limits?: Limited) =>
   function row(context: Context, session: Session, current: boolean, note: Footer): Option<string> {
     const theme = () => dialog(context);
     const text = title(session);
@@ -158,8 +213,12 @@ export const rows = (mailed?: Mailed, near?: Near) =>
     };
     const state = tag(session.title)?.state;
     const mail = () => mailable(session) && !!mailed?.(session.id);
+    const capped = () => !!limits?.(session.id);
     const fit = () => {
-      const room = mail() ? TITLE_WIDTH - 2 : TITLE_WIDTH;
+      const width = capped()
+        ? Math.min(TITLE_WIDTH, LINE_WIDTH - note.footer.length) - LIMITED.length - 1
+        : TITLE_WIDTH;
+      const room = mail() ? width - 2 : width;
       return text.length > room ? `${text.slice(0, room - 1)}…` : text;
     };
     const style = (color: RGBA) => {
@@ -183,6 +242,15 @@ export const rows = (mailed?: Mailed, near?: Near) =>
               <span style={{ fg: colors.pink }}>{` ${envelope.closed}`}</span>
             ) : (
               ` ${envelope.closed}`
+            )
+          ) : (
+            ""
+          )}
+          {capped() ? (
+            plain() ? (
+              <span style={{ fg: theme().text.feedback.warning.base }}>{` ${LIMITED}`}</span>
+            ) : (
+              ` ${LIMITED}`
             )
           ) : (
             ""

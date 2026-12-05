@@ -37,6 +37,7 @@ async function setupTagTool(initial: MockSession[]) {
 
   const ctx = {
     app: { channel: "local" },
+    rpc: { register: async () => undefined },
     session: {
       get: async ({ sessionID }: { sessionID: string }) => {
         const found = store.get(sessionID);
