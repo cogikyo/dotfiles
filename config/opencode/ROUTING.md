@@ -63,9 +63,8 @@ A model without an effort note follows the defaults under Effort.
 9. **DeepSeek**, `opencode-go/deepseek-v4.1-flash`
    - **Strengths:** web research that finds facts other seats miss, at cents a seat.
 
-10. **GLM 5.3**, `opencode-go/glm-5.3`
-    - **Weaknesses:** it leans on vendor docs in web research, and builds poorly.
-    - **Effort:** pass `#high`, since it defaults to `max`.
+10. **GLM 5.4**, `opencode-go/glm-5.4#high`
+    - Use it for bounded code scouts.
 
 11. **Grok 4.7**, `xai/grok-4.7`
     - **`x` tool:** it runs X search; when xAI is capped, tell web scouts to skip it.
