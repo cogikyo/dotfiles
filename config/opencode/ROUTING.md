@@ -277,8 +277,13 @@ The line uses launch names: `claude` when every Anthropic account is on, otherwi
 - **Spare usage**, such as near a weekly reset, buys `xhigh` and extra council seats.
 - **Tight usage** means one strong seat, or the same job on another provider.
 - **Sol and Astra seats** spend weekly OpenAI credits that otherwise go unused.
-- **Gemini** keeps a 10% weekly reserve while ahead of pace, unless the user asks for it or overclocks it.
-  - Ahead of pace means its weekly remaining share is below the share of the week left before reset.
+- **Burn projection:** `usage_status` ends each projected window with a `verdict`.
+  - `out`: it empties before reset; outside overclock, shift work to a provider that isn't `out`.
+  - `spare`: headroom will go unspent; prefer it when fit is close, overclocked or not.
+  - `track`: no change; `burn=?` means no usable projection.
+  - Capped windows and windows shorter than a day carry no projection.
+- **Gemini** keeps a 10% weekly reserve while its weekly row reads `verdict=out`.
+  - The user can lift it by asking for Gemini or overclocking it.
   - At the reserve, route Neon and Hydrogen work to another seat, Astra first for reviews.
 - **Cursor:** its small Opus and Sonnet pool suits short, bounded jobs.
 - Check `usage_status` before a launch outside `claude` and `cursor`.
