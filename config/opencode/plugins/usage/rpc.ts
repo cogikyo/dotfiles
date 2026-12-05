@@ -1,11 +1,32 @@
 import { Rpc } from "@opencode/schema/rpc";
 import { Effect, Schema } from "effect";
 
+export const Percent = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
+export const Time = Schema.Finite.check(Schema.isBetween({ minimum: Date.UTC(2000, 0), maximum: Date.UTC(2100, 0) }));
+
+const Period = Schema.Union([
+  Schema.Literal("month"),
+  Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 366 * 24 * 60 * 60_000, exclusiveMinimum: true })),
+]);
+export type Period = typeof Period.Type;
+export const isPeriod = Schema.is(Period);
+
+const Projection = Schema.Struct({
+  basis: Schema.Literals(["recent", "reset", "drop"]),
+  rate: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  span: Schema.Finite.check(Schema.isGreaterThan(0)),
+  percent: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  runOut: Schema.optional(Time),
+});
+export type Projection = typeof Projection.Type;
+
 const Window = Schema.Struct({
   label: Schema.String,
   usedPercent: Schema.optional(Schema.Finite),
   resetAt: Schema.optional(Schema.String),
+  period: Schema.optional(Period),
   units: Schema.optional(Schema.Struct({ balance: Schema.Finite, rate: Schema.Finite })),
+  projection: Schema.optional(Projection),
 });
 
 const Held = Schema.Struct({

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { usageProviders } from "./providers.ts";
-import { normalizePercent, num, record, text, type Json } from "./types.ts";
+import { normalizePercent, num, record, text, WEEK_MS, type Json } from "./types.ts";
 import type { ProviderAdapter, ProviderUsage, UsageWindow } from "./types.ts";
 
 const { id, label, staleAfterMS } = usageProviders.xai;
@@ -56,7 +56,9 @@ const GROK_BOT = path.resolve(import.meta.dirname, "..", "..", "skills", "orches
 async function grokBot(): Promise<UsageWindow[]> {
   const pool = await botPool();
   if (pool?.state !== "live") return [{ label: "G" }];
-  return [{ label: "G", usedPercent: botPercent(num(pool.percentUsed)), resetAt: msTime(pool.nextResetMs) }];
+  return [
+    { label: "G", usedPercent: botPercent(num(pool.percentUsed)), resetAt: msTime(pool.nextResetMs), period: WEEK_MS },
+  ];
 }
 
 async function botPool() {
@@ -222,10 +224,10 @@ function windowsFromCredits(billing: Json): UsageWindow[] {
     creditPercent = undefined;
   }
   if (creditPercent !== undefined) {
-    return [{ label: "W", usedPercent: creditPercent, resetAt: end }];
+    return [{ label: "W", usedPercent: creditPercent, resetAt: end, period: WEEK_MS }];
   }
 
-  if (end) return [{ label: "W", resetAt: end }];
+  if (end) return [{ label: "W", resetAt: end, period: WEEK_MS }];
   return [];
 }
 
@@ -235,13 +237,13 @@ function windowsFromUsage(billing: Json): UsageWindow[] {
   const used = pickAmount(billing, "used") ?? pickAmount(billing, "totalUsed") ?? pickAmount(billing, "includedUsed");
   const monthlyPercent = ratioPercent(used, monthlyLimit);
   if (monthlyPercent !== undefined) {
-    return [{ label: "M", usedPercent: monthlyPercent, resetAt: end }];
+    return [{ label: "M", usedPercent: monthlyPercent, resetAt: end, period: "month" }];
   }
 
   const cap = pickAmount(billing, "onDemandCap");
   const onDemandPercent = ratioPercent(pickAmount(billing, "onDemandUsed"), cap);
   if (cap !== undefined && cap > 0 && onDemandPercent !== undefined) {
-    return [{ label: "M", usedPercent: onDemandPercent, resetAt: end }];
+    return [{ label: "M", usedPercent: onDemandPercent, resetAt: end, period: "month" }];
   }
   return [];
 }

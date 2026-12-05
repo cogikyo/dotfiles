@@ -137,7 +137,15 @@ function inspectWindow(window: UsageWindow, fetchedAt: number | undefined, now: 
   const resetMS = Date.parse(window.resetAt);
   if (!Number.isFinite(resetMS)) return undefined;
   const postReset = resetMS <= now && (fetchedAt === undefined || fetchedAt <= resetMS);
-  return { label, usedPercent, resetAt: new Date(resetMS).toISOString(), units, postReset };
+  return {
+    label,
+    usedPercent,
+    resetAt: new Date(resetMS).toISOString(),
+    period: window.period,
+    units,
+    projection: window.projection,
+    postReset,
+  };
 }
 
 function unknownCache(issue: ProviderCacheIssue): ProviderCacheView {
@@ -192,26 +200,25 @@ async function acquireLock(providerID: string) {
   const release = await createLock(file);
   if (release) return release;
 
-  if (await isStaleLock(file)) {
-    await fs.rm(file, { force: true }).catch(() => undefined);
-    return createLock(file);
-  }
-
-  return undefined;
+  const stale = await staleLock(file);
+  if (!stale) return undefined;
+  await removeLock(file, stale.token);
+  return createLock(file);
 }
 
 async function createLock(file: string) {
+  const token = crypto.randomUUID();
   let handle: fs.FileHandle | undefined;
   try {
     handle = await fs.open(file, "wx");
-    await handle.writeFile(JSON.stringify({ pid: process.pid, createdAt: Date.now() }), "utf8");
+    await handle.writeFile(JSON.stringify({ pid: process.pid, token }), "utf8");
     await handle.close();
 
     let released = false;
     return async () => {
       if (released) return;
       released = true;
-      await fs.rm(file, { force: true }).catch(() => undefined);
+      await removeLock(file, token);
     };
   } catch {
     await handle?.close().catch(() => undefined);
@@ -219,18 +226,41 @@ async function createLock(file: string) {
   }
 }
 
-const LOCK_STALE_MS = 30_000;
+const LOCK_STALE_MS = 10 * 60_000;
 
-async function isStaleLock(file: string) {
+type LockHolder = { pid?: number; token?: string };
+
+async function staleLock(file: string) {
+  const lock = await Promise.all([fs.readFile(file, "utf8"), fs.stat(file)]).catch(() => undefined);
+  if (!lock) return undefined;
+  const [text, stat] = lock;
+  const holder = parseLock(text);
+  const dead = holder.pid !== undefined && !isAlive(holder.pid);
+  return dead || Date.now() - stat.mtimeMs > LOCK_STALE_MS ? holder : undefined;
+}
+
+async function removeLock(file: string, token: string | undefined) {
   const text = await fs.readFile(file, "utf8").catch(() => undefined);
-  if (text === undefined) return false;
-  let createdAt: number | undefined;
+  if (text === undefined || parseLock(text).token !== token) return;
+  await fs.rm(file, { force: true }).catch(() => undefined);
+}
+
+function parseLock(text: string): LockHolder {
   try {
-    createdAt = num(record(JSON.parse(text))?.createdAt);
+    const json = record(JSON.parse(text));
+    return { pid: num(json?.pid), token: str(json?.token) };
   } catch {
-    return false;
+    return {};
   }
-  return createdAt !== undefined && Date.now() - createdAt > LOCK_STALE_MS;
+}
+
+function isAlive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return !(error instanceof Error && "code" in error && error.code === "ESRCH");
+  }
 }
 
 function lockPath(providerID: string) {

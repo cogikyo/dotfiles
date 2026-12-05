@@ -1,5 +1,5 @@
 import { usageProviders } from "./providers.ts";
-import { num, record, str } from "./types.ts";
+import { HOUR_MS, num, record, str, WEEK_MS } from "./types.ts";
 import type { Credentials, ProviderAdapter, ProviderUsage } from "./types.ts";
 
 const { id, label, staleAfterMS } = usageProviders.opencodeGo;
@@ -64,12 +64,12 @@ async function load(credentials: Credentials): Promise<ProviderUsage> {
 
   const body = record(record(await response.json().catch(() => undefined))?.usage);
   const tagged = [
-    { tag: "H", window: window(body?.rolling) },
-    { tag: "W", window: window(body?.weekly) },
-    { tag: "M", window: window(body?.monthly) },
+    { tag: "H", period: 5 * HOUR_MS, window: window(body?.rolling) },
+    { tag: "W", period: WEEK_MS, window: window(body?.weekly) },
+    { tag: "M", period: "month" as const, window: window(body?.monthly) },
   ];
-  const windows = tagged.flatMap(({ tag, window: item }) =>
-    item ? [{ label: tag, usedPercent: Math.min(100, item.percent), resetAt: item.resetsAt }] : [],
+  const windows = tagged.flatMap(({ tag, period, window: item }) =>
+    item ? [{ label: tag, usedPercent: Math.min(100, item.percent), resetAt: item.resetsAt, period }] : [],
   );
   if (windows.length !== tagged.length) return note("invalid usage");
 

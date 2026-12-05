@@ -1,6 +1,8 @@
+import { exempt, verdict } from "./burn.ts";
 import { inspectProviderCache, type ProviderCacheView } from "./cache.ts";
 import { describe, overclock, readOverrides, targets, type Overclock } from "./overclock.ts";
 import { usageProviderList } from "./providers.ts";
+import type { Projection } from "./rpc.ts";
 import { expiryMS, type Resets } from "./types.ts";
 
 export async function renderUsageStatus(now = Date.now()) {
@@ -55,9 +57,20 @@ function renderWindow(view: ProviderCacheView, window: ProviderCacheView["window
     const units = current ? `balance=${balance.toFixed(2)}u rate=${rate.toFixed(2)}/h` : "balance=? rate=?";
     return `${window.label} remaining=${remaining} ${units}`;
   }
-  const reset = window.resetAt ?? "?";
-  const proximity = window.resetAt ? formatProximity(Date.parse(window.resetAt) - now) : "?";
-  return `${window.label} remaining=${remaining} reset=${reset} (${proximity})`;
+  if (!window.resetAt) return `${window.label} remaining=${remaining} reset=? (?)`;
+  const proximity = formatProximity(Date.parse(window.resetAt) - now);
+  const burn = exempt(window) ? "" : ` ${renderBurn(current ? window.projection : undefined, now)}`;
+  return `${window.label} remaining=${remaining} reset=${window.resetAt} (${proximity})${burn}`;
+}
+
+function renderBurn(projection: Projection | undefined, now: number) {
+  if (!projection) return "burn=?";
+  const { basis, rate, span, percent, runOut } = projection;
+  const burn = `burn=${Number(rate.toPrecision(2))}%/h lookback=${formatDuration(span)} basis=${basis}`;
+  const reset = rate > 0 ? ` used-at-reset=${Math.round(percent)}%` : "";
+  const out =
+    runOut === undefined ? "" : ` runout=${new Date(runOut).toISOString()} (${formatProximity(runOut - now)})`;
+  return `${burn}${reset}${out} verdict=${verdict(projection)}`;
 }
 
 function providerState(view: ProviderCacheView) {

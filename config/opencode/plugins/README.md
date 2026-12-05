@@ -234,7 +234,7 @@ When the model row's run is shorter than 7 cells, `drive/arrows.ts` draws no che
 ## Usage
 
 `usage/server.ts` polls provider usage once per minute, subject to adapter intervals and backoff.
-`usage_status` only reads the local cache and reports capacity, freshness, and reset timing.
+`usage_status` only reads the local cache and reports capacity, freshness, reset timing, and burn projections.
 `usage/tui.tsx` prepends root-session usage rows to `sidebar.content`; left-click a provider heading to refresh it.
 OpenAI and OpenCode Go use V2 integration credentials, Anthropic uses the fixed Claude directories, and xAI uses Grok CLI auth.
 xAI's `G` row is the X Grok Bot window's weekly usage, read through `grok-bot/bot.ts --pool x pools --json`.
@@ -244,6 +244,52 @@ Colab keeps its own cache so lane launches never read its units as a Gemini cap;
 Cursor exchanges the bridge's API key at `~/.local/share/dotfiles/cursor-api-key` for a dashboard token and shows `no auth` only when that file is missing.
 Caches are `${XDG_CACHE_HOME:-~/.cache}/opencode/usage-sidebar/<provider>.json`.
 Locks are `${XDG_RUNTIME_DIR}/opencode/usage-sidebar-<provider>.lock`, or `/tmp/opencode-<uid>/usage-sidebar-<provider>.lock` without that variable.
+A lock is stale once its owning process has exited, or after 10 minutes as a backstop for pid reuse; release removes it only while it still holds its owner's token.
+Taking over a dead owner's lock is not atomic, so two processes that try within a few milliseconds of each other can both fetch, which costs one duplicate request.
+
+Each adapter declares a window's `period` as a length of up to 366 days or a calendar month; the pace tick and the burn projection read it, never the row letter.
+OpenAI's period comes from `limit_window_seconds`, and a value outside that range leaves the window without one.
+A monthly window that resets on the last day of a month shorter than the month before, such as February 28, has no known start, so it gets no pace tick, log, or projection.
+A window shorter than a day, such as the 5h `H` rows, keeps its pace tick but gets no log or projection.
+Each successful fetch logs the used % and reset time of each remaining window with a period and a reset to `history/<provider>.json` in the cache directory, keyed by row letter and period, under the provider lock.
+Each fetch compares its sample with the previous fetch's, the newest stored sample.
+A drop of at least 2 points in used % or a reset more than 5 minutes away starts a new segment, and the log drops everything before it.
+A segment that starts at a drop marks its first sample with `drop` at that fetch; the log never finds drops in stored samples later.
+A smaller dip stays in the segment, and a net dip since the rate's base counts as zero burn.
+The log keeps each segment's first sample and the newest sample in each 1/168 of a period, and drops samples before the window's start or past their reset, so a window holds about 170 samples.
+A read error other than a missing file skips the log and the projection for that fetch, and a file that fails to decode starts over.
+The burn rate is the change in used % over the trailing seventh of the period: 24h for a week and about 4 days for a month.
+When history covers less than half that lookback, the rate is the average since a fallback base: the segment's first sample if it is marked `drop`, or else the window's start at 0%.
+The fallback waits until 10% of the period has passed since its base, which for the window's start is when the pace tick appears.
+The fetch stores a projection on the cached window: its basis (`recent`, `reset`, or `drop`), used % at reset, and the run-out time when used reaches 100% first.
+A window at 100% is capped and gets no projection.
+In `usage_status`, a projection's verdict is `out` when run-out comes before reset, `spare` when used at reset lands under 80%, and `track` otherwise.
+The 2-point drop and the 80% and 100% limits allow for float roundoff, so a projection of exactly 80% is `track` and one of exactly 100% has no run-out.
+The sidebar draws the cells from the fill to the projected fill as a dimmed `▒` in the row's own fill color.
+Once a window's reset has passed, the sidebar drops its projection until the next fetch: no ghost cells, heading rate, or hover text.
+The pace tick is orange at or under a linear pace, the theme's error color over it, and muted without data; the reset countdown is muted at rest.
+
+A provider heading shows only the tag of a `Name [Tag]` label, such as `Cogikyo`; `usage_status` keeps the full label.
+On its right, the heading shows the `W` window's burn rate, such as `1.0%/h` under 10 and `12%/h` from 10 up, and shows nothing without a projected `W`.
+At rest, only the rate changes color with the forecast, based on the projected rise in used % by reset relative to the room left: `(used at reset − used) / (100 − used)`.
+At a ratio of 1, the window reaches exactly 100% at its reset.
+The rate is muted from 0.8 to 1.25 and green below 0.8; above 1.25 it is yellow, from 1.5 red, and from 2 pink.
+The rate and hover use the shared palette's `blue`, `green`, `yellow`, `red`, and `pink` without blending between steps.
+
+Hovering a projected row's countdown or reset time swaps both columns.
+When used reaches 100% before the reset, they show how long before the reset that happens, such as `-18h`, `-2d`, or `-<1h`, and the run-out time.
+Otherwise they show the quota left at reset, such as `+30%` or `+<1%`, or `0%` when it lands at exactly 100%, and the reset time.
+The signed forms fit the 7-cell countdown column, so a row that already fills the 42-cell sidebar keeps its time in place.
+Their color follows the gap in hours from the reset to the estimated run-out, which lies after the reset at the same rate when used stays under 100%.
+A run-out more than 12h after the reset, or no burn at all, is blue, and one within 12h of the reset either way is green.
+A run-out more than 12h before the reset is yellow, from 24h red, and from 48h pink.
+The gap is not scaled by the time left, so a weekly and a monthly window with the same gap get the same color.
+An overclocked provider spends its pool on purpose, so its rate stays muted on the warm side and only green shows; hover colors ignore overclock.
+Rows without a projection, and rows that share the `W` reset and show no countdown, keep their columns on hover.
+
+`usage_status` adds `burn=<%/h> lookback=<span> basis=<basis>`, then `used-at-reset=<%>` when burning, `runout=<ISO>` when it comes first, and `verdict=<verdict>`.
+It adds nothing for a window shorter than a day or at 100%, and shows `burn=?` when any other window has no projection, such as one with too little history.
+While the cache is stale or holds an error, `usage_status` reports `remaining=?` and withholds the forecast; the sidebar keeps the last projection beside the heading's note until a fetch succeeds or the window resets.
 
 An overclocked Anthropic or OpenAI provider with banked usage resets gets an `R` row: the count per kind and the time to the soonest expiry.
 `usage_status` lists each unexpired held reset's kind and expiry whether or not the provider is overclocked, and shows `none` when every reset has expired.

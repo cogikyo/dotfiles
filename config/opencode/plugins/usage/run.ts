@@ -1,4 +1,4 @@
-const limit = 25; // limit + grace stays under cache.ts's 30 s stale-lock age
+const limit = 25; // limit + grace stays under cache.ts's 10 min stale-lock age
 const grace = 3;
 
 export type Ran = { output: string; errors: string; code: number; timedOut: boolean };

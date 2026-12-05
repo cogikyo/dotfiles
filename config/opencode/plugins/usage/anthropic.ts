@@ -3,7 +3,7 @@ import path from "node:path";
 import { claudeAccounts } from "../anthropic/accounts.ts";
 import { usageProviders, type UsageProviderSpec } from "./providers.ts";
 import { run } from "./run.ts";
-import { normalizePercent, num, record, str, tally, text, type Json } from "./types.ts";
+import { HOUR_MS, normalizePercent, num, record, str, tally, text, WEEK_MS, type Json } from "./types.ts";
 import type { HeldReset, ProviderAdapter, ProviderUsage, Resets, UsageWindow } from "./types.ts";
 
 const FETCH_TIMEOUT_MS = 15_000;
@@ -78,8 +78,8 @@ function cliVersion() {
 export function usageWindows(payload: Json): UsageWindow[] {
   const limits = Array.isArray(payload.limits) ? payload.limits : [];
   return [
-    usageWindow(HOURLY, record(payload.five_hour)),
-    usageWindow(WEEKLY, record(payload.seven_day)),
+    usageWindow(HOURLY, 5 * HOUR_MS, record(payload.five_hour)),
+    usageWindow(WEEKLY, WEEK_MS, record(payload.seven_day)),
     ...limits.map((limit) => scopedWindow(record(limit))),
   ].filter((window) => window !== undefined);
 }
@@ -122,10 +122,10 @@ function isExpired(expiresAt: string | number | undefined) {
   return !Number.isFinite(ms) || Date.now() >= ms;
 }
 
-function usageWindow(tag: string, window: Json | undefined): UsageWindow | undefined {
+function usageWindow(tag: string, period: number, window: Json | undefined): UsageWindow | undefined {
   const usedPercent = normalizePercent(num(window?.utilization));
   if (usedPercent === undefined) return undefined;
-  return { label: tag, usedPercent, resetAt: str(window?.resets_at) };
+  return { label: tag, usedPercent, resetAt: str(window?.resets_at), period };
 }
 
 function scopedLabel(displayName: string) {
@@ -149,5 +149,5 @@ function scopedWindow(limit: Json | undefined): UsageWindow | undefined {
   const usedPercent = normalizePercent(num(limit.percent));
   if (usedPercent === undefined) return undefined;
 
-  return { label: tag, usedPercent, resetAt: str(limit.resets_at) };
+  return { label: tag, usedPercent, resetAt: str(limit.resets_at), period: WEEK_MS };
 }

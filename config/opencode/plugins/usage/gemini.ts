@@ -1,13 +1,13 @@
 import { binary, environment } from "../gemini/agy.ts";
 import { usageProviders } from "./providers.ts";
 import { run } from "./run.ts";
-import { num, record, str, type Json } from "./types.ts";
+import { HOUR_MS, num, record, str, WEEK_MS, type Json } from "./types.ts";
 import type { ProviderAdapter, ProviderUsage, UsageWindow } from "./types.ts";
 
 const { id, label, staleAfterMS } = usageProviders.gemini;
 const buckets = [
-  ["gemini-5h", "H"],
-  ["gemini-weekly", "W"],
+  ["gemini-5h", "H", 5 * HOUR_MS],
+  ["gemini-weekly", "W", WEEK_MS],
 ] as const;
 
 export const geminiUsage: ProviderAdapter = {
@@ -34,7 +34,9 @@ async function load(): Promise<ProviderUsage> {
   const groups = record(record(reply.command)?.data)?.groups;
   const all = (Array.isArray(groups) ? groups : []).flatMap((group) => record(group)?.buckets).map(record);
   const byID = new Map(all.map((item) => [item?.id, item]));
-  const windows = buckets.map(([bucket, tag]) => window(tag, byID.get(bucket))).filter((item) => item !== undefined);
+  const windows = buckets
+    .map(([bucket, tag, period]) => window(tag, period, byID.get(bucket)))
+    .filter((item) => item !== undefined);
   return windows.length ? { id, label, windows } : note("no windows");
 }
 
@@ -46,11 +48,11 @@ function parse(output: string): unknown {
   }
 }
 
-function window(tag: string, bucket: Json | undefined): UsageWindow | undefined {
+function window(tag: string, period: number, bucket: Json | undefined): UsageWindow | undefined {
   const remaining = num(bucket?.remaining_fraction);
   if (remaining === undefined) return undefined;
   const used = Math.max(0, Math.min(100, (1 - remaining) * 100));
-  return { label: tag, usedPercent: used > 0 && used < 1 ? 1 : used, resetAt: time(bucket?.reset_time) };
+  return { label: tag, usedPercent: used > 0 && used < 1 ? 1 : used, resetAt: time(bucket?.reset_time), period };
 }
 
 function time(value: unknown) {

@@ -1,3 +1,4 @@
+import { track } from "./burn.ts";
 import {
   cacheAgeMS,
   isCacheStale,
@@ -35,9 +36,11 @@ async function fetchAndCache(adapter: ProviderAdapter, force: boolean) {
     return recordError(adapter, latest, usage.note || "unavailable");
   }
 
+  const fetchedAt = Date.now();
+  const windows = await track(adapter.id, usage.windows, fetchedAt);
   const cache = {
-    fetchedAt: Date.now(),
-    usage: cleanUsage(usage),
+    fetchedAt,
+    usage: cleanUsage({ ...usage, windows }),
     backoffUntil:
       usage.windows.length === 0 && isInformationalNote(usage) ? Date.now() + adapter.poll.warnBackoffMS : undefined,
   } satisfies CachedProviderUsage;

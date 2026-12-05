@@ -1,4 +1,5 @@
 import { usageProviders } from "./providers.ts";
+import { isPeriod } from "./rpc.ts";
 import { expiryMS, heldCount, normalizePercent, num, record, str, tally, type Json } from "./types.ts";
 import type { HeldReset, ProviderAdapter, ProviderUsage, Resets, StoredCredentials, UsageWindow } from "./types.ts";
 
@@ -133,14 +134,16 @@ function accountIDFromToken(token: string) {
 function usageWindow(window: Json | undefined, fallback: Json): UsageWindow | undefined {
   if (!window) return undefined;
 
-  const tag = labelFromDuration(num(window.limit_window_seconds));
-  if (!tag) return undefined;
+  const seconds = num(window.limit_window_seconds);
+  const tag = labelFromDuration(seconds);
+  if (!tag || seconds === undefined) return undefined;
 
   const used = usedPercent(window);
   const reset = resetAtFromWindow(window, fallback);
   if (used === undefined && !reset) return undefined;
 
-  return { label: tag, usedPercent: used, resetAt: reset };
+  const period = seconds * 1000;
+  return { label: tag, usedPercent: used, resetAt: reset, period: isPeriod(period) ? period : undefined };
 }
 
 function labelFromDuration(seconds: number | undefined) {

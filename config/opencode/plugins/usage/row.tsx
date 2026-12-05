@@ -1,6 +1,6 @@
 import type { ColorInput } from "@opentui/core";
 import type { Plugin } from "@opencode/plugin/tui";
-import { Show } from "solid-js";
+import { createSignal, For } from "solid-js";
 import { expiryMS, type ResetKind, type Resets } from "./types.ts";
 
 export const BAR_WIDTH = 10;
@@ -11,44 +11,56 @@ const EXACT_WIDTH = 10;
 const LEAD_WIDTH = PERCENT_WIDTH + BAR_WIDTH + 2;
 const RESET_LABEL = "R";
 
+export type Cell = { char: string; fg: ColorInput };
+
 export function Row(props: {
   context: Plugin.Context;
   label: string;
   percent: string;
   percentColor: ColorInput;
-  bar: string;
-  barColor: ColorInput;
-  marker?: number;
-  markerColor?: ColorInput;
+  bar: readonly Cell[];
   duration: string;
   exact: string;
+  hover?: { duration: string; exact: string; color: ColorInput };
 }) {
   const muted = () => props.context.theme.text.muted;
+  const [hovered, setHovered] = createSignal(false);
+  const shown = () => (hovered() && props.hover) || { duration: props.duration, exact: props.exact, color: muted() };
+  const exactWidth = () => Math.max(EXACT_WIDTH, props.exact.length, props.hover?.exact.length ?? 0);
+  const over = () => setHovered(true);
+  const out = () => setHovered(false);
   return (
     <box flexDirection="row" gap={0}>
       <text selectable={false} fg={muted()}>
         {props.label.padEnd(2, " ")}
       </text>
       <text selectable={false} fg={props.percentColor}>{`${props.percent} `}</text>
-      <Show
-        when={props.marker !== undefined}
-        fallback={<text selectable={false} fg={props.barColor}>{`${props.bar} `}</text>}
-      >
-        <text selectable={false} fg={props.barColor}>
-          {props.bar.slice(0, props.marker)}
-        </text>
-        <text selectable={false} fg={props.markerColor ?? muted()}>
-          ┃
-        </text>
-        <text selectable={false} fg={props.barColor}>{`${props.bar.slice((props.marker ?? 0) + 1)} `}</text>
-      </Show>
-      <text selectable={false} fg={muted()}>{`${props.duration.padStart(DURATION_WIDTH, " ")} `}</text>
+      <For each={runs(props.bar)}>
+        {(run) => (
+          <text selectable={false} fg={run.fg}>
+            {run.text}
+          </text>
+        )}
+      </For>
+      <text selectable={false} fg={shown().color} onMouseOver={over} onMouseOut={out}>
+        {` ${shown().duration.padStart(DURATION_WIDTH, " ")} `}
+      </text>
       <box flexGrow={1} />
-      <text selectable={false} fg={muted()}>
-        {props.exact.padStart(EXACT_WIDTH, " ")}
+      <text selectable={false} fg={shown().color} onMouseOver={over} onMouseOut={out}>
+        {shown().exact.padStart(exactWidth(), " ")}
       </text>
     </box>
   );
+}
+
+function runs(cells: readonly Cell[]) {
+  const out: { text: string; fg: ColorInput }[] = [];
+  for (const { char, fg } of cells) {
+    const last = out.at(-1);
+    if (last?.fg === fg) last.text += char;
+    else out.push({ text: char, fg });
+  }
+  return out;
 }
 
 export type HeldRow = { lead: string; warn: boolean; duration: string; exact: string };

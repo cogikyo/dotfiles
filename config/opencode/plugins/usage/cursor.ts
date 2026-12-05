@@ -2,7 +2,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { usageProviders } from "./providers.ts";
-import { num, record, str } from "./types.ts";
+import { num, record, str, WEEK_MS } from "./types.ts";
+import type { Period } from "./rpc.ts";
 import type { ProviderAdapter, ProviderUsage, UsageWindow } from "./types.ts";
 
 const { id, label, staleAfterMS } = usageProviders.cursor;
@@ -64,9 +65,9 @@ async function parse(plan: Response, grok: Response | undefined) {
   const cycleEnd = time(usage?.billingCycleEnd);
   const bot = grok?.ok ? record(await grok.json().catch(() => undefined)) : undefined;
   return [
-    window("C", num(quota?.autoPercentUsed), cycleEnd),
-    window("O", num(quota?.apiPercentUsed), cycleEnd),
-    window("G", num(bot?.usagePercent), time(bot?.nextResetTimestampUtc)),
+    window("C", "month", num(quota?.autoPercentUsed), cycleEnd),
+    window("O", "month", num(quota?.apiPercentUsed), cycleEnd),
+    window("G", WEEK_MS, num(bot?.usagePercent), time(bot?.nextResetTimestampUtc)),
   ].filter((item) => item !== undefined);
 }
 
@@ -85,10 +86,15 @@ function post(route: string, bearer: string) {
   }).catch(() => undefined);
 }
 
-function window(tag: string, percent: number | undefined, resetAt: string | undefined): UsageWindow | undefined {
+function window(
+  tag: string,
+  period: Period,
+  percent: number | undefined,
+  resetAt: string | undefined,
+): UsageWindow | undefined {
   if (percent === undefined) return undefined;
   const used = Math.max(0, Math.min(100, percent));
-  return { label: tag, usedPercent: used > 0 && used < 1 ? 1 : used, resetAt };
+  return { label: tag, usedPercent: used > 0 && used < 1 ? 1 : used, resetAt, period };
 }
 
 function time(value: unknown) {
