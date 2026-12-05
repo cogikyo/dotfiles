@@ -6,6 +6,7 @@
   "share": "manual",
   "snapshots": true,
   "lsp": false,
+  "skills": ["~/cogikyo/skills"],
   "worktree": {
     "directory": ".worktrees"
   },
