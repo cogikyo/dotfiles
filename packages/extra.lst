@@ -4,6 +4,7 @@ base-devel
 bun
 chromium
 clang
+compsize
 corepack
 delve
 devtools
