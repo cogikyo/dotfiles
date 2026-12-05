@@ -13,7 +13,8 @@ import { Credentials, type Failure } from "./credentials.ts";
 import { sign } from "./headers.ts";
 import { capped, ranked, survey } from "./pool.ts";
 
-const cacheControl = { type: "ephemeral", ttl: "1h" };
+// Roots often idle 5-60 min between requests; children rarely pause, so the 1h write premium only pays off for roots.
+const cacheControl = { root: { type: "ephemeral", ttl: "1h" }, child: { type: "ephemeral", ttl: "5m" } };
 const renewEvery = 5 * 60_000;
 const astra = { providerID: "openai", id: "gpt-6.2-astra", variant: "high" };
 const evacuated = "Both main Claude accounts are capped; switched this session to Astra.";
@@ -65,8 +66,9 @@ async function detectVersion() {
   }
 }
 
-function shape(text: string) {
-  const body = JSON.parse(text, (key, value) => (key === "cache_control" && value ? cacheControl : value));
+function shape(text: string, top: boolean) {
+  const control = top ? cacheControl.root : cacheControl.child;
+  const body = JSON.parse(text, (key, value) => (key === "cache_control" && value ? control : value));
   if (typeof body.system === "string") body.system = [{ type: "text", text: body.system }];
   body.system ??= [];
   if (!body.system.some((entry: { text?: string }) => entry.text?.startsWith(SYSTEM_IDENTITY)))
@@ -303,7 +305,7 @@ export default Plugin.define({
           const url = new URL(request.url);
           if (url.pathname === "/v1/messages" && !url.searchParams.has("beta")) url.searchParams.set("beta", "true");
           const text = request.body ? await request.clone().text() : undefined;
-          const shaped = text ? shape(text) : { model: "unknown", body: undefined };
+          const shaped = text ? shape(text, await root(event.sessionID)) : { model: "unknown", body: undefined };
           const { account, found } = await acquire(own, event, shaped.model);
           if (typeof found === "string") {
             event.request = new Request(request, { headers: base });
