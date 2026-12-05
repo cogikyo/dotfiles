@@ -143,7 +143,7 @@ After host updates, recheck wrapped forms publishing a location so the popup app
 ## Compact
 
 `compact/server.ts` exposes `compact` with no input, queuing compaction after the current turn.
-After a successful root `workflow end` at or above 300K tokens, the tool's `execute.after` hook immediately queues compaction without asking; it runs when the turn ends.
+After a successful root `workflow end` at or above 250K tokens, the tool's `execute.after` hook immediately queues compaction without asking; it runs when the turn ends.
 The tool result tells the agent to end the turn without starting new work.
 The tool description, root nudges, and workflow-end result also tell a root session that owes anything past the turn to update its standing file first.
 Root sessions receive four escalating nudges, each sent at most once per compaction cycle; a step that crosses several levels gets only the highest.
@@ -152,7 +152,7 @@ With a running workflow, the matching spot is a step boundary where the workflow
 
 | Level | Nudge                                                                                                |
 | ----- | ---------------------------------------------------------------------------------------------------- |
-| 300K  | Compact at a good spot, never mid-task; ask through `question` only if the spot is unclear.          |
+| 250K  | Compact at a good spot, never mid-task; ask through `question` only if the spot is unclear.          |
 | 400K  | Plan the compaction point, name it in one line of the next reply, and compact before any new work.   |
 | 475K  | Warn that native auto-compaction runs mid-turn; compact at the next good spot and start nothing new. |
 | 500K  | Compact now at the first good spot; only a critical deploy, migration, push, or wave finishes first. |

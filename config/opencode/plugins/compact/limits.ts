@@ -8,7 +8,7 @@ const share = 0.15;
 const buffers = new Map<string, Promise<number | string | undefined>>();
 
 const levels = [
-  { tokens: 300_000, kind: "spot" },
+  { tokens: 250_000, kind: "spot" },
   { tokens: 400_000, kind: "plan" },
   { tokens: 475_000, kind: "warn" },
   { tokens: 500_000, kind: "urge" },
