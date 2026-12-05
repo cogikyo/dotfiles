@@ -5,13 +5,24 @@ description: Use when work or decisions touch Cullyn's homelab, home network, Cl
 
 # Cogikyo
 
+This skill only says where to look; cogikyo's facts live in `~/cogikyo` and change too fast to copy here.
+Read the `~/cogikyo` source that covers the task before stating a fact or acting.
+Re-measure a fact before acting on it unless you measured it in this session.
+
 Place by **domain**: dotfiles holds the desktop you'd want on any machine; homelab, apartment, devices, and apps belong in `~/cogikyo`, even on costello.
-
 Build an artifact for cogikyo inside an hgmx app under `~/apps`, either a new app or a module in an existing one, unless Cullyn asks for something else.
-For a cogikyo.com site with `park = false`, kiln ships an eligible master tip with no ack; read **apps sites** in `/home/cullyn/cogikyo/skills/running/SKILL.md` to check that it serves.
 
-The knowledge base is `/home/cullyn/cogikyo/docs/`; read its `AGENTS.md` for the rules, source tags, and owner map.
-Read the relevant KB docs before stating or guessing host facts, and re-measure a fact before acting unless measured in your own session.
+## Where to look
+
+- Read `~/cogikyo/AGENTS.md` before editing `~/cogikyo` or running `cogictl` from another directory.
+  - _Its approvals and push rules load only in sessions opened there._
+- The knowledge base is `~/cogikyo/docs/`:
+  - `README.md` indexes it.
+  - `AGENTS.md` defines its source tags and which page owns each fact.
+  - `sessions.md` names the session that owns each concern.
+- `rg` the docs for a term and read the matching section; read a whole file only when the task needs all of it.
+
+## Mail
 
 Unless you are **COGIKYO SCRIBE**, mail decisions, measured facts, plans, and designs about cogikyo concerns to that session with `mail`, kind `info`, as each lands; do not wait for session end.
 Include the session ID and message seq, a date, and a tag kind: `Cullyn`, `measured`, or `inferred`.
@@ -21,4 +32,4 @@ For **LeadPier**, mail only durable how-to-host facts about the apps host: `cogi
 Never mail deploy records (what preview runs now or when it changed) or LeadPier decisions and approvals, _because Gitea issues and LeadPier sessions already hold them_.
 Never mail LeadPier internals: branches and SHAs, schema and DDL, data and row counts, accounts and people, product bugs or QA findings, or LeadPier feature plans.
 
-**COGIKYO SCRIBE** is the single writer for `/home/cullyn/cogikyo/docs/`; never edit it from another session.
+**COGIKYO SCRIBE** is the single writer for `~/cogikyo/docs/`; never edit it from another session.
