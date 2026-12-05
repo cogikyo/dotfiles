@@ -1,20 +1,22 @@
 name: cogikyo
 workspace: 4
-selected: 1
+selected: 2
 tabs:
     - group: cogikyo
       color: blue
       tabs:
-        - url: https://dash.cogikyo.com/
-          title: Status
-        - url: https://lab.cogikyo.com/waiting
-          title: Waiting
         - url: https://wiki.cogikyo.com/anatomy
           title: Anatomy
+        - url: https://lab.cogikyo.com/
+          title: lab
+        - url: https://dash.cogikyo.com/
+          title: https://dash.cogikyo.com/
+        - url: https://kleoshi.cogikyo.com/
+          title: Projects · kleoshi
     - group: hgmx
       color: orange
       tabs:
         - url: https://hgmx.cogikyo.com/
-          title: https://hgmx.cogikyo.com/
-        - url: https://hgmx.dev/
           title: Home | hgmx
+        - url: https://hgmx.dev/palette
+          title: Palette | hgmx

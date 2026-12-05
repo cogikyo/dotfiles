@@ -1,6 +1,6 @@
 name: dotfiles
 workspace: 5
-selected: 1
+selected: 2
 tabs:
     - group: cullyn
       color: pink
@@ -9,3 +9,5 @@ tabs:
           title: "cogikyo/dotfiles: \U0001F359 an Arch enabled PDE (Personalized Development Environment)"
         - url: https://x.com/home
           title: Home / X
+        - url: https://mail.google.com/mail/u/0/
+          title: Inbox - cullyn.newman@gmail.com - Gmail
