@@ -42,6 +42,9 @@ Main-session failover uses the `ctrl+m` pick, updates the TUI, and saves the acc
 Persistence skips title and compaction requests and user model changes made mid-request.
 Lanes and Trend roots keep replacements only while the original in-memory cap mark lasts, unless the replacement is capped or unavailable.
 If every alternative is capped or lacks usable credentials, the original 429 is returned.
+The exception is a main session when Cogikyo and Cullyn are both capped.
+It saves Astra (`openai/gpt-6.2-astra`, variant `high`) as the session model, with the same persistence skips, and retries the turn on Astra at once.
+Missing credentials alone do not trigger the switch.
 
 ## Verification
 

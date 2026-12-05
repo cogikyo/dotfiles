@@ -15,6 +15,8 @@ import { capped, ranked, survey } from "./pool.ts";
 
 const cacheControl = { type: "ephemeral", ttl: "1h" };
 const renewEvery = 5 * 60_000;
+const astra = { providerID: "openai", id: "gpt-6.2-astra", variant: "high" };
+const evacuated = "Both main Claude accounts are capped; switched this session to Astra.";
 
 type Account = {
   id: string;
@@ -182,28 +184,48 @@ export default Plugin.define({
           sessionID,
           model: { id: model.id, providerID, ...(model.variant && { variant: model.variant }) },
         })
-        .catch((error: unknown) =>
-          log(
-            Effect.logWarning("anthropic: session model switch failed", {
-              sessionID,
-              providerID,
-              error: String(error),
-            }),
-          ),
+        .then(
+          () => true,
+          (error: unknown) => {
+            log(
+              Effect.logWarning("anthropic: session model switch failed", {
+                sessionID,
+                providerID,
+                error: String(error),
+              }),
+            );
+            return false;
+          },
         );
 
-    const stay = async (own: Account, from: Account, next: Account, turn: Turn) => {
-      if (!(await moves(own, turn.sessionID))) return void own.sticky.set(turn.sessionID, next.id);
-      if (turn.kind !== "primary") return;
+    const current = async (turn: Turn, from: Account) => {
       const session = await ctx.session.get({ sessionID: turn.sessionID }).catch(() => undefined);
-      if (!session) return;
+      if (!session) return false;
       const { model } = session;
-      const current =
+      return (
         !model ||
         (model.providerID === from.id &&
           model.id === turn.model.id &&
-          (model.variant ?? "default") === (turn.model.variant ?? "default"));
-      if (current) await persist(turn.sessionID, turn.model, next.id);
+          (model.variant ?? "default") === (turn.model.variant ?? "default"))
+      );
+    };
+
+    const stay = async (own: Account, from: Account, next: Account, turn: Turn) => {
+      if (!(await moves(own, turn.sessionID))) return void own.sticky.set(turn.sessionID, next.id);
+      if (turn.kind === "primary" && (await current(turn, from))) await persist(turn.sessionID, turn.model, next.id);
+    };
+
+    const evacuate = async (own: Account, from: Account, turn: Turn, model: string) => {
+      if (turn.kind !== "primary" || !(await moves(own, turn.sessionID))) return false;
+      if ((await open(model, undefined, turn.sessionID)).length || !(await current(turn, from))) return false;
+      if (!(await persist(turn.sessionID, astra, astra.providerID))) return false;
+      log(
+        Effect.logInfo("anthropic: main accounts capped; switched to Astra", {
+          from: from.id,
+          sessionID: turn.sessionID,
+        }),
+      );
+      return true;
     };
 
     const shift = async (own: Account, turn: Turn, model: string) => {
@@ -265,6 +287,10 @@ export default Plugin.define({
       await start(sessionID).catch((error: unknown) => {
         log(Effect.logWarning("anthropic: new session placement failed", { sessionID, error: String(error) }));
       });
+    });
+
+    await ctx.session.hook("retry", (event) => {
+      if (event.error.message === evacuated) event.decision = { retry: true, delay: 0 };
     });
 
     for (const own of registry.values()) {
@@ -414,7 +440,7 @@ export default Plugin.define({
               headers: response.headers,
             });
             const moved = await move(state.account);
-            if (!moved)
+            if (!moved) {
               log(
                 Effect.logWarning("anthropic: every Claude account is capped", {
                   from: state.account.id,
@@ -422,6 +448,11 @@ export default Plugin.define({
                   until: new Date(until).toISOString(),
                 }),
               );
+              if (await evacuate(own, state.account, event, state.model)) {
+                event.response = apiError(429, "rate_limit_error", evacuated);
+                return;
+              }
+            }
             response = moved ?? original;
           }
 
