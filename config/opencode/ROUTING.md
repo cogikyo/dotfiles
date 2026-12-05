@@ -173,7 +173,9 @@ Verifiers check a stated claim, or run the real thing.
 
 - `verify/test`: runs suites and commands, with a live shell and network.
 - `verify/decide`: settles a critical call and returns one packet.
-  - Generally Fable, or Opus `xhigh`.
+  - Opus `xhigh` by default: blocking or disputed findings, and questions while drive is on.
+  - Fable `high` when the call touches production, deploys, stored data, or migrations.
+    - Also for irreversible state, a public contract, schema, or ownership boundary, or a third repair round.
   - **Council:** try Astra here too, and compare the packets to learn who decides best.
 - `verify/source`: a claim against local or upstream source.
 - `verify/web`: a claim against current public docs.
