@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin";
 import { Goal } from "@opencode/schema/goal";
 import { Effect, Fiber, Schema } from "effect";
-import { api } from "./rpc.ts";
+import { api, DriveAt, MAX_ROOT_IDS, RootID, type DriveState, type StatesOutput } from "./rpc.ts";
 
 const PREFIX = "root/";
 const DECIDER = "verify/decide";
@@ -9,9 +9,43 @@ const DECIDER = "verify/decide";
 const Drive = Schema.Struct({ on: Schema.Boolean, at: Schema.String });
 type Drive = typeof Drive.Type;
 const valid = Schema.is(Drive);
+const isRootID = Schema.is(RootID);
+const isDriveAt = Schema.is(DriveAt);
 
 export function line(drive: Drive) {
   return `Drive is ${drive.on ? "on" : "off"} since ${drive.at}.`;
+}
+
+export function driveKey(rootID: string) {
+  return PREFIX + rootID;
+}
+
+export async function readDriveStates(
+  get: (key: string) => Promise<unknown>,
+  rootIDs: readonly string[],
+  onError?: (rootID: string, error: unknown) => void,
+): Promise<StatesOutput> {
+  if (rootIDs.length > MAX_ROOT_IDS || !rootIDs.every(isRootID)) {
+    throw new Error(`drive: invalid rootIDs batch (max ${MAX_ROOT_IDS})`);
+  }
+  const unique = [...new Set(rootIDs)];
+  const states = await Promise.all(
+    unique.map(async (id): Promise<DriveState> => {
+      let value: unknown;
+      try {
+        value = await get(driveKey(id));
+      } catch (error) {
+        onError?.(id, error);
+        return { root: id, status: "unavailable" };
+      }
+      if (value === undefined) return { root: id, status: "off" };
+      if (!valid(value) || !isDriveAt(value.at) || !Number.isFinite(Date.parse(value.at))) {
+        return { root: id, status: "unavailable" };
+      }
+      return { root: id, status: value.on ? "on" : "off", at: value.at };
+    }),
+  );
+  return { states };
 }
 
 function explain(error: unknown) {
@@ -59,7 +93,7 @@ export default Plugin.define({
       log(Effect.logError(`drive: ${what} failed`, { error: explain(error) }));
 
     const read = async (root: string) => {
-      const value = await ctx.storage.get(PREFIX + root);
+      const value = await ctx.storage.get(driveKey(root));
       return valid(value) ? value : undefined;
     };
 
@@ -85,6 +119,12 @@ export default Plugin.define({
         const id = await root(sessionID);
         return { root: id, on: (await set(id, on))?.on ?? false };
       },
+      states: ({ rootIDs }) =>
+        readDriveStates(
+          (key) => ctx.storage.get(key),
+          rootIDs,
+          (id, error) => fail(`states lookup of ${id}`, error),
+        ),
     });
 
     const set = async (id: string, on: boolean) => {
