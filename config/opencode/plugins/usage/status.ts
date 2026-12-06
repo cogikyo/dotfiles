@@ -1,29 +1,143 @@
 import { exempt, verdict } from "./burn.ts";
 import { inspectProviderCache, type ProviderCacheView } from "./cache.ts";
-import { describe, overclock, readOverrides, targets, type Overclock } from "./overclock.ts";
-import { usageProviderList } from "./providers.ts";
-import type { Projection } from "./rpc.ts";
-import { expiryMS, type Resets } from "./types.ts";
+import { describe, isTarget, overclock, readOverrides, type Overclock } from "./overclock.ts";
+import { usageProviderList, type UsageProviderSpec } from "./providers.ts";
+import type {
+  Projection,
+  Status,
+  StatusHeldReset,
+  StatusOverclock,
+  StatusProjection,
+  StatusProvider,
+  StatusResets,
+  StatusWindow,
+} from "./rpc.ts";
+import { expiryMS, type HeldReset, type Resets } from "./types.ts";
+
+const MIN_TIME_MS = Date.UTC(2000, 0);
+const MAX_TIME_MS = Date.UTC(2100, 0);
+const MAX_HELD_RESETS = 32;
+const SAFE_RESET_NOTE = /^unread(?:: [a-z0-9_-]{1,32})?$/;
+
+async function inspectAll(now: number) {
+  const overrides = await readOverrides(now);
+  return Promise.all(
+    usageProviderList.map(async (provider) => {
+      const view = await inspectProviderCache(provider.id, provider.staleAfterMS, now);
+      const clock = isTarget(provider.id) ? overclock(view.resets, overrides[provider.id], now) : undefined;
+      return { provider, view, clock };
+    }),
+  );
+}
+
+export async function readUsageStatus(now = Date.now()): Promise<Status> {
+  const providers = await inspectAll(now);
+  return {
+    observedAt: isoTime(now) ?? new Date().toISOString(),
+    providers: providers.map(({ provider, view, clock }) => providerStatus(provider, view, now, clock)),
+  };
+}
+
+export function providerStatus(
+  provider: UsageProviderSpec,
+  view: ProviderCacheView,
+  now = Date.now(),
+  clock?: Overclock,
+): StatusProvider {
+  const fetchedAt = isoTime(view.fetchedAt);
+  const staleAt = view.fetchedAt !== undefined ? isoTime(view.fetchedAt + provider.staleAfterMS) : undefined;
+  const resets = view.resets ? statusResets(view.resets, now) : undefined;
+  const effective = clock ? statusOverclock(clock) : undefined;
+  return {
+    id: provider.id,
+    label: provider.label,
+    ...(provider.host ? { host: provider.host } : {}),
+    fresh: view.issue === undefined,
+    ...(view.issue ? { issue: view.issue } : {}),
+    ...(fetchedAt ? { fetchedAt } : {}),
+    ...(view.ageMS !== undefined ? { ageMS: view.ageMS } : {}),
+    staleAfterMS: provider.staleAfterMS,
+    ...(staleAt ? { staleAt } : {}),
+    windows: view.windows.map((window) => statusWindow(view, window)),
+    ...(resets ? { resets } : {}),
+    ...(effective ? { overclock: effective } : {}),
+  };
+}
+
+function statusWindow(view: ProviderCacheView, window: ProviderCacheView["windows"][number]): StatusWindow {
+  const current = !view.issue && !window.postReset;
+  const resetAt = window.resetAt ? isoTime(Date.parse(window.resetAt)) : undefined;
+  const projection = current && !exempt(window) && window.projection ? statusProjection(window.projection) : undefined;
+  return {
+    label: window.label,
+    current,
+    postReset: window.postReset,
+    ...(current && window.usedPercent !== undefined ? { usedPercent: window.usedPercent } : {}),
+    ...(resetAt ? { resetAt } : {}),
+    ...(window.period !== undefined ? { period: window.period } : {}),
+    ...(current && window.units ? { units: { balance: window.units.balance, rate: window.units.rate } } : {}),
+    ...(projection ? { projection } : {}),
+  };
+}
+
+function statusProjection(projection: Projection): StatusProjection | undefined {
+  const outcome = verdict(projection);
+  if (!outcome) return undefined;
+  const runOutAt = isoTime(projection.runOut);
+  return {
+    basis: projection.basis,
+    rate: projection.rate,
+    spanMS: projection.span,
+    percent: projection.percent,
+    ...(runOutAt ? { runOutAt } : {}),
+    verdict: outcome,
+  };
+}
+
+function statusHeldReset(reset: HeldReset): StatusHeldReset | undefined {
+  if (!Number.isInteger(reset.count) || reset.count <= 0) return undefined;
+  if (reset.expiresAt === undefined) return { kind: reset.kind, count: reset.count };
+  const expiresAt = isoTime(Date.parse(reset.expiresAt));
+  return expiresAt ? { kind: reset.kind, count: reset.count, expiresAt } : undefined;
+}
+
+function statusResets(resets: Resets, now: number): StatusResets {
+  const fetchedAt = isoTime(resets.fetchedAt);
+  if (resets.note !== undefined) {
+    const note = SAFE_RESET_NOTE.test(resets.note) ? resets.note : "unread";
+    return { held: [], ...(fetchedAt ? { fetchedAt } : {}), note };
+  }
+  const held = resets.held
+    .filter((reset) => expiryMS(reset) > now)
+    .map(statusHeldReset)
+    .filter((reset) => reset !== undefined)
+    .slice(0, MAX_HELD_RESETS);
+  return { held, ...(fetchedAt ? { fetchedAt } : {}) };
+}
+
+function statusOverclock(clock: Overclock): StatusOverclock {
+  const until = clock.until ? isoTime(Date.parse(clock.until)) : undefined;
+  const auto = clock.auto ? statusHeldReset(clock.auto) : undefined;
+  const source = clock.until ? "manual" : clock.auto ? "auto" : "none";
+  return {
+    on: clock.on,
+    source,
+    ...(until ? { until } : {}),
+    ...(auto ? { auto } : {}),
+  };
+}
+
+function isoTime(ms: number | undefined) {
+  if (ms === undefined || !Number.isFinite(ms) || ms < MIN_TIME_MS || ms > MAX_TIME_MS) return undefined;
+  return new Date(ms).toISOString();
+}
 
 export async function renderUsageStatus(now = Date.now()) {
-  const overrides = await readOverrides(now);
-  const providers = await Promise.all(
-    usageProviderList.map(async (provider) => ({
-      provider,
-      view: await inspectProviderCache(provider.id, provider.staleAfterMS, now),
-    })),
-  );
+  const providers = await inspectAll(now);
 
   return [
     "Cached provider headroom (read-only; stale/error/unknown values are not current):",
-    ...providers.map(({ provider, view }) =>
-      renderProviderStatus(
-        provider.label,
-        view,
-        now,
-        targets.includes(provider.id) ? overclock(view.resets, overrides[provider.id], now) : undefined,
-      ),
-    ),
+    ...providers.map(({ provider, view, clock }) => renderProviderStatus(provider.label, view, now, clock)),
   ].join("\n");
 }
 

@@ -182,10 +182,31 @@ function cachePath(providerID: string) {
   return path.join(cacheDir(), `${providerID}.json`);
 }
 
+const LOCK_RETRY_MS = 15;
+const LOCK_WAIT_MS = 500;
+
 export async function withProviderLock<T>(providerID: string, run: () => Promise<T>) {
   const release = await acquireLock(providerID);
   if (!release) return undefined;
 
+  try {
+    return await run();
+  } finally {
+    await release();
+  }
+}
+
+async function waitForLock(name: string, deadline: number): Promise<() => Promise<void>> {
+  const release = await acquireLock(name);
+  if (release) return release;
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new Error(`usage: lock busy (${name})`);
+  await new Promise((resolve) => setTimeout(resolve, Math.min(LOCK_RETRY_MS, remaining)));
+  return waitForLock(name, deadline);
+}
+
+export async function withExclusiveLock<T>(name: string, run: () => Promise<T>, waitMS = LOCK_WAIT_MS): Promise<T> {
+  const release = await waitForLock(name, Date.now() + waitMS);
   try {
     return await run();
   } finally {

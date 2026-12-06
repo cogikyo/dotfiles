@@ -2,13 +2,33 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { Option, Schema } from "effect";
 import { claudeAccounts } from "../anthropic/accounts.ts";
-import { cacheDir, readProviderCache, writeJSON } from "./cache.ts";
+import { cacheDir, readProviderCache, withExclusiveLock, writeJSON } from "./cache.ts";
 import { usageProviderList } from "./providers.ts";
 import { expiryMS, type HeldReset, type Resets, type UsageWindow } from "./types.ts";
 
 const WEEK_MS = 7 * 24 * 60 * 60_000;
 
 type Usage = { windows: readonly UsageWindow[]; resets?: Resets };
+type UsageInput = Usage | undefined | (() => Promise<Usage | undefined>);
+type ClockNow = number | (() => number);
+
+const QUEUES = Symbol.for("opencode.usage.overclock.queues");
+
+function queues(): Map<string, Promise<unknown>> {
+  const host: typeof globalThis & { [QUEUES]?: Map<string, Promise<unknown>> } = globalThis;
+  return (host[QUEUES] ??= new Map());
+}
+
+function serialize<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const map = queues();
+  const task = (map.get(key) ?? Promise.resolve()).then(run, run);
+  const tail = task.catch(() => undefined);
+  map.set(key, tail);
+  void tail.finally(() => {
+    if (map.get(key) === tail) map.delete(key);
+  });
+  return task;
+}
 
 const Override = Schema.Struct({ on: Schema.Boolean, until: Schema.String });
 export type Override = typeof Override.Type;
@@ -18,6 +38,10 @@ const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Override));
 export type Overclock = { on: boolean; auto?: HeldReset; until?: string };
 
 export const targets = usageProviderList.filter((provider) => !provider.host).map(({ id }) => id);
+
+export function isTarget(providerID: string) {
+  return targets.includes(providerID);
+}
 
 const accounts: readonly string[] = Object.values(claudeAccounts).map(({ id }) => id);
 
@@ -35,10 +59,19 @@ export function end(windows: readonly UsageWindow[], now: number) {
   return ms > now ? ms : undefined;
 }
 
-export function flip(state: Overclock, windows: readonly UsageWindow[], now: number): Override | undefined {
-  const on = !state.on;
+export function plan(
+  state: Overclock,
+  on: boolean,
+  windows: readonly UsageWindow[],
+  now: number,
+): Override | undefined {
   if (on === (state.auto !== undefined)) return undefined;
+  if (state.on === on && state.until && Date.parse(state.until) > now) return { on, until: state.until };
   return { on, until: new Date(end(windows, now) ?? now + WEEK_MS).toISOString() };
+}
+
+export function flip(state: Overclock, windows: readonly UsageWindow[], now: number): Override | undefined {
+  return plan(state, !state.on, windows, now);
 }
 
 export function describe(state: Overclock) {
@@ -83,10 +116,29 @@ export function overclocked(clocks: readonly Clock[], now: number) {
   return clocks.filter(({ resets, override }) => overclock(resets, override, now).on).map(({ id }) => id);
 }
 
-export async function toggle(providerID: string, usage: Usage | undefined, now = Date.now()) {
-  if (!targets.includes(providerID)) throw new Error(`usage: no overclock for ${providerID}`);
-  const current = await readOverride(providerID, now);
-  const next = flip(overclock(usage?.resets, current, now), usage?.windows ?? [], now);
-  if (next) await writeJSON(file(providerID), next);
-  else await fs.rm(file(providerID), { force: true });
+async function apply(providerID: string, usage: UsageInput, desired: (state: Overclock) => boolean, now: ClockNow) {
+  if (!isTarget(providerID)) throw new Error(`usage: no overclock for ${providerID}`);
+  return serialize(file(providerID), async () => {
+    const resolved = typeof usage === "function" ? await usage() : usage;
+    return withExclusiveLock(`overclock-${providerID}`, async () => {
+      const at = typeof now === "function" ? now() : now;
+      const current = await readOverride(providerID, at);
+      const state = overclock(resolved?.resets, current, at);
+      const next = plan(state, desired(state), resolved?.windows ?? [], at);
+      if (next) {
+        if (current?.on !== next.on || current.until !== next.until) await writeJSON(file(providerID), next);
+      } else {
+        await fs.rm(file(providerID), { force: true });
+      }
+      return overclock(resolved?.resets, next, at);
+    });
+  });
+}
+
+export async function toggle(providerID: string, usage: UsageInput, now: ClockNow = Date.now) {
+  await apply(providerID, usage, (state) => !state.on, now);
+}
+
+export async function setOverclock(providerID: string, on: boolean, usage: UsageInput, now: ClockNow = Date.now) {
+  return apply(providerID, usage, () => on, now);
 }

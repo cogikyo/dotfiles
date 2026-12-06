@@ -57,7 +57,101 @@ export const Snapshot = Schema.Struct({
 });
 export type Snapshot = typeof Snapshot.Type;
 
+const IsoTime = Schema.String.check(
+  Schema.isMaxLength(32),
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+);
+const ProviderID = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64));
+const ProviderLabel = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64));
+const WindowLabel = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,8}$/));
+const ResetNote = Schema.String.check(Schema.isPattern(/^unread(?:: [a-z0-9_-]{1,32})?$/));
+const NonNegativeMS = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+const PositiveMS = Schema.Finite.check(Schema.isGreaterThan(0));
+const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
+
+export const StatusIssue = Schema.Literals(["missing", "unreadable", "malformed", "error", "stale", "unknown"]);
+export type StatusIssue = typeof StatusIssue.Type;
+
+export const StatusProjection = Schema.Struct({
+  basis: Schema.Literals(["recent", "reset", "drop"]),
+  rate: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  spanMS: PositiveMS,
+  percent: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  runOutAt: Schema.optional(IsoTime),
+  verdict: Schema.Literals(["out", "track", "spare"]),
+});
+export type StatusProjection = typeof StatusProjection.Type;
+
+export const StatusUnits = Schema.Struct({
+  balance: Schema.Finite,
+  rate: Schema.Finite,
+});
+export type StatusUnits = typeof StatusUnits.Type;
+
+export const StatusWindow = Schema.Struct({
+  label: WindowLabel,
+  current: Schema.Boolean,
+  postReset: Schema.Boolean,
+  usedPercent: Schema.optional(Percent),
+  resetAt: Schema.optional(IsoTime),
+  period: Schema.optional(Period),
+  units: Schema.optional(StatusUnits),
+  projection: Schema.optional(StatusProjection),
+});
+export type StatusWindow = typeof StatusWindow.Type;
+
+export const StatusHeldReset = Schema.Struct({
+  kind: Schema.Literals(["full", "fable"]),
+  count: PositiveInt,
+  expiresAt: Schema.optional(IsoTime),
+});
+export type StatusHeldReset = typeof StatusHeldReset.Type;
+
+export const StatusResets = Schema.Struct({
+  held: Schema.Array(StatusHeldReset).check(Schema.isMaxLength(32)),
+  fetchedAt: Schema.optional(IsoTime),
+  note: Schema.optional(ResetNote),
+});
+export type StatusResets = typeof StatusResets.Type;
+
+export const StatusOverclock = Schema.Struct({
+  on: Schema.Boolean,
+  source: Schema.Literals(["auto", "manual", "none"]),
+  until: Schema.optional(IsoTime),
+  auto: Schema.optional(StatusHeldReset),
+});
+export type StatusOverclock = typeof StatusOverclock.Type;
+
+export const StatusProvider = Schema.Struct({
+  id: ProviderID,
+  label: ProviderLabel,
+  host: Schema.optional(ProviderID),
+  fresh: Schema.Boolean,
+  issue: Schema.optional(StatusIssue),
+  fetchedAt: Schema.optional(IsoTime),
+  ageMS: Schema.optional(NonNegativeMS),
+  staleAfterMS: PositiveMS,
+  staleAt: Schema.optional(IsoTime),
+  windows: Schema.Array(StatusWindow).check(Schema.isMaxLength(12)),
+  resets: Schema.optional(StatusResets),
+  overclock: Schema.optional(StatusOverclock),
+});
+export type StatusProvider = typeof StatusProvider.Type;
+
+export const Status = Schema.Struct({
+  observedAt: IsoTime,
+  providers: Schema.Array(StatusProvider).check(Schema.isMinLength(1), Schema.isMaxLength(16)),
+});
+export type Status = typeof Status.Type;
+
+export const UnsupportedTarget = Schema.Struct({
+  providerID: ProviderID,
+});
+export type UnsupportedTarget = typeof UnsupportedTarget.Type;
+
 const snapshot = Schema.toStandardSchemaV1(Snapshot);
+const status = Schema.toStandardSchemaV1(Status);
+const unsupportedTarget = Schema.toStandardSchemaV1(UnsupportedTarget);
 
 export const Definition = Rpc.define({
   id: "usage",
@@ -70,6 +164,15 @@ export const Definition = Rpc.define({
     overclock: {
       input: Schema.toStandardSchemaV1(Schema.Struct({ providerID: Schema.String })),
       output: snapshot,
+    },
+    status: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({})),
+      output: status,
+    },
+    setOverclock: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({ providerID: ProviderID, on: Schema.Boolean })),
+      output: status,
+      errors: { unsupported_target: unsupportedTarget },
     },
   },
   events: { updated: { schema: snapshot } },
