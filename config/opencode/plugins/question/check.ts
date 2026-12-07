@@ -35,6 +35,7 @@ export type Turn = {
   };
   readonly messages: readonly Message[];
   readonly background: readonly Background[];
+  readonly step?: boolean;
 };
 
 export type Verdict = { readonly action: "skip" } | { readonly action: "nudge" | "warn"; readonly messageID: string };
@@ -90,8 +91,8 @@ function exempt(session: Turn["session"]) {
   return !!session.parentID || session.time?.archived !== undefined || state === "closed" || state === "archived";
 }
 
-export function review({ sessionID, session, messages, background }: Turn): Verdict {
-  if (exempt(session)) return skip;
+export function review({ sessionID, session, messages, background, step }: Turn): Verdict {
+  if (exempt(session) || step) return skip;
   if (background.some((job) => job.kind === "subagent" && job.sessionID === sessionID && job.agent === DECIDER))
     return skip;
 

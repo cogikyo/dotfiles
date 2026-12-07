@@ -63,6 +63,7 @@ Permissions and plugins enforce some limits on you and your children, so you nee
   - Live-check Ready calls and verdicts count as ask-first checks.
 - An allowed ask is **blocking** when work, a proposal, or a next step waits on the answer; it goes through `question`, design trade-offs included.
   - Never leave approval as a text-only invitation; it makes a waiting session look idle.
+  - A review of finished work may wait on a ready `you` step in the stored workflow instead, which the Open list marks `◆`; live checks still use `question`.
   - When the decision sits in another session, ask here and keep independent work moving.
 - A question nothing waits on usually belongs in the form too, _because a text question under a finished reply looks like a session waiting with no ask_.
   - Keep it in text when the answer is open-ended and options would box it in, or the user is mid-discussion.
