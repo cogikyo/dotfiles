@@ -38,6 +38,7 @@ Never invent a wake condition he did not give.
 | `usage`   | `{ kind: "usage", provider }`      | weekly windows spare, or overclock  |
 | `council` | `{ kind: "council", seats }`       | no `provider/model` seat is capped  |
 | `blocked` | `{ kind: "blocked", on }`          | `on` mails back, closes, or is gone |
+| `qa`      | `{ kind: "qa", on }`               | Cullyn is on `on`: desk or phone    |
 | `check`   | `{ kind: "check", command, cwd? }` | PM runs `command` and it exits 0    |
 
 For `blocked`, also mail the blocking session asking it to mail back when its result lands, because its mail is what clears the park.

@@ -4,6 +4,7 @@ import { spent } from "../lanes/pick.ts";
 import { opened } from "../mail/store.ts";
 import { usageProvider } from "../usage/providers.ts";
 import type { Status } from "../usage/rpc.ts";
+import { locked } from "../hyprd/socket.ts";
 import { readUsageStatus } from "../usage/status.ts";
 import { WEEK_MS } from "../usage/types.ts";
 import { Park, when, type Asked, type Wake } from "./park.ts";
@@ -94,6 +95,12 @@ async function judge(wake: Wake, peer: { id: string | null; title: string | null
       return { due: false, because: "manual; only Cullyn wakes it" };
     case "check":
       return { due: false, because: `PM must run \`${wake.command}\`` };
+    case "qa": {
+      if (wake.on === "phone") return { due: false, because: "shows on the phone's Parked list" };
+      const state = await locked();
+      if (state === undefined) return { due: false, because: "desk lock state unknown" };
+      return state ? { due: false, because: "desk is locked" } : { due: true, because: "you're at the desk" };
+    }
     case "time":
       return Date.now() >= wake.at
         ? { due: true, because: `${when(wake.at)} passed` }

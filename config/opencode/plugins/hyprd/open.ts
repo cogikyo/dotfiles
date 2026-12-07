@@ -2,7 +2,7 @@ import { Plugin } from "@opencode/plugin/tui";
 import { Schema } from "effect";
 import { message } from "../sessions/source.ts";
 import { listen } from "./events.ts";
-import { request, SOCKET } from "./notify.ts";
+import { request, SOCKET } from "./socket.ts";
 
 const OPEN_MS = 60_000;
 

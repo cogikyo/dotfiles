@@ -182,7 +182,7 @@ const ParkInput = Schema.Struct({
   wake: Schema.optional(
     Asked.annotate({
       description:
-        "When it comes back: manual, time (`at` as ISO string or ms epoch), usage (`provider` usage ID), council (`seats` as `provider/model`), blocked (`on` session ID), or check (`command`, optional `cwd`; exit 0 means ready).",
+        "When it comes back: manual, time (`at` as ISO string or ms epoch), usage (`provider` usage ID), council (`seats` as `provider/model`), blocked (`on` session ID), qa (`on` desk or phone), or check (`command`, optional `cwd`; exit 0 means ready).",
     }),
   ),
   resume: flag(
@@ -219,8 +219,8 @@ const ParkedOutput = Schema.Struct({
 
 const parkedDescription = [
   "List parked top-level sessions with whether each wake is due and one line saying why.",
-  "Due: time once `at` passes; usage when the provider's weekly windows are all spare or overclock is on; council when no seat is capped; blocked when the blocker closed or is gone.",
-  "Manual and check parks are never due here; run a check park's command yourself.",
+  "Due: time once `at` passes; usage when the provider's weekly windows are all spare or overclock is on; council when no seat is capped; blocked when the blocker closed or is gone; qa desk while the desktop is unlocked.",
+  "Manual, qa phone, and check parks are never due here; run a check park's command yourself.",
 ].join(" ");
 
 const queues = new Map<string, Promise<unknown>>();

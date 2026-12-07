@@ -1,11 +1,11 @@
 import { Plugin } from "@opencode/plugin/tui";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as mail from "../mail/mail.ts";
 import { tag } from "../sessions/tags.ts";
 import { store } from "./focus.ts";
+import { locked, request, SOCKET } from "./socket.ts";
 
 type Data = Plugin.Context["data"];
 type Client = Plugin.Context["client"];
@@ -15,11 +15,9 @@ type Asks = {
   forms: Awaited<ReturnType<Client["session"]["form"]["list"]>>;
 };
 
-export const SOCKET = "/tmp/hyprd.sock";
 const TICK_MS = 60_000;
 const ASK_MS = 30 * 60_000;
 const IDLE_MS = 60 * 60_000;
-const REQUEST_MS = 2_000;
 const SYNC_MS = 10_000;
 const NEAR_MS = 250;
 const FAR_MS = 1_000;
@@ -32,27 +30,6 @@ const pane = {
   kitty_pid: Number(process.env.KITTY_PID) || 0,
   kitty_window_id: Number(process.env.KITTY_WINDOW_ID) || 0,
 };
-
-const hyprland =
-  process.env.XDG_RUNTIME_DIR && process.env.HYPRLAND_INSTANCE_SIGNATURE
-    ? `${process.env.XDG_RUNTIME_DIR}/hypr/${process.env.HYPRLAND_INSTANCE_SIGNATURE}/.socket.sock`
-    : undefined;
-
-export function request(path: string, command: string, ms = REQUEST_MS) {
-  return new Promise<string>((resolve, reject) => {
-    let body = "";
-    const socket = createConnection(path);
-    socket.setEncoding("utf8");
-    const timer = setTimeout(() => socket.destroy(), ms);
-    socket.on("data", (chunk: string) => (body += chunk));
-    socket.on("error", reject);
-    socket.on("close", () => {
-      clearTimeout(timer);
-      resolve(body);
-    });
-    socket.write(command);
-  });
-}
 
 function claim(id: string) {
   try {
@@ -97,18 +74,6 @@ function send(event: Kind, { title, message }: Notice = {}) {
     ...pane,
   };
   void request(SOCKET, `notify ${JSON.stringify(body)}`).catch(() => undefined);
-}
-
-async function locked() {
-  if (!hyprland) return false;
-  const body = await request(hyprland, "j/locked").catch(() => "");
-  let state: unknown;
-  try {
-    state = JSON.parse(body);
-  } catch {
-    state = undefined;
-  }
-  return typeof state === "object" && state !== null && "locked" in state && state.locked === true;
 }
 
 function lane(session: Session) {
@@ -210,7 +175,7 @@ function reminders(
     if (!directories.length) return;
     const [paused, asks] = await Promise.all([locked(), asked(client, [...new Set(directories)], signal)]);
     if (signal.aborted || !asks) return;
-    for (const id of open) check(id, paused, asks);
+    for (const id of open) check(id, paused === true, asks);
   };
   const timer = setInterval(() => void tick(), TICK_MS);
   signal.addEventListener("abort", () => clearInterval(timer));

@@ -5,15 +5,16 @@ const Time = Schema.Struct({ kind: Schema.Literal("time"), at: Schema.Finite });
 const Usage = Schema.Struct({ kind: Schema.Literal("usage"), provider: Schema.String });
 const Council = Schema.Struct({ kind: Schema.Literal("council"), seats: Schema.mutable(Schema.Array(Schema.String)) });
 const Blocked = Schema.Struct({ kind: Schema.Literal("blocked"), on: Schema.String });
+const Qa = Schema.Struct({ kind: Schema.Literal("qa"), on: Schema.Literals(["desk", "phone"]) });
 const Check = Schema.Struct({
   kind: Schema.Literal("check"),
   command: Schema.String,
   cwd: Schema.optional(Schema.String),
 });
 
-export const kinds = ["manual", "time", "usage", "council", "blocked", "check"] as const;
+export const kinds = ["manual", "time", "usage", "council", "blocked", "qa", "check"] as const;
 
-export const Wake = Schema.Union([Manual, Time, Usage, Council, Blocked, Check]);
+export const Wake = Schema.Union([Manual, Time, Usage, Council, Blocked, Qa, Check]);
 export type Wake = typeof Wake.Type;
 
 export const Asked = Schema.Union([
@@ -22,6 +23,7 @@ export const Asked = Schema.Union([
   Usage,
   Council,
   Blocked,
+  Qa,
   Check,
 ]);
 
@@ -66,6 +68,8 @@ export function badge(wake: Wake, peer?: string) {
       return "council";
     case "blocked":
       return `blocked · ${peer ?? wake.on}`;
+    case "qa":
+      return `qa · ${wake.on}`;
     case "check":
       return "check";
   }
@@ -83,6 +87,8 @@ function wakes(wake: Wake) {
       return `headroom on ${wake.seats.join(", ")}`;
     case "blocked":
       return `mail from ${wake.on}`;
+    case "qa":
+      return wake.on === "phone" ? "you on the phone" : "you at the desk";
     case "check":
       return `\`${wake.command}\` passing`;
   }
