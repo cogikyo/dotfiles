@@ -1,0 +1,67 @@
+---
+name: park
+description: Use when Cullyn or SESSION PM asks to park a session, set it aside until a condition, or unpark it.
+---
+
+# Park
+
+A parked session is set aside on purpose, with a reason and a wake condition.
+Cullyn sees it in the Open list's Parked group, and SESSION PM wakes it when the condition holds.
+
+> [!IMPORTANT] Park only when Cullyn or SESSION PM asks.
+>
+> Parking is not finishing; never park to make a session look done.
+
+A parked session leaves the Idle group, so self-parking hides unfinished work from Cullyn.
+
+## Park
+
+Call `tools.opencode.session_park` inside `execute`; omit `sessionID` to park the caller.
+Only top-level, open, non-`REFUSALS` sessions can be parked, and a new park replaces an earlier one.
+
+```js
+await tools.opencode.session_park({ why, next, wake, resume });
+```
+
+- **why:** Cullyn's reason in his words, short enough for a list row.
+- **next:** the exact next step when the session comes back.
+- **resume:** true only when `next` is already-approved work; otherwise it comes back to Cullyn.
+  - It defaults to true for `usage` and `council`, false otherwise.
+
+Pick `wake` from what Cullyn said; a bare "park this" is `manual`.
+Never invent a wake condition he did not give.
+
+| Kind      | Shape                              | Wakes when                          |
+| --------- | ---------------------------------- | ----------------------------------- |
+| `manual`  | `{ kind: "manual" }`               | Cullyn brings it back               |
+| `time`    | `{ kind: "time", at }`             | `at` (ISO string or ms) passes      |
+| `usage`   | `{ kind: "usage", provider }`      | weekly windows spare, or overclock  |
+| `council` | `{ kind: "council", seats }`       | no `provider/model` seat is capped  |
+| `blocked` | `{ kind: "blocked", on }`          | `on` mails back, closes, or is gone |
+| `check`   | `{ kind: "check", command, cwd? }` | PM runs `command` and it exits 0    |
+
+For `blocked`, also mail the blocking session asking it to mail back when its result lands, because its mail is what clears the park.
+Send that mail as `info`: any mail from the blocker clears the park, and an `ask` would draw an immediate reply.
+
+For `usage`, `provider` is a usage provider ID; each Anthropic account has its own.
+For `check`, give a read-only command, such as one that proves a running build contains a commit.
+
+While parked, the session's system context carries a Parked line.
+Handle incoming mail without resuming the parked work.
+
+## Unpark
+
+- Cullyn's own message into the session clears the park, including `/replan`.
+- Mail from the `blocked` session clears it; other mail does not.
+- PM clears it with `{ clear: true }` when it wakes the session, then mails it.
+  - With `resume`, the session does `next`.
+  - Without it, the session raises `next` to Cullyn with a question form.
+
+## PM
+
+`tools.opencode.parked` lists parked sessions with `{ kind?, due? }` filters.
+It returns `{ rows }`; each row carries the `park` record, whether it is `due`, and a short `because` to relay.
+`check` rows are never due there; PM runs the command itself.
+
+Sessions idle more than 7 days and not parked show as Stale.
+PM re-evaluates or respawns stale sessions by hand.
