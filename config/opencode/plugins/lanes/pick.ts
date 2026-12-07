@@ -135,6 +135,14 @@ const readers: Partial<Record<string, (ref: Ref, current?: Ref) => Promise<Readi
   [usageProviders.opencodeGo.id]: (ref) => windowed(usageProviders.opencodeGo, ref, []),
 };
 
+export async function spent(seat: string) {
+  const ref = Model.Ref.parse(seat);
+  const providerID = pooled(ref.providerID);
+  const reading = await readers[providerID]?.({ ...ref, providerID });
+  if (!reading) return `${providerID} has no usage reading`;
+  return reading.spent ?? reading.unsure;
+}
+
 function chosen({ ref, room, notes }: Reading, lead: readonly string[] = []): Chosen {
   const lines = room ? [...lead, ...notes, `lanes: ${describe(room)}.`] : [...lead, ...notes];
   return { model: format(ref), note: lines.join("\n") || undefined };

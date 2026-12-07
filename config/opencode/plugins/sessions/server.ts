@@ -1,10 +1,13 @@
 import { Plugin } from "@opencode/plugin";
-import { Option, Schema } from "effect";
+import { Effect, Fiber, Option, Schema } from "effect";
 import { fileURLToPath } from "node:url";
+import { read } from "../mail/mail.ts";
 import { located, opened } from "../mail/store.ts";
 import { available } from "./model.ts";
+import { Asked, kinds, line, Park, parked } from "./park.ts";
 import { api, limits, type Limit } from "./rpc.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
+import { build, parks } from "./wake.ts";
 
 const cap = 1000;
 const timeout = 30_000;
@@ -170,6 +173,56 @@ const modelDescription = [
   "Only top-level sessions can call it.",
 ].join(" ");
 
+const ParkInput = Schema.Struct({
+  sessionID: Schema.optional(
+    Schema.String.annotate({ description: "Top-level session to park or unpark; omit for this session." }),
+  ),
+  why: text("Short reason shown in lists, at most about 60 characters; use Cullyn's words when he gave them."),
+  next: text("The exact next step when the session comes back."),
+  wake: Schema.optional(
+    Asked.annotate({
+      description:
+        "When it comes back: manual, time (`at` as ISO string or ms epoch), usage (`provider` usage ID), council (`seats` as `provider/model`), blocked (`on` session ID), or check (`command`, optional `cwd`; exit 0 means ready).",
+    }),
+  ),
+  resume: flag(
+    "true: `next` is already-approved work; false: bring `next` back to Cullyn. Defaults to true for usage and council, false otherwise.",
+  ),
+  clear: Schema.optional(Schema.Literal(true).annotate({ description: "Remove the park instead of setting one." })),
+});
+
+const ParkOutput = Schema.Struct({ sessionID: Schema.String, park: Schema.optional(Park) });
+
+const parkDescription = [
+  "Park a top-level session with a reason, the exact next step, and a wake condition, or unpark it with `clear: true`.",
+  "Setting replaces any earlier park. Cullyn's next message, or mail from the session a blocked park waits on, clears it.",
+  "Park only when Cullyn or PM asks. Only top-level sessions can call it; refuses closed, archived, research, and REFUSALS sessions.",
+].join(" ");
+
+const ParkedInput = Schema.Struct({
+  kind: Schema.optional(Schema.Literals(kinds).annotate({ description: "Only parks with this wake kind." })),
+  due: flag("Only parks whose wake is due (true) or not due (false)."),
+});
+
+const ParkedOutput = Schema.Struct({
+  rows: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      title: Schema.String,
+      directory: Schema.String,
+      park: Park,
+      due: Schema.Boolean,
+      because: Schema.String,
+    }),
+  ),
+});
+
+const parkedDescription = [
+  "List parked top-level sessions with whether each wake is due and one line saying why.",
+  "Due: time once `at` passes; usage when the provider's weekly windows are all spare or overclock is on; council when no seat is capped; blocked when the blocker closed or is gone.",
+  "Manual and check parks are never due here; run a check park's command yourself.",
+].join(" ");
+
 const queues = new Map<string, Promise<unknown>>();
 
 function serial<T>(sessionID: string, work: () => Promise<T>) {
@@ -185,6 +238,9 @@ function serial<T>(sessionID: string, work: () => Promise<T>) {
 export default Plugin.define({
   id: "sessions",
   async setup(ctx) {
+    const fiber = Fiber.getCurrent();
+    if (!fiber) throw new Error("sessions: setup started outside the plugin fiber");
+    const log = Effect.runForkWith(fiber.context);
     const store = located(ctx.app.channel);
     await ctx.rpc.register(api, { limited: async ({ roots }) => limited(store, roots) });
     await ctx.tool.transform((editor) => {
@@ -255,6 +311,89 @@ export default Plugin.define({
           };
         },
       });
+      editor.add({
+        name: "session_park",
+        description: parkDescription,
+        input: ParkInput,
+        output: ParkOutput,
+        options: { namespace: "opencode", codemode: true, pinned: true },
+        execute: (input, context) => {
+          const sessionID = input.sessionID ?? context.sessionID;
+          return serial(sessionID, async () => {
+            const caller = await ctx.session.get({ sessionID: context.sessionID });
+            if (caller.parentID) throw new Error("session_park: only top-level sessions can park sessions");
+            const park = input.clear ? undefined : await build(input, caller.id);
+            if (park?.wake.kind === "blocked") {
+              const { on } = park.wake;
+              const peer = await ctx.session.get({ sessionID: on }).catch(() => undefined);
+              if (!peer || peer.id === sessionID || peer.parentID || tag(peer.title)?.flags.includes("refusals"))
+                throw new Error(`session_park: blocked.on "${on}" is not another mailable top-level session`);
+            }
+            const session = await ctx.session.get({ sessionID });
+            if (session.parentID)
+              throw new Error(`session_park: ${sessionID} is a child session; only top-level sessions park`);
+            const current = tag(session.title);
+            if (current?.flags.includes("refusals") && session.id !== caller.id)
+              throw new Error(`session_park: ${sessionID} is hidden from agents by the refusals flag`);
+            if (current?.state) throw new Error(`session_park: ${sessionID} is ${current.state}`);
+            const { park: old, ...rest } = session.metadata ?? {};
+            if (!park) {
+              if (old === undefined) return { output: { sessionID }, content: `Session ${sessionID} is not parked` };
+              await ctx.session.update({ sessionID, metadata: rest });
+              return { output: { sessionID }, content: `Unparked session ${sessionID}` };
+            }
+            await ctx.session.update({ sessionID, metadata: { ...rest, park } });
+            return { output: { sessionID, park }, content: `Parked session ${sessionID}. ${line(park)}` };
+          });
+        },
+      });
+      editor.add({
+        name: "parked",
+        description: parkedDescription,
+        input: ParkedInput,
+        output: ParkedOutput,
+        options: { namespace: "opencode", codemode: true, pinned: true },
+        execute: async (input) => {
+          const rows = await parks(store, input.kind);
+          const output = { rows: rows.filter((row) => input.due === undefined || row.due === input.due) };
+          return { output, content: JSON.stringify(output, null, 2) };
+        },
+      });
     });
+    await ctx.session.hook("context", async (event) => {
+      const session = await ctx.session.get({ sessionID: event.sessionID });
+      const park = session.parentID ? undefined : parked(session.metadata);
+      if (park) event.system.push({ type: "text", text: line(park) });
+    });
+    const fail = (error: unknown) =>
+      log(
+        Effect.logError("sessions: unpark failed", { error: error instanceof Error ? error.message : String(error) }),
+      );
+    const unpark = (sessionID: string, from?: string) =>
+      serial(sessionID, async () => {
+        const session = await ctx.session.get({ sessionID });
+        const { park, ...rest } = session.metadata ?? {};
+        if (park === undefined) return;
+        const wake = parked(session.metadata)?.wake;
+        if (from !== undefined && !(wake?.kind === "blocked" && wake.on === from)) return;
+        await ctx.session.update({ sessionID, metadata: rest });
+      }).catch(fail);
+    const controller = new AbortController();
+    void (async () => {
+      for await (const event of ctx.event.subscribe({
+        types: ["session.inbox.enqueued", "session.forked"],
+        signal: controller.signal,
+      })) {
+        if (event.type === "session.forked") {
+          void unpark(event.data.sessionID);
+          continue;
+        }
+        const { sessionID, item } = event.data;
+        if (item.type === "user" && !item.payload.metadata?.automation) void unpark(sessionID);
+        const mail = item.type === "synthetic" ? read(item.payload.metadata) : undefined;
+        if (mail) void unpark(sessionID, mail.from);
+      }
+    })().catch(fail);
+    return () => controller.abort();
   },
 });

@@ -1,0 +1,92 @@
+import { Schema } from "effect";
+
+const Manual = Schema.Struct({ kind: Schema.Literal("manual") });
+const Time = Schema.Struct({ kind: Schema.Literal("time"), at: Schema.Finite });
+const Usage = Schema.Struct({ kind: Schema.Literal("usage"), provider: Schema.String });
+const Council = Schema.Struct({ kind: Schema.Literal("council"), seats: Schema.mutable(Schema.Array(Schema.String)) });
+const Blocked = Schema.Struct({ kind: Schema.Literal("blocked"), on: Schema.String });
+const Check = Schema.Struct({
+  kind: Schema.Literal("check"),
+  command: Schema.String,
+  cwd: Schema.optional(Schema.String),
+});
+
+export const kinds = ["manual", "time", "usage", "council", "blocked", "check"] as const;
+
+export const Wake = Schema.Union([Manual, Time, Usage, Council, Blocked, Check]);
+export type Wake = typeof Wake.Type;
+
+export const Asked = Schema.Union([
+  Manual,
+  Schema.Struct({ kind: Schema.Literal("time"), at: Schema.Union([Schema.Finite, Schema.String]) }),
+  Usage,
+  Council,
+  Blocked,
+  Check,
+]);
+
+export const Park = Schema.Struct({
+  why: Schema.String,
+  next: Schema.String,
+  wake: Wake,
+  resume: Schema.Boolean,
+  at: Schema.Finite,
+  by: Schema.String,
+});
+export type Park = typeof Park.Type;
+
+const valid = Schema.is(Park);
+
+export function parked(metadata?: Readonly<Record<string, unknown>> | null): Park | undefined {
+  const park = metadata?.park;
+  return valid(park) ? park : undefined;
+}
+
+const DAY = 24 * 60 * 60_000;
+
+export function when(at: number, now = Date.now()) {
+  const soon = Math.abs(at - now) < 6 * DAY;
+  return new Date(at).toLocaleString("en-US", {
+    ...(soon ? { weekday: "short" } : { month: "short", day: "numeric" }),
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+}
+
+export function badge(wake: Wake, peer?: string) {
+  switch (wake.kind) {
+    case "manual":
+      return "parked";
+    case "time":
+      return `until ${when(wake.at)}`;
+    case "usage":
+      return `usage · ${wake.provider}`;
+    case "council":
+      return "council";
+    case "blocked":
+      return `blocked · ${peer ?? wake.on}`;
+    case "check":
+      return "check";
+  }
+}
+
+function wakes(wake: Wake) {
+  switch (wake.kind) {
+    case "manual":
+      return "Cullyn's word";
+    case "time":
+      return when(wake.at);
+    case "usage":
+      return `${wake.provider} headroom`;
+    case "council":
+      return `headroom on ${wake.seats.join(", ")}`;
+    case "blocked":
+      return `mail from ${wake.on}`;
+    case "check":
+      return `\`${wake.command}\` passing`;
+  }
+}
+
+export const line = (park: Park) =>
+  `Parked: ${park.why} · wakes on ${wakes(park.wake)} · next: ${park.next}. Stay parked; handle mail without resuming the work.`;

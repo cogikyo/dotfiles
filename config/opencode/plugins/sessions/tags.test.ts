@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { gemini } from "../gemini/schema.ts";
 import { mailable } from "../mail/mail.ts";
 import plugin from "./server.ts";
@@ -50,7 +50,9 @@ async function setupTagTool(initial: MockSession[]) {
         found.title = title;
         updates.push({ sessionID, title });
       },
+      hook: async () => undefined,
     },
+    event: { subscribe: async function* () {} },
     tool: {
       transform: async (fn: (editor: { add: (def: ToolDef) => void }) => void) => {
         fn({
@@ -64,7 +66,7 @@ async function setupTagTool(initial: MockSession[]) {
 
   const setup = Reflect.get(plugin, "setup");
   if (typeof setup !== "function") throw new Error("sessions plugin has no setup function");
-  await Promise.resolve(Reflect.apply(setup, plugin, [ctx]));
+  await Effect.runPromise(Effect.promise(() => Promise.resolve(Reflect.apply(setup, plugin, [ctx]))));
   if (!registered) throw new Error("session_tag tool was not registered");
   return { tool: registered, store, updates };
 }

@@ -4,7 +4,10 @@ import type { RGBA } from "@opentui/core";
 import { createEffect, createMemo, createRoot, createSignal, onCleanup } from "solid-js";
 import { desks, show, type Desks } from "../hyprd/open.ts";
 import { pressure } from "../statusline/palette.ts";
+import { flows } from "./flows.ts";
+import { badge, parked } from "./park.ts";
 import {
+  attention,
   inbox,
   limited,
   located,
@@ -19,6 +22,7 @@ import {
   type Kind,
   type Mailed,
   type Option,
+  type Footer,
   type Picker,
   type Rank,
 } from "./rows.tsx";
@@ -27,6 +31,9 @@ import { tag, title } from "./tags.ts";
 
 const MINUTE = 60_000;
 const ages = [15, 30, 60, 120, 240, 1440, 2880, 4320].map((minutes) => minutes * MINUTE);
+const WEEK = 7 * 1440 * MINUTE;
+const groups = ["Waiting", "Running", "Idle", "Parked", "Stale"] as const;
+type Group = (typeof groups)[number];
 
 let last: Desks | undefined;
 
@@ -204,7 +211,7 @@ export async function open(picker: Picker, kind: Kind) {
       if (!scope || session.location.directory !== scope.directory) return false;
       return !scope.projectID || session.projectID === scope.projectID;
     };
-    const footer = here ? local : place;
+    const footer: (context: Context, session: Session) => Footer = here ? local : place;
     const all = () => sessions(context, source.loaded());
     const find = (sessionID: string) => all().find((session) => session.id === sessionID);
     watch(context, source.loaded);
@@ -218,19 +225,54 @@ export async function open(picker: Picker, kind: Kind) {
       : seats(context, mailed, loading, () => live().map((session) => session.location.directory));
     const rank = seated?.rank ?? (() => urgency(context, mailed));
     const limits = limited(context, () => live().map((session) => session.id));
+    const marker = flows(context, () => live().map((session) => session.id));
     const row = rows(mailed, seated?.near, limits);
-    const option = (category: string, session: Session, footerColor?: RGBA): Option<string> => ({
-      ...row(context, session, session.id === current, { ...footer(context, session), footerColor }),
-      category,
-    });
+    const option = (
+      category: string,
+      session: Session,
+      more: { detail?: string; mark?: string; footerColor?: RGBA } = {},
+    ): Option<string> => {
+      const note = footer(context, session);
+      return {
+        ...row(context, session, session.id === current, {
+          footer: more.mark ? `${more.mark} · ${note.footer}` : note.footer,
+          footerColor: more.footerColor,
+          searchText: [category, more.detail, note.searchText].filter(Boolean).join(" "),
+        }),
+        category,
+        details: more.detail ? [more.detail] : undefined,
+      };
+    };
     const options = stable(() => {
-      const closed = list().filter((session) => tag(session.title)?.state);
-      const busy = live().filter((session) => running(context, session.id));
-      const idle = live().filter((session) => !busy.includes(session));
+      const now = Date.now();
       const by = rank();
+      const sort = (session: Session): Group => {
+        if (attention(context, session.id)) return "Waiting";
+        if (running(context, session.id)) return "Running";
+        if (parked(session.metadata)) return "Parked";
+        if (marker(session.id)?.you) return "Waiting";
+        return now - session.time.updated < WEEK ? "Idle" : "Stale";
+      };
+      const more = (group: Group, session: Session) => {
+        const park = parked(session.metadata);
+        if (group === "Parked" && park) {
+          const peer = park.wake.kind === "blocked" ? find(park.wake.on) : undefined;
+          return { detail: `${badge(park.wake, peer && title(peer))} · ${park.why}` };
+        }
+        const flow = marker(session.id);
+        if (group === "Waiting" && flow?.you) return { detail: `you: ${flow.you}` };
+        if (group !== "Idle") return {};
+        return {
+          mark: flow && `workflow ${flow.done}/${flow.total}`,
+          footerColor: pressure(now - session.time.updated, ages),
+        };
+      };
+      const sorted = Map.groupBy(live(), sort);
+      const closed = list().filter((session) => tag(session.title)?.state);
       return [
-        ...order(busy, by).map((session) => option("Running", session)),
-        ...order(idle, by).map((session) => option("Open", session, pressure(Date.now() - session.time.updated, ages))),
+        ...groups.flatMap((group) =>
+          order(sorted.get(group) ?? [], by).map((session) => option(group, session, more(group, session))),
+        ),
         ...closed.toSorted((a, b) => b.time.updated - a.time.updated).map((session) => option("Closed", session)),
       ];
     });

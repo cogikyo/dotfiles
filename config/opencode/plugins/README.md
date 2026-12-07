@@ -634,6 +634,75 @@ Only top-level sessions can call it or be tagged; `sessionID` defaults to the ca
 It validates the ref against available models and starts no turn; send mail to wake the session.
 Only top-level sessions can call it; it refuses child sessions and other sessions flagged `REFUSALS`.
 
+### Parking
+
+A parked session is set aside with a reason and a wake condition; the [park skill](../skills/orchestration/park/SKILL.md) says when agents park.
+This is unrelated to parked mail in [Mail](#mail), which is mail waiting in an inbox.
+The record lives only in top-level session metadata under `park`, and the Open list, `parked`, SESSION PM, and later the phone bridge read it.
+Parking adds no title tag and leaves the states and flags in `sessions/tags.ts` unchanged.
+
+```ts
+type Park = {
+  why: string; // short reason shown in lists
+  next: string; // exact next step on return
+  wake: Wake;
+  resume: boolean; // true: next is already-approved work
+  at: number; // ms epoch when parked
+  by: string; // session ID that wrote the record
+};
+
+type Wake =
+  | { kind: "manual" }
+  | { kind: "time"; at: number } // ms epoch
+  | { kind: "usage"; provider: string }
+  | { kind: "council"; seats: string[] } // provider/model
+  | { kind: "blocked"; on: string } // session ID
+  | { kind: "check"; command: string; cwd?: string };
+```
+
+`sessions/park.ts` owns the record and wake schemas, list labels, and context line; `sessions/wake.ts` builds records and judges wakes.
+Each metadata update replaces the whole map, so writers spread it (`{ ...metadata, park }`), as `lanes/server.ts` does.
+
+`tools.opencode.session_park` takes `{ sessionID?, why?, next?, wake?, resume?, clear?: true }` and returns `{ sessionID, park? }`; `sessionID` defaults to the caller.
+A set needs `why`, `next`, and `wake` and replaces any earlier park; they are optional only because `clear: true` shares the input.
+Clearing an unparked session writes nothing.
+A set stores `time.at` given as an ISO string or ms as ms, and `resume` defaults to true for `usage` and `council`.
+It rejects an unknown usage provider ID or one with no weekly window, a council seat that is not a `provider/model` ref, and a `blocked.on` that is not another existing top-level session or is flagged `REFUSALS`.
+Only top-level sessions can call it or be parked; it refuses closed, archived, and research sessions, and other sessions flagged `REFUSALS`.
+
+`tools.opencode.parked` takes `{ kind?, due? }` and returns `{ rows }`, each `{ id, title, directory, park, due, because }`, where `because` is one line PM can relay.
+It skips sessions with a tag state or the `REFUSALS` flag.
+Due rules by kind:
+
+- **manual:** never due.
+- **time:** due once `wake.at` has passed.
+- **usage:** due on overclock, or when every current weekly window of the provider is `spare`.
+  - A window without a verdict counts as not spare.
+  - Each Anthropic account is its own usage provider, so the record names one account's ID.
+- **council:** due when every seat has a current usage reading and none is capped, by `lanes/pick.ts`'s `spent`.
+- **blocked:** due when the blocker is closed or no longer exists.
+- **check:** never due here; `because` says PM must run the command.
+
+A user message without `metadata.automation` clears the park, so a message Cullyn types or a `/replan` prompt clears it.
+Mail clears it only from the `wake.on` session of a `blocked` park.
+A fork drops `park` from the new session.
+PM clears the park with `session_park` when it wakes a session, then mails it to do `next` with `resume`, or to raise `next` to Cullyn as a question form without it.
+While `park` is set, the session's system context carries one Parked line with `why`, a short phrase for the wake, such as "Cullyn's word" or "openai headroom", and `next`.
+The line tells the session to stay parked and handle mail without resuming the work.
+
+Open and Recent sort sessions without a tag state into groups; the first match wins:
+
+- **Waiting:** a pending question form or permission prompt.
+- **Running:** mid-turn, or with a child mid-turn.
+- **Parked:** `park` set; the detail line shows the wake label and `why`.
+  - Labels are parked, until <date>, usage · <provider>, council, blocked · <peer title>, and check.
+- **Waiting:** a ready workflow step owned by `you`, shown as a "you: <step>" detail line.
+- **Idle:** updated within 7 days; footers lead with "workflow 3/7" for an unfinished stored workflow.
+- **Stale:** updated more than 7 days ago; PM re-evaluates or respawns these by hand.
+
+Both Waiting rules fill one group, which lists first.
+Search matches the group name and the detail line, so "parked usage" or "stale" filters.
+
 `sessions/tui.tsx` binds `ctrl+o` to Open and `ctrl+r` to Recent; `sessions/open.tsx` serves both pickers.
 The `ctrl+r` opener does not fire in modal dialogs except from Recent or Open.
 `<leader>shift+return` sends `/done` with no arguments to the root session.
@@ -644,10 +713,10 @@ The plugin omits native pins, quick-switch hints, and direct opening by pasted `
 
 Open lists only top-level sessions across all projects, excluding closed sessions even from search results.
 Recent lists only the current directory's sessions, including closed ones.
-Running lists sessions mid-turn or with a child mid-turn; Open follows with the rest.
+Both pickers group open sessions as [Parking](#parking) describes.
 With hyprd, Open sorts each group by the caller's workspace first, then workspace number, then newest update; rows on the caller's workspace are bold.
-Recent and Open without hyprd put sessions needing permission or question input and non-`REFUSALS` sessions with parked mail first within Running and Open, newest first within each rank.
-The Open group's footers use the statusline's context-pressure colors by time since last update, from blue under 15 minutes to pink at three days or more.
+Recent and Open without hyprd put sessions needing permission or question input and non-`REFUSALS` sessions with parked mail first within each group, newest first within each rank.
+Idle footers use the statusline's context-pressure colors by time since last update, from blue under 15 minutes to pink at three days or more.
 Recent adds a Closed group last, newest first.
 Closed titles are muted, with `RESEARCH` titles in a faint scout blue, unless selected or current; rows retain pending-input and running markers.
 In both pickers, an envelope after a session title marks parked mail for open, non-`REFUSALS` sessions.
