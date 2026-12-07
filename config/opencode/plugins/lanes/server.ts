@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Plugin } from "@opencode/plugin/effect";
 import type { Session } from "@opencode/schema/session";
 import type { SessionMessage } from "@opencode/schema/session-message";
@@ -79,6 +80,37 @@ const modelOf = ({ model }: Session.Info): Ref | undefined =>
     id: model.id,
     variant: model.variant === "default" ? undefined : model.variant,
   };
+
+function logLaunch(info: {
+  parentSessionID: string;
+  childSessionID: string | undefined;
+  agent: string;
+  lane: string | undefined;
+  step: number | undefined;
+  requested: string | undefined;
+  resolved: string | undefined;
+  existing: Session.Info | undefined;
+  prompt: string;
+}) {
+  return Effect.try(() => {
+    const ref = info.resolved ? Model.Ref.parse(info.resolved) : info.existing ? modelOf(info.existing) : undefined;
+    return {
+      parentSessionID: info.parentSessionID,
+      ...(info.childSessionID ? { childSessionID: info.childSessionID } : {}),
+      agent: info.agent,
+      ...(info.lane ? { lane: info.lane } : {}),
+      ...(info.step !== undefined ? { step: info.step } : {}),
+      ...(info.requested ? { requested: info.requested } : {}),
+      ...(ref ? { model: format(ref), account: ref.providerID } : {}),
+      mode: info.existing || info.childSessionID ? "resume" : "new",
+      promptLength: info.prompt.length,
+      promptHash: createHash("sha256").update(info.prompt).digest("hex").slice(0, 12),
+    };
+  }).pipe(
+    Effect.flatMap((payload) => Effect.logInfo("lanes: launch", payload)),
+    Effect.ignore,
+  );
+}
 
 function ago(time: DateTime.Utc) {
   const minutes = Math.round((Date.now() - DateTime.toEpochMillis(time)) / 60_000);
@@ -358,7 +390,7 @@ export default Plugin.define({
         const verdict = admit(state, step, linked === step);
         if ("error" in verdict) return yield* new Tool.Error({ message: verdict.error });
         const card = n === undefined ? undefined : cardOf(verdict.step);
-        return linked === step ? { card } : { brief: checklist(verdict.step), target: step, card };
+        return linked === step ? { card, step } : { brief: checklist(verdict.step), target: step, card, step };
       });
 
       const run = Effect.fn("lanes.subagent")(function* (
@@ -389,8 +421,19 @@ export default Plugin.define({
             return yield* new Tool.Error({
               message: `Session ${existing.id} is ${closed.lane ? `closed lane "${closed.lane}"` : "closed"} and cannot resume; start a fresh lane by name instead.`,
             });
-          const { brief, target, nudge, card } = yield* gate(context.sessionID, input.agent, n, existing);
+          const { brief, target, nudge, card, step } = yield* gate(context.sessionID, input.agent, n, existing);
           const { model, note: picked, anchor } = yield* resolve(input, existing, card);
+          yield* logLaunch({
+            parentSessionID: context.sessionID,
+            childSessionID: sessionID,
+            agent: input.agent,
+            lane,
+            step,
+            requested: input.model ?? card?.token,
+            resolved: model,
+            existing,
+            prompt: input.prompt,
+          });
           const note = [picked, nudge].filter(Boolean).join("\n") || undefined;
           const { model: _, ...rest } = input;
           const call = {
