@@ -32,7 +32,12 @@ export type Option<Value> = Omit<DialogSelectOption<Value>, "footer"> & {
   readonly gutter?: (color: RGBA) => JSX.Element;
 };
 
-export type Footer = { readonly footer: string; readonly footerColor?: RGBA; readonly searchText?: string };
+export type Footer = {
+  readonly footer: string;
+  readonly footerColor?: RGBA;
+  readonly searchText?: string;
+  readonly step?: boolean;
+};
 
 /** Current-desktop match, or undefined until hyprd reports desktops. */
 export type Near = (session: Session) => boolean | undefined;
@@ -179,19 +184,26 @@ function Spin(props: { color: RGBA }) {
   return <text fg={props.color}>{frame()}</text>;
 }
 
-function Mark(props: { context: Context; sessionID: string; current: boolean; active: boolean; color: RGBA }) {
+function Mark(props: {
+  context: Context;
+  sessionID: string;
+  current: boolean;
+  active: boolean;
+  color: RGBA;
+  step: boolean;
+}) {
   const theme = () => dialog(props.context);
   const state = () => attention(props.context, props.sessionID);
   const busy = () => !state() && running(props.context, props.sessionID);
+  const warn = (glyph: string) => (
+    <text fg={props.active ? props.color : theme().text.feedback.warning.base} attributes={TextAttributes.BOLD}>
+      {glyph}
+    </text>
+  );
   return (
     <Switch fallback={<text fg={props.color}>{props.current ? "●" : " "}</text>}>
-      <Match when={state()}>
-        {(kind) => (
-          <text fg={props.active ? props.color : theme().text.feedback.warning.base} attributes={TextAttributes.BOLD}>
-            {kind() === "permission" ? "!" : "?"}
-          </text>
-        )}
-      </Match>
+      <Match when={state()}>{(kind) => warn(kind() === "permission" ? "!" : "?")}</Match>
+      <Match when={props.step && !busy()}>{warn("◆")}</Match>
       <Match when={busy()}>
         <Spin color={props.color} />
       </Match>
@@ -210,7 +222,16 @@ export const rows = (mailed?: Mailed, near?: Near, limits?: Limited) =>
     const gutter = (color: RGBA) => {
       const active = color === focused;
       setPlain(!active && !current);
-      return <Mark context={context} sessionID={session.id} current={current} active={active} color={color} />;
+      return (
+        <Mark
+          context={context}
+          sessionID={session.id}
+          current={current}
+          active={active}
+          color={color}
+          step={!!note.step}
+        />
+      );
     };
     const state = tag(session.title)?.state;
     const mail = () => mailable(session) && !!mailed?.(session.id);

@@ -230,13 +230,14 @@ export async function open(picker: Picker, kind: Kind) {
     const option = (
       category: string,
       session: Session,
-      more: { detail?: string; mark?: string; footerColor?: RGBA } = {},
+      more: { detail?: string; mark?: string; footerColor?: RGBA; step?: boolean } = {},
     ): Option<string> => {
       const note = footer(context, session);
       return {
         ...row(context, session, session.id === current, {
           footer: more.mark ? `${more.mark} · ${note.footer}` : note.footer,
           footerColor: more.footerColor,
+          step: more.step,
           searchText: [category, more.detail, note.searchText].filter(Boolean).join(" "),
         }),
         category,
@@ -260,6 +261,7 @@ export async function open(picker: Picker, kind: Kind) {
           return { detail: `${badge(park.wake, peer && title(peer))} · ${park.why}` };
         }
         const flow = marker(session.id);
+        if (group === "Waiting") return { step: !!flow?.you };
         if (group !== "Idle") return {};
         return {
           mark: flow && `workflow ${flow.done}/${flow.total}`,
