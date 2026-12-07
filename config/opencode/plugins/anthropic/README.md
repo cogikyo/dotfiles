@@ -40,7 +40,8 @@ Cogikyo and Cullyn have no 5-hour window, so soonest-reset-first uses their week
 Usage-cap 429s trigger failover; Cogikyo and Cullyn main sessions also fail over on transient credential failures.
 Main-session failover uses the `ctrl+m` pick, updates the TUI, and saves the account, preserving model and variant across restarts and cap resets.
 Persistence skips title and compaction requests and user model changes made mid-request.
-Lanes and Trend roots keep replacements only while the original in-memory cap mark lasts, unless the replacement is capped or unavailable.
+Lanes keep a replacement until it caps, so their prompt cache stays warm; Trend roots keep one only while the original in-memory cap mark lasts.
+Either drops a replacement that is capped or unavailable.
 If every alternative is capped or lacks usable credentials, the original 429 is returned.
 The exception is a main session when Cogikyo and Cullyn are both capped.
 It saves Astra (`openai/gpt-6.2-astra`, variant `high`) as the session model, with the same persistence skips, and retries the turn on Astra at once.

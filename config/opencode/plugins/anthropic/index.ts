@@ -154,12 +154,31 @@ export default Plugin.define({
     };
 
     const route = async (own: Account, sessionID: Session.ID, model: string) => {
-      if (own.until <= Date.now()) {
-        own.sticky.clear();
+      const top = await root(sessionID);
+      const now = Date.now();
+      const kept = registry.get(own.sticky.get(sessionID) ?? "");
+      // A child keeps its failover account after own's cap lifts so its prompt cache stays warm.
+      if (!top && kept) {
+        if (kept.until <= now) return kept;
+        const [next] = await open(model, kept, sessionID);
+        if (!next) return kept;
+        if (next === own) own.sticky.delete(sessionID);
+        else own.sticky.set(sessionID, next.id);
+        log(
+          Effect.logInfo("anthropic: routed around capped account", {
+            from: kept.id,
+            to: next.id,
+            sessionID,
+            until: new Date(kept.until).toISOString(),
+          }),
+        );
+        return next;
+      }
+      if (own.until <= now) {
+        if (top) own.sticky.delete(sessionID);
         return own;
       }
-      const kept = registry.get(own.sticky.get(sessionID) ?? "");
-      if (kept && kept.until <= Date.now()) return kept;
+      if (kept && kept.until <= now) return kept;
       const [next] = await open(model, own, sessionID);
       if (!next) return own;
       own.sticky.set(sessionID, next.id);
@@ -213,7 +232,11 @@ export default Plugin.define({
     };
 
     const stay = async (own: Account, from: Account, next: Account, turn: Turn) => {
-      if (!(await moves(own, turn.sessionID))) return void own.sticky.set(turn.sessionID, next.id);
+      if (!(await moves(own, turn.sessionID))) {
+        if (next === own) own.sticky.delete(turn.sessionID);
+        else own.sticky.set(turn.sessionID, next.id);
+        return;
+      }
       if (turn.kind === "primary" && (await current(turn, from))) await persist(turn.sessionID, turn.model, next.id);
     };
 
@@ -305,14 +328,15 @@ export default Plugin.define({
           const url = new URL(request.url);
           if (url.pathname === "/v1/messages" && !url.searchParams.has("beta")) url.searchParams.set("beta", "true");
           const text = request.body ? await request.clone().text() : undefined;
-          const shaped = text ? shape(text, await root(event.sessionID)) : { model: "unknown", body: undefined };
+          const top = await root(event.sessionID);
+          const shaped = text ? shape(text, top) : { model: "unknown", body: undefined };
           const { account, found } = await acquire(own, event, shaped.model);
           if (typeof found === "string") {
             event.request = new Request(request, { headers: base });
             pending.set(event.request, { failure: failure(own, found) });
             return;
           }
-          const cleared = clear.inject(event.kind, shaped.body);
+          const cleared = clear.inject(event.kind, shaped.body, top);
           const state = {
             url: url.href,
             base,

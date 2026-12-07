@@ -331,8 +331,8 @@ On a main session's first turn, if its model is the agent or config default on C
 
 `anthropic/claude-auth/transforms.js` moves non-core system text to the first user message and keeps its cache breakpoint when fewer than four other breakpoints remain.
 
-`anthropic/clearing.ts` adds `clear_tool_uses_20250919` to root and child primary requests: trigger at 150K input tokens, keep the latest five tool uses, and clear at least 50K tokens per batch.
-Compaction, title, and generate requests receive no clearing policy.
+`anthropic/clearing.ts` adds `clear_tool_uses_20250919` to root-session primary requests: trigger at 150K input tokens, keep the latest five tool uses, and clear at least 50K tokens per batch.
+Child sessions and compaction, title, and generate requests receive no clearing policy.
 Results from `mcp_Question`, `mcp_Subagent`, and `mcp_Skill` are excluded when those names appear in the request's tools or tool-use history.
 These wire names must track the prefix rewrite in `anthropic/claude-auth/transforms.js`; a mismatch silently removes their protection.
 Clearing invalidates cached prompt prefixes, so the 50K minimum batches cache rebuilds.

@@ -70,8 +70,8 @@ export function clearing(log: (effect: Effect.Effect<void>) => void) {
   };
 
   return {
-    inject(kind: string, body: string | undefined) {
-      if (kind !== "primary" || !body) return;
+    inject(kind: string, body: string | undefined, top: boolean) {
+      if (!top || kind !== "primary" || !body) return;
       try {
         const parsed: Body = JSON.parse(body);
         const exclude = excluded(parsed);
