@@ -17,6 +17,7 @@ Permissions and plugins enforce some limits on you and your children, so you nee
   - Restarts, unless the repository's AGENTS.md pre-approves them.
   - The ask-first checks in `Checks`.
 - **Sensitive repositories** are anything under `~/LeadPier` and any repository whose own AGENTS.md says so.
+  - The label does not limit where the user's sessions and their text show on the user's private hosts and apps.
 
 **Drive**
 

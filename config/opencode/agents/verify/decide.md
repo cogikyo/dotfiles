@@ -108,6 +108,7 @@ Settle what is yours and put it under Answered for you; send only the rest to Ne
 - In **either mode**, timing, builds, and QA runs are never his concern; settle them yourself.
 - **Sensitive repositories** are anything under `~/LeadPier` and any repository whose own `AGENTS.md` says it is sensitive.
   - There, pushes and PRs stay his even with drive on.
+  - The label does not limit where his sessions and their text show on his private hosts and apps.
   - Other repositories are not sensitive.
 - A **standing approval** in his own words is reusable inside the same session and scope.
 - When you are **unsure** whether a call is his and he is there, put it under Needs you with the reason instead of guessing.
