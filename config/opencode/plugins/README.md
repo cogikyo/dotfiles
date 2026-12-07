@@ -702,7 +702,7 @@ Open and Recent sort sessions without a tag state into groups; the first match w
 - **Running:** mid-turn, or with a child mid-turn.
 - **Parked:** `park` set; the detail line shows the wake label and `why`.
   - Labels are parked, until <date>, usage · <provider>, council, blocked · <peer title>, and check.
-- **Waiting:** a ready workflow step owned by `you`.
+- **Waiting:** a ready workflow step owned by `you`, marked `◆` in the gutter where a form shows `?` or `!`.
 - **Idle:** updated within 7 days; footers lead with "workflow 3/7" for an unfinished stored workflow.
 - **Stale:** updated more than 7 days ago; PM re-evaluates or respawns these by hand.
 
