@@ -36,38 +36,15 @@ function total(applied: Applied[], key: keyof Applied) {
   return applied.reduce((sum, entry) => sum + (entry[key] ?? 0), 0);
 }
 
+function parseApplied(line: string): Applied[] | undefined {
+  if (!line.startsWith("data:") || !line.includes('"message_delta"')) return;
+  const data = JSON.parse(line.slice(5));
+  if (data.type === "message_delta") return data.context_management?.applied_edits ?? [];
+}
+
 export function clearing(log: (effect: Effect.Effect<void>) => void) {
   const warn = (stage: string, error: unknown) =>
     log(Effect.logWarning("anthropic: tool clearing failed", { stage, error: String(error) }));
-
-  const report = async (sessionID: string, stream: ReadableStream<Uint8Array>) => {
-    const decoder = new TextDecoder();
-    let text = "";
-    let applied: Applied[] = [];
-    try {
-      for await (const chunk of stream) {
-        text += decoder.decode(chunk, { stream: true });
-        const lines = text.split("\n");
-        text = lines.pop() ?? "";
-        for (const line of lines) {
-          if (!line.startsWith("data:") || !line.includes('"message_delta"')) continue;
-          const data = JSON.parse(line.slice(5));
-          if (data.type === "message_delta") applied = data.context_management?.applied_edits ?? [];
-        }
-      }
-    } catch (error) {
-      warn("response", error);
-      return;
-    }
-    if (applied.length === 0) return;
-    log(
-      Effect.logInfo("anthropic: tool results cleared", {
-        sessionID,
-        toolUses: total(applied, "cleared_tool_uses"),
-        inputTokens: total(applied, "cleared_input_tokens"),
-      }),
-    );
-  };
 
   return {
     inject(kind: string, body: string | undefined, top: boolean) {
@@ -89,9 +66,51 @@ export function clearing(log: (effect: Effect.Effect<void>) => void) {
     watch(state: { cleared: boolean }, sessionID: string, response: Response) {
       if (!state.cleared || !response.ok || !response.body) return response;
       try {
-        const [mine, theirs] = response.body.tee();
-        void report(sessionID, mine);
-        return new Response(theirs, {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let text = "";
+        let applied: Applied[] = [];
+        const scan = (line: string) => {
+          const found = parseApplied(line);
+          if (found) applied = found;
+        };
+        const stream = new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            const { done, value } = await reader.read();
+            if (done) {
+              try {
+                text += decoder.decode();
+                scan(text);
+                if (applied.length > 0) {
+                  log(
+                    Effect.logInfo("anthropic: tool results cleared", {
+                      sessionID,
+                      toolUses: total(applied, "cleared_tool_uses"),
+                      inputTokens: total(applied, "cleared_input_tokens"),
+                    }),
+                  );
+                }
+              } catch (error) {
+                warn("response", error);
+              }
+              controller.close();
+              return;
+            }
+            try {
+              text += decoder.decode(value, { stream: true });
+              const lines = text.split("\n");
+              text = lines.pop() ?? "";
+              for (const line of lines) scan(line);
+            } catch (error) {
+              warn("response", error);
+            }
+            controller.enqueue(value);
+          },
+          cancel(reason) {
+            return reader.cancel(reason);
+          },
+        });
+        return new Response(stream, {
           status: response.status,
           statusText: response.statusText,
           headers: response.headers,

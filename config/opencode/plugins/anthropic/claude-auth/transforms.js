@@ -442,6 +442,9 @@ export function transformResponseStream(response) {
                 const text = decoder.decode(value, { stream: true });
                 controller.enqueue(encoder.encode(stripToolPrefix(text)));
             },
+            cancel(reason) {
+                return reader.cancel(reason);
+            },
         });
         return new Response(passthrough, {
             status: response.status,
@@ -474,6 +477,9 @@ export function transformResponseStream(response) {
                 }
                 buffer += decoder.decode(value, { stream: true });
             }
+        },
+        cancel(reason) {
+            return reader.cancel(reason);
         },
     });
     return new Response(stream, {
