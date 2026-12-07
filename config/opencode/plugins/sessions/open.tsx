@@ -268,12 +268,18 @@ export async function open(picker: Picker, kind: Kind) {
           footerColor: pressure(now - session.time.updated, ages),
         };
       };
+      const weight = (session: Session) => {
+        const kind = attention(context, session.id);
+        return kind === "permission" ? 0 : kind ? 1 : 2;
+      };
       const sorted = Map.groupBy(live(), sort);
       const closed = list().filter((session) => tag(session.title)?.state);
       return [
-        ...groups.flatMap((group) =>
-          order(sorted.get(group) ?? [], by).map((session) => option(group, session, more(group, session))),
-        ),
+        ...groups.flatMap((group) => {
+          const ranked = order(sorted.get(group) ?? [], by);
+          const listed = group === "Waiting" ? ranked.toSorted((a, b) => weight(a) - weight(b)) : ranked;
+          return listed.map((session) => option(group, session, more(group, session)));
+        }),
         ...closed.toSorted((a, b) => b.time.updated - a.time.updated).map((session) => option("Closed", session)),
       ];
     });
