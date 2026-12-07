@@ -14,8 +14,8 @@ Build an artifact for cogikyo inside an hgmx app under `~/apps`, either a new ap
 
 ## Where to look
 
-- Read `~/cogikyo/AGENTS.md` before editing `~/cogikyo` or running `cogictl` from another directory.
-  - _Its approvals and push rules load only in sessions opened there._
+- Read `~/cogikyo/AGENTS.md` before editing `~/cogikyo`, running `cogictl`, or restarting a cogikyo service from another directory.
+  - Its approvals and push rules govern cogikyo work from any directory, though they load only in sessions opened there.
 - The knowledge base is `~/cogikyo/docs/`:
   - `README.md` indexes it.
   - `AGENTS.md` defines its source tags and which page owns each fact.
