@@ -8,11 +8,13 @@ tabs:
         - url: https://wiki.cogikyo.com/anatomy
           title: Anatomy
         - url: https://lab.cogikyo.com/
-          title: lab
+          title: Home | lab
         - url: https://dash.cogikyo.com/
           title: https://dash.cogikyo.com/
         - url: https://kleoshi.cogikyo.com/
           title: Projects · kleoshi
+        - url: https://voice.cogikyo.com/julie/
+          title: Julie
     - group: hgmx
       color: orange
       tabs:
