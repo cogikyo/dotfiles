@@ -1,4 +1,4 @@
-import { exempt, verdict } from "./burn.ts";
+import { exempt, formatDaily, verdict } from "./burn.ts";
 import { inspectProviderCache, type ProviderCacheView } from "./cache.ts";
 import { describe, isTarget, overclock, readOverrides, type Overclock } from "./overclock.ts";
 import { usageProviderList, type UsageProviderSpec } from "./providers.ts";
@@ -180,7 +180,7 @@ function renderWindow(view: ProviderCacheView, window: ProviderCacheView["window
 function renderBurn(projection: Projection | undefined, now: number) {
   if (!projection) return "burn=?";
   const { basis, rate, span, percent, runOut } = projection;
-  const burn = `burn=${Number(rate.toPrecision(2))}%/h lookback=${formatDuration(span)} basis=${basis}`;
+  const burn = `burn=${formatDaily(rate)} lookback=${formatDuration(span)} basis=${basis}`;
   const reset = rate > 0 ? ` used-at-reset=${Math.round(percent)}%` : "";
   const out =
     runOut === undefined ? "" : ` runout=${new Date(runOut).toISOString()} (${formatProximity(runOut - now)})`;

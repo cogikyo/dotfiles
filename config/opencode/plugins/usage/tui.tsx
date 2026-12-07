@@ -5,7 +5,7 @@ import { createSignal, For, Show } from "solid-js";
 import { hover, spinner } from "../context/section.tsx";
 import { colors } from "../statusline/palette.ts";
 import { mix } from "../statusline/working.tsx";
-import { MIN_ELAPSED, sameReset, windowStart } from "./burn.ts";
+import { daily, formatDaily, MIN_ELAPSED, sameReset, windowStart } from "./burn.ts";
 import { usageProvider, usageProviderList } from "./providers.ts";
 import { Definition, Snapshot } from "./rpc.ts";
 import { BAR_WIDTH, type Cell, DASH, DURATION_WIDTH, formatReset, Held, heldRow, PERCENT_WIDTH, Row } from "./row.tsx";
@@ -14,14 +14,14 @@ import { HOUR_MS, type ProviderUsage } from "./types.ts";
 const CLOCK_MS = 60_000;
 const SETTLE_MS = 5_000;
 const GHOST_FADE = 0.3;
-const PACE_CALM = 1.25;
-const PACE_WARN = 1.5;
-const PACE_FULL = 2;
 const GAP_CALM_MS = 12 * HOUR_MS;
 const GAP_WARN_MS = 24 * HOUR_MS;
 const GAP_FULL_MS = 48 * HOUR_MS;
-const PACE_STEPS = [Math.log2(PACE_CALM), Math.log2(PACE_WARN), Math.log2(PACE_FULL)] as const;
 const GAP_STEPS = [GAP_CALM_MS, GAP_WARN_MS, GAP_FULL_MS] as const;
+const TARGET_DAYS = 6;
+const RATE_CALM = 0.8;
+const RATE_WARN = 1.1;
+const RATE_FULL = 1.5;
 const ROUNDOFF = 1e-9;
 const PLACEHOLDER_LABELS = ["H", "W"];
 const PRESSURE = [
@@ -190,13 +190,7 @@ function Dashboard(props: {
               >
                 <For each={rows(provider.windows)}>
                   {({ window, scoped }) => (
-                    <Meter
-                      context={props.context}
-                      window={window}
-                      scoped={scoped}
-                      overclocked={props.overclock.includes(provider.id)}
-                      now={props.now}
-                    />
+                    <Meter context={props.context} window={window} scoped={scoped} now={props.now} />
                   )}
                 </For>
               </Show>
@@ -207,14 +201,7 @@ function Dashboard(props: {
                 {(guest) => (
                   <For each={hosted(guest)}>
                     {({ window, note }) => (
-                      <Meter
-                        context={props.context}
-                        window={window}
-                        scoped={false}
-                        overclocked={props.overclock.includes(guest.id)}
-                        now={props.now}
-                        note={note}
-                      />
+                      <Meter context={props.context} window={window} scoped={false} now={props.now} note={note} />
                     )}
                   </For>
                 )}
@@ -231,7 +218,6 @@ function Meter(props: {
   context: Plugin.Context;
   window: Usage["windows"][number];
   scoped: boolean;
-  overclocked: boolean;
   now: number;
   note?: string;
 }) {
@@ -249,7 +235,7 @@ function Meter(props: {
     return pct === undefined ? undefined : { percent: formatPercent(pct), color: pressureColor(pct) };
   };
   const peek = () => {
-    const pace = props.scoped ? undefined : burn(props.context, props.window, props.now, props.overclocked);
+    const pace = props.scoped ? undefined : burn(props.window, props.now);
     if (!pace) return undefined;
     const { runOut, percent } = pace.projection;
     const text =
@@ -288,7 +274,7 @@ function Header(props: {
   const name = () => props.provider.label.match(/^.*? \[([^\]]+)\]$/)?.[1] ?? props.provider.label;
   const weekly = () => {
     const window = props.provider.windows.find(({ label }) => label === "W");
-    return window && burn(props.context, window, props.now, props.overclocked);
+    return window && burn(window, props.now);
   };
   const labelColor = () => {
     if (props.active) return colors.orange;
@@ -327,8 +313,12 @@ function Header(props: {
       <box flexGrow={1} minWidth={1} />
       <Show when={weekly()}>
         {(pace) => (
-          <text selectable={false} fg={pace().header} flexShrink={0}>
-            {`${formatBurn(pace().projection.rate)} `}
+          <text
+            selectable={false}
+            fg={rateColor(props.context, pace().projection.rate, props.overclocked)}
+            flexShrink={0}
+          >
+            {`${formatDaily(pace().projection.rate)} `}
           </text>
         )}
       </Show>
@@ -420,18 +410,16 @@ function projected(window: Usage["windows"][number], now: number) {
   return Date.parse(window.resetAt ?? "") > now ? window.projection : undefined;
 }
 
-function burn(context: Plugin.Context, window: Usage["windows"][number], now: number, overclocked: boolean) {
+function burn(window: Usage["windows"][number], now: number) {
   const projection = projected(window, now);
   const used = window.usedPercent;
   if (!projection || used === undefined) return undefined;
-  const pace = (projection.percent - used) / (100 - used);
   const { runOut, rate, percent } = projection;
   const reset = Date.parse(window.resetAt ?? "");
   const early = reset - (runOut ?? (rate > 0 ? reset + ((100 - percent) / rate) * HOUR_MS : Infinity));
   return {
     projection,
     early,
-    header: ink(Math.log2(pace), PACE_STEPS, [colors.green, context.theme.text.muted], overclocked),
     hover: ink(early, GAP_STEPS, [colors.blue, colors.green]),
   };
 }
@@ -451,17 +439,19 @@ function ink(
   over: number,
   [calm, warn, full]: readonly [number, number, number],
   [below, near]: readonly [RGBA, RGBA],
-  overclocked = false,
 ) {
   if (over < -calm) return below;
-  if (over <= calm || overclocked) return near;
+  if (over <= calm) return near;
   if (over >= full) return colors.pink;
   return over >= warn ? colors.red : colors.yellow;
 }
 
-function formatBurn(rate: number) {
-  const tenths = Math.round(rate * 10) / 10;
-  return `${tenths < 10 ? tenths.toFixed(1) : Math.round(tenths)}%/h`;
+function rateColor(context: Plugin.Context, rate: number, overclocked: boolean) {
+  const ratio = (daily(rate) * TARGET_DAYS) / 100;
+  if (ratio < RATE_CALM - ROUNDOFF) return context.theme.text.muted;
+  if (ratio <= RATE_WARN + ROUNDOFF) return colors.green;
+  if (overclocked) return context.theme.text.muted;
+  return ratio <= RATE_FULL + ROUNDOFF ? colors.yellow : colors.red;
 }
 
 function formatPercent(percent: number) {

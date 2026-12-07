@@ -270,11 +270,13 @@ Once a window's reset has passed, the sidebar drops its projection until the nex
 The pace tick is orange at or under a linear pace, the theme's error color over it, and muted without data; the reset countdown is muted at rest.
 
 A provider heading shows only the tag of a `Name [Tag]` label, such as `Cogikyo`; `usage_status` keeps the full label.
-On its right, the heading shows the `W` window's burn rate, such as `1.0%/h` under 10 and `12%/h` from 10 up, and shows nothing without a projected `W`.
-At rest, only the rate changes color with the forecast, based on the projected rise in used % by reset relative to the room left: `(used at reset − used) / (100 − used)`.
-At a ratio of 1, the window reaches exactly 100% at its reset.
-The rate is muted from 0.8 to 1.25 and green below 0.8; above 1.25 it is yellow, from 1.5 red, and from 2 pink.
-The rate and hover use the shared palette's `blue`, `green`, `yellow`, `red`, and `pink` without blending between steps.
+On its right, the heading shows the `W` window's burn rate per day with one decimal, such as `16.7%/d`, and shows nothing without a projected `W`.
+The daily rate is the projection's hourly rate times 24; cached projections and RPC keep the hourly rate.
+At rest, only the rate changes color, by its ratio to a six-day target of `100/6` or about 16.7%/d.
+The target judges the current rate alone and does not change the forecast, which still runs to the window's own reset.
+The rate is muted below 0.8 of the target and green from 0.8 through 1.1; above 1.1 it is yellow, and above 1.5 red.
+The ratio uses the unrounded daily rate and allows for float roundoff, so a rate of exactly 0.8, 1.1, or 1.5 of the target is green, green, or yellow.
+The rate uses the theme's muted color and the shared palette's `green`, `yellow`, and `red`; the hover uses `blue`, `green`, `yellow`, `red`, and `pink`, without blending between steps.
 
 Hovering a projected row's countdown or reset time swaps both columns.
 When used reaches 100% before the reset, they show how long before the reset that happens, such as `-18h`, `-2d`, or `-<1h`, and the run-out time.
@@ -284,10 +286,10 @@ Their color follows the gap in hours from the reset to the estimated run-out, wh
 A run-out more than 12h after the reset, or no burn at all, is blue, and one within 12h of the reset either way is green.
 A run-out more than 12h before the reset is yellow, from 24h red, and from 48h pink.
 The gap is not scaled by the time left, so a weekly and a monthly window with the same gap get the same color.
-An overclocked provider spends its pool on purpose, so its rate stays muted on the warm side and only green shows; hover colors ignore overclock.
+An overclocked provider spends its pool on purpose, so its rate stays muted above 1.1 of the target and only green shows; hover colors ignore overclock.
 Rows without a projection, and rows that share the `W` reset and show no countdown, keep their columns on hover.
 
-`usage_status` adds `burn=<%/h> lookback=<span> basis=<basis>`, then `used-at-reset=<%>` when burning, `runout=<ISO>` when it comes first, and `verdict=<verdict>`.
+`usage_status` adds `burn=<%/d> lookback=<span> basis=<basis>`, with the same daily rate as the heading, then `used-at-reset=<%>` when burning, `runout=<ISO>` when it comes first, and `verdict=<verdict>`.
 It adds nothing for a window shorter than a day or at 100%, and shows `burn=?` when any other window has no projection, such as one with too little history.
 While the cache is stale or holds an error, `usage_status` reports `remaining=?` and withholds the forecast; the sidebar keeps the last projection beside the heading's note until a fetch succeeds or the window resets.
 

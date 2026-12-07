@@ -21,6 +21,14 @@ const History = Schema.Record(Schema.String, Schema.Array(Sample));
 type History = typeof History.Type;
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(History));
 
+export function daily(rate: number) {
+  return rate * (DAY_MS / HOUR_MS);
+}
+
+export function formatDaily(rate: number) {
+  return `${daily(rate).toFixed(1)}%/d`;
+}
+
 export function sameReset(a: number, b: number) {
   return Math.abs(a - b) <= SAME_RESET_MS;
 }
