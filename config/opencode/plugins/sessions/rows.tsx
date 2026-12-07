@@ -192,18 +192,19 @@ function Mark(props: {
   color: RGBA;
   step: boolean;
 }) {
-  const theme = () => dialog(props.context);
   const state = () => attention(props.context, props.sessionID);
   const busy = () => !state() && running(props.context, props.sessionID);
-  const warn = (glyph: string) => (
-    <text fg={props.active ? props.color : theme().text.feedback.warning.base} attributes={TextAttributes.BOLD}>
+  const warn = (glyph: string, fg: RGBA) => (
+    <text fg={props.active ? props.color : fg} attributes={TextAttributes.BOLD}>
       {glyph}
     </text>
   );
   return (
     <Switch fallback={<text fg={props.color}>{props.current ? "●" : " "}</text>}>
-      <Match when={state()}>{(kind) => warn(kind() === "permission" ? "!" : "?")}</Match>
-      <Match when={props.step && !busy()}>{warn("◆")}</Match>
+      <Match when={state()}>
+        {(kind) => (kind() === "permission" ? warn("!", colors.orange) : warn("?", colors.magenta))}
+      </Match>
+      <Match when={props.step && !busy()}>{warn("◆", colors.blue)}</Match>
       <Match when={busy()}>
         <Spin color={props.color} />
       </Match>
