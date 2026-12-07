@@ -681,6 +681,7 @@ Due rules by kind:
   - Each Anthropic account is its own usage provider, so the record names one account's ID.
 - **council:** due when every seat has a current usage reading and none is capped, by `lanes/pick.ts`'s `spent`.
 - **blocked:** due when the blocker is closed or no longer exists.
+- **qa:** `desk` is due while the Hyprland desktop is unlocked; `phone` is never due here and shows on the phone's Parked list.
 - **check:** never due here; `because` says PM must run the command.
 
 A user message without `metadata.automation` clears the park, so a message Cullyn types or a `/replan` prompt clears it.
