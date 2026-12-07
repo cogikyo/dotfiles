@@ -1,8 +1,10 @@
 import type { Plugin } from "@opencode/plugin";
+import { Schema } from "effect";
 import type { Step } from "./parse.ts";
 import type { Flow } from "./state.ts";
 
-export type Phase = "done" | "skipped" | "failed" | "running" | "returned" | "ready" | "waiting";
+export const Phase = Schema.Literals(["done", "skipped", "failed", "running", "returned", "ready", "waiting"]);
+export type Phase = typeof Phase.Type;
 
 export type Lane = "running" | "idle";
 
@@ -65,13 +67,19 @@ export function fact({ time, outcome, metadata }: Info): Child | undefined {
   if (outcome) return { lane: "idle", name };
 }
 
+const missing = Schema.is(Schema.Struct({ _tag: Schema.Literal("Session.NotFoundError") }));
+
 export async function children(
   get: (sessionID: string) => Promise<Info>,
   links: Readonly<Record<string, number>>,
+  { strict = false } = {},
 ): Promise<Record<string, Child>> {
   const found = await Promise.all(
     Object.keys(links).map(async (id) => {
-      const info = await get(id).catch(() => undefined);
+      const info = await get(id).catch((error: unknown) => {
+        if (strict && !missing(error)) throw error;
+        return undefined;
+      });
       const known = info && fact(info);
       return known ? [[id, known] as const] : [];
     }),

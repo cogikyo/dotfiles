@@ -1079,7 +1079,8 @@ Files under `workflow/` divide the work by role:
 
 - `server.ts` owns storage and the tool; `state.ts` owns revisions, marks, ticks, and repair rules.
 - `parse.ts` reads fences and dependencies; `progress.ts` derives step phases from child state.
-- `rpc.ts` defines state, pause, link, and change events; `live.ts` keeps the TUI state current.
+- `rpc.ts` defines state, pause, link, `summaries`, and change events; `live.ts` keeps the TUI state current.
+- `summary.ts` builds the per-root summaries ganglia carries to lab.cogikyo.com and defers any past the reply cap.
 - `tui.ts` registers fence rendering and commands; `replan.ts` builds the paused-run brief.
 - `sidebar.tsx` shows compact progress; `view.tsx` swaps the chat for the full card.
 - `card.ts`, `graph.ts`, and `style.ts` draw cards; `preview.ts` prints them for inspection.

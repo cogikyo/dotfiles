@@ -3,8 +3,9 @@ import { Effect, Fiber, Schema } from "effect";
 import { fences, parse, titled, topic } from "./parse.ts";
 import { measured } from "../lanes/label.ts";
 import { children } from "./progress.ts";
-import { api, type State } from "./rpc.ts";
+import { api, caps, Roots, type State } from "./rpc.ts";
 import { describe, Flow, headroom, link, ready, start, status, unlink, update, type Change } from "./state.ts";
+import { pack, summarize } from "./summary.ts";
 
 const Steps = Schema.Array(Schema.Int);
 
@@ -132,8 +133,14 @@ export default Plugin.define({
 
     const measure = async (top: string) => measured(await ctx.session.context({ sessionID: top }))?.tokens;
 
-    const show = async (flow: Flow) =>
-      status(flow, await children((sessionID) => ctx.session.get({ sessionID }), flow.links));
+    const lanes = (flow: Flow, options?: { strict: boolean }) =>
+      children(
+        (sessionID) => ctx.session.get({ sessionID }),
+        Object.fromEntries(Object.entries(flow.links).filter(([, n]) => !flow.marks[n])),
+        options,
+      );
+
+    const show = async (flow: Flow) => status(flow, await lanes(flow));
 
     const state = async (sessionID: string): Promise<State> => {
       const flow = await load(await root(sessionID));
@@ -219,6 +226,21 @@ export default Plugin.define({
           return flow.links[sessionID] === step ? flow : link(flow, sessionID, step);
         });
         return state(sessionID);
+      },
+      summaries: async (input) => {
+        if (!Schema.is(Roots)(input)) throw new Error(`workflow: invalid rootIDs batch (max ${caps.roots})`);
+        const found = await Promise.all(
+          [...new Set(input.rootIDs)].map(async (top) => {
+            try {
+              const flow = await load(top);
+              return flow ? [summarize(top, flow, await lanes(flow, { strict: true }))] : [];
+            } catch (error) {
+              fail(`summary of ${top}`, error);
+              return [];
+            }
+          }),
+        );
+        return pack(found.flat());
       },
     });
 
