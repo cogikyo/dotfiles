@@ -10,6 +10,7 @@ import { config } from "./claude-auth/model-config.js";
 import { SYSTEM_IDENTITY, transformBody, transformResponseStream } from "./claude-auth/transforms.js";
 import { clearing } from "./clearing.ts";
 import { Credentials, type Failure } from "./credentials.ts";
+import { fingerprinting, type Sections } from "./fingerprint.ts";
 import { sign } from "./headers.ts";
 import { capped, ranked, survey } from "./pool.ts";
 
@@ -37,6 +38,7 @@ type Signed = {
   account: Account;
   token: string;
   cleared: boolean;
+  sections: Sections | undefined;
 };
 
 type Pending = Signed | { failure: Response };
@@ -73,7 +75,11 @@ function shape(text: string, top: boolean) {
   body.system ??= [];
   if (!body.system.some((entry: { text?: string }) => entry.text?.startsWith(SYSTEM_IDENTITY)))
     body.system.unshift({ type: "text", text: SYSTEM_IDENTITY });
-  return { model: String(body.model ?? "unknown"), body: transformBody(JSON.stringify(body)) as string };
+  return {
+    model: String(body.model ?? "unknown"),
+    body: transformBody(JSON.stringify(body)) as string,
+    system: body.system,
+  };
 }
 
 export default Plugin.define({
@@ -85,6 +91,9 @@ export default Plugin.define({
     log(await detectVersion());
 
     const clear = clearing(log);
+    const fingerprints = fingerprinting(log);
+    const observe = (state: Signed, sessionID: string, response: Response) =>
+      fingerprints.watch(state, sessionID, clear.watch(state, sessionID, response));
     const registry = new Map<string, Account>(
       Object.values(claudeAccounts).map(({ id, main, configDir, loginCommand }) => [
         id,
@@ -329,7 +338,7 @@ export default Plugin.define({
           if (url.pathname === "/v1/messages" && !url.searchParams.has("beta")) url.searchParams.set("beta", "true");
           const text = request.body ? await request.clone().text() : undefined;
           const top = await root(event.sessionID);
-          const shaped = text ? shape(text, top) : { model: "unknown", body: undefined };
+          const shaped = text ? shape(text, top) : { model: "unknown", body: undefined, system: undefined };
           const { account, found } = await acquire(own, event, shaped.model);
           if (typeof found === "string") {
             event.request = new Request(request, { headers: base });
@@ -337,14 +346,16 @@ export default Plugin.define({
             return;
           }
           const cleared = clear.inject(event.kind, shaped.body, top);
-          const state = {
+          const body = cleared ?? shaped.body;
+          const state: Signed = {
             url: url.href,
             base,
-            body: cleared ?? shaped.body,
+            body,
             model: shaped.model,
             account,
             token: found.accessToken,
             cleared: cleared !== undefined,
+            sections: fingerprints.capture(event.kind, shaped.system, body),
           };
           event.request = new Request(state.url, {
             method: request.method,
@@ -438,6 +449,7 @@ export default Plugin.define({
               const until = await capped(result, next.id, state.model);
               if (until === undefined) {
                 await stay(own, from, next, event);
+                state.account = next;
                 log(Effect.logInfo("anthropic: failover", { from: from.id, to: next.id, sessionID }));
                 return result;
               }
@@ -451,7 +463,7 @@ export default Plugin.define({
             const moved =
               settled === "transient" && (await moves(own, sessionID)) ? await move(state.account) : undefined;
             event.response = moved
-              ? transformResponseStream(clear.watch(state, sessionID, moved))
+              ? transformResponseStream(observe(state, sessionID, moved))
               : failure(state.account, settled);
             return;
           }
@@ -482,7 +494,7 @@ export default Plugin.define({
             response = moved ?? original;
           }
 
-          event.response = transformResponseStream(clear.watch(state, sessionID, response));
+          event.response = transformResponseStream(observe(state, sessionID, response));
         },
         { providerID: own.id },
       );

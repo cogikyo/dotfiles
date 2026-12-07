@@ -339,6 +339,11 @@ Clearing invalidates cached prompt prefixes, so the 50K minimum batches cache re
 Anthropic reports usage after clearing (probed live 2026-10-15), so native compaction and the compact plugin's thresholds measure the cleared size.
 The plugin logs `anthropic: tool results cleared` with `sessionID`, `toolUses`, and `inputTokens` because V2 discards `applied_edits`.
 
+`anthropic/fingerprint.ts` hashes each tool, system, and moved system-text section of a primary request, and never logs prompt text.
+It logs `anthropic: prefix loss` when a response's cache read falls below half the session's previous primary prompt total, if that total reached 10K tokens.
+The entry carries both accounts, the expected, read, and written tokens, cleared tool uses, dropped thinking blocks, and the `changed` sections, or `none` when every section matched.
+It logs `anthropic: thinking dropped` with counts by reason whenever a primary response's `input_transformations` reports dropped thinking blocks.
+
 ## Gemini
 
 `gemini/server.ts` adds the `gemini` provider, which runs Google's `agy` agent over ACP under the lane's assigned OpenCode agent rules.
