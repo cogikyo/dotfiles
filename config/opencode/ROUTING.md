@@ -11,36 +11,46 @@ Roughly ordered by the user's current trust and preference, which changes often.
 A model without an effort note follows the defaults under Effort.
 
 1. **Fable**, `claude/claude-fable-5-2`
-   - Stronger than Opus on the hardest decisions and broad, open-ended reviews.
-   - It costs about twice as much per token, runs slower, and can be less thorough.
+   - It builds important design and UX work, and takes over tasks other models struggle with.
+     - It tends plans the toughest problems well, has best taste often.
+   - Seat it for deciding, entropy, or select reviews only when asked or with usage to burn.
+   - It costs about twice as much per token, runs slower, and can be less thorough (in a good way).
    - Its effort levels sit one step above Opus's.
      - Fable `high` roughly matches Opus `xhigh`, and `medium` matches `high`.
-     - Sometimes Fable one level down is cheaper, better, and faster on a task than Opus.
+     - SOMETIMES Fable one level down is cheaper, better, and faster on a task than Opus.
    - Fable `xhigh` is the strongest seat here; save it for the toughest calls.
 
-2. **Opus**, `claude/claude-opus-5-5`
+2. **Neon**, `gemini/gemini-4-neon`
+   - It builds as well as Opus and tends toward simpler results, but runs slower.
+     - It may do better on harder work.
+     - Its first rounds carry about as many serious bugs and need repair as often after review.
+     - Gemini caps can kill a build mid-run, so check headroom before a long one.
+     - It can get eager to refactor, so cap scope in the brief.
+   - Its review findings hold up as often as Sol's, but Sol catches more.
+     - It does best at debug, simplify, and security review.
+   - It runs through a bridge at this time that withholds two things:
+     - It gets no agent prompt, so name its role and skill files in the brief.
+     - It gets no delegation tools, so keep owner, entropy, and decide off `gemini/`.
+   - Its prose runs wordy, so Opus stays the prose and docs default.
+     - With a precise prompt and extra emphasis, it writes well, and it reviews docs well.
+
+3. **Opus**, `claude/claude-opus-5-5`
    - The best default: the least likely to get things wrong, at a fair cost and speed.
-   - It still writes sloppy work at times, so its builds need review.
+   - It still writes sloppy, overly complex work at times, so its builds need review.
    - It can be more thorough than appropriate, both a strength and a weakness.
      - When it misfires, it causes churn and wastes time and tokens.
      - Other times that thoroughness is critical; the line is hard to judge, and Fable can help.
 
-3. **Neon**, `gemini/gemini-4-neon`
-   - Unsettled: its reviews have found real bugs, but its prose has been poor so far.
-   - It does best at debug, simplify, and security review. Could it build well?
-   - It runs through a bridge at this time that withholds two things:
-     - It gets no agent prompt, so name its role and skill files in the brief.
-     - It gets no delegation tools, so keep owner, entropy, and decide off `gemini/`.
-   - Can be more verbose in docs, prose. Gets the picture though, often. Good to review docs.
-   - I am stating to like it more than opus maybe?
-     - Still have so much anthropic usage that is not best default, but earning respect.
-
 4. **Sol**, `openai/gpt-6.2-sol`
    - **Strengths:** running tests and commands, web work, and review.
-   - **Findings:** its reviews catch a lot but run noisy; verify ones only Sol raised.
+     - Great for quicker basic reviews to catch big things, making sure adheres to standards.
+   - **Findings:** precise, but its noise is valid, low-value edge cases.
+     - Ask it for blocking issues; unchecked, it drives scope creep in the builder.
+     - I.e., can get lost in the weeds easily, on things that don't matter at the time.
 
 5. **Astra**, `openai/gpt-6.2-astra`
-   - **Strengths:** thorough as a checker or an extra seat on review councils.
+   - **Strengths:** a good review seat, thorough as a checker or on councils.
+   - **Builder:** a strong coding agent; build with it more to spend OpenAI usage.
    - **Weakness:** it can miss the main point of a problem.
      - It decides critical calls less reliably than Fable.
 
@@ -50,24 +60,24 @@ A model without an effort note follows the defaults under Effort.
    - **Bots:** each one can specialize, so new bots extend this list.
    - **Accounts:** xAI and Cursor both have it; use only xAI for now.
 
-7. **Sonnet**, `claude/claude-sonnet-5-5`
+7. **Hydrogen**, `gemini/gemini-4-hydrogen`
+   - A fast scout, as good as Sonnet or better, even on scouts that matter.
+
+8. **Sonnet**, `claude/claude-sonnet-5-5`
    - **Strengths:** speed on context maps, dirty-tree reads, and bounded jobs.
    - **Effort:** avoid `medium`.
 
-8. **Hydrogen**, `gemini/gemini-4-hydrogen`
-   - Fast but shallow in review, with no good read on it yet beyond simple scouts.
-     - Some recent results make it seme quite promising as a scout, use it more often.
-   - It could be better, but could be slower.
-   - Use it on council scouts, so comparisons can be collected.
-
 9. **DeepSeek**, `opencode-go/deepseek-v4.1-flash`
-   - **Strengths:** web research that finds facts other seats miss, at cents a seat.
+   - **Strengths:** cheap web research that finds facts other council seats miss.
+     - Alone it runs slow and mid-pack, so seat it beside others.
 
 10. **GLM 5.4**, `opencode-go/glm-5.4#high`
     - Use it for bounded code scouts.
 
 11. **Grok 4.7**, `xai/grok-4.7`
-    - **`x` tool:** it runs X search; when xAI is capped, tell web scouts to skip it.
+    - **`x` tool only:** it powers X search and never runs as a child's model.
+      - Web scouts and verifiers call `x` inside their own run, like a small subagent.
+      - When xAI is capped, tell web scouts to skip `x`.
 
 ## Effort
 
@@ -132,14 +142,15 @@ Scouts answer an open question and change nothing, which keeps noisy results out
 
 > [!INFO] Defaults
 >
-> - **Models:** Opus for depth; Sonnet or Hydrogen for speed.
+> - **Models:** Neon or Opus for depth; Hydrogen or Sonnet for speed.
+> - **Spread usage:** DeepSeek and GLM 5.4 make good cheap seats.
 > - **Effort:** `high`; `xhigh` is fine when usage allows.
 
 - `scout/session`: what happened in one session, or across concurrent ones.
 - `scout/code`: how local code behaves, and who reads or writes what.
 - `scout/web`: the options and prior art for a need; breadth over verdicts.
   - Council it: DeepSeek, Sol, Opus, and Sonnet each find sources the others miss.
-  - Grok Bot is the best web scout; Collab runs it beside the council through its skill.
+  - Grok Bot is by far the best web scout; Collab runs it beside the council through its skill.
 - `scout/dirty`: uncommitted work and what other sessions are touching.
 - `scout/library`: whether a helper or dependency already does the job.
 - `scout/context`: a first map of an unfamiliar area; skip it when the files are known.
@@ -150,7 +161,7 @@ Builders write, each in its own lane.
 
 > [!INFO] Defaults
 >
-> - **Models:** Fable for substantive visual direction; otherwise Opus > Neon.
+> - **Models:** Fable for substantive visual direction; otherwise Neon, Opus, or Astra, by usage.
 > - **Effort:** `high`.
 
 Use `claude/claude-fable-5-2#high` for the seat that decides the look of a new or redesigned surface, including open choices about layout, palette, motion, or brand.
@@ -172,11 +183,12 @@ If no Fable seat is usable, name the substitute and why before proceeding; wait 
 ### Review
 
 Reviewers judge work through one lens and change nothing.
+Hand their findings to the builder as claims to weigh: it fixes what holds and may decline the rest with a reason.
 
 > [!INFO] Defaults
 >
-> - **Models:** Neon > Opus > Sol; try to review with different model than builder.
-> - **Fallback:** Astra, readily, when a preferred seat is held back, capped, or built the change.
+> - **Models:** Sol, Astra, or Neon, by usage; review with a different model than the builder.
+> - **Fallback:** Opus, when those seats are capped or built the change.
 > - **Effort:** `high`, or one seat at `xhigh` covering several lenses.
 
 - `review/debug`: correctness and root cause; the default code review.
@@ -193,7 +205,8 @@ Reviewers judge work through one lens and change nothing.
 - `review/copy`: the words on an interface; run it before committing UI text.
   - Builders always add too much, a variation on simplify focused on removing common redundancies.
 - `review/entropy`: drift across a codebase, for sweeps and retros.
-  - Usually `xhigh` running on Fable, it can launch its own sub agents as needed to decide.
+  - Opus `xhigh`; Fable when the user asks or Anthropic has usage to burn.
+  - It can launch its own subagents as needed to decide.
 - `review/profile`: performance shape, with evidence the path is hot.
   - Add it when a change could drive heavy resource use.
   - After making it right, often good to make it fast.
@@ -209,9 +222,9 @@ Verifiers check a stated claim, or run the real thing.
 
 - `verify/test`: runs suites and commands, with a live shell and network.
 - `verify/decide`: settles a critical call and returns one packet.
-  - Opus `xhigh` by default: blocking or disputed findings, and questions while drive is on.
-  - Fable `high` when the call touches production, deploys, stored data, or migrations.
-    - Also for irreversible state, a public contract, schema, or ownership boundary, or a third repair round.
+  - Collab makes most calls itself; launch a decider only on COLLAB.md's triggers.
+  - Opus `xhigh` by default.
+  - Fable `high` sparingly: very critical calls while the user is away, such as deploys or migrations.
   - **Council:** try Astra here too, and compare the packets to learn who decides best.
 - `verify/source`: a claim against local or upstream source.
 - `verify/web`: a claim against current public docs.
@@ -318,6 +331,9 @@ The line uses launch names: `claude` when every Anthropic account is on, otherwi
   - `spare`: headroom will go unspent; prefer it when fit is close, overclocked or not.
   - `track`: no change; `burn=?` means no usable projection.
   - Capped windows and windows shorter than a day carry no projection.
+- **Pairs on par:** Neon and Opus, and Hydrogen and Sonnet, do about equally well.
+  - Lean to the Gemini model while Gemini has headroom; its pool is smaller.
+  - Switch to the Anthropic model when Gemini runs low or Anthropic is overclocked.
 - **Gemini** keeps a 10% weekly reserve while its weekly row reads `verdict=out`.
   - The user can lift it by asking for Gemini or overclocking it.
   - At the reserve, route Neon and Hydrogen work to another seat, Astra first for reviews.
