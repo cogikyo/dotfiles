@@ -37,6 +37,7 @@ export type Footer = {
   readonly footerColor?: RGBA;
   readonly searchText?: string;
   readonly step?: boolean;
+  readonly tag?: { readonly text: string; readonly color: RGBA };
 };
 
 /** Current-desktop match, or undefined until hyprd reports desktops. */
@@ -241,7 +242,7 @@ export const rows = (mailed?: Mailed, near?: Near, limits?: Limited) =>
       const width = capped()
         ? Math.min(TITLE_WIDTH, LINE_WIDTH - note.footer.length) - LIMITED.length - 1
         : TITLE_WIDTH;
-      const room = mail() ? width - 2 : width;
+      const room = (mail() ? width - 2 : width) - (note.tag ? note.tag.text.length + 1 : 0);
       return text.length > room ? `${text.slice(0, room - 1)}…` : text;
     };
     const style = (color: RGBA) => {
@@ -265,6 +266,15 @@ export const rows = (mailed?: Mailed, near?: Near, limits?: Limited) =>
               <span style={{ fg: colors.pink }}>{` ${envelope.closed}`}</span>
             ) : (
               ` ${envelope.closed}`
+            )
+          ) : (
+            ""
+          )}
+          {note.tag ? (
+            plain() ? (
+              <span style={{ fg: note.tag.color }}>{` ${note.tag.text}`}</span>
+            ) : (
+              ` ${note.tag.text}`
             )
           ) : (
             ""

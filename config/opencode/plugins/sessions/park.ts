@@ -59,7 +59,7 @@ export function when(at: number, now = Date.now()) {
 export function badge(wake: Wake, peer?: string) {
   switch (wake.kind) {
     case "manual":
-      return "parked";
+      return "manual";
     case "time":
       return `until ${when(wake.at)}`;
     case "usage":

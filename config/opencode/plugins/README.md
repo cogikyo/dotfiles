@@ -700,8 +700,8 @@ Open and Recent sort sessions without a tag state into groups; the first match w
 
 - **Waiting:** a pending question form or permission prompt.
 - **Running:** mid-turn, or with a child mid-turn.
-- **Parked:** `park` set; the detail line shows the wake label and `why`.
-  - Labels are parked, until <date>, usage · <provider>, council, blocked · <peer title>, and check.
+- **Parked:** `park` set; the row shows the wake label inline, colored by kind, and search also matches `why`.
+  - Labels are manual, until <date>, usage · <provider>, council, blocked · <peer title>, qa · <device>, and check.
 - **Waiting:** a ready workflow step owned by `you`, marked `◆` in the gutter where a form shows `?` or `!`.
 - **Idle:** updated within 7 days; footers lead with "workflow 3/7" for an unfinished stored workflow.
 - **Stale:** updated more than 7 days ago; PM re-evaluates or respawns these by hand.

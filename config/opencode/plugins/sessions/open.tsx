@@ -3,9 +3,9 @@ import type { DialogSelectOption } from "@opencode/plugin/tui/context";
 import type { RGBA } from "@opentui/core";
 import { createEffect, createMemo, createRoot, createSignal, onCleanup } from "solid-js";
 import { desks, show, type Desks } from "../hyprd/open.ts";
-import { pressure } from "../statusline/palette.ts";
+import { colors, pressure } from "../statusline/palette.ts";
 import { flows } from "./flows.ts";
-import { badge, parked } from "./park.ts";
+import { badge, parked, type Wake } from "./park.ts";
 import {
   attention,
   inbox,
@@ -34,6 +34,15 @@ const ages = [15, 30, 60, 120, 240, 1440, 2880, 4320].map((minutes) => minutes *
 const WEEK = 7 * 1440 * MINUTE;
 const groups = ["Waiting", "Running", "Idle", "Parked", "Stale"] as const;
 type Group = (typeof groups)[number];
+const tint: Record<Wake["kind"], RGBA> = {
+  manual: colors.muted,
+  time: colors.yellow,
+  usage: colors.green,
+  council: colors.magenta,
+  blocked: colors.red,
+  qa: colors.sky,
+  check: colors.orange,
+};
 
 let last: Desks | undefined;
 
@@ -230,7 +239,7 @@ export async function open(picker: Picker, kind: Kind) {
     const option = (
       category: string,
       session: Session,
-      more: { detail?: string; mark?: string; footerColor?: RGBA; step?: boolean } = {},
+      more: Partial<Pick<Footer, "footerColor" | "step" | "tag">> & { mark?: string; search?: string } = {},
     ): Option<string> => {
       const note = footer(context, session);
       return {
@@ -238,10 +247,10 @@ export async function open(picker: Picker, kind: Kind) {
           footer: more.mark ? `${more.mark} · ${note.footer}` : note.footer,
           footerColor: more.footerColor,
           step: more.step,
-          searchText: [category, more.detail, note.searchText].filter(Boolean).join(" "),
+          tag: more.tag,
+          searchText: [category, more.search, note.searchText].filter(Boolean).join(" "),
         }),
         category,
-        details: more.detail ? [more.detail] : undefined,
       };
     };
     const options = stable(() => {
@@ -258,7 +267,8 @@ export async function open(picker: Picker, kind: Kind) {
         const park = parked(session.metadata);
         if (group === "Parked" && park) {
           const peer = park.wake.kind === "blocked" ? find(park.wake.on) : undefined;
-          return { detail: `${badge(park.wake, peer && title(peer))} · ${park.why}` };
+          const text = badge(park.wake, peer && title(peer));
+          return { tag: { text, color: tint[park.wake.kind] }, search: `${text} ${park.why}` };
         }
         const flow = marker(session.id);
         if (group === "Waiting") return { step: !!flow?.you };
