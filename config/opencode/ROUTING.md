@@ -84,6 +84,42 @@ Pick effort per task from speed, stakes, and usage headroom.
 - **`max`**: generally only when the user asks.
   - Long unattended workflows with plenty of weekly headroom may tastefully weave in a few.
 
+## Stakes
+
+Pick a tier per task before picking agents; it sets how much review, deciding, and verification run.
+Never have a model **review its own build**, in any tier.
+
+### Draft: build fast, the user reviews
+
+It covers reversible internal work: UI drafts, preview or lab pages, design rounds, and read-only tools.
+
+- **One builder** from the Build defaults runs the smallest check, renders visual work, and hands it over.
+- No review or decider runs before the **user has seen it**.
+- The user's feedback goes back to the **lane that built it**.
+- Once the user says it works, run **one review seat**, then commit.
+
+### Land: settle with one review
+
+It covers internal stateful work: kiln or cogictl deploys, databases, schemas, and daemons.
+It also covers auth, Tailscale, and Cloudflare edges, and dotfiles boot, lock, and startup.
+
+- Run **one review seat** before landing, with no councils.
+- Launch a decider only for **irreversible state** or disputed blockers.
+
+### Ship: the full process
+
+It covers work that must be absolutely correct: LeadPier, public production, stored user data, and secrets.
+
+- Run **extra review seats**, and councils where this page calls for them.
+- Launch deciders on COLLAB.md's triggers, and **verify** before it ships.
+
+### Picking a tier
+
+- Set the **floor** from facts; judgment can only raise it.
+  - `~/LeadPier` or a sensitive AGENTS.md means Ship.
+  - Deploy, database, and auth paths mean Land or higher.
+- The user can **name a tier**, and it overrides the floor.
+
 ## Agents
 
 An agent is a role: a prompt, its tools, and what it may write.
