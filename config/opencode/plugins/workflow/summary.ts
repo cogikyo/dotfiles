@@ -62,7 +62,7 @@ function kind({ n, owner }: Step) {
 }
 
 function clean(text: string) {
-  return text.replaceAll("\0", "").replace(edges, "");
+  return text.toWellFormed().replaceAll("\0", "").replace(edges, "");
 }
 
 function shorten(text: string, max: number) {
