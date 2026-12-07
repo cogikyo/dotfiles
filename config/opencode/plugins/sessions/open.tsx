@@ -260,7 +260,6 @@ export async function open(picker: Picker, kind: Kind) {
           return { detail: `${badge(park.wake, peer && title(peer))} · ${park.why}` };
         }
         const flow = marker(session.id);
-        if (group === "Waiting" && flow?.you) return { detail: `you: ${flow.you}` };
         if (group !== "Idle") return {};
         return {
           mark: flow && `workflow ${flow.done}/${flow.total}`,
