@@ -242,7 +242,7 @@ export const rows = (mailed?: Mailed, near?: Near, limits?: Limited) =>
       const width = capped()
         ? Math.min(TITLE_WIDTH, LINE_WIDTH - note.footer.length) - LIMITED.length - 1
         : TITLE_WIDTH;
-      const room = (mail() ? width - 2 : width) - (note.tag ? note.tag.text.length + 3 : 0);
+      const room = (mail() ? width - 2 : width) - (note.tag ? 2 : 0);
       return text.length > room ? `${text.slice(0, room - 1)}…` : text;
     };
     const style = (color: RGBA) => {
@@ -262,11 +262,9 @@ export const rows = (mailed?: Mailed, near?: Near, limits?: Limited) =>
         <span style={style(state ? faded(context, state) : theme().text.base)}>
           {note.tag ? (
             plain() ? (
-              <>
-                <span style={{ fg: theme().background.base, bg: note.tag.color }}>{` ${note.tag.text} `}</span>{" "}
-              </>
+              <span style={{ fg: note.tag.color }}>{`${note.tag.text} `}</span>
             ) : (
-              ` ${note.tag.text}  `
+              `${note.tag.text} `
             )
           ) : (
             ""

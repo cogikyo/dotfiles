@@ -43,6 +43,16 @@ const tint: Record<Wake["kind"], RGBA> = {
   qa: colors.sky,
   check: colors.orange,
 };
+const glyphs: Record<Wake["kind"], string> = {
+  manual: "\u{f0e47}",
+  time: "\u{f0150}",
+  usage: "\u{f029a}",
+  council: "\u{f0849}",
+  blocked: "\u{f0339}",
+  qa: "\u{f0379}",
+  check: "\u{f018d}",
+};
+const glyph = (wake: Wake) => (wake.kind === "qa" && wake.on === "phone" ? "\u{f011c}" : glyphs[wake.kind]);
 
 let last: Desks | undefined;
 
@@ -268,7 +278,7 @@ export async function open(picker: Picker, kind: Kind) {
         if (group === "Parked" && park) {
           const peer = park.wake.kind === "blocked" ? find(park.wake.on) : undefined;
           const text = badge(park.wake, peer && title(peer));
-          return { tag: { text, color: tint[park.wake.kind] }, search: `${text} ${park.why}` };
+          return { tag: { text: glyph(park.wake), color: tint[park.wake.kind] }, search: `${text} ${park.why}` };
         }
         const flow = marker(session.id);
         if (group === "Waiting") return { step: !!flow?.you };
