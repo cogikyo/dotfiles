@@ -102,7 +102,7 @@ Terminal popups and permission prompts have no other exemption; open Kitty windo
 
 `mail/tui.tsx` shows only open items: unread mail here, an ask owed, mail waiting in the target, or a sent ask with no reply yet.
 Delivered info and answered asks leave the sidebar.
-An answer counts only when its `replyTo` names the ask and its `from` and `to` reverse the ask's endpoints.
+An answer counts when its `from` and `to` reverse the ask's endpoints and its `replyTo` names that ask or a later ask from the same sender, since one reply often answers a run of asks.
 Owed asks and delivered sent asks also leave when the peer is closed, `REFUSALS`, or deleted.
 The section hides when nothing is open.
 Incoming rows show the kind glyph and age; sent rows have a closed envelope while waiting in the target and an open envelope while awaiting an ask's reply.

@@ -52,10 +52,20 @@ export function mailable(session: { readonly parentID?: string | null; readonly 
 
 export const read = (metadata: unknown): Mail | undefined => (Schema.is(Mail)(metadata) ? metadata : undefined);
 
-const answered = (replies: readonly Letter[], ask: Mail) =>
-  replies.some(({ mail }) => mail.replyTo === ask.id && mail.from === ask.to && mail.to === ask.from);
-
 export function open({ received, sent, unreachable }: Ledger): Open[] {
+  const known = new Map([...received, ...sent].map(({ mail }) => [mail.id, mail]));
+  // One reply often answers a run of asks, so replying to an ask also settles the same sender's earlier asks.
+  const answered = (replies: readonly Letter[], ask: Mail) =>
+    replies.some(({ mail }) => {
+      const target = mail.replyTo === undefined ? undefined : known.get(mail.replyTo);
+      return (
+        mail.from === ask.to &&
+        mail.to === ask.from &&
+        target?.kind === "ask" &&
+        target.from === ask.from &&
+        (target.id === ask.id || target.sent > ask.sent)
+      );
+    });
   const pending = (ask: Mail, peer: string, replies: readonly Letter[]) =>
     ask.kind === "ask" && !unreachable.includes(peer) && !answered(replies, ask);
   const inbound = received.flatMap(({ mail, parked }): Open[] => {
