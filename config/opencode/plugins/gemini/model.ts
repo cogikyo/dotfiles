@@ -46,6 +46,7 @@ export class Gemini implements LanguageModelV3 {
     const owner = options.headers?.["x-opencode-session-id"];
     const effort = options.providerOptions?.gemini?.effort;
     const conversation = plan(options.prompt, owner);
+    const subagent = options.tools?.find((tool) => tool.name === "subagent");
     const located = await this.setup.locate(owner, options.headers?.["x-opencode-agent"]);
     let session: Session | undefined;
     let gate: Gate | undefined;
@@ -68,7 +69,7 @@ export class Gemini implements LanguageModelV3 {
               update: (update) => transcript.update(update),
               permission: (call) => judge.judge(call),
               tools: {
-                list: () => judge.list(),
+                list: () => judge.list(subagent?.type === "function" ? subagent.description : undefined),
                 call: (name, input) => judge.call(name, input),
               },
             },

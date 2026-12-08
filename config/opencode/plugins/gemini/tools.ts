@@ -35,9 +35,9 @@ export async function catalog(ctx: Plugin.Context, owner: Owner): Promise<Map<st
   );
 }
 
-export function listed(tool: Tool): Listed | undefined {
+export function listed(tool: Tool, description = tool.description): Listed | undefined {
   const inputSchema = gemini(tool.input);
-  return inputSchema && { name: tool.id, description: tool.description, inputSchema };
+  return inputSchema && { name: tool.id, description, inputSchema };
 }
 
 export function unblank(id: string, input: Record<string, unknown>) {

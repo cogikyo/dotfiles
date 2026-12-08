@@ -29,7 +29,7 @@ A model without an effort note follows the defaults under Effort.
    - Its review findings hold up as often as Sol's, but Sol catches more.
      - It does best at debug, simplify, and security review.
    - It runs through a bridge that withholds its agent prompt.
-     - Name its role, skill files, and the agents and models it may launch in the brief.
+     - Name its role, skill files, and model choices in the brief; the delegation tool lists available agents.
      - Keep entropy and decide off `gemini/`, since they lean on their agent prompts.
    - It can delegate through `subagent` and the `lanes` tools, but has no forms, mail, or `terminal`.
    - Its prose runs wordy, so Opus stays the prose and docs default.

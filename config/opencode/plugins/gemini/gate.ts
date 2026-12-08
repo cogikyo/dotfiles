@@ -87,8 +87,10 @@ export class Gate {
     return true;
   }
 
-  async list() {
-    return [...(await this.available()).values()].flatMap((tool) => listed(tool) ?? []);
+  async list(subagentDescription?: string) {
+    return [...(await this.available()).values()].flatMap(
+      (tool) => listed(tool, tool.id === "subagent" ? subagentDescription : undefined) ?? [],
+    );
   }
 
   async call(name: string, input: Record<string, unknown>): Promise<Called> {

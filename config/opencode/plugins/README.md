@@ -394,7 +394,7 @@ It leaves out tools `agy` already has natively (`shell`, `read`, `write`, `edit`
 `x` stays out because guard records its runs in execute hooks, which a direct call skips.
 The delegation tools `subagent`, `lanes`, `lanes_compact`, and `lanes_close` are bridged, so a Gemini lane can launch and manage children as its own session.
 A child's completion reaches the lane as a `<background-result>` user message, which `gemini/history.ts` sends to `agy` like any other new user message.
-The bridged `subagent` description omits the "Available subagents" list that the host's `context` hook adds for native models, so a brief must name the agents a Gemini lane may launch.
+The bridge uses the host's `subagent` description for that request, including the agents listed for the caller.
 `gemini/schema.ts` reduces each tool's input schema to the subset Gemini's function declarations accept and drops any tool it cannot reduce, because one rejected declaration fails the whole turn.
 
 When `agy` calls a bridged tool, `gemini/gate.ts` matches the approved permission request on exact arguments (ignoring the `toolSummary` field `agy` adds) and refuses a mismatch.
