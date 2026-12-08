@@ -80,7 +80,7 @@
     (revealer :transition "slideleft" :duration "250ms" :reveal {n.body != "" && full}
       (box :space-evenly false
         (label :class "notice-body bell-message-dot" :text "·")
-        (notice-fold :n n :field "body" :short {compact ? 16 : (strlength(n.summary) > 32 ? 12 : 44 - strlength(n.summary))} :long {compact ? (strlength(n.summary) > 18 ? 42 : 60 - strlength(n.summary)) : (strlength(n.summary) > 36 ? 20 : 56 - strlength(n.summary))} :full full :class "notice-body")
+        (notice-fold :n n :field "body" :short {compact ? 16 : (strlength(n.summary) > 32 ? 12 : 44 - strlength(n.summary))} :long {compact ? (strlength(n.summary) > 18 ? 42 : 60 - strlength(n.summary)) : (strlength(n.summary) > 36 ? 19 : 55 - strlength(n.summary))} :full full :class "notice-body")
       )
     )
   )
