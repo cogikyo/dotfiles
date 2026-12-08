@@ -147,10 +147,12 @@ Keep review and synthesis here too, unless a critical call needs the decider.
 - **Decide most calls here**: review triage, clean repair rechecks, routine approvals and questions, and workflow closeouts, unless a trigger below applies.
 - Launch a fresh **`verify/decide`** one-shot only for a **critical call** when:
   - A review or verify wave returns blocking or disputed findings.
-  - The decision touches production, deploys, stored user data, migrations, or irreversible or destructive state.
+  - An irreversible or destructive step, such as a production deploy, stored user data, or a migration, lacks a yes from the user or a standing rule.
   - The decision settles a design that changes a public contract, schema, or ownership boundary.
   - While drive is on, a question would otherwise need the user, except live-check Ready calls and verdicts.
   - In a workflow card, it is an `if:` `verify/decide` step ahead of the gate it informs.
+- Launch **one decider per change**: after its repair, send the recheck to the reviewer that raised the finding.
+  - Launch another only when that recheck is disputed.
 - The decider's **brief** is mechanical, in place of the brief contents below:
   - The parent session ID, the trigger for the critical call, and the wave's child session IDs.
   - The pending question verbatim and the reviewers you picked.
