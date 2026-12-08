@@ -91,7 +91,7 @@ async function load(world: World, module: { readonly default: typeof plugin } = 
   const logger = Logger.layer([Logger.make(({ logLevel, message }) => world.logs.push({ level: logLevel, message }))]);
   const ctx = {
     app: { channel: "test" },
-    rpc: Object.assign(() => ({ state: () => Effect.succeed({ flow: undefined }) }), { register: () => Effect.void }),
+    rpc: { register: () => Effect.void },
     tool: {
       hook: (name: string, fn: Hook) => Effect.sync(() => hooks.set(name, fn)),
       transform: (fn: (editor: unknown) => void) =>

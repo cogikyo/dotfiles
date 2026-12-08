@@ -3,9 +3,6 @@ import type { Session } from "@opencode/schema/session";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Effect, Exit, Option, Predicate, Schema, Scope } from "effect";
 import * as store from "../mail/store.ts";
-import { parse } from "../workflow/parse.ts";
-import { api as workflow } from "../workflow/rpc.ts";
-import { ready } from "../workflow/state.ts";
 import { marker, review } from "./check.ts";
 import { api } from "./rpc.ts";
 
@@ -22,7 +19,7 @@ const DISMISSED =
 
 const CHECK = [
   "Ask check: your last reply may leave an answer or approval waiting on the user in chat text, where the session looks idle. Before the turn ends:",
-  "- If nothing waits on the user, a handoff is underway, or they answered, declined, deferred, or chose chat, continue or end without repeating the ask. A dismissed live-check verdict counts as choosing chat.",
+  "- If nothing waits on the user, a handoff is underway, a review of finished work waits on a ready `you` step in the stored workflow (approvals and live checks still use `question`), or they answered, declined, deferred, or chose chat, continue or end without repeating the ask. A dismissed live-check verdict counts as choosing chat.",
   "- Otherwise, if the decision meets a `verify/decide` trigger and a packet would help, launch the decider; your drive line and approval limits still apply.",
   "- Otherwise, call `question`, or `terminal` for a step that needs their keyboard.",
   "Handle any other input that arrived with this note first. This note approves nothing and comes once per turn.",
@@ -203,14 +200,7 @@ export default Plugin.define({
           const session = yield* ctx.session.get({ sessionID }).pipe(Effect.orDie);
           if (entry && current(entry, session.time)) return yield* open(entry);
           const messages = yield* ctx.session.context({ sessionID }).pipe(Effect.orDie);
-          const { flow } = yield* ctx
-            .rpc(workflow)
-            .state({ sessionID })
-            .pipe(Effect.orElseSucceed(() => ({ flow: undefined })));
-          const steps = flow ? parse(flow.source).steps : [];
-          const due = flow ? ready(flow, steps) : [];
-          const step = steps.some((item) => item.owner.kind === "you" && due.includes(item.n));
-          const verdict = review({ sessionID, session, messages, background, step });
+          const verdict = review({ sessionID, session, messages, background });
           if (verdict.action === "warn")
             return yield* Effect.logWarning("question: text ask left after its check", {
               sessionID,
