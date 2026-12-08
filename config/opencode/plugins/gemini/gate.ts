@@ -10,7 +10,7 @@ import { environment } from "./agy.ts";
 import { bridged, plan, wrapped, type Call, type Need } from "./calls.ts";
 import type { BridgedCheck, CheckRequest, NativeCheck } from "./hook.ts";
 import type { Update } from "./session.ts";
-import { called, decode, failed, listed, type Tool } from "./tools.ts";
+import { called, decode, failed, listed, unblank, type Tool } from "./tools.ts";
 import type { Transcript } from "./transcript.ts";
 
 export type Owner = { session: string | undefined; agent: string | undefined; directory: string };
@@ -106,7 +106,7 @@ export class Gate {
     const checked = await checkBridged(name, input, { ...this.owner, session }, this.abort.signal);
     if (this.declined || this.stopped) return this.fail(call.id, declined);
     if ("refuse" in checked) return this.fail(call.id, checked.refuse);
-    const decoded = await decode(tool, checked.input);
+    const decoded = await decode(tool, unblank(name, checked.input));
     if ("problem" in decoded) return this.fail(call.id, decoded.problem);
     this.pending.add(call.id);
     try {

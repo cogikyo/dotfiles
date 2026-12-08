@@ -351,7 +351,7 @@ It needs `agy` from the AUR package `antigravity-cli`, signed in on a paid Googl
 `opencode.json` must allow `gemini` in its `provider.use` policies, which deny every provider they don't name.
 The plugin lists no models; config declares each model with its `effort` variants, and [ROUTING.md](../ROUTING.md#models) says when to use them.
 Each turn starts `agy acp` in the lane's session folder, bridging allowed OpenCode tools over MCP.
-When `agy` advertises `systemPrompt.append`, `gemini/session.ts` uses `session/resume` to send only a short note (`gemini/prompt.ts`) that maps OpenCode tool names to `agy`'s, describes the sandbox, and gives Collab sessions a condensed copy of [COLLAB.md](../COLLAB.md#output)'s output rules, without forwarding OpenCode's system prompt; new conversations call `session/new` first.
+When `agy` advertises `systemPrompt.append`, `gemini/session.ts` uses `session/resume` to send only a short note (`gemini/prompt.ts`) that maps OpenCode tool names to `agy`'s, points delegation to the bridged `subagent` tool and its `<background-result>` reports, describes the sandbox, and gives Collab sessions a condensed copy of [COLLAB.md](../COLLAB.md#output)'s output rules, without forwarding OpenCode's system prompt; new conversations call `session/new` first.
 `gemini/agy.ts` strips `GOOGLE_`, `GEMINI_`, `GCLOUD_`, `CLOUDSDK_`, and `AGY_` variables, and a turn fails unless the agent reports a paid Google AI plan: Plus, Pro, or Ultra.
 A turn also fails after 10 minutes without an update from the agent, paused while a permission prompt or bridged tool call runs.
 `usage/gemini.ts` reads the shared 5-hour and weekly windows from `agy --print /usage`, and a lane launch fails and lists open pools when either window is capped.
@@ -370,7 +370,7 @@ It refuses to start when the session folder, or a parent up to the repository ro
 
 A `model.request` hook in `gemini/server.ts` passes the lane's agent in `x-opencode-agent`, and `gemini/session.ts` passes owner metadata to the hook in `OPENCODE_GEMINI_OWNER`.
 `gemini/calls.ts` translates `read_file`, `write_file`, `edit_file`, `run_command`, `manage_task` (`list`, `status`, and `kill` only), and `search_web` into OpenCode tool inputs and permission checks.
-Both `gemini/hook.ts` and `gemini/calls.ts` admit only those six tools and bridged `mcp_opencode_*` names; sub-agents, interaction requests, other `manage_task` actions, other MCP servers, and unknown tools are refused.
+Both `gemini/hook.ts` and `gemini/calls.ts` admit only those six tools and bridged `mcp_opencode_*` names; `agy`'s own sub-agents, interaction requests, other `manage_task` actions, other MCP servers, and unknown tools are refused.
 For native tools, `gemini/hook.ts` denies calls with no session, then runs `gemini/calls.ts` and [guard's](#guard) shared `guard/review.ts` for every agent, denying refusals in-turn.
 At approval, `gemini/gate.ts` runs those checks again in a new `gemini/hook.ts --check` process, which builds permission checks from the input guard approved, including rewritten working directories and resolved symlink targets.
 The gate refuses the call when that process runs past 8 seconds, exits nonzero, or returns a malformed reply.
@@ -390,19 +390,24 @@ Each turn passes one stdio MCP server, `opencode`, in ACP `session/new` and `ses
 `gemini/bridge.ts` listens on a per-turn Unix socket under `bridge/` in the profile directory and requires a random token on the first line, passed to `gemini/shim.ts` in the MCP server spec's environment.
 `gemini/shim.ts` relays MCP stdio to that socket; the socket closes when `agy` exits, and the next turn removes sockets whose owning process is dead.
 `gemini/tools.ts` lists registered tools that the lane's agent and session rules do not wholly deny, exposed to the model as `mcp_opencode_<tool>` and marked to load directly.
-It leaves out tools `agy` already has natively (`shell`, `read`, `write`, `edit`, `patch`), interactive and delegation tools (`question`, `subagent`, `terminal`, `mail`, `lanes`, `lanes_compact`, `lanes_close`, `opencode_session_create`, `drive_off`, `compact`), and `x`.
+It leaves out tools `agy` already has natively (`shell`, `read`, `write`, `edit`, `patch`), interactive tools (`question`, `terminal`, `mail`, `opencode_session_create`, `drive_off`, `compact`), and `x`.
 `x` stays out because guard records its runs in execute hooks, which a direct call skips.
+The delegation tools `subagent`, `lanes`, `lanes_compact`, and `lanes_close` are bridged, so a Gemini lane can launch and manage children as its own session.
+A child's completion reaches the lane as a `<background-result>` user message, which `gemini/history.ts` sends to `agy` like any other new user message.
+The bridged `subagent` description omits the "Available subagents" list that the host's `context` hook adds for native models, so a brief must name the agents a Gemini lane may launch.
 `gemini/schema.ts` reduces each tool's input schema to the subset Gemini's function declarations accept and drops any tool it cannot reduce, because one rejected declaration fails the whole turn.
 
 When `agy` calls a bridged tool, `gemini/gate.ts` matches the approved permission request on exact arguments (ignoring the `toolSummary` field `agy` adds) and refuses a mismatch.
 It then runs guard's review on the raw input in a `gemini/hook.ts --check` process with the same refusals, decodes it with the tool's schema, and runs the tool as the lane's session and agent.
+Before decoding, `gemini/tools.ts` drops an empty `model` or `sessionID` from `subagent` input, as the host's `execute.before` hook does for native calls, because a direct call skips that hook.
 Text output over 8 KiB is written to `~/.local/state/opencode/scratch/<session-id>/output/<call-id>.txt`, returning the head up to 8 KiB and that path.
 Code Mode `execute` is not bridged because a plugin cannot run a Code Mode program, so Gemini lanes call each tool directly.
 `gemini/shim.ts`, `gemini/hook.ts`, and the gate's `--check` runs start Bun with `--config=/dev/null --no-env-file`, so a repository's `bunfig.toml` cannot preload code.
 
 The host caches each provider's SDK and language models for the server's lifetime, keyed on provider, package, and variant settings (`core/src/aisdk.ts`).
 Each `--check` process loads `gemini/hook.ts`, `gemini/calls.ts`, and guard from disk, so check edits reach running Gemini lanes on their next tool call.
-The gate and the modules it imports, `gemini/calls.ts` included, load once per variant, so their edits reach only variants the running server has not used yet; to reload an already-used variant, restart the background server with `opencode service restart`.
+The gate and the modules it imports, `gemini/calls.ts`, `gemini/tools.ts`, and `gemini/prompt.ts` included, load once per SDK, and every Gemini model with the same `effort` shares one SDK because its key leaves out the model.
+Their edits reach only an `effort` that no Gemini model has used since the server started; to reload a used one, restart the background server with `opencode service restart`.
 
 Known gaps:
 

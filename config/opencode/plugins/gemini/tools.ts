@@ -13,20 +13,10 @@ type Result = Awaited<ReturnType<Tool["execute"]>>;
 type Rule = { readonly action: string; readonly resource: string; readonly effect: string };
 
 const duplicates = ["shell", "read", "write", "edit", "patch"];
-const interactive = [
-  "question",
-  "subagent",
-  "terminal",
-  "mail",
-  "lanes",
-  "lanes_compact",
-  "lanes_close",
-  "opencode_session_create",
-  "drive_off",
-  "compact",
-];
+const interactive = ["question", "terminal", "mail", "opencode_session_create", "drive_off", "compact"];
 const audited = ["x"];
 const skipped = new Set([...duplicates, ...interactive, ...audited]);
+const blanks = new Map([["subagent", ["model", "sessionID"]]]);
 const bytes = 8 * 1024;
 
 export async function catalog(ctx: Plugin.Context, owner: Owner): Promise<Map<string, Tool>> {
@@ -48,6 +38,11 @@ export async function catalog(ctx: Plugin.Context, owner: Owner): Promise<Map<st
 export function listed(tool: Tool): Listed | undefined {
   const inputSchema = gemini(tool.input);
   return inputSchema && { name: tool.id, description: tool.description, inputSchema };
+}
+
+export function unblank(id: string, input: Record<string, unknown>) {
+  const keys = blanks.get(id) ?? [];
+  return Object.fromEntries(Object.entries(input).filter(([key, value]) => value !== "" || !keys.includes(key)));
 }
 
 export async function decode(tool: Tool, input: Record<string, unknown>) {
