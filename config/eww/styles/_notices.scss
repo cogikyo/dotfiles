@@ -7,6 +7,11 @@ $notices-width: 800px;
 
   &-head {
     padding: 6px 1.3em 4px;
+
+    .computer & {
+      padding-top: 7px;
+      padding-bottom: 5px;
+    }
   }
 
   &-icon {
