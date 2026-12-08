@@ -5,7 +5,7 @@ import { createEffect, createMemo, createRoot, createSignal, onCleanup } from "s
 import { desks, show, type Desks } from "../hyprd/open.ts";
 import { colors, pressure } from "../statusline/palette.ts";
 import { flows } from "./flows.ts";
-import { badge, parked, type Wake } from "./park.ts";
+import { label, parked, type Wake } from "./park.ts";
 import {
   attention,
   inbox,
@@ -277,7 +277,7 @@ export async function open(picker: Picker, kind: Kind) {
         const park = parked(session.metadata);
         if (group === "Parked" && park) {
           const peer = park.wake.kind === "blocked" ? find(park.wake.on) : undefined;
-          const text = badge(park.wake, peer && title(peer));
+          const text = label(park.wake, peer && title(peer));
           return { tag: { text: glyph(park.wake), color: tint[park.wake.kind] }, search: `${text} ${park.why}` };
         }
         const flow = marker(session.id);

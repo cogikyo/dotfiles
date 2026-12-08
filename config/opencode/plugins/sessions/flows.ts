@@ -1,10 +1,10 @@
 import { createEffect, createSignal, onCleanup } from "solid-js";
-import { parse, topic } from "../workflow/parse.ts";
+import { parse } from "../workflow/parse.ts";
 import { api } from "../workflow/rpc.ts";
 import { ready, settled } from "../workflow/state.ts";
 import type { Context } from "./source.ts";
 
-type Marker = { readonly done: number; readonly total: number; readonly you?: string };
+type Marker = { readonly done: number; readonly total: number; readonly you: boolean };
 
 export function flows(context: Context, roots: () => string[]) {
   const [known, setKnown] = createSignal<ReadonlyMap<string, Marker>>(new Map());
@@ -20,8 +20,8 @@ export function flows(context: Context, roots: () => string[]) {
     const finished = steps.filter(({ n }) => settled(flow, n)).length;
     if (finished === steps.length) return;
     const open = new Set(ready(flow, steps));
-    const you = steps.find((step) => step.owner.kind === "you" && open.has(step.n));
-    const marker = { done: finished, total: steps.length, you: you && topic(you.headline) };
+    const you = steps.some((step) => step.owner.kind === "you" && open.has(step.n));
+    const marker = { done: finished, total: steps.length, you };
     setKnown((map) => new Map(map).set(sessionID, marker));
   };
   createEffect(() => {

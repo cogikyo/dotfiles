@@ -56,7 +56,7 @@ export function when(at: number, now = Date.now()) {
   });
 }
 
-export function badge(wake: Wake, peer?: string) {
+export function label(wake: Wake, peer?: string) {
   switch (wake.kind) {
     case "manual":
       return "manual";
