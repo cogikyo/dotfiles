@@ -390,7 +390,7 @@ Each turn passes one stdio MCP server, `opencode`, in ACP `session/new` and `ses
 `gemini/bridge.ts` listens on a per-turn Unix socket under `bridge/` in the profile directory and requires a random token on the first line, passed to `gemini/shim.ts` in the MCP server spec's environment.
 `gemini/shim.ts` relays MCP stdio to that socket; the socket closes when `agy` exits, and the next turn removes sockets whose owning process is dead.
 `gemini/tools.ts` lists registered tools that the lane's agent and session rules do not wholly deny, exposed to the model as `mcp_opencode_<tool>` and marked to load directly.
-It leaves out tools `agy` already has natively (`shell`, `read`, `write`, `edit`, `patch`), interactive tools (`question`, `terminal`, `mail`, `opencode_session_create`, `drive_off`, `compact`), and `x`.
+It leaves out tools `agy` already has natively (`shell`, `read`, `write`, `edit`, `patch`), interactive tools (`question`, `terminal`, `approve`, `mail`, `opencode_session_create`, `drive_off`, `compact`), and `x`.
 `x` stays out because guard records its runs in execute hooks, which a direct call skips.
 The delegation tools `subagent`, `lanes`, `lanes_compact`, and `lanes_close` are bridged, so a Gemini lane can launch and manage children as its own session.
 A child's completion reaches the lane as a `<background-result>` user message, which `gemini/history.ts` sends to `agy` like any other new user message.
@@ -504,7 +504,8 @@ Shell writes (`cp`, `tee`, `>`) are not covered.
 ## Terminal
 
 `terminal/server.ts` exposes `terminal` with `command`, `reason`, and optional `workdir`, which defaults to the session directory.
-Use it only for commands that need the user's keyboard, including passwords, interactive prompts, and `dctl` root stages; run other commands in `shell`.
+Use it only for commands that need the user's keyboard, including passwords, interactive prompts, and `dctl` root stages.
+Send non-interactive root commands to [`approve`](#approve) while the user may be away, and run other commands in `shell`.
 Only top-level sessions can call it; children get an error before any question or window and must return the command to their parent as a blocker.
 The `reason` tells the user what the command does and what they must type or answer.
 Before calling, state your results, show the command in a bash fence, and explain what the user must do, because the window covers the session.
@@ -535,8 +536,40 @@ The call blocks until the window exits, then returns the recorded command exit c
 The report distinguishes a window closed before startup from one closed during execution without an exit code.
 For debugging, inspect the call directory's `result` record and `runner.err`; runner failures are reported separately from command exit codes.
 
-The plugin rejects recognized `shell` calls to `sudo` without `-n` or `--non-interactive` before execution and points to `terminal`.
+The plugin rejects recognized `shell` calls to `sudo` without `-n` or `--non-interactive` before execution.
+The rejection points to [`approve`](#approve) for non-interactive root commands, and to `terminal` for interactive ones or while the user is at the desk.
 It also appends that pointer when shell output contains `sudo: a terminal is required` or `sudo: a password is required`, with `ssh -t` inside `terminal` suggested for remote sudo.
+
+## Approve
+
+`approve/server.ts` exposes `approve` with `argv` and a one-line `reason` of at most 500 characters.
+It asks the user to approve one root command with a passkey on their phone, through the `turnkey` client at `/usr/local/bin/turnkey`.
+Use it for non-interactive root commands, including while the user is away; use `terminal` for interactive commands, password prompts, and `dctl` root stages.
+The command runs as root in a transient `turnkey-<id>.service` unit with cwd `/`, no stdin or tty, and a clean environment.
+
+Unlike `question`, it opens no form or permission prompt, and mail does not withdraw it.
+No OpenCode reply, permission click, or lab "permit once" completes it; only a passkey assertion verified by the root `turnkey` daemon starts the command.
+The plugin calls `ctx.permission.assert` with action `approve`, so configured deny rules still block, while the default allow rule passes without a prompt.
+
+Only top-level sessions can call it; children get an error and must return the command to their parent as a blocker.
+The plugin rejects control characters in `argv` and `reason`, and fails with a pointer to `terminal` when `turnkey` is not installed.
+It runs `turnkey run --json --session <session id> --reason <reason> -- <argv…>` and blocks until the client exits.
+Aborting the call kills the client, which abandons a pending request; a unit that already started keeps running.
+An identical retry attaches to the same pending request, and three denials within an hour start a 15-minute cooldown.
+
+When `turnkey` reports a pending request, the plugin decodes its signed record and sends `argv`, `exe`, `flags`, and `expires` as tool progress metadata.
+The host's generic tool view ignores that metadata, so `approve/tui.tsx` docks a card above the composer while the call runs.
+The card reads "Waiting for your passkey on your phone" with the expiry time, then the argv, the resolved executable, and each record flag in plain words.
+
+The result's first line is the outcome: `approved and ran: exit N`, `denied`, `expired after 15 min`, `failed: three bad assertions`, or `turnkey error: <code> <detail>`.
+An error line adds advice for codes where the next step differs, such as waiting out `cooldown` or passing an absolute path after `not-found`.
+`stopping`, `disconnected`, and `interrupted` always report the outcome as unknown, because an approval can start the unit before the client sees `running`, and an attaching caller can get `stopping` first.
+With an id from any event they name `turnkey-<id>.service` to check before asking again; without one they point to `turnkey status` and `systemctl list-units 'turnkey-*'`.
+Only `unreachable`, where the client never connected, says nothing was submitted.
+A run adds `Log: journalctl -u <unit>` and the journal output tail, cleaned and trimmed like `terminal` output, or `Output unavailable: <why>` when the journal could not be read.
+Result and progress metadata omit absent keys, because the host stores tool metadata as JSON and rejects `undefined` values.
+A client exit with no outcome, such as a crash or usage error, fails with the exit code and `turnkey`'s stderr.
+`approve/server.test.ts` covers these paths against a fake `turnkey` script; run it with `bun test plugins/approve`.
 
 ## Retitle
 

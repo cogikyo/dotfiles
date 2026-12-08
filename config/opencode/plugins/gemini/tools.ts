@@ -13,7 +13,7 @@ type Result = Awaited<ReturnType<Tool["execute"]>>;
 type Rule = { readonly action: string; readonly resource: string; readonly effect: string };
 
 const duplicates = ["shell", "read", "write", "edit", "patch"];
-const interactive = ["question", "terminal", "mail", "opencode_session_create", "drive_off", "compact"];
+const interactive = ["question", "terminal", "approve", "mail", "opencode_session_create", "drive_off", "compact"];
 const audited = ["x"];
 const skipped = new Set([...duplicates, ...interactive, ...audited]);
 const blanks = new Map([["subagent", ["model", "sessionID"]]]);

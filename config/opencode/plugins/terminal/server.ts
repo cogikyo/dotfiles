@@ -32,9 +32,9 @@ const limit = 6000;
 const chunk = 64 * 1024;
 const failures = ["sudo: a terminal is required", "sudo: a password is required"];
 const redirect =
-  "`sudo` without `-n` prompts for a password the shell cannot supply; run the command with the `terminal` tool so the user can type it.";
+  "`sudo` without `-n` prompts for a password the shell cannot supply; use `approve` for a non-interactive root command, or `terminal` for an interactive one or while the user is at the desk.";
 const hint =
-  "sudo needed a password the shell cannot supply; run the command with the `terminal` tool so the user can type it, using `ssh -t` inside `terminal` for remote sudo.";
+  "sudo needed a password the shell cannot supply; use `approve` for a non-interactive root command, or `terminal` for an interactive one or while the user is at the desk, with `ssh -t` inside `terminal` for remote sudo.";
 const controls = [
   [
     "command",
@@ -57,7 +57,7 @@ const Input = Schema.Struct({
 
 const description = [
   "Run a command in a new terminal window on the user's desktop, where the user types passwords and answers prompts directly.",
-  "Use it only when the command needs the user's keyboard: sudo or other passwords and passphrases, [Y/n] prompts, interactive logins, and `dctl` root stages; run everything else in the shell.",
+  "Use it only when the command needs the user's keyboard: passwords and passphrases, [Y/n] prompts, interactive commands and logins, and `dctl` root stages; send non-interactive root commands to `approve` while the user may be away, and run everything else in the shell.",
   "Only top-level sessions can call it; a child session returns the command to its parent as a blocker.",
   "The window covers the session, so before calling, write your results, show the command in a bash fence, and say what it does and what the user will type.",
   "Get any required approval first, including the repository's ask-first root stages, then call terminal without a Ready popup; the call asks the user to Run it or Run manually.",
@@ -122,7 +122,7 @@ export function prompts(command: string) {
   );
 }
 
-function clean(raw: string) {
+export function clean(raw: string) {
   const lines = stripVTControlCharacters(raw)
     .split("\n")
     .map((line) => line.replace(/\r+$/u, "").split("\r").at(-1) ?? "")
@@ -144,7 +144,7 @@ async function last(file: string) {
   }
 }
 
-function tail(text: string, cut: boolean) {
+export function tail(text: string, cut: boolean) {
   if (text.length <= limit && !cut) return { text, cut };
   const rest = text.slice(-limit).replace(/^[\uDC00-\uDFFF]/u, "");
   const line = rest.indexOf("\n");
