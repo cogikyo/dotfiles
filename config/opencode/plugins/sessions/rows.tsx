@@ -29,6 +29,8 @@ export type Option<Value> = Omit<DialogSelectOption<Value>, "footer"> & {
   readonly searchText?: string;
   readonly titleView?: () => JSX.Element;
   readonly gutter?: (color: RGBA) => JSX.Element;
+  readonly step?: boolean;
+  readonly tag?: Footer["tag"];
 };
 
 export type Footer = {
@@ -305,6 +307,8 @@ const signature = (option: Option<unknown>) =>
     option.footerText ?? "",
     option.category ?? "",
     option.searchText ?? "",
+    option.step ? "step" : "",
+    option.tag?.text ?? "",
     option.fg?.toInts().join(",") ?? "",
   ].join("\u0000");
 
