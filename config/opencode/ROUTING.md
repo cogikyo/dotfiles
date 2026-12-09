@@ -138,22 +138,28 @@ Effort comes from the model's default, unless the family or a note under the age
 
 ### ㊐Scout
 
-Scouts answer an open question and change nothing, which keeps noisy results out of the parent's context.
+Scouts manage context: they churn through noisy sources and hand back the signal, so the agent that decides spends its context on decisions.
+A report curates: what matters, what to ignore, where to read, and a suggestion.
+Scouts are faster and cheaper than the parent reading the same noise, but a report is a lead, not the source of truth; read what it points at before relying on it.
 
 > [!INFO] Defaults
 >
-> - **Models:** Neon or Opus for depth; Hydrogen or Sonnet for speed.
-> - **Spread usage:** DeepSeek and GLM 5.4 make good cheap seats.
-> - **Effort:** `high`; `xhigh` is fine when usage allows.
+> - **Default:** one Hydrogen scout, even under Anthropic overclock; Sonnet only when Gemini is tight.
+> - **Main source:** each scout starts from its own source and adds others when they help.
+> - **Parallel scouts** on one problem start from different sources; the orchestrator combines them.
+> - **One-shot, always:** launch a fresh scout for each new question, and never resume one with feedback.
+> - **Escalate** to Neon or Opus only for a `scout/code` answer that has to be right.
+> - **Cheap extra seats** can widen a critical scout, as Seats and Councils describes.
 
-- `scout/session`: what happened in one session, or across concurrent ones.
-- `scout/code`: how local code behaves, and who reads or writes what.
-- `scout/web`: the options and prior art for a need; breadth over verdicts.
-  - Council it: DeepSeek, Sol, Opus, and Sonnet each find sources the others miss.
-  - Grok Bot is by far the best web scout; Collab runs it beside the council through its skill.
-- `scout/dirty`: uncommitted work and what other sessions are touching.
-- `scout/library`: whether a helper or dependency already does the job.
-- `scout/context`: a first map of an unfamiliar area; skip it when the files are known.
+- `scout/general`: the first pass when the target is unclear; it finds the edges and names focused scouts.
+  - It reads files, instructions, dirty and recent work, sessions, and outside docs, all shallowly.
+- `scout/code`: how local code behaves, from source and Git history, with `file:line` evidence.
+  - It traces every path a value or call can take, past what text search finds.
+  - It also finds the shared library or existing pattern a change should reuse.
+- `scout/session`: what one session decided or left open, or who is working where.
+- `scout/web`: the options and prior art for a need, or one specific doc.
+  - Grok Bot is the best web scout; pair it with `scout/web` for anything beyond a one-doc lookup.
+  - For one doc link, a Hydrogen scout alone is enough.
 
 ### ㊌Build
 
@@ -259,6 +265,7 @@ A one-shot is an unnamed child that reports once.
 
 - **Lane:** every writing child, and read-only work that will get follow-ups or stands as its own concern.
 - **One-shot:** scouts, verifiers, and fresh reviewers whose independence matters.
+  - A scout is never a lane; a stale context bends its next answer, so a new question gets a fresh scout.
 
 ### Resume or start fresh
 

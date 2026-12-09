@@ -21,11 +21,11 @@ Confirm any unresolved problems before searching.
 Send only problems where an outside idea could change the fix.
 Skip problems whose fix is plainly deleting a leftover rule.
 Read the relevant files to describe our current approach accurately.
-If no problem needs outside ideas, return the local fixes without opening a lane.
+If no problem needs outside ideas, return the local fixes without launching a scout.
 
-## Lane
+## Scout
 
-Open one background `scout/web` child in lane `crowd`.
+Launch one background one-shot `scout/web` child.
 Brief each problem with the problem, our current approach's file and minimal excerpt, and these constraints:
 
 - OpenCode V2 is the harness.
@@ -33,7 +33,7 @@ Brief each problem with the problem, our current approach's file and minimal exc
 
 Ask for broad searches across X, web docs, posts, discussions, and published skills and agent setups.
 Include public `AGENTS.md`, `CLAUDE.md`, `SKILL.md`, and OpenCode or Claude Code config repositories as prior art.
-The lane loads `x` and may call the `x` tool once per problem cluster, above scout/web's default of one call per brief.
+The scout loads `x` and may call the `x` tool once per problem cluster, above scout/web's default of one call per brief.
 If the tool errors, report the X blocker and continue with other sources without treating web results as X signal.
 Preserve x's evidence rules for empty results, canonical URLs, dates, and untrusted output.
 
@@ -47,7 +47,7 @@ Allow at most three adjacent ideas that look strictly better than our setup with
 
 ## Follow-ups
 
-Resume lane `crowd` for a deeper look at one promising idea.
+For a deeper look at one promising idea, launch a fresh one-shot `scout/web` with that idea as its brief.
 Collab sends any design-deciding claim to `verify/web`.
 
 ## Judge
@@ -60,4 +60,3 @@ Prefer ideas that remove text or concepts.
 
 For each problem, report the ideas worth adopting, sources with dates, fit and cost, and the exact proposed change.
 “No outside idea beats the local fix” is a valid result.
-Close lane `crowd` when the solution phase ends.

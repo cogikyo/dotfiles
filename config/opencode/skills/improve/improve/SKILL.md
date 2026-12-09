@@ -11,7 +11,7 @@ Apply `mechanize` in Solve before proposing enforcement for a recurring correcti
 
 Collab owns triage, synthesis, user questions, and any approved changes.
 Run papercuts and epistemology triage in-session; do not dispatch either procedure.
-Find uses bounded past-mode retros in `scout/session` leaves; Solve uses the crowd lane.
+Find uses bounded past-mode retros in `scout/session` leaves; Solve uses the crowd scout.
 
 ## Find
 
