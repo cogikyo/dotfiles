@@ -14,6 +14,7 @@ type Snapshot = {
   account: string;
   total: number;
   cleared: number;
+  started: number;
 };
 
 type Usage = {
@@ -315,7 +316,8 @@ export function fingerprinting(log: (effect: Effect.Effect<void>) => void) {
     log(Effect.logInfo("anthropic: thinking dropped", { sessionID, account, dropped: { ...state.dropped } }));
   };
 
-  const finish = (state: Parsed, sessionID: string, account: string, sections: Sections) => {
+  const finish = (state: Parsed, sessionID: string, sent: Pick<Snapshot, "sections" | "account" | "started">) => {
+    const { sections, account, started } = sent;
     emitDropped(state, sessionID, account);
     if (!state.seen) return;
     const read = state.read ?? 0;
@@ -329,6 +331,7 @@ export function fingerprinting(log: (effect: Effect.Effect<void>) => void) {
           sessionID,
           account,
           prevAccount: prev.account,
+          gap: Math.round((started - prev.started) / 1000),
           expected: prev.total,
           read,
           write,
@@ -339,7 +342,7 @@ export function fingerprinting(log: (effect: Effect.Effect<void>) => void) {
         }),
       );
     }
-    last.set(sessionID, { sections, account, total, cleared: state.cleared });
+    last.set(sessionID, { sections, account, total, cleared: state.cleared, started });
   };
 
   return {
@@ -352,14 +355,17 @@ export function fingerprinting(log: (effect: Effect.Effect<void>) => void) {
       }
     },
 
-    watch(state: { sections?: Sections; account: { id: string } }, sessionID: string, response: Response) {
+    watch(
+      state: { sections?: Sections; account: { id: string }; started: number },
+      sessionID: string,
+      response: Response,
+    ) {
       if (!state.sections || !response.ok || !response.body) return response;
       try {
-        const sections = state.sections;
-        const account = state.account.id;
+        const sent = { sections: state.sections, account: state.account.id, started: state.started };
         const stream = wrapBody(response.body, response.headers.get("content-type") ?? "", {
-          onDropped: (parsed) => emitDropped(parsed, sessionID, account),
-          onDone: (parsed) => finish(parsed, sessionID, account, sections),
+          onDropped: (parsed) => emitDropped(parsed, sessionID, sent.account),
+          onDone: (parsed) => finish(parsed, sessionID, sent),
           onError: (error) => warn("response", error),
         });
         return new Response(stream, {

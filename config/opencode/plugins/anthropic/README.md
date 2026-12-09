@@ -7,7 +7,7 @@ Agents must not read credential files or change account state.
 
 ## Request and credential ownership
 
-`index.ts` registers account-bound HTTP hooks, adds the Claude system identity and one-hour cache hints, and tracks rejected long-context betas per account and model in memory.
+`index.ts` registers account-bound HTTP hooks, adds the Claude system identity and cache hints (1h for root sessions, 5m for children), and tracks rejected long-context betas per account and model in memory.
 `headers.ts` builds request headers from local settings and the vendored model and beta rules.
 At startup, `index.ts` detects the CLI version with `claude --version` unless `ANTHROPIC_CLI_VERSION` is already set.
 Detection failure logs a warning and keeps the vendored `ccVersion` default.
@@ -33,14 +33,19 @@ Authentication errors do not move a request to another account.
 ## Usage caps and failover
 
 Lane picks, `ctrl+m`, and failover share `pool.ts`; `ctrl+m` and root-session failover exclude Trend.
-Among uncapped accounts, keep the lane's current account first, then prefer fresh usage data over unknown accounts, then Trend, then the soonest weekly reset.
+Among uncapped accounts, prefer fresh usage data over unknown accounts, then Trend, then the soonest weekly reset.
+A lane resume never changes account; [lanes](../README.md#lanes) refuses the resume instead.
 Trend leads because its 5-hour window limits how fast it can spend weekly usage, so it cannot be drained in a burst later.
 Cogikyo and Cullyn have no 5-hour window, so soonest-reset-first uses their weekly capacity before it expires.
 
 Usage-cap 429s trigger failover; Cogikyo and Cullyn main sessions also fail over on transient credential failures.
+A usage-cap 429 marks the account capped in server memory until its reset.
+`pool.ts` owns the mark, so failover and lane picks agree, and a usage cache caps an account only while fresh.
+
 Main-session failover uses the `ctrl+m` pick, updates the TUI, and saves the account, preserving model and variant across restarts and cap resets.
 Persistence skips title and compaction requests and user model changes made mid-request.
-Lanes keep a replacement until it caps, so their prompt cache stays warm; Trend roots keep one only while the original in-memory cap mark lasts.
+The new account writes its prompt cache twice: once for the resent request OpenCode built for the old account, and again for the next request, which OpenCode builds for the saved account with a new `# Your Model` line and thinking blocks.
+Lanes keep a replacement until it caps, so their prompt cache stays warm; Trend roots keep one only while the original account's cap mark lasts.
 Either drops a replacement that is capped or unavailable.
 If every alternative is capped or lacks usable credentials, the original 429 is returned.
 The exception is a main session when Cogikyo and Cullyn are both capped.

@@ -1,4 +1,4 @@
-import { inspectProviderCache } from "../usage/cache.ts";
+import { inspectProviderCache, type ProviderCacheView } from "../usage/cache.ts";
 import { claudeAccounts } from "./accounts.ts";
 
 export const staleAfter = 10 * 60_000;
@@ -18,8 +18,29 @@ const ids = Object.values(claudeAccounts).map(({ id }) => id);
 
 export const mains = Object.values(claudeAccounts).filter((account) => account.main);
 
+const CAPS = Symbol.for("opencode.anthropic.caps");
+
+function caps() {
+  const host = globalThis as typeof globalThis & { [CAPS]?: Map<string, number> };
+  return (host[CAPS] ??= new Map());
+}
+
+export function cap(id: string, until: number) {
+  caps().set(id, until);
+}
+
+export function cappedUntil(id: string, now = Date.now()) {
+  const until = caps().get(id) ?? 0;
+  return until > now ? until : undefined;
+}
+
+function fresh({ ageMS, windows, issue }: ProviderCacheView) {
+  return !issue || (issue === "error" && ageMS !== undefined && ageMS <= staleAfter && windows.length > 0);
+}
+
 async function availability(id: string, modelID: string, now = Date.now(), hourly = 100): Promise<Availability> {
-  const { ageMS: age, windows: all, issue } = await inspectProviderCache(id, staleAfter, now);
+  const view = await inspectProviderCache(id, staleAfter, now);
+  const { ageMS: age, windows: all, issue } = view;
   const scoped = modelID
     .split("-")
     .find((part) => part !== "claude")?.[0]
@@ -37,11 +58,15 @@ async function availability(id: string, modelID: string, now = Date.now(), hourl
   const known = windows.filter((window) => window.left !== undefined);
   const weekly = known.find((window) => window.label === "W");
   const [tightest] = known.toSorted((a, b) => a.left! - b.left!);
+  const live = cappedUntil(id, now);
   return {
     id,
     age,
     known: !issue && windows.length > 0 && known.length === windows.length,
-    capped: known.filter((window) => window.left! <= 0).map((window) => window.reset),
+    capped: [
+      ...(fresh(view) ? known.filter((window) => window.left! <= 0).map((window) => window.reset) : []),
+      ...(live === undefined ? [] : [live]),
+    ],
     weekly: weekly?.reset ?? Infinity,
     headroom: tightest && { label: tightest.label, left: Math.max(0, tightest.left!), reset: tightest.reset },
   };
@@ -53,17 +78,11 @@ export function survey(modelID: string, now = Date.now(), hourly: Record<string,
 
 export const reopens = (account: Availability) => Math.max(...account.capped);
 
-export function ranked(list: Availability[], current?: string) {
+export function ranked(list: Availability[]) {
   const trend = (account: Availability) => Number(account.id === claudeAccounts.trend.id);
   return list
     .filter((account) => !account.capped.length)
-    .toSorted(
-      (a, b) =>
-        Number(b.id === current) - Number(a.id === current) ||
-        Number(b.known) - Number(a.known) ||
-        trend(b) - trend(a) ||
-        a.weekly - b.weekly,
-    );
+    .toSorted((a, b) => Number(b.known) - Number(a.known) || trend(b) - trend(a) || a.weekly - b.weekly);
 }
 
 export async function pick(modelID: string, accounts: readonly (typeof mains)[number][] = mains) {

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { Plugin } from "@opencode/plugin";
+import type { Agent } from "@opencode/schema/agent";
 import type { Model } from "@opencode/schema/model";
 import type { Session } from "@opencode/schema/session";
 import { Effect, Fiber } from "effect";
@@ -11,11 +12,16 @@ import { SYSTEM_IDENTITY, transformBody, transformResponseStream } from "./claud
 import { clearing } from "./clearing.ts";
 import { Credentials, type Failure } from "./credentials.ts";
 import { fingerprinting, type Sections } from "./fingerprint.ts";
+import { type Draft, freezing } from "./freeze.ts";
 import { sign } from "./headers.ts";
-import { capped, ranked, survey } from "./pool.ts";
+import { cap, capped, cappedUntil, ranked, survey } from "./pool.ts";
 
+const lifetime = { "5m": 5 * 60_000, "1h": 60 * 60_000 };
 // Roots often idle 5-60 min between requests; children rarely pause, so the 1h write premium only pays off for roots.
-const cacheControl = { root: { type: "ephemeral", ttl: "1h" }, child: { type: "ephemeral", ttl: "5m" } };
+const cacheControl = {
+  root: { type: "ephemeral", ttl: "1h" },
+  child: { type: "ephemeral", ttl: "5m" },
+} satisfies Record<string, { type: string; ttl: keyof typeof lifetime }>;
 const renewEvery = 5 * 60_000;
 const astra = { providerID: "openai", id: "gpt-6.2-astra", variant: "high" };
 const evacuated = "Both main Claude accounts are capped; switched this session to Astra.";
@@ -26,19 +32,24 @@ type Account = {
   loginCommand: string;
   credentials: Credentials;
   excluded: Map<string, Set<string>>;
-  until: number;
   sticky: Map<string, string>;
 };
 
-type Signed = {
+type Built = {
+  body: string | undefined;
+  cleared: boolean;
+  sections: Sections | undefined;
+  commit: (started: number) => void;
+};
+
+type Signed = Built & {
   url: string;
   base: Headers;
-  body: string | undefined;
   model: string;
   account: Account;
   token: string;
-  cleared: boolean;
-  sections: Sections | undefined;
+  started: number;
+  build: (account: Account) => Built;
 };
 
 type Pending = Signed | { failure: Response };
@@ -68,18 +79,14 @@ async function detectVersion() {
   }
 }
 
-function shape(text: string, top: boolean) {
+function parse(text: string, top: boolean): Draft {
   const control = top ? cacheControl.root : cacheControl.child;
   const body = JSON.parse(text, (key, value) => (key === "cache_control" && value ? control : value));
   if (typeof body.system === "string") body.system = [{ type: "text", text: body.system }];
   body.system ??= [];
   if (!body.system.some((entry: { text?: string }) => entry.text?.startsWith(SYSTEM_IDENTITY)))
     body.system.unshift({ type: "text", text: SYSTEM_IDENTITY });
-  return {
-    model: String(body.model ?? "unknown"),
-    body: transformBody(JSON.stringify(body)) as string,
-    system: body.system,
-  };
+  return body;
 }
 
 export default Plugin.define({
@@ -92,6 +99,7 @@ export default Plugin.define({
 
     const clear = clearing(log);
     const fingerprints = fingerprinting(log);
+    const freeze = freezing(log);
     const observe = (state: Signed, sessionID: string, response: Response) =>
       fingerprints.watch(state, sessionID, clear.watch(state, sessionID, response));
     const registry = new Map<string, Account>(
@@ -103,7 +111,6 @@ export default Plugin.define({
           loginCommand,
           credentials: new Credentials(configDir, log),
           excluded: new Map(),
-          until: 0,
           sticky: new Map(),
         },
       ]),
@@ -151,12 +158,7 @@ export default Plugin.define({
 
     const open = async (model: string, skip: Account | undefined, sessionID: Session.ID) => {
       const top = await root(sessionID);
-      const now = Date.now();
-      const list = (await survey(model, now)).map((usage) => {
-        const until = registry.get(usage.id)!.until;
-        return until > now ? { ...usage, capped: [...usage.capped, until] } : usage;
-      });
-      return ranked(list)
+      return ranked(await survey(model))
         .filter((usage) => usage.id !== skip?.id)
         .map((usage) => registry.get(usage.id)!)
         .filter((account) => account.main || !top);
@@ -164,11 +166,11 @@ export default Plugin.define({
 
     const route = async (own: Account, sessionID: Session.ID, model: string) => {
       const top = await root(sessionID);
-      const now = Date.now();
       const kept = registry.get(own.sticky.get(sessionID) ?? "");
       // A child keeps its failover account after own's cap lifts so its prompt cache stays warm.
       if (!top && kept) {
-        if (kept.until <= now) return kept;
+        const until = cappedUntil(kept.id);
+        if (until === undefined) return kept;
         const [next] = await open(model, kept, sessionID);
         if (!next) return kept;
         if (next === own) own.sticky.delete(sessionID);
@@ -178,16 +180,17 @@ export default Plugin.define({
             from: kept.id,
             to: next.id,
             sessionID,
-            until: new Date(kept.until).toISOString(),
+            until: new Date(until).toISOString(),
           }),
         );
         return next;
       }
-      if (own.until <= now) {
+      const until = cappedUntil(own.id);
+      if (until === undefined) {
         if (top) own.sticky.delete(sessionID);
         return own;
       }
-      if (kept && kept.until <= now) return kept;
+      if (kept && cappedUntil(kept.id) === undefined) return kept;
       const [next] = await open(model, own, sessionID);
       if (!next) return own;
       own.sticky.set(sessionID, next.id);
@@ -196,7 +199,7 @@ export default Plugin.define({
           from: own.id,
           to: next.id,
           sessionID,
-          until: new Date(own.until).toISOString(),
+          until: new Date(until).toISOString(),
         }),
       );
       return next;
@@ -277,7 +280,7 @@ export default Plugin.define({
 
     const acquire = async (own: Account, turn: Turn, model: string) => {
       if (await moves(own, turn.sessionID)) {
-        const closed = own.until > Date.now();
+        const closed = cappedUntil(own.id) !== undefined;
         const moved = closed ? await shift(own, turn, model) : undefined;
         if (moved) return moved;
         const found = await own.credentials.get();
@@ -317,6 +320,34 @@ export default Plugin.define({
       );
     };
 
+    const prompt = (agentID: Agent.ID) =>
+      ctx.agent.get({ agentID }).then(
+        ({ data }) => data.system,
+        (error: unknown) => {
+          log(Effect.logWarning("anthropic: agent lookup failed", { agentID, error: String(error) }));
+          return undefined;
+        },
+      );
+
+    const composer = async (turn: Turn & { agent: Agent.ID }, draft: Draft | undefined) => {
+      const { sessionID, kind, agent } = turn;
+      const [top, source] = await Promise.all([root(sessionID), draft && kind !== "title" ? prompt(agent) : undefined]);
+      const ttl = lifetime[(top ? cacheControl.root : cacheControl.child).ttl];
+      return (account: Account): Built => {
+        if (!draft) return { body: undefined, cleared: false, sections: undefined, commit: () => {} };
+        const staged = freeze(draft, { sessionID, kind, agent, account: account.id, ttl, source });
+        const shaped = transformBody(JSON.stringify(staged.draft)) as string;
+        const cleared = clear.inject(kind, shaped, top);
+        const body = cleared ?? shaped;
+        return {
+          body,
+          cleared: cleared !== undefined,
+          sections: fingerprints.capture(kind, staged.draft.system, body),
+          commit: staged.commit,
+        };
+      };
+    };
+
     await ctx.session.hook("prompt", async ({ sessionID }) => {
       await start(sessionID).catch((error: unknown) => {
         log(Effect.logWarning("anthropic: new session placement failed", { sessionID, error: String(error) }));
@@ -338,24 +369,23 @@ export default Plugin.define({
           if (url.pathname === "/v1/messages" && !url.searchParams.has("beta")) url.searchParams.set("beta", "true");
           const text = request.body ? await request.clone().text() : undefined;
           const top = await root(event.sessionID);
-          const shaped = text ? shape(text, top) : { model: "unknown", body: undefined, system: undefined };
-          const { account, found } = await acquire(own, event, shaped.model);
+          const draft = text ? parse(text, top) : undefined;
+          const model = draft?.model ?? "unknown";
+          const [{ account, found }, build] = await Promise.all([acquire(own, event, model), composer(event, draft)]);
           if (typeof found === "string") {
             event.request = new Request(request, { headers: base });
             pending.set(event.request, { failure: failure(own, found) });
             return;
           }
-          const cleared = clear.inject(event.kind, shaped.body, top);
-          const body = cleared ?? shaped.body;
           const state: Signed = {
             url: url.href,
             base,
-            body,
-            model: shaped.model,
+            model,
             account,
             token: found.accessToken,
-            cleared: cleared !== undefined,
-            sections: fingerprints.capture(event.kind, shaped.system, body),
+            build,
+            ...build(account),
+            started: 0,
           };
           event.request = new Request(state.url, {
             method: request.method,
@@ -364,6 +394,7 @@ export default Plugin.define({
             signal: request.signal,
           });
           pending.set(event.request, state);
+          state.started = Date.now();
         },
         { providerID: own.id },
       );
@@ -396,82 +427,94 @@ export default Plugin.define({
               );
             return response;
           };
-          const send = async (account: Account, token: string) =>
-            watch(
-              account,
-              await fetch(state.url, {
+          const send = async (target: Signed, token: string) => {
+            target.started = Date.now();
+            return watch(
+              target.account,
+              await fetch(target.url, {
                 method: "POST",
-                headers: sign(state.base, token, state.model, account.excluded.get(state.model)),
-                body: state.body,
+                headers: sign(target.base, token, target.model, target.account.excluded.get(target.model)),
+                body: target.body,
                 signal: event.request.signal,
               }),
             );
-          const settle = async (account: Account, token: string, response: Response): Promise<Response | Failure> => {
+          };
+          const settle = async (target: Signed, token: string, response: Response): Promise<Response | Failure> => {
+            const { account } = target;
             if (response.status === 401) {
               await response.body?.cancel();
               const next = await account.credentials.renew(token);
               if (typeof next === "string") return next;
               token = next.accessToken;
-              response = await send(account, token);
+              response = await send(target, token);
             }
             if (response.status === 401) {
               await response.body?.cancel();
               return "login";
             }
             for (const beta of LONG_CONTEXT_BETAS) {
-              const betas = account.excluded.get(state.model) ?? new Set<string>();
+              const betas = account.excluded.get(target.model) ?? new Set<string>();
               if (betas.has(beta)) continue;
               if (response.status !== 400 && response.status !== 429) break;
               if (!isLongContextError(await response.clone().text())) break;
-              account.excluded.set(state.model, betas.add(beta));
+              account.excluded.set(target.model, betas.add(beta));
               await response.body?.cancel();
-              response = await send(account, token);
+              response = await send(target, token);
             }
             return response;
           };
 
+          const attempt = async (next: Account) => {
+            const found = await next.credentials.get();
+            if (typeof found === "string") return found;
+            const trial: Signed = { ...state, ...state.build(next), account: next, token: found.accessToken };
+            const result = await settle(trial, trial.token, await send(trial, trial.token));
+            return typeof result === "string" ? result : { trial, result };
+          };
+
           const move = async (from: Account) => {
             for (const next of await open(state.model, from, sessionID)) {
-              const found = await next.credentials.get();
-              const result =
-                typeof found === "string"
-                  ? found
-                  : await settle(next, found.accessToken, await send(next, found.accessToken));
-              if (typeof result === "string") {
+              const tried = await attempt(next);
+              if (typeof tried === "string") {
                 log(
                   Effect.logWarning("anthropic: failover account unavailable", {
                     providerID: next.id,
-                    failure: result,
+                    failure: tried,
                   }),
                 );
                 continue;
               }
+              const { trial, result } = tried;
               const until = await capped(result, next.id, state.model);
               if (until === undefined) {
                 await stay(own, from, next, event);
-                state.account = next;
+                Object.assign(state, trial);
                 log(Effect.logInfo("anthropic: failover", { from: from.id, to: next.id, sessionID }));
                 return result;
               }
-              next.until = until;
+              cap(next.id, until);
               await result.body?.cancel();
             }
           };
 
-          const settled = await settle(state.account, state.token, watch(state.account, event.response));
+          const finish = (response: Response) => {
+            if (response.ok) state.commit(state.started);
+            event.response = transformResponseStream(observe(state, sessionID, response));
+          };
+
+          const settled = await settle(state, state.token, watch(state.account, event.response));
           if (typeof settled === "string") {
             const moved =
               settled === "transient" && (await moves(own, sessionID)) ? await move(state.account) : undefined;
-            event.response = moved
-              ? transformResponseStream(observe(state, sessionID, moved))
-              : failure(state.account, settled);
+            if (moved) finish(moved);
+            else event.response = failure(state.account, settled);
             return;
           }
 
           let response = settled;
           const until = await capped(response, state.account.id, state.model);
           if (until !== undefined) {
-            state.account.until = until;
+            cap(state.account.id, until);
             const original = new Response(await response.arrayBuffer(), {
               status: response.status,
               statusText: response.statusText,
@@ -494,7 +537,7 @@ export default Plugin.define({
             response = moved ?? original;
           }
 
-          event.response = transformResponseStream(observe(state, sessionID, response));
+          finish(response);
         },
         { providerID: own.id },
       );

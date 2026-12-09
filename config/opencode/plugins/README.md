@@ -24,7 +24,7 @@ Inputs are `agent`, `description`, `prompt`, and optional `model`, `sessionID`, 
 Models use `provider/model#variant`; without `#variant`, the model's default applies.
 A launch uses the explicit `model`, else the `step` card's model, and fails if the model or variant is not listed.
 A new launch with neither fails and points to `ROUTING.md`, which guides the choice; the plugin does not read it.
-A resume with neither keeps the stored launch model, or fails asking for `model` if config dropped it.
+A resume with neither keeps the lane's model, provider, and account: the session's model, else its latest reply's, else a launch model outside the `claude` pool; with none, the resume fails.
 
 Before a launch, `lanes/pick.ts` checks the usage cache of a `claude`, Cursor, Gemini, xAI, OpenAI, or OpenCode Go pool; other providers, including direct `anthropic*` accounts, launch unchecked.
 A pool is capped when a fresh window reads 100% and has not reset; missing, stale, or unusable usage counts as open and adds a note.
@@ -32,11 +32,16 @@ Cursor's `composer-*`, `grok-*`, `auto`, and `default` use its `C` window, and o
 Gemini checks its 5-hour and weekly windows, and xAI checks its credit window `W` and monthly window `M`.
 The launch note shows the tightest window's headroom and reset time.
 
-The `claude` pool picks an Anthropic account from usage caches and keeps a lane's account while it is open.
+The `claude` pool picks an Anthropic account from usage caches and live cap marks.
+A usage-cap 429 marks an account capped until its reset, and a stale or unusable cache never caps one.
 It treats Trend's 5-hour window as full at 90%, so headroom notes count to 90%; request failover keeps 100%.
-When every account is capped, the launch moves to the same model on Cursor if Cursor lists it, keeping the variant if Cursor has it, and adds a note.
-A lane resumed there stays while Cursor's pool is open.
+When every account is capped, a new launch moves to the same model on Cursor if Cursor lists it, keeping the variant if Cursor has it, and adds a note.
 When no backup is open, the launch fails and lists the newest non-deprecated model of each family whose pool is open, with its headroom or why usage is unknown.
+
+A resume never moves a lane to another provider or account, because the move would rewrite its whole prompt cache.
+A resume's `model` or card model must name the lane's provider, or `claude` for a lane on a Claude account, and runs on the lane's account.
+The resume also fails when that account or pool is capped or the model is unlisted; the error names the launch model and says to close the lane with `lanes_close` and start a fresh one.
+Known limitation: after request failover moves a running lane to another account, its session still names the first account, so resumes are refused while that account is capped even though the lane's cache is warm elsewhere.
 
 Background children return immediately and send completion, cancellation, or error to the parent's inbox.
 
@@ -344,6 +349,20 @@ On a main session's first turn, if its model is the agent or config default on C
 
 `anthropic/claude-auth/transforms.js` moves non-core system text to the first user message and keeps its cache breakpoint when fewer than four other breakpoints remain.
 
+`anthropic/freeze.ts` keeps each session's agent prompt and subagent roster as they were at its last cold point, so an edit to an agent or its config does not rewrite every warm cache.
+The agent prompt is the system entry equal to the agent's `system` text from `ctx.agent.get`, and the roster is the `Available subagents:` tail of the `subagent` tool description.
+A request is warm when the session's last kept primary request was sent less than the cache TTL ago and used the same account, wire model, agent, and first user message.
+Compaction rewrites the first user message to its `<conversation-checkpoint>`, so it ends the warm window.
+Warm requests send the kept copies, and a cold primary request sends the current text.
+Only a primary request with a 2xx response keeps its text and renews the window from its send time, and a late response never replaces a newer one's copies.
+Compaction and generate requests reuse warm copies without keeping text; title requests are untouched.
+So a warm session sees edits to `COLLAB.md`, `ROUTING.md`, agent bodies, agent descriptions, and subagent visibility only after its next cold point; permission rules still apply when a tool runs.
+Known limitation: deleting an agent's `system` text while warm costs one cache write, because no prompt entry is left to replace.
+Failover to another account is a cold point, and main-session failover writes the new account's cache twice; see [usage caps and failover](anthropic/README.md#usage-caps-and-failover).
+The copies live in memory, so a server restart or a save of any `anthropic/` file refreshes each session once on its next request.
+The plugin logs `anthropic: prompt refreshed` with the cold `reason` and changed `parts` when a cold point changes kept text.
+It logs `anthropic: agent prompt not in request` when a cold request has no entry equal to the agent's prompt, which then goes unkept.
+
 `anthropic/clearing.ts` adds `clear_tool_uses_20250919` to root-session primary requests: trigger at 150K input tokens, keep the latest five tool uses, and clear at least 50K tokens per batch.
 Child sessions and compaction, title, and generate requests receive no clearing policy.
 Results from `mcp_Question`, `mcp_Subagent`, and `mcp_Skill` are excluded when those names appear in the request's tools or tool-use history.
@@ -354,7 +373,7 @@ The plugin logs `anthropic: tool results cleared` with `sessionID`, `toolUses`, 
 
 `anthropic/fingerprint.ts` hashes each tool, system, and moved system-text section of a primary request, and never logs prompt text.
 It logs `anthropic: prefix loss` when a response's cache read falls below half the session's previous primary prompt total, if that total reached 10K tokens.
-The entry carries both accounts, the expected, read, and written tokens, cleared tool uses, dropped thinking blocks, and the `changed` sections, or `none` when every section matched.
+The entry carries both accounts, `gap` (seconds between the sends that got the two responses), the expected, read, and written tokens, cleared tool uses, dropped thinking blocks, and the `changed` sections, or `none` when every section matched.
 It logs `anthropic: thinking dropped` with counts by reason whenever a primary response's `input_transformations` reports dropped thinking blocks.
 
 ## Gemini

@@ -36,9 +36,6 @@ const accounts = new Set<string>(Object.values(claudeAccounts).map(({ id }) => i
 
 const pooled = (providerID: string) => (accounts.has(providerID) ? pool : providerID);
 
-const same = (a: Ref, b: Ref) =>
-  a.providerID === b.providerID && a.id === b.id && (a.variant ?? "default") === (b.variant ?? "default");
-
 const trendHourly = 90;
 
 const own = /^(?:composer|grok)-|^(?:auto|default)$/u;
@@ -63,23 +60,25 @@ function doubt({ issue, ageMS, windows }: ProviderCacheView, staleAfterMS: numbe
   if (issue && !(issue === "error" && ageMS !== undefined && windows.length)) return `is unusable (${issue})`;
 }
 
-async function claude(ref: Ref, current?: Ref): Promise<Reading> {
+async function claude(ref: Ref, only?: string): Promise<Reading> {
   const now = Date.now();
-  const list = await survey(ref.id, now, { [claudeAccounts.trend.id]: trendHourly });
-  const open = ranked(list, current?.providerID);
+  const surveyed = await survey(ref.id, now, { [claudeAccounts.trend.id]: trendHourly });
+  const list = only ? surveyed.filter((account) => account.id === only) : surveyed;
   const stale = list
     .filter((account) => account.age !== undefined && account.age > staleAfter)
     .map((account) => `${account.id} ${age(account.age!)}`);
   const notes = stale.length
     ? [`lanes: Claude usage is stale (${stale.join(", ")}); picked by last known numbers.`]
     : [];
-  const [account] = open;
+  const [account] = ranked(list);
   if (!account) {
     const first = list.toSorted((a, b) => reopens(a) - reopens(b))[0];
     const at = when(reopens(first), now);
     return {
       ref: { ...ref, providerID: first.id },
-      spent: `every Claude account is capped for ${ref.id}${at ? `; the first reopens ${at}` : ""}`,
+      spent: only
+        ? `${only} is capped for ${ref.id}${resetting(reopens(first), now)}`
+        : `every Claude account is capped for ${ref.id}${at ? `; the first reopens ${at}` : ""}`,
       notes,
     };
   }
@@ -126,7 +125,7 @@ function cursor(ref: Ref) {
   return windowed(usageProviders.cursor, ref, [window], window);
 }
 
-const readers: Partial<Record<string, (ref: Ref, current?: Ref) => Promise<Reading>>> = {
+const readers: Partial<Record<string, (ref: Ref) => Promise<Reading>>> = {
   [pool]: claude,
   [usageProviders.cursor.id]: cursor,
   [usageProviders.gemini.id]: (ref) => windowed(usageProviders.gemini, ref, ["H", "W"]),
@@ -187,13 +186,12 @@ async function options(models: readonly Listed[], skip: readonly Ref[]) {
 
 async function choose(
   ref: Ref,
-  current: Ref | undefined,
   absent: (ref: Ref) => string | undefined,
   models: readonly Listed[],
 ): Promise<Chosen | { error: string }> {
   const read = readers[ref.providerID];
   if (!read) return { model: format(ref) };
-  const first = await read(ref, current);
+  const first = await read(ref);
   if (!first.spent) return chosen(first);
   const spare = backup(ref, absent);
   const second = spare && (await cursor(spare));
@@ -209,34 +207,32 @@ async function choose(
   };
 }
 
+const restart = (launch: Ref | undefined) =>
+  `close it with \`lanes_close\` and start a fresh lane${launch ? ` (it launched as \`${format(launch)}\`)` : ""}`;
+
 async function resumed(
-  { current, stored }: NonNullable<Launch["resume"]>,
+  current: Ref,
+  asked: Ref | undefined,
+  launch: Ref | undefined,
   absent: (ref: Ref) => string | undefined,
-  models: readonly Listed[],
 ): Promise<Resolved | { error: string }> {
-  if (!current) return { error: `lanes: pass \`model\` as \`provider/model#variant\`; ${pointer}.` };
-  const target = stored ?? current;
-  const lost = absent(target);
-  if (lost)
-    return {
-      error: `lanes: this lane's launch model ${format(target)} is gone (${lost}); pass \`model\`. ${pointer}.`,
-    };
-  const gone = absent(current);
-  const spare = gone ? undefined : backup(target, absent);
-  if (spare && same(spare, current)) {
-    const kept = await cursor(current);
-    if (!kept.spent) return { ...chosen(kept), model: undefined };
-  }
-  const picked = await choose(target, current, absent, models);
-  if ("error" in picked) return picked;
-  const moved = gone || !same(Model.Ref.parse(picked.model), current);
-  return {
-    model: moved ? picked.model : undefined,
-    note:
-      [picked.note, gone && `lanes: ${format(current)} is gone (${gone}); using ${picked.model}.`]
-        .filter(Boolean)
-        .join("\n") || undefined,
-  };
+  const refuse = (why: string) => ({
+    error: `lanes: this lane runs on ${format(current)}; ${why}. A resume never moves a lane to another provider or account, so ${restart(launch)}.`,
+  });
+  const kept =
+    !asked ||
+    asked.providerID === current.providerID ||
+    (asked.providerID === pool && accounts.has(current.providerID));
+  if (!kept) return refuse(`\`${format(asked)}\` is on another provider or account`);
+  const target = asked ? { ...asked, providerID: current.providerID } : current;
+  const gone = absent(target);
+  if (gone) return refuse(`\`${format(target)}\` is unusable: ${gone}`);
+  const reading = accounts.has(target.providerID)
+    ? await claude(target, target.providerID)
+    : await readers[target.providerID]?.(target);
+  if (reading?.spent) return refuse(reading.spent);
+  const note = reading && chosen(reading).note;
+  return { model: format(target), note, ...(asked && { anchor: asked }) };
 }
 
 export async function pick(
@@ -246,9 +242,9 @@ export async function pick(
   const view = models.map(({ providerID, id, variants }) => ({ providerID: pooled(providerID), id, variants }));
   const absent = (ref: Ref) => missing(ref.providerID === pool ? view : models, ref);
   const asked = model ?? card?.token;
+  let ref: Ref | undefined;
   if (asked) {
     const source = model ? "lanes: `model`" : `Step ${card!.step}'s card model`;
-    let ref: Ref;
     try {
       ref = Model.Ref.parse(asked);
     } catch {
@@ -259,8 +255,15 @@ export async function pick(
       return {
         error: `${source} \`${asked}\` is unusable: ${why}. ${model ? `${pointer}.` : "Pass model, or fix the card."}`,
       };
-    const picked = await choose(ref, resume?.current, absent, models);
-    return "error" in picked ? picked : { ...picked, anchor: ref };
   }
-  return resumed(resume ?? {}, absent, models);
+  if (resume) {
+    const current = resume.current ?? (resume.stored?.providerID === pool ? undefined : resume.stored);
+    if (current) return resumed(current, ref, resume.stored, absent);
+    return {
+      error: `lanes: this lane's model is unknown, so a resume cannot keep its provider and account; ${restart(resume.stored)}.`,
+    };
+  }
+  if (!ref) return { error: `lanes: pass \`model\` as \`provider/model#variant\`; ${pointer}.` };
+  const picked = await choose(ref, absent, models);
+  return "error" in picked ? picked : { ...picked, anchor: ref };
 }

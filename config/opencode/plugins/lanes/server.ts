@@ -26,7 +26,7 @@ type Input = {
 
 const fields = {
   model: Schema.optionalKey(Schema.String).annotate({
-    description: `Chat model as "providerID/modelID#variant". A new subagent needs one unless its workflow step card names one; a resume without it keeps the lane's launch model. Pick the model, effort, and seat count from ${routing}.`,
+    description: `Chat model as "providerID/modelID#variant". A new subagent needs one unless its workflow step card names one; a resume stays on the lane's provider and account, and a move needs \`lanes_close\` and a fresh lane. Pick the model, effort, and seat count from ${routing}.`,
   }),
   lane: Schema.optionalKey(Schema.String).annotate({
     description:
@@ -74,7 +74,7 @@ const compactable = (messages: readonly SessionMessage.Info[]) =>
 
 const skip = (key: string, why: string) => Effect.succeed(`skipped ${key}: ${why}`);
 
-const modelOf = ({ model }: Session.Info): Ref | undefined =>
+const modelOf = ({ model }: { model?: Model.Ref }): Ref | undefined =>
   model && {
     providerID: model.providerID,
     id: model.id,
@@ -338,6 +338,16 @@ export default Plugin.define({
           .get(`anchor/${childID}`)
           .pipe(Effect.map((value) => (typeof value === "string" ? Model.Ref.parse(value) : undefined)));
 
+      const bound = Effect.fn("lanes.bound")(function* (child: Session.Info) {
+        const set = modelOf(child);
+        if (set) return set;
+        const messages = yield* ctx.session
+          .context({ sessionID: child.id })
+          .pipe(Effect.orElseSucceed((): readonly SessionMessage.Info[] => []));
+        const reply = messages.findLast((message) => message.type === "assistant");
+        return reply?.type === "assistant" ? modelOf(reply) : undefined;
+      });
+
       const resolve = Effect.fn("lanes.resolve")(function* (
         input: Input,
         existing: Session.Info | undefined,
@@ -346,7 +356,7 @@ export default Plugin.define({
         const { data } = yield* ctx.model
           .list()
           .pipe(Effect.mapError(() => new Tool.Error({ message: "lanes: listing models failed; retry the launch." })));
-        const resume = existing && { current: modelOf(existing), stored: yield* anchored(existing.id) };
+        const resume = existing && { current: yield* bound(existing), stored: yield* anchored(existing.id) };
         const picked = yield* Effect.promise(() => pick({ model: input.model, card, resume }, data));
         if ("error" in picked) return yield* new Tool.Error({ message: picked.error });
         return picked;
