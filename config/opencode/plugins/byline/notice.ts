@@ -184,7 +184,7 @@ function stats(context: Context, session: Session): Part[] {
     [`${entry.model}${variant}`, muted],
   ];
   if (!entry.spent) return parts;
-  const spent = (buffers.has(directory) ? strain(entry, buffers.get(directory)) : undefined) ?? muted;
+  const spent = (buffers.has(directory) ? strain(context, session, entry, buffers.get(directory)) : undefined) ?? muted;
   return [...parts, [separator, muted], [entry.spent, spent]];
 }
 

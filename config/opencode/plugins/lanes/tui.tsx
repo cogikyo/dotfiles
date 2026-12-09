@@ -166,7 +166,8 @@ function Lane(props: { context: Context; session: Session; width: { model: numbe
   };
   const role = () => roles[entry().session.agent?.split("/")[0] ?? ""] ?? theme().muted;
   const spent = () => (props.width.spent ? ` ${entry().spent.padStart(props.width.spent)}` : "");
-  const heat = () => (buffer.state === "ready" ? strain(entry(), buffer()) : undefined) ?? theme().muted;
+  const heat = () =>
+    (buffer.state === "ready" ? strain(props.context, entry().session, entry(), buffer()) : undefined) ?? theme().muted;
   const click = (event: MouseEvent) => {
     if (event.button === MouseButton.RIGHT) return void act(props.context, entry().session);
     props.context.ui.router.navigate({ type: "session", sessionID: entry().session.id });

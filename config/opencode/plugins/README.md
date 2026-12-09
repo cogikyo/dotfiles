@@ -154,13 +154,25 @@ With a running workflow, the matching spot is a step boundary where the workflow
 | Level | Nudge                                                                                                |
 | ----- | ---------------------------------------------------------------------------------------------------- |
 | 250K  | Compact at a good spot, never mid-task; ask through `question` only if the spot is unclear.          |
-| 400K  | Plan the compaction point, name it in one line of the next reply, and compact before any new work.   |
-| 475K  | Warn that native auto-compaction runs mid-turn; compact at the next good spot and start nothing new. |
-| 500K  | Compact now at the first good spot; only a critical deploy, migration, push, or wave finishes first. |
+| 300K  | Plan the compaction point, name it in one line of the next reply, and compact before any new work.   |
+| 350K  | Warn that native auto-compaction runs mid-turn; compact at the next good spot and start nothing new. |
+| 400K  | Compact now at the first good spot; only a critical deploy, migration, push, or wave finishes first. |
 
-A user's decline holds until the 500K nudge, which asks once more instead of compacting.
+A user's decline holds until the 400K nudge, which asks once more instead of compacting.
 In a driven run, commit finished work and queue compaction without asking.
 Thresholds use the last step's `input + output + reasoning + cache.read + cache.write`.
+The nudges are advice; native auto-compaction still runs at the model's host compaction point and can come first, near 400K on OpenAI models or about 375K on Astra.
+Lanes get no nudges and run to that host point.
+
+Context readouts measure each session against one scale, chosen by `scale()` in `compact/limits.ts`:
+
+- **Root sessions** use `finish`, the 400K nudge, on any model, so 100% means compact now.
+- **Lanes** use `threshold()`: the smaller of the model's input and context limits, minus `compaction.buffer`.
+  - That is the host's auto-compaction point, such as about 600K on Claude, 1.02M on Gemini, or 400K on OpenAI.
+  - The model is the session's `model` field, or the last reply's model when that field is unset.
+
+The statusline gauge and footer percentage, Lanes sidebar sizes, and Byline lane stats all use this scale.
+After a model switch, the token count stays the last reply's until the new model answers.
 
 Every root compaction stores a script-built checkpoint with no model call or kept tail.
 This applies to `compact`, workflow end, the user's `/compact`, and native auto-compaction.
@@ -699,7 +711,7 @@ Its `setModel` method takes any listed model and switches to the model's default
 For the `claude` pool, it ranks only the main accounts that list the model and variant, by the same headroom rule as `ctrl+m`.
 It refuses with the declared errors `child_session`, `refusals`, `model_unavailable`, or `variant_unavailable`.
 Unlike `session_model`, it also refuses forks and children of `REFUSALS` sessions, as `sessions/query.ts` hides them.
-Its `context` method returns `{tokens, limit?}` for up to 200 roots, as the statusline measures them, and omits roots with no measured turn.
+Its `context` method returns `{tokens, limit}` for up to 200 roots, as the statusline measures them, with `limit` fixed at the 400K root scale; roots with no measured turn are left out.
 All three read the model list of the location the request names in `location[directory]`.
 
 ### Parking
@@ -901,11 +913,12 @@ That id and width are upstream internals in `session-frame.tsx` and `ui/layout.t
 `<leader>a` replaces `agent.list`, which is unbound in `cli.json`; `/agents` and `shift+tab` still reach agents.
 
 `statusline/tui.tsx` always replaces `prompt.footer.status` with directory and Git status, so the native spinner and `esc interrupt` hint never show.
-It appends a context-pressure bar to `prompt.footer`, measured against the model input or context limit minus the compaction buffer.
+It appends a context-pressure bar to `prompt.footer`, measured against the session's scale; see [Compact](#compact).
 The gauge starts with ㊌ (water) while idle and ㊋ (fire) while the session runs.
 While running, the fire glyph fades between the gauge color and up to 35% red over a two-second cycle; a wave sweeps only the dots, and a newly filled dot flashes.
 V2 has no slot on the prompt's model row, so the bar is absolutely positioned two rows up into the prompt box; a prompt layout change upstream can misplace it.
 It replaces the built-in prompt footer, disabled in `cli.json`, with running subagent and shell counts and context size, without session cost.
+The size shows tokens and their share of the session's scale, such as `311.1K (78%)` for a root, or tokens alone when a lane's model limits are unknown.
 It replaces the built-in sidebar footer, also disabled, with the OpenCode version line.
 A linked worktree shows its main repository path and a worktree glyph in place of the branch glyph.
 While the session runs, `statusline/working.tsx` widens the prompt's left border to a half cell and pulses it in a brightened agent color.
@@ -1106,7 +1119,7 @@ A log that takes over 5 seconds to draw stays open without the jump, and a missi
 
 `workflow/server.ts` stores one workflow per root session in plugin KV `flow/<root>`: fence source, revision, step marks, checklist ticks, repair rounds, child links, and the revision diff.
 The `workflow` tool reads status with `{}` and adopts a fence with `start`; see the [workflow skill](../skills/prose/diagrams/workflow/SKILL.md) for fence rules.
-Start and status show root context, headroom to the 500K compact nudge, and unfinished steps × 18K as a rough cost; an estimate above headroom warns without imposing a step cap.
+Start and status show root context, headroom to the 400K compact nudge, and unfinished steps × 18K as a rough cost; an estimate above headroom warns without imposing a step cap.
 A new revision matches steps by owner and headline, carries unchanged results, and reports added, renumbered, changed, and dropped steps.
 A gate's result carries only when the steps it judges, through its `after` dependencies and repair loop, are unchanged.
 Changed checklists reset ticks and unlink the child; `end: true` deletes the workflow, so the next start begins at revision 1.

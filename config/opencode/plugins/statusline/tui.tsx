@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin/tui";
 import type { RGBA } from "@opentui/core";
 import { createEffect, createMemo, createResource, createRoot, createSignal, For, on, onCleanup, Show } from "solid-js";
-import { configured, threshold } from "../compact/limits.ts";
+import { configured, lane, scale } from "../compact/limits.ts";
 import { measured } from "../lanes/label.ts";
 import { Delivery } from "./delivery.tsx";
 import { Effort } from "./effort.tsx";
@@ -195,13 +195,8 @@ function branchColor(status: GitStatus): RGBA {
 }
 
 function Bar(props: { context: Context; sessionID?: string }) {
-  const directory = () =>
-    props.sessionID ? props.context.data.session.get(props.sessionID)?.location.directory : undefined;
-  const [buffer] = createResource(directory, (dir) => configured(props.context, dir));
-  const percent = createMemo(() => {
-    if (!props.sessionID || buffer.state !== "ready") return;
-    return usage(props.context, props.sessionID, buffer());
-  });
+  const fill = meter(props);
+  const percent = createMemo(() => fill()?.percent);
   const level = createMemo(() => {
     const value = percent();
     return value === undefined ? undefined : tier(value);
@@ -267,12 +262,12 @@ function Usage(props: { context: Context; sessionID?: string; mode: "normal" | "
     const shells = data.shell.list(props.context.location).filter((shell) => shell.metadata.sessionID === id);
     return [plural(agents.length, "subagent"), plural(shells.length, "shell")].filter(Boolean).join(" · ");
   });
+  const fill = meter(props);
   const size = createMemo(() => {
-    const current = props.sessionID ? load(props.context, props.sessionID) : undefined;
+    const current = fill();
     if (!current) return "";
-    const limit = current.model?.limit.context;
     const value = count(current.tokens);
-    return limit ? `${value} (${Math.round((current.tokens / limit) * 100)}%)` : value;
+    return current.percent === undefined ? value : `${value} (${Math.round(current.percent)}%)`;
   });
 
   return (
@@ -319,16 +314,20 @@ function load(context: Context, sessionID: string) {
   if (!session) return;
   const found = measured(context.data.session.message.list(sessionID), session.revert?.messageID);
   if (!found || found.tokens <= 0) return;
-  const { last, tokens } = found;
-  const model = context.data.location.model
-    .list(session.location)
-    ?.find((entry) => entry.providerID === last.model.providerID && entry.id === last.model.id);
-  return { tokens, model };
+  return { tokens: found.tokens, session, reply: found.last.model };
 }
 
-function usage(context: Context, sessionID: string, buffer: number | string | undefined) {
-  const current = load(context, sessionID);
-  if (!current?.model) return;
-  const limit = threshold(current.model.limit, buffer);
-  return limit && (current.tokens / limit) * 100;
+function meter(props: { context: Context; sessionID?: string }) {
+  const directory = () => {
+    const session = props.sessionID ? props.context.data.session.get(props.sessionID) : undefined;
+    return session && lane(session) ? session.location.directory : undefined;
+  };
+  const [buffer] = createResource(directory, (dir) => configured(props.context, dir));
+  return createMemo(() => {
+    const current = props.sessionID ? load(props.context, props.sessionID) : undefined;
+    if (!current) return;
+    const wait = lane(current.session) && buffer.state !== "ready";
+    const stop = wait ? undefined : scale(props.context, current.session, buffer.latest, current.reply);
+    return { tokens: current.tokens, percent: stop && (current.tokens / stop) * 100 };
+  });
 }

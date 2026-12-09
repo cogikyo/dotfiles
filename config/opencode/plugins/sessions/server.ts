@@ -250,7 +250,7 @@ export default Plugin.define({
       limited: async ({ roots }) => limited(store, roots),
       models: () => models(ctx),
       setModel: (input, context) => setModel(ctx, store, input, context),
-      context: async ({ roots }) => measure(store, roots, (await ctx.model.list()).data),
+      context: async ({ roots }) => measure(store, roots),
     });
     await ctx.tool.transform((editor) => {
       editor.add({

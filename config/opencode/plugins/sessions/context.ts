@@ -1,14 +1,10 @@
+import { finish } from "../compact/limits.ts";
 import { measured, type Tokens } from "../lanes/label.ts";
 import { opened } from "../mail/store.ts";
 
-type Listed = { readonly providerID: string; readonly id: string; readonly limit: { readonly context: number } };
+type Row = { id: string; type: string; status: string | null; tokens: string | null };
 
-type Ref = { providerID: string; id: string };
-
-type Row = { id: string; type: string; status: string | null; tokens: string | null; model: string | null };
-
-const columns = `id, type, seq, json_extract(data, '$.status') AS status,
-  json_extract(data, '$.tokens') AS tokens, json_extract(data, '$.model') AS model`;
+const columns = `id, type, seq, json_extract(data, '$.status') AS status, json_extract(data, '$.tokens') AS tokens`;
 
 const window = `
   WITH edge AS (
@@ -32,7 +28,7 @@ const window = `
   )
   ORDER BY seq`;
 
-type Entry = { id: string; type: string; status: string | null; tokens?: Tokens; model?: Ref };
+type Entry = { id: string; type: string; status: string | null; tokens?: Tokens };
 
 const json = (text: string | null) => (text === null ? undefined : JSON.parse(text));
 
@@ -41,20 +37,15 @@ const entry = (row: Row): Entry => ({
   type: row.type,
   status: row.status,
   tokens: json(row.tokens),
-  model: json(row.model),
 });
 
-export const measure = (file: string, roots: readonly string[], list: readonly Listed[]) =>
+export const measure = (file: string, roots: readonly string[]) =>
   opened(file, (db) => {
     const query = db.query<Row, [string]>(window);
     return Object.fromEntries(
       roots.flatMap((root) => {
         const found = measured(query.all(root).map(entry));
-        if (!found || found.tokens <= 0) return [];
-        const { model } = found.last;
-        const limit =
-          model && list.find((info) => info.providerID === model.providerID && info.id === model.id)?.limit.context;
-        return [[root, { tokens: found.tokens, ...(limit ? { limit } : {}) }]];
+        return found && found.tokens > 0 ? [[root, { tokens: found.tokens, limit: finish }]] : [];
       }),
     );
   });

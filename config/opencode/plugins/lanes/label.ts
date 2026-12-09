@@ -1,16 +1,15 @@
 import type { Plugin } from "@opencode/plugin/tui";
-import { threshold } from "../compact/limits.ts";
+import { scale } from "../compact/limits.ts";
 import { pressure } from "../statusline/palette.ts";
 
 type Context = Plugin.Context;
 type Session = ReturnType<Context["data"]["session"]["list"]>[number];
-type Model = NonNullable<ReturnType<Context["data"]["location"]["model"]["list"]>>[number];
 
 export type Usage = {
   agent: string;
   model: string;
   variant?: string;
-  limit?: Model["limit"];
+  reply?: { providerID: string; id: string };
   tokens: number;
   spent: string;
 };
@@ -77,23 +76,23 @@ function label(agent: string) {
 
 export function usage(context: Context, session: Session): Usage {
   const { last, tokens } = measured(context.data.session.message.list(session.id)) ?? { tokens: 0 };
-  const model =
-    last &&
-    context.data.location.model
-      .list(session.location)
-      ?.find((entry) => entry.providerID === last.model.providerID && entry.id === last.model.id);
   return {
     agent: label(session.agent ?? "unknown"),
     model: family(last?.model.id ?? session.model?.id ?? "unknown"),
     variant: last?.model.variant ?? session.model?.variant,
-    limit: model?.limit,
+    reply: last?.model,
     tokens,
     spent: last ? count(tokens) : "",
   };
 }
 
-export function strain({ limit, tokens }: Usage, buffer: number | string | undefined) {
-  const stop = limit ? threshold(limit, buffer) : undefined;
+export function strain(
+  context: Context,
+  session: Session,
+  { tokens, reply }: Usage,
+  buffer: number | string | undefined,
+) {
+  const stop = scale(context, session, buffer, reply);
   return stop ? pressure((tokens / stop) * 100) : undefined;
 }
 
