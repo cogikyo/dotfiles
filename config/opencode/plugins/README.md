@@ -20,7 +20,7 @@ Their four leader binds use separate base-mode inline layers, so they do not fir
 ## Lanes
 
 `lanes/server.ts` extends native `subagent` with a reusable `lane` name, and `lanes/pick.ts` resolves each launch's model.
-Inputs are `agent`, `description`, `prompt`, and optional `model`, `sessionID`, `background`, `lane`, and `step`.
+Inputs are `agent`, `description`, `prompt`, and optional `model`, `sessionID`, `lane`, and `step`.
 Models use `provider/model#variant`; without `#variant`, the model's default applies.
 A launch uses the explicit `model`, else the `step` card's model, and fails if the model or variant is not listed.
 A new launch with neither fails and points to `ROUTING.md`, which guides the choice; the plugin does not read it.
@@ -62,7 +62,8 @@ Continue sends `Continue.` directly without a parent completion notice.
 Click a non-running child's status icon or use `/lanes-close` to close every non-running child in the sidebar through the `lanes` RPC in `lanes/rpc.ts`, so the TUI and `lanes_close` share the server implementation.
 The sidebar hides closed children.
 Lane names live in child session metadata; plugin KV entries `child/<parent>/<child>` track children, and `anchor/<child>` stores each lane's launch model.
-Collab delegates; among its children, `verify/decide`, `build/owner`, and `review/entropy` may launch read-only one-shots in the foreground, within their frontmatter permissions.
+Collab delegates; among its children, `verify/decide`, `build/owner`, and `review/entropy` may launch read-only one-shots, within their frontmatter permissions.
+Those one-shots run in the background and wake their caller when they finish.
 `experimental.subagent_depth` is 2 in `opencode.json`, so their children cannot launch anything.
 `lanes` lists only the caller's direct children, so Collab's list omits these helpers.
 Their one-shots also need `model`.

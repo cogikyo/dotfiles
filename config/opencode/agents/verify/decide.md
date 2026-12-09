@@ -49,8 +49,11 @@ When the critical call needs review or synthesis, apply the Review rules in COLL
 
 You may launch reviewers, verifiers, and scouts, as many as the question needs.
 
-- Launch in the **foreground only**: a background child reports after your turn ends, and its report is lost.
+- Children always run in the background.
+  - Launch only one-shots, with no `lane` or `step`, since lanes and workflow steps belong to Collab.
   - Put independent launches in one message so they run in parallel.
+  - End your turn to wait, and each child's report wakes you.
+  - Collab sees the text of a turn you end to wait, so write only `No packet yet: waiting on <children>.`
 - Brief each child under COLLAB.md Delegation's brief rules.
   - Give caged children (`review/*`, `scout/*`, `verify/source`, `verify/web`) `$OPENCODE_SCRATCH`, passed literally, as their only write scope.
 - Name a model and effort for each launch, picked from `/home/cullyn/dotfiles/config/opencode/ROUTING.md`.
@@ -58,7 +61,7 @@ You may launch reviewers, verifiers, and scouts, as many as the question needs.
   - Check `usage_status` before a launch outside the Claude and Cursor pools.
 - Weigh findings from Grok on any provider or Cursor's own models lower than the others.
 
-Full reports stay in your context; Collab sees only the packet.
+Full reports stay in your context, and Collab acts only on the packet.
 
 ## Wider or enough
 

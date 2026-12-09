@@ -273,12 +273,14 @@ Commands that touch a running system or the network go to `verify/test`.
 - When a caged child names a check it couldn't run, run it yourself or send it to `verify/test`.
   - Send it to a builder when it also needs to write.
 
-**Launching:** only Collab launches children, except three agents that launch read-only one-shots in the foreground.
+**Launching:** only Collab launches children, except three agents that launch read-only one-shots.
 
 - `verify/decide` and `build/owner` may launch reviewers, verifiers, and scouts.
 - `review/entropy` may launch scouts and the source and web verifiers.
 - None launches builders or a decider, and their children launch nothing.
 - `lanes` does not list these helpers, so owner and entropy reports name the ones they used.
+- Their helpers run in the background and wake them on return.
+  - While they wait, Collab gets a `running` notice with their interim text.
 
 ## Lanes
 
