@@ -180,7 +180,7 @@ It's a fast, cheap lead, not the source of truth, so read what it points at befo
 ### ㊌Build
 
 Builders write in their own lanes and run uncaged: shell, network, and edits.
-A builder can stand in for a scout, reviewer, or verifier that hits its sandbox.
+`build/general` can stand in for a scout, reviewer, or verifier that hits its sandbox.
 Its brief points it at that agent's prompt for the lens, and says whether it may write.
 Building depends most on context, so the orchestrator picks per task from these defaults.
 
