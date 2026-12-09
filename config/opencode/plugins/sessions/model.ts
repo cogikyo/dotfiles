@@ -26,8 +26,6 @@ const refuse = (reason: Refusal["reason"], text: string): Refusal => ({ reason, 
 
 const most = 8;
 
-const pattern = /^[A-Za-z0-9 ._-]{1,24}$/u;
-
 const accounts = new Set<string>(mains.map((account) => account.id));
 
 const pooled = (list: readonly Named[]) =>
@@ -84,8 +82,7 @@ export async function models(ctx: Plugin.Context) {
   return picks.flatMap((option) => {
     const found = view.filter((info) => info.providerID === option.providerID && info.id === option.modelID);
     const variants = offered(found);
-    const label = found.map((info) => info.name).find((name) => pattern.test(name)) ?? option.label;
-    return variants.includes(option.variant) && variants.length <= most ? [{ ...option, label, variants }] : [];
+    return variants.includes(option.variant) && variants.length <= most ? [{ ...option, variants }] : [];
   });
 }
 
