@@ -5,7 +5,8 @@ import { BlockList, isIP } from "node:net";
 import os from "node:os";
 import zlib from "node:zlib";
 
-export type Format = "text" | "markdown" | "html";
+export const formats = ["text", "markdown", "html"] as const;
+export type Format = (typeof formats)[number];
 export type Request = { url: string; format: Format; timeout?: number };
 
 const maxBytes = 5 * 1024 * 1024;
@@ -248,11 +249,11 @@ export async function fetchPublic(input: Request, signal: AbortSignal) {
     const contentType = accepted(response);
     const body = inflate(await collect(response, bound), response.headers["content-encoding"]);
     const content = new TextDecoder().decode(body);
-    const output =
+    const text =
       contentType.includes("text/html") && input.format !== "html"
         ? await convert(content, input.format, bound)
         : content;
-    return { url: input.url, contentType, format: input.format, output };
+    return { url: input.url, contentType, format: input.format, text };
   } catch (error) {
     if (deadline.aborted && !signal.aborted) throw new Error("Request timed out", { cause: error });
     throw error;

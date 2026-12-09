@@ -1,21 +1,44 @@
 import { Plugin } from "@opencode/plugin/effect";
 import type { Permission } from "@opencode/schema/permission";
 import { Tool } from "@opencode/schema/tool";
-import { Effect, Option } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
-import { check, fetchPublic, type Request } from "./fetch.ts";
+import { check, fetchPublic, formats, type Request } from "./fetch.ts";
 import { scratch, screen, temp } from "./paths.ts";
 import { readOnly, redeemReason, redeemRequest } from "./policy.ts";
 import { review, text } from "./review.ts";
 
 const ttl = 24 * 60 * 60 * 1000;
 const pushes = new Map<string, { reason: string; time: number }>();
-const fetches = new Set<string>();
+const fetches = new WeakSet<object>();
 const runs = path.join(scratch, "runs.jsonl");
 const searchLimit = 100;
 const searchRounds = 3;
 const searchBudget = 30_000;
+
+const FetchInput = Schema.Struct({
+  url: Schema.String.annotate({ description: "Public HTTP or HTTPS URL on the default port" }),
+  format: Schema.optionalKey(Schema.Literals(formats).annotate({ description: "Defaults to markdown" })),
+  timeout: Schema.optionalKey(
+    Schema.Finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(120)).annotate({
+      description: "Timeout in seconds (maximum: 120)",
+    }),
+  ),
+});
+
+const FetchOutput = Schema.Struct({
+  url: Schema.String,
+  contentType: Schema.String,
+  format: Schema.Literals(formats),
+  text: Schema.String,
+});
+
+const fetchDescription = [
+  "Fetch a public HTTP or HTTPS URL and return its text as markdown (the default), plain text, or HTML.",
+  "It refuses private, reserved, and local addresses, non-default ports, credentials in the URL, non-text content, and bodies over 5 MiB.",
+  "Fetch many pages in one script with `Promise.allSettled`, and return only the excerpts you need.",
+].join(" ");
 
 type Assert = (
   input: Pick<Permission.Request, "sessionID" | "action" | "resources" | "save" | "metadata" | "source"> & {
@@ -42,7 +65,10 @@ function describe(event: { agent: string; tools: Record<string, { description: s
     const { shell, webfetch } = event.tools;
     const restricted = readOnly(event.agent);
     if (webfetch && restricted) {
-      webfetch.description = `${webfetch.description} To fetch several URLs, batch them as parallel webfetch calls in one message.`;
+      const scripts = event.tools.execute
+        ? " or one Code Mode script calling `tools.web.fetch` that keeps only excerpts"
+        : "";
+      webfetch.description = `${webfetch.description} To fetch several URLs, batch them as parallel webfetch calls in one message${scripts}.`;
     }
     if (!shell) return;
     shell.description = `${shell.description} Calls in one message run in parallel, so read a command's output file in a later message.`;
@@ -150,22 +176,21 @@ export default Plugin.define({
           if (!assert) {
             return yield* new Tool.Error({ message: "guard cannot ask webfetch permission on this OpenCode host" });
           }
-          const key = `${context.sessionID} ${context.messageID} ${context.id}`;
-          fetches.add(key);
+          const metadata = { ...input };
+          fetches.add(metadata);
           yield* assert({
             sessionID: context.sessionID,
             agent: context.agent,
             action: "webfetch",
             resources: [input.url],
             save: ["*"],
-            metadata: { ...input },
+            metadata,
             source: { type: "tool", messageID: context.messageID, id: context.id },
-          }).pipe(Effect.ensuring(Effect.sync(() => fetches.delete(key))));
-          const result = yield* Effect.tryPromise({
+          });
+          return yield* Effect.tryPromise({
             try: (signal) => fetchPublic(input, signal),
             catch: (error) => new Tool.Error({ message: `Unable to fetch ${input.url}: ${(error as Error).message}` }),
           });
-          return { output: result, content: result.output, metadata: { contentType: result.contentType } };
         });
 
       yield* ctx.tool.transform((editor) => {
@@ -173,8 +198,26 @@ export default Plugin.define({
           const execute = tool.execute;
           tool.execute = (input, context) =>
             readOnly(context.agent)
-              ? fetch({ ...(input as Request), format: (input as Partial<Request>).format ?? "markdown" }, context)
+              ? fetch(
+                  { ...(input as Request), format: (input as Partial<Request>).format ?? "markdown" },
+                  context,
+                ).pipe(
+                  Effect.map((page) => ({
+                    output: { contentType: page.contentType, output: page.text },
+                    content: page.text,
+                    metadata: { contentType: page.contentType },
+                  })),
+                )
               : execute(input, context);
+        });
+        editor.add({
+          name: "fetch",
+          description: fetchDescription,
+          input: FetchInput,
+          output: FetchOutput,
+          options: { namespace: "web", permission: "webfetch", codemode: true, pinned: true },
+          execute: (input, context) =>
+            fetch({ ...input, format: input.format ?? "markdown" }, context).pipe(Effect.map((output) => ({ output }))),
         });
         editor.update("grep", (tool) => {
           tool.execute = screened(tool.execute, grep, ctx.location.directory);
@@ -253,9 +296,14 @@ export default Plugin.define({
           }
           prune(Date.now());
           const key = event.source && `${event.sessionID} ${event.source.messageID} ${event.source.id}`;
-          if (event.action === "webfetch" && readOnly(event.agent) && !(key && fetches.has(key))) {
+          if (
+            event.action === "webfetch" &&
+            readOnly(event.agent) &&
+            !(event.metadata && fetches.has(event.metadata))
+          ) {
             event.effect = "deny";
-            event.message = "read-only agents fetch only through the `webfetch` tool, not from Code Mode scripts";
+            event.message =
+              "read-only agents fetch through the `webfetch` tool, or `tools.web.fetch` in Code Mode scripts; the global `fetch()` is denied for them";
             return;
           }
           // Keep the record: an "always" reply re-evaluates pending requests.

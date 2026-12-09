@@ -393,7 +393,7 @@ Each turn passes one stdio MCP server, `opencode`, in ACP `session/new` and `ses
 `gemini/tools.ts` lists registered tools that the request offers and that the lane's agent and session rules do not wholly deny, exposed to the model as `mcp_opencode_<tool>` and marked to load directly.
 A tool counts as offered when the request's tool list names it, or when that list has Code Mode's `execute` and the tool does not set `codemode: false`.
 Session hooks that remove a tool from the request, such as [Mail](#mail) hiding `mail` in child sessions, therefore hold for Gemini too.
-It leaves out tools `agy` already has natively (`shell`, `read`, `write`, `edit`, `patch`) and `x`.
+It leaves out tools `agy` already has natively (`shell`, `read`, `write`, `edit`, `patch`), `x`, and `web_fetch`, which would duplicate `webfetch` without Code Mode.
 Root-only tools such as `terminal`, `approve`, `drive_off`, and `opencode_session_create` stay listed in child sessions, as for native models, and refuse there.
 `x` stays out because guard records its runs in execute hooks, which a direct call skips.
 The delegation tools `subagent`, `lanes`, `lanes_compact`, and `lanes_close` are bridged, so a Gemini lane can launch and manage children as its own session.
@@ -470,9 +470,9 @@ Use `x` for X search, `tools.opencode.sessions` inside `execute` for history, an
 Prefer `workdir`; V2 resolves each remaining `cd` argument against it, so chained relative changes can cause false external-directory prompts.
 The `context`, `compaction`, and `generate` hooks describe parallel calls and the shell environment: zsh without unquoted `$var` word-splitting outside the read-only set, or offline `bash -c` in cage for read-only agents.
 
-For `review/*`, `scout/*`, `verify/source`, and `verify/web`, the guard allows only `shell`, `read`, `grep`, `glob`, `webfetch`, `websearch`, `skill`, `opencode_sessions`, `x`, `diagram`, `workflow`, `execute`, and `subagent`; agent permissions can restrict these further.
+For `review/*`, `scout/*`, `verify/source`, and `verify/web`, the guard allows only `shell`, `read`, `grep`, `glob`, `webfetch`, `web_fetch`, `websearch`, `skill`, `opencode_sessions`, `x`, `diagram`, `workflow`, `execute`, and `subagent`; agent permissions can restrict these further.
 The global `subagent` deny keeps that last one from every read-only agent except `review/entropy`, whose frontmatter allows its helpers.
-Their Code Mode scripts may call only those tools, including `tools.opencode.sessions`; the guard denies script `fetch` (use `webfetch`).
+Their Code Mode scripts may call only those tools, including `tools.opencode.sessions` and `tools.web.fetch`; the guard denies the global `fetch()`.
 Their frontmatter hides `opencode_session_*` and `opencode_worktree_*` management tools from the catalog, and `verify/web` denies all shell calls.
 Each read-only shell runs through [cage](../../../cmds/cmd/cage/README.md) offline, with writes limited to `~/.local/state/opencode/scratch/<session-id>`.
 Caged calls skip the parser's dynamic-name, stdin, opaque-handoff, nesting, `rm`, and Git checks, because cage enforces those effects.
@@ -492,6 +492,12 @@ Unlisted secret stores remain readable, so the inventory needs maintenance.
 Read-only `webfetch` is replaced by `fetch.ts`: public HTTP(S) on ports 80/443, with connect-time DNS vetting, connected-peer checks, and checks on every redirect.
 It rejects non-public addresses and local interface prefixes, including locally assigned public ranges.
 HTML conversion runs in a killable Worker (`convert.ts`) using `html.ts`, a verbatim copy of OpenCode v2.0.29's `packages/core/src/tool/html-markdown.ts` that requires `htmlparser2` 8.0.2.
+
+Guard also adds `tools.web.fetch` (`web_fetch`), a pinned Code Mode tool that runs `fetch.ts` for every agent and returns `{ url, contentType, format, text }`, so one script can fetch many pages and return only excerpts.
+It asks the `webfetch` permission, and the `evaluate` hook admits a read-only agent's `webfetch` request only when its metadata is the object guard passed to `assert`.
+The request's source can't separate it from a global `fetch()`, because Code Mode shows every request from inside a script under the `execute` call's ID.
+An "always" reply re-evaluates other pending requests from copies of their metadata, so a pending guard fetch is not approved with them and keeps waiting for its own answer; today's rules allow `webfetch`, so none ask.
+The [Gemini](#gemini) bridge leaves `web_fetch` out, since Gemini lanes can't run Code Mode and call `webfetch` directly.
 
 Read-only shell and `x` calls append request and return records to `~/.local/state/opencode/scratch/runs.jsonl`, keyed by call and session IDs.
 Return records contain tool status, not process exit codes; the index is not proof of command success.

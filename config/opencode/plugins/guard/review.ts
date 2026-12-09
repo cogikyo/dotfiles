@@ -14,6 +14,7 @@ const allowed = [
   "grep",
   "glob",
   "webfetch",
+  "web_fetch",
   "websearch",
   "skill",
   "opencode_sessions",
