@@ -33,6 +33,8 @@ const pooled = (list: readonly Named[]) =>
     .filter((info) => accounts.has(info.providerID))
     .map(({ id, name, variants }) => ({ providerID: pool, id, name, variants }));
 
+const aliased = (list: readonly Named[]) => [...list.filter((info) => info.providerID !== pool), ...pooled(list)];
+
 const offered = (found: readonly Listed[]) => [
   ...new Set(found.flatMap((info) => info.variants.map((option) => option.id))),
 ];
@@ -78,12 +80,43 @@ export async function select(
 
 export async function models(ctx: Plugin.Context) {
   const list = (await ctx.model.list()).data;
-  const view = [...list, ...pooled(list)];
+  const view = aliased(list);
   return picks.flatMap((option) => {
     const found = view.filter((info) => info.providerID === option.providerID && info.id === option.modelID);
     const variants = offered(found);
     return variants.includes(option.variant) && variants.length <= most ? [{ ...option, variants }] : [];
   });
+}
+
+const entries = 200;
+
+const slug = /^[a-z0-9._-]{1,64}$/;
+
+const effort = /^[a-z0-9_-]{1,32}$/;
+
+const fits = (name: string) =>
+  name.isWellFormed() && !/^\p{White_Space}*$/u.test(name) && /^.{0,64}$/su.test(name) && !/\p{Cc}/u.test(name);
+
+export async function catalog(ctx: Plugin.Context) {
+  const list = (await ctx.model.list()).data;
+  const view = aliased(list).filter((info) => !accounts.has(info.providerID));
+  const found = Map.groupBy(view, (info) => `${info.providerID}/${info.id}`).values();
+  return [...found]
+    .flatMap((group) => {
+      const [{ providerID, id: modelID, name }] = group;
+      if (!slug.test(providerID) || !slug.test(modelID)) return [];
+      const variants = offered(group);
+      return [
+        {
+          providerID,
+          modelID,
+          name: fits(name) ? name : modelID,
+          variants: variants.length > most ? [] : variants.filter((variant) => effort.test(variant)),
+        },
+      ];
+    })
+    .toSorted((left, right) => left.providerID.localeCompare(right.providerID) || left.name.localeCompare(right.name))
+    .slice(0, entries);
 }
 
 const linked = (store: string) =>

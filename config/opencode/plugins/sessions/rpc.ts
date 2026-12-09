@@ -27,6 +27,13 @@ const Pick = Schema.Struct({
   variants: Schema.Array(Schema.String),
 });
 
+const Entry = Schema.Struct({
+  providerID: Schema.String,
+  modelID: Schema.String,
+  name: Schema.String,
+  variants: Schema.Array(Schema.String),
+});
+
 export const Choice = Schema.Struct({
   sessionID: Schema.String,
   providerID: Schema.String,
@@ -50,6 +57,10 @@ export const api = Rpc.define({
     models: {
       input: Schema.toStandardSchemaV1(Schema.Struct({})),
       output: Schema.toStandardSchemaV1(Schema.Array(Pick)),
+    },
+    catalog: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({})),
+      output: Schema.toStandardSchemaV1(Schema.Array(Entry)),
     },
     setModel: {
       input: Schema.toStandardSchemaV1(Choice),

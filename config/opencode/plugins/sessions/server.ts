@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { read } from "../mail/mail.ts";
 import { located, opened } from "../mail/store.ts";
 import { measure } from "./context.ts";
-import { models, select, setModel } from "./model.ts";
+import { catalog, models, select, setModel } from "./model.ts";
 import { Asked, kinds, line, Park, parked } from "./park.ts";
 import { api, limits, type Limit } from "./rpc.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
@@ -248,6 +248,7 @@ export default Plugin.define({
     const store = located(ctx.app.channel);
     await ctx.rpc.register(api, {
       limited: async ({ roots }) => limited(store, roots),
+      catalog: () => catalog(ctx),
       models: () => models(ctx),
       setModel: (input, context) => setModel(ctx, store, input, context),
       context: async ({ roots }) => measure(store, roots),
