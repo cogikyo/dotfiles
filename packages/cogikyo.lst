@@ -2,6 +2,7 @@
 boost
 qemu-user-static
 qemu-user-static-binfmt
+restic
 
 # local
 snapcast
