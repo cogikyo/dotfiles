@@ -193,6 +193,7 @@ function prepareFixture(root: string) {
   writeFileSync(path.join(fakeHome, ".config", "opencode", "service-a.json"), "{}");
   cpSync(path.join(pluginsDir, "gemini"), path.join(fakePlugins, "gemini"), { recursive: true });
   cpSync(path.join(pluginsDir, "guard"), path.join(fakePlugins, "guard"), { recursive: true });
+  cpSync(path.join(pluginsDir, "question"), path.join(fakePlugins, "question"), { recursive: true });
   const driver = path.join(root, "driver.ts");
   writeFileSync(driver, `${driverHead}\n${driverBody}`);
   return { fakeHome, driver };

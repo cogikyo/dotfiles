@@ -1,4 +1,4 @@
-import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
+import type { JSONValue, LanguageModelV3StreamPart } from "@ai-sdk/provider";
 import type { Meta } from "./history.ts";
 import type { Update } from "./session.ts";
 
@@ -83,11 +83,18 @@ export class Transcript {
     });
   }
 
-  settle(id: string, value: string, error: boolean) {
+  settle(id: string, value: string, error: boolean, metadata?: Record<string, JSONValue>) {
     const tool = this.tools.get(id);
     if (!tool || tool.settled) return;
     tool.settled = true;
-    this.emit({ type: "tool-result", toolCallId: id, toolName: tool.name, result: value, isError: error });
+    this.emit({
+      type: "tool-result",
+      toolCallId: id,
+      toolName: tool.name,
+      result: value,
+      isError: error,
+      ...(metadata && { providerMetadata: { gemini: { metadata } } }),
+    });
   }
 
   private metadata() {

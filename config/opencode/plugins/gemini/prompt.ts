@@ -29,7 +29,7 @@ export function preface(owner: Owner) {
     "- Other tools in a brief are `mcp_opencode_<name>`, such as `mcp_opencode_grep`; a tool missing from your list is unavailable.",
     "- `execute` is unavailable, so call each tool directly instead of scripting tool calls.",
     "- `search_web` searches the web. `manage_task` can list, check, or kill background commands, but not send them input.",
-    `- ${refused.map((name) => `\`${name}\``).join(", ")} are refused; ask questions in your reply instead, and delegate with \`mcp_opencode_subagent\` when your list has it.`,
+    `- ${refused.map((name) => `\`${name}\``).join(", ")} are refused. Ask the user with \`mcp_opencode_question\`, or in your reply when your list lacks it; delegate with \`mcp_opencode_subagent\` when your list has it.`,
     "- A subagent runs in the background; its result arrives later in a `<background-result>` message from OpenCode, not from the user.",
   ];
   if (!owner.session || !readOnly(owner.agent))

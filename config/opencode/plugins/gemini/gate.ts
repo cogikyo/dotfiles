@@ -10,7 +10,7 @@ import { environment } from "./agy.ts";
 import { bridged, plan, wrapped, type Call, type Need } from "./calls.ts";
 import type { BridgedCheck, CheckRequest, NativeCheck } from "./hook.ts";
 import type { Update } from "./session.ts";
-import { called, decode, failed, listed, unblank, type Tool } from "./tools.ts";
+import { before, called, decode, failed, listed, type Tool } from "./tools.ts";
 import type { Transcript } from "./transcript.ts";
 
 export type Owner = { session: string | undefined; agent: string | undefined; directory: string };
@@ -24,6 +24,7 @@ type Source = { type: "tool"; messageID: string; id: string };
 const hook = path.join(import.meta.dir, "hook.ts");
 const checkDeadline = 8_000;
 const declined = "The user declined this tool call";
+const halts = new Set<unknown>(["Permission.DeclinedError", "QuestionTool.CancelledError"]);
 
 const unapplied = {
   missing: "OpenCode's tool hook left no record of rewriting this call for guard, so it did not run",
@@ -108,7 +109,7 @@ export class Gate {
     const checked = await checkBridged(name, input, { ...this.owner, session }, this.abort.signal);
     if (this.declined || this.stopped) return this.fail(call.id, declined);
     if ("refuse" in checked) return this.fail(call.id, checked.refuse);
-    const decoded = await decode(tool, unblank(name, checked.input));
+    const decoded = await decode(tool, before(name, call.id, checked.input));
     if ("problem" in decoded) return this.fail(call.id, decoded.problem);
     this.pending.add(call.id);
     try {
@@ -121,9 +122,10 @@ export class Gate {
         progress: async () => {},
       };
       const output = path.join(scratch, session, "output", `${/^[\w-]+$/.test(call.id) ? call.id : randomUUID()}.txt`);
-      const result = await called(await tool.execute(decoded.value, context), output);
+      const raw = await tool.execute(decoded.value, context);
+      const result = await called(raw, output);
       const shown = result.content.map((item) => (item.type === "text" ? item.text : `[${item.mimeType} image]`));
-      this.transcript.settle(call.id, shown.join("\n"), false);
+      this.transcript.settle(call.id, shown.join("\n"), false, raw.metadata);
       return result;
     } catch (error) {
       if (!declines(error)) return this.fail(call.id, explain(error));
@@ -207,7 +209,7 @@ export class Gate {
 
 function declines(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false;
-  return Reflect.get(error, "_tag") === "Permission.DeclinedError" || declines(Reflect.get(error, "error"));
+  return halts.has(Reflect.get(error, "_tag")) || declines(Reflect.get(error, "error"));
 }
 
 function explain(error: unknown) {

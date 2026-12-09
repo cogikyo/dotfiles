@@ -59,7 +59,7 @@ export default Plugin.define({
               command,
               permission: ctx.permission,
               locate,
-              catalog: (owner) => catalog(ctx, owner),
+              catalog: (owner, offered) => catalog(ctx, owner, offered),
               seen,
             }),
         };

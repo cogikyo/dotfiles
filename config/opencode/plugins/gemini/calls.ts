@@ -62,7 +62,10 @@ export function refusal(name: unknown) {
 
 export function plan(call: Call, owner: Lane): Plan {
   if (call.toolCallId.startsWith("interaction_"))
-    return { refuse: "this OpenCode session cannot show agent questions; ask in your reply instead" };
+    return {
+      refuse:
+        "OpenCode cannot show this question form; ask with `mcp_opencode_question`, or in your reply when your list lacks it",
+    };
   const reason = refusal(call.name);
   if (reason) return { refuse: reason };
   const input = object(call.rawInput) ? call.rawInput : {};

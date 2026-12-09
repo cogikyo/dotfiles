@@ -3,6 +3,7 @@ import type { Session } from "@opencode/schema/session";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Effect, Exit, Option, Predicate, Schema, Scope } from "effect";
 import * as store from "../mail/store.ts";
+import { asked } from "./asked.ts";
 import { marker, review } from "./check.ts";
 import { api } from "./rpc.ts";
 
@@ -101,7 +102,6 @@ const dismissed = (cause: Cause.Cause<unknown>) =>
     (reason) => Cause.isDieReason(reason) && Predicate.isTagged(reason.defect, "QuestionTool.CancelledError"),
   );
 
-const asked = new Set<string>();
 const queued = new Map<string, Queued>();
 
 export default Plugin.define({

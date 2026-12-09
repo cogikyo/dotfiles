@@ -19,7 +19,7 @@ export type Setup = {
   command: string;
   permission: Plugin.Context["permission"];
   locate: (owner: string | undefined, agent: string | undefined) => Promise<Owner>;
-  catalog: (owner: Owner) => Promise<Map<string, Tool>>;
+  catalog: (owner: Owner, offered: ReadonlySet<string>) => Promise<Map<string, Tool>>;
   seen: Map<string, number>;
 };
 
@@ -47,6 +47,7 @@ export class Gemini implements LanguageModelV3 {
     const effort = options.providerOptions?.gemini?.effort;
     const conversation = plan(options.prompt, owner);
     const subagent = options.tools?.find((tool) => tool.name === "subagent");
+    const offered = new Set(options.tools?.map((tool) => tool.name));
     const located = await this.setup.locate(owner, options.headers?.["x-opencode-agent"]);
     let session: Session | undefined;
     let gate: Gate | undefined;
@@ -58,7 +59,7 @@ export class Gemini implements LanguageModelV3 {
         };
         emit({ type: "stream-start", warnings: [] });
         const transcript = new Transcript(emit);
-        const judge = new Gate(this.setup.permission, located, transcript, () => this.setup.catalog(located));
+        const judge = new Gate(this.setup.permission, located, transcript, () => this.setup.catalog(located, offered));
         gate = judge;
         try {
           const known = conversation.known;

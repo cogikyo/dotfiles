@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Plugin } from "@opencode/plugin";
 import { Schema } from "effect";
+import { asked } from "../question/asked.ts";
 import type { Called, Content, Listed } from "./bridge.ts";
 import type { Owner } from "./gate.ts";
 import { gemini } from "./schema.ts";
@@ -13,13 +14,16 @@ type Result = Awaited<ReturnType<Tool["execute"]>>;
 type Rule = { readonly action: string; readonly resource: string; readonly effect: string };
 
 const duplicates = ["shell", "read", "write", "edit", "patch"];
-const interactive = ["question", "terminal", "approve", "mail", "opencode_session_create", "drive_off", "compact"];
 const audited = ["x"];
-const skipped = new Set([...duplicates, ...interactive, ...audited]);
+const skipped = new Set([...duplicates, ...audited]);
 const blanks = new Map([["subagent", ["model", "sessionID"]]]);
 const bytes = 8 * 1024;
 
-export async function catalog(ctx: Plugin.Context, owner: Owner): Promise<Map<string, Tool>> {
+export async function catalog(
+  ctx: Plugin.Context,
+  owner: Owner,
+  offered: ReadonlySet<string>,
+): Promise<Map<string, Tool>> {
   const { session, agent } = owner;
   if (!session || !agent) return new Map();
   const [tools, info, found] = await Promise.all([
@@ -30,7 +34,12 @@ export async function catalog(ctx: Plugin.Context, owner: Owner): Promise<Map<st
   const rules: readonly Rule[] = [...found.data.permissions, ...(info.permissions ?? [])];
   return new Map(
     tools
-      .filter((tool) => !skipped.has(tool.id) && !disabled(tool.options?.permission ?? tool.id, rules))
+      .filter(
+        (tool) =>
+          !skipped.has(tool.id) &&
+          (offered.has(tool.id) || (tool.options?.codemode !== false && offered.has("execute"))) &&
+          !disabled(tool.options?.permission ?? tool.id, rules),
+      )
       .map((tool) => [tool.id, tool]),
   );
 }
@@ -40,7 +49,8 @@ export function listed(tool: Tool, description = tool.description): Listed | und
   return inputSchema && { name: tool.id, description, inputSchema };
 }
 
-export function unblank(id: string, input: Record<string, unknown>) {
+export function before(id: string, call: string, input: Record<string, unknown>) {
+  if (id === "question") asked.add(call);
   const keys = blanks.get(id) ?? [];
   return Object.fromEntries(Object.entries(input).filter(([key, value]) => value !== "" || !keys.includes(key)));
 }

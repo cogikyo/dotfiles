@@ -9,6 +9,7 @@ type Part = {
   readonly type: string;
   readonly text?: string;
   readonly name?: string;
+  readonly native?: { readonly metadata?: Readonly<Record<string, unknown>> };
   readonly state?: {
     readonly status: string;
     readonly content?: readonly { readonly type: string; readonly text?: string }[];
@@ -77,8 +78,12 @@ function closing(message: Message): string {
     .join("\n\n");
 }
 
-const handedOff = (message: Message) =>
-  (message.content ?? []).some((part) => part.name === "terminal" && part.state?.metadata?.choice === "manual");
+function choice(part: Part) {
+  if (part.name === "terminal") return part.state?.metadata?.choice;
+  if (part.name === "mcp_opencode_terminal") return part.native?.metadata?.choice;
+}
+
+const handedOff = (message: Message) => (message.content ?? []).some((part) => choice(part) === "manual");
 
 const checked = (message: Message | undefined) =>
   message?.type === "synthetic" &&
