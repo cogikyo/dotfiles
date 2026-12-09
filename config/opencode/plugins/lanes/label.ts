@@ -97,19 +97,23 @@ export function strain({ limit, tokens }: Usage, buffer: number | string | undef
   return stop ? pressure((tokens / stop) * 100) : undefined;
 }
 
-type Tokens = { input: number; output: number; reasoning: number; cache: { read: number; write: number } };
-type Entry = { type: string; status?: unknown; tokens?: Tokens };
+export type Tokens = { input: number; output: number; reasoning: number; cache: { read: number; write: number } };
+type Entry = { id: string; type: string; status?: unknown; tokens?: Tokens };
 
-export function measured<M extends Entry>(messages: readonly M[]) {
+export function measured<M extends Entry>(messages: readonly M[], boundary?: string) {
+  const index = boundary ? messages.findIndex((message) => message.id === boundary) : -1;
+  if (boundary && index === -1) return undefined;
+  const end = index === -1 ? messages.length : index;
   const compaction = messages.findLastIndex(
-    (message) => message.type === "compaction" && message.status === "completed",
+    (message, at) => message.type === "compaction" && message.status === "completed" && at < end,
   );
   const last = messages.findLast(
-    (message, at): message is Extract<M, { type: "assistant" }> & { tokens: Tokens } =>
-      message.type === "assistant" && message.tokens !== undefined && at > compaction,
+    (message, at): message is M & { type: "assistant"; tokens: Tokens } =>
+      message.type === "assistant" && message.tokens !== undefined && at > compaction && at < end,
   );
-  const used = last?.tokens;
-  return used && { last, tokens: used.input + used.output + used.reasoning + used.cache.read + used.cache.write };
+  if (!last) return undefined;
+  const used = last.tokens;
+  return { last, tokens: used.input + used.output + used.reasoning + used.cache.read + used.cache.write };
 }
 
 export function family(model: string) {

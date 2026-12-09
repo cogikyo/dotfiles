@@ -323,7 +323,7 @@ While any provider is overclocked, each session request gets one system line nam
 It uses local credential refresh and vendored request-shaping modules from `opencode-claude-auth` 2.2.1.
 See [account state and login](anthropic/README.md) before changing auth code.
 
-`anthropic/tui.ts` binds `ctrl+m` to cycle the prompt's model through the `models` list at the top of the file: Opus, Fable, Neon, Carbon, then Astra, each at a fixed variant; other models switch to Opus.
+`anthropic/tui.ts` binds `ctrl+m` to cycle the prompt's model through the `picks` list in `sessions/picks.ts`: Opus, Fable, Neon, Carbon, then Astra, each at a fixed variant; other models switch to Opus.
 For Opus and Fable, `pool.ts` picks Cogikyo or Cullyn from usage caches.
 When both accounts are capped, it picks the one that reopens first and shows a warning toast.
 The TUI plugin API has no model setter, so it steps `model.cycle_favorite`; each step enters the recent-models list.
@@ -692,6 +692,15 @@ Only top-level sessions can call it or be tagged; `sessionID` defaults to the ca
 `sessions/server.ts` also exposes `tools.opencode.session_model` to switch a top-level session's stored model to a `provider/model#variant` ref.
 It validates the ref against available models and starts no turn; send mail to wake the session.
 Only top-level sessions can call it; it refuses child sessions and other sessions flagged `REFUSALS`.
+
+The `sessions` RPC's `models` method returns the `picks` with default `variant` and `variants` from the model list, leaving out a pick whose default is unlisted or that has more than eight variants.
+Each pick's `label` is the model's display name, or the pick's short label when the name is over 24 characters or uses any outside `[A-Za-z0-9 ._-]`.
+Its `setModel` method takes any listed model and switches to the model's default when `variant` is omitted.
+For the `claude` pool, it ranks only the main accounts that list the model and variant, by the same headroom rule as `ctrl+m`.
+It refuses with the declared errors `child_session`, `refusals`, `model_unavailable`, or `variant_unavailable`.
+Unlike `session_model`, it also refuses forks and children of `REFUSALS` sessions, as `sessions/query.ts` hides them.
+Its `context` method returns `{tokens, limit?}` for up to 200 roots, as the statusline measures them, and omits roots with no measured turn.
+All three read the model list of the location the request names in `location[directory]`.
 
 ### Parking
 

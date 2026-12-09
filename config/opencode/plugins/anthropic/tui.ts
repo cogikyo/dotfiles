@@ -1,27 +1,10 @@
 import { Plugin } from "@opencode/plugin/tui";
-import { claudeAccounts } from "./accounts.ts";
-import { ranked, reopens, survey } from "./pool.ts";
-
-const models = [
-  { providerID: "claude", modelID: "claude-opus-5-5", variant: "xhigh" },
-  { providerID: "claude", modelID: "claude-fable-5-2", variant: "high" },
-  { providerID: "gemini", modelID: "gemini-4-neon", variant: "xhigh" },
-  { providerID: "gemini", modelID: "gemini-4-carbon", variant: "high" },
-  { providerID: "openai", modelID: "gpt-6.2-astra", variant: "high" },
-] as const;
+import { picks, pool } from "../sessions/picks.ts";
+import { pick } from "./pool.ts";
 
 type Ref = { providerID: string; modelID: string };
 
-const mains = Object.values(claudeAccounts).filter((account) => account.main);
-
 const key = (ref?: Ref) => `${ref?.providerID}/${ref?.modelID}`;
-
-async function pick(modelID: string) {
-  const list = (await survey(modelID)).filter((usage) => mains.some((account) => account.id === usage.id));
-  const open = ranked(list)[0];
-  const usage = open ?? list.toSorted((a, b) => reopens(a) - reopens(b))[0];
-  return { account: mains.find((account) => account.id === usage.id)!, capped: !open };
-}
 
 function reach(context: Plugin.Context, target: Ref) {
   const seen = new Set<string>();
@@ -45,9 +28,9 @@ export default Plugin.define({
 
     const toggle = async (route: string) => {
       const start = context.ui.model.current();
-      const index = models.findIndex((model) => model.modelID === start?.modelID);
-      const model = models[(index + 1) % models.length];
-      const claude = model.providerID === "claude" ? await pick(model.modelID) : undefined;
+      const index = picks.findIndex((model) => model.modelID === start?.modelID);
+      const model = picks[(index + 1) % picks.length];
+      const claude = model.providerID === pool ? await pick(model.modelID) : undefined;
       if (where() !== route || key(context.ui.model.current()) !== key(start)) return;
       const target = { providerID: claude?.account.id ?? model.providerID, modelID: model.modelID };
       if (!reach(context, target)) {

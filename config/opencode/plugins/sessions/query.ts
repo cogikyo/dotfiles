@@ -313,6 +313,20 @@ function list(values: Iterable<string>) {
   return [...values].map((value) => `'${value.replaceAll("'", "''")}'`).join(", ");
 }
 
+export type Link = { id: string; parent: string | null; fork: string | null; title: string | null };
+
+export function conceal(sessions: readonly Link[]) {
+  const hidden = new Set(
+    sessions.filter((session) => tag(session.title ?? undefined)?.flags.includes("refusals")).map(({ id }) => id),
+  );
+  const children = Map.groupBy(
+    sessions.flatMap((session) => [session.parent, session.fork].map((source) => ({ source, id: session.id }))),
+    (edge) => edge.source,
+  );
+  for (const id of hidden) for (const child of children.get(id) ?? []) hidden.add(child.id);
+  return hidden;
+}
+
 function shield(db: Database, path: string) {
   db.run(`ATTACH DATABASE ?1 AS ${store}`, [`file:${path}?mode=ro`]);
   db.run("BEGIN");
@@ -323,18 +337,11 @@ function shield(db: Database, path: string) {
     .all())
     db.run(sql);
   const sessions = db
-    .query<{ id: string; parent: string | null; fork: string | null; title: string | null; created: number }, []>(
+    .query<Link & { created: number }, []>(
       `SELECT id, parent_id AS parent, fork_session_id AS fork, title, time_created AS created FROM ${store}.session_v2`,
     )
     .all();
-  const hidden = new Set(
-    sessions.filter((session) => tag(session.title ?? undefined)?.flags.includes("refusals")).map(({ id }) => id),
-  );
-  const children = Map.groupBy(
-    sessions.flatMap((session) => [session.parent, session.fork].map((source) => ({ source, id: session.id }))),
-    (edge) => edge.source,
-  );
-  for (const id of hidden) for (const child of children.get(id) ?? []) hidden.add(child.id);
+  const hidden = conceal(sessions);
   for (const table of tables) {
     const column = filters[table];
     const where = column && hidden.size ? ` WHERE ${column} NOT IN (${list(hidden)})` : "";

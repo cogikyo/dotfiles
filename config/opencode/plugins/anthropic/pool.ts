@@ -16,6 +16,8 @@ export type Availability = {
 
 const ids = Object.values(claudeAccounts).map(({ id }) => id);
 
+export const mains = Object.values(claudeAccounts).filter((account) => account.main);
+
 async function availability(id: string, modelID: string, now = Date.now(), hourly = 100): Promise<Availability> {
   const { ageMS: age, windows: all, issue } = await inspectProviderCache(id, staleAfter, now);
   const scoped = modelID
@@ -62,6 +64,13 @@ export function ranked(list: Availability[], current?: string) {
         trend(b) - trend(a) ||
         a.weekly - b.weekly,
     );
+}
+
+export async function pick(modelID: string, accounts: readonly (typeof mains)[number][] = mains) {
+  const list = (await survey(modelID)).filter((usage) => accounts.some((account) => account.id === usage.id));
+  const open = ranked(list)[0];
+  const usage = open ?? list.toSorted((a, b) => reopens(a) - reopens(b))[0];
+  return { account: accounts.find((account) => account.id === usage.id)!, capped: !open };
 }
 
 export async function capped(response: Response, id: string, modelID: string, now = Date.now()) {

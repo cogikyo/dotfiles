@@ -2,6 +2,7 @@ import { Plugin } from "@opencode/plugin/tui";
 import type { RGBA } from "@opentui/core";
 import { createEffect, createMemo, createResource, createRoot, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { configured, threshold } from "../compact/limits.ts";
+import { measured } from "../lanes/label.ts";
 import { Delivery } from "./delivery.tsx";
 import { Effort } from "./effort.tsx";
 import { gitStatus, place, type GitStatus } from "./git.ts";
@@ -12,9 +13,6 @@ import { mirror } from "./toasts.tsx";
 import { animate, clock, heat, lead, mix, period, refresh, tail, Working } from "./working.tsx";
 
 type Context = Plugin.Context;
-type Message = ReturnType<Context["data"]["session"]["message"]["list"]>[number];
-type Assistant = Extract<Message, { type: "assistant" }>;
-type Measured = Assistant & { tokens: NonNullable<Assistant["tokens"]> };
 
 const poll = 2_000;
 
@@ -319,11 +317,9 @@ function count(tokens: number) {
 function load(context: Context, sessionID: string) {
   const session = context.data.session.get(sessionID);
   if (!session) return;
-  const last = measured(context.data.session.message.list(sessionID), session.revert?.messageID);
-  if (!last) return;
-  const tokens =
-    last.tokens.input + last.tokens.output + last.tokens.reasoning + last.tokens.cache.read + last.tokens.cache.write;
-  if (tokens <= 0) return;
+  const found = measured(context.data.session.message.list(sessionID), session.revert?.messageID);
+  if (!found || found.tokens <= 0) return;
+  const { last, tokens } = found;
   const model = context.data.location.model
     .list(session.location)
     ?.find((entry) => entry.providerID === last.model.providerID && entry.id === last.model.id);
@@ -335,17 +331,4 @@ function usage(context: Context, sessionID: string, buffer: number | string | un
   if (!current?.model) return;
   const limit = threshold(current.model.limit, buffer);
   return limit && (current.tokens / limit) * 100;
-}
-
-function measured(messages: readonly Message[], boundary?: string) {
-  const index = boundary ? messages.findIndex((message) => message.id === boundary) : -1;
-  if (boundary && index === -1) return;
-  const end = index === -1 ? messages.length : index;
-  const compaction = messages.findLastIndex(
-    (message, at) => message.type === "compaction" && message.status === "completed" && at < end,
-  );
-  return messages.findLast(
-    (message, at): message is Measured =>
-      message.type === "assistant" && message.tokens !== undefined && at > compaction && at < end,
-  );
 }

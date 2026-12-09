@@ -1,9 +1,11 @@
 import { Plugin } from "@opencode/plugin";
+import { Model } from "@opencode/schema/model";
 import { Effect, Fiber, Option, Schema } from "effect";
 import { fileURLToPath } from "node:url";
 import { read } from "../mail/mail.ts";
 import { located, opened } from "../mail/store.ts";
-import { available } from "./model.ts";
+import { measure } from "./context.ts";
+import { models, select, setModel } from "./model.ts";
 import { Asked, kinds, line, Park, parked } from "./park.ts";
 import { api, limits, type Limit } from "./rpc.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
@@ -244,7 +246,12 @@ export default Plugin.define({
     if (!fiber) throw new Error("sessions: setup started outside the plugin fiber");
     const log = Effect.runForkWith(fiber.context);
     const store = located(ctx.app.channel);
-    await ctx.rpc.register(api, { limited: async ({ roots }) => limited(store, roots) });
+    await ctx.rpc.register(api, {
+      limited: async ({ roots }) => limited(store, roots),
+      models: () => models(ctx),
+      setModel: (input, context) => setModel(ctx, store, input, context),
+      context: async ({ roots }) => measure(store, roots, (await ctx.model.list()).data),
+    });
     await ctx.tool.transform((editor) => {
       editor.add({
         name: "sessions",
@@ -299,14 +306,15 @@ export default Plugin.define({
         execute: async (input, context) => {
           const caller = await ctx.session.get({ sessionID: context.sessionID });
           if (caller.parentID) throw new Error("session_model: only top-level sessions can switch models");
-          const session = await ctx.session.get({ sessionID: input.sessionID });
-          if (session.parentID)
-            throw new Error(`session_model: ${input.sessionID} is a child session; lanes route child models`);
-          if (session.id !== caller.id && tag(session.title)?.flags.includes("refusals"))
-            throw new Error(`session_model: ${input.sessionID} is hidden from agents by the refusals flag`);
           const model = input.model.trim();
-          const ref = await available(ctx, "session_model", model);
-          await ctx.session.switchModel({ sessionID: session.id, model: ref });
+          const result = await select(
+            ctx,
+            input.sessionID,
+            () => Model.Ref.parse(model),
+            (session) => session.id !== caller.id && tag(session.title)?.flags.includes("refusals") === true,
+          );
+          if ("reason" in result) throw new Error(`session_model: ${result.text}`);
+          const { session } = result;
           return {
             output: { sessionID: session.id, model },
             content: `Switched session ${session.id} "${session.title ?? ""}" to ${model}`,
