@@ -300,8 +300,10 @@ Resume a lane when the work needs what it already knows, and start fresh when it
   - Repairs go back to the lane that built the change.
 - **Start fresh** for a different owner, an unrelated concern, or independence from earlier rounds.
   - Quick fixes go to `build/patch` or a small fresh lane, not a large lane with an old cache.
-- **Past roughly 200K**, run `lanes_compact` first if the follow-up needs that context.
-  - Otherwise start fresh.
+- **Mind a lane's size** before resuming it, since a big lane often does better as a fresh one.
+  - Past roughly 200K, prefer a fresh lane with a brief over compacting the old one.
+- **Lanes keep their provider and account** on resume.
+  - To move a lane, close it and start a fresh one.
 
 ### Sharing and closing
 
@@ -374,6 +376,7 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
 
 - Write `claude/<model>#<variant>`, and the lanes plugin picks the Anthropic account.
   - `anthropic`, `anthropic-personal`, and `anthropic-cullyn` pin one account.
-- A capped Claude model moves to the same model on Cursor.
+- A new launch on a capped Claude model moves to the same model on Cursor.
+  - A resume never moves, and a capped lane's resume errors until you start fresh.
 - Trend gets no new jobs near the top of its 5-hour window.
 - A launch with no model, or a capped one, errors and lists the open options.
