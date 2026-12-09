@@ -468,7 +468,8 @@
       { "action": "provider.use", "resource": "opencode-go", "effect": "allow" },
       { "action": "provider.use", "resource": "cursor", "effect": "allow" },
       { "action": "provider.use", "resource": "neumann", "effect": "allow" },
-      { "action": "provider.use", "resource": "gemini", "effect": "allow" }
+      { "action": "provider.use", "resource": "gemini", "effect": "allow" },
+      { "action": "provider.use", "resource": "google-ai-plan", "effect": "allow" }
     ]
   }
 }
