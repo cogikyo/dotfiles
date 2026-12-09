@@ -335,7 +335,7 @@ While any provider is overclocked, each session request gets one system line nam
 It uses local credential refresh and vendored request-shaping modules from `opencode-claude-auth` 2.2.1.
 See [account state and login](anthropic/README.md) before changing auth code.
 
-`anthropic/tui.ts` binds `ctrl+m` to cycle the prompt's model through the `picks` list in `sessions/picks.ts`: Opus, Fable, Neon, Carbon, then Astra, each at a fixed variant; other models switch to Opus.
+`anthropic/tui.ts` binds `ctrl+m` to cycle the prompt's model through the `picks` list in `sessions/picks.ts`: Opus, Fable, Neon, then Astra, each at a fixed variant; other models switch to Opus.
 For Opus and Fable, `pool.ts` picks Cogikyo or Cullyn from usage caches.
 When both accounts are capped, it picks the one that reopens first and shows a warning toast.
 The TUI plugin API has no model setter, so it steps `model.cycle_favorite`; each step enters the recent-models list.
@@ -706,13 +706,15 @@ It validates the ref against available models and starts no turn; send mail to w
 Only top-level sessions can call it; it refuses child sessions and other sessions flagged `REFUSALS`.
 
 The `sessions` RPC's `models` method returns the `picks` with default `variant` and `variants` from the model list, leaving out a pick whose default is unlisted or that has more than eight variants.
-Each pick's `label` is the model's display name, or the pick's short label when the name is over 24 characters or uses any outside `[A-Za-z0-9 ._-]`.
+Each pick's `label` is its short label from `picks`.
 Its `setModel` method takes any listed model and switches to the model's default when `variant` is omitted.
 For the `claude` pool, it ranks only the main accounts that list the model and variant, by the same headroom rule as `ctrl+m`.
 It refuses with the declared errors `child_session`, `refusals`, `model_unavailable`, or `variant_unavailable`.
 Unlike `session_model`, it also refuses forks and children of `REFUSALS` sessions, as `sessions/query.ts` hides them.
+Its `catalog` method returns every listed model for the phone's search, with the main accounts folded into `claude` and a provider named `claude` ignored.
+It caps the list at 200 entries, replaces an invalid name with the model ID, and sends no variants for a model with more than eight.
 Its `context` method returns `{tokens, limit}` for up to 200 roots, as the statusline measures them, with `limit` fixed at the 400K root scale; roots with no measured turn are left out.
-All three read the model list of the location the request names in `location[directory]`.
+All four read the model list of the location the request names in `location[directory]`.
 
 ### Parking
 
