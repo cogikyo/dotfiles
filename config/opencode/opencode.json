@@ -219,15 +219,15 @@
       },
       "models": {
         "claude-opus-5-5": {
-          "name": "Opus 5.5",
+          "name": "Opus",
           "limit": { "input": 625000 }
         },
         "claude-sonnet-5-5": {
-          "name": "Sonnet 5.5",
+          "name": "Sonnet",
           "limit": { "input": 625000 }
         },
         "claude-fable-5-2": {
-          "name": "Fable 5.2",
+          "name": "Fable",
           "limit": { "input": 625000 }
         }
       }
@@ -240,15 +240,15 @@
       },
       "models": {
         "claude-opus-5-5": {
-          "name": "Opus 5.5",
+          "name": "Opus",
           "limit": { "input": 625000 }
         },
         "claude-sonnet-5-5": {
-          "name": "Sonnet 5.5",
+          "name": "Sonnet",
           "limit": { "input": 625000 }
         },
         "claude-fable-5-2": {
-          "name": "Fable 5.2",
+          "name": "Fable",
           "settings": {
             "thinking": {
               "type": "adaptive",
@@ -268,15 +268,15 @@
       },
       "models": {
         "claude-opus-5-5": {
-          "name": "Opus 5.5",
+          "name": "Opus",
           "limit": { "input": 625000 }
         },
         "claude-sonnet-5-5": {
-          "name": "Sonnet 5.5",
+          "name": "Sonnet",
           "limit": { "input": 625000 }
         },
         "claude-fable-5-2": {
-          "name": "Fable 5.2",
+          "name": "Fable",
           "settings": {
             "thinking": {
               "type": "adaptive",
@@ -303,13 +303,13 @@
           "name": "Grok 4.6 Fast"
         },
         "claude-opus-5-5": {
-          "name": "Opus 5.5"
+          "name": "Opus"
         },
         "claude-opus-5-5-fast": {
-          "name": "Opus 5.5 Fast"
+          "name": "Opus Fast"
         },
         "claude-sonnet-5-5": {
-          "name": "Sonnet 5.5"
+          "name": "Sonnet"
         }
       }
     },
@@ -343,6 +343,7 @@
           "name": "Sol Fast"
         },
         "gpt-6.2-astra": {
+          "name": "Astra",
           "limit": { "input": 425000 }
         }
       }
@@ -424,7 +425,7 @@
     "gemini": {
       "models": {
         "gemini-4-neon": {
-          "name": "Gemini 4 Neon",
+          "name": "Neon",
           "limit": { "context": 1048576 },
           "variants": [
             { "id": "low", "settings": { "effort": "low" } },
@@ -434,7 +435,7 @@
           ]
         },
         "gemini-4-carbon": {
-          "name": "Gemini 4 Carbon",
+          "name": "Carbon",
           "limit": { "context": 1048576 },
           "variants": [
             { "id": "low", "settings": { "effort": "low" } },
@@ -443,7 +444,7 @@
           ]
         },
         "gemini-4-hydrogen": {
-          "name": "Gemini 4 Hydrogen",
+          "name": "Hydrogen",
           "limit": { "context": 1048576 },
           "variants": [
             { "id": "low", "settings": { "effort": "low" } },
