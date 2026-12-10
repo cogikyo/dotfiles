@@ -47,7 +47,7 @@ export function ladder(ref?: Ref): Ladder {
   const providerID = ref?.providerID;
   if (providerID === "cursor" || providerID === "neumann") return SMALL;
   if (providerID === "openai" || providerID === "xai" || ref?.id.startsWith("grok-")) return FOUR_HUNDRED;
-  if (providerID === "google-ai-plan" || providerID === "agy") return GEMINI;
+  if (providerID === "agy") return GEMINI;
   return DEFAULT;
 }
 

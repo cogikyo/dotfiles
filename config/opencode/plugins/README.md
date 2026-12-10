@@ -26,7 +26,7 @@ A launch uses the explicit `model`, else the `step` card's model, and fails if t
 A new launch with neither fails and points to `ROUTING.md`, which guides the choice; the plugin does not read it.
 A resume with neither keeps the lane's model, provider, and account: the session's model, else its latest reply's, else a launch model outside the `claude` pool; with none, the resume fails.
 
-Before a launch, `lanes/pick.ts` checks the usage cache of a `claude`, Cursor, Gemini, xAI, OpenAI, or OpenCode Go pool; other providers, including the native `google-ai-plan` and direct `anthropic*` accounts, launch unchecked.
+Before a launch, `lanes/pick.ts` checks the usage cache of a `claude`, Cursor, Gemini, xAI, OpenAI, or OpenCode Go pool; other providers, including direct `anthropic*` accounts, launch unchecked.
 A pool is capped when a fresh window reads 100% and has not reset; missing, stale, or unusable usage counts as open and adds a note.
 Cursor's `composer-*`, `grok-*`, `auto`, and `default` use its `C` window, and other models use `O`.
 Gemini checks its 5-hour `H` and weekly `W` windows, and xAI checks its credit window `W` and monthly window `M`.
@@ -163,7 +163,7 @@ Root compaction thresholds come from per-model ladders (`note`, `target`, `urge`
 | ------ | ----------------------------- | ---- | ------ | ---- |
 | OpenAI | `openai/*`, `xai/*`, `grok-*` | 300K | 350K   | 375K |
 | Claude | `anthropic*` (default)        | 350K | 400K   | 500K |
-| Gemini | `google-ai-plan/*`, `agy/*`   | 400K | 500K   | 600K |
+| Gemini | `agy/*`                       | 400K | 500K   | 600K |
 | Small  | `cursor/*`, `neumann/*`       | 120K | 150K   | 165K |
 
 Root sessions receive three escalating advisory nudges tracked by severity rank (`note` < `target` < `urge`) per compaction epoch, so switching model families still delivers stronger tiers; crossing several levels delivers only the highest.
@@ -400,7 +400,6 @@ It logs `anthropic: thinking dropped` with counts by reason whenever a primary r
 It needs `agy` from the AUR package `antigravity-cli`, signed in on a paid Google AI subscription, and `bun` on PATH for its hook and bridge shim.
 `opencode.json` must allow `agy` in its `provider.use` policies, which deny every provider they don't name.
 The plugin lists no models; config declares each model with its `effort` variants, and [ROUTING.md](../ROUTING.md#models) says when to use them.
-The native `google-ai-plan` provider serves the same models without `agy`, for manual picks only; `ROUTING.md`, `ctrl+m`, and lane usage checks use `agy`.
 Each turn starts `agy acp` in the lane's session folder, bridging allowed OpenCode tools over MCP.
 `agy/session.ts` uses `session/resume` with `agy`'s `systemPrompt.append` to send a short note (`agy/prompt.ts`) and then the request's system messages in order, so each lane gets its own agent prompt and the `AGENTS.md` instructions OpenCode adds.
 The note maps OpenCode tool names to `agy`'s, says Code Mode tools can also be called directly, and points questions to the bridged `question` tool and delegation to the bridged `subagent` tool and its `<background-result>` reports.
@@ -821,7 +820,7 @@ Due rules by kind:
   - A window without a verdict counts as not spare.
   - Each Anthropic account is its own usage provider, so the record names one account's ID.
 - **council:** due when every seat is an available chat model and every tracked seat has current usage and is uncapped, by `lanes/pick.ts`'s `spent`.
-  - Untracked providers such as `google-ai-plan` count as open.
+  - Untracked providers count as open.
 - **blocked:** due when the blocker is closed or no longer exists.
 - **qa:** `desk` is due while the Hyprland desktop is unlocked; `phone` is never due here and shows on the phone's Parked list.
 - **check:** never due here; `because` says PM must run the command.

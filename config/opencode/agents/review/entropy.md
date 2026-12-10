@@ -106,7 +106,7 @@ Do not do that lens's full review.
 - Brief each helper with one question or bounded check, its bounds, the evidence wanted, and read-only scope.
   - Give helpers a literal `/tmp/opencode/<task>/` path as their only write scope.
 - Name a model and effort for each launch from `/home/cullyn/dotfiles/config/opencode/ROUTING.md`, since a launch without one errors.
-  - Check `usage_status` before a launch outside `claude`, `cursor`, and `google-ai-plan`.
+  - Check `usage_status` before a launch outside `claude` and `cursor`.
 - Verify each helper's lead against source before building a proposal on it.
 
 Helpers always run in the background.

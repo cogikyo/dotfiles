@@ -492,16 +492,6 @@
           ]
         }
       }
-    },
-    "google-ai-plan": {
-      "name": "Google",
-      "models": {
-        "gemini-4-neon": { "name": "Neon" },
-        "gemini-4-hydrogen": { "name": "Hydrogen" },
-        "gemini-4-carbon": { "name": "Carbon" },
-        "gemini-3.5-flash-lite": { "name": "Flash-Lite" },
-        "gemini-flash-lite-latest": { "name": "Flash-Lite Latest" }
-      }
     }
   },
   "experimental": {
@@ -516,8 +506,7 @@
       { "action": "provider.use", "resource": "opencode-go", "effect": "allow" },
       { "action": "provider.use", "resource": "cursor", "effect": "allow" },
       { "action": "provider.use", "resource": "neumann", "effect": "allow" },
-      { "action": "provider.use", "resource": "agy", "effect": "allow" },
-      { "action": "provider.use", "resource": "google-ai-plan", "effect": "allow" }
+      { "action": "provider.use", "resource": "agy", "effect": "allow" }
     ]
   }
 }

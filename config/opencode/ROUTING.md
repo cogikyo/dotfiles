@@ -386,10 +386,8 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
   - Past 90% used, route Neon and Hydrogen work to another seat, Astra first for reviews.
   - Nothing enforces the reserve: a launch fails only once a Gemini window caps.
   - The user can lift it by asking for Gemini.
-- **Google (`google-ai-plan/`)** serves the same models without the bridge or a meter.
-  - Use it only when the user picks it, never as a fallback when Gemini runs low.
 - **Cursor:** its small Opus and Sonnet pool suits short, bounded jobs.
-- Check `usage_status` before a launch outside `claude`, `cursor`, and `google-ai-plan`.
+- Check `usage_status` before a launch outside `claude` and `cursor`.
 - **Keep usage out of replies:** the plugins switch accounts, and the user already sees usage.
   - Mention a cap only when no fit model is left and the work has to stop.
 

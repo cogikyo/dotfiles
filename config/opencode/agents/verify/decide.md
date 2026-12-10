@@ -59,7 +59,7 @@ You may launch reviewers, verifiers, and scouts, as many as the question needs.
 - Brief each child under COLLAB.md Delegation's brief rules, including its write scope.
 - Name a model and effort for each launch, picked from `/home/cullyn/dotfiles/config/opencode/ROUTING.md`.
   - A launch without a model errors.
-  - Check `usage_status` before a launch outside `claude`, `cursor`, and `google-ai-plan`.
+  - Check `usage_status` before a launch outside `claude` and `cursor`.
 
 Full reports stay in your context, and Collab acts only on the packet.
 

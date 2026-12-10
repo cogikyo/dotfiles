@@ -12,7 +12,7 @@ import { description, nudge } from "./nudge.ts";
 
 const CLAUDE = { providerID: "anthropic", id: "claude-opus-5-5" };
 const OPENAI = { providerID: "openai", id: "gpt-5.4" };
-const GEMINI = { providerID: "google-ai-plan", id: "gemini-4-neon" };
+const GEMINI = { providerID: "agy", id: "gemini-4-neon" };
 
 function child(extra: {
   id: string;

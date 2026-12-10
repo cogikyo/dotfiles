@@ -45,7 +45,7 @@ A long objective rots your context, while a scout churns through the noise and h
   - Give helpers a literal `/tmp/opencode/<task>/` path as their only write scope.
 - Name a model and effort for each launch from `/home/cullyn/dotfiles/config/opencode/ROUTING.md`, since a launch without one errors.
   - Use the brief's model picks when it gives them.
-  - Check `usage_status` before a launch outside `claude`, `cursor`, and `google-ai-plan`.
+  - Check `usage_status` before a launch outside `claude` and `cursor`.
 - Check each helper's finding against source before using it, and never relay it as a verdict.
 
 Helpers always run in the background.
