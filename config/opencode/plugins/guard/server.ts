@@ -2,17 +2,15 @@ import { Plugin } from "@opencode/plugin/effect";
 import type { Permission } from "@opencode/schema/permission";
 import { Tool } from "@opencode/schema/tool";
 import { Effect, Option, Schema } from "effect";
-import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { check, fetchPublic, formats, type Request } from "./fetch.ts";
-import { scratch, screen, temp } from "./paths.ts";
-import { readOnly, redeemReason, redeemRequest } from "./policy.ts";
+import { screen, temp } from "./paths.ts";
+import { publicWeb, redeemReason, redeemRequest } from "./policy.ts";
 import { review, text } from "./review.ts";
 
 const ttl = 24 * 60 * 60 * 1000;
 const pushes = new Map<string, { reason: string; time: number }>();
 const fetches = new WeakSet<object>();
-const runs = path.join(scratch, "runs.jsonl");
 const searchLimit = 100;
 const searchRounds = 3;
 const searchBudget = 30_000;
@@ -46,16 +44,6 @@ type Assert = (
   },
 ) => Effect.Effect<void, Tool.Error>;
 
-function record(run: Record<string, unknown>) {
-  return Effect.tryPromise({
-    try: async () => {
-      await mkdir(scratch, { recursive: true, mode: 0o700 });
-      await appendFile(runs, `${JSON.stringify(run)}\n`);
-    },
-    catch: (error) => new Tool.Error({ message: `guard could not append ${runs}: ${String(error)}` }),
-  });
-}
-
 function prune(now: number) {
   for (const [key, held] of pushes) if (now - held.time > ttl) pushes.delete(key);
 }
@@ -63,20 +51,14 @@ function prune(now: number) {
 function describe(event: { agent: string; tools: Record<string, { description: string }> }) {
   return Effect.sync(() => {
     const { shell, webfetch } = event.tools;
-    const restricted = readOnly(event.agent);
-    if (webfetch && restricted) {
+    if (webfetch && publicWeb(event.agent)) {
       const scripts = event.tools.execute
         ? " or one Code Mode script calling `tools.web.fetch` that keeps only excerpts"
         : "";
       webfetch.description = `${webfetch.description} To fetch several URLs, batch them as parallel webfetch calls in one message${scripts}.`;
     }
     if (!shell) return;
-    shell.description = `${shell.description} Calls in one message run in parallel, so read a command's output file in a later message.`;
-    if (!restricted) {
-      shell.description = `${shell.description} The shell is zsh: an unquoted \`$var\` expands to one word, so pass lists as arrays. Delete files with \`trash -- <path>\`; \`rm\` works only on paths inside \`${temp}/\`.`;
-      return;
-    }
-    shell.description = `${shell.description} Commands run offline in a sandbox; write only under \`$OPENCODE_SCRATCH\`, where \`tmp/\` and \`cache/\` are mutable and files at the root cannot be deleted.`;
+    shell.description = `${shell.description} Calls in one message run in parallel, so read a command's output file in a later message. The shell is zsh: an unquoted \`$var\` expands to one word, so pass lists as arrays. Write temporary files under \`${temp}/\`, and delete files with \`trash -- <path>\`; \`rm\` works only on paths inside \`${temp}/\`.`;
   });
 }
 
@@ -197,7 +179,7 @@ export default Plugin.define({
         editor.update("webfetch", (tool) => {
           const execute = tool.execute;
           tool.execute = (input, context) =>
-            readOnly(context.agent)
+            publicWeb(context.agent)
               ? fetch(
                   { ...(input as Request), format: (input as Partial<Request>).format ?? "markdown" },
                   context,
@@ -240,50 +222,16 @@ export default Plugin.define({
               input: event.input,
               agent: event.agent,
               directory: base,
-              session: event.sessionID,
             }),
           );
           if ("problem" in result) return yield* new Tool.Error({ message: result.problem });
           if (result.input) Object.assign(event.input as Record<string, unknown>, result.input);
-          const restricted = readOnly(event.agent);
-          if (restricted && event.tool === "x") {
-            const session = yield* ctx.session.get({ sessionID: event.sessionID }).pipe(Effect.orDie);
-            return yield* record({
-              time: new Date().toISOString(),
-              phase: "admitted",
-              tool: "x",
-              callID: event.id,
-              messageID: event.messageID,
-              sessionID: event.sessionID,
-              parentID: session.parentID,
-              agent: event.agent,
-              requested: text(event.input, "brief"),
-            });
-          }
           if (event.tool !== "shell" || !text(event.input, "command")) return;
-          if (!restricted) {
-            const now = Date.now();
-            prune(now);
-            if (result.push) {
-              pushes.set(`${event.sessionID} ${event.messageID} ${event.id}`, { reason: result.push, time: now });
-            }
-            return;
+          const now = Date.now();
+          prune(now);
+          if (result.push) {
+            pushes.set(`${event.sessionID} ${event.messageID} ${event.id}`, { reason: result.push, time: now });
           }
-          if (!result.cage) return;
-          const session = yield* ctx.session.get({ sessionID: event.sessionID }).pipe(Effect.orDie);
-          yield* record({
-            time: new Date().toISOString(),
-            phase: "caged",
-            tool: "shell",
-            callID: event.id,
-            messageID: event.messageID,
-            sessionID: event.sessionID,
-            parentID: session.parentID,
-            agent: event.agent,
-            workdir: result.cage.workdir,
-            scratch: result.cage.scratch,
-            requested: result.cage.command,
-          });
         }),
       );
 
@@ -298,12 +246,12 @@ export default Plugin.define({
           const key = event.source && `${event.sessionID} ${event.source.messageID} ${event.source.id}`;
           if (
             event.action === "webfetch" &&
-            readOnly(event.agent) &&
+            publicWeb(event.agent) &&
             !(event.metadata && fetches.has(event.metadata))
           ) {
             event.effect = "deny";
             event.message =
-              "read-only agents fetch through the `webfetch` tool, or `tools.web.fetch` in Code Mode scripts; the global `fetch()` is denied for them";
+              "this agent fetches through the `webfetch` tool, or `tools.web.fetch` in Code Mode scripts; the global `fetch()` is denied";
             return;
           }
           // Keep the record: an "always" reply re-evaluates pending requests.
@@ -314,17 +262,10 @@ export default Plugin.define({
         }),
       );
 
-      yield* ctx.tool.hook("execute.after", (event) => {
-        if (event.tool === "shell") pushes.delete(`${event.sessionID} ${event.messageID} ${event.id}`);
-        if ((event.tool !== "shell" && event.tool !== "x") || !readOnly(event.agent)) return Effect.void;
-        return record({
-          time: new Date().toISOString(),
-          phase: "returned",
-          tool: event.tool,
-          callID: event.id,
-          sessionID: event.sessionID,
-          status: event.status,
-        }).pipe(Effect.ignore);
-      });
+      yield* ctx.tool.hook("execute.after", (event) =>
+        Effect.sync(() => {
+          if (event.tool === "shell") pushes.delete(`${event.sessionID} ${event.messageID} ${event.id}`);
+        }),
+      );
     }),
 });

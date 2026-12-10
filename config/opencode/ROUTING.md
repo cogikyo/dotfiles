@@ -176,7 +176,7 @@ It's a fast, cheap lead, not the source of truth, so read what it points at befo
 
 ### ㊌Build
 
-Builders write in their own lanes and run uncaged: shell, network, and edits.
+Builders write in their own lanes: shell, network, and edits.
 Its brief points it at that agent's prompt for the lens, and says whether it may write.
 Building depends most on context, so the orchestrator picks per task from these defaults.
 
@@ -193,7 +193,7 @@ A strong first draft can save a redesign, so suggesting it otherwise is fine.
 If the user requested Fable and it's unavailable, wait.
 
 - `build/general`: the default, for a bounded task you already understand, at `high`.
-  - General can stand in for a scout, reviewer, or verifier that hits its sandbox.
+  - General can stand in for a scout, reviewer, or verifier that needs repo writes.
 - `build/scribe`: prose, docs, and comments, even inside a larger build, often at `medium`.
   - Opus follows the prose rules best.
   - For a large document, Neon can draft and Opus then cuts it down.
@@ -273,12 +273,12 @@ Keep required tests, rendered checks, and Ship verification in either mode.
 
 ### Limits
 
-**Caged shells:** scouts and reviewers have no network or credentials.
-`verify/browser` has no shell, and the other verifiers run uncaged.
-Commands that touch a running system or the network go to `verify/general` or `verify/test`.
+**Shell limits:** `scout/web` and `verify/browser` have no shell.
+Scouts, reviewers, and verifiers edit only under `/tmp/opencode/` (decide edits nothing).
+Native reads stay off hidden secrets.
 
-- When a caged child names a check it couldn't run, run it yourself or send it to `verify/general`.
-  - Send it to a builder when it also needs to write.
+- When a child names a check it shouldn't run, run it yourself or send it to `verify/general`.
+  - Send it to a builder when it also needs repo writes.
 
 **Launching:** only Collab launches children, except four agents that launch one-shot helpers.
 

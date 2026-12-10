@@ -10,10 +10,9 @@ const repoRoot = path.resolve(pluginsDir, "../../..");
 const opencodeDir = path.resolve(pluginsDir, "..");
 
 const driverHead = `
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { cages, ownerEnv } from "./plugins/gemini/agy.ts";
-import { check, plan } from "./plugins/gemini/calls.ts";
+import { ownerEnv, rewrites } from "./plugins/gemini/agy.ts";
 import { Gate } from "./plugins/gemini/gate.ts";
 import { Transcript } from "./plugins/gemini/transcript.ts";
 import { secrets } from "./plugins/guard/paths.ts";
@@ -25,34 +24,25 @@ const hookPath = path.join(import.meta.dir, "plugins", "gemini", "hook.ts");
 const pathsFile = path.join(import.meta.dir, "plugins", "guard", "paths.ts");
 const bun = Bun.which("bun")!;
 
-const snap = async () => {
-  const list = secrets();
-  const steps = plan({ toolCallId: "snap", name: "run_command", rawInput: { CommandLine: "echo ok" } }, owner);
-  if ("refuse" in steps) throw new Error(steps.refuse);
-  const checked = await check(steps, owner);
-  if ("refuse" in checked || !checked.overwrite) throw new Error("expected caged overwrite");
-  return { list, overwrite: checked.overwrite };
-};
-
 writeFileSync(path.join(store, "opencode.db"), "fixture");
-const base = await snap();
+const base = secrets();
 for (const suffix of ["-wal", "-shm"]) writeFileSync(path.join(store, "opencode.db" + suffix), "fixture");
-const withSidecars = await snap();
+const withSidecars = secrets();
 for (const suffix of ["-wal", "-shm"]) rmSync(path.join(store, "opencode.db" + suffix));
-const withoutSidecars = await snap();
+const withoutSidecars = secrets();
 
-const ordered = base.list.join("\\n") === base.list.toSorted().join("\\n");
-const unique = new Set(base.list).size === base.list.length;
+const ordered = base.join("\\n") === base.toSorted().join("\\n");
+const unique = new Set(base).size === base.length;
 const sidecarsStable =
   JSON.stringify(base) === JSON.stringify(withSidecars) &&
   JSON.stringify(withSidecars) === JSON.stringify(withoutSidecars);
 const dbNamesPresent = ["opencode.db", "opencode.db-wal", "opencode.db-shm"].every((name) =>
-  base.list.includes(path.join(store, name)),
+  base.includes(path.join(store, name)),
 );
 
-async function runHook(id: string, name: string, args: Record<string, unknown>) {
+async function runHook(id: string, name: string, args: Record<string, unknown>, agent = owner.agent) {
   const proc = Bun.spawn([bun, "--config=/dev/null", "--no-env-file", hookPath], {
-    env: { ...process.env, [ownerEnv]: JSON.stringify(owner) },
+    env: { ...process.env, [ownerEnv]: JSON.stringify({ ...owner, agent }) },
     stdin: new Blob([JSON.stringify({ toolCall: { id, name, args } })]),
     stdout: "pipe",
     stderr: "pipe",
@@ -63,16 +53,16 @@ async function runHook(id: string, name: string, args: Record<string, unknown>) 
     proc.exited,
   ]);
   if (proc.exitCode !== 0) throw new Error("hook failed: " + stderr);
-  return JSON.parse(stdout) as { decision: string; overwrite?: { CommandLine?: string }; reason?: string };
+  return JSON.parse(stdout) as { decision: string; overwrite?: { CommandLine?: string; Path?: string }; reason?: string };
 }
 `;
 
 const driverBody = `
 let rejectPermission = false;
-const sources: { messageID: string; id: string }[] = [];
+const grants: { action: string; resources: string[]; source: { messageID: string; id: string } }[] = [];
 const permission = {
-  assert: async (input: { source: { messageID: string; id: string } }) => {
-    sources.push(input.source);
+  assert: async (input: { action: string; resources: string[]; source: { messageID: string; id: string } }) => {
+    grants.push(input);
     if (rejectPermission) throw new Error("denied by policy");
   },
   list: async () => [],
@@ -97,46 +87,104 @@ const noopCatalog = async () =>
   ]) as unknown as Awaited<ReturnType<ConstructorParameters<typeof Gate>[3]>>;
 
 const gate = new Gate(permission, owner, new Transcript(() => {}), noopCatalog, Promise.resolve("msg_test"));
-const callFor = (id: string, cmd = "echo ok") => ({
+const shellCall = (id: string, cmd = "echo ok") => ({
   sessionUpdate: "tool_call",
   toolCallId: id,
   name: "run_command",
   rawInput: { CommandLine: cmd },
 });
+const readCall = (id: string, target: string) => ({
+  sessionUpdate: "tool_call",
+  toolCallId: id,
+  name: "read_file",
+  rawInput: { Path: target },
+});
 
-const h1 = await runHook("call_1", "run_command", { CommandLine: "echo ok" });
-const beforeEditHasSecret = Boolean(h1.overwrite?.CommandLine?.includes("papercut-live-secret"));
-const beforeEditAllowed = await gate.judge(callFor("call_1"));
+const ghDir = path.join(home, ".config", "gh");
+mkdirSync(ghDir, { recursive: true });
+const ghFile = path.join(ghDir, "hosts.yml");
+writeFileSync(ghFile, "token: secret");
 
-// Simulate a live hide-policy edit on disk while the same Gate instance stays cached in memory.
-const originalPaths = readFileSync(pathsFile, "utf8");
-const editedPaths = originalPaths.replace('".ssh",', '".ssh",\\n  ".config/papercut-live-secret",');
-if (editedPaths === originalPaths) throw new Error("failed to patch fixture paths.ts");
-writeFileSync(pathsFile, editedPaths);
-
-const h2 = await runHook("call_2", "run_command", { CommandLine: "echo ok" });
-const afterEditHasSecret = Boolean(h2.overwrite?.CommandLine?.includes("papercut-live-secret"));
-const afterEditAllowed = await gate.judge(callFor("call_2"));
-
-const missingAllowed = await gate.judge(callFor("call_3"));
-const missingReason = gate.take().join("\\n");
-
-mkdirSync(cages, { recursive: true });
-writeFileSync(path.join(cages, "call_4"), JSON.stringify({ CommandLine: "echo ok" }));
-const differsAllowed = await gate.judge(callFor("call_4"));
-const differsReason = gate.take().join("\\n");
-const differsMarkerRemoved = !existsSync(path.join(cages, "call_4"));
-
-await runHook("call_5", "run_command", { CommandLine: "echo ok" });
-rejectPermission = true;
-const permissionRejectAllowed = await gate.judge(callFor("call_5"));
-gate.take();
-rejectPermission = false;
+const writeTarget = "/tmp/opencode/gemini-gate-test-note.txt";
+const cdCmd = "cd /tmp/opencode && echo ok";
+const agentsFile = path.join(owner.directory, "AGENTS.md");
+const linkPath = path.join(home, "agents-link.md");
+symlinkSync(agentsFile, linkPath);
 
 const secretDir = path.join(home, ".config", "papercut-live-secret");
 mkdirSync(secretDir, { recursive: true });
 const secretFile = path.join(secretDir, "token.txt");
 writeFileSync(secretFile, "secret");
+
+const [
+  scoutWebShell,
+  browserShell,
+  plainShellHook,
+  rmHook,
+  commitHook,
+  ghReadHook,
+  writeHook,
+  cdHook,
+  symlinkHook,
+  beforeEditHook,
+] = await Promise.all([
+  runHook("call_sw", "run_command", { CommandLine: "echo ok" }, "scout/web"),
+  runHook("call_vb", "run_command", { CommandLine: "echo ok" }, "verify/browser"),
+  runHook("call_plain", "run_command", { CommandLine: "echo ok" }),
+  runHook("call_rm", "run_command", { CommandLine: "rm -rf /home/cullyn/x" }),
+  runHook("call_commit", "run_command", { CommandLine: "git commit -m x" }),
+  runHook("call_gh", "read_file", { Path: ghFile }),
+  runHook("call_write", "write_file", { Path: writeTarget, Content: "note" }),
+  runHook("call_cd_ok", "run_command", { CommandLine: cdCmd }),
+  runHook("call_sym", "read_file", { Path: linkPath }),
+  runHook("call_live_1", "read_file", { Path: secretFile }),
+]);
+
+const [
+  plainShellAllowed,
+  rmAllowed,
+  commitAllowed,
+  ghReadAllowed,
+  writeAllowed,
+  cdAllowed,
+  symlinkAllowed,
+  beforeEditAllowed,
+] = await Promise.all([
+  gate.judge(shellCall("call_plain", "echo ok")),
+  gate.judge(shellCall("call_rm", "rm -rf /home/cullyn/x")),
+  gate.judge(shellCall("call_commit", "git commit -m x")),
+  gate.judge(readCall("call_gh", ghFile)),
+  gate.judge({
+    sessionUpdate: "tool_call",
+    toolCallId: "call_write",
+    name: "write_file",
+    rawInput: { Path: writeTarget, Content: "note" },
+  }),
+  gate.judge(shellCall("call_cd_ok", cdCmd)),
+  gate.judge(readCall("call_sym", linkPath)),
+  gate.judge(readCall("call_live_1", secretFile)),
+]);
+const preEditReasons = gate.take().join("\\n");
+const writeActions = grants.filter((grant) => grant.source.id === "call_write").map((grant) => grant.action);
+
+const missingAllowed = await gate.judge(shellCall("call_cd_missing", cdCmd));
+const missingReason = gate.take().join("\\n");
+
+mkdirSync(rewrites, { recursive: true });
+writeFileSync(path.join(rewrites, "call_cd_differs"), JSON.stringify({ CommandLine: "echo wrong" }));
+const differsAllowed = await gate.judge(shellCall("call_cd_differs", cdCmd));
+const differsReason = gate.take().join("\\n");
+const differsMarkerRemoved = !existsSync(path.join(rewrites, "call_cd_differs"));
+
+const originalPaths = readFileSync(pathsFile, "utf8");
+const editedPaths = originalPaths.replace('".ssh",', '".ssh",\\n  ".config/papercut-live-secret",');
+if (editedPaths === originalPaths) throw new Error("failed to patch fixture paths.ts");
+writeFileSync(pathsFile, editedPaths);
+
+const afterEditHook = await runHook("call_live_2", "read_file", { Path: secretFile });
+const afterEditAllowed = await gate.judge(readCall("call_live_2", secretFile));
+const afterEditReason = gate.take().join("\\n");
+
 const grep = { pattern: "secret", path: secretFile };
 const bridgedApproved = await gate.judge({
   sessionUpdate: "tool_call",
@@ -148,73 +196,75 @@ if (!bridgedApproved) throw new Error("expected bridged approval before call che
 const bridgedResult = await gate.call("grep", grep);
 const bridgedReason = bridgedResult.content.map((item) => (item.type === "text" ? item.text : "")).join("\\n");
 
-const readFor = (id: string) => ({
-  sessionUpdate: "tool_call",
-  toolCallId: id,
-  name: "read_file",
-  rawInput: { Path: path.join(owner.directory, "AGENTS.md") },
-});
-const plainReadAllowed = await gate.judge(readFor("call_8"));
+rejectPermission = true;
+const permissionRejectAllowed = await gate.judge(shellCall("call_5", "echo ok"));
 gate.take();
-const plainReadSources = sources.filter((source) => source.id === "call_8");
+rejectPermission = false;
 
-const plainGrep = { pattern: "Dotfiles", path: path.join(owner.directory, "AGENTS.md") };
+const plainReadAllowed = await gate.judge(readCall("call_8", agentsFile));
+gate.take();
+const plainReadSources = grants.filter((grant) => grant.source.id === "call_8").map((grant) => grant.source);
+
+const plainGrep = { pattern: "Dotfiles", path: agentsFile };
 const bridge = (id: string) => ({ sessionUpdate: "tool_call", toolCallId: id, name: "mcp_opencode_grep", rawInput: plainGrep });
 const plainGrepApproved = await gate.judge(bridge("call_11"));
 const plainGrepResult = await gate.call("grep", plainGrep);
 const plainGrepContexts = contexts.map((context) => context.messageID);
 
 const unstamped = new Gate(permission, owner, new Transcript(() => {}), noopCatalog, undefined);
-const unstampedReadAllowed = await unstamped.judge(readFor("call_12"));
+const unstampedReadAllowed = await unstamped.judge(readCall("call_12", agentsFile));
 const unstampedReadReason = unstamped.take().join("\\n");
 const unstampedGrepApproved = await unstamped.judge(bridge("call_13"));
 const unstampedGrepReason = unstamped.take().join("\\n");
 await unstamped.call("grep", plainGrep);
 const unstampedGrepRan = contexts.length !== plainGrepContexts.length;
-writeFileSync(path.join(cages, "call_9"), JSON.stringify({ Path: "/etc/hostname" }));
-const unexpectedAllowed = await gate.judge(readFor("call_9"));
+
+writeFileSync(path.join(rewrites, "call_9"), JSON.stringify({ Path: "/etc/hostname" }));
+const unexpectedAllowed = await gate.judge(readCall("call_9", agentsFile));
 const unexpectedReason = gate.take().join("\\n");
-writeFileSync(path.join(cages, "call_10"), "{}", { mode: 0o000 });
-const unreadableAllowed = await gate.judge(readFor("call_10"));
+writeFileSync(path.join(rewrites, "call_10"), "{}", { mode: 0o000 });
+const unreadableAllowed = await gate.judge(readCall("call_10", agentsFile));
 gate.take();
 
 writeFileSync(pathsFile, "export const broken = (;");
-const brokenAllowed = await gate.judge(callFor("call_7"));
+const brokenAllowed = await gate.judge(shellCall("call_7", "echo ok"));
 const brokenCheckerReason = gate.take().join("\\n");
 
 console.log(
   JSON.stringify({
-    ordered,
-    unique,
-    sidecarsStable,
-    dbNamesPresent,
-    beforeEditAllowed,
-    beforeEditHasSecret,
-    afterEditHasSecret,
-    afterEditAllowed,
-    missingRefused: !missingAllowed,
-    missingReason,
-    differsRefused: !differsAllowed,
-    differsReason,
-    differsMarkerRemoved,
+    secrets: { ordered, unique, sidecarsStable, dbNamesPresent },
+    denied: { scoutWeb: scoutWebShell, browser: browserShell },
+    shell: {
+      plain: [plainShellHook.decision, plainShellHook.overwrite, plainShellAllowed],
+      rm: [rmHook.decision, !rmAllowed],
+      commit: [commitHook.decision, !commitAllowed],
+      cd: [cdHook.overwrite, cdAllowed],
+    },
+    reads: {
+      gh: [ghReadHook.decision, !ghReadAllowed],
+      symlink: [symlinkHook.overwrite, symlinkAllowed],
+      before: [beforeEditHook.decision, beforeEditAllowed],
+      after: [afterEditHook.decision, !afterEditAllowed, afterEditReason],
+      plain: [plainReadAllowed, plainReadSources],
+    },
+    preEditReasons,
+    write: [writeHook.decision, writeAllowed, writeActions],
+    markers: {
+      missing: [!missingAllowed, missingReason],
+      differs: [!differsAllowed, differsReason, differsMarkerRemoved],
+      unexpected: [!unexpectedAllowed, unexpectedReason],
+      unreadable: !unreadableAllowed,
+    },
+    bridged: {
+      blocked: [Boolean(bridgedResult.isError), bridgedReason],
+      plain: [plainGrepApproved, Boolean(plainGrepResult.isError), plainGrepContexts],
+    },
+    unstamped: {
+      read: [!unstampedReadAllowed, unstampedReadReason],
+      grep: [!unstampedGrepApproved, unstampedGrepReason, unstampedGrepRan],
+    },
     permissionRejectRefused: !permissionRejectAllowed,
-    bridgedEditBlocked: Boolean(bridgedResult.isError),
-    bridgedReason,
-    plainReadAllowed,
-    plainReadSources,
-    plainGrepApproved,
-    plainGrepFailed: Boolean(plainGrepResult.isError),
-    plainGrepContexts,
-    unstampedReadRefused: !unstampedReadAllowed,
-    unstampedReadReason,
-    unstampedGrepRefused: !unstampedGrepApproved,
-    unstampedGrepReason,
-    unstampedGrepRan,
-    unexpectedRefused: !unexpectedAllowed,
-    unexpectedReason,
-    unreadableRefused: !unreadableAllowed,
-    brokenCheckerRefused: !brokenAllowed,
-    brokenCheckerReason,
+    broken: [!brokenAllowed, brokenCheckerReason],
   }),
 );
 `;
@@ -264,41 +314,48 @@ function runIsolatedProbe(): Record<string, unknown> {
   }
 }
 
-describe("gemini caged shell handshake", () => {
-  test("canonicalizes secrets across sidecar churn, stays aligned across live hide edits, and fails closed", () => {
+describe("gemini guard handshake", () => {
+  test("enforces unified shell rules, confines reads across live edits, checks edit permissions, and validates rewrite markers", () => {
     const result = runIsolatedProbe();
-    expect(result.ordered).toBe(true);
-    expect(result.unique).toBe(true);
-    expect(result.sidecarsStable).toBe(true);
-    expect(result.dbNamesPresent).toBe(true);
-    expect(result.beforeEditAllowed).toBe(true);
-    expect(result.beforeEditHasSecret).toBe(false);
-    expect(result.afterEditHasSecret).toBe(true);
-    expect(result.afterEditAllowed).toBe(true);
-    expect(result.missingRefused).toBe(true);
-    expect(String(result.missingReason)).toContain("left no record of rewriting this call for guard");
-    expect(result.differsRefused).toBe(true);
-    expect(String(result.differsReason)).toContain("rewrote this call differently than guard requires now");
-    expect(result.differsMarkerRemoved).toBe(true);
+    expect(result.secrets).toEqual({ ordered: true, unique: true, sidecarsStable: true, dbNamesPresent: true });
+    expect(result.denied).toEqual({
+      scoutWeb: { decision: "deny", reason: "`scout/web` cannot run shell commands" },
+      browser: { decision: "deny", reason: "`verify/browser` cannot run shell commands" },
+    });
+    expect(result.shell).toEqual({
+      plain: ["force_ask", null, true],
+      rm: ["deny", true],
+      commit: ["deny", true],
+      cd: [{ CommandLine: "cd -- '/tmp/opencode' && echo ok" }, true],
+    });
+    expect(result.reads).toEqual({
+      gh: ["deny", true],
+      symlink: [{ Path: path.join(repoRoot, "AGENTS.md") }, true],
+      before: ["force_ask", true],
+      after: ["deny", true, expect.stringContaining("hidden from agents")],
+      plain: [true, [{ type: "tool", messageID: "msg_test", id: "call_8" }]],
+    });
+    expect(String(result.preEditReasons)).toContain("/tmp/opencode/");
+    expect(String(result.preEditReasons)).toContain("children may not run `git commit`");
+    expect(String(result.preEditReasons)).toContain("hidden from agents");
+    expect(result.write).toEqual(["force_ask", true, ["external_directory", "edit"]]);
+    expect(result.markers).toEqual({
+      missing: [true, expect.stringContaining("left no record of rewriting this call for guard")],
+      differs: [true, expect.stringContaining("rewrote this call differently than guard requires now"), true],
+      unexpected: [true, expect.stringContaining("rewrote this call differently than guard requires now")],
+      unreadable: true,
+    });
+    expect(result.bridged).toEqual({
+      blocked: [true, expect.stringContaining("hidden from agents")],
+      plain: [true, false, ["msg_test"]],
+    });
+    expect(result.unstamped).toEqual({
+      read: [true, expect.stringContaining("no assistant message for this request")],
+      grep: [true, expect.stringContaining("no assistant message for this request"), false],
+    });
     expect(result.permissionRejectRefused).toBe(true);
-    expect(result.bridgedEditBlocked).toBe(true);
-    expect(String(result.bridgedReason)).toContain("hidden from read-only agents");
-    expect(result.plainReadAllowed).toBe(true);
-    expect(result.plainReadSources).toEqual([{ type: "tool", messageID: "msg_test", id: "call_8" }]);
-    expect(result.plainGrepApproved).toBe(true);
-    expect(result.plainGrepFailed).toBe(false);
-    expect(result.plainGrepContexts).toEqual(["msg_test"]);
-    expect(result.unstampedReadRefused).toBe(true);
-    expect(String(result.unstampedReadReason)).toContain("no assistant message for this request");
-    expect(result.unstampedGrepRefused).toBe(true);
-    expect(String(result.unstampedGrepReason)).toContain("no assistant message for this request");
-    expect(result.unstampedGrepRan).toBe(false);
-    expect(result.unexpectedRefused).toBe(true);
-    expect(String(result.unexpectedReason)).toContain("rewrote this call differently than guard requires now");
-    expect(result.unreadableRefused).toBe(true);
-    expect(result.brokenCheckerRefused).toBe(true);
-    expect(String(result.brokenCheckerReason)).toContain("guard check failed");
-  });
+    expect(result.broken).toEqual([true, expect.stringContaining("guard check failed")]);
+  }, 15_000);
 });
 
 describe("gemini step message", () => {

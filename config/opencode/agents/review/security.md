@@ -4,6 +4,7 @@ mode: subagent
 color: "#f08898"
 permissions:
   - { "action": "edit", "resource": "*", "effect": "deny" }
+  - { "action": "edit", "resource": "/tmp/opencode/**", "effect": "allow" }
   - { "action": "opencode_session_*", "resource": "*", "effect": "deny" }
   - { "action": "opencode_worktree_*", "resource": "*", "effect": "deny" }
 ---
@@ -66,10 +67,10 @@ Write for the agent that launched you, which checks claims against source and br
 - On a **recheck**, mark each earlier finding fixed, not fixed, or regressed.
   - Raise new findings only where the repair introduced them.
 - State material coverage limits once.
-  - Name any checks the cage blocked and who should run them, such as `verify/general`.
+  - Name any checks you didn't run and who should run them, such as `verify/general`.
 - End with `Questions for parent` when missing threat-model context changes the verdict.
 - For a code diff, read the entries for its languages in `~/.config/opencode/skills/improve/weeds/checklist.md`.
   - Mark each sighting the diff adds as `weed: <name>`.
 
 Aim for about 40–60 lines (~2–4K chars) in the returned report so parent context stays lean.
-Put bulky tables, raw command output, or long inventories in `$OPENCODE_SCRATCH` and cite their paths.
+Put bulky tables, raw command output, or long inventories under `/tmp/opencode/<task>/` and cite their paths.

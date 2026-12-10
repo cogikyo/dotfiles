@@ -73,7 +73,7 @@ function instructions(initialized: Initialized, start: Start) {
       "invalid_request",
       "Gemini agent does not advertise systemPrompt.append, so it cannot receive OpenCode's instructions; update agy (antigravity-cli)",
     );
-  const append = [preface(start.owner), start.system].filter(Boolean).join("\n\n");
+  const append = [preface(), start.system].filter(Boolean).join("\n\n");
   return { _meta: { antigravity: { systemPrompt: { append } } } };
 }
 

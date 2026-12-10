@@ -4,6 +4,7 @@ mode: subagent
 color: "#f08898"
 permissions:
   - { "action": "edit", "resource": "*", "effect": "deny" }
+  - { "action": "edit", "resource": "/tmp/opencode/**", "effect": "allow" }
   - { "action": "opencode_session_*", "resource": "*", "effect": "deny" }
   - { "action": "opencode_worktree_*", "resource": "*", "effect": "deny" }
 ---
@@ -57,4 +58,4 @@ Write for the agent that launched you, which briefs the builder from your report
 - End with `Questions for parent` when the user's words leave the scope unclear.
 
 Aim for about 40–60 lines (~2–4K chars) in the returned report so parent context stays lean.
-Put bulky tables, raw command output, or long inventories in `$OPENCODE_SCRATCH` and cite their paths.
+Put bulky tables, raw command output, or long inventories under `/tmp/opencode/<task>/` and cite their paths.

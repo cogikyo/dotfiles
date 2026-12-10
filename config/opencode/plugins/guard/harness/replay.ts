@@ -16,14 +16,14 @@ for (const { a: agent, c: command, w: dir = cwd } of history) {
   s.calls++;
   let old;
   try {
-    old = verdict(base.inspect(command, agent, dir), agent);
+    old = verdict(base.inspect(command, agent, dir));
   } catch {
     s.errors++;
     continue;
   }
   let now;
   try {
-    now = verdict(current.inspect(command, agent, dir), agent);
+    now = verdict(current.inspect(command, agent, dir));
   } catch (error) {
     now = `deny THROW ${String(error)}`;
   }

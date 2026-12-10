@@ -11,7 +11,7 @@ import type {
   LanguageModelV3Usage,
 } from "@ai-sdk/provider";
 import type { Plugin } from "@opencode/plugin";
-import { scratch } from "../guard/paths.ts";
+import { temp } from "../guard/paths.ts";
 import { Gate, type Owner } from "./gate.ts";
 import { budget, plan, type Plan } from "./history.ts";
 import { add, failure, Session, type Result, type Usage } from "./session.ts";
@@ -163,7 +163,7 @@ export class Gemini implements LanguageModelV3 {
 }
 
 function spilled(session: Session, conversation: Plan, owner: Owner) {
-  const file = path.join(scratch, owner.session ?? session.id, "output", `prompt-${randomUUID()}.txt`);
+  const file = path.join(temp, "output", owner.session ?? session.id, `prompt-${randomUUID()}.txt`);
   return spill(session.resumed ? conversation.next : conversation.full, file, budget, "prompt");
 }
 

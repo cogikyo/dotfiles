@@ -1,3 +1,3 @@
 package binaries
 
-var Names = []string{"dctl", "hyprd", "ewwd", "newtab", "keys", "src", "cage"}
+var Names = []string{"dctl", "hyprd", "ewwd", "newtab", "keys", "src"}

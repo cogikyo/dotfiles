@@ -100,7 +100,6 @@ const wrappers: Record<string, number> = {
   builtin: 0,
   nohup: 0,
   setsid: 0,
-  cage: 2,
   exec: 0,
   nice: 0,
   stdbuf: 0,

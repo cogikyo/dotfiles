@@ -1,5 +1,5 @@
 ---
-description: "Default verifier when the right check isn't clear: settles a stated claim with the cheapest strong evidence from local or upstream source, public docs, or a command run; uncaged, never edits the repository."
+description: "Default verifier when the right check isn't clear: settles a stated claim with the cheapest strong evidence from local or upstream source, public docs, or a command run; never edits the repository."
 mode: subagent
 color: "#5fc976"
 permissions:

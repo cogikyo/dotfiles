@@ -5,7 +5,6 @@ import path from "node:path";
 import { profile } from "../gemini/agy.ts";
 
 export const home = homedir();
-export const scratch = path.join(home, ".local/state/opencode/scratch");
 export const brain = path.join(profile, "antigravity-cli", "brain");
 export const kept = [brain];
 export const temp = "/tmp/opencode";
@@ -71,7 +70,6 @@ const fixed = [
   "downloads/Addrawtech CAPI Firing - Sheet1.csv",
 ].map((secret) => path.join(home, secret));
 const system = ["/proc", "/sys", "/dev"];
-export const churned = new Set(["tmp", "cache"]);
 const maxLinks = 40;
 
 function absent(error: unknown) {
@@ -127,17 +125,7 @@ export function within(child: string, parent: string) {
   return child === parent || child.startsWith(parent === "/" ? "/" : `${parent}/`);
 }
 
-function churn(target: string, roots: string[]) {
-  return roots.some((root) => {
-    if (!within(target, root) || target === root) return false;
-    const [, dir] = path.relative(root, target).split(path.sep);
-    return churned.has(dir);
-  });
-}
-
 type Secret = { path: string; kept: string[] };
-
-type Fence = { hidden: Secret[]; roots: string[] };
 
 function forms(secret: string) {
   try {
@@ -152,27 +140,25 @@ function forms(secret: string) {
   }
 }
 
-function fence(): Fence {
-  const hidden = secrets().flatMap((secret) => {
+function fence(): Secret[] {
+  return secrets().flatMap((secret) => {
     const inner = kept.filter((keep) => keep !== secret && within(keep, secret));
     return [secret, ...forms(secret)].map((form) => ({
       path: form,
       kept: inner.map((keep) => path.join(form, path.relative(secret, keep))),
     }));
   });
-  const real = canonical(scratch);
-  return { hidden, roots: real && real !== scratch ? [scratch, real] : [scratch] };
 }
 
-function hides(rules: Fence, target: string) {
-  return rules.hidden.some(
+function hides(hidden: Secret[], target: string) {
+  return hidden.some(
     (secret) =>
       within(target, secret.path) && !secret.kept.some((keep) => within(target, keep) || within(keep, target)),
   );
 }
 
 export function screen() {
-  const rules = fence();
+  const hidden = fence();
   return (target: string) => {
     let real: string;
     try {
@@ -180,24 +166,19 @@ export function screen() {
     } catch {
       return true;
     }
-    return [target, real].some((form) => hides(rules, form));
+    return [target, real].some((form) => hides(hidden, form));
   };
 }
 
-function refusal(target: string, rules: Fence) {
+function refusal(target: string, hidden: Secret[]) {
   if (system.some((dir) => within(target, dir))) return `${target} is under /proc, /sys, or /dev`;
-  if (churn(target, rules.roots)) {
-    return `${target} is under a session scratch tmp/ or cache/ directory, whose entries can be swapped while a host tool reads them; read it through the shell with cat or sed -n, or copy it to a new name at the scratch root and read that (overwriting an existing root file fails)`;
-  }
-  if (hides(rules, target)) return `${target} is hidden from read-only agents`;
+  if (hides(hidden, target)) return `${target} is hidden from agents`;
   return undefined;
 }
 
-function sweep(target: string, rules: Fence) {
+function sweep(target: string) {
   if (target === home) return `${target} is the home directory`;
-  if (rules.roots.some((root) => within(root, target) || path.dirname(target) === root)) {
-    return `${target} contains session scratch tmp/ or cache/ directories`;
-  }
+  if (within(home, target)) return `${target} contains the home directory`;
   return undefined;
 }
 
@@ -212,19 +193,19 @@ export function tilde(target: string) {
 
 export async function confine(target: string, base: string, recursive: boolean) {
   const lexical = path.resolve(base, expand(target));
-  const rules = fence();
+  const hidden = fence();
   const check = (candidate: string) => {
-    const reason = refusal(candidate, rules) ?? (recursive ? sweep(candidate, rules) : undefined);
+    const reason = refusal(candidate, hidden) ?? (recursive ? sweep(candidate) : undefined);
     if (reason) throw new Error(reason);
   };
   check(lexical);
-  const resolved = await trace(lexical, rules);
+  const resolved = await trace(lexical, hidden);
   check(resolved);
   if ((await realpath(lexical)) !== resolved) throw new Error(`${lexical} changed while it was being resolved`);
   return resolved;
 }
 
-async function trace(lexical: string, rules: Fence) {
+async function trace(lexical: string, hidden: Secret[]) {
   const pending = lexical.split(path.sep).filter(Boolean);
   let current = "/";
   let links = 0;
@@ -232,7 +213,7 @@ async function trace(lexical: string, rules: Fence) {
     const part = pending.shift() as string;
     if (part === ".") continue;
     const next = part === ".." ? path.dirname(current) : path.join(current, part);
-    const reason = refusal(next, rules);
+    const reason = refusal(next, hidden);
     if (reason) throw new Error(reason);
     if (part === ".." || !(await lstat(next)).isSymbolicLink()) {
       current = next;

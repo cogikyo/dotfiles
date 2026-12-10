@@ -42,12 +42,10 @@ Run `../../git/worktrees/landed.sh <worktree>`; on exit 0, remove the worktree a
 
 Run [cleanup.sql](cleanup.sql) unchanged through `tools.opencode.sessions` inside `execute` with `query: "sql"`, `?1` = root session ID and `?2` = now − 3 days in epoch milliseconds.
 Select existing `/tmp/opencode/<name>` paths with `shared = 0`; keep `shared = 1` paths and any of unclear ownership without asking (`REFUSALS` hides sessions from the shared check).
-Add `~/.local/state/opencode/scratch/<sessionID>/` for each session in the tree.
-Keep both scratch roots and the shared `runs.jsonl`.
-Keep any scratch or `/tmp/opencode` path that `grep -r` finds cited in `/home/cullyn/cogikyo/docs/`, including the containing directory selected for deletion.
+Keep `/tmp/opencode` itself.
+Keep any `/tmp/opencode` path that `grep -r` finds cited in `/home/cullyn/cogikyo/docs/`, including the containing directory selected for deletion.
 Record count and size, then stop processes whose working directory or arguments point into the selected paths.
 Delete selected `/tmp/opencode/<name>` directories with `rm -rf -- /tmp/opencode/<name>`.
-Move selected session sandbox directories with `trash -- /home/cullyn/.local/state/opencode/scratch/<sessionID>`.
 Write each selected path literally, without trailing slashes; do not build a path array or pass deletion targets through a loop.
 
 ## Close

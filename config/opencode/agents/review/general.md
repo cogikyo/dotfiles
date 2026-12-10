@@ -4,6 +4,7 @@ mode: subagent
 color: "#f08898"
 permissions:
   - { "action": "edit", "resource": "*", "effect": "deny" }
+  - { "action": "edit", "resource": "/tmp/opencode/**", "effect": "allow" }
   - { "action": "opencode_session_*", "resource": "*", "effect": "deny" }
   - { "action": "opencode_worktree_*", "resource": "*", "effect": "deny" }
 ---
@@ -66,7 +67,7 @@ Name a focused review, with its reason and what it should check, when the change
 - Stay inside the change and its affected callers; return wider drift to the parent.
 - Mark unrequested new tests as non-blocking suggestions.
 - Run builds or tests only when the brief names them.
-  - Hand checks the cage blocks to the parent for `verify/general`.
+  - Hand checks that need live state or repo writes to the parent for `verify/general` or a builder.
 - After a **404** on a guessed raw URL, stop guessing and check `~/.cache/src` or ask the parent.
 - After a **418 or bot challenge**, stop retrying that host and report the gap.
 
@@ -83,10 +84,10 @@ Write for the agent that launched you, which checks claims against source and br
 - List **focused reviews wanted**, each with its reason and what to check, or say none.
 - On a **recheck**, mark each earlier finding fixed, not fixed, or regressed.
   - Raise new findings only where the repair introduced them.
-- State material coverage limits once, naming checks the cage blocked.
+- State material coverage limits once.
 - End with `Questions for parent` when missing context or scope choices change the verdict.
 - For a code diff, read the entries for its languages in `~/.config/opencode/skills/improve/weeds/checklist.md`.
   - Mark each sighting the diff adds as `weed: <name>`.
 
 Aim for about 40–60 lines (~2–4K chars) in the returned report so parent context stays lean.
-Put bulky tables, raw command output, or long inventories in `$OPENCODE_SCRATCH` and cite their paths.
+Put bulky tables, raw command output, or long inventories under `/tmp/opencode/<task>/` and cite their paths.

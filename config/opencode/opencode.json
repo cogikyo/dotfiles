@@ -74,7 +74,21 @@
         { "action": "shell", "resource": "*git restore . *", "effect": "deny" },
         { "action": "skill", "resource": "*", "effect": "allow" },
         { "action": "question", "resource": "*", "effect": "allow" },
-        { "action": "subagent", "resource": "*", "effect": "allow" }
+        { "action": "subagent", "resource": "*", "effect": "allow" },
+        { "action": "automation_*", "resource": "*", "effect": "allow" },
+        { "action": "opencode_session_*", "resource": "*", "effect": "allow" },
+        { "action": "opencode_worktree_*", "resource": "*", "effect": "allow" },
+        { "action": "opencode_parked", "resource": "*", "effect": "allow" },
+        { "action": "approve", "resource": "*", "effect": "allow" },
+        { "action": "terminal", "resource": "*", "effect": "allow" },
+        { "action": "artifact", "resource": "*", "effect": "allow" },
+        { "action": "drive_off", "resource": "*", "effect": "allow" },
+        { "action": "generate_image", "resource": "*", "effect": "allow" },
+        { "action": "generate_video", "resource": "*", "effect": "allow" },
+        { "action": "classify", "resource": "*", "effect": "allow" },
+        { "action": "opencode_models", "resource": "*", "effect": "allow" },
+        { "action": "opencode_list_mcp_*", "resource": "*", "effect": "allow" },
+        { "action": "opencode_read_mcp_resource", "resource": "*", "effect": "allow" }
       ]
     }
   },
@@ -179,7 +193,21 @@
     { "action": "shell", "resource": "docker volume rm*", "effect": "ask" },
     { "action": "shell", "resource": "terraform destroy*", "effect": "ask" },
     { "action": "shell", "resource": "grok *", "effect": "deny" },
-    { "action": "subagent", "resource": "*", "effect": "deny" }
+    { "action": "subagent", "resource": "*", "effect": "deny" },
+    { "action": "automation_*", "resource": "*", "effect": "deny" },
+    { "action": "opencode_session_*", "resource": "*", "effect": "deny" },
+    { "action": "opencode_worktree_*", "resource": "*", "effect": "deny" },
+    { "action": "opencode_parked", "resource": "*", "effect": "deny" },
+    { "action": "approve", "resource": "*", "effect": "deny" },
+    { "action": "terminal", "resource": "*", "effect": "deny" },
+    { "action": "artifact", "resource": "*", "effect": "deny" },
+    { "action": "drive_off", "resource": "*", "effect": "deny" },
+    { "action": "generate_image", "resource": "*", "effect": "deny" },
+    { "action": "generate_video", "resource": "*", "effect": "deny" },
+    { "action": "classify", "resource": "*", "effect": "deny" },
+    { "action": "opencode_models", "resource": "*", "effect": "deny" },
+    { "action": "opencode_list_mcp_*", "resource": "*", "effect": "deny" },
+    { "action": "opencode_read_mcp_resource", "resource": "*", "effect": "deny" }
   ],
   "compaction": {
     "auto": true,

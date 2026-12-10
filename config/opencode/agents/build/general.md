@@ -49,10 +49,10 @@ _Partial coverage of a sweep is the main failure mode here._
 
 ## Standing in
 
-The parent may send you to do a scout's, reviewer's, or verifier's job that its sandbox blocked.
+The parent may send you to do a scout's, reviewer's, or verifier's job when it also needs repo writes.
 
 - Read that agent's prompt, and use its lens and report shape.
-- Its sandbox limits don't bind you, but write only where the brief allows.
+- Its read-only limits don't bind you, but write only where the brief allows.
 
 ## Escalate instead of redesigning
 

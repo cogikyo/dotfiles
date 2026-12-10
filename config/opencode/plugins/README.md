@@ -403,7 +403,7 @@ The plugin lists no models; config declares each model with its `effort` variant
 The native `google-ai-plan` provider serves the same models without `agy`, for manual picks only; `ROUTING.md`, `ctrl+m`, and lane usage checks use `gemini`.
 Each turn starts `agy acp` in the lane's session folder, bridging allowed OpenCode tools over MCP.
 `gemini/session.ts` uses `session/resume` with `agy`'s `systemPrompt.append` to send a short note (`gemini/prompt.ts`) and then the request's system messages in order, so each lane gets its own agent prompt and the `AGENTS.md` instructions OpenCode adds.
-The note maps OpenCode tool names to `agy`'s, overrides the forwarded Code Mode directions, points questions to the bridged `question` tool and delegation to the bridged `subagent` tool and its `<background-result>` reports, and describes the sandbox.
+The note maps OpenCode tool names to `agy`'s, overrides the forwarded Code Mode directions, and points questions to the bridged `question` tool and delegation to the bridged `subagent` tool and its `<background-result>` reports.
 The append carries OpenCode's system prompt as of the turn, which sets the instruction baseline; new conversations call `session/new` first.
 `AGENTS.md` edits made mid-session reach the agent as OpenCode's update messages in the turn text, so a lossy replay can drop them.
 A turn fails when `agy` does not advertise `systemPrompt.append`, since it would otherwise run without its role's instructions.
@@ -434,12 +434,10 @@ Each check goes through `ctx.permission.assert`, applying the lane agent's rules
 Calls refused at approval (such as permission-rule denials or approval-time changes the hook cannot see) are answered `reject_once`, and after `agy` ends its turn, `gemini/model.ts` sends the refusal reasons back as a follow-up prompt.
 At most two follow-ups run per turn, and their output adds to the turn's total; after that, the turn ends with the last reasons shown.
 A plain user decline ends the stream as declined without a follow-up, as does dismissing a form that a bridged tool such as `terminal` opens.
-When guard rewrites a call (caging read-only `run_command` through [cage](../../../cmds/cmd/cage/README.md), folding a leading `cd`, or resolving a read-only `read_file` `Path` to its realpath), `gemini/hook.ts` returns that `overwrite` and writes a marker under `cages/<toolCallId>` in the profile directory.
+When guard rewrites a call (folding a leading `cd` or resolving a confined `read_file` `Path` to its realpath), `gemini/hook.ts` returns that `overwrite` and writes a marker under `cages/<toolCallId>` in the profile directory.
 `gemini/gate.ts` refuses a call with separate messages when guard requires a rewrite and the marker is missing, or when the marker differs from what guard requires, including a marker for a call guard no longer rewrites.
-Guard's hide list is sorted and deduplicated, and names `opencode.db`, `opencode.db-wal`, and `opencode.db-shm` together whenever any of them exists in a store directory, so sidecars appearing or vanishing beside a database between hook and gate do not change the caged command.
 After 8 seconds, `gemini/hook.ts` falls back to `force_ask` so `gemini/gate.ts` still judges the call.
-For read-only agents, `write_file` runs natively through `agy` under the lane's `shell` permission, limited by `gemini/calls.ts` to regular files directly in `~/.local/state/opencode/scratch/<session-id>`.
-It refuses `..` in `Path`, subdirectories, `tmp` and `cache`, symlinks, non-regular files, and hard links; `edit_file` is refused and points to `write_file`.
+`write_file` and `edit_file` check the `edit` permission uniformly, subject to the lane agent's frontmatter rules.
 
 Each turn passes one stdio MCP server, `opencode`, in ACP `session/new` and `session/resume`.
 `gemini/bridge.ts` listens on a per-turn Unix socket under `bridge/` in the profile directory and requires a random token on the first line, passed to `gemini/shim.ts` in the MCP server spec's environment.
@@ -448,8 +446,7 @@ Each turn passes one stdio MCP server, `opencode`, in ACP `session/new` and `ses
 A tool counts as offered when the request's tool list names it, or when that list has Code Mode's `execute` and the tool does not set `codemode: false`.
 Session hooks that remove a tool from the request, such as [Mail](#mail) hiding `mail` in child sessions, therefore hold for Gemini too.
 It leaves out tools `agy` already has natively (`shell`, `read`, `write`, `edit`, `patch`), and `web_fetch`, which would duplicate `webfetch` without Code Mode.
-Root-only tools such as `terminal`, `approve`, `drive_off`, and `opencode_session_create` stay listed in child sessions, as for native models, and refuse there.
-Bridged calls skip guard's execute hooks, so `x` runs from Gemini don't reach `runs.jsonl`.
+Root-only tools denied globally in `opencode.json` (and allowed on `collab`) are hidden from child catalogs.
 The delegation tools `subagent`, `lanes`, `lanes_compact`, and `lanes_close` are bridged, so a Gemini lane can launch and manage children as its own session.
 A child's completion reaches the lane as a `<background-result>` user message, which `gemini/history.ts` sends to `agy` like any other new user message.
 The bridge uses the host's `subagent` description for that request, including the agents listed for the caller.
@@ -462,10 +459,10 @@ For the same reason, it adds a bridged `question` call's ID to `question/asked.t
 Bridged calls and native permission checks run under the step's assistant message ID, which `gemini/server.ts` takes from the session's next `session.step.started` event after a `primary` request starts.
 The gate refuses a call when that ID has not arrived within 30 seconds of the call, and refuses every call in compaction, title, and generate requests, which have no assistant message.
 The tool's result `metadata` goes out as Gemini provider metadata on the `tool-result`, which the host stores in the tool part's `native.metadata`; `question/check.ts` reads a bridged `terminal`'s `choice` there.
-Text output over 8 KiB is written to `~/.local/state/opencode/scratch/<session-id>/output/<call-id>.txt`, returning the head and path within 8 KiB.
+Text output over 8 KiB is written to `/tmp/opencode/output/<session-id>/<call-id>.txt`, returning the head and path within 8 KiB.
 Each turn budgets 180,000 UTF-8 bytes for prompt text because `agy` truncates the wrapped message at 192,000 bytes.
 Replay reserves space for the whole latest message, then fits the first and newest earlier entries into the remaining space.
-Prompt text still over budget spills to `prompt-<id>.txt` in the same scratch directory, with the head and path inline.
+Prompt text still over budget spills to `prompt-<id>.txt` in the same output directory, with the head and path inline.
 Code Mode `execute` is not bridged because a plugin cannot run a Code Mode program, so Gemini lanes call each tool directly.
 `gemini/shim.ts`, `gemini/hook.ts`, and the gate's `--check` runs start Bun with `--config=/dev/null --no-env-file`, so a repository's `bunfig.toml` cannot preload code.
 
@@ -480,7 +477,6 @@ Known gaps:
   - That is equal or stricter on current rules, though a rule written against a quoted form may not match.
 - A symlink retargeted between approval and file open is not caught.
 - Gemini edits appear as Gemini tool rows without a diff, and OpenCode's formatter does not run on them.
-- `ls` inside cage shows hidden file names, the same as native read-only agents.
 - `agy`'s profile stores each turn's MCP config, including its token, and bridged results.
   - Guard hides and denies that profile for every agent, except `antigravity-cli/brain`, where `agy` saves overflowed tool output that lanes read back.
 - Bridged and pasted images are not resized.
@@ -494,32 +490,34 @@ Known gaps:
 
 ## Guard
 
-`guard/server.ts` denies recognized shell Grok launches and OpenCode API calls.
+`guard/server.ts` enforces host-side guardrails across native tools, shell commands, and web fetches.
 The shared tool checks live in `guard/review.ts`, called from `tool.execute.before` and by the [Gemini](#gemini) plugin.
-For agents outside the read-only set, the credential gate covers recognized Claude `.credentials.json`, OpenCode `auth.json`, `service[-…].json`, and `opencode.db[-wal|-shm]`, and `agy`'s profile outside `antigravity-cli/brain` in shell arguments, native `read`, `write`, and `edit`, and `grep` pointed directly at a file.
+`guard/review.ts` blocks `opencode_worktree_remove` for child agents (`build/*`, `verify/*`, `review/*`, `scout/*`) and blocks `shell` for `scout/web` and `verify/browser`, giving Gemini lanes an in-turn denial on `run_command`.
+The credential gate covers recognized Claude `.credentials.json`, OpenCode `auth.json`, `service[-…].json`, and `opencode.db[-wal|-shm]`, Firefox profiles, and `agy`'s profile outside `antigravity-cli/brain` in shell arguments, native `read`, `write`, and `edit`, and `grep` pointed directly at a file.
 Native checks expand `~`, resolve relative paths against the session directory, and check realpaths.
 Shell checks also resolve literal operands and redirect targets against the command's cwd and every literal `cd`/`chdir`/`pushd` destination, checking realpaths only for credential-like basenames; variables, globs, substitutions, and runtime-built paths are not resolved.
 Credential basenames used as text can also reject when resolved against those candidate directories.
 `cd` is allowed; the guard folds one leading `cd <literal path>` into `workdir` after checking that the directory exists.
-For agents outside the read-only set, it rejects `grep` and `glob` roots at or above home or inside a hidden path, and checks commit-message shape.
-For agents outside the read-only set, `rm`, `find -delete`, and `find -exec rm` require paths inside `/tmp/opencode/`, written literally or through variables assigned earlier in the command, absolute or relative to a known `workdir` or `cd <dir> &&` target.
+It rejects `grep` and `glob` roots at or above home or inside a hidden path, and checks commit-message shape.
+
+Every agent runs the same unified shell `inspect()` checks in `guard/policy.ts`.
+`rm`, `find -delete`, and `find -exec rm` require paths inside `/tmp/opencode/`, written literally or through variables assigned earlier in the command, absolute or relative to a known `workdir` or `cd <dir> &&` target.
 `rm` is checked behind any command (`noglob`, `busybox`, and others) except subcommand-style `rm` under `docker`, `podman`, `nerdctl`, `kubectl`, `npm`, `pnpm`, `yarn`, `bun`, `cargo`, and `brew`; any `rm` inside a `find -exec` segment is handled by the `find` check (allowing `{}`).
 For `rm`, this includes quoted, unchanged variables from `mktemp -d` under `/tmp/opencode` earlier in the same command; templates must not contain whitespace.
 They reject `..`, trailing slashes, and top-level globs; `xargs rm` is denied, and other deletion goes through `trash -- <path>`.
-Outside the read-only set, every agent except `collab` may run recognized read-only Git commands or Git in self-contained scratch repos under `/tmp/opencode`, subject to path and config checks; mutations in real repos are denied.
+Every agent except `collab` may run recognized read-only Git commands or Git in self-contained scratch repos under `/tmp/opencode`, subject to path and config checks; mutations in real repos are denied.
 Denial checks evaluate every plausible reading of a command without wrapper option tables, scanning options across `--` without value-arity assumptions and matching abbreviated long options by prefix (such as `env --chd=`).
 Because words behind any command are scanned, `echo git push --force` asks or denies and `echo rm …` denies; data heredocs still do not count as commands.
 When a runtime-expanded word might be a command name only because a preceding wrapper flag's value arity is ambiguous, the denial names that flag and how to disambiguate it (`--` before the command, `--option=value`, or dropping the flag).
 The parser inspects nested arithmetic, including command substitutions and base prefixes, within its eight-level nesting limit.
 It also walks literal script bodies passed through `flock`, `watch` (even with a later `-x`), and `strace`/`ltrace -o '|cmd'`, and always unwraps `unshare` and `uv run`, denying unknown or chroot starts it cannot see.
-Unrecoverable script handoffs (including `xargs -I` with a shell body and `find -exec sh -c '…{}…'`), active `trap` bodies, and `parallel` remain rejected outside the read-only set, except for `collab`.
-For agents outside the read-only set, the guard rejects `git push` and `git send-pack` calls whose repo paths (`-C`, `--git-dir`, or `--work-tree`) or arguments expand at run time; write them literally or through variables assigned earlier in the command.
+Unrecoverable script handoffs (including `xargs -I` with a shell body and `find -exec sh -c '…{}…'`), active `trap` bodies, and `parallel` are rejected for every agent except `collab`.
+The guard rejects `git push` and `git send-pack` calls whose repo paths (`-C`, `--git-dir`, or `--work-tree`) or arguments expand at run time; write them literally or through variables assigned earlier in the command.
 For `collab`, pushes and `send-pack` ask for approval under `~/LeadPier`, when the repo is otherwise undeterminable, when hidden behind redirects (including named fds like `{x}>`) or a `git-core` helper path, with `-c` or `--config-env`, or for forced or destructive forms; other pushes pass this guard.
-For all agents, including `collab`, it denies Git options that run a program, such as `--upload-pack`, `--receive-pack`, `--exec`, or `rebase -x`, and their abbreviations.
-For every agent outside the read-only set, including `collab`, it also denies dangerous `git -c`, `--config`, and `--config-env` settings (including short clusters like `-4c` and abbreviations like `--conf=`).
+For all agents, including `collab`, it denies Git options that run a program (such as `--upload-pack`, `--receive-pack`, `--exec`, or `rebase -x`, and their abbreviations) and dangerous `git -c`, `--config`, and `--config-env` settings (including short clusters like `-4c` and abbreviations like `--conf=`).
 For all agents, `systemd-run` requires `--collect` (`-G`) or a `CollectMode=` property; use `-p CollectMode=inactive` to retain failed units deliberately, accepting hyprd health alerts.
 It also denies `systemd-run` unit names starting with `cogikyo-` (`-u`/`--unit`), protecting the voice-loop bus rights granted to `cogikyo-voice.scope`, which Cullyn's key creates.
-For every agent, it denies shell commands and Code Mode `execute` scripts naming `reset_rate_limits` or `rate-limit-reset-credits/consume`, the routes that redeem banked usage resets; the user redeems resets in the provider UI.
+For every agent, it denies recognized shell Grok launches, `opencode api` calls, and shell commands or Code Mode `execute` scripts naming `reset_rate_limits` or `rate-limit-reset-credits/consume`, the routes that redeem banked usage resets; the user redeems resets in the provider UI.
 The permission `evaluate` hook also denies these routes by URL for Code Mode fetches and each redirect hop, and by command for automation shell actions.
 Shell matching is text-only, after decoding `%XX` escapes and dropping quotes and backslashes, so a command that builds the URL at run time still gets past it.
 The read routes, `oauth/usage` and `rate-limit-reset-credits` without `/consume`, stay allowed.
@@ -527,45 +525,32 @@ For every agent, it denies shell assignments of `GOCACHE` or `GOMODCACHE`, or of
 For every agent and tool, it rejects inputs naming nonexistent default XDG user dirs relocated by `user-dirs.dirs`, except fields used to find or fix stale references and `subagent` prompts, and lists the configured dirs in the denial.
 Use `x` for X search, `tools.opencode.sessions` inside `execute` for history, and `session_create` for new sessions.
 Prefer `workdir`; V2 resolves each remaining `cd` argument against it, so chained relative changes can cause false external-directory prompts.
-The `context`, `compaction`, and `generate` hooks describe parallel calls and the shell environment: zsh without unquoted `$var` word-splitting outside the read-only set, or offline `bash -c` in cage for read-only agents.
+The `context`, `compaction`, and `generate` hooks describe parallel calls and the single zsh shell environment, including temporary files under `/tmp/opencode/` and deletion through `trash -- <path>`.
 
-For `review/*` and `scout/*`, the guard allows only `shell`, `read`, `grep`, `glob`, `webfetch`, `web_fetch`, `websearch`, `skill`, `opencode_sessions`, `x`, `diagram`, `workflow`, `execute`, `subagent`, and `usage_status`; agent permissions can restrict these further.
-The global `subagent` and `usage_status` denies keep those last two from every read-only agent except `review/entropy` and `review/issue`, whose frontmatter allows their helpers and `usage_status`.
-Their Code Mode scripts may call only those tools, including `tools.opencode.sessions` and `tools.web.fetch`; the guard denies the global `fetch()`.
-Their frontmatter hides `opencode_session_*` and `opencode_worktree_*` management tools from the catalog.
-Each read-only shell runs through [cage](../../../cmds/cmd/cage/README.md) offline, with writes limited to `~/.local/state/opencode/scratch/<session-id>`.
-Caged calls skip the parser's dynamic-name, stdin, opaque-handoff, nesting, `rm`, and Git checks, because cage enforces those effects.
-Program-running Git options and credential checks still apply.
-`$OPENCODE_SCRATCH` names that child's directory; `tmp/` and `cache/` are fully mutable, while the root permits creation and in-place writes without deletion, rename, truncation, or symlink creation.
-The pattern checks are guardrails; cage supplies the kernel sandbox and trusts the scratch path the guard computes.
-
-For read-only agents, `paths.ts` supplies one hide inventory for cage and native `read`, `grep`, `glob`, and file-backed `diagram` checks; the uncaged credential gate uses the narrower set in `policy.ts`.
-The inventory hides `agy`'s profile whole and keeps `antigravity-cli/brain` readable (`kept`, passed to cage via `--keep`).
-Native checks walk symlinks hop by hop and refuse hidden paths, `/proc`, `/sys`, `/dev`, and every session's scratch `tmp/` or `cache/`; recursive searches also refuse home and roots containing scratch `tmp/` or `cache/`.
+For `review`, `review/*`, `scout`, `scout/*`, `verify`, and `verify/*` (`confinedReads`), `paths.ts` runs symlink-safe `confine()` on native `read`, `grep`, `glob`, and file-backed `diagram` calls against the full hide inventory; other agents use the narrower credential gate in `policy.ts`.
+The inventory is sorted and deduplicated, includes `opencode.db`, `opencode.db-wal`, and `opencode.db-shm` together whenever any of them exists, and hides `agy`'s profile whole while keeping `antigravity-cli/brain` readable (`kept`).
+`confine()` walks symlinks hop by hop and refuses hidden paths and `/proc`, `/sys`, and `/dev`; recursive `grep` and `glob` calls also refuse home and its ancestors.
 For every agent, including Gemini's bridged calls, `guard/server.ts` wraps `grep` and `glob` to drop results under this hide inventory by lexical path or realpath, so searches may start above hidden paths.
 When screening drops truncated results, reruns stop after 3 rounds or a 30-second budget and return the screened results marked truncated.
-Read scratch `tmp/` or `cache/` files through the shell, or copy them to new names at the scratch root for native reads; overwriting an existing root file fails.
 An inventory entry that cannot be resolved or listed is hidden as a whole subtree; a symlink beneath an unlistable or unresolvable hide is not followed.
 Unlisted secret stores remain readable, so the inventory needs maintenance.
 
-Read-only `webfetch` is replaced by `fetch.ts`: public HTTP(S) on ports 80/443, with connect-time DNS vetting, connected-peer checks, and checks on every redirect.
-It rejects non-public addresses and local interface prefixes, including locally assigned public ranges.
+For `review`, `review/*`, `scout`, `scout/*`, `verify/source`, and `verify/decide` (`publicWeb`), `webfetch` is replaced by `fetch.ts`: public HTTP(S) on ports 80/443, with connect-time DNS vetting, connected-peer checks, and checks on every redirect.
+`verify/general` and `verify/test` keep the host's `webfetch`.
+`fetch.ts` rejects non-public addresses and local interface prefixes, including locally assigned public ranges.
 HTML conversion runs in a killable Worker (`convert.ts`) using `html.ts`, a verbatim copy of OpenCode v2.0.29's `packages/core/src/tool/html-markdown.ts` that requires `htmlparser2` 8.0.2.
 
 Guard also adds `tools.web.fetch` (`web_fetch`), a pinned Code Mode tool that runs `fetch.ts` for every agent and returns `{ url, contentType, format, text }`, so one script can fetch many pages and return only excerpts.
-It asks the `webfetch` permission, and the `evaluate` hook admits a read-only agent's `webfetch` request only when its metadata is the object guard passed to `assert`.
+It asks the `webfetch` permission, and the `evaluate` hook admits a `publicWeb` agent's `webfetch` request only when its metadata is the object guard passed to `assert`, denying Code Mode's global `fetch()`.
 The request's source can't separate it from a global `fetch()`, because Code Mode shows every request from inside a script under the `execute` call's ID.
 An "always" reply re-evaluates other pending requests from copies of their metadata, so a pending guard fetch is not approved with them and keeps waiting for its own answer; today's rules allow `webfetch`, so none ask.
 The [Gemini](#gemini) bridge leaves `web_fetch` out, since Gemini lanes can't run Code Mode and call `webfetch` directly.
 
-Read-only shell and `x` calls append request and return records to `~/.local/state/opencode/scratch/runs.jsonl`, keyed by call and session IDs.
-Return records contain tool status, not process exit codes; the index is not proof of command success.
 `/tmp/opencode` is a disk-backed bind mount of `~/.cache/opencode-tmp` and survives reboots.
-System tmpfiles (`system/etc/tmpfiles.d/opencode-tmp.conf`) remove unused entries in `/tmp/opencode` and caged scratch as root after 3 days; the index is exempt.
-There is no tool, key, or TUI slot for the index.
+System tmpfiles (`system/etc/tmpfiles.d/opencode-tmp.conf`) remove unused entries in `/tmp/opencode` as root after 3 days.
 
 `guard/harness/` compares the guard against a baseline rev with `bun`: `probe.ts` checks curated cases (`cases.ts`) and terminal `prompts()`, `fuzz.ts` checks generated mutations, and `replay.ts <history.json…>` replays recorded shell calls.
-Set `BASE` (default `cd7d96c1`), `OUT` (default `${OPENCODE_SCRATCH:-/tmp/opencode}/guard-harness`), or `AGENTS` for `fuzz.ts` (default `collab,build/general,review/general`) to adjust a run.
+Set `BASE` (default `cd7d96c1`), `OUT` (default `/tmp/opencode/guard-harness`), or `AGENTS` for `fuzz.ts` (default `collab,build/general,review/general`) to adjust a run.
 
 ## Cogikyo
 
@@ -900,7 +885,7 @@ It rides every request, so it survives compaction.
 
 `diagram/server.ts` exposes `diagram` for display-cell geometry and connectivity checks on documentation diagrams and trees.
 Pass `text`, or `file` with `start` and `end`; optional `prefix` and `width` describe the host layout.
-File mode accepts files under the project session directory or the caller's own scratch directory; pass text for other layouts.
+File mode accepts files under the project session directory or `/tmp/opencode`; pass text for other layouts.
 There is no persistent state, key, or TUI slot.
 
 ## X search
@@ -908,7 +893,7 @@ There is no persistent state, key, or TUI slot.
 `x/server.ts` exposes `x` with a self-contained `brief` and runs Grok CLI native X search with a ten-minute deadline.
 `x` runs on Grok CLI auth, so its calls spend the xAI usage that `xai/*` lane launches check.
 Each call starts in an empty temporary directory under `~/.local/state/opencode/x/`, removed when the call finishes.
-Fixed flags disallow local tools and add explicit denials, disable web search and child agents, and use permission mode `default`; Grok's own sandbox is off, and this call does not run in cage.
+Fixed flags disallow local tools and add explicit denials, disable web search and child agents, and use permission mode `default`; Grok's own sandbox is off.
 The brief is NFKC-normalized; control and format characters are rejected except newline and tab.
 Bare `@handle` text becomes `X user handle <name>`, other `@` text is rejected, and lines starting with `/` or `!` are rejected before the `X research brief:` prefix is added.
 Scouts, `verify/general`, and `verify/source` can call `x`; Collab keeps it for `/x` and delegates other X research.

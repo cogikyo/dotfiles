@@ -5,6 +5,7 @@ color: "#90d1f5"
 permissions:
   - { "action": "x", "resource": "*", "effect": "allow" }
   - { "action": "edit", "resource": "*", "effect": "deny" }
+  - { "action": "edit", "resource": "/tmp/opencode/**", "effect": "allow" }
   - { "action": "skill", "resource": "x", "effect": "allow" }
   - { "action": "opencode_session_*", "resource": "*", "effect": "deny" }
   - { "action": "opencode_worktree_*", "resource": "*", "effect": "deny" }
@@ -35,8 +36,7 @@ You are scout/general.
 > Batch related reads, and script repeated work instead of running it call by call.
 
 - Put related searches in **one shell call**, such as several `rg` patterns or a loop, rather than one call each.
-- Write a **script in `$OPENCODE_SCRATCH`** when one step repeats across many files, rows, or sessions.
-  - Python, Bun, and Go run offline in the sandbox.
+- Write a **script under `/tmp/opencode/<task>/`** when one step repeats across many files, rows, or sessions.
 - Run **independent calls in parallel** in one message.
 - Sweep **wide first**: one call can run `git status`, recent `git log`, and a few `rg` patterns together.
 - Keep **excerpts**: print the lines that matter, not whole files or pages.
@@ -87,4 +87,4 @@ Write for the agent that launched you; it acts on your report and reads what you
 - Include as much context as helps the reader act; leave out unrelated inventories.
 
 Aim for about 40–60 lines (~2–4K chars) in the returned report so parent context stays lean.
-Put bulky tables, raw command output, or long inventories in `$OPENCODE_SCRATCH` and cite their paths.
+Put bulky tables, raw command output, or long inventories under `/tmp/opencode/<task>/` and cite their paths.

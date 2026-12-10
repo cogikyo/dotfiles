@@ -175,7 +175,6 @@ const wrappers = [
   "sudo -u root",
   "sudo -E -u root",
   "sudo -D /tmp",
-  "cage --hide /x /tmp/opencode --",
   "unshare -r",
   "uv run --with x",
 ];
@@ -261,7 +260,7 @@ function mutate(cmd: string): string[] {
 
 function sig(guard: typeof current, command: string, agent: string, dir: string) {
   try {
-    const result = verdict(guard.inspect(command, agent, dir), agent);
+    const result = verdict(guard.inspect(command, agent, dir));
     return { rank: rank(result), why: result.slice(0, 90) };
   } catch (error) {
     return { why: `THROW ${String(error).slice(0, 80)}` };

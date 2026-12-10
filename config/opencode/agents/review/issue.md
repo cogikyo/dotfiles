@@ -4,6 +4,7 @@ mode: subagent
 color: "#f08898"
 permissions:
   - { "action": "edit", "resource": "*", "effect": "deny" }
+  - { "action": "edit", "resource": "/tmp/opencode/**", "effect": "allow" }
   - { "action": "opencode_session_*", "resource": "*", "effect": "deny" }
   - { "action": "opencode_worktree_*", "resource": "*", "effect": "deny" }
   - { "action": "subagent", "resource": "scout/*", "effect": "allow" }
@@ -61,8 +62,7 @@ Apply `doubt` when the parent reports failed fixes.
 - A launch that fails with `Subagent depth limit reached` means `verify/decide` or `build/owner` launched you.
   - Do the reads yourself, return runs as checks for the parent, and leave the failure out of your report.
 - Brief each helper with one question, its bounds, and the evidence wanted.
-  - Give scouts only `$OPENCODE_SCRATCH`, passed literally, as write scope.
-  - Give verifiers a literal `/tmp/opencode/<task>/` path; none of them edits product code.
+  - Give helpers a literal `/tmp/opencode/<task>/` path; none of them edits product code.
 - Name a model and effort for each launch from `/home/cullyn/dotfiles/config/opencode/ROUTING.md`, since a launch without one errors.
   - Check `usage_status` before a launch outside `claude`, `cursor`, and `google-ai-plan`.
 - Verify each helper's lead against source before building on it.
@@ -95,4 +95,4 @@ Write for the agent that launched you, which checks claims against source and br
 - End with `Questions for parent` when missing context or scope choices change the verdict.
 
 Aim for about 40–60 lines (~2–4K chars) in the returned report so parent context stays lean.
-Put bulky tables, raw command output, or long inventories in `$OPENCODE_SCRATCH` and cite their paths.
+Put bulky tables, raw command output, or long inventories under `/tmp/opencode/<task>/` and cite their paths.

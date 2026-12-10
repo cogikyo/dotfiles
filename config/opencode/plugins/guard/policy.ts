@@ -26,9 +26,28 @@ import {
 
 const unchecked = `the command nests substitutions, arithmetic, or inner shells more than ${maxDepth} levels deep, or contains arithmetic the guard cannot parse, so the guard cannot check every command; flatten it or split it into separate calls`;
 
-export function readOnly(agent: string | undefined) {
-  if (!agent) return false;
-  return agent === "review" || agent.startsWith("review/") || agent === "scout" || agent.startsWith("scout/");
+function under(agent: string | undefined, group: string) {
+  return agent === group || Boolean(agent?.startsWith(`${group}/`));
+}
+
+const publicWebVerifiers = new Set(["verify/source", "verify/decide"]);
+const childPrefixes = ["build/", "verify/", "review/", "scout/"];
+const noShell = new Set(["scout/web", "verify/browser"]);
+
+export function confinedReads(agent: string | undefined) {
+  return under(agent, "review") || under(agent, "scout") || under(agent, "verify");
+}
+
+export function publicWeb(agent: string | undefined) {
+  return under(agent, "review") || under(agent, "scout") || publicWebVerifiers.has(agent ?? "");
+}
+
+export function childAgent(agent: string | undefined) {
+  return agent !== undefined && childPrefixes.some((prefix) => agent.startsWith(prefix));
+}
+
+export function shellDenied(agent: string | undefined) {
+  return agent !== undefined && noShell.has(agent);
 }
 
 export const owners = new Set(["collab"]);
@@ -96,7 +115,7 @@ function pathCredentials(launched: Launch[]) {
     command: [name, ...words],
     dirs,
   } of launched) {
-    if (name === "cage" || dirs === undefined) continue;
+    if (dirs === undefined) continue;
     for (const dir of dirs) check(dir);
     for (const word of words) {
       const file = literalPath(word, "/");
@@ -814,17 +833,11 @@ function exempt(words: string[], at: number) {
   );
 }
 
-export function inspect(
-  source: string,
-  agent: string | undefined,
-  workdir: string,
-  known: Record<string, string> = {},
-) {
-  const caged = readOnly(agent);
+export function inspect(source: string, agent: string | undefined, workdir: string) {
   const owner = owners.has(agent ?? "");
-  const launched = launches(source, workdir, known, !owner);
+  const launched = launches(source, workdir, {}, !owner);
   const commands = launched.map(({ command }) => command);
-  const spaced = respaced(source, workdir, known, !owner);
+  const spaced = respaced(source, workdir, {}, !owner);
   const { calls, removals } = readings([...launched, ...spaced], !relocations.test(source) && !launched.some(tampers));
   const found = new Set<string>();
   if (commands.some((command) => command[0] === "systemd-run" && !collected(command))) {
@@ -859,8 +872,7 @@ export function inspect(
       "agents must not call the OpenCode server API; `opencode api` is disabled in the shell; to create a session the user asked for, call `tools.opencode.session_create` through `execute`",
     );
   }
-  // cage's --hide and --keep operands set sandbox policy, not attempted reads.
-  const args = commands.filter(([name]) => name !== "cage").flatMap(([, ...rest]) => rest);
+  const args = commands.flatMap(([, ...rest]) => rest);
   for (const secret of args.flatMap((arg) => credentials.map((file) => file.exec(arg)?.[0])).filter(Boolean)) {
     found.add(`\`${secret?.replace(/^[\s/=@<>:]/u, "")}\` is a credential file; agents must not read it`);
   }
@@ -868,48 +880,45 @@ export function inspect(
   if (args.some((arg) => profile.test(arg))) found.add(profileReason);
   if (args.some(geminiArg)) found.add(geminiReason);
   for (const problem of calls.map(program)) if (problem) found.add(problem);
-  if (!caged) {
-    if (commands.includes(opaque)) found.add(unchecked);
-    const blind = commands.includes(unseen) || /\bTRAP[A-Z]+\s*\(\s*\)|\bfunction\s+TRAP[A-Z]/u.test(source);
-    if (blind && !owner) {
-      found.add(
-        "the command hands another program or a deferred builtin a script whose body or execution context the guard cannot recover literally, or passes shell options the guard does not parse, so the guard cannot check its git or `rm` calls; pass a literal script body or run the commands directly",
-      );
-    }
-    if (commands.includes(streamed)) {
-      found.add(
-        "a shell here reads its script from stdin, a pipe, or a device the guard cannot see; pass the script with `-c` or a heredoc instead",
-      );
-    }
-    // Cage already confines read-only deletion to scratch tmp/ and cache/.
-    if (![...launched, ...removals].every(deletion)) {
-      found.add(
-        `\`rm\`, \`find -delete\`, and \`find -exec rm\` take only paths inside ${temp}/, written literally or through a variable assigned earlier in the command, absolute or relative to a known directory (\`workdir\`, or \`cd <dir> &&\`), without \`..\`, a trailing slash, or a top-level glob, and \`xargs rm\` is not allowed (\`$OPENCODE_SCRATCH\` is unset outside the read-only cage); move anything else to trash with \`trash -- <path>\``,
-      );
-    }
-    const dynamic = launched.filter(({ command: [name] }) => unresolved(name));
-    const names = [...new Set(dynamic.filter(({ guess }) => !guess).map(({ command: [name] }) => `\`${name}\``))];
-    if (names.length > 0) {
-      found.add(
-        `the command name ${names.join(", ")} is expanded at run time; write the command name literally so the guard can check it`,
-      );
-    }
-    for (const { command, guess } of dynamic) {
-      if (!guess) continue;
-      found.add(
-        `\`${command[0]}\` may be the command name, expanded at run time, because the guard cannot tell whether \`${guess.flag}\` in \`${guess.wrapper} ${guess.flag}\` takes a value; end the wrapper options with \`--\` before the command, write a value as \`--option=value\`, or drop \`${guess.flag}\`, so the guard can find the command`,
-      );
-    }
-    for (const reason of pathCredentials(literalLaunches(source, workdir, !owner))) found.add(reason);
-    for (const problem of calls.flatMap(dangers)) found.add(problem);
-    if (!owner)
-      for (const problem of calls.map((call) => (call.head ? git(call) : push(call)))) if (problem) found.add(problem);
-    const expansions = [...new Set(calls.flatMap(expanded))];
-    if (expansions.length > 0) {
-      found.add(
-        `the \`git push\` repo path or argument ${expansions.map((word) => `\`${word}\``).join(", ")} is expanded at run time; write it literally, or through a variable assigned earlier in the command, so the guard can check the push`,
-      );
-    }
+  if (commands.includes(opaque)) found.add(unchecked);
+  const blind = commands.includes(unseen) || /\bTRAP[A-Z]+\s*\(\s*\)|\bfunction\s+TRAP[A-Z]/u.test(source);
+  if (blind && !owner) {
+    found.add(
+      "the command hands another program or a deferred builtin a script whose body or execution context the guard cannot recover literally, or passes shell options the guard does not parse, so the guard cannot check its git or `rm` calls; pass a literal script body or run the commands directly",
+    );
+  }
+  if (commands.includes(streamed)) {
+    found.add(
+      "a shell here reads its script from stdin, a pipe, or a device the guard cannot see; pass the script with `-c` or a heredoc instead",
+    );
+  }
+  if (![...launched, ...removals].every(deletion)) {
+    found.add(
+      `\`rm\`, \`find -delete\`, and \`find -exec rm\` take only paths inside ${temp}/, written literally or through a variable assigned earlier in the command, absolute or relative to a known directory (\`workdir\`, or \`cd <dir> &&\`), without \`..\`, a trailing slash, or a top-level glob, and \`xargs rm\` is not allowed; move anything else to trash with \`trash -- <path>\``,
+    );
+  }
+  const dynamic = launched.filter(({ command: [name] }) => unresolved(name));
+  const names = [...new Set(dynamic.filter(({ guess }) => !guess).map(({ command: [name] }) => `\`${name}\``))];
+  if (names.length > 0) {
+    found.add(
+      `the command name ${names.join(", ")} is expanded at run time; write the command name literally so the guard can check it`,
+    );
+  }
+  for (const { command, guess } of dynamic) {
+    if (!guess) continue;
+    found.add(
+      `\`${command[0]}\` may be the command name, expanded at run time, because the guard cannot tell whether \`${guess.flag}\` in \`${guess.wrapper} ${guess.flag}\` takes a value; end the wrapper options with \`--\` before the command, write a value as \`--option=value\`, or drop \`${guess.flag}\`, so the guard can find the command`,
+    );
+  }
+  for (const reason of pathCredentials(literalLaunches(source, workdir, !owner))) found.add(reason);
+  for (const problem of calls.flatMap(dangers)) found.add(problem);
+  if (!owner)
+    for (const problem of calls.map((call) => (call.head ? git(call) : push(call)))) if (problem) found.add(problem);
+  const expansions = [...new Set(calls.flatMap(expanded))];
+  if (expansions.length > 0) {
+    found.add(
+      `the \`git push\` repo path or argument ${expansions.map((word) => `\`${word}\``).join(", ")} is expanded at run time; write it literally, or through a variable assigned earlier in the command, so the guard can check the push`,
+    );
   }
   return {
     problems: [...found],

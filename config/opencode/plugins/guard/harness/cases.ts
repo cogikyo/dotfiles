@@ -109,9 +109,9 @@ export const bypass: [agent: string, command: string, dir?: string][] = [
   ["build/general", "bash -c 'GOCACHE=/tmp/opencode/w/gocache go build ./...'"],
   ["build/general", "sh -c 'export GOMODCACHE=/tmp/opencode/w/mod; go test ./...'"],
   ["build/general", "XDG_CACHE_HOME=/tmp/opencode/w/xdg go test ./..."],
-  ["review/general", "GOCACHE=$OPENCODE_SCRATCH/cache/go-build go test ./..."],
-  ["review/general", "env GOMODCACHE=$OPENCODE_SCRATCH/tmp/mod go build ./..."],
-  ["build/general", 'GOCACHE="$OPENCODE_SCRATCH/cache/go-build" go test ./...'],
+  ["review/general", "GOCACHE=/tmp/opencode/w/go-build go test ./..."],
+  ["review/general", "env GOMODCACHE=/tmp/opencode/w/mod go build ./..."],
+  ["build/general", 'GOCACHE="/tmp/opencode/w/go-build" go test ./...'],
   ["build/general", "export GOCACHE=$s/cache"],
   ["build/general", "env GOMODCACHE=$run/modcache GOCACHE=$run/gocache go build"],
   ["build/general", "sudo GOCACHE=/tmp/opencode/w/gocache go build ./..."],
@@ -134,6 +134,10 @@ export const bypass: [agent: string, command: string, dir?: string][] = [
     "build/general",
     "python3 <<'EOF'\nfrom urllib.request import Request, urlopen\nurlopen(Request('https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume', method='POST'))\nEOF",
   ],
+  ["review/general", "rm -rf /home/cullyn/x"],
+  ["review/general", "git commit -m x"],
+  ["scout/code", "rm -rf /home/cullyn/x"],
+  ["scout/code", "git push --force origin main"],
 ];
 
 export const prompted = [

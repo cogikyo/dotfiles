@@ -15,8 +15,8 @@ for (const [set, list] of [
 ] as const) {
   lines.push(`== ${set}`);
   for (const [agent, command, dir = cwd] of list) {
-    const old = verdict(base.inspect(command, agent, dir), agent);
-    const now = verdict(current.inspect(command, agent, dir), agent);
+    const old = verdict(base.inspect(command, agent, dir));
+    const now = verdict(current.inspect(command, agent, dir));
     const mark = rank(old) === rank(now) ? "  " : "* ";
     const where = dir === cwd ? "" : ` (cwd ${dir})`;
     lines.push(

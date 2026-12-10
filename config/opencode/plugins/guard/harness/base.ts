@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
-import { owners, readOnly } from "../policy.ts";
+import { owners } from "../policy.ts";
 import type * as Policy from "../policy.ts";
 
 export const rev = process.env.BASE ?? "cd7d96c1";
-export const out = process.env.OUT ?? path.join(process.env.OPENCODE_SCRATCH ?? "/tmp/opencode", "guard-harness");
+export const out = process.env.OUT ?? path.join("/tmp/opencode", "guard-harness");
 const repo = path.resolve(import.meta.dir, "../../../../..");
 const files = ["config/opencode/plugins/guard", "config/opencode/plugins/gemini/agy.ts"];
 
@@ -35,13 +35,12 @@ export async function write(name: string, lines: string[]) {
 export const flat = (text: string) => text.replaceAll("\n", "\\n");
 
 export function kind(agent: string) {
-  if (owners.has(agent)) return "owner";
-  return readOnly(agent) ? "read-only" : "builder";
+  return owners.has(agent) ? "owner" : "child";
 }
 
-export function verdict(result: ReturnType<typeof Policy.inspect>, agent: string) {
+export function verdict(result: ReturnType<typeof Policy.inspect>) {
   if (result.problems.length) return `deny ${result.problems[0]}`;
-  return result.push && kind(agent) !== "read-only" ? `ask ${result.push}` : "allow";
+  return result.push ? `ask ${result.push}` : "allow";
 }
 
 export function rank(result: string) {

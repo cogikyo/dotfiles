@@ -5,7 +5,7 @@ import { Session } from "@opencode/schema/session";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { CallID } from "@opencode/schema/tool";
 import type { Called } from "./bridge.ts";
-import { scratch } from "../guard/paths.ts";
+import { temp } from "../guard/paths.ts";
 import { environment } from "./agy.ts";
 import { bridged, plan, wrapped, type Call, type Need } from "./calls.ts";
 import type { BridgedCheck, CheckRequest, NativeCheck } from "./hook.ts";
@@ -131,7 +131,7 @@ export class Gate {
         signal: this.abort.signal,
         progress: async () => {},
       };
-      const output = path.join(scratch, session, "output", `${/^[\w-]+$/.test(call.id) ? call.id : randomUUID()}.txt`);
+      const output = path.join(temp, "output", session, `${/^[\w-]+$/.test(call.id) ? call.id : randomUUID()}.txt`);
       const raw = await tool.execute(decoded.value, context);
       const result = await called(raw, output);
       const shown = result.content.map((item) => (item.type === "text" ? item.text : `[${item.mimeType} image]`));

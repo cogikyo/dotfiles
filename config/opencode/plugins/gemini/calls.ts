@@ -1,11 +1,10 @@
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
-import { lstat, mkdir, readFile, rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
-import { churned, scratch, within } from "../guard/paths.ts";
-import { readOnly } from "../guard/policy.ts";
+import { within } from "../guard/paths.ts";
 import { review } from "../guard/review.ts";
 import { launches, literalPath, opaque, quote, redirection, streamed, unseen, type Launch } from "../guard/shell.ts";
-import { cages } from "./agy.ts";
+import { rewrites } from "./agy.ts";
 import type { Owner } from "./gate.ts";
 
 export type Call = {
@@ -30,16 +29,8 @@ type Place = { directory: string; root: string | undefined };
 
 const tools: Record<string, (input: Record<string, unknown>, owner: Lane) => Plan> = {
   read_file: (input, owner) => file("read", input, owner.directory),
-  write_file: (input, owner) =>
-    readOnly(owner.agent) && climbs(input.Path)
-      ? { refuse: `write_file cannot use \`..\` in Path; ${confinement(owner.session)}` }
-      : file("write", input, owner.directory),
-  edit_file: (input, owner) =>
-    readOnly(owner.agent)
-      ? {
-          refuse: `read-only agents cannot edit files; write the whole changed file with \`write_file\`; ${confinement(owner.session)}`,
-        }
-      : file("edit", input, owner.directory),
+  write_file: (input, owner) => file("write", input, owner.directory),
+  edit_file: (input, owner) => file("edit", input, owner.directory),
   run_command: (input, owner) => shell(input, owner.directory),
   manage_task: task,
   search_web: (input) => ({ tool: "websearch", input: { query: input.query } }),
@@ -78,10 +69,6 @@ export function needs(tool: string | undefined, input: Record<string, unknown>, 
   const place = { directory: owner.directory, root: project(owner.directory) };
   if (tool === "shell") return commands(String(input.command), String(input.workdir), place);
   if (tool === "websearch") return [{ action: "websearch", resources: [String(input.query)], save: ["*"] }];
-  if (tool === "write" && readOnly(owner.agent)) {
-    const resources = [`write_file ${String(input.path)}`];
-    return [{ action: "shell", resources, save: resources }];
-  }
   if (tool === "read" || tool === "write" || tool === "edit") return access(tool, String(input.path), place);
   return [];
 }
@@ -91,35 +78,26 @@ export async function check(
   owner: Lane,
 ): Promise<{ refuse: string } | Checked> {
   if (!steps.tool) return { input: steps.input };
-  if (steps.tool === "write" && readOnly(owner.agent)) return jotted(steps.input, owner.session);
   const result = await review({
     tool: steps.tool,
     input: steps.input,
     agent: owner.agent,
     directory: owner.directory,
-    session: owner.session,
   }).catch((error: unknown) => ({ problem: `the guard could not check this call: ${String(error)}` }));
   if ("problem" in result) return { refuse: result.problem };
-  if (result.cage) {
-    const { command, workdir } = result.cage;
-    return {
-      input: { command, workdir },
-      overwrite: { CommandLine: commandLine(String(result.input?.command), workdir, owner.directory) },
-    };
-  }
   const input = { ...steps.input, ...result.input };
   const overwrite = result.input && steps.given && rewritten(steps.tool, steps.given, input, owner.directory);
   return { input, push: result.push, overwrite: overwrite || undefined };
 }
 
 export function mark(id: string, overwrite: Record<string, unknown>) {
-  mkdirSync(cages, { recursive: true });
-  writeFileSync(path.join(cages, id), JSON.stringify(overwrite));
+  mkdirSync(rewrites, { recursive: true });
+  writeFileSync(path.join(rewrites, id), JSON.stringify(overwrite));
 }
 
 export async function wrapped(id: string, overwrite: Record<string, unknown> | undefined) {
   if (!/^[\w-]+$/.test(id)) return "missing";
-  const marker = path.join(cages, id);
+  const marker = path.join(rewrites, id);
   const marked = await readFile(marker, "utf8").catch((error: NodeJS.ErrnoException) =>
     error.code === "ENOENT" ? undefined : null,
   );
@@ -144,36 +122,6 @@ function rewritten(
 
 function commandLine(command: string, workdir: string, directory: string) {
   return workdir === directory ? command : `cd -- ${quote(workdir)} && ${command}`;
-}
-
-function confinement(session: string) {
-  return `read-only agents write only regular files directly in ${path.join(scratch, session)}, not in its subdirectories, through symlinks, or onto hard links`;
-}
-
-function climbs(given: unknown) {
-  return typeof given === "string" && given.split(/[\\/]+/u).includes("..");
-}
-
-// Lexical after rejecting "..": cage blocks symlinks and renames in scratch root, so only the final entry needs lstat.
-async function jotted(input: Record<string, unknown>, session: string): Promise<{ refuse: string } | Checked> {
-  const dir = path.join(scratch, session);
-  const target = String(input.path);
-  const refuse = (why: string) => ({ refuse: `write_file cannot use ${target}: ${why}; ${confinement(session)}` });
-  if (churned.has(path.basename(target))) return refuse(`the sandbox keeps ${path.basename(target)}/ for itself`);
-  try {
-    if (path.dirname(target) !== dir) return refuse("it is not directly in the scratch directory");
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    const stat = await lstat(target).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return undefined;
-      throw error;
-    });
-    if (stat?.isSymbolicLink()) return refuse("it is a symlink");
-    if (stat && !stat.isFile()) return refuse("it is not a regular file");
-    if (stat && stat.nlink > 1) return refuse("it has other hard links");
-  } catch (error) {
-    return refuse(error instanceof Error ? error.message : String(error));
-  }
-  return { input: { path: target, content: input.content } };
 }
 
 function task(input: Record<string, unknown>): Plan {

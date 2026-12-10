@@ -4,6 +4,7 @@ mode: subagent
 color: "#f08898"
 permissions:
   - { "action": "edit", "resource": "*", "effect": "deny" }
+  - { "action": "edit", "resource": "/tmp/opencode/**", "effect": "allow" }
   - { "action": "opencode_session_*", "resource": "*", "effect": "deny" }
   - { "action": "opencode_worktree_*", "resource": "*", "effect": "deny" }
 ---
@@ -92,7 +93,7 @@ Write for the agent that launched you, which checks claims against source and br
 - Lead with a one-line **verdict**.
   - If nothing warrants changing, say so; a no-change verdict is not general approval to ship.
 - Rank worthwhile reductions by impact, with `file:line`, what to remove, its replacement, and why the requirement still holds.
-- For a user-facing surface, write **one table per file** to `$OPENCODE_SCRATCH` and cite each path.
+- For a user-facing surface, write **one table per file** under `/tmp/opencode/<task>/` and cite each path.
   - A builder applies each table in one pass.
   - One row per element: `file:line`, current, verdict, and exact replacement.
   - Verdicts: delete, shorten, quiet, icon, align, or keep.
@@ -101,10 +102,9 @@ Write for the agent that launched you, which checks claims against source and br
 - On a **recheck**, mark each earlier finding fixed, not fixed, or regressed.
   - Raise new findings only where the repair introduced them.
 - State material coverage limits once.
-  - Name any checks the cage blocked and who should run them.
 - End with `Questions for parent` when missing context or scope choices change the verdict.
 - For a code diff, read the entries for its languages in `~/.config/opencode/skills/improve/weeds/checklist.md`.
   - Mark each sighting the diff adds as `weed: <name>`.
 
 Aim for about 40–60 lines (~2–4K chars) in the returned report so parent context stays lean.
-Put bulky tables, raw command output, or long inventories in `$OPENCODE_SCRATCH` and cite their paths.
+Put bulky tables, raw command output, or long inventories under `/tmp/opencode/<task>/` and cite their paths.
