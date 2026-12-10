@@ -5,6 +5,7 @@ import type { Notes } from "./live.ts";
 
 const BUDGET = 64_000;
 const MESSAGE = 8_000;
+const OLDER = 6_000;
 const REPLY = 16_000;
 const MAIL = 6_000;
 const STANDING = 12_000;
@@ -60,26 +61,59 @@ export function render(facts: {
   const recent = said.filter((entry) => entry.seq > seq).toReversed();
   const older = said.filter((entry) => entry.seq < seq).toReversed();
   const reply = `## Last reply\n\n${replies(facts.history)}`;
-  let room = BUDGET - recovery(facts.sessionID).length - head.length - reply.length - 400;
-  const fill = (list: readonly Said[], least: number) => {
-    const kept: string[] = [];
-    for (const entry of list) {
-      const text = quote(entry);
-      if (kept.length >= least && text.length + 2 > room) break;
-      room -= text.length + 2;
-      kept.push(text);
-    }
-    return kept;
-  };
-  const words = fill(recent, 1);
-  const rest = fill(older, recent.length ? 0 : 1);
+  const room = BUDGET - recovery(facts.sessionID).length - head.length - reply.length - 400;
+  const words = fill(recent, 1, room);
+  const olderWhat = "user messages before the boundary";
+  const rest = fillOlder(older, recent.length ? 0 : 1, Math.min(words.left, OLDER), olderWhat);
   const sections = [
     head,
-    `## User words\n\n${listed(words, recent, "user messages since the boundary") || "No user messages since the boundary."}`,
+    `## User words\n\n${listed(words.kept, recent, "user messages since the boundary") || "No user messages since the boundary."}`,
     reply,
   ];
-  if (older.length) sections.push(`## Older user words\n\n${listed(rest, older, "user messages before the boundary")}`);
+  if (older.length) sections.push(`## Older user words\n\n${listed(rest, older, olderWhat)}`);
   return folded(facts.sessionID, sections);
+}
+
+function fill(list: readonly Said[], least: number, limit: number) {
+  let left = limit;
+  const kept: string[] = [];
+  for (const entry of list) {
+    const text = quote(entry);
+    if (kept.length >= least && text.length + 2 > left) break;
+    left -= text.length + 2;
+    kept.push(text);
+  }
+  return { kept, left };
+}
+
+function fillOlder(list: readonly Said[], least: number, limit: number, what: string) {
+  const kept: string[] = [];
+  for (const entry of list) {
+    const candidate = [...kept, quote(entry)];
+    if (listed(candidate, list, what).length <= limit) {
+      kept.push(candidate.at(-1)!);
+      continue;
+    }
+    if (kept.length < least) {
+      const footer = list.length > 1 ? `\n\n${omission(list.slice(1), what)}` : "";
+      const fitted = fitQuote(entry, limit - footer.length);
+      if (fitted) kept.push(fitted);
+    }
+    break;
+  }
+  return kept;
+}
+
+function fitQuote(entry: Said, max: number) {
+  if (quote(entry, 0).length > max) return undefined;
+  let low = 0;
+  let high = Math.min(entry.text.length, MESSAGE);
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (quote(entry, mid).length <= max) low = mid;
+    else high = mid - 1;
+  }
+  return quote(entry, low);
 }
 
 function folded(sessionID: string, sections: readonly string[]) {
@@ -189,16 +223,19 @@ function letter({ state, mail, peer, name }: Row, cap = Number.POSITIVE_INFINITY
   return `- ${state ? `${state}: ` : ""}${kind} ${way} ${flat(name)} (\`${peer}\`), \`${mail.id}\`${cut && `: ${cut}`}`;
 }
 
+function omission(dropped: readonly Said[], what: string) {
+  return `[omitted: ${dropped.length} older ${what}, \`${dropped.at(-1)?.id}\` through \`${dropped[0]?.id}\`, to fit the checkpoint budget; read them with the \`sessions\` tool]`;
+}
+
 function listed(kept: readonly string[], all: readonly Said[], what: string) {
   const dropped = all.slice(kept.length);
   if (!dropped.length) return kept.join("\n\n");
-  const note = `[omitted: ${dropped.length} older ${what}, \`${dropped.at(-1)?.id}\` through \`${dropped[0]?.id}\`, to fit the checkpoint budget; read them with the \`sessions\` tool]`;
-  return [...kept, note].join("\n\n");
+  return [...kept, omission(dropped, what)].join("\n\n");
 }
 
-function quote(entry: Said) {
+function quote(entry: Said, limit = MESSAGE) {
   const files = entry.kind === "user" && entry.files ? ` files="${entry.files}"` : "";
-  return tagged(entry.kind, entry, clip(entry.text, MESSAGE), files);
+  return tagged(entry.kind, entry, clip(entry.text, limit), files);
 }
 
 function replies(entries: readonly Entry[]) {
@@ -246,7 +283,9 @@ function tagged(name: string, { id, at }: { id: string; at: number }, text: stri
 function clip(text: string, limit: number) {
   if (text.length <= limit) return text;
   const half = Math.floor(limit / 2);
-  return `${text.slice(0, half)}\n\n[clipped: ${text.length - limit} characters omitted from the middle of this message]\n\n${text.slice(-half)}`.toWellFormed();
+  const head = half > 0 ? text.slice(0, half) : "";
+  const tail = half > 0 ? text.slice(-half) : "";
+  return `${head}\n\n[clipped: ${text.length - half * 2} characters omitted from the middle of this message]\n\n${tail}`.toWellFormed();
 }
 
 function age(ms: number) {

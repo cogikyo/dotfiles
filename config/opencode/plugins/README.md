@@ -149,35 +149,51 @@ After host updates, recheck wrapped forms publishing a location so the popup app
 
 ## Compact
 
-`compact/server.ts` exposes `compact` with no input, queuing compaction after the current turn.
-After a successful root `workflow end` at or above 250K tokens, the tool's `execute.after` hook immediately queues compaction without asking; it runs when the turn ends.
+`compact/server.ts` exposes `compact` with optional `requested?: boolean`, queuing compaction after the current turn.
+Without `requested: true`, root sessions refuse below their model's `note` threshold, while any unclosed child session is running, or when the current turn has an unsettled `question` call.
+The `question` guard ignores forms that already have a settled (`answered`, `dismissed`, `withdrawn`, or `failed`) synthetic response matching their `callID`.
+Both unrequested root `compact` calls (after passing the immediate tool-call guard) and root `workflow end` auto-compaction finalize admission when the turn ends (`session.step.ended` with `finish !== "tool-calls"`), skipping compaction if a parallel `question` or running child appeared in the meantime; `requested: true` and child sessions still queue compaction immediately.
+For `workflow end`, auto-compaction queues without asking when context is at or above the model's `target` threshold.
 The tool result tells the agent to end the turn without starting new work.
-The tool description, root nudges, and workflow-end result also tell a root session that owes anything past the turn to update its standing file first.
-Root sessions receive four escalating nudges, each sent at most once per compaction cycle; a step that crosses several levels gets only the highest.
+The tool description and root nudges also remind a root session that owes anything past the turn to update its standing file first.
+
+Root compaction thresholds come from per-model ladders (`note`, `target`, `urge`) owned by `ladder()` in `compact/limits.ts`:
+
+| Family | Models                         | Note | Target | Urge |
+| ------ | ------------------------------ | ---- | ------ | ---- |
+| OpenAI | `openai/*`, `xai/*`, `grok-*`  | 300K | 350K   | 375K |
+| Claude | `anthropic*` (default)         | 350K | 400K   | 500K |
+| Gemini | `google-ai-plan/*`, `gemini/*` | 400K | 500K   | 600K |
+| Small  | `cursor/*`, `neumann/*`        | 120K | 150K   | 165K |
+
+Root sessions receive three escalating advisory nudges tracked by severity rank (`note` < `target` < `urge`) per compaction epoch, so switching model families still delivers stronger tiers; crossing several levels delivers only the highest.
+New nudges arm only after a turn finishes cleanly (`session.execution.succeeded` on the owning location) and anchor via the `context` hook onto the next incoming `role: "user"` message, so mid-turn steers or background completions during active work never trigger a new tier prematurely.
+Each anchored nudge stays pinned to that message ID for the rest of the epoch, keeping prompt caches intact with zero inbox items and zero unprompted standalone turns.
+All three tiers use passive, advisory wording stating the threshold and eligible boundary without commanding commits or workflow ends, instruct models never to acknowledge or mention them, and omit the old `"Name that point in one line"` instruction.
 A good spot means a commit landed or the task is done, with no lanes, edits, or repairs in flight and no open question, including an unanswered user question.
 With a running workflow, the matching spot is a step boundary where the workflow can end and re-scope the rest; the plugin compacts after the turn that ends it.
 
-| Level | Nudge                                                                                                |
-| ----- | ---------------------------------------------------------------------------------------------------- |
-| 250K  | Compact at a good spot, never mid-task; ask through `question` only if the spot is unclear.          |
-| 300K  | Plan the compaction point, name it in one line of the next reply, and compact before any new work.   |
-| 350K  | Warn that native auto-compaction runs mid-turn; compact at the next good spot and start nothing new. |
-| 400K  | Compact now at the first good spot; only a critical deploy, migration, push, or wave finishes first. |
+| Level    | Advisory note                                                                                              |
+| -------- | ---------------------------------------------------------------------------------------------------------- |
+| `note`   | Notes `note` reached and the good-spot boundary; never mid-task, asking through `question` if unclear.     |
+| `target` | Notes `target` reached for wrapping up current work at the next good spot before starting new work.        |
+| `urge`   | Notes `urge` reached for the first good spot (letting a critical deploy, migration, push, or wave finish). |
 
-A user's decline holds until the 400K nudge, which asks once more instead of compacting.
+The native mid-turn auto-compaction warning appears only on `urge` for models near their host limit, not on Gemini.
+A user's decline holds until the `urge` nudge, which asks once more instead of compacting.
 In a driven run, commit finished work and queue compaction without asking.
 Thresholds use the last step's `input + output + reasoning + cache.read + cache.write`.
-The nudges are advice; native auto-compaction still runs at the model's host compaction point and can come first, near 400K on OpenAI models or about 375K on Astra.
+The nudges are advice; native auto-compaction still runs at the model's host compaction point and can come first, at 400K on OpenAI `Sol`/`Astra` (`425K - 25K`).
 Lanes get no nudges and run to that host point.
 
 Context readouts measure each session against one scale, chosen by `scale()` in `compact/limits.ts`:
 
-- **Root sessions** use `finish`, the 400K nudge, on any model, so 100% means compact now.
+- **Root sessions** use `ladder(model).target` as the 100% root scale.
 - **Lanes** use `threshold()`: the smaller of the model's input and context limits, minus `compaction.buffer`.
   - That is the host's auto-compaction point, such as about 600K on Claude, 1.02M on Gemini, or 400K on OpenAI.
   - The model is the session's `model` field, or the last reply's model when that field is unset.
 
-The statusline gauge and footer percentage, Lanes sidebar sizes, and Byline lane stats all use this scale.
+The statusline gauge and footer percentage, `workflow` headroom, `sessions` context RPC, Lanes sidebar sizes, and Byline lane stats all use this scale.
 After a model switch, the token count stays the last reply's until the new model answers.
 
 Every root compaction stores a script-built checkpoint with no model call or kept tail.
@@ -187,7 +203,8 @@ Child sessions keep model summaries and delegate-scope instructions.
 
 The checkpoint uses the latest successfully ended workflow as its boundary, or session start if none has ended.
 It records stored workflow status, open lanes and a count of closed lanes, mail, live `git status --short --branch` and `git worktree list`, and the last reply.
-It quotes user messages and question-form answers since the boundary verbatim, newest first, and puts older user words in a separate section.
+It quotes user messages and question-form answers since the boundary verbatim, newest first, and puts older user words in a separate `## Older user words` section.
+`compact/checkpoint.ts` keeps the entire rendered `## Older user words` section body (including tags and omission note) within 6,000 characters, clipping a single mandatory older quote if needed, while `## User words` keeps the remaining history budget.
 The renderer trims history toward a 64,000-character budget, roughly 16K tokens.
 History cuts show `[omitted: …]` with a message ID range or `[clipped: …]` inside a message.
 Failed sections show `Unavailable: <reason>`.
@@ -643,7 +660,7 @@ It refuses with the declared errors `child_session`, `refusals`, `model_unavaila
 Unlike `session_model`, it also refuses forks and children of `REFUSALS` sessions, as `sessions/query.ts` hides them.
 Its `catalog` method returns every listed model for the phone's search, with the main accounts folded into `claude` and a provider named `claude` ignored.
 It caps the list at 200 entries, replaces an invalid name with the model ID, and sends no variants for a model with more than eight.
-Its `context` method returns `{tokens, limit}` for up to 200 roots, as the statusline measures them, with `limit` fixed at the 400K root scale; roots with no measured turn are left out.
+Its `context` method returns `{tokens, limit}` for up to 200 roots, as the statusline measures them, with `limit` set to the root model's `ladder(model).target` scale; roots with no measured turn are left out.
 All four read the model list of the location the request names in `location[directory]`.
 
 `sessions/legacy-gemini.ts` flattens `providerExecuted` tool calls and results from historical `gemini` assistant turns into `[tool call]` and `[tool result]` text on `context`, `compaction`, and `generate`, leaving other providers' hosted tools untouched so those sessions still replay until compacted or archived.
@@ -1056,7 +1073,7 @@ A log that takes over 5 seconds to draw stays open without the jump, and a missi
 
 `workflow/server.ts` stores one workflow per root session in plugin KV `flow/<root>`: fence source, revision, step marks, checklist ticks, repair rounds, child links, and the revision diff.
 The `workflow` tool reads status with `{}` and adopts a fence with `start`; see the [workflow skill](../skills/prose/diagrams/workflow/SKILL.md) for fence rules.
-Start and status show root context, headroom to the 400K compact nudge, and unfinished steps × 18K as a rough cost; an estimate above headroom warns without imposing a step cap.
+Start and status show root context, headroom to the model's `ladder(model).target` compact scale, and unfinished steps × 18K as a rough cost; an estimate above headroom warns without imposing a step cap.
 A new revision matches steps by owner and headline, carries unchanged results, and reports added, renumbered, changed, and dropped steps.
 A gate's result carries only when the steps it judges, through its `after` dependencies and repair loop, are unchanged.
 Changed checklists reset ticks and unlink the child; `end: true` deletes the workflow, so the next start begins at revision 1.

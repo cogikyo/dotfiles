@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin";
 import { Effect, Fiber, Schema } from "effect";
+import { ladder } from "../compact/limits.ts";
 import { fences, parse, titled, topic } from "./parse.ts";
 import { measured } from "../lanes/label.ts";
 import { children } from "./progress.ts";
@@ -131,7 +132,15 @@ export default Plugin.define({
         return { before, after, ended };
       });
 
-    const measure = async (top: string) => measured(await ctx.session.context({ sessionID: top }))?.tokens;
+    const room = async (flow: Flow, top: string) => {
+      const [session, messages] = await Promise.all([
+        ctx.session.get({ sessionID: top }),
+        ctx.session.context({ sessionID: top }),
+      ]);
+      const found = measured(messages);
+      const reply = messages.findLast((message) => message.type === "assistant")?.model;
+      return headroom(flow, found?.tokens, ladder(session.model ?? reply).target);
+    };
 
     const lanes = (flow: Flow, options?: { strict: boolean }) =>
       children(
@@ -161,7 +170,7 @@ export default Plugin.define({
         const flow = await load(top);
         if (!flow) return "No workflow is stored.";
         const own = child ? flow.links[sessionID] : undefined;
-        return [await show(flow), headroom(flow, await measure(top)), own === undefined ? "" : `Your step: ${own}`]
+        return [await show(flow), await room(flow, top), own === undefined ? "" : `Your step: ${own}`]
           .filter(Boolean)
           .join("\n");
       }
@@ -204,7 +213,7 @@ export default Plugin.define({
         source !== undefined && unlinked(before, flow),
         source === undefined && fresh.length > 0 && `Now ready: ${fresh.join(", ")}`,
         await show(flow),
-        source !== undefined && headroom(flow, await measure(top)),
+        source !== undefined && (await room(flow, top)),
       ]
         .filter((line) => typeof line === "string")
         .join("\n");

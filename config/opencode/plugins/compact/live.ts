@@ -5,11 +5,13 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { Plugin } from "@opencode/plugin";
 import type { Ledger } from "../mail/mail.ts";
-import { sessions } from "../mail/store.ts";
+import { ledger as readLedger, sessions } from "../mail/store.ts";
 import { tag } from "../sessions/tags.ts";
 import { children, fact } from "../workflow/progress.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { status } from "../workflow/state.ts";
+import { render } from "./checkpoint.ts";
+import { history } from "./history.ts";
 
 const run = promisify(execFile);
 const LINES = 200;
@@ -39,6 +41,38 @@ export async function notes(sessionID: string): Promise<Notes> {
   }
 }
 
+export async function build(
+  ctx: Context,
+  sessionID: string,
+  file: string,
+  fail: (what: string, error: unknown) => void,
+) {
+  const section = <T>(what: string, work: () => Promise<T>): Promise<T | string> =>
+    within(5000, work()).catch((error: unknown) => {
+      fail(`checkpoint ${what}`, error);
+      return `Unavailable: ${error instanceof Error ? error.message : JSON.stringify(error)}`;
+    });
+  const at = Date.now();
+  const [entries, flow, openLanes, mail, repo, standingNotes] = await Promise.all([
+    section("history", async () => history(sessionID, file)),
+    section("workflow", () => tracked(ctx, sessionID)),
+    section("lanes", () => lanes(ctx, sessionID)),
+    section("mail", async () => screened(readLedger(sessionID, file), file)),
+    section("git", async () => git((await ctx.session.get({ sessionID })).location.directory)),
+    section("standing", () => notes(sessionID)),
+  ]);
+  return render({
+    sessionID,
+    at,
+    workflow: flow,
+    lanes: openLanes,
+    mail,
+    git: repo,
+    history: entries,
+    notes: standingNotes,
+  });
+}
+
 export async function within<T>(ms: number, work: Promise<T>) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
@@ -57,7 +91,7 @@ export async function tracked(ctx: Context, sessionID: string) {
   return status(flow, await children((id) => ctx.session.get({ sessionID: id }), flow.links));
 }
 
-async function list(ctx: Context, parentID: string, cursor?: string): Promise<Info[]> {
+export async function list(ctx: Context, parentID: string, cursor?: string): Promise<Info[]> {
   const page = await ctx.session.list({ parentID, cursor, limit: 200 });
   return page.cursor.next ? [...page.data, ...(await list(ctx, parentID, page.cursor.next))] : page.data;
 }

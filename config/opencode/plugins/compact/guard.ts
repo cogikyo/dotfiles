@@ -1,0 +1,89 @@
+import type { Plugin } from "@opencode/plugin";
+import { fact } from "../workflow/progress.ts";
+import { ladder, type Ref } from "./limits.ts";
+import { label } from "./nudge.ts";
+
+export type ChildInfo = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
+
+export type TurnMessage = {
+  readonly type: string;
+  readonly metadata?: Readonly<Record<string, unknown>>;
+  readonly content?: readonly {
+    readonly type: string;
+    readonly id?: string;
+    readonly name?: string;
+    readonly state?: { readonly status: string };
+  }[];
+};
+
+export function runningChildren(children: readonly ChildInfo[]) {
+  return children.filter((child) => child.metadata?.closed === undefined && fact(child)?.lane === "running");
+}
+
+function describeChild(child: ChildInfo) {
+  const lane = typeof child.metadata?.lane === "string" ? child.metadata.lane : undefined;
+  if (lane) return `${lane} (${child.agent ?? "child"}, ${child.id})`;
+  return `${child.agent ?? "child"} (${child.id})`;
+}
+
+export function askedQuestion(messages: readonly TurnMessage[]) {
+  const start = messages.findLastIndex((message) => message.type === "idle");
+  const turn = messages.slice(start + 1);
+  const settled = new Set<string>();
+  for (const message of turn) {
+    if (message.type !== "synthetic") continue;
+    if (message.metadata?.source === "question" && typeof message.metadata.callID === "string")
+      settled.add(message.metadata.callID);
+  }
+  return turn.some(
+    (message) =>
+      message.type === "assistant" &&
+      (message.content ?? []).some(
+        (part) =>
+          part.type === "tool" &&
+          part.name === "question" &&
+          part.state?.status !== "error" &&
+          (part.id === undefined || !settled.has(part.id)),
+      ),
+  );
+}
+
+export function checkCompact(facts: {
+  readonly root: boolean;
+  readonly requested?: boolean;
+  readonly tokens: number;
+  readonly model?: Ref;
+  readonly children: readonly ChildInfo[];
+  readonly messages: readonly TurnMessage[];
+}): string | undefined {
+  if (!facts.root || facts.requested) return undefined;
+  const bounds = ladder(facts.model);
+  if (facts.tokens < bounds.note)
+    return `compact: refused at ${label(facts.tokens)} tokens; this model's context note threshold is ${label(bounds.note)}. Do not compact early unless the user explicitly asked (pass \`requested: true\` only if they did).`;
+  const active = runningChildren(facts.children);
+  if (active.length)
+    return `compact: refused while running children are in flight (${active.map(describeChild).join(", ")}). Wait for them to finish before compacting.`;
+  if (askedQuestion(facts.messages))
+    return "compact: refused because a `question` form is queued for the user on this turn. Finish the turn so the user can answer before compacting.";
+  return undefined;
+}
+
+export type ConcludeMode = "compact" | "workflow";
+
+export function shouldConclude(facts: {
+  readonly root: boolean;
+  readonly compacting: boolean;
+  readonly tokens: number;
+  readonly model?: Ref;
+  readonly mode?: ConcludeMode;
+  readonly children: readonly ChildInfo[];
+  readonly messages: readonly TurnMessage[];
+}): boolean {
+  if (facts.compacting || !facts.root) return false;
+  const bounds = ladder(facts.model);
+  const min = facts.mode === "compact" ? bounds.note : bounds.target;
+  if (facts.tokens < min) return false;
+  if (runningChildren(facts.children).length > 0) return false;
+  if (askedQuestion(facts.messages)) return false;
+  return true;
+}

@@ -3,30 +3,57 @@ import type { Plugin } from "@opencode/plugin/tui";
 
 type Limit = { input?: number; context: number };
 type Session = NonNullable<ReturnType<Plugin.Context["data"]["session"]["get"]>>;
-type Ref = { providerID: string; id: string };
+export type Ref = { readonly providerID: string; readonly id: string };
 
 const reserve = 16_000;
 const share = 0.15;
 const buffers = new Map<string, Promise<number | string | undefined>>();
 
-const levels = [
-  { tokens: 250_000, kind: "spot" },
-  { tokens: 300_000, kind: "plan" },
-  { tokens: 350_000, kind: "warn" },
-  { tokens: 400_000, kind: "urge" },
-] as const;
+export type Level = { readonly tokens: number; readonly kind: "note" | "target" | "urge" };
+export type Ladder = {
+  readonly levels: readonly [
+    { readonly tokens: number; readonly kind: "note" },
+    { readonly tokens: number; readonly kind: "target" },
+    { readonly tokens: number; readonly kind: "urge" },
+  ];
+  readonly note: number;
+  readonly target: number;
+  readonly urge: number;
+  readonly nativeClose: boolean;
+};
 
-export const floor = levels[0].tokens;
-export const finish = levels[levels.length - 1].tokens;
+function make(note: number, target: number, urge: number, nativeClose: boolean): Ladder {
+  return {
+    levels: [
+      { tokens: note, kind: "note" },
+      { tokens: target, kind: "target" },
+      { tokens: urge, kind: "urge" },
+    ],
+    note,
+    target,
+    urge,
+    nativeClose,
+  };
+}
 
-export type Level = (typeof levels)[number];
+const SMALL = make(120_000, 150_000, 165_000, true);
+const FOUR_HUNDRED = make(300_000, 350_000, 375_000, true);
+const GEMINI = make(400_000, 500_000, 600_000, false);
+const DEFAULT = make(350_000, 400_000, 500_000, true);
 
-export function due(total: number, sent?: { level?: number; id?: string }) {
-  const last = sent && (sent.level ?? floor);
-  const retry = levels.find((level) => level.tokens === last);
-  if (sent?.id !== undefined && retry) return { level: retry, id: sent.id };
-  const next = levels.findLast((level) => level.tokens <= total && level.tokens > (last ?? 0));
-  return next && { level: next };
+const RANK: Record<Level["kind"], number> = { note: 1, target: 2, urge: 3 };
+
+export function ladder(ref?: Ref): Ladder {
+  const providerID = ref?.providerID;
+  if (providerID === "cursor" || providerID === "neumann") return SMALL;
+  if (providerID === "openai" || providerID === "xai" || ref?.id.startsWith("grok-")) return FOUR_HUNDRED;
+  if (providerID === "google-ai-plan" || providerID === "gemini") return GEMINI;
+  return DEFAULT;
+}
+
+export function due(total: number, highest?: Level["kind"], ref?: Ref): Level | undefined {
+  const floor = highest ? RANK[highest] : 0;
+  return ladder(ref).levels.findLast((level) => level.tokens <= total && RANK[level.kind] > floor);
 }
 
 export function threshold(limit: Limit, buffer: number | string | undefined) {
@@ -45,8 +72,8 @@ export function lane(session: Session) {
 }
 
 export function scale(context: Plugin.Context, session: Session, buffer: number | string | undefined, reply?: Ref) {
-  if (!lane(session)) return finish;
   const selected = session.model ?? reply;
+  if (!lane(session)) return ladder(selected).target;
   const model =
     selected &&
     context.data.location.model

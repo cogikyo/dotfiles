@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { finish } from "../compact/limits.ts";
+import { ladder } from "../compact/limits.ts";
 import { ancestors, items, parse, topic, type Owner, type Step } from "./parse.ts";
 import { occupant, phases, symbols, type Child } from "./progress.ts";
 
@@ -182,15 +182,15 @@ function thousands(tokens: number) {
   return `${Math.round(tokens / 1000)}K`;
 }
 
-export function headroom(flow: Flow, tokens: number | undefined) {
+export function headroom(flow: Flow, tokens: number | undefined, target = ladder().target) {
   const open = steps(flow).filter(({ n }) => !settled(flow, n)).length;
   const cost = open * perStep;
   const estimate = `${open} unfinished step${open === 1 ? "" : "s"} × ~${thousands(perStep)} ≈ ${thousands(cost)} estimated growth`;
   if (tokens === undefined)
-    return `Headroom: root context not measured since the last compaction; compact nudge at ${thousands(finish)}; ${estimate}.`;
-  const room = Math.max(finish - tokens, 0);
+    return `Headroom: root context not measured since the last compaction; compact target at ${thousands(target)}; ${estimate}.`;
+  const room = Math.max(target - tokens, 0);
   return [
-    `Headroom: root context ${thousands(tokens)}; ${thousands(room)} until the compact nudge at ${thousands(finish)}; ${estimate}.`,
+    `Headroom: root context ${thousands(tokens)}; ${thousands(room)} until the compact target at ${thousands(target)}; ${estimate}.`,
     cost > room &&
       "Warning: estimated growth exceeds headroom; assess the actual work and end the workflow at an earlier boundary if needed.",
   ]
