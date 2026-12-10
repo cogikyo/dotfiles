@@ -513,22 +513,10 @@ function away({ agent }: Target) {
   );
 }
 
-function ownerSession() {
-  if (process.env.OPENCODE_SESSION_ID) return process.env.OPENCODE_SESSION_ID;
-  const raw = process.env.OPENCODE_GEMINI_OWNER;
-  if (!raw) return undefined;
-  try {
-    const parsed = record(JSON.parse(raw));
-    return typeof parsed?.session === "string" ? parsed.session : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 type RunStatus = "running" | "idle" | "error" | "interrupted";
 
 function trackAsk(target: Target) {
-  const sessionID = ownerSession();
+  const sessionID = process.env.OPENCODE_SESSION_ID;
   if (!sessionID) return (_status: RunStatus) => {};
   const stateHome = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state");
   const dir = join(stateHome, "opencode", "grok-bot");
