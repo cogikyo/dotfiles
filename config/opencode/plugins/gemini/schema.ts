@@ -31,7 +31,7 @@ export function gemini(input: unknown): Node | undefined {
   }
 }
 
-function json(input: unknown): unknown {
+export function json(input: unknown): unknown {
   if (!Schema.isSchema(input)) return input ?? { type: "object", properties: {} };
   const document = Schema.toJsonSchemaDocument(input, { onExcessProperty: "error" });
   const { not, ...rest } = document.schema;

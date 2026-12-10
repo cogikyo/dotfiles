@@ -403,7 +403,7 @@ The plugin lists no models; config declares each model with its `effort` variant
 The native `google-ai-plan` provider serves the same models without `agy`, for manual picks only; `ROUTING.md`, `ctrl+m`, and lane usage checks use `gemini`.
 Each turn starts `agy acp` in the lane's session folder, bridging allowed OpenCode tools over MCP.
 `gemini/session.ts` uses `session/resume` with `agy`'s `systemPrompt.append` to send a short note (`gemini/prompt.ts`) and then the request's system messages in order, so each lane gets its own agent prompt and the `AGENTS.md` instructions OpenCode adds.
-The note maps OpenCode tool names to `agy`'s, overrides the forwarded Code Mode directions, and points questions to the bridged `question` tool and delegation to the bridged `subagent` tool and its `<background-result>` reports.
+The note maps OpenCode tool names to `agy`'s, says Code Mode tools can also be called directly, and points questions to the bridged `question` tool and delegation to the bridged `subagent` tool and its `<background-result>` reports.
 The append carries OpenCode's system prompt as of the turn, which sets the instruction baseline; new conversations call `session/new` first.
 `AGENTS.md` edits made mid-session reach the agent as OpenCode's update messages in the turn text, so a lossy replay can drop them.
 A turn fails when `agy` does not advertise `systemPrompt.append`, since it would otherwise run without its role's instructions.
@@ -445,11 +445,11 @@ Each turn passes one stdio MCP server, `opencode`, in ACP `session/new` and `ses
 `gemini/tools.ts` lists registered tools that the request offers and that the lane's agent and session rules do not wholly deny, exposed to the model as `mcp_opencode_<tool>` and marked to load directly.
 A tool counts as offered when the request's tool list names it, or when that list has Code Mode's `execute` and the tool does not set `codemode: false`.
 Session hooks that remove a tool from the request, such as [Mail](#mail) hiding `mail` in child sessions, therefore hold for Gemini too.
-It leaves out tools `agy` already has natively (`shell`, `read`, `write`, `edit`, `patch`), and `web_fetch`, which would duplicate `webfetch` without Code Mode.
+It leaves out tools `agy` already has natively (`shell`, `read`, `write`, `edit`, `patch`), and offers `web_fetch` only inside `execute`, since a direct one would duplicate `webfetch`.
 Root-only tools denied globally in `opencode.json` (and allowed on `collab`) are hidden from child catalogs.
 The delegation tools `subagent`, `lanes`, `lanes_compact`, and `lanes_close` are bridged, so a Gemini lane can launch and manage children as its own session.
 A child's completion reaches the lane as a `<background-result>` user message, which `gemini/history.ts` sends to `agy` like any other new user message.
-The bridge uses the host's `subagent` description for that request, including the agents listed for the caller.
+Each listed tool keeps the description the request gives it, such as `subagent`'s list of the caller's agents, so session hooks that rewrite descriptions hold for Gemini too.
 `gemini/schema.ts` reduces each tool's input schema to the subset Gemini's function declarations accept and drops any tool it cannot reduce, because one rejected declaration fails the whole turn.
 
 When `agy` calls a bridged tool, `gemini/gate.ts` matches the approved permission request on exact arguments (ignoring the `toolSummary` field `agy` adds) and refuses a mismatch.
@@ -463,12 +463,31 @@ Text output over 8 KiB is written to `/tmp/opencode/output/<session-id>/<call-id
 Each turn budgets 180,000 UTF-8 bytes for prompt text because `agy` truncates the wrapped message at 192,000 bytes.
 Replay reserves space for the whole latest message, then fits the first and newest earlier entries into the remaining space.
 Prompt text still over budget spills to `prompt-<id>.txt` in the same output directory, with the head and path inline.
-Code Mode `execute` is not bridged because a plugin cannot run a Code Mode program, so Gemini lanes call each tool directly.
 `gemini/shim.ts`, `gemini/hook.ts`, and the gate's `--check` runs start Bun with `--config=/dev/null --no-env-file`, so a repository's `bunfig.toml` cannot preload code.
+
+When the request offers Code Mode's `execute`, the bridge lists it as `mcp_opencode_execute` with the host's description.
+`gemini/codemode.ts` runs the program in the published `@opencode/codemode` runtime, the package the host runs `execute` with.
+The program's `tools` hold the request's Code Mode tools at the host's `<namespace>.<name>` paths, and `search` finds them.
+The `execute` call goes through the gate like any bridged call, so guard reviews its code.
+Each call the program makes then takes the direct path above under its own ID, `<call-id>-<n>`: guard's review, the step's message ID, the tool's schema, and the tool's own permission requests.
+A refusal or failure reaches the program as that call's error.
+A declined permission ends the turn as it does for a direct call, and aborts the calls already running.
+Calls a script leaves running when it ends are aborted, and a call aborted before it starts never runs.
+The program gets each call's whole result, or its structured `output` when the tool has one.
+Only the program's own result spills past 8 KiB, and it carries any images the calls returned.
+A program that fails returns its diagnostic as an error result.
+The global `fetch` follows the host's: a `webfetch` permission request on the `execute` call for the URL and each redirect, no credentials in URLs, a 30-second limit, and nothing sent once the script ends.
+Its permission request names the URL both as written and as `fetch` will send it after URL parsing, so a rule on either spelling holds, and case, whitespace, or fragments cannot slip past it.
+Unlike the host's, it takes only `http:` and `https:` URLs and only the `method`, `headers`, `body`, and `redirect` options, and a redirect asks permission instead of only checking deny rules.
+`execute` returns only after every call and permission request its script started has settled, so no prompt outlives its call.
+`search` ranks without namespace descriptions, which plugins cannot read.
+As in the host's plain Code Mode, programs get no `Bun`, `path`, `agent()`, `llm()`, or imports; full Code Mode's `timeout` and `background` inputs are not bridged.
+`package.json` pins `@opencode/codemode` to the host's version, so upgrade them together.
+At runtime its `effect` import resolves to the host's copy, and the `effect` override keeps type checks on one copy.
 
 The host caches each provider's SDK and language models for the server's lifetime, keyed on provider, package, and variant settings (`core/src/aisdk.ts`).
 Each `--check` process loads `gemini/hook.ts`, `gemini/calls.ts`, and guard from disk, so check edits reach running Gemini lanes on their next tool call.
-The gate and the modules it imports, `gemini/calls.ts`, `gemini/tools.ts`, and `gemini/prompt.ts` included, load once per SDK, and every Gemini model with the same `effort` shares one SDK because its key leaves out the model.
+The gate and the modules it imports, `gemini/calls.ts`, `gemini/tools.ts`, `gemini/codemode.ts`, and `gemini/prompt.ts` included, load once per SDK, and every Gemini model with the same `effort` shares one SDK because its key leaves out the model.
 Their edits reach only an `effort` that no Gemini model has used since the server started; to reload a used one, restart the background server with `opencode service restart`.
 
 Known gaps:
@@ -485,6 +504,11 @@ Known gaps:
   - `approve` shows no waiting card, though the phone prompt still appears.
   - The `terminal` popup keeps question styling, without its red tint or highlighted command.
 - MCP cancel notifications are ignored.
+- Permission prompts from calls inside a bridged `execute` name the inner call's ID, which has no row.
+  - The prompt still shows, but the `execute` row is not highlighted.
+- The plugin's `permission.assert` cannot be cancelled, and a `reject` reply also rejects every other request on the message.
+  - So a script that leaves a `fetch` prompt open holds `execute` until the user answers it, and an approval then sends nothing.
+  - Stopping the turn rejects it, retrying for up to 5 seconds in case the host has not yet shown it.
 - The tool-row rewrite finds Gemini messages through `ctx.session.context`, which loads from the latest compaction boundary.
   - Gemini rows behind a provider replacement window (`native.messages`) would be missed; no plugin returns one today.
 
@@ -544,7 +568,7 @@ Guard also adds `tools.web.fetch` (`web_fetch`), a pinned Code Mode tool that ru
 It asks the `webfetch` permission, and the `evaluate` hook admits a `publicWeb` agent's `webfetch` request only when its metadata is the object guard passed to `assert`, denying Code Mode's global `fetch()`.
 The request's source can't separate it from a global `fetch()`, because Code Mode shows every request from inside a script under the `execute` call's ID.
 An "always" reply re-evaluates other pending requests from copies of their metadata, so a pending guard fetch is not approved with them and keeps waiting for its own answer; today's rules allow `webfetch`, so none ask.
-The [Gemini](#gemini) bridge leaves `web_fetch` out, since Gemini lanes can't run Code Mode and call `webfetch` directly.
+The [Gemini](#gemini) bridge offers `web_fetch` only inside `execute`, since a direct one would duplicate `webfetch`.
 
 `/tmp/opencode` is a disk-backed bind mount of `~/.cache/opencode-tmp` and survives reboots.
 System tmpfiles (`system/etc/tmpfiles.d/opencode-tmp.conf`) remove unused entries in `/tmp/opencode` as root after 3 days.

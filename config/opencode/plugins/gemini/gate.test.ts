@@ -71,20 +71,23 @@ const permission = {
 
 const contexts: { messageID: string }[] = [];
 const noopCatalog = async () =>
-  new Map([
-    [
-      "grep",
-      {
-        name: "grep",
-        description: "grep",
-        input: {},
-        execute: async (_input: unknown, context: { messageID: string }) => {
-          contexts.push(context);
-          return { content: "ok", output: "ok" };
+  ({
+    direct: new Map([
+      [
+        "grep",
+        {
+          name: "grep",
+          description: "grep",
+          input: {},
+          execute: async (_input: unknown, context: { messageID: string }) => {
+            contexts.push(context);
+            return { content: "ok", output: "ok" };
+          },
         },
-      },
-    ],
-  ]) as unknown as Awaited<ReturnType<ConstructorParameters<typeof Gate>[3]>>;
+      ],
+    ]),
+    scripted: undefined,
+  }) as unknown as Awaited<ReturnType<ConstructorParameters<typeof Gate>[3]>>;
 
 const gate = new Gate(permission, owner, new Transcript(() => {}), noopCatalog, Promise.resolve("msg_test"));
 const shellCall = (id: string, cmd = "echo ok") => ({
@@ -394,7 +397,9 @@ describe("gemini gate stop", () => {
       new Transcript(() => {}),
       async () => {
         await gate.stop();
-        return new Map([["grep", grep]]) as unknown as Awaited<ReturnType<ConstructorParameters<typeof Gate>[3]>>;
+        return { direct: new Map([["grep", grep]]), scripted: undefined } as unknown as Awaited<
+          ReturnType<ConstructorParameters<typeof Gate>[3]>
+        >;
       },
       new Promise<never>(() => {}),
     );

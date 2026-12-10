@@ -8,9 +8,10 @@ import type { Called } from "./bridge.ts";
 import { temp } from "../guard/paths.ts";
 import { environment } from "./agy.ts";
 import { bridged, plan, wrapped, type Call, type Need } from "./calls.ts";
+import { executor, parameters } from "./codemode.ts";
 import type { BridgedCheck, CheckRequest, NativeCheck } from "./hook.ts";
 import type { Update } from "./session.ts";
-import { before, called, decode, failed, listed, type Tool } from "./tools.ts";
+import { before, called, decode, failed, listed, type Catalog, type Result, type Tool } from "./tools.ts";
 import type { Transcript } from "./transcript.ts";
 
 export type Owner = { session: string | undefined; agent: string | undefined; directory: string };
@@ -24,6 +25,8 @@ type Source = { type: "tool"; messageID: string; id: string };
 const hook = path.join(import.meta.dir, "hook.ts");
 const checkDeadline = 8_000;
 const stepDeadline = 30_000;
+const reapDeadline = 5_000;
+const reapInterval = 50;
 const declined = "The user declined this tool call";
 const unstamped =
   "OpenCode has no assistant message for this request to run tools under, as in compaction and generate requests";
@@ -41,15 +44,16 @@ export class Gate {
   private refused: string[] = [];
   private readonly pending = new Set<string>();
   private readonly approved: { id: string; tool: string; input: Record<string, unknown> }[] = [];
+  private readonly asking = new Set<Promise<void>>();
   private readonly abort = new AbortController();
-  private tools: Promise<Map<string, Tool>> | undefined;
+  private tools: Promise<Catalog> | undefined;
   private id: string | undefined;
 
   constructor(
     private readonly permission: Permission,
     private readonly owner: Owner,
     private readonly transcript: Transcript,
-    private readonly catalog: () => Promise<Map<string, Tool>>,
+    private readonly catalog: () => Promise<Catalog>,
     private readonly message: Promise<string | undefined> | undefined,
   ) {}
 
@@ -84,7 +88,7 @@ export class Gate {
       await this.grant(session, source, checked.needs);
     } catch (error) {
       if (declines(error)) {
-        this.declined = true;
+        this.halt();
         return this.decline(call);
       }
       return this.refuse(call, explain(error));
@@ -94,10 +98,11 @@ export class Gate {
     return true;
   }
 
-  async list(subagentDescription?: string) {
-    return [...(await this.available()).values()].flatMap(
-      (tool) => listed(tool, tool.id === "subagent" ? subagentDescription : undefined) ?? [],
-    );
+  async list(described: ReadonlyMap<string, string>) {
+    const { direct, scripted } = await this.available();
+    const tools = [...direct.values()].flatMap((tool) => listed(tool, described.get(tool.id)) ?? []);
+    if (!scripted) return tools;
+    return [...tools, { name: "execute", description: described.get("execute") ?? "", inputSchema: parameters }];
   }
 
   async call(name: string, input: Record<string, unknown>): Promise<Called> {
@@ -108,41 +113,73 @@ export class Gate {
           ? `the arguments did not match the approved \`${name}\` call, so OpenCode did not run it`
           : `OpenCode approved no pending \`${name}\` call`,
       );
-    if (this.declined || this.stopped) return this.fail(call.id, declined);
-    const tool = (await this.available()).get(name);
+    const { direct, scripted } = await this.available();
+    const tool =
+      name === "execute" && scripted
+        ? executor(scripted, {
+            call: (id, inner, given, signal) =>
+              this.run(id, inner.id, inner, given, AbortSignal.any([this.abort.signal, signal])),
+            assert: (request, signal) => this.assert(request, signal),
+          })
+        : direct.get(name);
+    const ran = await this.run(call.id, name, tool, input);
+    if ("problem" in ran) return this.fail(call.id, ran.problem);
+    const file = `${/^[\w-]+$/.test(call.id) ? call.id : randomUUID()}.txt`;
+    const result = await called(ran.result, path.join(temp, "output", ran.session, file));
+    const error = name === "execute" && ran.result.metadata?.error === true;
+    const shown = result.content.map((item) => (item.type === "text" ? item.text : `[${item.mimeType} image]`));
+    this.transcript.settle(call.id, shown.join("\n"), error, ran.result.metadata);
+    return error ? { ...result, isError: true } : result;
+  }
+
+  private async run(
+    id: string,
+    name: string,
+    tool: Pick<Tool, "id" | "input" | "execute"> | undefined,
+    input: Record<string, unknown>,
+    signal = this.abort.signal,
+  ): Promise<{ result: Result; session: string } | { problem: string }> {
+    if (this.declined || this.stopped || signal.aborted) return { problem: declined };
     const { session, agent } = this.owner;
-    if (!tool || !session || !agent) return this.fail(call.id, `\`${name}\` is not available to this agent`);
+    if (!tool || !session || !agent) return { problem: `\`${name}\` is not available to this agent` };
     const [checked, message] = await Promise.all([
-      checkBridged(name, input, { ...this.owner, session }, this.abort.signal),
+      checkBridged(name, input, { ...this.owner, session }, signal),
       this.stamp(),
     ]);
-    if (this.declined || this.stopped) return this.fail(call.id, declined);
-    if ("refuse" in checked) return this.fail(call.id, checked.refuse);
-    if (!message) return this.fail(call.id, late);
-    const decoded = await decode(tool, before(name, call.id, checked.input));
-    if ("problem" in decoded) return this.fail(call.id, decoded.problem);
-    this.pending.add(call.id);
+    if (this.declined || this.stopped || signal.aborted) return { problem: declined };
+    if ("refuse" in checked) return { problem: checked.refuse };
+    if (!message) return { problem: late };
+    const decoded = await decode(tool, before(name, id, checked.input));
+    if ("problem" in decoded) return decoded;
+    if (this.declined || this.stopped || signal.aborted) return { problem: declined };
+    this.pending.add(id);
     try {
       const context = {
         sessionID: Session.ID.make(session),
         agent: Agent.ID.make(agent),
         messageID: SessionMessage.ID.make(message),
-        id: CallID.make(call.id),
-        signal: this.abort.signal,
+        id: CallID.make(id),
+        signal,
         progress: async () => {},
       };
-      const output = path.join(temp, "output", session, `${/^[\w-]+$/.test(call.id) ? call.id : randomUUID()}.txt`);
-      const raw = await tool.execute(decoded.value, context);
-      const result = await called(raw, output);
-      const shown = result.content.map((item) => (item.type === "text" ? item.text : `[${item.mimeType} image]`));
-      this.transcript.settle(call.id, shown.join("\n"), false, raw.metadata);
-      return result;
+      return { result: await tool.execute(decoded.value, context), session };
     } catch (error) {
-      if (!declines(error)) return this.fail(call.id, explain(error));
-      this.declined = true;
-      return this.fail(call.id, declined);
+      if (!declines(error)) return { problem: this.declined ? declined : explain(error) };
+      this.halt();
+      return { problem: declined };
     } finally {
-      this.pending.delete(call.id);
+      this.pending.delete(id);
+    }
+  }
+
+  private async assert(request: Parameters<Permission["assert"]>[0], signal: AbortSignal) {
+    if (this.declined || this.stopped) throw new Error(declined);
+    try {
+      await this.ask(request);
+    } catch (error) {
+      if (!declines(error)) throw new Error(explain(error), { cause: error });
+      if (!signal.aborted) this.halt();
+      throw new Error(declined, { cause: error });
     }
   }
 
@@ -156,13 +193,17 @@ export class Gate {
     this.stopped = true;
     this.abort.abort();
     const session = this.owner.session;
-    if (!session || this.pending.size === 0) return;
-    const requests = await this.permission.list({ sessionID: session }).catch(() => []);
-    await Promise.allSettled(
-      requests
-        .filter((request) => request.source && this.pending.has(request.source.id))
-        .map((request) => this.permission.reply({ sessionID: session, requestID: request.id, decision: "reject" })),
-    );
+    if (!session) return;
+    for (const deadline = Date.now() + reapDeadline; this.pending.size > 0 && Date.now() < deadline;) {
+      const requests = await this.permission.list({ sessionID: session }).catch(() => []);
+      await Promise.allSettled(
+        requests
+          .filter((request) => request.source && this.pending.has(request.source.id))
+          .map((request) => this.permission.reply({ sessionID: session, requestID: request.id, decision: "reject" })),
+      );
+      if (this.asking.size === 0) return;
+      await Bun.sleep(reapInterval);
+    }
   }
 
   private async stamp(): Promise<string | undefined> {
@@ -189,7 +230,7 @@ export class Gate {
       await list.reduce(
         (chain, need) =>
           chain.then(() =>
-            this.permission.assert({
+            this.ask({
               sessionID: session,
               agent: this.owner.agent,
               action: need.action,
@@ -209,6 +250,19 @@ export class Gate {
     this.transcript.settle(call.toolCallId, reason, true);
     this.refused.push(`- ${call.title ?? call.name ?? "a tool call"}: ${reason}`);
     return false;
+  }
+
+  private ask(request: Parameters<Permission["assert"]>[0]) {
+    const asked = this.permission.assert(request);
+    this.asking.add(asked);
+    const drop = () => void this.asking.delete(asked);
+    asked.then(drop, drop);
+    return asked;
+  }
+
+  private halt() {
+    this.declined = true;
+    this.abort.abort();
   }
 
   private decline(call: Call & Update) {

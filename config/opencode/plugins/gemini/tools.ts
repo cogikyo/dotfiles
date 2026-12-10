@@ -10,37 +10,37 @@ import { gemini } from "./schema.ts";
 
 export type Tool = Awaited<ReturnType<Plugin.Context["tool"]["list"]>>[number];
 
-type Result = Awaited<ReturnType<Tool["execute"]>>;
+export type Result = Awaited<ReturnType<Tool["execute"]>>;
+
+export type Catalog = { direct: Map<string, Tool>; scripted: Map<string, Tool> | undefined };
 
 type Rule = { readonly action: string; readonly resource: string; readonly effect: string };
 
-const skipped = new Set(["shell", "read", "write", "edit", "patch", "web_fetch"]);
+const native = new Set(["shell", "read", "write", "edit", "patch"]);
+const duplicate = "web_fetch";
 const blanks = new Map([["subagent", ["model", "sessionID"]]]);
 const bytes = 8 * 1024;
 
-export async function catalog(
-  ctx: Plugin.Context,
-  owner: Owner,
-  offered: ReadonlySet<string>,
-): Promise<Map<string, Tool>> {
+export async function catalog(ctx: Plugin.Context, owner: Owner, offered: ReadonlySet<string>): Promise<Catalog> {
   const { session, agent } = owner;
-  if (!session || !agent) return new Map();
+  if (!session || !agent) return { direct: new Map(), scripted: undefined };
   const [tools, info, found] = await Promise.all([
     ctx.tool.list(),
     ctx.session.get({ sessionID: session }),
     ctx.agent.get({ agentID: agent, location: { directory: owner.directory } }),
   ]);
   const rules: readonly Rule[] = [...found.data.permissions, ...(info.permissions ?? [])];
-  return new Map(
-    tools
-      .filter(
-        (tool) =>
-          !skipped.has(tool.id) &&
-          (offered.has(tool.id) || (tool.options?.codemode !== false && offered.has("execute"))) &&
-          !disabled(tool.options?.permission ?? tool.id, rules),
-      )
-      .map((tool) => [tool.id, tool]),
+  const usable = tools.filter((tool) => !native.has(tool.id) && !disabled(tool.options?.permission ?? tool.id, rules));
+  const scripted = offered.has("execute")
+    ? usable.filter((tool) => tool.options?.codemode !== false && !offered.has(tool.id))
+    : undefined;
+  const direct = usable.filter(
+    (tool) => tool.id !== duplicate && (offered.has(tool.id) || scripted?.includes(tool) === true),
   );
+  return {
+    direct: new Map(direct.map((tool) => [tool.id, tool])),
+    scripted: scripted && new Map(scripted.map((tool) => [tool.id, tool])),
+  };
 }
 
 export function listed(tool: Tool, description = tool.description): Listed | undefined {
@@ -54,7 +54,7 @@ export function before(id: string, call: string, input: Record<string, unknown>)
   return Object.fromEntries(Object.entries(input).filter(([key, value]) => value !== "" || !keys.includes(key)));
 }
 
-export async function decode(tool: Tool, input: Record<string, unknown>) {
+export async function decode(tool: Pick<Tool, "id" | "input">, input: Record<string, unknown>) {
   if (!Schema.isSchema(tool.input)) return { value: input };
   return Schema.decodeUnknownPromise(tool.input as Schema.Codec<unknown>)(input, { errors: "all" }).then(
     (value) => ({ value }),
@@ -68,7 +68,9 @@ export async function called(result: Result, file: string): Promise<Called> {
   const items =
     typeof result.content === "string"
       ? [{ type: "text" as const, text: result.content }]
-      : (result.content ?? [{ type: "text" as const, text: text(result.output) }]);
+      : result.content?.length
+        ? result.content
+        : [{ type: "text" as const, text: text(result.output) }];
   return { content: await spill(items.map(content), file) };
 }
 

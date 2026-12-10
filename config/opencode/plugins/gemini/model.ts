@@ -15,14 +15,14 @@ import { temp } from "../guard/paths.ts";
 import { Gate, type Owner } from "./gate.ts";
 import { budget, plan, type Plan } from "./history.ts";
 import { add, failure, Session, type Result, type Usage } from "./session.ts";
-import { spill, type Tool } from "./tools.ts";
+import { spill, type Catalog } from "./tools.ts";
 import { Transcript } from "./transcript.ts";
 
 export type Setup = {
   command: string;
   permission: Plugin.Context["permission"];
   locate: (owner: string | undefined, agent: string | undefined) => Promise<Owner>;
-  catalog: (owner: Owner, offered: ReadonlySet<string>) => Promise<Map<string, Tool>>;
+  catalog: (owner: Owner, offered: ReadonlySet<string>) => Promise<Catalog>;
   step: (session: string, signal: AbortSignal) => Promise<string | undefined>;
   seen: Map<string, number>;
 };
@@ -51,8 +51,12 @@ export class Gemini implements LanguageModelV3 {
     const primary = options.headers?.["x-opencode-kind"] === "primary";
     const effort = options.providerOptions?.gemini?.effort;
     const conversation = plan(options.prompt, owner);
-    const subagent = options.tools?.find((tool) => tool.name === "subagent");
     const offered = new Set(options.tools?.map((tool) => tool.name));
+    const described = new Map(
+      options.tools?.flatMap((tool) =>
+        tool.type === "function" && tool.description ? [[tool.name, tool.description] as const] : [],
+      ),
+    );
     const located = await this.setup.locate(owner, options.headers?.["x-opencode-agent"]);
     const ended = new AbortController();
     const message = primary && located.session ? this.setup.step(located.session, ended.signal) : undefined;
@@ -83,7 +87,7 @@ export class Gemini implements LanguageModelV3 {
               update: (update) => transcript.update(update),
               permission: (call) => judge.judge(call),
               tools: {
-                list: () => judge.list(subagent?.type === "function" ? subagent.description : undefined),
+                list: () => judge.list(described),
                 call: (name, input) => judge.call(name, input),
               },
             },

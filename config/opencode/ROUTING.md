@@ -28,8 +28,7 @@ Each model's first line sets its default effort; Effort and Agents say when to l
      - Gemini caps can kill a build mid-run, so check headroom before a long one.
      - It can get eager to refactor from light suggestions, so cap scope in the brief.
    - It runs through a bridge that forwards its agent prompt and instructions.
-     - It gets OpenCode's tools directly, including forms, mail, `terminal`, and delegation.
-       - Code Mode `execute` is not available.
+     - It gets OpenCode's tools, including forms, mail, `terminal`, delegation, and Code Mode `execute`.
      - The bridge is still new, so tools and delegation may misbehave for a while.
        - Report each problem right away so the bridge gets fixed.
    - Its prose runs wordy, but does get the picture, good for first drafts to get things right.
@@ -266,8 +265,7 @@ Keep required tests, rendered checks, and Ship verification in either mode.
 - `verify/decide`: settles a critical call and returns one packet.
   - Collab makes most calls itself, and launches one only on COLLAB.md's triggers.
   - Usually one fresh Opus session at `xhigh`, worth the slower pass on a hard call.
-  - Keep it off `gemini/`, whose bridge lacks Code Mode `execute`.
-    - Also keep it off Astra, which can miss the main point.
+  - Keep it off Astra, which can miss the main point.
 - `verify/source`: a claim against local or upstream source, cloning with `src get` as needed.
 - `verify/browser`: rendered pages, interactions, and screenshots.
 
