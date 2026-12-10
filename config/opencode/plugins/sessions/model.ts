@@ -1,7 +1,7 @@
 import type { Plugin } from "@opencode/plugin";
 import type { RpcCallContext } from "@opencode/plugin/promise/rpc";
 import { Model } from "@opencode/schema/model";
-import { mains, pick } from "../anthropic/pool.ts";
+import { all, mains, pick } from "../anthropic/pool.ts";
 import { opened } from "../mail/store.ts";
 import { picks, pool } from "./picks.ts";
 import { conceal, type Link } from "./query.ts";
@@ -138,7 +138,7 @@ export async function setModel(
       if (providerID !== pool) return ref;
       const refusal = lacks(pooled(list), ref);
       if (refusal) return refusal;
-      const eligible = mains.filter((account) => !lacks(list, { ...ref, providerID: account.id }));
+      const eligible = all.filter((account) => !lacks(list, { ...ref, providerID: account.id }));
       return { ...ref, providerID: (await pick(modelID, eligible)).account.id };
     },
     (session) => conceal(linked(store)).has(session.id),

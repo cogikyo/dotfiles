@@ -14,9 +14,13 @@ export type Availability = {
   headroom?: { label: string; left: number; reset: number };
 };
 
-const ids = Object.values(claudeAccounts).map(({ id }) => id);
+export type ClaudeAccount = (typeof claudeAccounts)[keyof typeof claudeAccounts];
 
-export const mains = Object.values(claudeAccounts).filter((account) => account.main);
+export const all: readonly ClaudeAccount[] = Object.values(claudeAccounts);
+
+const ids = all.map(({ id }) => id);
+
+export const mains = all.filter((account) => account.main);
 
 const CAPS = Symbol.for("opencode.anthropic.caps");
 
@@ -40,12 +44,12 @@ function fresh({ ageMS, windows, issue }: ProviderCacheView) {
 
 async function availability(id: string, modelID: string, now = Date.now(), hourly = 100): Promise<Availability> {
   const view = await inspectProviderCache(id, staleAfter, now);
-  const { ageMS: age, windows: all, issue } = view;
+  const { ageMS: age, windows: raw, issue } = view;
   const scoped = modelID
     .split("-")
     .find((part) => part !== "claude")?.[0]
     ?.toUpperCase();
-  const windows = all
+  const windows = raw
     .filter(({ label }) => label === "H" || label === "W" || label === scoped)
     .map((window) => ({
       label: window.label,
@@ -85,11 +89,14 @@ export function ranked(list: Availability[]) {
     .toSorted((a, b) => Number(b.known) - Number(a.known) || trend(b) - trend(a) || a.weekly - b.weekly);
 }
 
-export async function pick(modelID: string, accounts: readonly (typeof mains)[number][] = mains) {
-  const list = (await survey(modelID)).filter((usage) => accounts.some((account) => account.id === usage.id));
-  const open = ranked(list)[0];
+export async function pick(modelID: string, accounts: readonly ClaudeAccount[] = all) {
+  const byID = new Map<string, ClaudeAccount>(accounts.map((account) => [account.id, account]));
+  const list = (await survey(modelID)).filter((usage) => byID.has(usage.id));
+  const open =
+    ranked(list.filter((usage) => byID.get(usage.id)?.main))[0] ??
+    ranked(list.filter((usage) => !byID.get(usage.id)?.main))[0];
   const usage = open ?? list.toSorted((a, b) => reopens(a) - reopens(b))[0];
-  return { account: accounts.find((account) => account.id === usage.id)!, capped: !open };
+  return { account: byID.get(usage.id)!, capped: !open };
 }
 
 export async function capped(response: Response, id: string, modelID: string, now = Date.now()) {

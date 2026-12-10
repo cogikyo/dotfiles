@@ -46,7 +46,7 @@ export default Plugin.define({
       if (claude?.capped)
         context.ui.toast.show({
           variant: "warning",
-          message: `Both main accounts are capped for ${model.modelID}; using ${claude.account.label}, which reopens first`,
+          message: `All Claude accounts are capped for ${model.modelID}; using ${claude.account.label}, which reopens first`,
         });
     };
 

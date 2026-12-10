@@ -341,9 +341,9 @@ While any provider is overclocked, each session request gets one system line nam
 It uses local credential refresh and vendored request-shaping modules from `opencode-claude-auth` 2.2.1.
 See [account state and login](anthropic/README.md) before changing auth code.
 
-`anthropic/tui.ts` binds `ctrl+m` to cycle the prompt's model through the `picks` list in `sessions/picks.ts`: Opus, Fable, Neon, then Astra, each at a fixed variant; other models switch to Opus.
-For Opus and Fable, `pool.ts` picks Cogikyo or Cullyn from usage caches.
-When both accounts are capped, it picks the one that reopens first and shows a warning toast.
+`anthropic/tui.ts` binds `ctrl+m` to cycle the prompt's model through the `picks` list in `sessions/picks.ts`: Opus, Neon, Astra, then Fable, each at a fixed variant; other models switch to Opus.
+For Opus and Fable, `pool.ts` picks Cogikyo or Cullyn from usage caches, falling back to Trend when both are capped.
+When all three accounts are capped, it picks the one that reopens first and shows a warning toast.
 The TUI plugin API has no model setter, so it steps `model.cycle_favorite`; each step enters the recent-models list.
 Each target, on the chosen account for Claude models, must be a favorite, or an error toast names it.
 On a main session's first turn, if its model is the agent or config default on Cogikyo or Cullyn and `session_create` did not pin it, `anthropic/index.ts` moves it to the ranked Cogikyo or Cullyn pick.
@@ -638,7 +638,7 @@ Only top-level sessions can call it; it refuses child sessions and other session
 The `sessions` RPC's `models` method returns the `picks` from `sessions/picks.ts` with default `variant` and `variants` from the model list, leaving out a pick whose default is unlisted or that has more than eight variants.
 Each pick's `label` is its short label from `picks`.
 Its `setModel` method takes any listed model and switches to the model's default when `variant` is omitted.
-For the `claude` pool, it ranks only the main accounts that list the model and variant, by the same headroom rule as `ctrl+m`.
+For the `claude` pool, it uses the same `pool.ts` rule as `ctrl+m` across accounts that list the model and variant: main accounts first, then Trend when they are capped.
 It refuses with the declared errors `child_session`, `refusals`, `model_unavailable`, or `variant_unavailable`.
 Unlike `session_model`, it also refuses forks and children of `REFUSALS` sessions, as `sessions/query.ts` hides them.
 Its `catalog` method returns every listed model for the phone's search, with the main accounts folded into `claude` and a provider named `claude` ignored.

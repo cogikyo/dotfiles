@@ -32,7 +32,8 @@ Authentication errors do not move a request to another account.
 
 ## Usage caps and failover
 
-Lane picks, `ctrl+m`, and failover share `pool.ts`; `ctrl+m` and root-session failover exclude Trend.
+Lane picks, `ctrl+m`, and failover share `pool.ts`.
+`ctrl+m` falls back to Trend only when Cogikyo and Cullyn are capped; root-session failover excludes Trend.
 Among uncapped accounts, prefer fresh usage data over unknown accounts, then Trend, then the soonest weekly reset.
 A lane resume never changes account; [lanes](../README.md#lanes) refuses the resume instead.
 Trend leads because its 5-hour window limits how fast it can spend weekly usage, so it cannot be drained in a burst later.
@@ -42,7 +43,7 @@ Usage-cap 429s trigger failover; Cogikyo and Cullyn main sessions also fail over
 A usage-cap 429 marks the account capped in server memory until its reset.
 `pool.ts` owns the mark, so failover and lane picks agree, and a usage cache caps an account only while fresh.
 
-Main-session failover uses the `ctrl+m` pick, updates the TUI, and saves the account, preserving model and variant across restarts and cap resets.
+Main-session failover uses the ranked Cogikyo or Cullyn pick, updates the TUI, and saves the account, preserving model and variant across restarts and cap resets.
 Persistence skips title and compaction requests and user model changes made mid-request.
 The new account writes its prompt cache twice: once for the resent request OpenCode built for the old account, and again for the next request, which OpenCode builds for the saved account with a new `# Your Model` line and thinking blocks.
 Lanes keep a replacement until it caps, so their prompt cache stays warm; Trend roots keep one only while the original account's cap mark lasts.
