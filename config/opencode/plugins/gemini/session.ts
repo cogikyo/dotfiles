@@ -1,0 +1,301 @@
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { Agent } from "./acp.ts";
+import { environment, ownerEnv, profile } from "./agy.ts";
+import { Bridge, type Tools } from "./bridge.ts";
+import type { Call } from "./calls.ts";
+import type { Owner } from "./gate.ts";
+import { preface } from "./prompt.ts";
+
+export type Update = {
+  sessionUpdate: string;
+  toolCallId?: string;
+  name?: string;
+  kind?: string;
+  title?: string;
+  status?: string;
+  rawInput?: unknown;
+  rawOutput?: unknown;
+  content?: unknown;
+  used?: unknown;
+};
+
+export type Usage = {
+  inputTokens: number;
+  outputTokens: number;
+  cachedReadTokens?: number;
+  thoughtTokens?: number;
+};
+
+export type Result = { stopReason: string; usage?: Usage };
+
+export type Block = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+
+export function add(a: Usage | undefined, b: Usage | undefined): Usage | undefined {
+  if (!a || !b) return a ?? b;
+  return {
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    cachedReadTokens: (a.cachedReadTokens ?? 0) + (b.cachedReadTokens ?? 0),
+    thoughtTokens: (a.thoughtTokens ?? 0) + (b.thoughtTokens ?? 0),
+  };
+}
+
+export type Sink = {
+  update: (update: Update) => void;
+  permission: (call: Call & Update) => Promise<boolean>;
+  tools: Tools;
+};
+
+export type Start = {
+  command: string;
+  owner: Owner;
+  resume?: string;
+};
+
+type Option = { id: string; category?: string; currentValue?: string; options?: { value: string }[] };
+
+type Initialized = {
+  agentCapabilities?: { _meta?: { antigravity?: { systemPrompt?: { append?: boolean } } } };
+};
+
+type Opened = {
+  sessionId: string;
+  configOptions?: Option[];
+  _meta?: { antigravity?: { tier?: { name?: string } } };
+};
+
+function instructions(initialized: Initialized, start: Start) {
+  if (initialized?.agentCapabilities?._meta?.antigravity?.systemPrompt?.append !== true) return {};
+  return { _meta: { antigravity: { systemPrompt: { append: preface(start.owner) } } } };
+}
+
+export function failure(code: "invalid_request" | "insufficient_quota", message: string) {
+  return Object.assign(new Error(message), { code });
+}
+
+const paid = /^Google AI (Plus|Pro|Ultra)\b/;
+const settings = join(profile, "antigravity-cli", "settings.json");
+const strict = `${JSON.stringify({ toolPermission: "strict" })}\n`;
+const hooks = join(profile, "config", "hooks.json");
+const grace = 5_000;
+const stall = 10 * 60_000;
+
+export class Session {
+  id = "";
+  tier = "";
+  resumed = false;
+  private readonly agent: Agent;
+  private config: Option[] = [];
+  private reply: Promise<unknown> = Promise.resolve();
+  private timer: Timer | undefined;
+  private asks = 0;
+  private stalled: ((error: Error) => void) | undefined;
+
+  private constructor(
+    private readonly start: Start,
+    private readonly sink: Sink,
+    private readonly bridge: Bridge,
+  ) {
+    const env = {
+      ...environment(),
+      GIT_OPTIONAL_LOCKS: "0",
+      GIT_PAGER: "cat",
+      PAGER: "cat",
+      [ownerEnv]: JSON.stringify(start.owner),
+    };
+    const command = [start.command, "acp", "--gemini-dir", profile];
+    this.agent = new Agent(command, start.owner.directory, env, {
+      notify: (method, params) => {
+        if (method !== "session/update") return;
+        this.touch();
+        sink.update(params.update);
+      },
+      request: (method, params) => {
+        this.touch();
+        if (method === "session/request_permission") return this.answer(params);
+        throw new Error(`${method} is not supported by this client`);
+      },
+    });
+    void this.agent.exited.then(() => bridge.close());
+  }
+
+  static async open(start: Start, sink: Sink) {
+    const bun = Bun.which("bun");
+    if (!bun) throw failure("invalid_request", "bun was not found on PATH; the Gemini tool hook needs it");
+    const unsafe = customizations(start.owner.directory);
+    if (unsafe)
+      throw failure("invalid_request", `${unsafe} can run code outside OpenCode's permission checks; remove it first`);
+    const hook = {
+      type: "command",
+      command: `'${bun}' --config=/dev/null --no-env-file '${join(import.meta.dir, "hook.ts")}'`,
+      timeout: 10,
+    };
+    await enforce(settings, strict);
+    await enforce(hooks, `${JSON.stringify({ opencode: { PreToolUse: [{ matcher: "*", hooks: [hook] }] } })}\n`);
+    let session: Session | undefined;
+    const hold = <T>(work: () => Promise<T>) => (session ? session.hold(work) : work());
+    const bridge = await Bridge.open(bun, {
+      list: () => sink.tools.list(),
+      call: (name, input) => hold(() => sink.tools.call(name, input)),
+    });
+    try {
+      session = new Session(start, sink, bridge);
+    } catch (error) {
+      await bridge.close();
+      throw error;
+    }
+    try {
+      await session.handshake();
+    } catch (error) {
+      session.agent.kill();
+      throw error;
+    }
+    return session;
+  }
+
+  async configure(model: string, effort: string | undefined) {
+    await this.choose("model", model);
+    if (effort !== undefined) await this.choose("thought_level", effort);
+  }
+
+  async prompt(prompt: Block[]): Promise<Result> {
+    const reply = this.agent.request("session/prompt", { sessionId: this.id, prompt });
+    this.reply = reply.catch(() => undefined);
+    const watchdog = new Promise<never>((_, reject) => {
+      this.stalled = reject;
+    });
+    this.touch();
+    try {
+      return await Promise.race([reply, watchdog]);
+    } finally {
+      clearTimeout(this.timer);
+      this.stalled = undefined;
+    }
+  }
+
+  async cancel() {
+    if (this.id) this.agent.notify("session/cancel", { sessionId: this.id });
+    await Promise.race([this.reply, Bun.sleep(grace)]);
+    this.agent.kill();
+  }
+
+  close() {
+    return this.agent.close(grace);
+  }
+
+  kill() {
+    this.agent.kill();
+  }
+
+  private async handshake() {
+    const initialized: Initialized = await this.agent.request("initialize", {
+      protocolVersion: 1,
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientInfo: { name: "opencode", version: "0" },
+    });
+    const base = { cwd: this.start.owner.directory, mcpServers: [this.bridge.spec] };
+    const meta = instructions(initialized, this.start);
+    let opened: Opened | undefined;
+    if (this.start.resume) {
+      opened = await this.agent
+        .request("session/resume", { ...base, sessionId: this.start.resume, ...meta })
+        .catch(() => undefined);
+      this.resumed = opened !== undefined;
+    }
+    if (!opened) {
+      // agy persists session/new appends across turns; session/resume scopes them to one process so prompt updates apply.
+      const created: Opened = await this.agent.request("session/new", base);
+      const prompted: Opened =
+        "_meta" in meta
+          ? await this.agent.request("session/resume", { ...base, sessionId: created.sessionId, ...meta })
+          : created;
+      opened = prompted;
+    }
+    this.tier = opened._meta?.antigravity?.tier?.name ?? "";
+    if (!paid.test(this.tier))
+      throw failure(
+        "invalid_request",
+        `Gemini agent reports plan "${this.tier || "none"}", not a paid Google AI plan; refusing to run on it`,
+      );
+    this.id = opened.sessionId;
+    this.config = opened.configOptions ?? [];
+  }
+
+  private async choose(category: string, value: string) {
+    const option = this.config.find((item) => item.category === category);
+    if (!option) throw failure("invalid_request", `Gemini agent offers no ${category} option`);
+    if (option.currentValue === value) return;
+    const values = (option.options ?? []).map((item) => item.value);
+    if (!values.includes(value))
+      throw failure(
+        "invalid_request",
+        `This Google account does not offer ${category} "${value}"; it offers ${values.join(", ")}`,
+      );
+    const result = await this.agent.request("session/set_config_option", {
+      sessionId: this.id,
+      configId: option.id,
+      value,
+    });
+    this.config = result?.configOptions ?? this.config;
+  }
+
+  private async answer(params: { toolCall: Call & Update; options?: { optionId: string; kind: string }[] }) {
+    const allowed = await this.hold(() => this.sink.permission(params.toolCall));
+    const wanted = allowed ? "allow_once" : "reject_once";
+    const option = params.options?.find((item) => item.kind === wanted);
+    return { outcome: option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" } };
+  }
+
+  private async hold<T>(work: () => Promise<T>) {
+    this.asks++;
+    clearTimeout(this.timer);
+    try {
+      return await work();
+    } finally {
+      this.asks--;
+      this.touch();
+    }
+  }
+
+  private touch() {
+    if (!this.stalled) return;
+    clearTimeout(this.timer);
+    if (this.asks > 0) return;
+    const stalled = this.stalled;
+    this.timer = setTimeout(
+      () => stalled(new Error(`Gemini agent sent no update for ${stall / 60_000} minutes`)),
+      stall,
+    );
+  }
+}
+
+function customizations(directory: string) {
+  for (let dir = directory; ; dir = dirname(dir)) {
+    const found = [".agents", ".agent", "_agents", "_agent"]
+      .flatMap((root) =>
+        ["hooks.json", "mcp_config.json", "plugins.json", "plugins"].map((name) => join(dir, root, name)),
+      )
+      .find((file) => existsSync(file));
+    if (found) return found;
+    if (existsSync(join(dir, ".git")) || dirname(dir) === dir) return undefined;
+  }
+}
+
+async function enforce(file: string, content: string) {
+  const current = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (current === content) return;
+  await mkdir(dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.${crypto.randomUUID()}`;
+  try {
+    await writeFile(temp, content);
+    await rename(temp, file);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
+}

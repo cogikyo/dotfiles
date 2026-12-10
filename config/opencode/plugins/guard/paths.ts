@@ -2,9 +2,12 @@ import { readdirSync, realpathSync } from "node:fs";
 import { lstat, readlink, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import { profile } from "../gemini/agy.ts";
 
 export const home = homedir();
 export const scratch = path.join(home, ".local/state/opencode/scratch");
+export const brain = path.join(profile, "antigravity-cli", "brain");
+export const kept = [brain];
 export const temp = "/tmp/opencode";
 export const firefox = [".mozilla/firefox", ".config/mozilla/firefox"].map((root) => path.join(home, root));
 
@@ -101,7 +104,7 @@ export function secrets() {
   const claude = entries(home)
     .filter((entry) => (entry.isDirectory() || entry.isSymbolicLink()) && entry.name.startsWith(".claude"))
     .flatMap((entry) => claudeStores.map((store) => path.join(home, entry.name, store)));
-  return [...new Set([...fixed, ...firefox, ...claude, ...files, ...unlisted])].toSorted();
+  return [...new Set([...fixed, profile, ...firefox, ...claude, ...files, ...unlisted])].toSorted();
 }
 
 function canonical(target: string) {
@@ -132,29 +135,40 @@ function churn(target: string, roots: string[]) {
   });
 }
 
-type Fence = { hidden: string[]; roots: string[] };
+type Secret = { path: string; kept: string[] };
+
+type Fence = { hidden: Secret[]; roots: string[] };
 
 function forms(secret: string) {
   try {
-    return [secret, realpathSync(secret)];
+    return [realpathSync(secret)];
   } catch (error) {
-    if (absent(error)) return [secret];
+    if (absent(error)) return [];
   }
   try {
-    return [secret, path.join(located(path.dirname(secret)), path.basename(secret))];
+    return [path.join(located(path.dirname(secret)), path.basename(secret))];
   } catch {
-    return [secret];
+    return [];
   }
 }
 
 function fence(): Fence {
-  const hidden = secrets().flatMap(forms);
+  const hidden = secrets().flatMap((secret) => {
+    const inner = kept.filter((keep) => keep !== secret && within(keep, secret));
+    return [secret, ...forms(secret)].map((form) => ({
+      path: form,
+      kept: inner.map((keep) => path.join(form, path.relative(secret, keep))),
+    }));
+  });
   const real = canonical(scratch);
   return { hidden, roots: real && real !== scratch ? [scratch, real] : [scratch] };
 }
 
 function hides(rules: Fence, target: string) {
-  return rules.hidden.some((secret) => within(target, secret));
+  return rules.hidden.some(
+    (secret) =>
+      within(target, secret.path) && !secret.kept.some((keep) => within(target, keep) || within(keep, target)),
+  );
 }
 
 export function screen() {

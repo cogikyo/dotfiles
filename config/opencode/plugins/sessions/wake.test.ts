@@ -123,7 +123,7 @@ test("valid untracked google-ai-plan seat passes build and wakes when tracked se
   expect(rows[0]).toMatchObject({ id: "ses_open", due: true, because: "council seats open" });
 });
 
-test("retired gemini seat is rejected at build and stays due: false when read from persisted park", async () => {
+test("unlisted gemini seat is rejected at build and stays due: false when read from persisted park", async () => {
   expect(
     await rejection(
       build(
@@ -138,11 +138,11 @@ test("retired gemini seat is rejected at build and stays due: false when read fr
     ),
   ).toMatch(/gemini\/gemini-4-neon is not an available model/);
 
-  insertCouncilPark("ses_retired", "Retired Gemini Council", ["gemini/gemini-4-neon"]);
+  insertCouncilPark("ses_unlisted", "Unlisted Gemini Council", ["gemini/gemini-4-neon"]);
   const rows = await parks(dbPath, listModels, "council");
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({
-    id: "ses_retired",
+    id: "ses_unlisted",
     due: false,
     because: "gemini/gemini-4-neon: gemini/gemini-4-neon is not an available model",
   });

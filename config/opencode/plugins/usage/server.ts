@@ -5,9 +5,11 @@ import { readProviderCache } from "./cache.ts";
 import { cursorUsage } from "./cursor.ts";
 import { opencodeGoUsage } from "./opencode-go.ts";
 import { openaiUsage } from "./openai.ts";
+import { geminiUsage } from "./gemini.ts";
 import { colabUsage } from "./colab.ts";
 import { end, isTarget, line, overclocked, readClocks, setOverclock, toggle } from "./overclock.ts";
 import { refresh } from "./poll.ts";
+import { usageProvider } from "./providers.ts";
 import { Schema } from "effect";
 import { Definition, Snapshot } from "./rpc.ts";
 import { readUsageStatus, renderUsageStatus } from "./status.ts";
@@ -61,7 +63,7 @@ export function createUsageService(
   const poll = (providerID?: string) => {
     if (running && !providerID) return running;
     const task = Promise.all(
-      adapters.map((adapter) => refresh(adapter, adapter.id === providerID).catch(() => unavailable(adapter))),
+      adapters.map((adapter) => refresh(adapter, forced(adapter.id, providerID)).catch(() => unavailable(adapter))),
     ).then(publish);
     const clear = () => {
       if (running === task) running = undefined;
@@ -131,6 +133,7 @@ export default Plugin.define({
       anthropicUsage,
       anthropicPersonalUsage,
       anthropicCullynUsage,
+      geminiUsage,
       colabUsage,
       xaiUsage,
       cursorUsage,
@@ -163,3 +166,7 @@ export default Plugin.define({
     return () => clearInterval(timer);
   },
 });
+
+function forced(id: string, providerID: string | undefined) {
+  return providerID !== undefined && (id === providerID || usageProvider(id)?.host === providerID);
+}

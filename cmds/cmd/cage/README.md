@@ -32,7 +32,7 @@ Invoke a shell explicitly when the command needs shell syntax.
 ## Caller trust and limits
 
 Cage trusts the caller's scratch path; it does not assign sessions or enforce ownership of that path.
-The [guard plugin](../../../config/opencode/plugins/README.md#guard) supplies `~/.local/state/opencode/scratch/<session-id>` and the hide list from `guard/paths.ts`.
+The [guard plugin](../../../config/opencode/plugins/README.md#guard) supplies `~/.local/state/opencode/scratch/<session-id>`, the hide list from `guard/paths.ts`, and `--keep` for `agy`'s `brain` directory.
 
 - Shells are offline: cold `uv` or `pip` downloads and authenticated `gh` or `pier` calls do not work.
   With `go` on `PATH`, cage sets `GOPROXY=file://<GOMODCACHE>/cache/download` from the host's `go env GOMODCACHE`, so modules resolve from its read-only download cache.

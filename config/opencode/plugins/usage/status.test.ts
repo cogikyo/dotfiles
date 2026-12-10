@@ -97,7 +97,7 @@ async function seedBaseline() {
   });
 }
 
-test("usage.status returns all 8 entries with windows, units, projections, and deadlines", async () => {
+test("usage.status returns all 9 entries with windows, units, projections, and deadlines", async () => {
   await seedBaseline();
 
   const status = expectValid(Definition.methods.status.output, await readUsageStatus(BASE));
@@ -151,7 +151,8 @@ test("usage.status returns all 8 entries with windows, units, projections, and d
   });
   expect(byID.get("colab")).toEqual({
     id: "colab",
-    label: "Gemini",
+    label: "Colab",
+    host: "gemini",
     fresh: true,
     fetchedAt: new Date(BASE).toISOString(),
     ageMS: 0,
@@ -159,12 +160,12 @@ test("usage.status returns all 8 entries with windows, units, projections, and d
     staleAt: new Date(BASE + usageProviders.colab.staleAfterMS).toISOString(),
     windows: [{ label: "C", current: true, postReset: false, usedPercent: 25, units: { balance: 750, rate: 1.25 } }],
   });
-  expect(byID.get("colab")?.host).toBeUndefined();
   expect(byID.get("colab")?.overclock).toBeUndefined();
   expect(byID.get("anthropic-personal")?.windows[0]?.projection).toBeUndefined();
   expect(byID.get("anthropic-personal")?.resets).toEqual({ held: [], note: "unread: surface" });
   expect(byID.get("cursor")?.issue).toBe("missing");
-  expect(byID.get("gemini")).toBeUndefined();
+  expect(byID.get("gemini")?.issue).toBe("missing");
+  expect(byID.get("gemini")?.overclock).toBeUndefined();
 });
 
 test("usage.status strips raw cache errors, unsafe reset notes, and malformed entries", async () => {

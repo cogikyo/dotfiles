@@ -51,6 +51,7 @@ export function providerStatus(
   return {
     id: provider.id,
     label: provider.label,
+    ...(provider.host ? { host: provider.host } : {}),
     fresh: view.issue === undefined,
     ...(view.issue ? { issue: view.issue } : {}),
     ...(fetchedAt ? { fetchedAt } : {}),

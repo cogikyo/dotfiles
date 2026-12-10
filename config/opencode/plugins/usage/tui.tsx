@@ -7,7 +7,7 @@ import { colors } from "../statusline/palette.ts";
 import { mix } from "../statusline/working.tsx";
 import { daily, formatDaily, MIN_ELAPSED, windowStart } from "./burn.ts";
 import { isTarget } from "./overclock.ts";
-import { usageProviderList } from "./providers.ts";
+import { usageProvider, usageProviderList } from "./providers.ts";
 import { Definition, Snapshot } from "./rpc.ts";
 import { BAR_WIDTH, type Cell, DASH, DURATION_WIDTH, formatReset, Held, heldRow, PERCENT_WIDTH, Row } from "./row.tsx";
 import { HOUR_MS } from "./types.ts";
@@ -155,7 +155,7 @@ function Dashboard(props: {
   const theme = () => props.context.theme;
   return (
     <box flexDirection="column" gap={0} paddingLeft={1}>
-      <For each={props.providers}>
+      <For each={props.providers.filter((provider) => !usageProvider(provider.id)?.host)}>
         {(provider) => (
           <box flexDirection="column" gap={0}>
             <Header
@@ -202,6 +202,15 @@ function Dashboard(props: {
               >
                 {(row) => <Held context={props.context} row={row()} />}
               </Show>
+              <For each={props.providers.filter((guest) => usageProvider(guest.id)?.host === provider.id)}>
+                {(guest) => (
+                  <For each={hosted(guest)}>
+                    {({ window, note }) => (
+                      <Meter context={props.context} window={window} scoped={false} now={props.now} note={note} />
+                    )}
+                  </For>
+                )}
+              </For>
             </Show>
           </box>
         )}
@@ -210,9 +219,16 @@ function Dashboard(props: {
   );
 }
 
-function Meter(props: { context: Plugin.Context; window: Usage["windows"][number]; scoped: boolean; now: number }) {
+function Meter(props: {
+  context: Plugin.Context;
+  window: Usage["windows"][number];
+  scoped: boolean;
+  now: number;
+  note?: string;
+}) {
   const theme = () => props.context.theme;
   const columns = () => {
+    if (props.note !== undefined) return { duration: "", exact: props.note };
     const { units, resetAt } = props.window;
     if (units) {
       return { duration: `${Math.floor(units.balance)}u`.padEnd(DURATION_WIDTH - 1, " "), exact: hourly(units.rate) };
@@ -323,6 +339,14 @@ function Header(props: {
       </text>
     </box>
   );
+}
+
+function hosted(guest: Usage): { window: Usage["windows"][number]; note?: string }[] {
+  const { windows, placeholders } = displayRows(guest);
+  if (guest.note) return placeholders.map((label) => ({ window: { label }, note: guest.note }));
+  return windows.length
+    ? windows.map(({ window }) => ({ window }))
+    : placeholders.map((label) => ({ window: { label } }));
 }
 
 function hourly(rate: number) {

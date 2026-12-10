@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { constants } from "node:os";
 import path from "node:path";
-import { expand, firefox, home, located, temp, within } from "./paths.ts";
+import { profile as gemini } from "../gemini/agy.ts";
+import { brain, expand, firefox, home, located, temp, tilde, within } from "./paths.ts";
 import {
   argv,
   type Command,
@@ -51,6 +52,9 @@ const databaseReason =
 const profile = /[\s/=@<>:'"(,`]\.(?:config\/)?mozilla(?:\/firefox(?![\w.-])|\/?(?![^\s'"),;`]))/u;
 const profileReason =
   "Firefox profile folders (`~/.config/mozilla/firefox`, `~/.mozilla/firefox`) hold the user's cookies, saved logins, and site storage; agents must not read, copy, or archive them; browser checks go through `verify/browser`";
+const geminiPath = /(?:\.local\/state|XDG_STATE_HOME)\}?\/opencode\/gemini(?![\w.-])([^\s'"`;|&<>)]*)/gu;
+const brainTail = `/${path.relative(gemini, brain)}`;
+const geminiReason = `agy's profile \`${tilde(gemini)}\` holds its bridge token, MCP config, hooks, and bridged results; agents must not read or write it`;
 // Shell text matching is only a speed bump: a command can build the URL at run time.
 const redeem = /reset_rate_limits|rate-limit-reset-credits[/.]*consume/iu;
 export const redeemReason =
@@ -68,9 +72,16 @@ export function redeemRequest(action: string, resources: readonly string[], meta
   return [...resources, ...(typeof command === "string" ? [command] : [])].some(redeems);
 }
 
+function geminiArg(arg: string) {
+  return [...arg.matchAll(geminiPath)].some(
+    ([, tail = ""]) => !within(tail, brainTail) || /(?:^|\/)\.\.(?:\/|$)/u.test(tail),
+  );
+}
+
 export function credential(file: string) {
   const target = path.resolve(file);
   if (firefox.some((root) => within(target, root) || target === path.dirname(root))) return profileReason;
+  if (within(target, gemini) && !within(target, brain)) return geminiReason;
   if (!credentialFiles.some((pattern) => pattern.test(file))) return undefined;
   return database.test(file) ? databaseReason : `\`${file}\` is a credential file; agents must not read it`;
 }
@@ -862,6 +873,7 @@ export function inspect(
   }
   if (args.some((arg) => database.test(arg))) found.add(databaseReason);
   if (args.some((arg) => profile.test(arg))) found.add(profileReason);
+  if (args.some(geminiArg)) found.add(geminiReason);
   for (const problem of calls.map(program)) if (problem) found.add(problem);
   if (!caged) {
     if (commands.includes(opaque)) found.add(unchecked);

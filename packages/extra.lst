@@ -56,6 +56,7 @@ grok-bot-bin
 
 # aur
 android-cli
+antigravity-cli
 brave-bin
 claude-code
 clickhouse-client-bin

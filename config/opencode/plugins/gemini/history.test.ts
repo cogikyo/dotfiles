@@ -1,15 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import type { Message } from "@opencode/ai/effect";
 import { Effect } from "effect";
-import { flatten, hosted } from "./legacy-gemini.ts";
+import { flatten, hosted } from "./history.ts";
 import plugin from "./server.ts";
 
-type HookEvent = { sessionID: string; messages: Message[]; system: unknown[] };
+type HookEvent = { sessionID: string; model: { providerID: string }; messages: Message[]; system: unknown[] };
 type Hook = (event: HookEvent) => Promise<void>;
+
+const other = { providerID: "anthropic" };
 
 const userMessage: Message = { id: "m_user", role: "user", content: [{ type: "text", text: "check status" }] };
 
-const legacyAssistant: Message = {
+const geminiAssistant: Message = {
   id: "m_gem",
   role: "assistant",
   content: [
@@ -46,10 +48,6 @@ async function setupHooks() {
   let contextCalls = 0;
 
   const ctx = {
-    app: { channel: "local" },
-    rpc: { register: async () => undefined },
-    tool: { transform: async () => undefined },
-    event: { subscribe: async function* () {} },
     session: {
       get: async () => ({ id: "ses_1", metadata: {} }),
       update: async () => undefined,
@@ -64,17 +62,20 @@ async function setupHooks() {
         hooks.set(kind, [...(hooks.get(kind) ?? []), fn]);
       },
     },
+    permission: { hook: async () => undefined },
+    provider: { transform: async () => undefined },
+    aisdk: { hook: async () => undefined },
   };
 
   const setup = Reflect.get(plugin, "setup");
-  if (typeof setup !== "function") throw new Error("sessions plugin has no setup function");
+  if (typeof setup !== "function") throw new Error("gemini plugin has no setup function");
   await Effect.runPromise(Effect.promise(() => Promise.resolve(Reflect.apply(setup, plugin, [ctx]))));
   return { hooks, calls: () => contextCalls };
 }
 
-describe("sessions/legacy-gemini", () => {
+describe("gemini/history", () => {
   test("hosted matches only assistant messages with providerExecuted tool parts", () => {
-    expect(hosted(legacyAssistant)).toBe(true);
+    expect(hosted(geminiAssistant)).toBe(true);
     expect(hosted(anthropicSearch)).toBe(true);
     expect(hosted(userMessage)).toBe(false);
     expect(
@@ -86,7 +87,7 @@ describe("sessions/legacy-gemini", () => {
     ).toBe(false);
   });
 
-  test("flatten rewrites only matching legacy gemini providerExecuted parts and clips long payloads", () => {
+  test("flatten rewrites only matching gemini providerExecuted parts and clips long payloads", () => {
     const huge = "x".repeat(2100);
     const longMessage: Message = {
       id: "m_long",
@@ -110,7 +111,7 @@ describe("sessions/legacy-gemini", () => {
       ],
     };
 
-    const result = flatten([userMessage, legacyAssistant, anthropicSearch, longMessage], new Set(["m_gem", "m_long"]));
+    const result = flatten([userMessage, geminiAssistant, anthropicSearch, longMessage], new Set(["m_gem", "m_long"]));
     expect(result[0]).toBe(userMessage);
     expect(result[2]).toBe(anthropicSearch);
     expect(result[1]).toEqual({
@@ -135,7 +136,7 @@ describe("sessions/legacy-gemini", () => {
     ]);
   });
 
-  test("sessions plugin hooks context, compaction, and generate to flatten legacy gemini turns", async () => {
+  test("gemini plugin hooks context, compaction, and generate to flatten gemini turns on other providers", async () => {
     const { hooks, calls } = await setupHooks();
     const kinds = ["context", "compaction", "generate"] as const;
 
@@ -143,7 +144,7 @@ describe("sessions/legacy-gemini", () => {
       kinds.map(async (kind) => {
         const list = hooks.get(kind) ?? [];
         expect(list.length).toBeGreaterThan(0);
-        const plain: HookEvent = { sessionID: "ses_1", messages: [userMessage], system: [] };
+        const plain: HookEvent = { sessionID: "ses_1", model: other, messages: [userMessage], system: [] };
         await Promise.all(list.map((hook) => hook(plain)));
       }),
     );
@@ -154,7 +155,8 @@ describe("sessions/legacy-gemini", () => {
         const list = hooks.get(kind) ?? [];
         const event: HookEvent = {
           sessionID: "ses_1",
-          messages: [userMessage, legacyAssistant, anthropicSearch],
+          model: other,
+          messages: [userMessage, geminiAssistant, anthropicSearch],
           system: [],
         };
         await Promise.all(list.map((hook) => hook(event)));

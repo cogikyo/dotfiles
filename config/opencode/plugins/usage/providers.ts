@@ -4,6 +4,7 @@ export type UsageProviderSpec = {
   id: string;
   label: string;
   staleAfterMS: number;
+  host?: string;
   overclock?: false;
   placeholders?: readonly string[];
 };
@@ -28,10 +29,17 @@ export const usageProviders = {
     label: claudeAccounts.cullyn.label,
     staleAfterMS: 10 * 60_000,
   },
-  colab: {
-    id: "colab",
+  gemini: {
+    id: "gemini",
     label: "Gemini",
     staleAfterMS: 10 * 60_000,
+    overclock: false,
+  },
+  colab: {
+    id: "colab",
+    label: "Colab",
+    staleAfterMS: 10 * 60_000,
+    host: "gemini",
     overclock: false,
     placeholders: ["C"],
   },
