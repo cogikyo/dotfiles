@@ -169,6 +169,7 @@ It's a fast, cheap lead, not the source of truth, so read what it points at befo
 > - **One-shot, always:** a fresh scout per question, never resumed with feedback.
 > - **Escalate** to Neon or Opus only for a `scout/code` answer that has to be right.
 > - **Cheap extra seats** can widen a critical scout, as Seats and Councils describes.
+> - **Brief:** one factual question, its bounds, required evidence, and a stopping point.
 
 - `scout/general`: the first pass when the target is unclear.
   - It finds the edges and names focused scouts.
@@ -176,6 +177,7 @@ It's a fast, cheap lead, not the source of truth, so read what it points at befo
 - `scout/code`: how local code behaves, from source and Git history, with `file:line` evidence.
   - It traces every path a value or call can take, past what text search finds.
   - It also finds the shared library or existing pattern a change should reuse.
+  - Also use it for context-heavy Git archaeology and routine shell or multi-file sweeps.
 - `scout/session`: what one session decided or left open, or who is working where.
 - `scout/web`: the options and prior art for a need, or one specific doc.
   - Beyond a one-doc lookup, pair it with Grok Bot, the best web scout.
@@ -204,6 +206,7 @@ If the user requested Fable and it's unavailable, wait.
 - `build/scribe`: prose, docs, and comments, even inside a larger build, often at `medium`.
   - Opus follows the prose rules best.
   - For a large document, Neon can draft and Opus then cuts it down.
+  - Usually run an audit pass before committing changed comments or docs.
 - `build/patch`: exact edits you have already worked out, at `medium`.
 - `build/owner`: one large, open objective it must scope and decide for itself, at `xhigh`.
   - It adapts as it goes, with one-shot scouts and reviews along the way.
@@ -239,7 +242,9 @@ Cap Sol and Astra feedback at two rounds **combined per change**.
   - It reads the user's words, tries to falsify each finding, cuts noise, and names holes.
   - Pass it the parent session ID and the review session IDs.
 - `review/simplify`: deep cuts, from dead code and slop to UI words and clutter.
-  - Run it on UI changes, since builders always add too much.
+  - Run it on UI changes (in Draft, after the user sees it), since builders usually add too much.
+  - Pass the user's task, fixed constraints, and before/after renders.
+  - Don't ask it to confirm the proposed layout.
 - `review/profile`: making correct code faster, with workload evidence or a simpler fast form.
   - Neon is the usual seat; Opus tends to miss here.
   - After making it right, often good to make it fast.
@@ -258,6 +263,7 @@ Verifiers check a stated claim, or run the real thing.
 A separate QA seat is mainly for drive mode, when the user may be away.
 With drive off, the user judges the interaction after the builder's own checks.
 Add one when a failure is hard to reproduce, a call needs independent evidence, or the tier asks.
+Use one before implementation when an open external claim decides the design.
 Keep required tests, rendered checks, and Ship verification in either mode.
 
 > [!INFO] Defaults
@@ -274,8 +280,11 @@ Keep required tests, rendered checks, and Ship verification in either mode.
   - Collab makes most calls itself, and launches one only on COLLAB.md's triggers.
   - Usually one fresh Opus session at `xhigh`, worth the slower pass on a hard call.
   - Keep it off Astra, which can miss the main point.
+  - Usually one per change, sending repair rechecks back to the reviewer that raised the finding.
+  - Launch another only when that recheck is disputed.
 - `verify/source`: a claim against local or upstream source, cloning with `src get` as needed.
 - `verify/browser`: rendered pages, interactions, and screenshots.
+  - Name Firefox or Chromium in the brief.
 
 ### Limits
 
@@ -334,6 +343,7 @@ Resume a lane when the work needs what it already knows, and start fresh when it
 
 One seat is the default: it can cover several concerns with one read and one report.
 
+- **Read-only fanouts** usually stop at three leaves per question unless asked for a sweep.
 - **A second seat** is mainly for Ship work, or where a note on this page calls for it.
   - Put it on a different model and split the two by risk.
   - Two seats with one model and one lens mostly repeat each other.

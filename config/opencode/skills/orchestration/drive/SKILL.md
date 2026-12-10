@@ -33,10 +33,14 @@ For driven runs, use the stop rules in **Driven runs** below.
 
 ## Driven runs
 
-Attended work stays the default; COLLAB.md's Boundaries define when drive is on and what a decider's packet may approve.
+Attended work stays the default; `COLLAB.md`'s Boundaries define how to read the harness drive line.
 While it is on, every user task in this session tree is a **driven run**, from the user's flip until the line says off.
 The user's narrower words still bind while it is on, such as "ask me first" or "don't push".
-Whenever drive is off, ordinary approval rules apply to the remaining work; driven approval does not survive.
+Whenever drive is off, ordinary approval rules apply to the remaining work; earlier driven approvals and `verify/decide` packets stop standing in immediately.
+
+- **What a `verify/decide` packet settles while drive is on:** its Answered for you section stands in for approval boundaries and settles whether to build an asked-about proposal.
+  - Never for passwords, sudo, credentials, truly irreversible decisions, live-check Ready calls and verdicts, or sensitive-repository pushes and PRs.
+  - Drive changes who answers, never the goal: the active `/goal` objective, or else the user's own words for the task.
 
 **The goal**
 
@@ -61,7 +65,7 @@ Whenever drive is off, ordinary approval rules apply to the remaining work; driv
 **Who answers**
 
 - At COLLAB.md's approval boundaries, for work that grows past the goal, or when a repair limit runs out, launch `verify/decide` instead of asking.
-- Call `question` only for a packet's Needs you, for the stops COLLAB.md keeps with the user under drive, and where the user's narrower words say to ask.
+- Call `question` only for a packet's Needs you, for the stops listed above under Driven runs, and where the user's narrower words say to ask.
   - Live-check Ready calls and verdicts count among those stops.
   - Hold live UI checks for the final report unless later work depends on the verdict.
 - Under an active goal, those and a goal with no route left are the only reasons to report being blocked.

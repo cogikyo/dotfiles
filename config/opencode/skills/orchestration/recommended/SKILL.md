@@ -30,12 +30,12 @@ Bound the leaf to the session ID in the recovery line, give it the checkpoint's 
 Until the leaf reports, you may read, answer, restate, and ask.
 **Wait for the report** before writing, launching any other lane, committing, or pushing, even in a driven run.
 If the launch is refused, the leaf ends without a report, or `lanes` still shows it running about 15 minutes after launch, run the four checks yourself with `sessions` and Git and use that evidence in place of the report to lift the gate.
-If this session owes anything past the turn, update its standing file from the findings, the leaf's or your own, before any other write.
+Carry any standing-file additions from the findings in context until the next pre-compaction, park, or handoff write.
 After verification, correct the restatement if the findings change it; otherwise continue silently.
 
 ## Restate
 
-Open with one short sentence tying the work to the ask, then give each of these a `##` section:
+Lead with one or two sentences stating the thesis and top recommendation (noting when questions follow), then give each of these a `##` section:
 
 - **Thesis**: at most three one-line bullets, never a paragraph: the ask in the user's words, Collab's current understanding, and whether the work still serves it.
   - Nest each scope shift and who made it; an unasked shift is a finding, not a settled fact.
@@ -45,18 +45,14 @@ Open with one short sentence tying the work to the ask, then give each of these 
 - **Open**: user decisions, headed by Collab's recommendation; nest when another option wins.
 - **Uncertainties**: what could still be wrong or remains unverified; nest what would show it.
 
-**Use one row per item.**
-Write each item as a plain one-line bullet within about 85 display cells, including its marker and indent.
-Nest reasons, evidence, alternatives, and checks in child bullets, _so each row scans alone_.
+**Keep items short and scannable.**
+Write each item as one concise bullet, and nest reasons, evidence, alternatives, and checks in child bullets.
 
 When a workflow is **stored**, call `workflow` and restate from its status; write a new fence only when the plan changes.
-Without a stored workflow, show pending work in a `workflow` fence before the TL;DR, following the `workflow` skill.
+Without a stored workflow, show pending work in a `workflow` fence at the end of the restatement, following the `workflow` skill.
 In a new or changed card, put open decisions that gate work in `you` steps, and use `if:` for work that depends on one answer.
 Omit a new card when nothing but the user's decisions is pending.
 “Write for a reader returning cold” governs prose; in the card, lane names appear as pills by design, and each headline says what its step does.
-
-Close the restatement with `## TL;DR`: the thesis and top recommendation in one sentence fitting one row.
-When something is open, say the questions follow.
 
 **Write for a reader returning cold.**
 Replace lane names, round and step numbers, file names, and internal labels with what they do, or define each on first use.
