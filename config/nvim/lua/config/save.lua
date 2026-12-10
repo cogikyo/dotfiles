@@ -73,7 +73,7 @@ local function apply(buf, client, action)
 		return
 	end
 	local name = vim.api.nvim_buf_get_name(buf)
-	local function foreign(target) return vim.uri_to_fname(target) ~= name end
+	local function foreign(target) return vim.uri.to_fname(target) ~= name end
 	for target in pairs(edit.changes or {}) do
 		if foreign(target) then
 			error("action edits another file; run it manually with a code-action keymap", 0)

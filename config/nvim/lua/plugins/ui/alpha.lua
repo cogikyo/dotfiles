@@ -84,7 +84,7 @@ return {
 						return
 					end
 					open_recent(vim.fn.systemlist({ "git", "rev-parse", "--show-toplevel" })[1])
-				end, { buffer = ev.buf })
+				end, { buf = ev.buf })
 			end,
 		})
 	end,

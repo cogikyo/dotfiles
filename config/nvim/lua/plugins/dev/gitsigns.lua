@@ -432,7 +432,7 @@ return {
 		-- ╰─────────────────────────────────────────────────────────────────────╯
 
 		local function on_attach(bufnr)
-			local function map(mode, lhs, rhs, desc) vim.keymap.set(mode, lhs, rhs, { buffer = bufnr, desc = desc }) end
+			local function map(mode, lhs, rhs, desc) vim.keymap.set(mode, lhs, rhs, { buf = bufnr, desc = desc }) end
 			local ctrl_y_fallback = fn.maparg("<C-y>", "n", false, true)
 			local function next_hunk() nav_hunk("next") end
 			local function prev_hunk() nav_hunk("prev") end

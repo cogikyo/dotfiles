@@ -190,8 +190,7 @@ local function yank_diagnostics(opts)
 	set_context_register(location, table.concat(lines, "\n"))
 
 	local ns = vim.api.nvim_create_namespace("context_yank")
-	vim.api.nvim_buf_add_highlight(0, ns, "ContextYank", line - 1, 0, -1)
-	vim.defer_fn(function() vim.api.nvim_buf_clear_namespace(0, ns, 0, -1) end, 100)
+	vim.hl.range(0, ns, "ContextYank", { line - 1, 0 }, { line - 1, -1 }, { timeout = 100 })
 
 	vim.notify("Yanked " .. #diagnostics .. " diagnostic(s)", vim.log.levels.INFO)
 	return true
@@ -259,7 +258,8 @@ local function open_lazygit(path)
 	})
 
 	vim.bo[bufnr].bufhidden = "wipe"
-	vim.fn.termopen({ "lazygit" }, {
+	vim.fn.jobstart({ "lazygit" }, {
+		term = true,
 		cwd = cwd,
 		on_exit = function(_, code)
 			vim.schedule(function()

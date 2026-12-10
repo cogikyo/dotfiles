@@ -50,12 +50,7 @@ return {
 			local core = require("nvim-tree.core")
 			local view = require("nvim-tree.view")
 			local function map(lhs, rhs, d)
-				vim.keymap.set(
-					"n",
-					lhs,
-					rhs,
-					{ desc = "nvim-tree: " .. d, buffer = bufnr, silent = true, nowait = true }
-				)
+				vim.keymap.set("n", lhs, rhs, { desc = "nvim-tree: " .. d, buf = bufnr, silent = true, nowait = true })
 			end
 
 			local function cursor_node() return api.tree.get_node_under_cursor() end

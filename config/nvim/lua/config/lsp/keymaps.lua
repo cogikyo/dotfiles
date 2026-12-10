@@ -69,7 +69,7 @@ function M.setup()
 
 			local map = function(keys, func, d, mode)
 				mode = mode or "n"
-				vim.keymap.set(mode, keys, func, { buffer = event.buf, desc = "LSP: " .. d })
+				vim.keymap.set(mode, keys, func, { buf = event.buf, desc = "LSP: " .. d })
 			end
 
 			local ts = require("telescope.builtin")
@@ -92,7 +92,7 @@ function M.setup()
 
 			vim.keymap.set("n", "<F2>", function()
 				return ":IncRename " .. vim.fn.expand("<cword>")
-			end, { buffer = event.buf, desc = "LSP: Rename", expr = true })
+			end, { buf = event.buf, desc = "LSP: Rename", expr = true })
 			map("<leader>ca", vim.lsp.buf.code_action, "Code Action")
 			map("<leader>cl", vim.lsp.codelens.run, "Code Lens")
 
@@ -117,14 +117,14 @@ function M.setup()
 					local keys, kind, d = entry[1], entry[2], entry[3]
 					vim.keymap.set("n", keys, function()
 						vim.lsp.buf.code_action({ apply = true, context = { only = { kind }, diagnostics = {} } })
-					end, { buffer = event.buf, desc = "TS: " .. d })
+					end, { buf = event.buf, desc = "TS: " .. d })
 				end
 
 				vim.lsp.inlay_hint.enable(false, { bufnr = event.buf })
 			end
 
 			if client.name ~= "gopls"
-				and client:supports_method(vim.lsp.protocol.Methods.textDocument_codeLens, event.buf)
+				and client:supports_method("textDocument/codeLens", event.buf)
 			then
 				vim.lsp.codelens.enable(false, { bufnr = event.buf })
 			end

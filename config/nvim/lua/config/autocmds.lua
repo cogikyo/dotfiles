@@ -60,10 +60,10 @@ au("TextYankPost", {
 	group = "HighlightYank",
 	callback = function()
 		if _G.context_yank then
-			vim.highlight.on_yank({ higroup = "GitSignsChangeLn", timeout = 100 })
+			vim.hl.hl_op({ higroup = "GitSignsChangeLn", timeout = 100 })
 			_G.context_yank = false
 		else
-			vim.highlight.on_yank({ timeout = 69 })
+			vim.hl.hl_op({ timeout = 69 })
 		end
 	end,
 })
@@ -125,7 +125,7 @@ au("FileType", {
 	pattern = { "help", "qf", "man", "notify", "lspinfo", "checkhealth", "query" },
 	callback = function(args)
 		vim.bo[args.buf].buflisted = false
-		vim.keymap.set("n", "q", "<cmd>close<cr>", { buffer = args.buf, silent = true })
+		vim.keymap.set("n", "q", "<cmd>close<cr>", { buf = args.buf, silent = true })
 	end,
 })
 
