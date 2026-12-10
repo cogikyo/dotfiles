@@ -23,6 +23,7 @@ const allowed = [
   "workflow",
   "subagent",
   "execute",
+  "usage_status",
 ];
 const files: Record<string, { key: string; recursive: boolean; required: boolean }> = {
   read: { key: "path", recursive: false, required: true },

@@ -502,8 +502,8 @@ Use `x` for X search, `tools.opencode.sessions` inside `execute` for history, an
 Prefer `workdir`; V2 resolves each remaining `cd` argument against it, so chained relative changes can cause false external-directory prompts.
 The `context`, `compaction`, and `generate` hooks describe parallel calls and the shell environment: zsh without unquoted `$var` word-splitting outside the read-only set, or offline `bash -c` in cage for read-only agents.
 
-For `review/*`, `scout/*`, `verify/source`, and `verify/web`, the guard allows only `shell`, `read`, `grep`, `glob`, `webfetch`, `web_fetch`, `websearch`, `skill`, `opencode_sessions`, `x`, `diagram`, `workflow`, `execute`, and `subagent`; agent permissions can restrict these further.
-The global `subagent` deny keeps that last one from every read-only agent except `review/entropy`, whose frontmatter allows its helpers.
+For `review/*`, `scout/*`, `verify/source`, and `verify/web`, the guard allows only `shell`, `read`, `grep`, `glob`, `webfetch`, `web_fetch`, `websearch`, `skill`, `opencode_sessions`, `x`, `diagram`, `workflow`, `execute`, `subagent`, and `usage_status`; agent permissions can restrict these further.
+The global `subagent` and `usage_status` denies keep those last two from every read-only agent except `review/entropy`, whose frontmatter allows its helpers and `usage_status`.
 Their Code Mode scripts may call only those tools, including `tools.opencode.sessions` and `tools.web.fetch`; the guard denies the global `fetch()`.
 Their frontmatter hides `opencode_session_*` and `opencode_worktree_*` management tools from the catalog, and `verify/web` denies all shell calls.
 Each read-only shell runs through [cage](../../../cmds/cmd/cage/README.md) offline, with writes limited to `~/.local/state/opencode/scratch/<session-id>`.
