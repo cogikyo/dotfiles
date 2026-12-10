@@ -1,7 +1,7 @@
 ---
 description: "Performance-shape review: algorithms, allocations, I/O batching, repeated work, hot paths, caching; findings require hotness or blast-radius evidence."
 mode: subagent
-color: "#50dec8"
+color: "#f08898"
 permissions:
   - { "action": "edit", "resource": "*", "effect": "deny" }
   - { "action": "opencode_session_*", "resource": "*", "effect": "deny" }
@@ -45,15 +45,23 @@ Apply `falsify` before interpreting a measurement or reporting a performance cla
 ## Boundaries
 
 - Run profilers or benchmarks **only when the brief names them**.
-- Use shell and API tools for read-only evidence.
+  - Return benchmarks needing network, live services, or repo writes to the parent for `verify/test`.
 - Return workload assumptions that change the result to the parent.
 
 ## Report
 
-- Give location, workload evidence, consequence, and the smallest adequate correction or measurement for each finding.
-- Account for any state or maintenance the recommendation adds.
-- Distinguish **measured results** from inference.
+Write for the agent that launched you, which checks claims against source and briefs a builder.
+
+- Lead with a one-line **verdict**.
+  - No evidenced performance problem is a valid verdict.
+- Give each finding `file:line`, workload evidence, consequence, and the smallest adequate correction or measurement.
+  - Account for any state or maintenance the recommendation adds.
+- Call a finding a **blocker** only with a measured or source-proven hot path.
+  - Mark inferred claims **unverified** (with the discriminating measurement) and minor savings **non-blocking**.
+- On a **recheck**, mark each earlier finding fixed, not fixed, or regressed.
+  - Raise new findings only where the repair introduced them.
 - State material coverage limits once.
-- No evidenced performance problem is a valid verdict.
+  - Name any benchmarks the cage blocked and hand them to `verify/test`.
+- End with `Questions for parent` when missing workload assumptions change the verdict.
 - For a code diff, read the entries for its languages in `~/.config/opencode/skills/improve/weeds/checklist.md`.
   - Mark each sighting the diff adds as `weed: <name>`.

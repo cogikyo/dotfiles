@@ -199,7 +199,7 @@ If the user requested Fable and it's unavailable, wait.
 
 ### ㊋Review
 
-Reviewers judge work through one lens and change nothing.
+Reviewers judge work through a primary lens, or several when the brief asks, and change nothing.
 Sol and Astra often report technically correct cases outside the task.
 Ask for findings that change the outcome for a real caller, and pass only those on.
 Tell Neon which findings to fix and which to skip, or it implements the whole list.
@@ -216,22 +216,23 @@ If a blocker remains, stop and resolve it rather than starting another review ro
 - `review/debug`: correctness and root cause when behavior is wrong or in doubt.
 - `review/simplify`: cognitive load, slop, and dead code in a diff.
   - Ordinary path: a builder, its own check, then one simplify review if the tier wants one.
-- `review/security`: trust boundaries, with an exploit path behind each finding.
+- `review/security`: trust boundaries, with a credible exploit path behind each finding.
   - Neon is usually the best seat, and seems to refuse and raise false positives least.
-- `review/architect`: system shape, boundaries, and ownership.
+  - See Refusals when Neon built the change or Google caps.
+- `review/architect`: system shape, boundaries, and ownership, including which design is truer.
   - Consider a second view when the choice changes a contract or ownership boundary.
 - `review/design`: an interface against its product intent.
   - Not sure who is best at this at this time.
-- `review/critic`: plans, option sets, and acceptance criteria.
-  - Opus filters Sol and Astra findings well.
-- `review/copy`: the words on an interface, run before committing UI text.
-  - Simplify for UI words, since builders always add too much.
-- `review/entropy`: drift across a codebase, for sweeps and retros.
+- `review/critic`: how a plan, option set, or set of acceptance criteria fails.
+- `review/copy`: UI and CLI/TUI words, displayed values, and element clutter, before UI commits.
+  - Simplify for user-facing surfaces, since builders always add too much.
+- `review/entropy`: drift across a codebase, for sweeps and retros rather than per-diff review.
   - Usually Opus or Neon at `xhigh`, since a sweep has to hold a whole codebase's shape.
-  - It can launch its own subagents as needed to decide.
+  - It can launch `scout/*`, `verify/source`, and `verify/web` one-shots for evidence.
 - `review/profile`: performance shape, with evidence the path is hot.
   - Add it when a change could drive heavy resource use.
   - After making it right, often good to make it fast.
+- Docs, prompts, and comments go to `build/scribe` in audit mode rather than `review/copy`.
 
 ### ㊏Verify
 

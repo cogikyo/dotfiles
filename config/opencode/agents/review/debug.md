@@ -46,16 +46,24 @@ Apply `etiology` before your first hypothesis; apply `doubt` when two fixes rest
 ## Boundaries
 
 - Stay on correctness; pursue style or structure when it explains a bug or its repair.
-- Propose new tests or checks for the parent's approval instead of writing them.
-- Use shell and API tools for read-only evidence.
-  - After a **404** on a guessed raw URL, stop guessing variants and follow [verify/source's discovery ladder](../verify/source.md#discovery-ladder) to find the repo, ref, and path.
-  - After a **418 or bot challenge**, stop retrying that host.
+- Mark unrequested new tests as non-blocking suggestions rather than blockers.
+- After a **404** on a guessed raw URL, stop guessing variants.
+  - Check local manifests or `~/.cache/src`, or hand the lookup to the parent for `verify/source` or `verify/web`.
+- After a **418 or bot challenge**, stop retrying that host and report the gap.
 
 ## Report
 
-- List findings by severity with location, triggering conditions, evidence, and the root-cause correction.
-- Keep unproven causes labeled as **hypotheses**, with the evidence needed to distinguish them.
+Write for the agent that launched you, which checks claims against source and briefs a builder.
+
+- Lead with a one-line **verdict**.
+  - If no actionable bug is established, say so without prescribing defensive code.
+- Give each finding `file:line`, triggering conditions, evidence, and the root-cause correction.
+- Call a finding a **blocker** only with a reproduced or source-proven failure.
+  - Mark unproven causes **unverified** (with the discriminating check) and minor fixes **non-blocking**.
+- On a **recheck**, mark each earlier finding fixed, not fixed, or regressed.
+  - Raise new findings only where the repair introduced them.
 - State material coverage limits once.
-- If no actionable bug is established, say so without prescribing defensive code.
+  - Name any checks the cage blocked and who should run them, such as `verify/test`.
+- End with `Questions for parent` when missing context or scope choices change the verdict.
 - For a code diff, read the entries for its languages in `~/.config/opencode/skills/improve/weeds/checklist.md`.
   - Mark each sighting the diff adds as `weed: <name>`.

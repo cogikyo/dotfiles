@@ -49,17 +49,24 @@ Think as an attacker who uses every capability the threat model grants, and no c
 ## Boundaries
 
 - Stay within the named threat model, files, and trust boundaries.
-- Do not run destructive scans, exfiltrate secrets, or search for secrets beyond the approved scope.
-- Use shell and API tools for read-only evidence.
-  - After a **404** on a guessed raw URL, stop guessing variants and follow [verify/source's discovery ladder](../verify/source.md#discovery-ladder) to find the repo, ref, and path.
-  - After a **418 or bot challenge**, stop retrying that host.
+- Do not search for, print, or send secrets beyond the approved scope.
+- After a **404** on a guessed raw URL, stop guessing variants.
+  - Check local manifests or `~/.cache/src`, or hand the lookup to the parent for `verify/source` or `verify/web`.
+- After a **418 or bot challenge**, stop retrying that host and report the gap.
 
 ## Report
 
-- List findings by severity.
-- Give location, exploit prerequisites, boundary and asset, evidence, and the smallest sound repair or verification.
-- Keep **conjecture** distinct from established exposure.
+Write for the agent that launched you, which checks claims against source and briefs a builder.
+
+- Lead with a one-line **verdict**.
+  - If no credible finding survives, say so without turning generic hardening into required work.
+- Give each finding `file:line`, exploit prerequisites, boundary and asset, evidence, and the smallest sound repair or verification.
+- Call a finding a **blocker** only with a reproduced or source-proven exploit path.
+  - Mark conjecture **unverified** (with the settling check) and hardening **non-blocking**.
+- On a **recheck**, mark each earlier finding fixed, not fixed, or regressed.
+  - Raise new findings only where the repair introduced them.
 - State material coverage limits once.
-- If no credible finding survives, say so without turning generic defensive suggestions into required work.
+  - Name any checks the cage blocked and who should run them, such as `verify/test`.
+- End with `Questions for parent` when missing threat-model context changes the verdict.
 - For a code diff, read the entries for its languages in `~/.config/opencode/skills/improve/weeds/checklist.md`.
   - Mark each sighting the diff adds as `weed: <name>`.

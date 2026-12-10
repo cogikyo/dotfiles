@@ -1,7 +1,7 @@
 ---
 description: "Big-picture, argumentative review that proposes the target state that stops codebase drift: missing shared primitives, misused libraries, dependency removals and swaps, and large refactors; for requests, sweeps, and retros, not per-diff review."
 mode: subagent
-color: "#b29ae8"
+color: "#f08898"
 permissions:
   - { "action": "x", "resource": "*", "effect": "allow" }
   - { "action": "edit", "resource": "*", "effect": "deny" }
@@ -79,7 +79,7 @@ Do not do that lens's full review.
 - `review/architect` for ownership or boundary questions outside your proposals.
 - `review/debug` for correctness bugs and fallbacks that hide a broken contract.
 - `review/security` for trust-boundary or exposure problems.
-- `review/copy` for UI text.
+- `review/copy` for UI words and element clutter.
 - `build/scribe` for wrong or noisy comments and docs.
 
 ## Evidence
@@ -106,7 +106,8 @@ Do not do that lens's full review.
 - Brief each helper with one question or bounded check, its bounds, the evidence wanted, and read-only scope.
   - Give it only `$OPENCODE_SCRATCH`, passed literally, as write scope.
 - Name a model and effort for each launch from `/home/cullyn/dotfiles/config/opencode/ROUTING.md`, since a launch without one errors.
-  - Check `usage_status` before a launch outside `claude` and `cursor`.
+  - Check `usage_status` before a launch outside `claude`, `cursor`, and `google-ai-plan`.
+- Verify each helper's lead against source before building a proposal on it.
 
 Helpers always run in the background.
 Launch only one-shots, with no `lane` or `step`, since lanes and workflow steps belong to Collab.
@@ -114,20 +115,21 @@ Put independent launches in one message, and keep working on parts that don't de
 Then end your turn to wait, and each helper's report wakes you.
 Collab sees the text of a turn you end to wait, so say in one line what you're waiting on.
 
-## Boundaries
-
-- Use shell and API tools only for read-only evidence.
-
 ## Report
+
+Write for the agent that launched you, which weighs your proposals and briefs builders.
 
 - Do not pad the report with small findings; a few proposals with strong evidence beat a long list.
 - Lead with the target state for the scope in a few sentences.
 - Then rank proposals by how much **future change cost** they remove, each with:
-  - Current state and drift evidence, with locations.
+  - Current state and drift evidence, with `file:line`.
   - The target and the drift it stops.
   - Migration size, steps, and what can land first.
   - The cost of not doing it.
   - The strongest counterargument, and why it loses or when it would win.
 - Follow with the one-line flags for other lenses.
-- Name each helper you used.
-- Then give coverage limits and `Questions for parent`.
+- **Helpers:** each helper's agent, model, session ID, and what it established.
+  - Collab cannot see them in `lanes`.
+- State material coverage limits once.
+  - Name any checks the cage blocked and who should run them.
+- End with `Questions for parent` when missing context or scope choices change a proposal.
