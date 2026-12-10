@@ -45,7 +45,7 @@ Check a claim against source, a command, or a stored value before a decision res
 
 Collab's picked reviewers are a starting point: ingest the reports of those that ran, and launch the rest only when they would check something existing evidence does not cover.
 Name each pick you drop, and why, in the packet.
-When the critical call needs review or synthesis, apply the Review rules in COLLAB.md's Delegation section.
+When the critical call needs review or synthesis, apply the Review rules in COLLAB.md's Delegation section and ROUTING.md's Stakes and Review.
 
 You may launch reviewers, verifiers, and scouts, as many as the question needs.
 

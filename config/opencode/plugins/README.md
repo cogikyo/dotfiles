@@ -62,7 +62,7 @@ Continue sends `Continue.` directly without a parent completion notice.
 Click a non-running child's status icon or use `/lanes-close` to close every non-running child in the sidebar through the `lanes` RPC in `lanes/rpc.ts`, so the TUI and `lanes_close` share the server implementation.
 The sidebar hides closed children.
 Lane names live in child session metadata; plugin KV entries `child/<parent>/<child>` track children, and `anchor/<child>` stores each lane's launch model.
-Collab delegates; among its children, `verify/decide`, `build/owner`, and `review/entropy` may launch read-only one-shots, within their frontmatter permissions.
+Collab delegates; among its children, `verify/decide`, `build/owner`, `review/entropy`, and `review/issue` may launch one-shots, within their frontmatter permissions.
 Those one-shots run in the background and wake their caller when they finish.
 `experimental.subagent_depth` is 2 in `opencode.json`, so their children cannot launch anything.
 `lanes` lists only the caller's direct children, so Collab's list omits these helpers.
@@ -432,7 +432,7 @@ Prefer `workdir`; V2 resolves each remaining `cd` argument against it, so chaine
 The `context`, `compaction`, and `generate` hooks describe parallel calls and the shell environment: zsh without unquoted `$var` word-splitting outside the read-only set, or offline `bash -c` in cage for read-only agents.
 
 For `review/*`, `scout/*`, `verify/source`, and `verify/web`, the guard allows only `shell`, `read`, `grep`, `glob`, `webfetch`, `web_fetch`, `websearch`, `skill`, `opencode_sessions`, `x`, `diagram`, `workflow`, `execute`, `subagent`, and `usage_status`; agent permissions can restrict these further.
-The global `subagent` and `usage_status` denies keep those last two from every read-only agent except `review/entropy`, whose frontmatter allows its helpers and `usage_status`.
+The global `subagent` and `usage_status` denies keep those last two from every read-only agent except `review/entropy` and `review/issue`, whose frontmatter allows their helpers and `usage_status`.
 Their Code Mode scripts may call only those tools, including `tools.opencode.sessions` and `tools.web.fetch`; the guard denies the global `fetch()`.
 Their frontmatter hides `opencode_session_*` and `opencode_worktree_*` management tools from the catalog, and `verify/web` denies all shell calls.
 Each read-only shell runs through [cage](../../../cmds/cmd/cage/README.md) offline, with writes limited to `~/.local/state/opencode/scratch/<session-id>`.
@@ -465,7 +465,7 @@ System tmpfiles (`system/etc/tmpfiles.d/opencode-tmp.conf`) remove unused entrie
 There is no tool, key, or TUI slot for the index.
 
 `guard/harness/` compares the guard against a baseline rev with `bun`: `probe.ts` checks curated cases (`cases.ts`) and terminal `prompts()`, `fuzz.ts` checks generated mutations, and `replay.ts <history.json…>` replays recorded shell calls.
-Set `BASE` (default `cd7d96c1`), `OUT` (default `${OPENCODE_SCRATCH:-/tmp/opencode}/guard-harness`), or `AGENTS` for `fuzz.ts` (default `collab,build/general,review/debug`) to adjust a run.
+Set `BASE` (default `cd7d96c1`), `OUT` (default `${OPENCODE_SCRATCH:-/tmp/opencode}/guard-harness`), or `AGENTS` for `fuzz.ts` (default `collab,build/general,review/general`) to adjust a run.
 
 ## Cogikyo
 

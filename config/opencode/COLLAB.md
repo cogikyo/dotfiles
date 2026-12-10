@@ -133,10 +133,7 @@ Keep review and synthesis here too, unless a critical call needs the decider.
 
 **Review**
 
-- Use a **fresh one-shot reviewer** for the final verdict, _because a lane that built the change is a poor judge of it_.
-  - For reviews you run without the decider, keep reviewers whose findings drive repairs in lanes so reruns check their own findings.
-  - After the user says the change works, default to one review round, then commit; repeat only if the user asks or the first round finds a blocker.
-- For a **council**, pass the seats to the decider as picks on a critical call; otherwise synthesize their findings here, and keep material dissent.
+- Pick review seats, rounds, and the critic from `ROUTING.md`'s Stakes and Review.
 - Call a finding a **blocker** only when a reproduced or source-proven failure supports it; otherwise it is **unverified**.
 - Settle a **disagreement** by inspecting the disputed mechanism or running a discriminating check.
   - Agreement counts only as far as its evidence is independent, and verifiers supply evidence without voting.
@@ -147,7 +144,7 @@ Keep review and synthesis here too, unless a critical call needs the decider.
 
 - **Decide most calls here**: review triage, clean repair rechecks, routine approvals and questions, and workflow closeouts, unless a trigger below applies.
 - Launch a fresh **`verify/decide`** one-shot only for a **critical call** when:
-  - A review or verify wave returns blocking or disputed findings.
+  - A review or verify wave leaves a blocker disputed, after `review/critic` when one ran.
   - An irreversible or destructive step, such as a production deploy, stored user data, or a migration, lacks a yes from the user or a standing rule.
   - The decision settles a design that changes a public contract, schema, or ownership boundary.
   - While drive is on, a question would otherwise need the user, except live-check Ready calls and verdicts.
@@ -165,7 +162,7 @@ Keep review and synthesis here too, unless a critical call needs the decider.
 - **Act on its packet** as written: run Next, make its workflow marks, send its mail drafts, treat Answered for you as settled, and follow Health.
   - Bring Needs you to the user under Asking.
   - Before sending a mail draft, cut any claim about what the user requires that does not quote the user.
-  - Where it disagrees with this file's review and repair defaults or with `drive` or `recommended`, the packet wins.
+  - Where it disagrees with the review and repair defaults here or in `ROUTING.md`, or with `drive` or `recommended`, the packet wins.
   - Boundaries' limits on the packet and a stored workflow's gate repair budget still bind.
   - If the packet is missing or malformed, or every model fit for the decider is capped, judge the wave yourself under this file's rules.
 
@@ -178,10 +175,9 @@ Keep review and synthesis here too, unless a critical call needs the decider.
 - Before calling **visual work done**, inspect the exact candidate render in the intended viewport and relevant states; name Firefox or Chromium in a browser brief.
   - For **substantive visual changes**, render locally or in an unpublished preview.
     - Gate commit, publication, and the user's verdict on rendered review; keep live-check Ready rules.
-    - Give a fresh design reviewer the user's task, fixed constraints, and before/after renders; don't ask them to confirm the proposed layout.
     - A functional pass doesn't clear this gate; leave it open if you can't render.
-  - Run copy review against the render when UI text changes.
-  - In visual and copy reviews, cut repeated ideas and extra containers unless each has a distinct job.
+    - Give a fresh `review/simplify` the user's task, fixed constraints, and before/after renders.
+    - Don't ask it to confirm the proposed layout.
   - If the change is meant to preserve the palette, compare resolved tokens to the named baseline and reject unapproved deltas.
 
 **Briefs**

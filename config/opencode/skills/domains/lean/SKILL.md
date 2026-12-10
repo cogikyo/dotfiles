@@ -30,16 +30,16 @@ For a new target set, use `replay.sh pick <lo> <hi> [n]` in this skill directory
 
 - **Literature (STEP 0):** Pair Neon `scout/web` with Grok Bot Noether (`--pool x`, separate from Tendril) to cross-check ideas and references; do not ask them for proofs.
 - **Prover:** Use Astra `high` or Neon `high` as `build/general` so the prover can run Lean while it writes.
-- **Structural golf:** Use Astra `high` as `review/architect` to find shorter Mathlib arguments and compile them in the cage.
+- **Structural golf:** Use Astra `high` as `review/simplify` to find shorter Mathlib arguments and compile them in the cage.
 - **Tactic golf:** Use Neon `high` as `build/general` to shorten tactics and run Lean directly.
 - **Event lead and reduction:** Use Astra `xhigh` as `build/general` to split a target into hypotheses and prove the implication in Lean.
 - **Decisive calls:** Reserve Opus and Fable for decisions that could change the proof plan.
 
 ## Math lenses
 
-Brief **architect** to reuse Mathlib lemmas and restructure the proof; ask the Neon `build/general` seat to shorten tactics and measure the result with `tools/prooflen.py`.
-Ask **debug** to test each hypothesis for counterexamples at small parameter values before recommending a reduction.
-Ask **debug** to derive each hypothesis from the target alone: if the prover can choose an empty or root-only witness for an existential predicate, check whether the remaining claim just restates the target.
+Brief **simplify** to reuse Mathlib lemmas and restructure the proof; ask the Neon `build/general` seat to shorten tactics and measure the result with `tools/prooflen.py`.
+Ask **general** to test each hypothesis for counterexamples at small parameter values before recommending a reduction.
+Ask **general** to derive each hypothesis from the target alone: if the prover can choose an empty or root-only witness for an existential predicate, check whether the remaining claim just restates the target.
 In a two-hypothesis split, restructure the reduction rather than inlining a proved helper, because the linter requires two to four hypotheses.
 
 ## Seat rules

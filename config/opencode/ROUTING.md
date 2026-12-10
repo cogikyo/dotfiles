@@ -105,7 +105,7 @@ Usage a lower effort saves goes to other threads, so always try to fit each laun
 ## Stakes
 
 Pick a tier per task before picking agents.
-It sets how much review, deciding, and verification run.
+It sets how much review and verification run.
 Never have a model **review its own build**, in any tier.
 
 ### Draft: build fast, the user reviews
@@ -117,6 +117,7 @@ UI drafts, preview pages, design rounds, and read-only tools.
 - No review or decider runs before the **user has seen it**.
 - The user's feedback goes back to the **lane that built it**.
 - Once the user says it works, run **one review seat**, then commit.
+  - Run another round only if the user asks or the first finds a blocker.
 
 ### Land: settle with standard review
 
@@ -125,7 +126,6 @@ deploys, databases, schemas, and background services.
 It also covers auth and network edges, and boot or startup paths that can lock the user out.
 
 - Run **one review seat** before landing.
-- Launch a decider only for **irreversible state** or disputed blockers.
 
 ### Ship: the full process
 
@@ -133,7 +133,6 @@ It covers work that must be absolutely correct:
 public production, other people's data, money, and secrets.
 
 - Run more **review/** seats on different models, and **verify/** before it ships.
-- Launch deciders on COLLAB.md's triggers.
 - Code quality, maintainability, and dryness matter more here.
 
 ## Agents Scopes
@@ -199,40 +198,46 @@ If the user requested Fable and it's unavailable, wait.
 
 ### ㊋Review
 
-Reviewers judge work through a primary lens, or several when the brief asks, and change nothing.
+Reviewers judge work and change nothing.
+`review/general` reviews most changes alone, and names a focused review when a change needs depth.
 Sol and Astra often report technically correct cases outside the task.
 Ask for findings that change the outcome for a real caller, and pass only those on.
 Tell Neon which findings to fix and which to skip, or it implements the whole list.
 Cap Sol and Astra feedback at two rounds **combined per change**.
-If a blocker remains, stop and resolve it rather than starting another review round.
 
 > [!INFO] Defaults
 >
 > - **Models:** Sol, Astra, or Neon by usage, never the model that built the change.
-> - **Neon:** tends to be best at debug, simplify, and security review.
+> - **Neon:** tends to be best at general, simplify, profile, and security review.
 > - **Fallback:** Opus, when those seats are capped or built the change.
-> - **Effort:** step a seat up to `xhigh` when it covers several lenses.
+> - **Effort:** step a seat up to `xhigh` on a large or risky change.
 
-- `review/debug`: correctness and root cause when behavior is wrong or in doubt.
-- `review/simplify`: cognitive load, slop, and dead code in a diff.
-  - Ordinary path: a builder, its own check, then one simplify review if the tier wants one.
+- `review/general`: the default for a change: bugs, cuts, and wasted work in one read.
+  - Its report names the focused reviews it wants.
+  - Launch them all in Ship; in Draft and Land, only for a trust boundary or an unproven blocker.
+- `review/issue`: the root cause of a known problem, through a hypothesis loop.
+  - It launches scouts and verifiers, including `verify/test` to reproduce.
+  - Usually Neon or Opus at `xhigh`, since it has to hold competing hypotheses.
+- `review/plan`: a design, plan, or contract before it's built.
+  - It judges ownership, coupling, module trees, and how the plan fails.
+  - Consider a second view when the choice changes a contract or ownership boundary.
+- `review/critic`: a second pass over other reviews, on a model none of them used.
+  - Run it when several focused reviews return on one change, and on plan and entropy reports.
+  - It reads the user's words, tries to falsify each finding, cuts noise, and names holes.
+  - Pass it the parent session ID and the review session IDs.
+- `review/simplify`: deep cuts, from dead code and slop to UI words and clutter.
+  - Run it on UI changes, since builders always add too much.
+- `review/profile`: making correct code faster, with workload evidence or a simpler fast form.
+  - Neon is the usual seat; Opus tends to miss here.
+  - After making it right, often good to make it fast.
 - `review/security`: trust boundaries, with a credible exploit path behind each finding.
   - Neon is usually the best seat, and seems to refuse and raise false positives least.
   - See Refusals when Neon built the change or Google caps.
-- `review/architect`: system shape, boundaries, and ownership, including which design is truer.
-  - Consider a second view when the choice changes a contract or ownership boundary.
-- `review/design`: an interface against its product intent.
-  - Not sure who is best at this at this time.
-- `review/critic`: how a plan, option set, or set of acceptance criteria fails.
-- `review/copy`: UI and CLI/TUI words, displayed values, and element clutter, before UI commits.
-  - Simplify for user-facing surfaces, since builders always add too much.
-- `review/entropy`: drift across a codebase, for sweeps and retros rather than per-diff review.
-  - Usually Opus or Neon at `xhigh`, since a sweep has to hold a whole codebase's shape.
+- `review/entropy`: a rethink of an existing mess, rather than per-change review.
+  - Rare: on request, or when the orchestrator sees a simpler overall shape worth the work.
+  - It runs on the strongest model available, at `xhigh`.
   - It can launch `scout/*`, `verify/source`, and `verify/web` one-shots for evidence.
-- `review/profile`: performance shape, with evidence the path is hot.
-  - Add it when a change could drive heavy resource use.
-  - After making it right, often good to make it fast.
-- Docs, prompts, and comments go to `build/scribe` in audit mode rather than `review/copy`.
+- Docs, prompts, and comments go to `build/scribe` in audit mode.
 
 ### ㊏Verify
 
@@ -264,12 +269,13 @@ Commands that touch a running system or the network go to `verify/test`.
 - When a caged child names a check it couldn't run, run it yourself or send it to `verify/test`.
   - Send it to a builder when it also needs to write.
 
-**Launching:** only Collab launches children, except three agents that launch read-only one-shots.
+**Launching:** only Collab launches children, except four agents that launch one-shot helpers.
 
 - `verify/decide` and `build/owner` may launch reviewers, verifiers, and scouts.
 - `review/entropy` may launch scouts and the source and web verifiers.
+- `review/issue` may launch scouts and the source, web, and test verifiers.
 - None launches builders or a decider, and their children launch nothing.
-- `lanes` does not list these helpers, so owner and entropy reports name the ones they used.
+- `lanes` does not list these helpers, so these agents' reports name the ones they used.
 - Their helpers run in the background and wake them on return.
   - While they wait, Collab gets a `running` notice with their interim text.
 
@@ -281,7 +287,8 @@ A one-shot is an unnamed child that reports once.
 **Lane or one-shot:**
 
 - **Lane:** every writing child, plus read-only work with follow-ups or its own concern.
-- **One-shot:** scouts, verifiers, and fresh reviewers whose independence matters.
+  - That includes a review seat, so its recheck after a repair tests its own findings.
+- **One-shot:** scouts, verifiers, `review/critic`, and other reviewers whose independence matters.
   - A scout is never a lane, since stale context bends its next answer.
 
 ### Resume or start fresh
@@ -316,6 +323,7 @@ One seat is the default: it can cover several concerns with one read and one rep
   - Suggesting one is fine when a call would really benefit.
   - Give models from different providers the same brief and baseline, blind to each other.
   - In the synthesis, name the seat behind each finding and say whether it held.
+  - Keep material dissent, and pass the seats to the decider as picks on a critical call.
 - **Cheap extra seats:** GLM 5.4 on code or DeepSeek on web can widen a critical scout or review.
   - Add one while the OpenCode Go pool has spare, in place of a full council.
   - They never run alone, so treat their findings as leads to check.

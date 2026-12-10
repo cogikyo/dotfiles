@@ -3,7 +3,7 @@ import { baseline, rank, rev, verdict, write } from "./base.ts";
 import { attended, cwd, scratch } from "./cases.ts";
 
 const base = await baseline();
-const agents = process.env.AGENTS?.split(",") ?? ["collab", "build/general", "review/debug"];
+const agents = process.env.AGENTS?.split(",") ?? ["collab", "build/general", "review/general"];
 const danger = [
   "git push --force origin main",
   "git push -f origin main",
