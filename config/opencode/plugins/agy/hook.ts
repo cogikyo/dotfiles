@@ -2,15 +2,11 @@ import { ownerEnv } from "./cli.ts";
 import { check, mark, needs, plan, refusal, type Call, type Need } from "./calls.ts";
 import type { Owner } from "./gate.ts";
 
-export type CheckRequest =
-  | { kind: "native"; call: Call; owner: Owner & { session: string } }
-  | { kind: "bridged"; tool: string; input: Record<string, unknown>; owner: Owner & { session: string } };
+export type CheckRequest = { call: Call; owner: Owner & { session: string } };
 
 export type NativeCheck =
   | { refuse: string }
   | { input: Record<string, unknown>; push?: string; overwrite?: Record<string, unknown>; needs: Need[] };
-
-export type BridgedCheck = { refuse: string } | { input: Record<string, unknown> };
 
 const deadline = 8_000;
 
@@ -31,11 +27,7 @@ if (import.meta.main) {
   }
 }
 
-async function inspect(request: CheckRequest): Promise<NativeCheck | BridgedCheck> {
-  if (request.kind === "bridged") {
-    const checked = await check({ tool: request.tool, input: request.input }, request.owner);
-    return "refuse" in checked ? checked : { input: checked.input };
-  }
+async function inspect(request: CheckRequest): Promise<NativeCheck> {
   const steps = plan(request.call, request.owner);
   if ("refuse" in steps) return steps;
   const checked = await check(steps, request.owner);

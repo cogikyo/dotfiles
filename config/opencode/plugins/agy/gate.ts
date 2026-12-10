@@ -242,7 +242,7 @@ async function spawnCheck(request: CheckRequest, signal: AbortSignal): Promise<u
 }
 
 async function checkNative(call: Call, owner: Owner & { session: string }, signal: AbortSignal): Promise<NativeCheck> {
-  const reply = await spawnCheck({ kind: "native", call, owner }, signal);
+  const reply = await spawnCheck({ call, owner }, signal);
   if (!record(reply)) return { refuse: "the guard check returned an invalid reply, so this call did not run" };
   if (typeof reply.refuse === "string" && reply.refuse) return { refuse: reply.refuse };
   if (
