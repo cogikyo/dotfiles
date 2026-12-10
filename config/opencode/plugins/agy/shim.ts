@@ -1,5 +1,5 @@
 import { connect } from "node:net";
-import { socketEnv, tokenEnv } from "./agy.ts";
+import { socketEnv, tokenEnv } from "./cli.ts";
 
 const socket = connect(process.env[socketEnv] ?? "");
 socket.write(`${process.env[tokenEnv] ?? ""}\n`);

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Schema } from "effect";
-import { gemini } from "../gemini/schema.ts";
+import { gemini } from "../agy/schema.ts";
 import { mailable } from "../mail/mail.ts";
 import plugin from "./server.ts";
 import { retag, revise, tag } from "./tags.ts";

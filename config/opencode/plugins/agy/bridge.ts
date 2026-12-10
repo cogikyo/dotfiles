@@ -3,7 +3,7 @@ import { mkdir, readdir, rm } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type { Message } from "./acp.ts";
-import { bridges, socketEnv, tokenEnv } from "./agy.ts";
+import { bridges, socketEnv, tokenEnv } from "./cli.ts";
 
 export type Listed = { name: string; description: string; inputSchema: Record<string, unknown> };
 

@@ -5,7 +5,7 @@ import { readProviderCache } from "./cache.ts";
 import { cursorUsage } from "./cursor.ts";
 import { opencodeGoUsage } from "./opencode-go.ts";
 import { openaiUsage } from "./openai.ts";
-import { geminiUsage } from "./gemini.ts";
+import { agyUsage } from "./agy.ts";
 import { colabUsage } from "./colab.ts";
 import { end, isTarget, line, overclocked, readClocks, setOverclock, toggle } from "./overclock.ts";
 import { refresh } from "./poll.ts";
@@ -133,7 +133,7 @@ export default Plugin.define({
       anthropicUsage,
       anthropicPersonalUsage,
       anthropicCullynUsage,
-      geminiUsage,
+      agyUsage,
       colabUsage,
       xaiUsage,
       cursorUsage,

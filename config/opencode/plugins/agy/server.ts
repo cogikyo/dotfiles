@@ -1,13 +1,14 @@
 import { Plugin, Provider } from "@opencode/plugin";
 import { Effect, Fiber } from "effect";
-import { binary } from "./agy.ts";
+import { binary } from "./cli.ts";
 import { holds, type Owner } from "./gate.ts";
 import { flatten, hosted } from "./history.ts";
-import { Gemini } from "./model.ts";
+import { Agy } from "./model.ts";
 import { catalog } from "./tools.ts";
 
-const id = Provider.ID.make("gemini");
-const STEPS = Symbol.for("opencode.gemini.steps");
+const id = Provider.ID.make("agy");
+const legacyID = "gemini";
+const STEPS = Symbol.for("opencode.agy.steps");
 
 type Waiter = (message: string | undefined) => void;
 
@@ -41,14 +42,14 @@ export default Plugin.define({
   id,
   async setup(ctx) {
     const fiber = Fiber.getCurrent();
-    if (!fiber) throw new Error("gemini: setup started outside the plugin fiber");
+    if (!fiber) throw new Error("agy: setup started outside the plugin fiber");
     const log = Effect.runForkWith(fiber.context);
     const controller = new AbortController();
     (async () => {
       for await (const event of ctx.event.subscribe({ types: ["session.step.started"], signal: controller.signal }))
         started(event.data.sessionID, event.data.assistantMessageID);
     })().catch((error: unknown) => {
-      if (!controller.signal.aborted) log(Effect.logError("gemini: step watch failed", { error: String(error) }));
+      if (!controller.signal.aborted) log(Effect.logError("agy: step watch failed", { error: String(error) }));
     });
     const seen = new Map<string, number>();
     const locate = async (owner: string | undefined, agent: string | undefined): Promise<Owner> => {
@@ -69,12 +70,14 @@ export default Plugin.define({
         ctx.session.hook(kind, async (event) => {
           if (event.model.providerID === id || !event.messages.some(hosted)) return;
           const stored = await ctx.session.context({ sessionID: event.sessionID });
-          const gemini = new Set(
+          const agy = new Set(
             stored.flatMap((message) =>
-              message.type === "assistant" && message.model.providerID === id ? [message.id] : [],
+              message.type === "assistant" && (message.model.providerID === id || message.model.providerID === legacyID)
+                ? [message.id]
+                : [],
             ),
           );
-          event.messages = flatten(event.messages, gemini);
+          event.messages = flatten(event.messages, agy);
         }),
       ),
     );
@@ -86,7 +89,7 @@ export default Plugin.define({
     });
     await ctx.provider.transform((editor) =>
       editor.add({
-        info: { id, name: "Gemini", activation: "auto", package: "aisdk:@cogikyo/gemini" },
+        info: { id, name: "Antigravity", activation: "auto", package: "aisdk:@cogikyo/agy" },
         models: [],
       }),
     );
@@ -96,7 +99,7 @@ export default Plugin.define({
         const command = typeof event.options.command === "string" ? event.options.command : binary;
         event.sdk = {
           languageModel: (model: string) =>
-            new Gemini(model, {
+            new Agy(model, {
               command,
               permission: ctx.permission,
               locate,

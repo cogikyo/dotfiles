@@ -12,15 +12,15 @@ const opencodeDir = path.resolve(pluginsDir, "..");
 const driverHead = `
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { ownerEnv, rewrites } from "./plugins/gemini/agy.ts";
-import { Gate } from "./plugins/gemini/gate.ts";
-import { Transcript } from "./plugins/gemini/transcript.ts";
+import { ownerEnv, rewrites } from "./plugins/agy/cli.ts";
+import { Gate } from "./plugins/agy/gate.ts";
+import { Transcript } from "./plugins/agy/transcript.ts";
 import { secrets } from "./plugins/guard/paths.ts";
 
 const home = process.env.HOME!;
 const owner = { session: "ses_gate_test", agent: "review/general", directory: ${JSON.stringify(repoRoot)} };
 const store = path.join(home, ".local", "share", "opencode-fixture");
-const hookPath = path.join(import.meta.dir, "plugins", "gemini", "hook.ts");
+const hookPath = path.join(import.meta.dir, "plugins", "agy", "hook.ts");
 const pathsFile = path.join(import.meta.dir, "plugins", "guard", "paths.ts");
 const bun = Bun.which("bun")!;
 
@@ -108,7 +108,7 @@ mkdirSync(ghDir, { recursive: true });
 const ghFile = path.join(ghDir, "hosts.yml");
 writeFileSync(ghFile, "token: secret");
 
-const writeTarget = "/tmp/opencode/gemini-gate-test-note.txt";
+const writeTarget = "/tmp/opencode/agy-gate-test-note.txt";
 const cdCmd = "cd /tmp/opencode && echo ok";
 const agentsFile = path.join(owner.directory, "AGENTS.md");
 const linkPath = path.join(home, "agents-link.md");
@@ -281,7 +281,7 @@ function prepareFixture(root: string) {
   mkdirSync(path.join(fakeHome, ".claude-a"), { recursive: true });
   writeFileSync(path.join(fakeHome, ".config", "opencode", "service-b.json"), "{}");
   writeFileSync(path.join(fakeHome, ".config", "opencode", "service-a.json"), "{}");
-  cpSync(path.join(pluginsDir, "gemini"), path.join(fakePlugins, "gemini"), { recursive: true });
+  cpSync(path.join(pluginsDir, "agy"), path.join(fakePlugins, "agy"), { recursive: true });
   cpSync(path.join(pluginsDir, "guard"), path.join(fakePlugins, "guard"), { recursive: true });
   cpSync(path.join(pluginsDir, "question"), path.join(fakePlugins, "question"), { recursive: true });
   const driver = path.join(root, "driver.ts");
@@ -290,7 +290,7 @@ function prepareFixture(root: string) {
 }
 
 function runIsolatedProbe(): Record<string, unknown> {
-  const root = mkdtempSync("/tmp/opencode/gemini-gate-test.");
+  const root = mkdtempSync("/tmp/opencode/agy-gate-test.");
   try {
     const { fakeHome, driver } = prepareFixture(root);
     const bun = Bun.which("bun")!;
@@ -317,7 +317,7 @@ function runIsolatedProbe(): Record<string, unknown> {
   }
 }
 
-describe("gemini guard handshake", () => {
+describe("agy guard handshake", () => {
   test("enforces unified shell rules, confines reads across live edits, checks edit permissions, and validates rewrite markers", () => {
     const result = runIsolatedProbe();
     expect(result.secrets).toEqual({ ordered: true, unique: true, sidecarsStable: true, dbNamesPresent: true });
@@ -361,7 +361,7 @@ describe("gemini guard handshake", () => {
   }, 15_000);
 });
 
-describe("gemini step message", () => {
+describe("agy step message", () => {
   test("resolves a waiter with its own session's next step and ends it with its request", async () => {
     const mine = step("ses_mine", new AbortController().signal);
     let settled: string | undefined = "pending";
@@ -379,7 +379,7 @@ describe("gemini step message", () => {
   });
 });
 
-describe("gemini gate stop", () => {
+describe("agy gate stop", () => {
   test("settles a bridged call stopped while it waits for the step", async () => {
     let ran = false;
     const grep = {

@@ -1,16 +1,16 @@
-import { binary, environment } from "../gemini/agy.ts";
+import { binary, environment } from "../agy/cli.ts";
 import { usageProviders } from "./providers.ts";
 import { run } from "./run.ts";
 import { HOUR_MS, num, record, str, WEEK_MS, type Json } from "./types.ts";
 import type { ProviderAdapter, ProviderUsage, UsageWindow } from "./types.ts";
 
-const { id, label, staleAfterMS } = usageProviders.gemini;
+const { id, label, staleAfterMS } = usageProviders.agy;
 const buckets = [
   ["gemini-5h", "H", 5 * HOUR_MS],
   ["gemini-weekly", "W", WEEK_MS],
 ] as const;
 
-export const geminiUsage: ProviderAdapter = {
+export const agyUsage: ProviderAdapter = {
   id,
   label,
   poll: {

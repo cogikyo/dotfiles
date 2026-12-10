@@ -4,7 +4,7 @@ import path from "node:path";
 import { within } from "../guard/paths.ts";
 import { review } from "../guard/review.ts";
 import { launches, literalPath, opaque, quote, redirection, streamed, unseen, type Launch } from "../guard/shell.ts";
-import { rewrites } from "./agy.ts";
+import { rewrites } from "./cli.ts";
 import type { Owner } from "./gate.ts";
 
 export type Call = {

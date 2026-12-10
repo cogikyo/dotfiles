@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 export const binary = "agy";
-export const ownerEnv = "OPENCODE_GEMINI_OWNER";
+export const ownerEnv = "OPENCODE_AGY_OWNER";
 export const profile = join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "opencode", "gemini");
 // On-disk dir stays "cages" so cached gate.ts instances match fresh hook.ts before restart.
 export const rewrites = join(profile, "cages");

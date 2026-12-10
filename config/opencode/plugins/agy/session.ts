@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Agent } from "./acp.ts";
-import { environment, ownerEnv, profile } from "./agy.ts";
+import { environment, ownerEnv, profile } from "./cli.ts";
 import { Bridge, type Tools } from "./bridge.ts";
 import type { Call } from "./calls.ts";
 import type { Owner } from "./gate.ts";
@@ -71,7 +71,7 @@ function instructions(initialized: Initialized, start: Start) {
   if (initialized?.agentCapabilities?._meta?.antigravity?.systemPrompt?.append !== true)
     throw failure(
       "invalid_request",
-      "Gemini agent does not advertise systemPrompt.append, so it cannot receive OpenCode's instructions; update agy (antigravity-cli)",
+      "agy agent does not advertise systemPrompt.append, so it cannot receive OpenCode's instructions; update agy (antigravity-cli)",
     );
   const append = [preface(), start.system].filter(Boolean).join("\n\n");
   return { _meta: { antigravity: { systemPrompt: { append } } } };
@@ -129,7 +129,7 @@ export class Session {
 
   static async open(start: Start, sink: Sink) {
     const bun = Bun.which("bun");
-    if (!bun) throw failure("invalid_request", "bun was not found on PATH; the Gemini tool hook needs it");
+    if (!bun) throw failure("invalid_request", "bun was not found on PATH; the agy tool hook needs it");
     const unsafe = customizations(start.owner.directory);
     if (unsafe)
       throw failure("invalid_request", `${unsafe} can run code outside OpenCode's permission checks; remove it first`);
@@ -224,7 +224,7 @@ export class Session {
     if (!paid.test(this.tier))
       throw failure(
         "invalid_request",
-        `Gemini agent reports plan "${this.tier || "none"}", not a paid Google AI plan; refusing to run on it`,
+        `agy agent reports plan "${this.tier || "none"}", not a paid Google AI plan; refusing to run on it`,
       );
     this.id = opened.sessionId;
     this.config = opened.configOptions ?? [];
@@ -232,7 +232,7 @@ export class Session {
 
   private async choose(category: string, value: string) {
     const option = this.config.find((item) => item.category === category);
-    if (!option) throw failure("invalid_request", `Gemini agent offers no ${category} option`);
+    if (!option) throw failure("invalid_request", `agy agent offers no ${category} option`);
     if (option.currentValue === value) return;
     const values = (option.options ?? []).map((item) => item.value);
     if (!values.includes(value))
@@ -271,10 +271,7 @@ export class Session {
     clearTimeout(this.timer);
     if (this.asks > 0) return;
     const stalled = this.stalled;
-    this.timer = setTimeout(
-      () => stalled(new Error(`Gemini agent sent no update for ${stall / 60_000} minutes`)),
-      stall,
-    );
+    this.timer = setTimeout(() => stalled(new Error(`agy agent sent no update for ${stall / 60_000} minutes`)), stall);
   }
 }
 

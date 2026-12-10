@@ -152,7 +152,7 @@ test("usage.status returns all 9 entries with windows, units, projections, and d
   expect(byID.get("colab")).toEqual({
     id: "colab",
     label: "Colab",
-    host: "gemini",
+    host: "agy",
     fresh: true,
     fetchedAt: new Date(BASE).toISOString(),
     ageMS: 0,
@@ -164,8 +164,8 @@ test("usage.status returns all 9 entries with windows, units, projections, and d
   expect(byID.get("anthropic-personal")?.windows[0]?.projection).toBeUndefined();
   expect(byID.get("anthropic-personal")?.resets).toEqual({ held: [], note: "unread: surface" });
   expect(byID.get("cursor")?.issue).toBe("missing");
-  expect(byID.get("gemini")?.issue).toBe("missing");
-  expect(byID.get("gemini")?.overclock).toBeUndefined();
+  expect(byID.get("agy")?.issue).toBe("missing");
+  expect(byID.get("agy")?.overclock).toBeUndefined();
 });
 
 test("usage.status strips raw cache errors, unsafe reset notes, and malformed entries", async () => {

@@ -130,21 +130,21 @@ test("unlisted gemini seat is rejected at build and stays due: false when read f
         {
           why: "council wait",
           next: "run council",
-          wake: { kind: "council", seats: ["gemini/gemini-4-neon"] },
+          wake: { kind: "council", seats: ["agy/gemini-4-neon"] },
         },
         "ses_pm",
         listModels,
       ),
     ),
-  ).toMatch(/gemini\/gemini-4-neon is not an available model/);
+  ).toMatch(/agy\/gemini-4-neon is not an available model/);
 
-  insertCouncilPark("ses_unlisted", "Unlisted Gemini Council", ["gemini/gemini-4-neon"]);
+  insertCouncilPark("ses_unlisted", "Unlisted Gemini Council", ["agy/gemini-4-neon"]);
   const rows = await parks(dbPath, listModels, "council");
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({
     id: "ses_unlisted",
     due: false,
-    because: "gemini/gemini-4-neon: gemini/gemini-4-neon is not an available model",
+    because: "agy/gemini-4-neon: agy/gemini-4-neon is not an available model",
   });
 });
 

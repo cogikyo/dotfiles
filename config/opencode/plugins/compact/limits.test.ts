@@ -35,7 +35,7 @@ describe("ladder", () => {
       nativeClose: true,
     });
     expect(ladder(GEMINI)).toMatchObject({ note: 400_000, target: 500_000, urge: 600_000, nativeClose: false });
-    expect(ladder({ providerID: "gemini", id: "gemini-2.5-pro" })).toMatchObject({
+    expect(ladder({ providerID: "agy", id: "gemini-2.5-pro" })).toMatchObject({
       note: 400_000,
       target: 500_000,
       urge: 600_000,

@@ -47,7 +47,7 @@ export function plan(prompt: LanguageModelV3Prompt, owner: string | undefined): 
 function find(message: LanguageModelV3Message | undefined, owner: string, users: string[]) {
   if (message?.role !== "assistant") return undefined;
   for (const part of message.content.toReversed()) {
-    const meta = part.providerOptions?.gemini as Partial<Meta> | undefined;
+    const meta = part.providerOptions?.agy as Partial<Meta> | undefined;
     if (meta?.owner !== owner || typeof meta.session !== "string" || typeof meta.users !== "number") continue;
     if (meta.users > users.length || meta.digest !== digest(users.slice(0, meta.users))) return undefined;
     return { session: meta.session, users: meta.users };
@@ -168,9 +168,9 @@ export function hosted(message: Message) {
   );
 }
 
-export function flatten(messages: Message[], gemini: Set<string>): Message[] {
+export function flatten(messages: Message[], agy: Set<string>): Message[] {
   return messages.map((message) => {
-    if (message.role !== "assistant" || message.id === undefined || !gemini.has(message.id) || !hosted(message))
+    if (message.role !== "assistant" || message.id === undefined || !agy.has(message.id) || !hosted(message))
       return message;
     const content = message.content.map((part) => {
       if (part.type === "tool-call" && part.providerExecuted)

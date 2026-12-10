@@ -2,7 +2,7 @@ import { readdirSync, realpathSync } from "node:fs";
 import { lstat, readlink, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { profile } from "../gemini/agy.ts";
+import { profile } from "../agy/cli.ts";
 
 export const home = homedir();
 export const brain = path.join(profile, "antigravity-cli", "brain");

@@ -93,12 +93,12 @@ export class Transcript {
       toolName: tool.name,
       result: value,
       isError: error,
-      ...(metadata && { providerMetadata: { gemini: { metadata } } }),
+      ...(metadata && { providerMetadata: { agy: { metadata } } }),
     });
   }
 
   private metadata() {
-    return this.meta ? { gemini: this.meta } : undefined;
+    return this.meta ? { agy: this.meta } : undefined;
   }
 }
 

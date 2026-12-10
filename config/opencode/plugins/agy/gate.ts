@@ -6,7 +6,7 @@ import { SessionMessage } from "@opencode/schema/session-message";
 import { CallID } from "@opencode/schema/tool";
 import type { Called } from "./bridge.ts";
 import { temp } from "../guard/paths.ts";
-import { environment } from "./agy.ts";
+import { environment } from "./cli.ts";
 import { bridged, plan, wrapped, type Call, type Need } from "./calls.ts";
 import { executor, parameters } from "./codemode.ts";
 import type { BridgedCheck, CheckRequest, NativeCheck } from "./hook.ts";
@@ -302,7 +302,7 @@ function explain(error: unknown) {
 async function spawnCheck(request: CheckRequest, signal: AbortSignal): Promise<unknown> {
   if (signal.aborted) return { refuse: declined };
   const bun = Bun.which("bun");
-  if (!bun) return { refuse: "bun was not found on PATH; the Gemini tool guard needs it" };
+  if (!bun) return { refuse: "bun was not found on PATH; the agy tool guard needs it" };
   const timeout = AbortSignal.timeout(checkDeadline);
   try {
     const proc = Bun.spawn([bun, "--config=/dev/null", "--no-env-file", hook, "--check"], {

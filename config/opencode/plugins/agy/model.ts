@@ -36,9 +36,9 @@ const stops: Record<string, LanguageModelV3FinishReason["unified"]> = {
 
 const followups = 2;
 
-export class Gemini implements LanguageModelV3 {
+export class Agy implements LanguageModelV3 {
   readonly specificationVersion = "v3";
-  readonly provider = "gemini";
+  readonly provider = "agy";
   readonly supportedUrls = {};
 
   constructor(
@@ -49,7 +49,7 @@ export class Gemini implements LanguageModelV3 {
   async doStream(options: LanguageModelV3CallOptions): Promise<LanguageModelV3StreamResult> {
     const owner = options.headers?.["x-opencode-session-id"];
     const primary = options.headers?.["x-opencode-kind"] === "primary";
-    const effort = options.providerOptions?.gemini?.effort;
+    const effort = options.providerOptions?.agy?.effort;
     const conversation = plan(options.prompt, owner);
     const offered = new Set(options.tools?.map((tool) => tool.name));
     const described = new Map(
@@ -142,7 +142,7 @@ export class Gemini implements LanguageModelV3 {
       if (part.type === "tool-call" || part.type === "tool-result") content.push(part);
       if (part.type === "finish") finish = part;
     }
-    if (!finish) throw new Error("Gemini agent stream ended without a finish");
+    if (!finish) throw new Error("agy agent stream ended without a finish");
     return { content, finishReason: finish.finishReason, usage: finish.usage, warnings: [] };
   }
 
@@ -150,18 +150,18 @@ export class Gemini implements LanguageModelV3 {
     if (result.stopReason === "refusal")
       throw failure(
         "insufficient_quota",
-        `Gemini agent stopped ${this.modelId} with reason "refusal", its signal for an exhausted ${tier || "Google AI"} quota`,
+        `agy agent stopped ${this.modelId} with reason "refusal", its signal for an exhausted ${tier || "Google AI"} quota`,
       );
     if (transcript.text.trim()) return;
     const notice = transcript.notices.at(-1);
     if (notice)
       throw failure(
         notice.includes("RESOURCE_EXHAUSTED") ? "insufficient_quota" : "invalid_request",
-        `Gemini agent gave up on ${this.modelId}: ${notice}`,
+        `agy agent gave up on ${this.modelId}: ${notice}`,
       );
     throw failure(
       "invalid_request",
-      `Gemini agent ended its turn on ${this.modelId} without a reply (stop reason "${result.stopReason}", ${transcript.calls} tool calls)`,
+      `agy agent ended its turn on ${this.modelId} without a reply (stop reason "${result.stopReason}", ${transcript.calls} tool calls)`,
     );
   }
 }
@@ -178,7 +178,7 @@ async function follow(session: Session, gate: Gate, transcript: Transcript, firs
     if (refused.length === 0 || gate.declined || gate.stopped) return result;
     if (left === 0) {
       transcript.say(
-        `OpenCode ended this turn after ${followups} follow-ups because the Gemini agent kept making tool calls it refused. The last refusals:\n${refused.join("\n")}`,
+        `OpenCode ended this turn after ${followups} follow-ups because the agy agent kept making tool calls it refused. The last refusals:\n${refused.join("\n")}`,
       );
       return result;
     }

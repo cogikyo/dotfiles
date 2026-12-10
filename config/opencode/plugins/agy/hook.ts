@@ -1,4 +1,4 @@
-import { ownerEnv } from "./agy.ts";
+import { ownerEnv } from "./cli.ts";
 import { check, mark, needs, plan, refusal, type Call, type Need } from "./calls.ts";
 import type { Owner } from "./gate.ts";
 

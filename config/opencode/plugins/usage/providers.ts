@@ -29,8 +29,8 @@ export const usageProviders = {
     label: claudeAccounts.cullyn.label,
     staleAfterMS: 10 * 60_000,
   },
-  gemini: {
-    id: "gemini",
+  agy: {
+    id: "agy",
     label: "Gemini",
     staleAfterMS: 10 * 60_000,
     overclock: false,
@@ -39,7 +39,7 @@ export const usageProviders = {
     id: "colab",
     label: "Colab",
     staleAfterMS: 10 * 60_000,
-    host: "gemini",
+    host: "agy",
     overclock: false,
     placeholders: ["C"],
   },

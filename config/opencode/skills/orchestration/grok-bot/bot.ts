@@ -515,7 +515,7 @@ function away({ agent }: Target) {
 
 function ownerSession() {
   if (process.env.OPENCODE_SESSION_ID) return process.env.OPENCODE_SESSION_ID;
-  const raw = process.env.OPENCODE_GEMINI_OWNER;
+  const raw = process.env.OPENCODE_AGY_OWNER;
   if (!raw) return undefined;
   try {
     const parsed = record(JSON.parse(raw));

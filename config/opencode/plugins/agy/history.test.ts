@@ -16,7 +16,7 @@ const other = { providerID: "anthropic" };
 
 const userMessage: Message = { id: "m_user", role: "user", content: [{ type: "text", text: "check status" }] };
 
-const geminiAssistant: Message = {
+const agyAssistant: Message = {
   id: "m_gem",
   role: "assistant",
   content: [
@@ -59,7 +59,8 @@ async function setupHooks() {
       context: async () => {
         contextCalls += 1;
         return [
-          { id: "m_gem", type: "assistant", model: { providerID: "gemini" } },
+          { id: "m_gem", type: "assistant", model: { providerID: "agy" } },
+          { id: "m_old", type: "assistant", model: { providerID: "gemini" } },
           { id: "m_anth", type: "assistant", model: { providerID: "anthropic" } },
         ];
       },
@@ -74,14 +75,14 @@ async function setupHooks() {
   };
 
   const setup = Reflect.get(plugin, "setup");
-  if (typeof setup !== "function") throw new Error("gemini plugin has no setup function");
+  if (typeof setup !== "function") throw new Error("agy plugin has no setup function");
   await Effect.runPromise(Effect.promise(() => Promise.resolve(Reflect.apply(setup, plugin, [ctx]))));
   return { hooks, calls: () => contextCalls };
 }
 
-describe("gemini/history", () => {
+describe("agy/history", () => {
   test("hosted matches only assistant messages with providerExecuted tool parts", () => {
-    expect(hosted(geminiAssistant)).toBe(true);
+    expect(hosted(agyAssistant)).toBe(true);
     expect(hosted(anthropicSearch)).toBe(true);
     expect(hosted(userMessage)).toBe(false);
     expect(
@@ -93,7 +94,7 @@ describe("gemini/history", () => {
     ).toBe(false);
   });
 
-  test("flatten rewrites only matching gemini providerExecuted parts and clips long payloads", () => {
+  test("flatten rewrites only matching agy providerExecuted parts and clips long payloads", () => {
     const huge = "x".repeat(2100);
     const longMessage: Message = {
       id: "m_long",
@@ -117,7 +118,7 @@ describe("gemini/history", () => {
       ],
     };
 
-    const result = flatten([userMessage, geminiAssistant, anthropicSearch, longMessage], new Set(["m_gem", "m_long"]));
+    const result = flatten([userMessage, agyAssistant, anthropicSearch, longMessage], new Set(["m_gem", "m_long"]));
     expect(result[0]).toBe(userMessage);
     expect(result[2]).toBe(anthropicSearch);
     expect(result[1]).toEqual({
@@ -142,7 +143,7 @@ describe("gemini/history", () => {
     ]);
   });
 
-  test("gemini plugin hooks context, compaction, and generate to flatten gemini turns on other providers", async () => {
+  test("agy plugin hooks context, compaction, and generate to flatten agy turns on other providers", async () => {
     const { hooks, calls } = await setupHooks();
     const kinds = ["context", "compaction", "generate"] as const;
 
@@ -162,7 +163,12 @@ describe("gemini/history", () => {
         const event: HookEvent = {
           sessionID: "ses_1",
           model: other,
-          messages: [userMessage, geminiAssistant, anthropicSearch],
+          messages: [
+            userMessage,
+            agyAssistant,
+            anthropicSearch,
+            { id: "m_old", role: "assistant", content: agyAssistant.content },
+          ],
           system: [],
         };
         await Promise.all(list.map((hook) => hook(event)));
@@ -171,6 +177,7 @@ describe("gemini/history", () => {
           text: '[tool call run_command]\n{"cmd":"git status"}',
         });
         expect(event.messages[2]).toBe(anthropicSearch);
+        expect(event.messages[3].content).toEqual(event.messages[1].content);
       }),
     );
     expect(calls()).toBe(3);
@@ -184,7 +191,7 @@ function userTurn(text: string): LanguageModelV3Prompt[number] {
 function assistantTurn(text: string, meta?: Meta): LanguageModelV3Prompt[number] {
   return {
     role: "assistant",
-    content: [{ type: "text", text, ...(meta && { providerOptions: { gemini: meta } }) }],
+    content: [{ type: "text", text, ...(meta && { providerOptions: { agy: meta } }) }],
   };
 }
 
@@ -194,7 +201,7 @@ function blockText(blocks: { type: string; text?: string }[]) {
   return first.text;
 }
 
-describe("gemini/replay budget", () => {
+describe("agy/replay budget", () => {
   test("under-budget replay matches the exact unbudgeted format", () => {
     const prompt: LanguageModelV3Prompt = [
       { role: "system", content: "forwarded system prompt" },
@@ -256,9 +263,9 @@ describe("gemini/replay budget", () => {
   });
 });
 
-describe("gemini/prompt spill", () => {
+describe("agy/prompt spill", () => {
   test("oversized latest message on full and next spills full text to disk and stays under budget", async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), "gemini-spill-"));
+    const dir = await mkdtemp(path.join(tmpdir(), "agy-spill-"));
     try {
       const huge = `${Array.from({ length: 5000 }, (_, i) => `line-${i} ${"x".repeat(45)}`).join("\n")}\nTAIL-SENTINEL`;
       const firstFile = path.join(dir, "first.txt");

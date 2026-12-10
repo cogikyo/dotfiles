@@ -6,7 +6,6 @@ import type * as Policy from "../policy.ts";
 export const rev = process.env.BASE ?? "cd7d96c1";
 export const out = process.env.OUT ?? path.join("/tmp/opencode", "guard-harness");
 const repo = path.resolve(import.meta.dir, "../../../../..");
-const files = ["config/opencode/plugins/guard", "config/opencode/plugins/gemini/agy.ts"];
 
 export async function baseline(): Promise<typeof Policy> {
   const root = path.join(out, `base-${rev}`);
@@ -14,7 +13,7 @@ export async function baseline(): Promise<typeof Policy> {
   if (!existsSync(entry)) {
     const partial = `${root}.partial-${process.pid}`;
     mkdirSync(partial, { recursive: true });
-    const archive = Bun.spawn(["git", "-C", repo, "archive", rev, ...files], { stdout: "pipe" });
+    const archive = Bun.spawn(["git", "-C", repo, "archive", rev, "config/opencode/plugins"], { stdout: "pipe" });
     const tar = Bun.spawn(["tar", "-x", "-C", partial], { stdin: archive.stdout });
     if ((await archive.exited) !== 0 || (await tar.exited) !== 0) {
       rmSync(partial, { recursive: true, force: true });

@@ -128,7 +128,7 @@ function cursor(ref: Ref) {
 const readers: Partial<Record<string, (ref: Ref) => Promise<Reading>>> = {
   [pool]: claude,
   [usageProviders.cursor.id]: cursor,
-  [usageProviders.gemini.id]: (ref) => windowed(usageProviders.gemini, ref, ["H", "W"]),
+  [usageProviders.agy.id]: (ref) => windowed(usageProviders.agy, ref, ["H", "W"]),
   [usageProviders.xai.id]: (ref) => windowed(usageProviders.xai, ref, ["W"]),
   [usageProviders.openai.id]: (ref) => windowed(usageProviders.openai, ref, []),
   [usageProviders.opencodeGo.id]: (ref) => windowed(usageProviders.opencodeGo, ref, []),

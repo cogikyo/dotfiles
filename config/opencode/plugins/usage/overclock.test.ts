@@ -90,9 +90,9 @@ function mockAdapters(
   return { adapters, calls };
 }
 
-test("gemini and hosted colab opt out of overclock targets", () => {
+test("agy and hosted colab opt out of overclock targets", () => {
   expect(usageProviderList).toHaveLength(9);
-  expect(isTarget("gemini")).toBe(false);
+  expect(isTarget("agy")).toBe(false);
   expect(isTarget("colab")).toBe(false);
   expect(isTarget("openai")).toBe(true);
 });
