@@ -6,6 +6,7 @@ export type Meta = { session: string; owner: string; users: number; digest: stri
 
 export type Plan = {
   known?: { session: string; users: number };
+  system: string;
   next: Block[];
   full: Block[];
   meta: (session: string) => Meta | undefined;
@@ -20,6 +21,10 @@ const pictures = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
 
 export function plan(prompt: LanguageModelV3Prompt, owner: string | undefined): Plan {
   const turns = prompt.filter((message) => message.role !== "system");
+  const system = prompt
+    .flatMap((message) => (message.role === "system" ? [message.content.trim()] : []))
+    .filter(Boolean)
+    .join("\n\n");
   const users = turns.filter((message) => message.role === "user");
   const texts = users.map(text);
   const last = turns.findLastIndex((message) => message.role !== "user");
@@ -34,9 +39,9 @@ export function plan(prompt: LanguageModelV3Prompt, owner: string | undefined): 
   const meta = (session: string) =>
     owner === undefined ? undefined : { session, owner, users: texts.length, digest: digest(texts) };
   const known = owner === undefined ? undefined : find(turns[last], owner, texts);
-  if (!known) return { next: full, full, meta };
+  if (!known) return { system, next: full, full, meta };
   const fresh = users.slice(known.users);
-  return { known, next: blocks(fresh.length ? fresh : users.slice(-1)), full, meta };
+  return { known, system, next: blocks(fresh.length ? fresh : users.slice(-1)), full, meta };
 }
 
 function find(message: LanguageModelV3Message | undefined, owner: string, users: string[]) {

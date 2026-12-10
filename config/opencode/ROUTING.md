@@ -23,16 +23,13 @@ Each model's first line sets its default effort; Effort and Agents say when to l
 
 2. **Neon**, `gemini/gemini-4-neon`
    - **Default:** `high--xhigh`.
-   - Top-tier model for building and review, so lean on it heavily.
+   - Top-tier model across building, review, and hard calls, so lean on it heavily.
    - It builds as well as Opus and tends toward simpler results, though it runs slower.
      - Gemini caps can kill a build mid-run, so check headroom before a long one.
      - It can get eager to refactor from light suggestions, so cap scope in the brief.
-   - It runs through a bridge that withholds its agent prompt.
-     - Name its role, skill files, and model choices in the brief.
-       - The delegation tool lists available agents.
-     - It gets the same tools as other models, including forms, mail, `terminal`, and delegation.
-     - A top-level Neon session sees only COLLAB.md's output rules.
-       - It misses COLLAB.md's lane, workflow, and drive rules.
+   - It runs through a bridge that forwards its agent prompt and instructions.
+     - It gets OpenCode's tools directly, including forms, mail, `terminal`, and delegation.
+       - Code Mode `execute` is not available.
      - The bridge is still new, so tools and delegation may misbehave for a while.
        - Report each problem right away so the bridge gets fixed.
    - Its prose runs wordy, but does get the picture, good for first drafts to get things right.
@@ -204,7 +201,6 @@ If the user requested Fable and it's unavailable, wait.
 - `build/owner`: one large, open objective it must scope and decide for itself, at `xhigh`.
   - It adapts as it goes, with one-shot scouts and reviews along the way.
     - That fits work too unsettled to plan as a workflow up front.
-  - A Neon owner never sees its agent prompt, so its brief carries the helper rules.
 
 ### ㊋Review
 
@@ -227,8 +223,7 @@ Cap Sol and Astra feedback at two rounds **combined per change**.
   - Launch them all in Ship; in Draft and Land, only for a trust boundary or an unproven blocker.
 - `review/issue`: the root cause of a known problem, through a hypothesis loop.
   - It launches scouts and verifiers, including `verify/test` to reproduce.
-  - Usually Opus at `xhigh`, since it has to hold competing hypotheses.
-  - Keep it off `gemini/` like entropy, since its loop lives in the agent prompt.
+  - Usually Neon or Opus at `xhigh`, since it has to hold competing hypotheses.
 - `review/plan`: a design, plan, or contract before it's built.
   - It judges ownership, coupling, module trees, and how the plan fails.
   - Consider a second view when the choice changes a contract or ownership boundary.
@@ -247,7 +242,6 @@ Cap Sol and Astra feedback at two rounds **combined per change**.
 - `review/entropy`: a rethink of an existing mess, rather than per-change review.
   - Rare: on request, or when the orchestrator sees a simpler overall shape worth the work.
   - It runs on the strongest model available, at `xhigh`.
-  - Keep it off `gemini/`, whose bridge withholds the agent prompt it leans on.
   - It can launch `scout/*`, `verify/source`, and `verify/web` one-shots for evidence.
 - Docs, prompts, and comments go to `build/scribe` in audit mode.
 
@@ -267,8 +261,9 @@ Keep required tests, rendered checks, and Ship verification in either mode.
   - Sol is the usual seat, at `medium` for named commands and `high` when it picks the check.
 - `verify/decide`: settles a critical call and returns one packet.
   - Collab makes most calls itself, and launches one only on COLLAB.md's triggers.
-  - Usually one fresh Opus session at `xhigh`, since a critical call is worth the slower pass.
-  - Keep it off `gemini/` like entropy, and off Astra, which can miss the main point.
+  - Usually one fresh Opus session at `xhigh`, worth the slower pass on a hard call.
+  - Keep it off `gemini/`, whose bridge lacks Code Mode `execute`.
+    - Also keep it off Astra, which can miss the main point.
 - `verify/source`: a claim against local or upstream source.
 - `verify/web`: a claim against current public docs.
 - `verify/browser`: rendered pages, interactions, and screenshots.

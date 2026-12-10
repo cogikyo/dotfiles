@@ -23,7 +23,6 @@ For a new target set, use `replay.sh pick <lo> <hi> [n]` in this skill directory
    Use `--golf` before `<sandbox>` to copy the merged proofs instead of generating `sorry` skeletons.
 2. Fill in the [replay brief](replay-brief.md) or [golf brief](golf-brief.md) so each seat gets only its own paths and targets.
    Fill `<decl>` from the target's `decl` in `data/catalog.json`.
-   Name the role file and `AGENTS.md` for Neon because the Gemini bridge withholds agent prompts.
 3. Audit each replay with a `tools.opencode.sessions` `tools` query because any forbidden read in the brief voids the run.
 4. Run `score.sh <sandbox>` yourself and compare its verdicts, lengths, and replacement flags with [baseline.md](baseline.md) to see what changed on the same targets.
 

@@ -402,7 +402,11 @@ It needs `agy` from the AUR package `antigravity-cli`, signed in on a paid Googl
 The plugin lists no models; config declares each model with its `effort` variants, and [ROUTING.md](../ROUTING.md#models) says when to use them.
 The native `google-ai-plan` provider serves the same models without `agy`, for manual picks only; `ROUTING.md`, `ctrl+m`, and lane usage checks use `gemini`.
 Each turn starts `agy acp` in the lane's session folder, bridging allowed OpenCode tools over MCP.
-When `agy` advertises `systemPrompt.append`, `gemini/session.ts` uses `session/resume` to send only a short note (`gemini/prompt.ts`) that maps OpenCode tool names to `agy`'s, points questions to the bridged `question` tool and delegation to the bridged `subagent` tool and its `<background-result>` reports, describes the sandbox, and gives Collab sessions a condensed copy of [COLLAB.md](../COLLAB.md#output)'s output rules, without forwarding OpenCode's system prompt; new conversations call `session/new` first.
+`gemini/session.ts` uses `session/resume` with `agy`'s `systemPrompt.append` to send a short note (`gemini/prompt.ts`) and then the request's system messages in order, so each lane gets its own agent prompt and the `AGENTS.md` instructions OpenCode adds.
+The note maps OpenCode tool names to `agy`'s, overrides the forwarded Code Mode directions, points questions to the bridged `question` tool and delegation to the bridged `subagent` tool and its `<background-result>` reports, and describes the sandbox.
+The append carries OpenCode's system prompt as of the turn, which sets the instruction baseline; new conversations call `session/new` first.
+`AGENTS.md` edits made mid-session reach the agent as OpenCode's update messages in the turn text, so a lossy replay can drop them.
+A turn fails when `agy` does not advertise `systemPrompt.append`, since it would otherwise run without its role's instructions.
 `gemini/agy.ts` strips `GOOGLE_`, `GEMINI_`, `GCLOUD_`, `CLOUDSDK_`, and `AGY_` variables, and a turn fails unless the agent reports a paid Google AI plan: Plus, Pro, or Ultra.
 A turn also fails after 10 minutes without an update from the agent, paused while a permission prompt or bridged tool call runs.
 `usage/gemini.ts` reads the shared 5-hour and weekly windows from `agy usage --json`, and a lane launch fails and lists open pools when either window is capped.

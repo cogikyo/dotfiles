@@ -197,12 +197,13 @@ function blockText(blocks: { type: string; text?: string }[]) {
 describe("gemini/replay budget", () => {
   test("under-budget replay matches the exact unbudgeted format", () => {
     const prompt: LanguageModelV3Prompt = [
-      { role: "system", content: "ignored system prompt" },
+      { role: "system", content: "forwarded system prompt" },
       userTurn("first question"),
       assistantTurn("first answer"),
       userTurn("latest question"),
     ];
     const planned = plan(prompt, "ses_1");
+    expect(planned.system).toBe("forwarded system prompt");
     expect(blockText(planned.full)).toBe(
       [
         "The earlier part of this conversation is replayed below because its agent session could not be resumed; its images are attached in order after this text.",

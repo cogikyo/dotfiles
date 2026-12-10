@@ -51,6 +51,7 @@ export type Sink = {
 export type Start = {
   command: string;
   owner: Owner;
+  system: string;
   resume?: string;
 };
 
@@ -67,8 +68,13 @@ type Opened = {
 };
 
 function instructions(initialized: Initialized, start: Start) {
-  if (initialized?.agentCapabilities?._meta?.antigravity?.systemPrompt?.append !== true) return {};
-  return { _meta: { antigravity: { systemPrompt: { append: preface(start.owner) } } } };
+  if (initialized?.agentCapabilities?._meta?.antigravity?.systemPrompt?.append !== true)
+    throw failure(
+      "invalid_request",
+      "Gemini agent does not advertise systemPrompt.append, so it cannot receive OpenCode's instructions; update agy (antigravity-cli)",
+    );
+  const append = [preface(start.owner), start.system].filter(Boolean).join("\n\n");
+  return { _meta: { antigravity: { systemPrompt: { append } } } };
 }
 
 export function failure(code: "invalid_request" | "insufficient_quota", message: string) {
@@ -207,10 +213,11 @@ export class Session {
     if (!opened) {
       // agy persists session/new appends across turns; session/resume scopes them to one process so prompt updates apply.
       const created: Opened = await this.agent.request("session/new", base);
-      const prompted: Opened =
-        "_meta" in meta
-          ? await this.agent.request("session/resume", { ...base, sessionId: created.sessionId, ...meta })
-          : created;
+      const prompted: Opened = await this.agent.request("session/resume", {
+        ...base,
+        sessionId: created.sessionId,
+        ...meta,
+      });
       opened = prompted;
     }
     this.tier = opened._meta?.antigravity?.tier?.name ?? "";
