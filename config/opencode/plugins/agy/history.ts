@@ -1,12 +1,15 @@
-import type { LanguageModelV3Message, LanguageModelV3Prompt } from "@ai-sdk/provider";
+import type { LanguageModelV3Message, LanguageModelV3Prompt, LanguageModelV3ToolResultOutput } from "@ai-sdk/provider";
 import type { Message } from "@opencode/ai/effect";
 import type { Block } from "./session.ts";
 
 export type Meta = { session: string; owner: string; users: number; digest: string };
 
+export type Returned = { id: string; name: string; output: LanguageModelV3ToolResultOutput };
+
 export type Plan = {
   known?: { session: string; users: number };
   system: string;
+  results: Returned[];
   next: Block[];
   full: Block[];
   meta: (session: string) => Meta | undefined;
@@ -38,10 +41,21 @@ export function plan(prompt: LanguageModelV3Prompt, owner: string | undefined): 
         ];
   const meta = (session: string) =>
     owner === undefined ? undefined : { session, owner, users: texts.length, digest: digest(texts) };
-  const known = owner === undefined ? undefined : find(turns[last], owner, texts);
-  if (!known) return { system, next: full, full, meta };
+  const answered = turns.findLastIndex((message) => message.role === "assistant");
+  const results = turns
+    .slice(answered + 1)
+    .flatMap((message) =>
+      message.role === "tool"
+        ? message.content.flatMap((part) =>
+            part.type === "tool-result" ? [{ id: part.toolCallId, name: part.toolName, output: part.output }] : [],
+          )
+        : [],
+    );
+  const known = owner === undefined ? undefined : find(turns[answered], owner, texts);
+  if (!known) return { system, results, next: full, full, meta };
   const fresh = users.slice(known.users);
-  return { known, system, next: blocks(fresh.length ? fresh : users.slice(-1)), full, meta };
+  const next = fresh.length ? blocks(fresh) : results.length ? [] : blocks(users.slice(-1));
+  return { known, system, results, next, full, meta };
 }
 
 function find(message: LanguageModelV3Message | undefined, owner: string, users: string[]) {

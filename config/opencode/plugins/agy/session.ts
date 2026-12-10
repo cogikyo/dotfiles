@@ -184,15 +184,16 @@ export class Session {
   async cancel() {
     if (this.id) this.agent.notify("session/cancel", { sessionId: this.id });
     await Promise.race([this.reply, Bun.sleep(grace)]);
-    this.agent.kill();
+    await this.kill();
   }
 
   close() {
     return this.agent.close(grace);
   }
 
-  kill() {
+  async kill() {
     this.agent.kill();
+    await this.agent.exited;
   }
 
   private async handshake() {

@@ -5,12 +5,21 @@ import { holds, type Owner } from "./gate.ts";
 import { flatten, hosted } from "./history.ts";
 import { Agy } from "./model.ts";
 import { catalog } from "./tools.ts";
+import { turns } from "./turn.ts";
 
 const id = Provider.ID.make("agy");
 const legacyID = "gemini";
 const STEPS = Symbol.for("opencode.agy.steps");
 
 type Waiter = (message: string | undefined) => void;
+
+const watched = [
+  "session.step.started",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.deleted",
+] as const;
 
 // A cached model keeps the plugin copy that built it across reloads, so every copy feeds one registry.
 function waiters() {
@@ -46,8 +55,14 @@ export default Plugin.define({
     const log = Effect.runForkWith(fiber.context);
     const controller = new AbortController();
     (async () => {
-      for await (const event of ctx.event.subscribe({ types: ["session.step.started"], signal: controller.signal }))
-        started(event.data.sessionID, event.data.assistantMessageID);
+      for await (const event of ctx.event.subscribe({ types: watched, signal: controller.signal })) {
+        if (event.type === "session.step.started") started(event.data.sessionID, event.data.assistantMessageID);
+        else
+          turns()
+            .get(event.data.sessionID)
+            ?.cancel()
+            .catch((error: unknown) => log(Effect.logError("agy: turn cancel failed", { error: String(error) })));
+      }
     })().catch((error: unknown) => {
       if (!controller.signal.aborted) log(Effect.logError("agy: step watch failed", { error: String(error) }));
     });
@@ -103,7 +118,7 @@ export default Plugin.define({
               command,
               permission: ctx.permission,
               locate,
-              catalog: (owner, offered) => catalog(ctx, owner, offered),
+              catalog: (owner, offered, described) => catalog(ctx, owner, offered, described),
               step,
               seen,
             }),

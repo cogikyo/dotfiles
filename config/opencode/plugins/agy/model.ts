@@ -12,17 +12,19 @@ import type {
 } from "@ai-sdk/provider";
 import type { Plugin } from "@opencode/plugin";
 import { temp } from "../guard/paths.ts";
-import { Gate, type Owner } from "./gate.ts";
+import type { Listed } from "./bridge.ts";
+import type { Owner } from "./gate.ts";
 import { budget, plan, type Plan } from "./history.ts";
-import { add, failure, Session, type Result, type Usage } from "./session.ts";
-import { spill, type Catalog } from "./tools.ts";
-import { Transcript } from "./transcript.ts";
+import { failure, type Result, type Usage } from "./session.ts";
+import { late, reply, spill } from "./tools.ts";
+import type { Transcript } from "./transcript.ts";
+import { Turn, waiting } from "./turn.ts";
 
 export type Setup = {
   command: string;
   permission: Plugin.Context["permission"];
   locate: (owner: string | undefined, agent: string | undefined) => Promise<Owner>;
-  catalog: (owner: Owner, offered: ReadonlySet<string>) => Promise<Catalog>;
+  catalog: (owner: Owner, offered: ReadonlySet<string>, described: ReadonlyMap<string, string>) => Promise<Listed[]>;
   step: (session: string, signal: AbortSignal) => Promise<string | undefined>;
   seen: Map<string, number>;
 };
@@ -33,8 +35,6 @@ const stops: Record<string, LanguageModelV3FinishReason["unified"]> = {
   max_turn_requests: "length",
   cancelled: "other",
 };
-
-const followups = 2;
 
 export class Agy implements LanguageModelV3 {
   readonly specificationVersion = "v3";
@@ -58,10 +58,10 @@ export class Agy implements LanguageModelV3 {
       ),
     );
     const located = await this.setup.locate(owner, options.headers?.["x-opencode-agent"]);
+    const lane = primary ? located.session : undefined;
     const ended = new AbortController();
-    const message = primary && located.session ? this.setup.step(located.session, ended.signal) : undefined;
-    let session: Session | undefined;
-    let gate: Gate | undefined;
+    const message = lane ? this.setup.step(lane, ended.signal) : undefined;
+    let turn: Turn | undefined;
     let cancelled = false;
     const stream = new ReadableStream<LanguageModelV3StreamPart>({
       start: async (controller) => {
@@ -69,50 +69,39 @@ export class Agy implements LanguageModelV3 {
           if (!cancelled) controller.enqueue(part);
         };
         emit({ type: "stream-start", warnings: [] });
-        const transcript = new Transcript(emit);
-        const judge = new Gate(
-          this.setup.permission,
-          located,
-          transcript,
-          () => this.setup.catalog(located, offered),
-          message,
-        );
-        gate = judge;
         try {
-          const known = conversation.known;
-          const resume = known && (this.setup.seen.get(known.session) ?? 0) <= known.users ? known.session : undefined;
-          session = await Session.open(
-            { command: this.setup.command, owner: located, system: conversation.system, resume },
-            {
-              update: (update) => transcript.update(update),
-              permission: (call) => judge.judge(call),
-              tools: {
-                list: () => judge.list(described),
-                call: (name, input) => judge.call(name, input),
-              },
-            },
-          );
-          transcript.meta = conversation.meta(session.id);
-          await session.configure(this.modelId, typeof effort === "string" ? effort : undefined);
-          if (cancelled) return session.kill();
-          const first = await session.prompt(await spilled(session, conversation, located));
-          if (transcript.meta) this.setup.seen.set(session.id, transcript.meta.users);
-          const result = await follow(session, judge, transcript, first);
+          const dir = (id: string) => path.join(temp, "output", located.session ?? id);
+          const parked = await waiting(lane, conversation);
+          turn = parked?.turn;
+          parked?.turn.attach(emit, conversation.meta(parked.turn.session.id), message);
+          if (
+            parked &&
+            !parked.turn.resume(await reply(parked.returned, conversation.next, dir(parked.turn.session.id)))
+          ) {
+            await parked.turn.cancel();
+            turn = undefined;
+          }
           if (cancelled) return;
-          await session.close();
-          transcript.end();
-          if (!judge.declined) this.check(result, transcript, session.tier);
-          emit({
-            type: "finish",
-            finishReason: judge.declined
-              ? { unified: "stop", raw: "declined" }
-              : { unified: stops[result.stopReason] ?? "other", raw: result.stopReason },
-            usage: usage(result.usage, transcript.used),
-          });
+          if (!turn) {
+            const tools = () => this.setup.catalog(located, offered, described);
+            const opened = await this.open(conversation, located, lane, tools);
+            turn = opened;
+            opened.attach(emit, conversation.meta(opened.session.id), message);
+            await opened.session.configure(this.modelId, typeof effort === "string" ? effort : undefined);
+            const blocks = await prompt(opened, conversation, dir(opened.session.id));
+            if (cancelled) {
+              await opened.kill();
+              return;
+            }
+            opened.begin(blocks, (users) => this.setup.seen.set(opened.session.id, users));
+          }
+          const current = turn;
+          const result = await current.next();
+          if (cancelled) return;
+          emit(result ? await this.end(current, result) : park(current));
           controller.close();
         } catch (error) {
-          await judge.stop();
-          session?.kill();
+          await turn?.kill();
           if (!cancelled) controller.error(error);
         } finally {
           ended.abort();
@@ -121,8 +110,7 @@ export class Agy implements LanguageModelV3 {
       cancel: async () => {
         cancelled = true;
         ended.abort();
-        await gate?.stop();
-        await session?.cancel();
+        await turn?.cancel();
       },
     });
     return { stream };
@@ -146,6 +134,36 @@ export class Agy implements LanguageModelV3 {
     return { content, finishReason: finish.finishReason, usage: finish.usage, warnings: [] };
   }
 
+  private open(conversation: Plan, owner: Owner, lane: string | undefined, tools: () => Promise<Listed[]>) {
+    const known = conversation.known;
+    const resume = known && (this.setup.seen.get(known.session) ?? 0) <= known.users ? known.session : undefined;
+    return Turn.open(
+      {
+        command: this.setup.command,
+        owner,
+        system: conversation.system,
+        resume,
+        permission: this.setup.permission,
+        tools,
+      },
+      lane,
+    );
+  }
+
+  private async end(turn: Turn, result: Result): Promise<LanguageModelV3StreamPart> {
+    await turn.close();
+    turn.transcript.end();
+    const declined = turn.gate.declined;
+    if (!declined) this.check(result, turn.transcript, turn.session.tier);
+    return {
+      type: "finish",
+      finishReason: declined
+        ? { unified: "stop", raw: "declined" }
+        : { unified: stops[result.stopReason] ?? "other", raw: result.stopReason },
+      usage: usage(result.usage, turn.transcript.used),
+    };
+  }
+
   private check(result: Result, transcript: Transcript, tier: string) {
     if (result.stopReason === "refusal")
       throw failure(
@@ -166,30 +184,20 @@ export class Agy implements LanguageModelV3 {
   }
 }
 
-function spilled(session: Session, conversation: Plan, owner: Owner) {
-  const file = path.join(temp, "output", owner.session ?? session.id, `prompt-${randomUUID()}.txt`);
-  return spill(session.resumed ? conversation.next : conversation.full, file, budget, "prompt");
+function park(turn: Turn): LanguageModelV3StreamPart {
+  if (!turn.park()) throw new Error("agy agent called an OpenCode tool outside a session step");
+  return {
+    type: "finish",
+    finishReason: { unified: "tool-calls", raw: "tool_use" },
+    usage: usage(undefined, turn.transcript.used),
+  };
 }
 
-async function follow(session: Session, gate: Gate, transcript: Transcript, first: Result): Promise<Result> {
-  let result = first;
-  for (let left = followups; ; left--) {
-    const refused = gate.take();
-    if (refused.length === 0 || gate.declined || gate.stopped) return result;
-    if (left === 0) {
-      transcript.say(
-        `OpenCode ended this turn after ${followups} follow-ups because the agy agent kept making tool calls it refused. The last refusals:\n${refused.join("\n")}`,
-      );
-      return result;
-    }
-    const next = await session.prompt([
-      {
-        type: "text",
-        text: `OpenCode refused these tool calls, so they did not run:\n${refused.join("\n")}\nContinue the task within these limits.`,
-      },
-    ]);
-    result = { ...next, usage: add(result.usage, next.usage) };
-  }
+async function prompt(turn: Turn, conversation: Plan, dir: string) {
+  const blocks = turn.session.resumed
+    ? [...(await late(conversation.results, dir)), ...conversation.next]
+    : conversation.full;
+  return spill(blocks, path.join(dir, `prompt-${randomUUID()}.txt`), budget, "prompt");
 }
 
 export function usage(counts: Usage | undefined, used: number | undefined): LanguageModelV3Usage {

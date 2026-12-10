@@ -1,77 +1,74 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { LanguageModelV3ToolResultOutput } from "@ai-sdk/provider";
 import type { Plugin } from "@opencode/plugin";
-import { Schema } from "effect";
-import { asked } from "../question/asked.ts";
 import type { Called, Content, Listed } from "./bridge.ts";
 import type { Owner } from "./gate.ts";
-import { sliceUtf8 } from "./history.ts";
+import { sliceUtf8, type Returned } from "./history.ts";
 import { gemini } from "./schema.ts";
-
-export type Tool = Awaited<ReturnType<Plugin.Context["tool"]["list"]>>[number];
-
-export type Result = Awaited<ReturnType<Tool["execute"]>>;
-
-export type Catalog = { direct: Map<string, Tool>; scripted: Map<string, Tool> | undefined };
 
 type Rule = { readonly action: string; readonly resource: string; readonly effect: string };
 
 const native = new Set(["shell", "read", "write", "edit", "patch"]);
 const duplicate = "web_fetch";
-const blanks = new Map([["subagent", ["model", "sessionID"]]]);
 const bytes = 8 * 1024;
+const code = { type: "object", properties: { code: { type: "string" } }, required: ["code"] };
 
-export async function catalog(ctx: Plugin.Context, owner: Owner, offered: ReadonlySet<string>): Promise<Catalog> {
+export async function catalog(
+  ctx: Plugin.Context,
+  owner: Owner,
+  offered: ReadonlySet<string>,
+  described: ReadonlyMap<string, string>,
+): Promise<Listed[]> {
   const { session, agent } = owner;
-  if (!session || !agent) return { direct: new Map(), scripted: undefined };
+  if (!session || !agent) return [];
   const [tools, info, found] = await Promise.all([
     ctx.tool.list(),
     ctx.session.get({ sessionID: session }),
     ctx.agent.get({ agentID: agent, location: { directory: owner.directory } }),
   ]);
   const rules: readonly Rule[] = [...found.data.permissions, ...(info.permissions ?? [])];
-  const usable = tools.filter((tool) => !native.has(tool.id) && !disabled(tool.options?.permission ?? tool.id, rules));
-  const scripted = offered.has("execute")
-    ? usable.filter((tool) => tool.options?.codemode !== false && !offered.has(tool.id))
-    : undefined;
-  const direct = usable.filter(
-    (tool) => tool.id !== duplicate && (offered.has(tool.id) || scripted?.includes(tool) === true),
+  const scripted = offered.has("execute");
+  const shown = tools.filter(
+    (tool) =>
+      !native.has(tool.id) &&
+      tool.id !== duplicate &&
+      !disabled(tool.options?.permission ?? tool.id, rules) &&
+      (offered.has(tool.id) || (scripted && tool.options?.codemode !== false)),
   );
-  return {
-    direct: new Map(direct.map((tool) => [tool.id, tool])),
-    scripted: scripted && new Map(scripted.map((tool) => [tool.id, tool])),
-  };
+  const listed = shown.flatMap((tool) => {
+    const inputSchema = gemini(tool.input);
+    return inputSchema ? [{ name: tool.id, description: described.get(tool.id) ?? tool.description, inputSchema }] : [];
+  });
+  if (!scripted) return listed;
+  return [...listed, { name: "execute", description: described.get("execute") ?? "", inputSchema: code }];
 }
 
-export function listed(tool: Tool, description = tool.description): Listed | undefined {
-  const inputSchema = gemini(tool.input);
-  return inputSchema && { name: tool.id, description, inputSchema };
+export async function reply(returned: Returned, added: readonly Content[], dir: string): Promise<Called> {
+  const { content, isError } = await answer(returned, dir);
+  if (added.length) content.push({ type: "text", text: "OpenCode added these messages while the call ran:" }, ...added);
+  return isError ? { content, isError } : { content };
 }
 
-export function before(id: string, call: string, input: Record<string, unknown>) {
-  if (id === "question") asked.add(call);
-  const keys = blanks.get(id) ?? [];
-  return Object.fromEntries(Object.entries(input).filter(([key, value]) => value !== "" || !keys.includes(key)));
-}
-
-export async function decode(tool: Pick<Tool, "id" | "input">, input: Record<string, unknown>) {
-  if (!Schema.isSchema(tool.input)) return { value: input };
-  return Schema.decodeUnknownPromise(tool.input as Schema.Codec<unknown>)(input, { errors: "all" }).then(
-    (value) => ({ value }),
-    (error: unknown) => ({
-      problem: `Invalid arguments for \`${tool.id}\`: ${error instanceof Error ? error.message : String(error)}`,
-    }),
+export async function late(results: readonly Returned[], dir: string): Promise<Content[]> {
+  if (results.length === 0) return [];
+  const answers = await Promise.all(
+    results.map(async (result) => [
+      { type: "text" as const, text: `[mcp_opencode_${result.name} result]` },
+      ...(await answer(result, dir)).content,
+    ]),
   );
+  return [
+    { type: "text", text: "These OpenCode tool calls finished after your previous turn ended:" },
+    ...answers.flat(),
+  ];
 }
 
-export async function called(result: Result, file: string): Promise<Called> {
-  const items =
-    typeof result.content === "string"
-      ? [{ type: "text" as const, text: result.content }]
-      : result.content?.length
-        ? result.content
-        : [{ type: "text" as const, text: text(result.output) }];
-  return { content: await spill(items.map(content), file) };
+async function answer({ id, output }: Returned, dir: string): Promise<Called> {
+  const name = /^[\w-]+$/.test(id) ? id : crypto.randomUUID();
+  const content = await spill(parts(output), path.join(dir, `${name}.txt`));
+  const error = output.type === "error-text" || output.type === "error-json" || output.type === "execution-denied";
+  return error ? { content, isError: true } : { content };
 }
 
 export function failed(reason: string): Called {
@@ -100,15 +97,26 @@ export async function spill(items: Content[], file: string, limit = bytes, label
   return [{ type: "text", text: shown }, ...items.filter((item) => item.type !== "text")];
 }
 
-function content(item: NonNullable<Exclude<Result["content"], string>>[number]): Content {
-  if (item.type === "text") return item;
-  const data = item.mime.startsWith("image/") ? /^data:[^,]*;base64,(.*)$/s.exec(item.uri)?.[1] : undefined;
-  if (data) return { type: "image", data, mimeType: item.mime };
-  return { type: "text", text: `${item.name ?? "file"} (${item.mime}): ${item.uri}` };
-}
-
-function text(output: unknown) {
-  return typeof output === "string" ? output : (JSON.stringify(output) ?? "");
+function parts(output: LanguageModelV3ToolResultOutput): Content[] {
+  switch (output.type) {
+    case "text":
+    case "error-text":
+      return [{ type: "text", text: output.value }];
+    case "json":
+    case "error-json":
+      return [{ type: "text", text: JSON.stringify(output.value) }];
+    case "execution-denied":
+      return [{ type: "text", text: output.reason ?? "The user declined this tool call" }];
+    case "content":
+      return output.value.map((item): Content => {
+        if (item.type === "text") return { type: "text", text: item.text };
+        if ((item.type === "image-data" || item.type === "file-data") && item.mediaType.startsWith("image/"))
+          return { type: "image", data: item.data, mimeType: item.mediaType };
+        if (item.type === "file-data") return { type: "text", text: `[${item.mediaType} file not shown]` };
+        if (item.type === "image-url" || item.type === "file-url") return { type: "text", text: item.url };
+        return { type: "text", text: `[${item.type} part not shown]` };
+      });
+  }
 }
 
 function disabled(action: string, rules: readonly Rule[]) {

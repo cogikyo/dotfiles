@@ -1,10 +1,12 @@
-import type { JSONValue, LanguageModelV3StreamPart } from "@ai-sdk/provider";
+import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
+import { bridged } from "./calls.ts";
 import type { Meta } from "./history.ts";
 import type { Update } from "./session.ts";
 
 type Block = { kind: "text" | "reasoning"; id: string };
 
 export class Transcript {
+  emit: (part: LanguageModelV3StreamPart) => void = () => {};
   meta: Meta | undefined;
   text = "";
   calls = 0;
@@ -13,8 +15,6 @@ export class Transcript {
   private open: Block | undefined;
   private blocks = 0;
   private readonly tools = new Map<string, { name: string; settled: boolean }>();
-
-  constructor(private readonly emit: (part: LanguageModelV3StreamPart) => void) {}
 
   update(update: Update) {
     const kind =
@@ -30,7 +30,7 @@ export class Transcript {
       return;
     }
     if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return;
-    if (!update.toolCallId) return;
+    if (!update.toolCallId || bridged(update.name)) return;
     this.call(update);
     if (update.status === "completed" || update.status === "failed")
       this.settle(update.toolCallId, result(update), update.status === "failed");
@@ -83,7 +83,19 @@ export class Transcript {
     });
   }
 
-  settle(id: string, value: string, error: boolean, metadata?: Record<string, JSONValue>) {
+  request(id: string, name: string, input: Record<string, unknown>) {
+    this.close();
+    this.calls++;
+    this.emit({
+      type: "tool-call",
+      toolCallId: id,
+      toolName: name,
+      input: JSON.stringify(input),
+      providerMetadata: this.metadata(),
+    });
+  }
+
+  settle(id: string, value: string, error: boolean) {
     const tool = this.tools.get(id);
     if (!tool || tool.settled) return;
     tool.settled = true;
@@ -93,7 +105,6 @@ export class Transcript {
       toolName: tool.name,
       result: value,
       isError: error,
-      ...(metadata && { providerMetadata: { agy: { metadata } } }),
     });
   }
 

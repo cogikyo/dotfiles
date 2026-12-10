@@ -23,11 +23,9 @@
     "typescript": "7.0.2"
   },
   "overrides": {
-    "solid-js": "$solid-js",
-    "effect": "$effect"
+    "solid-js": "$solid-js"
   },
   "dependencies": {
-    "@opencode/codemode": "2.5.1",
     "htmlparser2": "8.0.2"
   }
 }
