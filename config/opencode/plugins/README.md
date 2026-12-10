@@ -447,9 +447,9 @@ Each turn passes one stdio MCP server, `opencode`, in ACP `session/new` and `ses
 `gemini/tools.ts` lists registered tools that the request offers and that the lane's agent and session rules do not wholly deny, exposed to the model as `mcp_opencode_<tool>` and marked to load directly.
 A tool counts as offered when the request's tool list names it, or when that list has Code Mode's `execute` and the tool does not set `codemode: false`.
 Session hooks that remove a tool from the request, such as [Mail](#mail) hiding `mail` in child sessions, therefore hold for Gemini too.
-It leaves out tools `agy` already has natively (`shell`, `read`, `write`, `edit`, `patch`), `x`, and `web_fetch`, which would duplicate `webfetch` without Code Mode.
+It leaves out tools `agy` already has natively (`shell`, `read`, `write`, `edit`, `patch`), and `web_fetch`, which would duplicate `webfetch` without Code Mode.
 Root-only tools such as `terminal`, `approve`, `drive_off`, and `opencode_session_create` stay listed in child sessions, as for native models, and refuse there.
-`x` stays out because guard records its runs in execute hooks, which a direct call skips.
+Bridged calls skip guard's execute hooks, so `x` runs from Gemini don't reach `runs.jsonl`.
 The delegation tools `subagent`, `lanes`, `lanes_compact`, and `lanes_close` are bridged, so a Gemini lane can launch and manage children as its own session.
 A child's completion reaches the lane as a `<background-result>` user message, which `gemini/history.ts` sends to `agy` like any other new user message.
 The bridge uses the host's `subagent` description for that request, including the agents listed for the caller.

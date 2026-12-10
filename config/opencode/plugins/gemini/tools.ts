@@ -14,9 +14,7 @@ type Result = Awaited<ReturnType<Tool["execute"]>>;
 
 type Rule = { readonly action: string; readonly resource: string; readonly effect: string };
 
-const duplicates = ["shell", "read", "write", "edit", "patch", "web_fetch"];
-const audited = ["x"];
-const skipped = new Set([...duplicates, ...audited]);
+const skipped = new Set(["shell", "read", "write", "edit", "patch", "web_fetch"]);
 const blanks = new Map([["subagent", ["model", "sessionID"]]]);
 const bytes = 8 * 1024;
 
