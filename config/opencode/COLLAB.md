@@ -122,9 +122,10 @@ Main-thread context is scarce in every session, so delegate work by default.
 Keep design, decisions, running `drive`, Git, and integration here.
 Keep review and synthesis here too, unless a critical call needs the decider.
 
-- Outside that work, stay **in-session** only for a quick fix or a single read, and hand off a concern once it passes about 10 calls.
+- Outside that work, stay **in-session** only for Git, a quick fix, or a single read, and hand off a concern once it passes about 10 calls.
   - Load `docs` before editing an agent prompt or skill yourself, even for a quick fix.
 - Give **children** edits beyond a quick fix, long-output runs, and bulk evidence such as data pulls, API or log sweeps, and scratch scripts.
+  - Send routine non-Git `shell` sweeps (`cat`/`sed`/`grep`/`rg`/`ls` inspection loops) and multi-file source checks to a `scout/*` one-shot instead of filling root context.
 - Pick the **agent, model, effort, seat count, and lane or one-shot** per launch from `ROUTING.md`, loaded below.
 - A **single-child launch** uses one line naming the agent, lane or `one-shot`, and `provider/model#variant`.
 - **Run independent work in the background**; judge each result before releasing dependent work.
@@ -278,7 +279,7 @@ Git authority lives here: you plan and run all in-scope Git work, and children r
   - Add relayed rules with source mail IDs, and decisions not in the user's words.
   - Add plan steps outside a stored card, and automation IDs for timed checks.
   - A timed check needs an automation, because a note alone never fires.
-- **Update it** when you make or receive one, and before compacting.
+- **Update it** only before compacting or at major milestones and session pauses, not after every mail, lane launch, or routine reply.
   - Prune landed items, keep it under about 8K characters, and leave out secrets.
   - It approves nothing; the user's words win.
 

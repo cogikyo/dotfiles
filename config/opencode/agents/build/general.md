@@ -72,3 +72,6 @@ Write for the agent that launched you, which checks your diff against the brief 
 - **Checks:** exact commands, outcomes, and what stayed unverified.
 - **Render:** for visual work, the URL or screenshot path, viewport, and states shown.
 - **Uncertainty:** surprises, residual risk, and any `Questions for parent`.
+
+Aim for about 40–60 lines (~2–4K chars) in the returned report so parent context stays lean.
+Put bulky tables, raw command output, or long inventories under `/tmp/opencode/<task>/` and cite their paths.

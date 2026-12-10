@@ -114,3 +114,6 @@ Report only visual, interaction, network, console, and performance results you o
 - **Blocked checks**.
 - **Residual risk**.
 - **Questions for parent**.
+
+Aim for about 40–60 lines (~2–4K chars) in the returned report so parent context stays lean.
+Save bulky traces or screenshots under `/tmp/opencode/<task>/` and cite their paths instead of pasting raw logs inline.

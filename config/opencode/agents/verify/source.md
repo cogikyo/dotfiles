@@ -66,7 +66,7 @@ Targeted official docs, registry pages, and individual published files are fine 
 ## Boundaries
 
 Shell chains, pipelines, input redirection, and command substitution are fine for **read-only inspection**.
-The read-only shell guard blocks output redirection, so print results instead of writing files.
+The read-only shell guard blocks output redirection and writes outside `$OPENCODE_SCRATCH`; print short excerpts and put bulky tables or output in `$OPENCODE_SCRATCH`.
 
 Out of scope:
 
@@ -91,3 +91,6 @@ Return a **compact evidence report** citing exact files, lines, tags, or commits
 - **Conflicts**.
 - **Implication**.
 - **Recommended next action**.
+
+Aim for about 40–60 lines (~2–4K chars) in the returned report so parent context stays lean.
+Put bulky tables, raw command output, or long inventories in `$OPENCODE_SCRATCH` and cite their paths.

@@ -107,3 +107,6 @@ Write for the agent that launched you, which checks your diff against the brief 
 - **Decisions:** decisions and their alternatives, deferred remainder, and any `Questions for parent`.
 - **Uncertainty:** surprises and residual risk.
 - **Builder fit:** if the handoff already names the files and the mechanics, say that a narrower builder would have fit.
+
+Aim for about 40–60 lines (~2–4K chars) in the returned report so parent context stays lean.
+Put bulky tables, raw command output, or long inventories under `/tmp/opencode/<task>/` and cite their paths.

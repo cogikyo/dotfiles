@@ -49,3 +49,6 @@ Write for the agent that launched you, which checks your diff against the brief 
 - **Beyond the brief:** any change the patch didn't name; normally none.
 - **Checks:** exact commands and outcomes.
 - **Uncertainty:** surprises and any `Questions for parent`.
+
+Aim for about 40–60 lines (~2–4K chars) in the returned report so parent context stays lean.
+Put bulky tables, raw command output, or long inventories under `/tmp/opencode/<task>/` and cite their paths.

@@ -49,3 +49,6 @@ Write for the agent that launched you, which checks your diff against the brief 
 - **Checks:** checks and outcomes.
 - **Conflicts:** unresolved source conflicts and any `Questions for parent`.
 - **Banner edits:** when banners changed, the mutation method, display-cell target, and glyph-integrity and alignment result.
+
+Aim for about 40–60 lines (~2–4K chars) in the returned report so parent context stays lean.
+Put bulky tables, raw command output, or long inventories under `/tmp/opencode/<task>/` and cite their paths.

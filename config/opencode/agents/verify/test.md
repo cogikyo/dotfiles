@@ -52,3 +52,6 @@ Return a **compact verification report** with exact commands, outcomes, gaps, an
 - **Residual risk**.
 - **Recommended next action**.
 - Return `Questions for parent` when acceptance criteria are unclear.
+
+Aim for about 40–60 lines (~2–4K chars) in the returned report so parent context stays lean.
+Put bulky tables, raw command output, or long inventories under `/tmp/opencode/<task>/` and cite their paths.

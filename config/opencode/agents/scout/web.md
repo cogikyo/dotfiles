@@ -79,3 +79,6 @@ Write for the agent that launched you; it acts on your report and reads what you
 - Keep **read and inferred** apart, and name what stayed unverified.
 - List **follow-ups** by the role that owns each; the parent decides whether to launch them.
 - Include as much context as helps the reader act; leave out unrelated inventories.
+
+Aim for about 40–60 lines (~2–4K chars) in the returned report so parent context stays lean.
+Put bulky tables, raw command output, or long inventories in `$OPENCODE_SCRATCH` and cite their paths.

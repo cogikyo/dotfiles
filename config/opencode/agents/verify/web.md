@@ -48,3 +48,6 @@ Return a **compact evidence report** separating documented facts, inference, con
 - **Local implication**.
 - **Recommended next action**.
 - Return `Questions for parent` when source choice or acceptance criteria change the answer.
+
+Aim for about 40–60 lines (~2–4K chars) in the returned report so parent context stays lean.
+Use compact tables and cited URLs instead of pasting raw excerpts inline.
