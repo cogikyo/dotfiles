@@ -23,7 +23,6 @@ For a new target set, use `replay.sh pick <lo> <hi> [n]` in this skill directory
    Use `--golf` before `<sandbox>` to copy the merged proofs instead of generating `sorry` skeletons.
 2. Fill in the [replay brief](replay-brief.md) or [golf brief](golf-brief.md) so each seat gets only its own paths and targets.
    Fill `<decl>` from the target's `decl` in `data/catalog.json`.
-   Name the role file and `AGENTS.md` for Neon because the Gemini bridge withholds agent prompts.
 3. Audit each replay with a `tools.opencode.sessions` `tools` query because any forbidden read in the brief voids the run.
 4. Run `score.sh <sandbox>` yourself and compare its verdicts, lengths, and replacement flags with [baseline.md](baseline.md) to see what changed on the same targets.
 
@@ -32,7 +31,7 @@ For a new target set, use `replay.sh pick <lo> <hi> [n]` in this skill directory
 - **Literature (STEP 0):** Pair Neon `scout/web` with Grok Bot Noether (`--pool x`, separate from Tendril) to cross-check ideas and references; do not ask them for proofs.
 - **Prover:** Use Astra `high` or Neon `high` as `build/general` so the prover can run Lean while it writes.
 - **Structural golf:** Use Astra `high` as `review/architect` to find shorter Mathlib arguments and compile them in the cage.
-- **Tactic golf:** Use Neon `high` as `build/general` because caged Neon has no shell.
+- **Tactic golf:** Use Neon `high` as `build/general` to shorten tactics and run Lean directly.
 - **Event lead and reduction:** Use Astra `xhigh` as `build/general` to split a target into hypotheses and prove the implication in Lean.
 - **Decisive calls:** Reserve Opus and Fable for decisions that could change the proof plan.
 

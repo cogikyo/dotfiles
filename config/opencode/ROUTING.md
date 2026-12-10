@@ -21,19 +21,11 @@ Each model's first line sets its default effort; Effort and Agents say when to l
      - Twice the cost per token, but it may save time and money by avoiding patch rounds.
      - Worth it on creative and innovative UX/UI design tasks.
 
-2. **Neon**, `gemini/gemini-4-neon`
+2. **Neon**, `google-ai-plan/gemini-4-neon`
    - **Default:** `high--xhigh`.
-   - It builds as well as Opus and tends toward simpler results, but runs slower.
-     - Gemini caps can kill a build mid-run, so check headroom before a long one.
+   - Top-tier model across building, review, and hard calls, so lean on it heavily.
+   - It builds as well as Opus and tends toward simpler results, though it runs slower.
      - It can get eager to refactor from light suggestions, so cap scope in the brief.
-   - It runs through a bridge that withholds its agent prompt.
-     - Name its role, skill files, and model choices in the brief.
-       - The delegation tool lists available agents.
-     - It gets the same tools as other models, including forms, mail, `terminal`, and delegation.
-     - A top-level Neon session sees only COLLAB.md's output rules.
-       - It misses COLLAB.md's lane, workflow, and drive rules.
-     - The bridge is still new, so tools and delegation may misbehave for a while.
-       - Report each problem right away so the bridge gets fixed.
    - Its prose runs wordy, but does get the picture, good for first drafts to get things right.
      - With a precise prompt and extra emphasis, it writes well, and it reviews docs well.
 
@@ -53,7 +45,7 @@ Each model's first line sets its default effort; Effort and Agents say when to l
    - **Builder:** a strong coding agent.
    - **Weakness:** it can miss the main point of a problem.
 
-5. **Hydrogen**, `gemini/gemini-4-hydrogen`
+5. **Hydrogen**, `google-ai-plan/gemini-4-hydrogen`
    - **Default:** `xhigh`; avoid `medium`.
    - A fast scout, usually better than Sonnet, even on scouts that matter.
    - It rarely invents facts, and tends to admit what it doesn't know.
@@ -159,7 +151,7 @@ It's a fast, cheap lead, not the source of truth, so read what it points at befo
 
 > [!INFO] Defaults
 >
-> - **Default:** Hydrogen, even under Anthropic overclock, or Sonnet when Gemini is tight.
+> - **Default:** Hydrogen, even under Anthropic overclock, or Sonnet if Google caps.
 > - **Main source:** each scout starts from its own source and adds others when they help.
 > - **Parallel scouts** on one problem start from different sources.
 > - **One-shot, always:** a fresh scout per question, never resumed with feedback.
@@ -187,7 +179,7 @@ Building depends most on context, so the orchestrator picks per task from these 
 > [!INFO] Defaults
 >
 > - **Any model** can build, and the agent below sets the effort.
-> - **Neon:** the rough first choice, most often correct and efficient, but slower and a bit ugly.
+> - **Neon:** the usual first choice, most often correct and efficient, but slower and a bit ugly.
 > - **Opus:** usually the cleanest code, but it can do too much and miss the efficient path.
 > - **Astra:** working, cost-efficient code for well-specified builds, though not the best overall.
 >   - It may overbuild, a hunch from its reviews not yet seen in its builds.
@@ -204,7 +196,6 @@ If the user requested Fable and it's unavailable, wait.
 - `build/owner`: one large, open objective it must scope and decide for itself, at `xhigh`.
   - It adapts as it goes, with one-shot scouts and reviews along the way.
     - That fits work too unsettled to plan as a workflow up front.
-  - A Neon owner never sees its agent prompt, so its brief carries the helper rules.
 
 ### ㊋Review
 
@@ -236,8 +227,7 @@ If a blocker remains, stop and resolve it rather than starting another review ro
 - `review/copy`: the words on an interface, run before committing UI text.
   - Simplify for UI words, since builders always add too much.
 - `review/entropy`: drift across a codebase, for sweeps and retros.
-  - Usually Opus at `xhigh`, since a sweep has to hold a whole codebase's shape.
-  - Keep it off `gemini/`, whose bridge withholds the agent prompt it leans on.
+  - Usually Opus or Neon at `xhigh`, since a sweep has to hold a whole codebase's shape.
   - It can launch its own subagents as needed to decide.
 - `review/profile`: performance shape, with evidence the path is hot.
   - Add it when a change could drive heavy resource use.
@@ -258,8 +248,8 @@ Keep required tests, rendered checks, and Ship verification in either mode.
 - `verify/test`: runs suites and commands, with a live shell and network.
 - `verify/decide`: settles a critical call and returns one packet.
   - Collab makes most calls itself, and launches one only on COLLAB.md's triggers.
-  - Usually one fresh Opus session at `xhigh`, since a critical call is worth the slower pass.
-  - Keep it off `gemini/` like entropy, and off Astra, which can miss the main point.
+  - Usually a fresh Opus or Neon session at `xhigh`, worth the slower pass on a hard call.
+  - Keep it off Astra, which can miss the main point.
 - `verify/source`: a claim against local or upstream source.
 - `verify/web`: a claim against current public docs.
 - `verify/browser`: rendered pages, interactions, and screenshots.
@@ -363,14 +353,12 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
   - `track`: no change, and `burn=?` means no usable projection.
   - Capped windows and windows shorter than a day carry no projection.
 - **Pairs on par:** Neon and Opus, and Hydrogen and Sonnet, do about equally well.
-  - Lean to the Gemini model, since its moving reset makes unspent usage easy to lose.
-  - Switch to the Anthropic model when Gemini runs low.
+  - Lean heavily on Google (`google-ai-plan`) to save Anthropic headroom.
   - Under Anthropic overclock, builders may switch to Opus, but scouts stay on Hydrogen.
-- **Gemini** keeps a 10% weekly reserve while its weekly row reads `verdict=out`.
-  - The user can lift it by asking for Gemini or overclocking it.
-  - At the reserve, route Neon and Hydrogen work to another seat, Astra first for reviews.
+- **Google (`google-ai-plan`)** has no proactive `usage_status` meter yet.
+  - Exhaustion surfaces on rate or allowance errors, so fall back to Anthropic or OpenAI then.
 - **Cursor:** its small Opus and Sonnet pool suits short, bounded jobs.
-- Check `usage_status` before a launch outside `claude` and `cursor`.
+- Check `usage_status` before a launch outside `claude`, `cursor`, and `google-ai-plan`.
 - **Keep usage out of replies:** the plugins switch accounts, and the user already sees usage.
   - Mention a cap only when no fit model is left and the work has to stop.
 
