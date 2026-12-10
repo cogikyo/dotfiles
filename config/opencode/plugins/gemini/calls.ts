@@ -194,6 +194,8 @@ function file(tool: "read" | "write" | "edit", input: Record<string, unknown>, d
 function shell(input: Record<string, unknown>, directory: string): Plan {
   const command = input.CommandLine;
   if (typeof command !== "string" || !command.trim()) return { refuse: "the command line is missing" };
+  if (input.Cwd !== undefined && input.Cwd !== directory)
+    return { refuse: `run_command runs only in ${directory}; omit Cwd and start CommandLine with \`cd <dir> &&\`` };
   return { tool: "shell", input: { command, workdir: directory } };
 }
 
