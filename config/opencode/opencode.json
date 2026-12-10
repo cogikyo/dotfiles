@@ -116,7 +116,11 @@
     { "action": "external_directory", "resource": "/home/cullyn/.password-store/**", "effect": "deny" },
     { "action": "external_directory", "resource": "/home/cullyn/.local/share/keyrings/**", "effect": "deny" },
     { "action": "external_directory", "resource": "/home/cullyn/.local/.owm_api_key*", "effect": "deny" },
-    { "action": "external_directory", "resource": "/home/cullyn/.local/share/dotfiles/cloudflare.env*", "effect": "deny" },
+    {
+      "action": "external_directory",
+      "resource": "/home/cullyn/.local/share/dotfiles/cloudflare.env*",
+      "effect": "deny"
+    },
     { "action": "external_directory", "resource": "/home/cullyn/.local/share/dotfiles/vpn/**", "effect": "deny" },
     { "action": "external_directory", "resource": "/home/cullyn/.mozilla/firefox/**", "effect": "deny" },
     { "action": "external_directory", "resource": "/home/cullyn/.config/mozilla/firefox/**", "effect": "deny" },
@@ -187,7 +191,13 @@
       "disabled": true
     },
     "markdown": {
-      "command": ["sh", "-c", "out=$(\"$HOME/.local/share/nvim/mason/bin/prettierd\" \"$1\" < \"$1\") && printf '%s\\n' \"$out\" > \"$1\"", "_", "$FILE"],
+      "command": [
+        "sh",
+        "-c",
+        "out=$(\"$HOME/.local/share/nvim/mason/bin/prettierd\" \"$1\" < \"$1\") && printf '%s\\n' \"$out\" > \"$1\"",
+        "_",
+        "$FILE"
+      ],
       "extensions": [".md"]
     }
   },
