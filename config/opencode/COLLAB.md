@@ -185,7 +185,7 @@ Keep review and synthesis here too, unless a critical call needs the decider.
 - Each **brief** states:
   - Objective, exclusions, governing inputs, and the resolved repository, worktree, and branch.
   - Read-only or exact write scope, and the evidence already settled; never authorize writes the agent's contract forbids.
-  - For a read-only child, the only write scope: `$OPENCODE_SCRATCH` when it is caged (`review/*`, `scout/*`, `verify/source`, `verify/web`), otherwise a literal `/tmp/opencode/<task>/` path.
+  - For a read-only child, the only write scope: `$OPENCODE_SCRATCH` when it is caged (`review/*`, `scout/*`), otherwise a literal `/tmp/opencode/<task>/` path.
     - Pass the variable literally, because your session ID names the parent's directory, not the child's.
     - Tell an uncaged child to leave `GOCACHE` and `GOMODCACHE` alone.
     - Write fixtures whose text mentions Git commands yourself and pass their paths, because child shell Git deny globs also check heredoc bodies.

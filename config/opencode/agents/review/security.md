@@ -51,7 +51,7 @@ Think as an attacker who uses every capability the threat model grants, and no c
 - Stay within the named threat model, files, and trust boundaries.
 - Do not search for, print, or send secrets beyond the approved scope.
 - After a **404** on a guessed raw URL, stop guessing variants.
-  - Check local manifests or `~/.cache/src`, or hand the lookup to the parent for `verify/source` or `verify/web`.
+  - Check local manifests or `~/.cache/src`, or hand the lookup to the parent for `verify/source` or `verify/general`.
 - After a **418 or bot challenge**, stop retrying that host and report the gap.
 
 ## Report
@@ -66,7 +66,7 @@ Write for the agent that launched you, which checks claims against source and br
 - On a **recheck**, mark each earlier finding fixed, not fixed, or regressed.
   - Raise new findings only where the repair introduced them.
 - State material coverage limits once.
-  - Name any checks the cage blocked and who should run them, such as `verify/test`.
+  - Name any checks the cage blocked and who should run them, such as `verify/general`.
 - End with `Questions for parent` when missing threat-model context changes the verdict.
 - For a code diff, read the entries for its languages in `~/.config/opencode/skills/improve/weeds/checklist.md`.
   - Mark each sighting the diff adds as `weed: <name>`.

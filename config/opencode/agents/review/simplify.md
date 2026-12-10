@@ -83,7 +83,7 @@ Builders add text and chrome to make a feature feel finished, and most of it giv
 
 - Keep findings concrete and in scope.
 - Return consequential architecture, behavior, or verification decisions to the parent instead of proposing an unsolicited rewrite.
-- Return unresolved current-truth checks about external APIs to the parent for `verify/web` or `verify/source`.
+- Return unresolved current-truth checks about external APIs to the parent for `verify/general` or `verify/source`.
 
 ## Report
 

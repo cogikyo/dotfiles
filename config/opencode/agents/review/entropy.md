@@ -9,8 +9,8 @@ permissions:
   - { "action": "opencode_session_*", "resource": "*", "effect": "deny" }
   - { "action": "opencode_worktree_*", "resource": "*", "effect": "deny" }
   - { "action": "subagent", "resource": "scout/*", "effect": "allow" }
+  - { "action": "subagent", "resource": "verify/general", "effect": "allow" }
   - { "action": "subagent", "resource": "verify/source", "effect": "allow" }
-  - { "action": "subagent", "resource": "verify/web", "effect": "allow" }
   - { "action": "usage_status", "resource": "*", "effect": "allow" }
 ---
 
@@ -98,12 +98,13 @@ Do not do that lens's full review.
 >
 > Send package-wide traces and library lookups to one-shot helpers, and keep the judgment yourself.
 
-- Launch scouts, `verify/source`, or `verify/web` when a concern would take about ten calls or return long output.
+- Launch scouts, `verify/general`, or `verify/source` when a concern would take about ten calls or return long output.
   - Do a single read or quick search yourself.
 - A launch that fails with `Subagent depth limit reached` means `verify/decide` or `build/owner` launched you.
   - Do the reads yourself, and leave the failure out of your report.
 - Brief each helper with one question or bounded check, its bounds, the evidence wanted, and read-only scope.
-  - Give it only `$OPENCODE_SCRATCH`, passed literally, as write scope.
+  - Give scouts only `$OPENCODE_SCRATCH`, passed literally, as write scope.
+  - Give other verifiers a literal `/tmp/opencode/<task>/` path.
 - Name a model and effort for each launch from `/home/cullyn/dotfiles/config/opencode/ROUTING.md`, since a launch without one errors.
   - Check `usage_status` before a launch outside `claude`, `cursor`, and `google-ai-plan`.
 - Verify each helper's lead against source before building a proposal on it.

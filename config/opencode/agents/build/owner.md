@@ -42,8 +42,8 @@ A long objective rots your context, while a scout churns through the noise and h
 - Launch **`verify/*`** for a claim your design rests on, a long-output test run, or a rendered check.
 - Launch **`review/*`** only when the brief's tier calls for review, on a model other than yours.
 - Brief each helper with one question or bounded check, its bounds, the evidence wanted, and read-only scope.
-  - Give caged helpers (`review/*`, `scout/*`, `verify/source`, `verify/web`) `$OPENCODE_SCRATCH`, passed literally, as write scope.
-  - Give `verify/test` a literal `/tmp/opencode/<task>/` path.
+  - Give caged helpers (`review/*`, `scout/*`) `$OPENCODE_SCRATCH`, passed literally, as write scope.
+  - Give other verifiers a literal `/tmp/opencode/<task>/` path.
 - Name a model and effort for each launch from `/home/cullyn/dotfiles/config/opencode/ROUTING.md`, since a launch without one errors.
   - Use the brief's model picks when it gives them.
   - Check `usage_status` before a launch outside `claude`, `cursor`, and `google-ai-plan`.

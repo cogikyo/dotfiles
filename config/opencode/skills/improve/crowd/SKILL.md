@@ -48,7 +48,7 @@ Allow at most three adjacent ideas that look strictly better than our setup with
 ## Follow-ups
 
 For a deeper look at one promising idea, launch a fresh one-shot `scout/web` with that idea as its brief.
-Collab sends any design-deciding claim to `verify/web`.
+Collab sends any design-deciding claim to `verify/general`.
 
 ## Judge
 

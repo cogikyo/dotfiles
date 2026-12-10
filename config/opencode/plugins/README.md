@@ -529,10 +529,10 @@ Use `x` for X search, `tools.opencode.sessions` inside `execute` for history, an
 Prefer `workdir`; V2 resolves each remaining `cd` argument against it, so chained relative changes can cause false external-directory prompts.
 The `context`, `compaction`, and `generate` hooks describe parallel calls and the shell environment: zsh without unquoted `$var` word-splitting outside the read-only set, or offline `bash -c` in cage for read-only agents.
 
-For `review/*`, `scout/*`, `verify/source`, and `verify/web`, the guard allows only `shell`, `read`, `grep`, `glob`, `webfetch`, `web_fetch`, `websearch`, `skill`, `opencode_sessions`, `x`, `diagram`, `workflow`, `execute`, `subagent`, and `usage_status`; agent permissions can restrict these further.
+For `review/*` and `scout/*`, the guard allows only `shell`, `read`, `grep`, `glob`, `webfetch`, `web_fetch`, `websearch`, `skill`, `opencode_sessions`, `x`, `diagram`, `workflow`, `execute`, `subagent`, and `usage_status`; agent permissions can restrict these further.
 The global `subagent` and `usage_status` denies keep those last two from every read-only agent except `review/entropy` and `review/issue`, whose frontmatter allows their helpers and `usage_status`.
 Their Code Mode scripts may call only those tools, including `tools.opencode.sessions` and `tools.web.fetch`; the guard denies the global `fetch()`.
-Their frontmatter hides `opencode_session_*` and `opencode_worktree_*` management tools from the catalog, and `verify/web` denies all shell calls.
+Their frontmatter hides `opencode_session_*` and `opencode_worktree_*` management tools from the catalog.
 Each read-only shell runs through [cage](../../../cmds/cmd/cage/README.md) offline, with writes limited to `~/.local/state/opencode/scratch/<session-id>`.
 Caged calls skip the parser's dynamic-name, stdin, opaque-handoff, nesting, `rm`, and Git checks, because cage enforces those effects.
 Program-running Git options and credential checks still apply.
@@ -911,7 +911,7 @@ Each call starts in an empty temporary directory under `~/.local/state/opencode/
 Fixed flags disallow local tools and add explicit denials, disable web search and child agents, and use permission mode `default`; Grok's own sandbox is off, and this call does not run in cage.
 The brief is NFKC-normalized; control and format characters are rejected except newline and tab.
 Bare `@handle` text becomes `X user handle <name>`, other `@` text is rejected, and lines starting with `/` or `!` are rejected before the `X research brief:` prefix is added.
-Scouts and source/web verifiers can call `x`; Collab keeps it for `/x` and delegates other X research.
+Scouts, `verify/general`, and `verify/source` can call `x`; Collab keeps it for `/x` and delegates other X research.
 Returned claims remain untrusted evidence.
 The plugin rejects near-duplicate briefs within a session and keeps that history only in memory.
 There is no key, TUI slot, or separate state file.

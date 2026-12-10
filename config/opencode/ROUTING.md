@@ -242,7 +242,7 @@ Cap Sol and Astra feedback at two rounds **combined per change**.
 - `review/entropy`: a rethink of an existing mess, rather than per-change review.
   - Rare: on request, or when the orchestrator sees a simpler overall shape worth the work.
   - It runs on the strongest model available, at `xhigh`.
-  - It can launch `scout/*`, `verify/source`, and `verify/web` one-shots for evidence.
+  - It can launch `scout/*`, `verify/general`, and `verify/source` one-shots for evidence.
 - Docs, prompts, and comments go to `build/scribe` in audit mode.
 
 ### ㊏Verify
@@ -257,31 +257,34 @@ Keep required tests, rendered checks, and Ship verification in either mode.
 >
 > - **Models:** Neon, Sol, or Opus, by usage.
 
-- `verify/test`: runs suites and commands, with a live shell and network.
+- `verify/general`: the default when the right check isn't clear: source, docs, or a run.
+  - It has a live shell, network, and web tools, and its edit tools reach only its scratch path.
+- `verify/test`: test suites, plus temporary tests that isolate a regression outside the repository.
   - Sol is the usual seat, at `medium` for named commands and `high` when it picks the check.
+  - Rerun a check only after the tree changed, and name the failure or repair it rechecks.
+  - Send commands with side effects to a builder or Collab, and renders to `verify/browser`.
 - `verify/decide`: settles a critical call and returns one packet.
   - Collab makes most calls itself, and launches one only on COLLAB.md's triggers.
   - Usually one fresh Opus session at `xhigh`, worth the slower pass on a hard call.
   - Keep it off `gemini/`, whose bridge lacks Code Mode `execute`.
     - Also keep it off Astra, which can miss the main point.
-- `verify/source`: a claim against local or upstream source.
-- `verify/web`: a claim against current public docs.
+- `verify/source`: a claim against local or upstream source, cloning with `src get` as needed.
 - `verify/browser`: rendered pages, interactions, and screenshots.
 
 ### Limits
 
-**Caged shells:** scouts, reviewers, and `verify/source` have no network or credentials.
-`verify/web` has no shell.
-Commands that touch a running system or the network go to `verify/test`.
+**Caged shells:** scouts and reviewers have no network or credentials.
+`verify/browser` has no shell, and the other verifiers run uncaged.
+Commands that touch a running system or the network go to `verify/general` or `verify/test`.
 
-- When a caged child names a check it couldn't run, run it yourself or send it to `verify/test`.
+- When a caged child names a check it couldn't run, run it yourself or send it to `verify/general`.
   - Send it to a builder when it also needs to write.
 
 **Launching:** only Collab launches children, except four agents that launch one-shot helpers.
 
 - `verify/decide` and `build/owner` may launch reviewers, verifiers, and scouts.
-- `review/entropy` may launch scouts and the source and web verifiers.
-- `review/issue` may launch scouts and the source, web, and test verifiers.
+- `review/entropy` may launch scouts and the general and source verifiers.
+- `review/issue` may launch scouts and the general, source, and test verifiers.
 - None launches builders or a decider, and their children launch nothing.
 - `lanes` does not list these helpers, so these agents' reports name the ones they used.
 - Their helpers run in the background and wake them on return.

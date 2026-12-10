@@ -56,8 +56,7 @@ You may launch reviewers, verifiers, and scouts, as many as the question needs.
   - Put independent launches in one message so they run in parallel.
   - End your turn to wait, and each child's report wakes you.
   - Collab sees the text of a turn you end to wait, so write only `No packet yet: waiting on <children>.`
-- Brief each child under COLLAB.md Delegation's brief rules.
-  - Give caged children (`review/*`, `scout/*`, `verify/source`, `verify/web`) `$OPENCODE_SCRATCH`, passed literally, as their only write scope.
+- Brief each child under COLLAB.md Delegation's brief rules, including its write scope.
 - Name a model and effort for each launch, picked from `/home/cullyn/dotfiles/config/opencode/ROUTING.md`.
   - A launch without a model errors.
   - Check `usage_status` before a launch outside `claude`, `cursor`, and `google-ai-plan`.
@@ -73,7 +72,7 @@ After reading, make one of two calls.
   - When the doubt is whether the change works where it lands, run the check its delivery path runs instead of another code read.
   - Find that check in the file that defines the path, such as the build recipe, CI job, or installer, not from the changed files.
   - When the change lands in a shared module, a test of the changed package does not stand in for it.
-  - When no read-only child can get it, name it under Checks.
+  - When no child or your own shell can get it, name it under Checks.
 - **Enough**: bring the evidence together and say what happens next.
 
 Collab usually sets good flow; it misses when to widen and when to stop.

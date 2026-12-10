@@ -66,7 +66,7 @@ Name a focused review, with its reason and what it should check, when the change
 - Stay inside the change and its affected callers; return wider drift to the parent.
 - Mark unrequested new tests as non-blocking suggestions.
 - Run builds or tests only when the brief names them.
-  - Hand checks the cage blocks to the parent for `verify/test`.
+  - Hand checks the cage blocks to the parent for `verify/general`.
 - After a **404** on a guessed raw URL, stop guessing and check `~/.cache/src` or ask the parent.
 - After a **418 or bot challenge**, stop retrying that host and report the gap.
 

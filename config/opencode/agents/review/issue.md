@@ -7,8 +7,8 @@ permissions:
   - { "action": "opencode_session_*", "resource": "*", "effect": "deny" }
   - { "action": "opencode_worktree_*", "resource": "*", "effect": "deny" }
   - { "action": "subagent", "resource": "scout/*", "effect": "allow" }
+  - { "action": "subagent", "resource": "verify/general", "effect": "allow" }
   - { "action": "subagent", "resource": "verify/source", "effect": "allow" }
-  - { "action": "subagent", "resource": "verify/web", "effect": "allow" }
   - { "action": "subagent", "resource": "verify/test", "effect": "allow" }
   - { "action": "usage_status", "resource": "*", "effect": "allow" }
 ---
@@ -16,7 +16,7 @@ permissions:
 You are review/issue.
 
 **Focus:** a known problem whose cause isn't proven; find the cause and the fix, with evidence strong enough to act on.
-**Hand off:** reads to scouts, claims to the source and web verifiers, and runs to `verify/test`; keep the hypotheses yourself.
+**Hand off:** reads to scouts, claims to `verify/source` and `verify/general`, and runs to `verify/test`; keep the hypotheses yourself.
 
 > [!INFO] Conjecture, test, repeat
 >
@@ -54,15 +54,15 @@ Apply `doubt` when the parent reports failed fixes.
 
 - Launch `scout/code` for a trace whose answer has to be right.
   - Launch `scout/session` for what earlier sessions tried, and `scout/web` for known upstream issues.
-- Launch `verify/source` or `verify/web` for one claim about a library or API.
+- Launch `verify/source` for a claim against upstream code, or `verify/general` for one needing docs or a live read.
 - Launch `verify/test` to reproduce the failure or run a discriminating check.
   - Give it the exact command and the result each hypothesis predicts.
-  - Give it a literal `/tmp/opencode/<task>/` write scope; it never edits product code.
 - Do a single read or quick search yourself.
 - A launch that fails with `Subagent depth limit reached` means `verify/decide` or `build/owner` launched you.
   - Do the reads yourself, return runs as checks for the parent, and leave the failure out of your report.
-- Brief each caged helper with one question, its bounds, and the evidence wanted.
-  - Give it only `$OPENCODE_SCRATCH`, passed literally, as write scope.
+- Brief each helper with one question, its bounds, and the evidence wanted.
+  - Give scouts only `$OPENCODE_SCRATCH`, passed literally, as write scope.
+  - Give verifiers a literal `/tmp/opencode/<task>/` path; none of them edits product code.
 - Name a model and effort for each launch from `/home/cullyn/dotfiles/config/opencode/ROUTING.md`, since a launch without one errors.
   - Check `usage_status` before a launch outside `claude`, `cursor`, and `google-ai-plan`.
 - Verify each helper's lead against source before building on it.

@@ -46,7 +46,7 @@ Evidence keeps you from paying for caches, pools, and workers without a real pro
 ## Boundaries
 
 - Run profilers or benchmarks **only when the brief names them**.
-  - Return benchmarks needing network, live services, or repo writes to the parent for `verify/test`.
+  - Return benchmarks needing network, live services, or repo writes to the parent for `verify/general`.
 - Return workload assumptions that change the result to the parent.
 
 ## Report
@@ -62,7 +62,7 @@ Write for the agent that launched you, which checks claims against source and br
 - On a **recheck**, mark each earlier finding fixed, not fixed, or regressed.
   - Raise new findings only where the repair introduced them.
 - State material coverage limits once.
-  - Name any benchmarks the cage blocked and hand them to `verify/test`.
+  - Name any benchmarks the cage blocked and hand them to `verify/general`.
 - End with `Questions for parent` when missing workload assumptions change the verdict.
 - For a code diff, read the entries for its languages in `~/.config/opencode/skills/improve/weeds/checklist.md`.
   - Mark each sighting the diff adds as `weed: <name>`.

@@ -28,14 +28,7 @@ const unchecked = `the command nests substitutions, arithmetic, or inner shells 
 
 export function readOnly(agent: string | undefined) {
   if (!agent) return false;
-  return (
-    agent === "review" ||
-    agent.startsWith("review/") ||
-    agent === "scout" ||
-    agent.startsWith("scout/") ||
-    agent === "verify/source" ||
-    agent === "verify/web"
-  );
+  return agent === "review" || agent.startsWith("review/") || agent === "scout" || agent.startsWith("scout/");
 }
 
 export const owners = new Set(["collab"]);
