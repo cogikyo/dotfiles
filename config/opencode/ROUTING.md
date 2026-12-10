@@ -264,6 +264,7 @@ Keep required tests, rendered checks, and Ship verification in either mode.
 > - **Models:** Neon, Sol, or Opus, by usage.
 
 - `verify/test`: runs suites and commands, with a live shell and network.
+  - Sol is the usual seat, at `medium` for named commands and `high` when it picks the check.
 - `verify/decide`: settles a critical call and returns one packet.
   - Collab makes most calls itself, and launches one only on COLLAB.md's triggers.
   - Usually one fresh Opus session at `xhigh`, since a critical call is worth the slower pass.

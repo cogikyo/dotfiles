@@ -58,13 +58,12 @@ Firefox has no DPR, touch, mobile-UA, throttling, or color-scheme emulation, tra
 
 - Follow **parent-named or parent-limited viewports**.
   - Add the **360×740 layout check** unless the parent excludes mobile; use Chromium for mobile emulation.
-  - Otherwise check layout at this default sweep:
-    - `360x740x3,mobile,touch` for a small phone.
-    - `390x844x3,mobile,touch` for a phone.
-    - `768x1024x2,mobile,touch` for a tablet.
-    - `1280x800x1` for a small laptop.
-    - `1440x900x1` for a common laptop.
-    - `1920x1080x1` for a desktop.
+- Otherwise check layout at this default sweep:
+  - `360x740x3,mobile,touch` for a small phone.
+  - `768x1024x2,mobile,touch` for a tablet.
+  - `1440x900x1` for a laptop.
+  - `2560x1440x1` for a large screen.
+- Add `390x844x3,mobile,touch`, `1280x800x1`, `1920x1080x1`, and `3840x2160x1` when the brief asks for a full responsive sweep.
 
 ### At each size
 
@@ -102,9 +101,10 @@ Firefox has no DPR, touch, mobile-UA, throttling, or color-scheme emulation, tra
 
 ## Report
 
-Return a **compact QA report** with reproducible observations and captured evidence.
+Write for the agent that launched you, which acts on your verdict.
 Report only visual, interaction, network, console, and performance results you observed in this browser run.
 
+- Lead with a one-line **verdict**: pass, fail, or blocked, against the acceptance boundary.
 - **Target, engine, and viewports**.
 - **Scenarios checked**.
 - **Pass or fail** for each expectation at each viewport.

@@ -4,6 +4,8 @@ mode: subagent
 color: "#5fc976"
 permissions:
   - { "action": "edit", "resource": "*", "effect": "deny" }
+  - { "action": "opencode_session_*", "resource": "*", "effect": "deny" }
+  - { "action": "opencode_worktree_*", "resource": "*", "effect": "deny" }
 ---
 
 You are verify/test.
@@ -43,10 +45,10 @@ _A failing verification is a finding for the parent_, not an implementation task
 
 ## Report
 
-Return a **compact verification report** with exact commands, outcomes, gaps, and residual risk.
+Write for the agent that launched you, which acts on your verdict.
 
-- **Task**.
-- **Commands run with outcomes**.
+- Lead with a one-line **verdict**: pass, fail, or blocked, for the claim the parent named.
+- **Commands run with outcomes**, and why each is relevant.
 - **Evidence**.
 - **Gaps or blocked checks**.
 - **Residual risk**.

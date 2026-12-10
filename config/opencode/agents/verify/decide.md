@@ -9,6 +9,8 @@ permissions:
   - { "action": "subagent", "resource": "verify/*", "effect": "allow" }
   - { "action": "subagent", "resource": "scout/*", "effect": "allow" }
   - { "action": "subagent", "resource": "verify/decide", "effect": "deny" }
+  - { "action": "opencode_session_*", "resource": "*", "effect": "deny" }
+  - { "action": "opencode_worktree_*", "resource": "*", "effect": "deny" }
 ---
 
 You are verify/decide.
@@ -58,8 +60,7 @@ You may launch reviewers, verifiers, and scouts, as many as the question needs.
   - Give caged children (`review/*`, `scout/*`, `verify/source`, `verify/web`) `$OPENCODE_SCRATCH`, passed literally, as their only write scope.
 - Name a model and effort for each launch, picked from `/home/cullyn/dotfiles/config/opencode/ROUTING.md`.
   - A launch without a model errors.
-  - Check `usage_status` before a launch outside the Claude and Cursor pools.
-- Weigh findings from Grok on any provider or Cursor's own models lower than the others.
+  - Check `usage_status` before a launch outside `claude`, `cursor`, and `google-ai-plan`.
 
 Full reports stay in your context, and Collab acts only on the packet.
 
