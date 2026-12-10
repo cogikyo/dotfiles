@@ -37,6 +37,7 @@ type Group = (typeof groups)[number];
 const tint: Record<Wake["kind"], RGBA> = {
   manual: colors.muted,
   time: colors.yellow,
+  soak: colors.blue,
   usage: colors.green,
   council: colors.magenta,
   blocked: colors.red,
@@ -46,6 +47,7 @@ const tint: Record<Wake["kind"], RGBA> = {
 const glyphs: Record<Wake["kind"], string> = {
   manual: "\u{f0e47}",
   time: "\u{f0150}",
+  soak: "\u{f051f}",
   usage: "\u{f029a}",
   council: "\u{f0849}",
   blocked: "\u{f0339}",

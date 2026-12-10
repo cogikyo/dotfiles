@@ -35,6 +35,7 @@ Never invent a wake condition he did not give.
 | --------- | ---------------------------------- | ----------------------------------- |
 | `manual`  | `{ kind: "manual" }`               | Cullyn brings it back               |
 | `time`    | `{ kind: "time", at }`             | `at` (ISO string or ms) passes      |
+| `soak`    | `{ kind: "soak", at }`             | `at` passes, as for `time`          |
 | `usage`   | `{ kind: "usage", provider }`      | weekly windows spare, or overclock  |
 | `council` | `{ kind: "council", seats }`       | no `provider/model` seat is capped  |
 | `blocked` | `{ kind: "blocked", on }`          | `on` mails back, closes, or is gone |
@@ -44,6 +45,7 @@ Never invent a wake condition he did not give.
 For `blocked`, also mail the blocking session asking it to mail back when its result lands, because its mail is what clears the park.
 Send that mail as `info`: any mail from the blocker clears the park, and an `ask` would draw an immediate reply.
 
+Use `soak` over `time` when the wait lets data build up before a measurement.
 For `usage`, `provider` is a usage provider ID; each Anthropic account has its own.
 For `check`, give a read-only command, such as one that proves a running build contains a commit.
 

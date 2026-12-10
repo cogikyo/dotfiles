@@ -668,9 +668,11 @@ type Park = {
 type Wake =
   | { kind: "manual" }
   | { kind: "time"; at: number } // ms epoch
+  | { kind: "soak"; at: number } // ms epoch
   | { kind: "usage"; provider: string }
   | { kind: "council"; seats: string[] } // provider/model
   | { kind: "blocked"; on: string } // session ID
+  | { kind: "qa"; on: "desk" | "phone" }
   | { kind: "check"; command: string; cwd?: string };
 ```
 
@@ -680,7 +682,7 @@ Each metadata update replaces the whole map, so writers spread it (`{ ...metadat
 `tools.opencode.session_park` takes `{ sessionID?, why?, next?, wake?, resume?, clear?: true }` and returns `{ sessionID, park? }`; `sessionID` defaults to the caller.
 A set needs `why`, `next`, and `wake` and replaces any earlier park; they are optional only because `clear: true` shares the input.
 Clearing an unparked session writes nothing.
-A set stores `time.at` given as an ISO string or ms as ms, and `resume` defaults to true for `usage` and `council`.
+A set stores `time.at` and `soak.at` given as an ISO string or ms as ms, and `resume` defaults to true for `usage` and `council`.
 It rejects an unknown usage provider ID or one with no weekly window, a council seat that is not an available chat `provider/model` ref, and a `blocked.on` that is not another existing top-level session or is flagged `REFUSALS`.
 Only top-level sessions can call it or be parked; it refuses closed, archived, and research sessions, and other sessions flagged `REFUSALS`.
 
@@ -689,7 +691,7 @@ It skips sessions with a tag state or the `REFUSALS` flag.
 Due rules by kind:
 
 - **manual:** never due.
-- **time:** due once `wake.at` has passed.
+- **time** and **soak:** due once `wake.at` has passed; soak marks a wait for data to build up before a measurement.
 - **usage:** due on overclock, or when every current weekly window of the provider is `spare`.
   - A window without a verdict counts as not spare.
   - Each Anthropic account is its own usage provider, so the record names one account's ID.
@@ -711,7 +713,7 @@ Open and Recent sort sessions without a tag state into groups; the first match w
 - **Waiting:** a pending question form or permission prompt.
 - **Running:** mid-turn, or with a child mid-turn.
 - **Parked:** `park` set; the row leads with an icon for the wake kind, colored by kind, and search also matches `why`.
-  - Search also matches the kind label: manual, until <date>, usage · <provider>, council, blocked · <peer title>, qa · <device>, or check.
+  - Search also matches the kind label: manual, until <date>, soak · until <date>, usage · <provider>, council, blocked · <peer title>, qa · <device>, or check.
 - **Waiting:** a ready workflow step owned by `you`, marked `◆` in the gutter where a form shows `?` or `!`.
 - **Idle:** updated within 7 days; footers lead with "workflow 3/7" for an unfinished stored workflow.
 - **Stale:** updated more than 7 days ago; PM re-evaluates or respawns these by hand.

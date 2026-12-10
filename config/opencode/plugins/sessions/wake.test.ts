@@ -69,15 +69,12 @@ beforeEach(async () => {
 });
 
 function insertCouncilPark(id: string, title: string, seats: string[]) {
+  insertPark(id, title, { kind: "council", seats }, true);
+}
+
+function insertPark(id: string, title: string, wake: object, resume = false) {
   const db = new Database(dbPath);
-  const park = {
-    why: "waiting on council",
-    next: "run review",
-    wake: { kind: "council", seats },
-    resume: true,
-    at: Date.now(),
-    by: "ses_pm",
-  };
+  const park = { why: "waiting", next: "run review", wake, resume, at: Date.now(), by: "ses_pm" };
   db.query("INSERT INTO session_v2 (id, parent_id, title, directory, metadata) VALUES (?1, NULL, ?2, ?3, ?4)").run(
     id,
     title,
@@ -197,4 +194,25 @@ test("pooled claude seat validates against anthropic accounts and model list fai
     "council",
   );
   expect(rows[0]).toMatchObject({ id: "ses_fail", due: false, because: "model catalog offline" });
+});
+
+test("soak wakes like time, defaults resume to false, and filters on its own kind", async () => {
+  const built = await build(
+    { why: "24h tally", next: "count after", wake: { kind: "soak", at: "2026-12-10T22:00:00Z" } },
+    "ses_pm",
+    listModels,
+  );
+  expect(built.wake).toEqual({ kind: "soak", at: Date.parse("2026-12-10T22:00:00Z") });
+  expect(built.resume).toBe(false);
+
+  const now = Date.now();
+  insertPark("ses_soaked", "Soaked", { kind: "soak", at: now - HOUR_MS });
+  insertPark("ses_soaking", "Soaking", { kind: "soak", at: now + HOUR_MS });
+  insertPark("ses_timed", "Timed", { kind: "time", at: now - HOUR_MS });
+  const rows = await parks(dbPath, listModels, "soak");
+  const byID = new Map(rows.map((row) => [row.id, row]));
+  expect(rows).toHaveLength(2);
+  expect(byID.get("ses_soaked")?.due).toBe(true);
+  expect(byID.get("ses_soaking")).toMatchObject({ due: false });
+  expect(byID.get("ses_soaking")?.because).toStartWith("soak · until ");
 });

@@ -8,7 +8,7 @@ import { locked } from "../hyprd/socket.ts";
 import { readUsageStatus } from "../usage/status.ts";
 import { WEEK_MS } from "../usage/types.ts";
 import type { missing } from "./model.ts";
-import { Park, when, type Asked, type Wake } from "./park.ts";
+import { label, Park, when, type Asked, type Wake } from "./park.ts";
 import { tag } from "./tags.ts";
 
 type Catalog = Parameters<typeof missing>[0];
@@ -58,10 +58,10 @@ function settle(wake: typeof Asked.Type): Wake {
     if (!wake.seats.length) throw new Error("session_park: a council wake needs seats");
     for (const seat of wake.seats) Model.Ref.parse(seat);
   }
-  if (wake.kind !== "time") return wake;
+  if (wake.kind !== "time" && wake.kind !== "soak") return wake;
   const at = typeof wake.at === "number" ? wake.at : Date.parse(wake.at);
   if (!Number.isFinite(at)) throw new Error(`session_park: wake.at "${wake.at}" is not an ISO time or ms epoch`);
-  return { kind: "time", at };
+  return { kind: wake.kind, at };
 }
 
 const found = `
@@ -123,9 +123,10 @@ async function judge(
       return state ? { due: false, because: "desk is locked" } : { due: true, because: "you're at the desk" };
     }
     case "time":
+    case "soak":
       return Date.now() >= wake.at
         ? { due: true, because: `${when(wake.at)} passed` }
-        : { due: false, because: `until ${when(wake.at)}` };
+        : { due: false, because: label(wake) };
     case "blocked":
       if (!peer.id) return { due: true, because: "blocker gone" };
       const marked = tag(peer.title ?? undefined);

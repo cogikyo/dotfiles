@@ -2,6 +2,7 @@ import { Schema } from "effect";
 
 const Manual = Schema.Struct({ kind: Schema.Literal("manual") });
 const Time = Schema.Struct({ kind: Schema.Literal("time"), at: Schema.Finite });
+const Soak = Schema.Struct({ kind: Schema.Literal("soak"), at: Schema.Finite });
 const Usage = Schema.Struct({ kind: Schema.Literal("usage"), provider: Schema.String });
 const Council = Schema.Struct({ kind: Schema.Literal("council"), seats: Schema.mutable(Schema.Array(Schema.String)) });
 const Blocked = Schema.Struct({ kind: Schema.Literal("blocked"), on: Schema.String });
@@ -12,14 +13,17 @@ const Check = Schema.Struct({
   cwd: Schema.optional(Schema.String),
 });
 
-export const kinds = ["manual", "time", "usage", "council", "blocked", "qa", "check"] as const;
+export const kinds = ["manual", "time", "soak", "usage", "council", "blocked", "qa", "check"] as const;
 
-export const Wake = Schema.Union([Manual, Time, Usage, Council, Blocked, Qa, Check]);
+export const Wake = Schema.Union([Manual, Time, Soak, Usage, Council, Blocked, Qa, Check]);
 export type Wake = typeof Wake.Type;
+
+const At = Schema.Union([Schema.Finite, Schema.String]);
 
 export const Asked = Schema.Union([
   Manual,
-  Schema.Struct({ kind: Schema.Literal("time"), at: Schema.Union([Schema.Finite, Schema.String]) }),
+  Schema.Struct({ kind: Schema.Literal("time"), at: At }),
+  Schema.Struct({ kind: Schema.Literal("soak"), at: At }),
   Usage,
   Council,
   Blocked,
@@ -62,6 +66,8 @@ export function label(wake: Wake, peer?: string) {
       return "manual";
     case "time":
       return `until ${when(wake.at)}`;
+    case "soak":
+      return `soak · until ${when(wake.at)}`;
     case "usage":
       return `usage · ${wake.provider}`;
     case "council":
@@ -81,6 +87,8 @@ function wakes(wake: Wake) {
       return "Cullyn's word";
     case "time":
       return when(wake.at);
+    case "soak":
+      return `${when(wake.at)}, once the data has soaked`;
     case "usage":
       return `${wake.provider} headroom`;
     case "council":
