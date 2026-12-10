@@ -21,7 +21,7 @@ Each model's first line sets its default effort; Effort and Agents say when to l
      - Twice the cost per token, but it may save time and money by avoiding patch rounds.
      - Worth it on creative and innovative UX/UI design tasks.
 
-2. **Neon**, `gemini/gemini-4-neon`
+2. **Neon**, `agy/gemini-4-neon`
    - **Default:** `high--xhigh`.
    - Top-tier model across building, review, and hard calls, so lean on it heavily.
    - It builds as well as Opus and tends toward simpler results, though it runs slower.
@@ -29,6 +29,13 @@ Each model's first line sets its default effort; Effort and Agents say when to l
      - It can get eager to refactor from light suggestions, so cap scope in the brief.
    - It runs through a bridge that forwards its agent prompt and instructions.
      - It gets OpenCode's tools, including forms, mail, `terminal`, delegation, and Code Mode `execute`.
+     - The bridge runs its tools itself, so some OpenCode tool handling skips them.
+       - Its edits skip the formatter, so name the format command in its brief.
+       - Its reads skip nearby `AGENTS.md` files, so name the local ones in its brief.
+       - A declined permission ends its turn as completed, so check what it finished.
+       - As a root session, it queues no compaction when a workflow ends.
+       - Its `approve` calls show no waiting card, though the phone prompt still appears.
+       - Its sent mail is missing from its mail ledger, so checkpoints list answered asks as owed.
      - The bridge is still new, so tools and delegation may misbehave for a while.
        - Report each problem right away so the bridge gets fixed.
    - Its prose runs wordy, but does get the picture, good for first drafts to get things right.
@@ -50,10 +57,11 @@ Each model's first line sets its default effort; Effort and Agents say when to l
    - **Builder:** a strong coding agent.
    - **Weakness:** it can miss the main point of a problem.
 
-5. **Hydrogen**, `gemini/gemini-4-hydrogen`
+5. **Hydrogen**, `agy/gemini-4-hydrogen`
    - **Default:** `xhigh`; avoid `medium`.
    - A fast scout, usually better than Sonnet, even on scouts that matter.
    - It rarely invents facts, and tends to admit what it doesn't know.
+   - It runs through Neon's bridge, with the same tool gaps.
 
 6. **Sol**, `openai/gpt-6.2-sol`
    - **Default:** `high`.
@@ -313,6 +321,7 @@ Resume a lane when the work needs what it already knows, and start fresh when it
   - Past roughly 200K, prefer a fresh lane with a brief over compacting the old one.
 - **Lanes keep their provider and account** on resume.
   - To move a lane, close it and start a fresh one.
+  - Lanes on the retired `gemini/` provider can't resume, so close them and brief a fresh `agy/` lane.
 
 ### Sharing and closing
 
@@ -371,7 +380,7 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
   - `track`: no change, and `burn=?` means no usable projection.
   - Capped windows and windows shorter than a day carry no projection.
 - **Pairs on par:** Neon and Opus, and Hydrogen and Sonnet, do about equally well.
-  - Lean heavily on Gemini (`gemini/`) to save Anthropic headroom.
+  - Lean heavily on Gemini (`agy/`) to save Anthropic headroom.
   - Under Anthropic overclock, builders may switch to Opus, but scouts stay on Hydrogen.
 - **Gemini:** hold back the last 10% of its weekly `W` window while that row reads `verdict=out`.
   - Past 90% used, route Neon and Hydrogen work to another seat, Astra first for reviews.
@@ -387,8 +396,9 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
 **What the plugins do on their own:**
 
 - Write `claude/<model>#<variant>`, and the lanes plugin picks the Anthropic account.
-  - `anthropic`, `anthropic-personal`, and `anthropic-cullyn` pin one account.
-- A new launch on a capped Claude model moves to the same model on Cursor.
+  - `anthropic`, `anthropic-personal`, and `anthropic-cullyn` pin one account, with no usage check.
+- A new `claude/` launch on a capped model moves to the same model on Cursor, without its variant.
+  - Fable has no Cursor seat, so a capped Fable launch errors instead.
   - A resume never moves, and a capped lane's resume errors until you start fresh.
 - Trend gets no new jobs near the top of its 5-hour window.
-- A launch with no model, or a capped one, errors and lists the open options.
+- A launch with no model errors; a capped one errors and lists pools with headroom.

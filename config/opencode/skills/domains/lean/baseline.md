@@ -36,6 +36,6 @@ Collab rechecked the accepted replay and golf proofs with `tools/check.sh` and f
 
 - Change the replay brief and compare Neon's #652 proof length with 4503 (Neon) and 1516 (Astra).
 - Try Neon's tactics on Astra's #716 proof structure and check whether the result beats 1632.
-- Test `lake env lean` in Neon's `review/simplify` and `scout/web` cages before routing Lean work there.
+- Test `lake env lean` from a Neon `review/simplify` seat before routing Lean work there; `scout/web` has no shell.
 - Watch for stale “background tasks are failed” errors on Grok Bot's `x` pool; restarting the `x` app cleared them in this run.
   On `bot.ts` exit 3 (“selected chat changed”), use `read` instead of resending.
