@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import path from "node:path";
 import type {
   LanguageModelV3,
   LanguageModelV3CallOptions,
@@ -9,10 +11,11 @@ import type {
   LanguageModelV3Usage,
 } from "@ai-sdk/provider";
 import type { Plugin } from "@opencode/plugin";
+import { scratch } from "../guard/paths.ts";
 import { Gate, type Owner } from "./gate.ts";
-import { plan } from "./history.ts";
+import { budget, plan, type Plan } from "./history.ts";
 import { add, failure, Session, type Result, type Usage } from "./session.ts";
-import type { Tool } from "./tools.ts";
+import { spill, type Tool } from "./tools.ts";
 import { Transcript } from "./transcript.ts";
 
 export type Setup = {
@@ -79,7 +82,7 @@ export class Gemini implements LanguageModelV3 {
           judge.message = session.id;
           await session.configure(this.modelId, typeof effort === "string" ? effort : undefined);
           if (cancelled) return session.kill();
-          const first = await session.prompt(session.resumed ? conversation.next : conversation.full);
+          const first = await session.prompt(await spilled(session, conversation, located));
           if (transcript.meta) this.setup.seen.set(session.id, transcript.meta.users);
           const result = await follow(session, judge, transcript, first);
           if (cancelled) return;
@@ -145,6 +148,11 @@ export class Gemini implements LanguageModelV3 {
       `Gemini agent ended its turn on ${this.modelId} without a reply (stop reason "${result.stopReason}", ${transcript.calls} tool calls)`,
     );
   }
+}
+
+function spilled(session: Session, conversation: Plan, owner: Owner) {
+  const file = path.join(scratch, owner.session ?? session.id, "output", `prompt-${randomUUID()}.txt`);
+  return spill(session.resumed ? conversation.next : conversation.full, file, budget, "prompt");
 }
 
 async function follow(session: Session, gate: Gate, transcript: Transcript, first: Result): Promise<Result> {

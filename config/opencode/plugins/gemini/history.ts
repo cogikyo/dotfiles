@@ -11,7 +11,11 @@ export type Plan = {
   meta: (session: string) => Meta | undefined;
 };
 
+export const budget = 180_000; // agy truncates at 192,000 bytes including its wrapper.
+
 const excerpt = 2000;
+const intro =
+  "The earlier part of this conversation is replayed below because its agent session could not be resumed; its images are attached in order after this text.";
 const pictures = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
 export function plan(prompt: LanguageModelV3Prompt, owner: string | undefined): Plan {
@@ -59,7 +63,12 @@ function text(message: LanguageModelV3Message) {
 }
 
 function blocks(users: LanguageModelV3Message[]): Block[] {
-  return [{ type: "text", text: users.map(text).join("\n\n") }, ...users.flatMap(images)];
+  const parts = users.map(text);
+  const joined = parts.join("\n\n");
+  if (bytes(joined) <= budget || parts.length < 2) return [{ type: "text", text: joined }, ...users.flatMap(images)];
+  const last = parts[parts.length - 1];
+  const kept = fit(parts.slice(0, -1), budget - bytes(last) - 2);
+  return [{ type: "text", text: [...kept, last].join("\n\n") }, ...users.flatMap(images)];
 }
 
 function images(message: LanguageModelV3Message): Block[] {
@@ -82,12 +91,69 @@ function replay(turns: LanguageModelV3Message[], latest: string) {
       return [];
     });
   });
-  return [
-    "The earlier part of this conversation is replayed below because its agent session could not be resumed; its images are attached in order after this text.",
-    ...lines,
-    "[latest message]",
-    latest,
-  ].join("\n\n");
+  const full = [intro, ...lines, "[latest message]", latest].join("\n\n");
+  if (bytes(full) <= budget || lines.length === 0) return full;
+  const kept = fit(lines, budget - bytes([intro, "[latest message]", latest].join("\n\n")) - 2);
+  return [intro, ...kept, "[latest message]", latest].join("\n\n");
+}
+
+function fit(lines: string[], room: number): string[] {
+  if (room <= 0) return [];
+  if (lines.length === 1) {
+    const only = clipBytes(lines[0], room);
+    return only ? [only] : [];
+  }
+  // The first entry may hold a compaction summary.
+  const [first, ...rest] = lines;
+  const restBytes = bytes(rest.join("\n\n"));
+  const head = clipBytes(first, Math.max(Math.floor(room / 3), room - 2 - restBytes));
+  const headBytes = bytes(head);
+  const tail: string[] = [];
+  let used = 0;
+  for (let i = rest.length - 1; i >= 0; i--) {
+    const entry = rest[i];
+    const next = tail.length === 0 ? bytes(entry) : bytes(entry) + 2 + used;
+    const gap = i > 0 ? 2 + bytes(omitted(i)) : 0;
+    if (headBytes + gap + 2 + next > room) break;
+    tail.unshift(entry);
+    used = next;
+  }
+  const dropped = rest.length - tail.length;
+  if (tail.length > 0) return dropped > 0 ? [head, omitted(dropped), ...tail] : [head, ...tail];
+  const note = rest.length > 1 ? omitted(rest.length - 1) : undefined;
+  const left = room - headBytes - (note ? 2 + bytes(note) : 0) - 2;
+  if (left > 0) {
+    const newest = clipBytes(rest[rest.length - 1], left);
+    return note ? [head, note, newest] : [head, newest];
+  }
+  const all = omitted(lines.length);
+  return bytes(all) <= room ? [all] : [];
+}
+
+function omitted(count: number) {
+  return `[${count} earlier ${count === 1 ? "entry" : "entries"} omitted to fit agy's prompt limit]`;
+}
+
+function bytes(value: string) {
+  return Buffer.byteLength(value);
+}
+
+export function sliceUtf8(value: string, max: number) {
+  const raw = Buffer.from(value);
+  if (raw.length <= max) return value;
+  if (max <= 0) return "";
+  let end = max;
+  if (raw[end] >= 0x80 && raw[end] < 0xc0) {
+    while (end > 0 && raw[end - 1] >= 0x80 && raw[end - 1] < 0xc0) end--;
+    if (end > 0) end--;
+  }
+  return raw.subarray(0, end).toString();
+}
+
+function clipBytes(value: string, max: number) {
+  if (bytes(value) <= max) return value;
+  if (max <= 3) return sliceUtf8(value, max);
+  return `${sliceUtf8(value, max - 3)}…`;
 }
 
 export function hosted(message: Message) {

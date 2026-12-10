@@ -5,6 +5,7 @@ import { Schema } from "effect";
 import { asked } from "../question/asked.ts";
 import type { Called, Content, Listed } from "./bridge.ts";
 import type { Owner } from "./gate.ts";
+import { sliceUtf8 } from "./history.ts";
 import { gemini } from "./schema.ts";
 
 export type Tool = Awaited<ReturnType<Plugin.Context["tool"]["list"]>>[number];
@@ -77,24 +78,26 @@ export function failed(reason: string): Called {
   return { content: [{ type: "text", text: reason }], isError: true };
 }
 
-async function spill(items: Content[], file: string): Promise<Content[]> {
+export async function spill(items: Content[], file: string, limit = bytes, label = "output"): Promise<Content[]> {
   const full = items.flatMap((item) => (item.type === "text" ? [item.text] : [])).join("\n");
   const total = Buffer.byteLength(full);
-  if (total <= bytes) return items;
-  const cut = Buffer.from(full)
-    .subarray(0, bytes)
-    .toString()
-    .replace(/\uFFFD$/, "");
-  const end = cut.lastIndexOf("\n");
-  const head = end > 0 ? cut.slice(0, end) : cut;
-  const shown = `showing the first ${Buffer.byteLength(head)} of ${total} bytes`;
-  const marker = await mkdir(path.dirname(file), { recursive: true })
+  if (total <= limit) return items;
+  const error = await mkdir(path.dirname(file), { recursive: true })
     .then(() => writeFile(file, full))
     .then(
-      () => `[${shown}; the full output is in ${file}, so read the rest from there]`,
-      (error: unknown) => `[${shown}; saving the full output to ${file} failed: ${String(error)}]`,
+      () => undefined,
+      (reason: unknown) => String(reason),
     );
-  return [{ type: "text", text: `${head}\n${marker}` }, ...items.filter((item) => item.type !== "text")];
+  const note = (shown: number) =>
+    error === undefined
+      ? `[showing the first ${shown} of ${total} bytes; the full ${label} is in ${file}, so read the rest from there]`
+      : `[showing the first ${shown} of ${total} bytes; saving the full ${label} to ${file} failed: ${error}]`;
+  const cut = sliceUtf8(full, Math.max(0, limit - Buffer.byteLength(`\n${note(total)}`)));
+  const end = cut.lastIndexOf("\n");
+  const head = end > 0 ? cut.slice(0, end) : cut;
+  const marker = note(Buffer.byteLength(head));
+  const shown = head ? `${head}\n${marker}` : marker;
+  return [{ type: "text", text: shown }, ...items.filter((item) => item.type !== "text")];
 }
 
 function content(item: NonNullable<Exclude<Result["content"], string>>[number]): Content {

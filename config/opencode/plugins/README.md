@@ -456,7 +456,10 @@ It then runs guard's review on the raw input in a `gemini/hook.ts --check` proce
 Before decoding, `gemini/tools.ts` drops an empty `model` or `sessionID` from `subagent` input, as the host's `execute.before` hook does for native calls, because a direct call skips that hook.
 For the same reason, it adds a bridged `question` call's ID to `question/asked.ts`, so the [Question](#question) form queues until the turn ends.
 The tool's result `metadata` goes out as Gemini provider metadata on the `tool-result`, which the host stores in the tool part's `native.metadata`; `question/check.ts` reads a bridged `terminal`'s `choice` there.
-Text output over 8 KiB is written to `~/.local/state/opencode/scratch/<session-id>/output/<call-id>.txt`, returning the head up to 8 KiB and that path.
+Text output over 8 KiB is written to `~/.local/state/opencode/scratch/<session-id>/output/<call-id>.txt`, returning the head and path within 8 KiB.
+Each turn budgets 180,000 UTF-8 bytes for prompt text because `agy` truncates the wrapped message at 192,000 bytes.
+Replay reserves space for the whole latest message, then fits the first and newest earlier entries into the remaining space.
+Prompt text still over budget spills to `prompt-<id>.txt` in the same scratch directory, with the head and path inline.
 Code Mode `execute` is not bridged because a plugin cannot run a Code Mode program, so Gemini lanes call each tool directly.
 `gemini/shim.ts`, `gemini/hook.ts`, and the gate's `--check` runs start Bun with `--config=/dev/null --no-env-file`, so a repository's `bunfig.toml` cannot preload code.
 
