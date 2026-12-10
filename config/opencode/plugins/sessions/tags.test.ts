@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Schema } from "effect";
-import { gemini } from "../gemini/schema.ts";
 import { mailable } from "../mail/mail.ts";
 import plugin from "./server.ts";
 import { retag, revise, tag } from "./tags.ts";
@@ -127,7 +126,7 @@ describe("sessions/tags", () => {
 describe("session_tag tool", () => {
   const signal = new AbortController().signal;
 
-  test("decodes open and closing states and reduces cleanly for Gemini", async () => {
+  test("decodes open and closing states", async () => {
     const { tool } = await setupTagTool([]);
     const decode = Schema.decodeUnknownSync(tool.input);
     expect(decode({ state: "open" })).toEqual({ state: "open" });
@@ -135,13 +134,6 @@ describe("session_tag tool", () => {
     expect(decode({ flags: [] })).toEqual({ flags: [] });
     expect(() => decode({ state: null })).toThrow();
     expect(() => decode({ state: "active" })).toThrow();
-
-    const reduced = gemini(tool.input);
-    const props = reduced?.properties;
-    const stateSchema = typeof props === "object" && props !== null ? Reflect.get(props, "state") : undefined;
-    const allowed =
-      typeof stateSchema === "object" && stateSchema !== null ? Reflect.get(stateSchema, "enum") : undefined;
-    expect(allowed).toEqual(["closed", "archived", "research", "open"]);
   });
 
   test("reopens the same session ID, is idempotent, and restores mailability", async () => {

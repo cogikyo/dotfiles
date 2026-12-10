@@ -1,14 +1,17 @@
 import { Model } from "@opencode/schema/model";
 import { Option, Schema } from "effect";
-import { spent } from "../lanes/pick.ts";
+import { spent, unavailable } from "../lanes/pick.ts";
 import { opened } from "../mail/store.ts";
 import { usageProvider } from "../usage/providers.ts";
 import type { Status } from "../usage/rpc.ts";
 import { locked } from "../hyprd/socket.ts";
 import { readUsageStatus } from "../usage/status.ts";
 import { WEEK_MS } from "../usage/types.ts";
+import type { missing } from "./model.ts";
 import { Park, when, type Asked, type Wake } from "./park.ts";
 import { tag } from "./tags.ts";
+
+type Catalog = Parameters<typeof missing>[0];
 
 type Ask = {
   readonly why?: string;
@@ -17,7 +20,11 @@ type Ask = {
   readonly resume?: boolean;
 };
 
-export async function build({ why, next, wake, resume }: Ask, by: string): Promise<Park> {
+export async function build(
+  { why, next, wake, resume }: Ask,
+  by: string,
+  models: () => Promise<Catalog>,
+): Promise<Park> {
   const reason = why?.trim();
   const step = next?.trim();
   if (!reason || !step || !wake) throw new Error("session_park: pass why, next, and wake, or clear: true");
@@ -26,6 +33,13 @@ export async function build({ why, next, wake, resume }: Ask, by: string): Promi
     const provider = (await readUsageStatus()).providers.find(({ id }) => id === settled.provider);
     if (!provider?.windows.some((window) => window.period === WEEK_MS))
       throw new Error(`session_park: usage provider "${settled.provider}" has no weekly window, so it can never wake`);
+  }
+  if (settled.kind === "council") {
+    const listed = await models();
+    for (const seat of settled.seats) {
+      const problem = unavailable(listed, Model.Ref.parse(seat));
+      if (problem) throw new Error(`session_park: council seat "${seat}" is unusable: ${problem}`);
+    }
   }
   return {
     why: reason,
@@ -68,9 +82,11 @@ type Found = {
 
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Park));
 
-export async function parks(store: string, kind?: Wake["kind"]) {
+export async function parks(store: string, models: () => Promise<Catalog>, kind?: Wake["kind"]) {
   let status: Promise<Status> | undefined;
   const usage = () => (status ??= readUsageStatus());
+  let listed: Promise<Catalog> | undefined;
+  const catalog = () => (listed ??= models());
   const rows = opened(store, (db) => db.query<Found, []>(found).all());
   return Promise.all(
     rows.flatMap((row) => {
@@ -78,7 +94,7 @@ export async function parks(store: string, kind?: Wake["kind"]) {
       const park = Option.getOrUndefined(decode(row.park));
       if (!park || marked?.state || marked?.flags.includes("refusals")) return [];
       if (kind && park.wake.kind !== kind) return [];
-      return judge(park.wake, { id: row.blocker, title: row.peer }, usage).then((verdict) => ({
+      return judge(park.wake, { id: row.blocker, title: row.peer }, usage, catalog).then((verdict) => ({
         id: row.id,
         title: row.title ?? "",
         directory: row.directory,
@@ -89,7 +105,12 @@ export async function parks(store: string, kind?: Wake["kind"]) {
   );
 }
 
-async function judge(wake: Wake, peer: { id: string | null; title: string | null }, usage: () => Promise<Status>) {
+async function judge(
+  wake: Wake,
+  peer: { id: string | null; title: string | null },
+  usage: () => Promise<Status>,
+  catalog: () => Promise<Catalog>,
+) {
   switch (wake.kind) {
     case "manual":
       return { due: false, because: "manual; only Cullyn wakes it" };
@@ -123,10 +144,18 @@ async function judge(wake: Wake, peer: { id: string | null; title: string | null
       return { due: false, because: `${wake.provider} weekly ${short ?? "unknown"}` };
     }
     case "council": {
+      let listed: Catalog;
+      try {
+        listed = await catalog();
+      } catch (error) {
+        return { due: false, because: error instanceof Error ? error.message : String(error) };
+      }
       const readings = await Promise.all(
         wake.seats.map(async (seat) => ({
           seat,
-          why: await spent(seat).catch((error: unknown) => (error instanceof Error ? error.message : String(error))),
+          why: await spent(seat, listed).catch((error: unknown) =>
+            error instanceof Error ? error.message : String(error),
+          ),
         })),
       );
       const capped = readings.find(({ why }) => why);

@@ -5,11 +5,13 @@ import { createSignal, For, Show } from "solid-js";
 import { hover, spinner } from "../context/section.tsx";
 import { colors } from "../statusline/palette.ts";
 import { mix } from "../statusline/working.tsx";
-import { daily, formatDaily, MIN_ELAPSED, sameReset, windowStart } from "./burn.ts";
-import { usageProvider, usageProviderList } from "./providers.ts";
+import { daily, formatDaily, MIN_ELAPSED, windowStart } from "./burn.ts";
+import { isTarget } from "./overclock.ts";
+import { usageProviderList } from "./providers.ts";
 import { Definition, Snapshot } from "./rpc.ts";
 import { BAR_WIDTH, type Cell, DASH, DURATION_WIDTH, formatReset, Held, heldRow, PERCENT_WIDTH, Row } from "./row.tsx";
-import { HOUR_MS, type ProviderUsage } from "./types.ts";
+import { HOUR_MS } from "./types.ts";
+import { displayRows, type UsageView } from "./view.ts";
 
 const CLOCK_MS = 60_000;
 const SETTLE_MS = 5_000;
@@ -23,7 +25,6 @@ const RATE_CALM = 0.8;
 const RATE_WARN = 1.1;
 const RATE_FULL = 1.5;
 const ROUNDOFF = 1e-9;
-const PLACEHOLDER_LABELS = ["H", "W"];
 const PRESSURE = [
   "#7492ef",
   "#9db2f4",
@@ -37,10 +38,7 @@ const PRESSURE = [
 ] as const;
 const decode = Schema.decodeUnknownOption(Snapshot);
 
-type Usage = Pick<ProviderUsage, "id" | "label" | "resets" | "note" | "noteKind"> & {
-  readonly windows: ReadonlyArray<ProviderUsage["windows"][number]>;
-  readonly placeholders?: ReadonlyArray<string>;
-};
+type Usage = UsageView;
 
 export default Plugin.define({
   id: "usage",
@@ -58,9 +56,10 @@ export default Plugin.define({
 
     const unavailable = () =>
       setSnapshot({
-        providers: usageProviderList.map(({ id, label }) => ({
+        providers: usageProviderList.map(({ id, label, placeholders }) => ({
           id,
           label,
+          placeholders: placeholders ? Array.from(placeholders) : undefined,
           windows: [],
           note: "unavailable",
           noteKind: "error" as const,
@@ -88,7 +87,8 @@ export default Plugin.define({
         .catch(unavailable)
         .finally(() => providerID && mark(providerID, false));
     };
-    const overclock = (providerID: string) =>
+    const overclock = (providerID: string) => {
+      if (!isTarget(providerID)) return;
       void rpc
         .overclock({ providerID })
         .then(show)
@@ -98,6 +98,7 @@ export default Plugin.define({
             variant: "error",
           }),
         );
+    };
 
     let settle: ReturnType<typeof setTimeout> | undefined;
     const schedule = () => {
@@ -154,26 +155,26 @@ function Dashboard(props: {
   const theme = () => props.context.theme;
   return (
     <box flexDirection="column" gap={0} paddingLeft={1}>
-      <For each={props.providers.filter((provider) => !usageProvider(provider.id)?.host)}>
+      <For each={props.providers}>
         {(provider) => (
           <box flexDirection="column" gap={0}>
             <Header
               context={props.context}
               provider={provider}
               active={provider.id === props.activeID}
-              overclocked={props.overclock.includes(provider.id)}
+              overclocked={isTarget(provider.id) && props.overclock.includes(provider.id)}
               refreshing={props.refreshing.has(provider.id)}
               collapsed={provider.id in props.collapsed}
               onRefresh={() => props.onRefresh(provider.id)}
-              onOverclock={() => props.onOverclock(provider.id)}
+              onOverclock={isTarget(provider.id) ? () => props.onOverclock(provider.id) : undefined}
               onToggle={() => props.onToggle(provider.id)}
               now={props.now}
             />
             <Show when={!(provider.id in props.collapsed)}>
               <Show
-                when={provider.windows.length > 0}
+                when={displayRows(provider).windows.length > 0}
                 fallback={
-                  <For each={provider.placeholders ?? PLACEHOLDER_LABELS}>
+                  <For each={displayRows(provider).placeholders}>
                     {(label) => (
                       <Row
                         context={props.context}
@@ -188,24 +189,19 @@ function Dashboard(props: {
                   </For>
                 }
               >
-                <For each={rows(provider.windows)}>
+                <For each={displayRows(provider).windows}>
                   {({ window, scoped }) => (
                     <Meter context={props.context} window={window} scoped={scoped} now={props.now} />
                   )}
                 </For>
               </Show>
-              <Show when={props.overclock.includes(provider.id) && heldRow(provider.resets, props.now)}>
+              <Show
+                when={
+                  isTarget(provider.id) && props.overclock.includes(provider.id) && heldRow(provider.resets, props.now)
+                }
+              >
                 {(row) => <Held context={props.context} row={row()} />}
               </Show>
-              <For each={props.providers.filter((guest) => usageProvider(guest.id)?.host === provider.id)}>
-                {(guest) => (
-                  <For each={hosted(guest)}>
-                    {({ window, note }) => (
-                      <Meter context={props.context} window={window} scoped={false} now={props.now} note={note} />
-                    )}
-                  </For>
-                )}
-              </For>
             </Show>
           </box>
         )}
@@ -214,16 +210,9 @@ function Dashboard(props: {
   );
 }
 
-function Meter(props: {
-  context: Plugin.Context;
-  window: Usage["windows"][number];
-  scoped: boolean;
-  now: number;
-  note?: string;
-}) {
+function Meter(props: { context: Plugin.Context; window: Usage["windows"][number]; scoped: boolean; now: number }) {
   const theme = () => props.context.theme;
   const columns = () => {
-    if (props.note !== undefined) return { duration: "", exact: props.note };
     const { units, resetAt } = props.window;
     if (units) {
       return { duration: `${Math.floor(units.balance)}u`.padEnd(DURATION_WIDTH - 1, " "), exact: hourly(units.rate) };
@@ -266,7 +255,7 @@ function Header(props: {
   refreshing: boolean;
   collapsed: boolean;
   onRefresh: () => void;
-  onOverclock: () => void;
+  onOverclock?: () => void;
   onToggle: () => void;
   now: number;
 }) {
@@ -285,7 +274,7 @@ function Header(props: {
   const frame = spinner(() => props.refreshing);
   const press = (event: MouseEvent) => {
     if (event.button === MouseButton.LEFT) return props.onRefresh();
-    if (event.button !== MouseButton.RIGHT) return;
+    if (event.button !== MouseButton.RIGHT || !props.onOverclock) return;
     event.stopPropagation();
     props.onOverclock();
   };
@@ -334,23 +323,6 @@ function Header(props: {
       </text>
     </box>
   );
-}
-
-// Anthropic can report weekly sub-limit resets minutes apart from W.
-function rows(windows: Usage["windows"]) {
-  const weekly = Date.parse(windows.find((window) => window.label === "W")?.resetAt ?? "");
-  return windows
-    .map((window) => ({
-      window,
-      scoped: window.label !== "W" && sameReset(Date.parse(window.resetAt ?? ""), weekly),
-    }))
-    .filter(({ window, scoped }) => !scoped || Math.round(window.usedPercent ?? 0) > 0);
-}
-
-function hosted(guest: Usage): { window: Usage["windows"][number]; note?: string }[] {
-  const labels = guest.placeholders ?? guest.windows.map((window) => window.label);
-  if (guest.note) return labels.map((label) => ({ window: { label }, note: guest.note }));
-  return (guest.windows.length ? guest.windows : labels.map((label) => ({ label }))).map((window) => ({ window }));
 }
 
 function hourly(rate: number) {

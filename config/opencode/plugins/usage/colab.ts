@@ -3,7 +3,7 @@ import { usageProviders } from "./providers.ts";
 import { run } from "./run.ts";
 import type { ProviderAdapter, ProviderUsage, UsageWindow } from "./types.ts";
 
-const { id, label, staleAfterMS } = usageProviders.colab;
+const { id, label, staleAfterMS, placeholders } = usageProviders.colab;
 
 const grant = 1000;
 
@@ -15,7 +15,7 @@ const signIn = /To authorize colab-cli/;
 export const colabUsage: ProviderAdapter = {
   id,
   label,
-  placeholders: ["C"],
+  placeholders: [...placeholders],
   poll: {
     minFetchIntervalMS: 5 * 60_000,
     errorBackoffMS: 5 * 60_000,

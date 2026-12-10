@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { read } from "../mail/mail.ts";
 import { located, opened } from "../mail/store.ts";
 import { measure } from "./context.ts";
+import { flatten, hosted } from "./legacy-gemini.ts";
 import { catalog, models, select, setModel } from "./model.ts";
 import { Asked, kinds, line, Park, parked } from "./park.ts";
 import { api, limits, type Limit } from "./rpc.ts";
@@ -246,6 +247,7 @@ export default Plugin.define({
     if (!fiber) throw new Error("sessions: setup started outside the plugin fiber");
     const log = Effect.runForkWith(fiber.context);
     const store = located(ctx.app.channel);
+    const chatModels = () => ctx.model.list({ types: ["chat"] }).then(({ data }) => data);
     await ctx.rpc.register(api, {
       limited: async ({ roots }) => limited(store, roots),
       catalog: () => catalog(ctx),
@@ -333,7 +335,7 @@ export default Plugin.define({
           return serial(sessionID, async () => {
             const caller = await ctx.session.get({ sessionID: context.sessionID });
             if (caller.parentID) throw new Error("session_park: only top-level sessions can park sessions");
-            const park = input.clear ? undefined : await build(input, caller.id);
+            const park = input.clear ? undefined : await build(input, caller.id, chatModels);
             if (park?.wake.kind === "blocked") {
               const { on } = park.wake;
               const peer = await ctx.session.get({ sessionID: on }).catch(() => undefined);
@@ -365,7 +367,7 @@ export default Plugin.define({
         output: ParkedOutput,
         options: { namespace: "opencode", codemode: true, pinned: true },
         execute: async (input) => {
-          const rows = await parks(store, input.kind);
+          const rows = await parks(store, chatModels, input.kind);
           const output = { rows: rows.filter((row) => input.due === undefined || row.due === input.due) };
           return { output, content: JSON.stringify(output, null, 2) };
         },
@@ -376,6 +378,20 @@ export default Plugin.define({
       const park = session.parentID ? undefined : parked(session.metadata);
       if (park) event.system.push({ type: "text", text: line(park) });
     });
+    await Promise.all(
+      (["context", "compaction", "generate"] as const).map((kind) =>
+        ctx.session.hook(kind, async (event) => {
+          if (!event.messages.some(hosted)) return;
+          const stored = await ctx.session.context({ sessionID: event.sessionID });
+          const legacy = new Set(
+            stored.flatMap((message) =>
+              message.type === "assistant" && message.model.providerID === "gemini" ? [message.id] : [],
+            ),
+          );
+          if (legacy.size) event.messages = flatten(event.messages, legacy);
+        }),
+      ),
+    );
     const fail = (error: unknown) =>
       log(
         Effect.logError("sessions: unpark failed", { error: error instanceof Error ? error.message : String(error) }),

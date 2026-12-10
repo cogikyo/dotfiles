@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { cacheDir } from "./cache.ts";
+import { isTarget } from "./overclock.ts";
 import { usageProviderList } from "./providers.ts";
 import { createUsageService } from "./server.ts";
 import { readUsageStatus } from "./status.ts";
@@ -88,6 +89,12 @@ function mockAdapters(
   });
   return { adapters, calls };
 }
+
+test("standalone colab opts out of overclock targets", () => {
+  expect(usageProviderList).toHaveLength(8);
+  expect(isTarget("colab")).toBe(false);
+  expect(isTarget("openai")).toBe(true);
+});
 
 test("two independent locations serialize concurrent flips from off twice to final off", async () => {
   const start = Date.now();

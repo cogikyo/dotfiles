@@ -136,7 +136,7 @@ test("usage.setOverclock is idempotent on repeated set without drifting expiry o
   const initial = expectValid(Definition.methods.list.output, await service.handlers.list({}, callContext()));
   expect(initial.overclock).toEqual([]);
   const viaRpc = expectValid(Definition.methods.status.output, await service.handlers.status({}, callContext()));
-  expect(viaRpc.providers).toHaveLength(9);
+  expect(viaRpc.providers).toHaveLength(8);
 
   const first = expectValid(
     Definition.methods.setOverclock.output,

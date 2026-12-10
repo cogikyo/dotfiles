@@ -37,7 +37,7 @@ const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Override));
 
 export type Overclock = { on: boolean; auto?: HeldReset; until?: string };
 
-export const targets = usageProviderList.filter((provider) => !provider.host).map(({ id }) => id);
+export const targets = usageProviderList.filter((provider) => provider.overclock !== false).map(({ id }) => id);
 
 export function isTarget(providerID: string) {
   return targets.includes(providerID);

@@ -422,37 +422,14 @@
         }
       }
     },
-    "gemini": {
+    "google-ai-plan": {
+      "name": "Google",
       "models": {
-        "gemini-4-neon": {
-          "name": "Neon",
-          "limit": { "context": 1048576 },
-          "variants": [
-            { "id": "low", "settings": { "effort": "low" } },
-            { "id": "medium", "settings": { "effort": "medium" } },
-            { "id": "high", "settings": { "effort": "high" } },
-            { "id": "xhigh", "settings": { "effort": "xhigh" } }
-          ]
-        },
-        "gemini-4-carbon": {
-          "name": "Carbon",
-          "limit": { "context": 1048576 },
-          "variants": [
-            { "id": "low", "settings": { "effort": "low" } },
-            { "id": "medium", "settings": { "effort": "medium" } },
-            { "id": "high", "settings": { "effort": "high" } }
-          ]
-        },
-        "gemini-4-hydrogen": {
-          "name": "Hydrogen",
-          "limit": { "context": 1048576 },
-          "variants": [
-            { "id": "low", "settings": { "effort": "low" } },
-            { "id": "medium", "settings": { "effort": "medium" } },
-            { "id": "high", "settings": { "effort": "high" } },
-            { "id": "xhigh", "settings": { "effort": "xhigh" } }
-          ]
-        }
+        "gemini-4-neon": { "name": "Neon" },
+        "gemini-4-hydrogen": { "name": "Hydrogen" },
+        "gemini-4-carbon": { "name": "Carbon" },
+        "gemini-3.5-flash-lite": { "name": "Flash-Lite" },
+        "gemini-flash-lite-latest": { "name": "Flash-Lite Latest" }
       }
     }
   },
@@ -468,7 +445,6 @@
       { "action": "provider.use", "resource": "opencode-go", "effect": "allow" },
       { "action": "provider.use", "resource": "cursor", "effect": "allow" },
       { "action": "provider.use", "resource": "neumann", "effect": "allow" },
-      { "action": "provider.use", "resource": "gemini", "effect": "allow" },
       { "action": "provider.use", "resource": "google-ai-plan", "effect": "allow" }
     ]
   }

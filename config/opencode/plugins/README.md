@@ -26,10 +26,10 @@ A launch uses the explicit `model`, else the `step` card's model, and fails if t
 A new launch with neither fails and points to `ROUTING.md`, which guides the choice; the plugin does not read it.
 A resume with neither keeps the lane's model, provider, and account: the session's model, else its latest reply's, else a launch model outside the `claude` pool; with none, the resume fails.
 
-Before a launch, `lanes/pick.ts` checks the usage cache of a `claude`, Cursor, Gemini, xAI, OpenAI, or OpenCode Go pool; other providers, including direct `anthropic*` accounts, launch unchecked.
+Before a launch, `lanes/pick.ts` checks the usage cache of a `claude`, Cursor, xAI, OpenAI, or OpenCode Go pool; other providers, including `google-ai-plan` and direct `anthropic*` accounts, launch unchecked.
 A pool is capped when a fresh window reads 100% and has not reset; missing, stale, or unusable usage counts as open and adds a note.
 Cursor's `composer-*`, `grok-*`, `auto`, and `default` use its `C` window, and other models use `O`.
-Gemini checks its 5-hour and weekly windows, and xAI checks its credit window `W` and monthly window `M`.
+xAI checks its credit window `W` and monthly window `M`.
 The launch note shows the tightest window's headroom and reset time.
 
 The `claude` pool picks an Anthropic account from usage caches and live cap marks.
@@ -126,7 +126,7 @@ See [Byline](#byline) for transcript boxes and [Hyprd](#hyprd) for desktop notic
 ## Question
 
 `question/server.ts` wraps the built-in tool to store one queued form per session and return at once.
-It queues only calls in the process-global set in `question/asked.ts`, which its `execute.before` hook fills for native calls and [Gemini](#gemini) fills for bridged ones.
+It queues only calls in the process-global set in `question/asked.ts`, which its `execute.before` hook fills.
 The agent then writes its full reply as final text and ends the turn.
 An `experimental.idle` hook opens the real form below that reply, raced against the [Mail](#mail) parked-mail deadline.
 Questions stay short; the reply above the form carries the explanation.
@@ -258,8 +258,8 @@ When the model row's run is shorter than 7 cells, `drive/arrows.ts` draws no che
 OpenAI and OpenCode Go use V2 integration credentials, Anthropic uses the fixed Claude directories, and xAI uses Grok CLI auth.
 xAI's `G` row is the X Grok Bot window's weekly usage, read through `grok-bot/bot.ts --pool x pools --json`.
 `G` shows `--` while that window is down or unresponsive, and appears only when the Grok CLI billing reads.
-Gemini's `C` row is the Colab provider, drawn under Gemini: it reads `skills/domains/colab/job.sh colab usage` and its bar fills as units are spent against the 1,000-unit monthly grant, with remaining units and rate in place of a reset time.
-Colab keeps its own cache so lane launches never read its units as a Gemini cap; it shows `--` with a note when the read fails.
+Colab's `C` row reads `skills/domains/colab/job.sh colab usage` and fills as units are spent against the 1,000-unit monthly grant, showing remaining units and rate in place of a reset time.
+Colab shows `--` with a note when the read fails.
 Cursor exchanges the bridge's API key at `~/.local/share/dotfiles/cursor-api-key` for a dashboard token and shows `no auth` only when that file is missing.
 Caches are `${XDG_CACHE_HOME:-~/.cache}/opencode/usage-sidebar/<provider>.json`.
 Locks are `${XDG_RUNTIME_DIR}/opencode/usage-sidebar-<provider>.lock`, or `/tmp/opencode-<uid>/usage-sidebar-<provider>.lock` without that variable.
@@ -327,7 +327,7 @@ Cursor's dashboard reads are Connect RPC POSTs, so only `cursor.ts` may POST.
 
 Overclock tells agents to spend a provider's usage hard.
 A provider is overclocked automatically while it holds a banked reset that expires within 7 days.
-Right-click a provider heading to flip its state until that provider's next `W` reset, or for 7 days when no upcoming `W` reset is known.
+Right-click a provider heading to flip its state until its next `W` reset, or for 7 days when no upcoming `W` reset is known; providers with `overclock: false` (Colab) omit overclock state and ignore right-clicks.
 When no usage has been read or the cached `W` reset has passed, the right-click refreshes that provider first.
 A flip back to the automatic state removes the override instead of storing one.
 An overclocked heading gets a flame glyph and its name in the theme's error color, except the active account's name, which stays orange.
@@ -377,99 +377,11 @@ It logs `anthropic: prefix loss` when a response's cache read falls below half t
 The entry carries both accounts, `gap` (seconds between the sends that got the two responses), the expected, read, and written tokens, cleared tool uses, dropped thinking blocks, and the `changed` sections, or `none` when every section matched.
 It logs `anthropic: thinking dropped` with counts by reason whenever a primary response's `input_transformations` reports dropped thinking blocks.
 
-## Gemini
-
-`gemini/server.ts` adds the `gemini` provider, which runs Google's `agy` agent over ACP under the lane's assigned OpenCode agent rules.
-It needs `agy` from the AUR package `antigravity-cli`, signed in on a paid Google AI subscription, and `bun` on PATH for its hook and bridge shim.
-`opencode.json` must allow `gemini` in its `provider.use` policies, which deny every provider they don't name.
-The plugin lists no models; config declares each model with its `effort` variants, and [ROUTING.md](../ROUTING.md#models) says when to use them.
-Each turn starts `agy acp` in the lane's session folder, bridging allowed OpenCode tools over MCP.
-When `agy` advertises `systemPrompt.append`, `gemini/session.ts` uses `session/resume` to send only a short note (`gemini/prompt.ts`) that maps OpenCode tool names to `agy`'s, points questions to the bridged `question` tool and delegation to the bridged `subagent` tool and its `<background-result>` reports, describes the sandbox, and gives Collab sessions a condensed copy of [COLLAB.md](../COLLAB.md#output)'s output rules, without forwarding OpenCode's system prompt; new conversations call `session/new` first.
-`gemini/agy.ts` strips `GOOGLE_`, `GEMINI_`, `GCLOUD_`, `CLOUDSDK_`, and `AGY_` variables, and a turn fails unless the agent reports a paid Google AI plan: Plus, Pro, or Ultra.
-A turn also fails after 10 minutes without an update from the agent, paused while a permission prompt or bridged tool call runs.
-`usage/gemini.ts` reads the shared 5-hour and weekly windows from `agy --print /usage`, and a lane launch fails and lists open pools when either window is capped.
-`agy` sums usage over every model call in a turn, so `gemini/model.ts` splits its last `usage_update` context size across prompt and output tokens, which OpenCode sums against the context window.
-Output keeps the turn's summed count, capped one token below that size because OpenCode ignores zero-prompt readings.
-
-Pasted PNG, JPEG, GIF, and WebP images go to `agy` as ACP image blocks after the prompt text, taken from the user messages `agy` has not seen yet.
-When `gemini/history.ts` replays earlier turns as text because their `agy` session cannot be resumed, those turns' images become `[image]` markers in place, and every user image is attached in order after the text.
-Gemini's tool calls are stored as hosted tool rows, which other providers cannot replay, so `context`, `compaction`, and `generate` hooks in `gemini/server.ts` rewrite them as `[tool call]` and `[tool result]` text when the session runs on another provider.
-They find Gemini's assistant messages through `ctx.session.context` and leave other providers' hosted tools, such as Anthropic's `web_search`, untouched.
-
-The agent's settings live in `${XDG_STATE_HOME:-~/.local/state}/opencode/gemini/`, passed as `--gemini-dir`; the user's own `~/.gemini` is left alone.
-On every start, the plugin rewrites `antigravity-cli/settings.json` to `{"toolPermission":"strict"}` so every tool call reaches the plugin as an ACP `session/request_permission`, and rewrites `config/hooks.json` to one `PreToolUse` hook on every tool that runs `gemini/hook.ts`.
-Copies of the plugin loaded from different checkouts share this folder and overwrite each other's hook path.
-It refuses to start when the session folder, or a parent up to the repository root, holds `hooks.json`, `mcp_config.json`, `plugins.json`, or `plugins/` under `.agents`, `.agent`, `_agents`, or `_agent`, because those can run code outside OpenCode's permission checks.
-
-A `model.request` hook in `gemini/server.ts` passes the lane's agent in `x-opencode-agent`, and `gemini/session.ts` passes owner metadata to the hook in `OPENCODE_GEMINI_OWNER`.
-`gemini/calls.ts` translates `read_file`, `write_file`, `edit_file`, `run_command`, `manage_task` (`list`, `status`, and `kill` only), and `search_web` into OpenCode tool inputs and permission checks.
-Both `gemini/hook.ts` and `gemini/calls.ts` admit only those six tools and bridged `mcp_opencode_*` names; `agy`'s own sub-agents, interaction requests, other `manage_task` actions, other MCP servers, and unknown tools are refused.
-For native tools, `gemini/hook.ts` denies calls with no session, then runs `gemini/calls.ts` and [guard's](#guard) shared `guard/review.ts` for every agent, denying refusals in-turn.
-At approval, `gemini/gate.ts` runs those checks again in a new `gemini/hook.ts --check` process, which builds permission checks from the input guard approved, including rewritten working directories and resolved symlink targets.
-The gate refuses the call when that process runs past 8 seconds, exits nonzero, or returns a malformed reply.
-Each check goes through `ctx.permission.assert`, applying the lane agent's rules, session overrides, saved "always" rules, and `permission.evaluate` hooks (including guard's and Gemini's git-push ask holds); `ask` rules show a native prompt.
-
-Calls refused at approval (such as permission-rule denials or approval-time changes the hook cannot see) are answered `reject_once`, and after `agy` ends its turn, `gemini/model.ts` sends the refusal reasons back as a follow-up prompt.
-At most two follow-ups run per turn, and their output adds to the turn's total; after that, the turn ends with the last reasons shown.
-A plain user decline ends the stream as declined without a follow-up, as does dismissing a form that a bridged tool such as `terminal` opens.
-When guard rewrites a call (caging read-only `run_command` through [cage](../../../cmds/cmd/cage/README.md), folding a leading `cd`, or resolving a read-only `read_file` `Path` to its realpath), `gemini/hook.ts` returns that `overwrite` and writes a marker under `cages/<toolCallId>` in the profile directory.
-`gemini/gate.ts` refuses a call with separate messages when guard requires a rewrite and the marker is missing, or when the marker differs from what guard requires, including a marker for a call guard no longer rewrites.
-Guard's hide list is sorted and deduplicated, and names `opencode.db`, `opencode.db-wal`, and `opencode.db-shm` together whenever any of them exists in a store directory, so sidecars appearing or vanishing beside a database between hook and gate do not change the caged command.
-After 8 seconds, `gemini/hook.ts` falls back to `force_ask` so `gemini/gate.ts` still judges the call.
-For read-only agents, `write_file` runs natively through `agy` under the lane's `shell` permission, limited by `gemini/calls.ts` to regular files directly in `~/.local/state/opencode/scratch/<session-id>`.
-It refuses `..` in `Path`, subdirectories, `tmp` and `cache`, symlinks, non-regular files, and hard links; `edit_file` is refused and points to `write_file`.
-
-Each turn passes one stdio MCP server, `opencode`, in ACP `session/new` and `session/resume`.
-`gemini/bridge.ts` listens on a per-turn Unix socket under `bridge/` in the profile directory and requires a random token on the first line, passed to `gemini/shim.ts` in the MCP server spec's environment.
-`gemini/shim.ts` relays MCP stdio to that socket; the socket closes when `agy` exits, and the next turn removes sockets whose owning process is dead.
-`gemini/tools.ts` lists registered tools that the request offers and that the lane's agent and session rules do not wholly deny, exposed to the model as `mcp_opencode_<tool>` and marked to load directly.
-A tool counts as offered when the request's tool list names it, or when that list has Code Mode's `execute` and the tool does not set `codemode: false`.
-Session hooks that remove a tool from the request, such as [Mail](#mail) hiding `mail` in child sessions, therefore hold for Gemini too.
-It leaves out tools `agy` already has natively (`shell`, `read`, `write`, `edit`, `patch`), `x`, and `web_fetch`, which would duplicate `webfetch` without Code Mode.
-Root-only tools such as `terminal`, `approve`, `drive_off`, and `opencode_session_create` stay listed in child sessions, as for native models, and refuse there.
-`x` stays out because guard records its runs in execute hooks, which a direct call skips.
-The delegation tools `subagent`, `lanes`, `lanes_compact`, and `lanes_close` are bridged, so a Gemini lane can launch and manage children as its own session.
-A child's completion reaches the lane as a `<background-result>` user message, which `gemini/history.ts` sends to `agy` like any other new user message.
-The bridge uses the host's `subagent` description for that request, including the agents listed for the caller.
-`gemini/schema.ts` reduces each tool's input schema to the subset Gemini's function declarations accept and drops any tool it cannot reduce, because one rejected declaration fails the whole turn.
-
-When `agy` calls a bridged tool, `gemini/gate.ts` matches the approved permission request on exact arguments (ignoring the `toolSummary` field `agy` adds) and refuses a mismatch.
-It then runs guard's review on the raw input in a `gemini/hook.ts --check` process with the same refusals, decodes it with the tool's schema, and runs the tool as the lane's session and agent.
-Before decoding, `gemini/tools.ts` drops an empty `model` or `sessionID` from `subagent` input, as the host's `execute.before` hook does for native calls, because a direct call skips that hook.
-For the same reason, it adds a bridged `question` call's ID to `question/asked.ts`, so the [Question](#question) form queues until the turn ends.
-The tool's result `metadata` goes out as Gemini provider metadata on the `tool-result`, which the host stores in the tool part's `native.metadata`; `question/check.ts` reads a bridged `terminal`'s `choice` there.
-Text output over 8 KiB is written to `~/.local/state/opencode/scratch/<session-id>/output/<call-id>.txt`, returning the head up to 8 KiB and that path.
-Code Mode `execute` is not bridged because a plugin cannot run a Code Mode program, so Gemini lanes call each tool directly.
-`gemini/shim.ts`, `gemini/hook.ts`, and the gate's `--check` runs start Bun with `--config=/dev/null --no-env-file`, so a repository's `bunfig.toml` cannot preload code.
-
-The host caches each provider's SDK and language models for the server's lifetime, keyed on provider, package, and variant settings (`core/src/aisdk.ts`).
-Each `--check` process loads `gemini/hook.ts`, `gemini/calls.ts`, and guard from disk, so check edits reach running Gemini lanes on their next tool call.
-The gate and the modules it imports, `gemini/calls.ts`, `gemini/tools.ts`, and `gemini/prompt.ts` included, load once per SDK, and every Gemini model with the same `effort` shares one SDK because its key leaves out the model.
-Their edits reach only an `effort` that no Gemini model has used since the server started; to reload a used one, restart the background server with `opencode service restart`.
-
-Known gaps:
-
-- Shell permission text comes from guard's parser and drops quoting.
-  - That is equal or stricter on current rules, though a rule written against a quoted form may not match.
-- A symlink retargeted between approval and file open is not caught.
-- Gemini edits appear as Gemini tool rows without a diff, and OpenCode's formatter does not run on them.
-- `ls` inside cage shows hidden file names, the same as native read-only agents.
-- `agy`'s profile stores each turn's MCP config, including its token, and bridged results.
-  - Guard hides and denies that profile for every agent, except `antigravity-cli/brain`, where `agy` saves overflowed tool output that lanes read back.
-- Bridged and pasted images are not resized.
-- Bridged calls skip the host's `execute.after` hooks, so a Gemini root session gets no automatic compaction queued at workflow end.
-- Bridged calls get a no-op `progress` and stand-in message ID, since the host offers plugins no way to update a hosted tool row.
-  - `approve` shows no waiting card, though the phone prompt still appears.
-  - The `terminal` popup keeps question styling, without its red tint or highlighted command.
-- MCP cancel notifications are ignored.
-- The tool-row rewrite finds Gemini messages through `ctx.session.context`, which loads from the latest compaction boundary.
-  - Gemini rows behind another model's native compaction window would be missed; native compaction is not configured today.
-
 ## Guard
 
 `guard/server.ts` denies recognized shell Grok launches and OpenCode API calls.
-The shared tool checks live in `guard/review.ts`, called from `tool.execute.before` and by the [Gemini](#gemini) plugin.
-For agents outside the read-only set, the credential gate covers recognized Claude `.credentials.json`, OpenCode `auth.json`, `service[-…].json`, and `opencode.db[-wal|-shm]`, and `agy`'s profile outside `antigravity-cli/brain` in shell arguments, native `read`, `write`, and `edit`, and `grep` pointed directly at a file.
+Tool checks live in `guard/review.ts`, called from `tool.execute.before`.
+For agents outside the read-only set, the credential gate covers recognized Claude `.credentials.json`, OpenCode `auth.json`, `service[-…].json`, and `opencode.db[-wal|-shm]` in shell arguments, native `read`, `write`, and `edit`, and `grep` pointed directly at a file.
 Native checks expand `~`, resolve relative paths against the session directory, and check realpaths.
 Shell checks also resolve literal operands and redirect targets against the command's cwd and every literal `cd`/`chdir`/`pushd` destination, checking realpaths only for credential-like basenames; variables, globs, substitutions, and runtime-built paths are not resolved.
 Credential basenames used as text can also reject when resolved against those candidate directories.
@@ -513,9 +425,8 @@ Program-running Git options and credential checks still apply.
 The pattern checks are guardrails; cage supplies the kernel sandbox and trusts the scratch path the guard computes.
 
 For read-only agents, `paths.ts` supplies one hide inventory for cage and native `read`, `grep`, `glob`, and file-backed `diagram` checks; the uncaged credential gate uses the narrower set in `policy.ts`.
-The inventory hides `agy`'s profile whole and keeps `antigravity-cli/brain` readable (`kept`, passed to cage via `--keep`).
 Native checks walk symlinks hop by hop and refuse hidden paths, `/proc`, `/sys`, `/dev`, and every session's scratch `tmp/` or `cache/`; recursive searches also refuse home and roots containing scratch `tmp/` or `cache/`.
-For every agent, including Gemini's bridged calls, `guard/server.ts` wraps `grep` and `glob` to drop results under this hide inventory by lexical path or realpath, so searches may start above hidden paths.
+For every agent, `guard/server.ts` wraps `grep` and `glob` to drop results under this hide inventory by lexical path or realpath, so searches may start above hidden paths.
 When screening drops truncated results, reruns stop after 3 rounds or a 30-second budget and return the screened results marked truncated.
 Read scratch `tmp/` or `cache/` files through the shell, or copy them to new names at the scratch root for native reads; overwriting an existing root file fails.
 An inventory entry that cannot be resolved or listed is hidden as a whole subtree; a symlink beneath an unlistable or unresolvable hide is not followed.
@@ -529,7 +440,6 @@ Guard also adds `tools.web.fetch` (`web_fetch`), a pinned Code Mode tool that ru
 It asks the `webfetch` permission, and the `evaluate` hook admits a read-only agent's `webfetch` request only when its metadata is the object guard passed to `assert`.
 The request's source can't separate it from a global `fetch()`, because Code Mode shows every request from inside a script under the `execute` call's ID.
 An "always" reply re-evaluates other pending requests from copies of their metadata, so a pending guard fetch is not approved with them and keeps waiting for its own answer; today's rules allow `webfetch`, so none ask.
-The [Gemini](#gemini) bridge leaves `web_fetch` out, since Gemini lanes can't run Code Mode and call `webfetch` directly.
 
 Read-only shell and `x` calls append request and return records to `~/.local/state/opencode/scratch/runs.jsonl`, keyed by call and session IDs.
 Return records contain tool status, not process exit codes; the index is not proof of command success.
@@ -725,7 +635,7 @@ Only top-level sessions can call it or be tagged; `sessionID` defaults to the ca
 It validates the ref against available models and starts no turn; send mail to wake the session.
 Only top-level sessions can call it; it refuses child sessions and other sessions flagged `REFUSALS`.
 
-The `sessions` RPC's `models` method returns the `picks` with default `variant` and `variants` from the model list, leaving out a pick whose default is unlisted or that has more than eight variants.
+The `sessions` RPC's `models` method returns the `picks` from `sessions/picks.ts` with default `variant` and `variants` from the model list, leaving out a pick whose default is unlisted or that has more than eight variants.
 Each pick's `label` is its short label from `picks`.
 Its `setModel` method takes any listed model and switches to the model's default when `variant` is omitted.
 For the `claude` pool, it ranks only the main accounts that list the model and variant, by the same headroom rule as `ctrl+m`.
@@ -735,6 +645,8 @@ Its `catalog` method returns every listed model for the phone's search, with the
 It caps the list at 200 entries, replaces an invalid name with the model ID, and sends no variants for a model with more than eight.
 Its `context` method returns `{tokens, limit}` for up to 200 roots, as the statusline measures them, with `limit` fixed at the 400K root scale; roots with no measured turn are left out.
 All four read the model list of the location the request names in `location[directory]`.
+
+`sessions/legacy-gemini.ts` flattens `providerExecuted` tool calls and results from historical `gemini` assistant turns into `[tool call]` and `[tool result]` text on `context`, `compaction`, and `generate`, leaving other providers' hosted tools untouched so those sessions still replay until compacted or archived.
 
 ### Parking
 
@@ -769,7 +681,7 @@ Each metadata update replaces the whole map, so writers spread it (`{ ...metadat
 A set needs `why`, `next`, and `wake` and replaces any earlier park; they are optional only because `clear: true` shares the input.
 Clearing an unparked session writes nothing.
 A set stores `time.at` given as an ISO string or ms as ms, and `resume` defaults to true for `usage` and `council`.
-It rejects an unknown usage provider ID or one with no weekly window, a council seat that is not a `provider/model` ref, and a `blocked.on` that is not another existing top-level session or is flagged `REFUSALS`.
+It rejects an unknown usage provider ID or one with no weekly window, a council seat that is not an available chat `provider/model` ref, and a `blocked.on` that is not another existing top-level session or is flagged `REFUSALS`.
 Only top-level sessions can call it or be parked; it refuses closed, archived, and research sessions, and other sessions flagged `REFUSALS`.
 
 `tools.opencode.parked` takes `{ kind?, due? }` and returns `{ rows }`, each `{ id, title, directory, park, due, because }`, where `because` is one line PM can relay.
@@ -781,7 +693,8 @@ Due rules by kind:
 - **usage:** due on overclock, or when every current weekly window of the provider is `spare`.
   - A window without a verdict counts as not spare.
   - Each Anthropic account is its own usage provider, so the record names one account's ID.
-- **council:** due when every seat has a current usage reading and none is capped, by `lanes/pick.ts`'s `spent`.
+- **council:** due when every seat is an available chat model and every tracked seat has current usage and is uncapped, by `lanes/pick.ts`'s `spent`.
+  - Untracked providers such as `google-ai-plan` count as open.
 - **blocked:** due when the blocker is closed or no longer exists.
 - **qa:** `desk` is due while the Hyprland desktop is unlocked; `phone` is never due here and shows on the phone's Parked list.
 - **check:** never due here; `because` says PM must run the command.

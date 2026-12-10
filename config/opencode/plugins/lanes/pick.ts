@@ -128,18 +128,26 @@ function cursor(ref: Ref) {
 const readers: Partial<Record<string, (ref: Ref) => Promise<Reading>>> = {
   [pool]: claude,
   [usageProviders.cursor.id]: cursor,
-  [usageProviders.gemini.id]: (ref) => windowed(usageProviders.gemini, ref, ["H", "W"]),
   [usageProviders.xai.id]: (ref) => windowed(usageProviders.xai, ref, ["W"]),
   [usageProviders.openai.id]: (ref) => windowed(usageProviders.openai, ref, []),
   [usageProviders.opencodeGo.id]: (ref) => windowed(usageProviders.opencodeGo, ref, []),
 };
 
-export async function spent(seat: string) {
+export function unavailable(models: Parameters<typeof missing>[0], ref: Ref) {
+  const view =
+    ref.providerID === pool
+      ? models.map(({ providerID, id, variants }) => ({ providerID: pooled(providerID), id, variants }))
+      : models;
+  return missing(view, ref);
+}
+
+export async function spent(seat: string, models: Parameters<typeof missing>[0]) {
   const ref = Model.Ref.parse(seat);
+  const why = unavailable(models, ref);
+  if (why) return why;
   const providerID = pooled(ref.providerID);
   const reading = await readers[providerID]?.({ ...ref, providerID });
-  if (!reading) return `${providerID} has no usage reading`;
-  return reading.spent ?? reading.unsure;
+  return reading?.spent ?? reading?.unsure;
 }
 
 function chosen({ ref, room, notes }: Reading, lead: readonly string[] = []): Chosen {
@@ -239,8 +247,7 @@ export async function pick(
   { model, card, resume }: Launch,
   models: readonly Listed[],
 ): Promise<Resolved | { error: string }> {
-  const view = models.map(({ providerID, id, variants }) => ({ providerID: pooled(providerID), id, variants }));
-  const absent = (ref: Ref) => missing(ref.providerID === pool ? view : models, ref);
+  const absent = (ref: Ref) => unavailable(models, ref);
   const asked = model ?? card?.token;
   let ref: Ref | undefined;
   if (asked) {
