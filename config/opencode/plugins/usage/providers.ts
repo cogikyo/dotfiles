@@ -30,7 +30,7 @@ export const usageProviders = {
   },
   colab: {
     id: "colab",
-    label: "Colab",
+    label: "Gemini",
     staleAfterMS: 10 * 60_000,
     overclock: false,
     placeholders: ["C"],

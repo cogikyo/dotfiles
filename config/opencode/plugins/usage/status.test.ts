@@ -151,7 +151,7 @@ test("usage.status returns all 8 entries with windows, units, projections, and d
   });
   expect(byID.get("colab")).toEqual({
     id: "colab",
-    label: "Colab",
+    label: "Gemini",
     fresh: true,
     fetchedAt: new Date(BASE).toISOString(),
     ageMS: 0,
