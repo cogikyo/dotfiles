@@ -433,7 +433,7 @@ Each check goes through `ctx.permission.assert`, applying the lane agent's rules
 
 Calls refused at approval (such as permission-rule denials or approval-time changes the hook cannot see) are answered `reject_once`, and after `agy` ends its turn, `agy/model.ts` sends the refusal reasons back as a follow-up prompt.
 At most two follow-ups run per turn, and their output adds to the turn's total; after that, the turn ends with the last reasons shown.
-A plain user decline ends the stream as declined without a follow-up, as does dismissing a form that a bridged tool such as `terminal` opens.
+A plain user decline of an `agy` tool call ends the stream as declined without a follow-up.
 When guard rewrites a call (folding a leading `cd` or resolving a confined `read_file` `Path` to its realpath), `agy/hook.ts` returns that `overwrite` and writes a marker under `cages/<toolCallId>` in the profile directory.
 `agy/gate.ts` refuses a call with separate messages when guard requires a rewrite and the marker is missing, or when the marker differs from what guard requires, including a marker for a call guard no longer rewrites.
 After 8 seconds, `agy/hook.ts` falls back to `force_ask` so `agy/gate.ts` still judges the call.
@@ -456,13 +456,13 @@ When `agy` calls a bridged tool, the call ends the OpenCode step, and OpenCode r
 `agy/gate.ts` approves the call's ACP permission request and matches the MCP call to it on exact arguments, ignoring the `toolSummary` field `agy` adds.
 `agy/turn.ts` then streams an ordinary tool call under the OpenCode tool name and ends the step with `tool-calls`, while the `agy` process holds the MCP call open.
 OpenCode runs the call as it runs any model's: permission rules and prompts, `execute.before` and `execute.after` hooks with guard's review and input repair, progress updates, and declines.
-Bridged rows therefore carry plain tool names and their metadata, so plugins that read rows, such as [Compact](#compact) and [Question](#question), handle them as they handle Opus rows.
+Bridged rows carry plain tool names and metadata, so plugins that read rows, such as [Compact](#compact) and [Question](#question), handle them like native rows.
 The next step's request carries the result, and the waiting `agy` process gets it as the MCP answer and streams the rest of the turn.
 Messages OpenCode adds after the result, such as a steered user message, follow it in that answer after a note.
-`agy` makes MCP calls one at a time, so each bridged call takes its own step.
+Each bridged call takes its own step, and a second call made while one waits gets a retry message.
 
 `agy` fails an MCP call after 3 minutes, and MCP progress notifications do not extend that limit.
-When a result has not come back within 170 seconds, as when a permission prompt or `approve` waits on the user, `agy/turn.ts` cancels the `agy` turn.
+When a result takes over 170 seconds, as when a prompt or `approve` waits on the user, `agy/turn.ts` cancels the `agy` turn.
 The next request resumes the `agy` session in a new process and sends the late results as text before any new user messages.
 That path also delivers results after an OpenCode restart.
 When OpenCode stops running a session whose turn still waits, as after a decline or a stop, `agy/server.ts` cancels that turn on the session's next `session.execution.*` or `session.deleted` event.

@@ -29,13 +29,11 @@ Each model's first line sets its default effort; Effort and Agents say when to l
      - It can get eager to refactor from light suggestions, so cap scope in the brief.
    - It runs through a bridge that forwards its agent prompt and instructions.
      - It gets OpenCode's tools, including forms, mail, `terminal`, delegation, and Code Mode `execute`.
-     - The bridge runs its tools itself, so some OpenCode tool handling skips them.
+     - OpenCode runs those calls as for Opus, with the same hooks and permissions.
+     - Its own file and shell tools skip some of that handling.
        - Its edits skip the formatter, so name the format command in its brief.
        - Its reads skip nearby `AGENTS.md` files, so name the local ones in its brief.
-       - A declined permission ends its turn as completed, so check what it finished.
-       - As a root session, it queues no compaction when a workflow ends.
-       - Its `approve` calls show no waiting card, though the phone prompt still appears.
-       - Its sent mail is missing from its mail ledger, so checkpoints list answered asks as owed.
+       - A declined call ends its turn as completed, so check what it finished.
      - The bridge is still new, so tools and delegation may misbehave for a while.
        - Report each problem right away so the bridge gets fixed.
    - Its prose runs wordy, but does get the picture, good for first drafts to get things right.
