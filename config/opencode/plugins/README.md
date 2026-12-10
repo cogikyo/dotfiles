@@ -455,6 +455,8 @@ When `agy` calls a bridged tool, `gemini/gate.ts` matches the approved permissio
 It then runs guard's review on the raw input in a `gemini/hook.ts --check` process with the same refusals, decodes it with the tool's schema, and runs the tool as the lane's session and agent.
 Before decoding, `gemini/tools.ts` drops an empty `model` or `sessionID` from `subagent` input, as the host's `execute.before` hook does for native calls, because a direct call skips that hook.
 For the same reason, it adds a bridged `question` call's ID to `question/asked.ts`, so the [Question](#question) form queues until the turn ends.
+Bridged calls and native permission checks run under the step's assistant message ID, which `gemini/server.ts` takes from the session's next `session.step.started` event after a `primary` request starts.
+The gate refuses a call when that ID has not arrived within 30 seconds of the call, and refuses every call in compaction, title, and generate requests, which have no assistant message.
 The tool's result `metadata` goes out as Gemini provider metadata on the `tool-result`, which the host stores in the tool part's `native.metadata`; `question/check.ts` reads a bridged `terminal`'s `choice` there.
 Text output over 8 KiB is written to `~/.local/state/opencode/scratch/<session-id>/output/<call-id>.txt`, returning the head and path within 8 KiB.
 Each turn budgets 180,000 UTF-8 bytes for prompt text because `agy` truncates the wrapped message at 192,000 bytes.
@@ -479,7 +481,7 @@ Known gaps:
   - Guard hides and denies that profile for every agent, except `antigravity-cli/brain`, where `agy` saves overflowed tool output that lanes read back.
 - Bridged and pasted images are not resized.
 - Bridged calls skip the host's `execute.after` hooks, so a Gemini root session gets no automatic compaction queued at workflow end.
-- Bridged calls get a no-op `progress` and stand-in message ID, since the host offers plugins no way to update a hosted tool row.
+- Bridged calls get a no-op `progress`, since the host offers plugins no way to update a hosted tool row.
   - `approve` shows no waiting card, though the phone prompt still appears.
   - The `terminal` popup keeps question styling, without its red tint or highlighted command.
 - MCP cancel notifications are ignored.

@@ -70,6 +70,7 @@ async function setupHooks() {
     permission: { hook: async () => undefined },
     provider: { transform: async () => undefined },
     aisdk: { hook: async () => undefined },
+    event: { subscribe: async function* () {} },
   };
 
   const setup = Reflect.get(plugin, "setup");

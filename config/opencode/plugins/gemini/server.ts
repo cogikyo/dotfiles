@@ -1,4 +1,5 @@
 import { Plugin, Provider } from "@opencode/plugin";
+import { Effect, Fiber } from "effect";
 import { binary } from "./agy.ts";
 import { holds, type Owner } from "./gate.ts";
 import { flatten, hosted } from "./history.ts";
@@ -6,10 +7,49 @@ import { Gemini } from "./model.ts";
 import { catalog } from "./tools.ts";
 
 const id = Provider.ID.make("gemini");
+const STEPS = Symbol.for("opencode.gemini.steps");
+
+type Waiter = (message: string | undefined) => void;
+
+// A cached model keeps the plugin copy that built it across reloads, so every copy feeds one registry.
+function waiters() {
+  const host = globalThis as typeof globalThis & { [STEPS]?: Map<string, Waiter> };
+  return (host[STEPS] ??= new Map());
+}
+
+export function step(session: string, signal: AbortSignal): Promise<string | undefined> {
+  if (signal.aborted) return Promise.resolve(undefined);
+  const waiting = waiters();
+  waiting.get(session)?.(undefined);
+  return new Promise((resolve) => {
+    const end = () => settle(undefined);
+    const settle: Waiter = (message) => {
+      if (waiting.get(session) === settle) waiting.delete(session);
+      signal.removeEventListener("abort", end);
+      resolve(message);
+    };
+    waiting.set(session, settle);
+    signal.addEventListener("abort", end, { once: true });
+  });
+}
+
+export function started(session: string, message: string) {
+  waiters().get(session)?.(message);
+}
 
 export default Plugin.define({
   id,
   async setup(ctx) {
+    const fiber = Fiber.getCurrent();
+    if (!fiber) throw new Error("gemini: setup started outside the plugin fiber");
+    const log = Effect.runForkWith(fiber.context);
+    const controller = new AbortController();
+    (async () => {
+      for await (const event of ctx.event.subscribe({ types: ["session.step.started"], signal: controller.signal }))
+        started(event.data.sessionID, event.data.assistantMessageID);
+    })().catch((error: unknown) => {
+      if (!controller.signal.aborted) log(Effect.logError("gemini: step watch failed", { error: String(error) }));
+    });
     const seen = new Map<string, number>();
     const locate = async (owner: string | undefined, agent: string | undefined): Promise<Owner> => {
       const session =
@@ -20,6 +60,7 @@ export default Plugin.define({
       "model.request",
       (event) => {
         event.headers["x-opencode-agent"] = event.agent;
+        event.headers["x-opencode-kind"] = event.kind;
       },
       { providerID: id },
     );
@@ -60,11 +101,13 @@ export default Plugin.define({
               permission: ctx.permission,
               locate,
               catalog: (owner, offered) => catalog(ctx, owner, offered),
+              step,
               seen,
             }),
         };
       },
       { providerID: id },
     );
+    return () => controller.abort();
   },
 });

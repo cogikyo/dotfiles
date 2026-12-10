@@ -23,6 +23,7 @@ export type Setup = {
   permission: Plugin.Context["permission"];
   locate: (owner: string | undefined, agent: string | undefined) => Promise<Owner>;
   catalog: (owner: Owner, offered: ReadonlySet<string>) => Promise<Map<string, Tool>>;
+  step: (session: string, signal: AbortSignal) => Promise<string | undefined>;
   seen: Map<string, number>;
 };
 
@@ -47,11 +48,14 @@ export class Gemini implements LanguageModelV3 {
 
   async doStream(options: LanguageModelV3CallOptions): Promise<LanguageModelV3StreamResult> {
     const owner = options.headers?.["x-opencode-session-id"];
+    const primary = options.headers?.["x-opencode-kind"] === "primary";
     const effort = options.providerOptions?.gemini?.effort;
     const conversation = plan(options.prompt, owner);
     const subagent = options.tools?.find((tool) => tool.name === "subagent");
     const offered = new Set(options.tools?.map((tool) => tool.name));
     const located = await this.setup.locate(owner, options.headers?.["x-opencode-agent"]);
+    const ended = new AbortController();
+    const message = primary && located.session ? this.setup.step(located.session, ended.signal) : undefined;
     let session: Session | undefined;
     let gate: Gate | undefined;
     let cancelled = false;
@@ -62,7 +66,13 @@ export class Gemini implements LanguageModelV3 {
         };
         emit({ type: "stream-start", warnings: [] });
         const transcript = new Transcript(emit);
-        const judge = new Gate(this.setup.permission, located, transcript, () => this.setup.catalog(located, offered));
+        const judge = new Gate(
+          this.setup.permission,
+          located,
+          transcript,
+          () => this.setup.catalog(located, offered),
+          message,
+        );
         gate = judge;
         try {
           const known = conversation.known;
@@ -79,7 +89,6 @@ export class Gemini implements LanguageModelV3 {
             },
           );
           transcript.meta = conversation.meta(session.id);
-          judge.message = session.id;
           await session.configure(this.modelId, typeof effort === "string" ? effort : undefined);
           if (cancelled) return session.kill();
           const first = await session.prompt(await spilled(session, conversation, located));
@@ -101,10 +110,13 @@ export class Gemini implements LanguageModelV3 {
           await judge.stop();
           session?.kill();
           if (!cancelled) controller.error(error);
+        } finally {
+          ended.abort();
         }
       },
       cancel: async () => {
         cancelled = true;
+        ended.abort();
         await gate?.stop();
         await session?.cancel();
       },

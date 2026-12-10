@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { Gate } from "./gate.ts";
+import { started, step } from "./server.ts";
+import { Transcript } from "./transcript.ts";
 
 const pluginsDir = path.resolve(import.meta.dir, "..");
 const repoRoot = path.resolve(pluginsDir, "../../..");
@@ -66,24 +69,34 @@ async function runHook(id: string, name: string, args: Record<string, unknown>) 
 
 const driverBody = `
 let rejectPermission = false;
+const sources: { messageID: string; id: string }[] = [];
 const permission = {
-  assert: async () => {
+  assert: async (input: { source: { messageID: string; id: string } }) => {
+    sources.push(input.source);
     if (rejectPermission) throw new Error("denied by policy");
   },
   list: async () => [],
   reply: async () => {},
 } as unknown as ConstructorParameters<typeof Gate>[0];
 
+const contexts: { messageID: string }[] = [];
 const noopCatalog = async () =>
   new Map([
     [
       "grep",
-      { name: "grep", description: "grep", input: {}, execute: async () => ({ content: "ok", output: "ok" }) },
+      {
+        name: "grep",
+        description: "grep",
+        input: {},
+        execute: async (_input: unknown, context: { messageID: string }) => {
+          contexts.push(context);
+          return { content: "ok", output: "ok" };
+        },
+      },
     ],
   ]) as unknown as Awaited<ReturnType<ConstructorParameters<typeof Gate>[3]>>;
 
-const gate = new Gate(permission, owner, new Transcript(() => {}), noopCatalog);
-gate.message = "msg_test";
+const gate = new Gate(permission, owner, new Transcript(() => {}), noopCatalog, Promise.resolve("msg_test"));
 const callFor = (id: string, cmd = "echo ok") => ({
   sessionUpdate: "tool_call",
   toolCallId: id,
@@ -143,6 +156,21 @@ const readFor = (id: string) => ({
 });
 const plainReadAllowed = await gate.judge(readFor("call_8"));
 gate.take();
+const plainReadSources = sources.filter((source) => source.id === "call_8");
+
+const plainGrep = { pattern: "Dotfiles", path: path.join(owner.directory, "AGENTS.md") };
+const bridge = (id: string) => ({ sessionUpdate: "tool_call", toolCallId: id, name: "mcp_opencode_grep", rawInput: plainGrep });
+const plainGrepApproved = await gate.judge(bridge("call_11"));
+const plainGrepResult = await gate.call("grep", plainGrep);
+const plainGrepContexts = contexts.map((context) => context.messageID);
+
+const unstamped = new Gate(permission, owner, new Transcript(() => {}), noopCatalog, undefined);
+const unstampedReadAllowed = await unstamped.judge(readFor("call_12"));
+const unstampedReadReason = unstamped.take().join("\\n");
+const unstampedGrepApproved = await unstamped.judge(bridge("call_13"));
+const unstampedGrepReason = unstamped.take().join("\\n");
+await unstamped.call("grep", plainGrep);
+const unstampedGrepRan = contexts.length !== plainGrepContexts.length;
 writeFileSync(path.join(cages, "call_9"), JSON.stringify({ Path: "/etc/hostname" }));
 const unexpectedAllowed = await gate.judge(readFor("call_9"));
 const unexpectedReason = gate.take().join("\\n");
@@ -173,6 +201,15 @@ console.log(
     bridgedEditBlocked: Boolean(bridgedResult.isError),
     bridgedReason,
     plainReadAllowed,
+    plainReadSources,
+    plainGrepApproved,
+    plainGrepFailed: Boolean(plainGrepResult.isError),
+    plainGrepContexts,
+    unstampedReadRefused: !unstampedReadAllowed,
+    unstampedReadReason,
+    unstampedGrepRefused: !unstampedGrepApproved,
+    unstampedGrepReason,
+    unstampedGrepRan,
     unexpectedRefused: !unexpectedAllowed,
     unexpectedReason,
     unreadableRefused: !unreadableAllowed,
@@ -247,10 +284,69 @@ describe("gemini caged shell handshake", () => {
     expect(result.bridgedEditBlocked).toBe(true);
     expect(String(result.bridgedReason)).toContain("hidden from read-only agents");
     expect(result.plainReadAllowed).toBe(true);
+    expect(result.plainReadSources).toEqual([{ type: "tool", messageID: "msg_test", id: "call_8" }]);
+    expect(result.plainGrepApproved).toBe(true);
+    expect(result.plainGrepFailed).toBe(false);
+    expect(result.plainGrepContexts).toEqual(["msg_test"]);
+    expect(result.unstampedReadRefused).toBe(true);
+    expect(String(result.unstampedReadReason)).toContain("no assistant message for this request");
+    expect(result.unstampedGrepRefused).toBe(true);
+    expect(String(result.unstampedGrepReason)).toContain("no assistant message for this request");
+    expect(result.unstampedGrepRan).toBe(false);
     expect(result.unexpectedRefused).toBe(true);
     expect(String(result.unexpectedReason)).toContain("rewrote this call differently than guard requires now");
     expect(result.unreadableRefused).toBe(true);
     expect(result.brokenCheckerRefused).toBe(true);
     expect(String(result.brokenCheckerReason)).toContain("guard check failed");
   });
+});
+
+describe("gemini step message", () => {
+  test("resolves a waiter with its own session's next step and ends it with its request", async () => {
+    const mine = step("ses_mine", new AbortController().signal);
+    let settled: string | undefined = "pending";
+    void mine.then((message) => (settled = message));
+    started("ses_other", "msg_other");
+    await Bun.sleep(0);
+    expect(settled).toBe("pending");
+    started("ses_mine", "msg_mine");
+    expect(await mine).toBe("msg_mine");
+
+    const ended = new AbortController();
+    const dropped = step("ses_mine", ended.signal);
+    ended.abort();
+    expect(await dropped).toBeUndefined();
+  });
+});
+
+describe("gemini gate stop", () => {
+  test("settles a bridged call stopped while it waits for the step", async () => {
+    let ran = false;
+    const grep = {
+      id: "grep",
+      execute: async () => {
+        ran = true;
+        return { output: "ok" };
+      },
+    };
+    const owner = { session: "ses_stop", agent: "build/general", directory: repoRoot };
+    const permission = {} as ConstructorParameters<typeof Gate>[0];
+    const gate: Gate = new Gate(
+      permission,
+      owner,
+      new Transcript(() => {}),
+      async () => {
+        await gate.stop();
+        return new Map([["grep", grep]]) as unknown as Awaited<ReturnType<ConstructorParameters<typeof Gate>[3]>>;
+      },
+      new Promise<never>(() => {}),
+    );
+    const input = { pattern: "stop" };
+    const call = { sessionUpdate: "tool_call", toolCallId: "call_stop", name: "mcp_opencode_grep", rawInput: input };
+    expect(await gate.judge(call)).toBe(true);
+    const result = await gate.call("grep", input);
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([{ type: "text", text: "The user declined this tool call" }]);
+    expect(ran).toBe(false);
+  }, 1_000);
 });
