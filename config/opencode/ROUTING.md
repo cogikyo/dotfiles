@@ -172,7 +172,6 @@ It's a fast, cheap lead, not the source of truth, so read what it points at befo
 ### ㊌Build
 
 Builders write in their own lanes and run uncaged: shell, network, and edits.
-`build/general` can stand in for a scout, reviewer, or verifier that hits its sandbox.
 Its brief points it at that agent's prompt for the lens, and says whether it may write.
 Building depends most on context, so the orchestrator picks per task from these defaults.
 
@@ -189,6 +188,7 @@ A strong first draft can save a redesign, so suggesting it otherwise is fine.
 If the user requested Fable and it's unavailable, wait.
 
 - `build/general`: the default, for a bounded task you already understand, at `high`.
+  - General can stand in for a scout, reviewer, or verifier that hits its sandbox.
 - `build/scribe`: prose, docs, and comments, even inside a larger build, often at `medium`.
   - Opus follows the prose rules best.
   - For a large document, Neon can draft and Opus then cuts it down.
