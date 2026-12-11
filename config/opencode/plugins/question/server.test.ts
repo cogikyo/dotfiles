@@ -3,11 +3,27 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { DateTime, Effect, Logger, Scope } from "effect";
+import { Tool } from "@opencode/schema/tool";
+import { DateTime, Effect, Exit, Logger, Scope } from "effect";
+import { asked } from "./asked.ts";
 import { marker, type Turn } from "./check.ts";
 import plugin from "./server.ts";
 
-type Message = Turn["messages"][number];
+type TestPart = NonNullable<Turn["messages"][number]["content"]>[number] & {
+  readonly state?: {
+    readonly status: string;
+    readonly input?: Readonly<Record<string, unknown>>;
+    readonly content?: readonly { readonly type: string; readonly text?: string }[];
+    readonly metadata?: Readonly<Record<string, unknown>>;
+  };
+};
+type Message = Omit<Turn["messages"][number], "content"> & {
+  readonly content?: readonly TestPart[];
+  readonly skills?: readonly { readonly id: string; readonly name: string }[];
+  readonly skill?: string;
+  readonly name?: string;
+  readonly status?: string;
+};
 type Note = { readonly text: string; readonly metadata?: Record<string, unknown>; readonly resume?: boolean };
 type Hook = (event: unknown) => Effect.Effect<unknown>;
 type Execute = (input: unknown, context: unknown) => Effect.Effect<{ readonly content: unknown }, unknown>;
@@ -37,6 +53,35 @@ const queuedCall = (): Message => ({
     { type: "tool", name: "question", state: { status: "completed", content: [{ type: "text", text: RECEIPT }] } },
   ],
 });
+
+const makeQuestions = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({ question: `Question ${index + 1}?` }));
+
+const skillCall = (
+  name: string,
+  opts: { status?: string; tool?: string; via?: "metadata" | "native" } = {},
+): Message => {
+  const status = opts.status ?? "completed";
+  const tool = opts.tool ?? "skill";
+  const via = opts.via ?? "metadata";
+  return {
+    id: id(),
+    type: "assistant",
+    agent: "collab",
+    content: [
+      {
+        type: "tool",
+        name: tool,
+        ...(via === "native" ? { native: { metadata: { name } } } : {}),
+        state: {
+          status,
+          input: via === "metadata" ? { id: name } : {},
+          ...(via === "metadata" ? { metadata: { name } } : {}),
+        },
+      },
+    ],
+  };
+};
 
 function database(name: string, tables = true) {
   const file = path.join(dir, `${name}.db`);
@@ -138,11 +183,20 @@ async function load(world: World, module: { readonly default: typeof plugin } = 
   const run = <A>(effect: Effect.Effect<A, unknown>) => Effect.runPromise(effect.pipe(Effect.provide(logger)));
   return {
     idle: (background: readonly unknown[] = []) => run(hooks.get("experimental.idle")!({ sessionID, background })),
-    ask: async () => {
+    ask: async (count = 1) => {
       const callID = `call_${++seq}`;
       await run(hooks.get("execute.before")!({ tool: "question", id: callID }));
       const context = { sessionID, messageID: id(), id: callID };
-      return run(execute!({ questions: [{ question: "Push?" }] }, context));
+      return run(execute!({ questions: makeQuestions(count) }, context));
+    },
+    askExit: async (count: number) => {
+      const callID = `call_${++seq}`;
+      await run(hooks.get("execute.before")!({ tool: "question", id: callID }));
+      const context = { sessionID, messageID: id(), id: callID };
+      const exit = await Effect.runPromiseExit(
+        execute!({ questions: makeQuestions(count) }, context).pipe(Effect.provide(logger)),
+      );
+      return { callID, exit };
     },
   };
 }
@@ -282,5 +336,70 @@ describe("idle hook", () => {
     world.messages.push(user(), reply(ASK));
     await instance.idle();
     expect(world.notes).toEqual([]);
+  });
+});
+
+describe("question cap", () => {
+  test("allows up to 2 questions without recommended", async () => {
+    const world = host("cap-two");
+    const instance = await load(world);
+    world.messages.push(user());
+    expect(await instance.ask(2)).toEqual({ content: expect.stringMatching(/^Queued\./) });
+    await instance.idle();
+    expect(states(world)).toEqual(["answered"]);
+  });
+
+  test("rejects 3+ questions without recommended, clears asked, and allows a follow-up call", async () => {
+    const world = host("cap-refuse");
+    const instance = await load(world);
+    world.messages.push(user(), skillCall("workflow"), skillCall("recommended", { status: "error" }));
+    const { callID, exit } = await instance.askExit(3);
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(asked.has(callID)).toBe(false);
+    if (Exit.isFailure(exit)) {
+      const failure = exit.cause.reasons[0];
+      expect(failure?._tag).toBe("Fail");
+      if (failure?._tag === "Fail") {
+        expect(failure.error).toBeInstanceOf(Tool.Error);
+        if (failure.error instanceof Tool.Error) {
+          expect(failure.error.message).toContain("Ask at most 2 questions per turn (got 3)");
+          expect(failure.error.message).toContain("`recommended`");
+        }
+      }
+    }
+    expect(await instance.ask(2)).toEqual({ content: expect.stringMatching(/^Queued\./) });
+    world.messages.push(queuedCall(), reply(ASK));
+    await instance.idle();
+    expect(states(world)).toEqual(["answered"]);
+  });
+
+  test("allows 3+ questions when recommended loaded via skill tool, legacy native metadata, user attachment, or skill message", async () => {
+    const cases: [string, Message][] = [
+      ["skill-tool", skillCall("recommended")],
+      ["skill-native", skillCall("recommended", { via: "native" })],
+      ["legacy-mcp", skillCall("recommended", { tool: "mcp_opencode_skill", via: "native" })],
+      ["user-skills", { id: id(), type: "user", skills: [{ id: "recommended", name: "recommended" }] }],
+      ["skill-message", { id: id(), type: "skill", skill: "recommended", name: "recommended" }],
+    ];
+    for (const [label, message] of cases) {
+      const world = host(`cap-${label}`);
+      const instance = await load(world);
+      world.messages.push(user(), message);
+      expect(await instance.ask(3)).toEqual({ content: expect.stringMatching(/^Queued\./) });
+      await instance.idle();
+    }
+  });
+
+  test("rejects 3+ questions again after compaction drops recommended from context", async () => {
+    const world = host("cap-compacted");
+    const instance = await load(world);
+    world.messages.push(user(), skillCall("recommended"));
+    expect(await instance.ask(3)).toEqual({ content: expect.stringMatching(/^Queued\./) });
+    await instance.idle();
+
+    world.messages = [{ id: id(), type: "compaction", status: "completed" }, user()];
+    const { callID, exit } = await instance.askExit(4);
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(asked.has(callID)).toBe(false);
   });
 });

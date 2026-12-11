@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin/effect";
 import type { Session } from "@opencode/schema/session";
+import type { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Effect, Exit, Option, Predicate, Schema, Scope } from "effect";
 import * as store from "../mail/store.ts";
@@ -102,6 +103,39 @@ const dismissed = (cause: Cause.Cause<unknown>) =>
     (reason) => Cause.isDieReason(reason) && Predicate.isTagged(reason.defect, "QuestionTool.CancelledError"),
   );
 
+const LIMIT = 2;
+const RECOMMENDED = "recommended";
+
+const named = (value: unknown) =>
+  typeof value === "object" && value !== null && "name" in value ? value.name : undefined;
+
+const inputID = (value: unknown) =>
+  typeof value === "object" && value !== null && "id" in value ? value.id : undefined;
+
+const recommendedPart = (part: SessionMessage.AssistantContent) => {
+  if (part.type !== "tool" || part.state.status !== "completed") return false;
+  if (part.name === "skill") {
+    return (
+      part.state.metadata?.name === RECOMMENDED ||
+      inputID(part.state.input) === RECOMMENDED ||
+      named(part.native?.metadata) === RECOMMENDED
+    );
+  }
+  if (part.name === "mcp_opencode_skill") {
+    return named(part.native?.metadata) === RECOMMENDED || part.state.metadata?.name === RECOMMENDED;
+  }
+  return false;
+};
+
+const hasRecommended = (messages: readonly SessionMessage.Info[]) =>
+  messages.some((message) => {
+    if (message.type === "skill") return message.name === RECOMMENDED || message.skill === RECOMMENDED;
+    if (message.type === "user") {
+      return (message.skills ?? []).some((skill) => skill.name === RECOMMENDED || skill.id === RECOMMENDED);
+    }
+    return message.type === "assistant" && message.content.some(recommendedPart);
+  });
+
 const queued = new Map<string, Queued>();
 
 export default Plugin.define({
@@ -170,11 +204,23 @@ export default Plugin.define({
           tool.description = `${tool.description}\n${usage}`;
           delete tool.output;
           tool.execute = (input, context) =>
-            asked.delete(context.id)
-              ? queue(ask, input, context)
-              : Effect.raceFirst(ask(input, context), withdraw(file, context.sessionID)).pipe(
-                  Effect.map(({ content, metadata }) => ({ content, metadata })),
-                );
+            Effect.gen(function* () {
+              const queuedCall = asked.delete(context.id);
+              const count = Array.isArray(input?.questions) ? input.questions.length : 0;
+              if (count > LIMIT) {
+                const messages = yield* ctx.session.context({ sessionID: context.sessionID }).pipe(Effect.orDie);
+                if (!hasRecommended(messages)) {
+                  return yield* new Tool.Error({
+                    message: `Ask at most ${LIMIT} questions per turn (got ${count}). Load the \`recommended\` skill first before bundling more.`,
+                  });
+                }
+              }
+              return yield* queuedCall
+                ? queue(ask, input, context)
+                : Effect.raceFirst(ask(input, context), withdraw(file, context.sessionID)).pipe(
+                    Effect.map(({ content, metadata }) => ({ content, metadata })),
+                  );
+            });
         });
       });
 

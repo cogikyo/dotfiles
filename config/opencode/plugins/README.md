@@ -130,6 +130,8 @@ It queues only calls in the process-global set in `question/asked.ts`, which its
 The agent then writes its full reply as final text and ends the turn.
 An `experimental.idle` hook opens the real form below that reply, raced against the [Mail](#mail) parked-mail deadline.
 Questions stay short; the reply above the form carries the explanation.
+A call with more than 2 questions fails with `Ask at most 2 questions per turn` unless the session's context since its last compaction shows `recommended` loaded, through a completed skill tool call, a skill message, or a user skill attachment.
+A refused call leaves the queued set, so it never opens a form.
 Wrap built-in tools that open forms through the Effect API to keep the calling fiber's location; promise-API `editor.update` drops `form.created`'s location, so the popup never appears.
 
 `question/tui.ts` reports keypresses and pastes in a focused question form through `question.typed` RPC, at most once a second per session.
