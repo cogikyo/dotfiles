@@ -1,10 +1,16 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
+import { loaded } from "../collab/rules.ts";
 
 export const configRoot = path.resolve(import.meta.dirname, "..", "..");
 
 const rootFiles = ["AGENTS.md", "COLLAB.md", "ROUTING.md"];
 const maxLabel = 36;
+
+type Model = { id: string };
+type Turn = { type: string; model?: Model };
+type Agent = { id: string; mode?: string; hidden?: boolean; model?: Model };
+type Owner = { agent?: string; parentID?: string; model?: Model };
 
 export type Kind = "readme" | "agents" | "agent" | "skill" | "command" | "partial" | "markdown";
 
@@ -57,6 +63,19 @@ export function isConfigAgents(filePath: string) {
 
 export function isSubagent(filePath: string) {
   return (segmentsAfter(filePath, "agents", "agent")?.length ?? 0) > 1;
+}
+
+export function agentOf(session: Owner, agents: readonly Agent[]): Agent | undefined {
+  if (session.agent) return agents.find((agent) => agent.id === session.agent) ?? { id: session.agent };
+  if (session.parentID) return undefined;
+  const [first] = agents;
+  return first && first.mode !== "subagent" && !first.hidden ? first : undefined;
+}
+
+export function preview(session: Owner, agents: readonly Agent[], turns: readonly Turn[], root?: string) {
+  const agent = agentOf(session, agents);
+  const reply = turns.findLast((turn) => turn.type === "assistant")?.model;
+  return loaded(agent?.id, (session.model ?? agent?.model ?? reply)?.id, root);
 }
 
 export function label(roots: readonly string[], filePath: string, kind: Kind) {

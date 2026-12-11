@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { SYSTEM_IDENTITY } from "./claude-auth/transforms.js";
+import { Effect, Logger } from "effect";
+import { block, slot } from "../collab/rules.ts";
+import { SYSTEM_IDENTITY, transformBody } from "./claude-auth/transforms.js";
 import { type Draft, freezing, type Turn } from "./freeze.ts";
 
 const NOW = Date.parse("2026-12-09T12:00:00Z");
@@ -27,14 +29,20 @@ const description = (sent: Draft) => sent.tools?.[0]?.description;
 
 describe("freeze", () => {
   test("a cold request publishes only when committed", () => {
-    const freeze = freezing(() => {});
+    const freeze = freezing(
+      () => {},
+      () => {},
+    );
     freeze(draft("old", roster), turn("old"), NOW);
     const next = freeze(draft("new", roster), turn("new"), NOW + 1);
     expect(texts(next.draft)[1]).toBe("new");
   });
 
   test("a committed snapshot freezes prompt and roster while warm", () => {
-    const freeze = freezing(() => {});
+    const freeze = freezing(
+      () => {},
+      () => {},
+    );
     freeze(draft("old", roster), turn("old"), NOW).commit(NOW);
     const next = freeze(draft("new", "\n\nAvailable subagents:\n- other"), turn("new"), NOW + 1);
     expect(texts(next.draft)[1]).toBe("old");
@@ -42,7 +50,10 @@ describe("freeze", () => {
   });
 
   test("an older response cannot overwrite a newer commit", () => {
-    const freeze = freezing(() => {});
+    const freeze = freezing(
+      () => {},
+      () => {},
+    );
     const early = freeze(draft("one", roster), turn("one"), NOW);
     const late = freeze(draft("two", roster), turn("two"), NOW + 1);
     late.commit(NOW + 1);
@@ -51,7 +62,10 @@ describe("freeze", () => {
   });
 
   test("non-primary requests reuse a warm snapshot without writing it", () => {
-    const freeze = freezing(() => {});
+    const freeze = freezing(
+      () => {},
+      () => {},
+    );
     freeze(draft("old", roster), turn("old"), NOW).commit(NOW);
     const compaction = freeze(draft("new", roster), turn("new", "compaction"), NOW + 1);
     expect(texts(compaction.draft)[1]).toBe("old");
@@ -62,21 +76,179 @@ describe("freeze", () => {
   });
 
   test("an emptied roster keeps the held listing", () => {
-    const freeze = freezing(() => {});
+    const freeze = freezing(
+      () => {},
+      () => {},
+    );
     freeze(draft("old", roster), turn("old"), NOW).commit(NOW);
     expect(description(freeze(draft("old", undefined), turn("old"), NOW + 1).draft)).toBe(`Run a subagent.${roster}`);
   });
 
   test("a request without the verified agent prompt stays untouched", () => {
-    const freeze = freezing(() => {});
+    const freeze = freezing(
+      () => {},
+      () => {},
+    );
     freeze(draft("old", roster), turn("old"), NOW).commit(NOW);
     const sent = freeze(draft(undefined, roster), turn(undefined), NOW + 1).draft;
     expect(texts(sent)).toEqual([SYSTEM_IDENTITY, "default prompt", "# Your Model"]);
   });
 
   test("an expired snapshot refreshes", () => {
-    const freeze = freezing(() => {});
+    const freeze = freezing(
+      () => {},
+      () => {},
+    );
     freeze(draft("old", roster), turn("old"), NOW).commit(NOW);
     expect(texts(freeze(draft("new", roster), turn("new"), NOW + 60_000).draft)[1]).toBe("new");
+  });
+});
+
+const rules = (text: string) => block([{ label: "collab/opus.md", path: "", text }]) ?? "";
+const artifact = 'This session is attached to the artifact "site".';
+
+function ruled(text: string, options: { model?: string; joined?: boolean } = {}): Draft {
+  const system = [
+    { type: "text", text: SYSTEM_IDENTITY },
+    { type: "text", text: "prompt" },
+    { type: "text", text: "# Your Model" },
+    ...(options.joined ? [{ type: "text", text: artifact }] : []),
+    { type: "text", text },
+    { type: "text", text: "Drive is off." },
+  ];
+  return {
+    model: options.model ?? "claude-opus-5-5",
+    system,
+    tools: [],
+    messages: [{ role: "user", content: "hello" }],
+  };
+}
+
+function watched() {
+  const lines: unknown[] = [];
+  const shared: string[][] = [];
+  const logger = Logger.layer([Logger.make(({ message }) => lines.push(message))]);
+  const log = (effect: Effect.Effect<void>) => Effect.runSync(effect.pipe(Effect.provide(logger)));
+  return { lines, shared, freeze: freezing(log, (_turn, files) => shared.push(files)) };
+}
+
+const prefix = (sent: Draft) => {
+  const body = transformBody(JSON.stringify(sent));
+  if (typeof body !== "string") throw new Error("transformBody returned a non-string body");
+  return JSON.stringify(JSON.parse(body).messages[0].content);
+};
+
+const leaks = (sent: Draft) => sent.system.some((entry) => entry.text === slot) || prefix(sent).includes(slot);
+
+describe("collab model rules", () => {
+  test("an edited file keeps the held block while warm", () => {
+    const { freeze } = watched();
+    const first = freeze(ruled(rules("old")), turn("prompt"), NOW);
+    first.commit(NOW);
+    const sent = freeze(ruled(rules("new")), turn("prompt"), NOW + 1).draft;
+    expect(texts(sent)).toEqual(texts(first.draft));
+  });
+
+  test("a deleted file fills its slot so the moved prefix stays byte-identical", () => {
+    const { freeze } = watched();
+    const first = freeze(ruled(rules("old")), turn("prompt"), NOW);
+    first.commit(NOW);
+    const sent = freeze(ruled(slot), turn("prompt"), NOW + 1).draft;
+    expect(texts(sent)).toEqual(texts(first.draft));
+    expect(prefix(sent)).toBe(prefix(first.draft));
+  });
+
+  test("a block that joins while warm stays ahead of a deleted file", () => {
+    const { freeze } = watched();
+    freeze(ruled(rules("old")), turn("prompt"), NOW).commit(NOW);
+    const second = freeze(ruled(rules("old"), { joined: true }), turn("prompt"), NOW + 1);
+    second.commit(NOW + 1);
+    const third = freeze(ruled(slot, { joined: true }), turn("prompt"), NOW + 2).draft;
+    expect(texts(third).slice(3, 5)).toEqual([artifact, rules("old")]);
+    expect(prefix(third)).toBe(prefix(second.draft));
+  });
+
+  test("a block that joins while the file is gone keeps its order when the file returns", () => {
+    const { freeze } = watched();
+    freeze(ruled(rules("old")), turn("prompt"), NOW).commit(NOW);
+    const second = freeze(ruled(slot), turn("prompt"), NOW + 1);
+    second.commit(NOW + 1);
+    const third = freeze(ruled(slot, { joined: true }), turn("prompt"), NOW + 2);
+    third.commit(NOW + 2);
+    const fourth = freeze(ruled(rules("old"), { joined: true }), turn("prompt"), NOW + 3).draft;
+    expect(texts(third.draft).slice(3, 5)).toEqual([artifact, rules("old")]);
+    expect(prefix(fourth)).toBe(prefix(third.draft));
+    expect([second.draft, third.draft, fourth].some(leaks)).toBe(false);
+  });
+
+  test("a file added while warm stays out until the next cold point", () => {
+    const { freeze } = watched();
+    const first = freeze(ruled(slot), turn("prompt"), NOW);
+    first.commit(NOW);
+    const sent = freeze(ruled(rules("added")), turn("prompt"), NOW + 1).draft;
+    expect(texts(sent)).toEqual(texts(first.draft));
+    expect(prefix(sent)).toBe(prefix(first.draft));
+  });
+
+  test("the slot never reaches Anthropic", () => {
+    const { freeze } = watched();
+    const cold = freeze(ruled(slot), turn("prompt"), NOW);
+    expect(leaks(cold.draft)).toBe(false);
+    cold.commit(NOW);
+    expect(leaks(freeze(ruled(slot), turn("prompt"), NOW + 1).draft)).toBe(false);
+    expect(leaks(freeze(ruled(slot), turn("prompt", "title"), NOW + 2).draft)).toBe(false);
+    expect(leaks(freeze(ruled(slot), turn("prompt", "compaction"), NOW + 3).draft)).toBe(false);
+  });
+
+  test("a cold point captures fresh rules and reports the change", () => {
+    const { lines, freeze } = watched();
+    freeze(ruled(rules("old")), turn("prompt"), NOW).commit(NOW);
+    const expired = freeze(ruled(rules("new")), turn("prompt"), NOW + 60_000);
+    expect(texts(expired.draft)[3]).toBe(rules("new"));
+    expired.commit(NOW + 60_000);
+    expect(JSON.stringify(lines)).toContain('"parts":"rules"');
+    expect(texts(freeze(ruled(rules("newer")), turn("prompt"), NOW + 60_001).draft)[3]).toBe(rules("new"));
+  });
+
+  test("compaction requests keep their own rules while warm", () => {
+    const { freeze } = watched();
+    freeze(ruled(rules("old")), turn("prompt"), NOW).commit(NOW);
+    const compaction = freeze(draft("prompt", undefined), turn("prompt", "compaction"), NOW + 1).draft;
+    expect(texts(compaction).some((text) => text === rules("old"))).toBe(false);
+  });
+
+  test("a model switch is cold and drops the old model's block", () => {
+    const { freeze } = watched();
+    freeze(ruled(rules("old")), turn("prompt"), NOW).commit(NOW);
+    const switched = freeze(ruled(slot, { model: "gemini-4-neon" }), turn("prompt"), NOW + 1);
+    expect(texts(switched.draft)).toEqual([SYSTEM_IDENTITY, "prompt", "# Your Model", "Drive is off."]);
+  });
+});
+
+describe("sent model files", () => {
+  test("only the attempt that commits reports its files, even when empty", () => {
+    const { shared, freeze } = watched();
+    freeze(ruled(rules("old")), turn("prompt"), NOW).commit(NOW);
+    expect(shared).toEqual([["collab/opus.md"]]);
+    freeze(ruled(slot), turn("prompt"), NOW + 1);
+    const failover = freeze(ruled(slot), { ...turn("prompt"), account: "anthropic-cullyn" }, NOW + 2);
+    failover.commit(NOW + 2);
+    expect(shared).toEqual([["collab/opus.md"], []]);
+  });
+
+  test("a warm commit reports the held files, not the disk", () => {
+    const { shared, freeze } = watched();
+    freeze(ruled(rules("old")), turn("prompt"), NOW).commit(NOW);
+    freeze(ruled(slot), turn("prompt"), NOW + 1).commit(NOW + 1);
+    expect(shared).toEqual([["collab/opus.md"], ["collab/opus.md"]]);
+  });
+
+  test("non-primary and stale commits report nothing", () => {
+    const { shared, freeze } = watched();
+    const early = freeze(ruled(rules("old")), turn("prompt"), NOW);
+    freeze(ruled(slot), turn("prompt"), NOW + 1).commit(NOW + 1);
+    early.commit(NOW);
+    freeze(ruled(slot), turn("prompt", "compaction"), NOW + 2).commit(NOW + 2);
+    expect(shared).toEqual([[]]);
   });
 });

@@ -5,9 +5,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { Schema } from "effect";
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js";
+import { api as collab } from "../collab/rpc.ts";
+import { file as ruleFile } from "../collab/rules.ts";
 import { hover, Section } from "./section.tsx";
 import {
+  agentOf,
   configRoot,
   identity,
   isBuiltin,
@@ -17,6 +20,7 @@ import {
   isSubagent,
   kindOf,
   label,
+  preview,
 } from "./source.ts";
 
 type Context = Plugin.Context;
@@ -38,6 +42,7 @@ type Item = {
 
 const snapshots = "/tmp/opencode/skills";
 const heading = 1;
+const settle = 300;
 
 const Config = Schema.Struct({
   agents: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ system: Schema.optional(Schema.Unknown) }))),
@@ -90,12 +95,15 @@ function Sidebar(props: { context: Context; sessionID: string; prompts: Prompts 
   const session = () => props.context.data.session.get(props.sessionID);
   createEffect(() => {
     const location = session()?.location;
-    if (location && !props.context.data.location.skill.list(location))
-      void props.context.data.location.skill.sync(location);
+    if (!location) return;
+    const { skill, agent } = props.context.data.location;
+    if (!skill.list(location)) void skill.sync(location);
+    if (!agent.list(location)) void agent.sync(location);
   });
+  const sent = sentFiles(props);
   const list = createMemo(() => {
     const current = session();
-    return current ? items(props.context, current, props.prompts) : [];
+    return current ? items(props.context, current, props.prompts, sent()) : [];
   });
 
   const [box, setBox] = createSignal<BoxRenderable>();
@@ -136,6 +144,37 @@ function Sidebar(props: { context: Context; sessionID: string; prompts: Prompts 
   );
 }
 
+function sentFiles(props: { context: Context; sessionID: string }) {
+  const rpc = () => props.context.client.rpc(collab);
+  const [pulse, setPulse] = createSignal(0);
+  createEffect(() => {
+    const id = props.sessionID;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = rpc().events.on("changed", (event) => {
+      if (event.data.sessionID !== id) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => setPulse((count) => count + 1), settle);
+    });
+    onCleanup(() => {
+      off();
+      clearTimeout(timer);
+    });
+  });
+  const [files] = createResource(
+    () => ({
+      sessionID: props.sessionID,
+      directory: props.context.data.session.get(props.sessionID)?.location.directory,
+      pulse: pulse(),
+    }),
+    ({ sessionID: id, directory: dir }) =>
+      rpc()
+        .state({ sessionID: id }, dir ? { location: { directory: dir } } : undefined)
+        .then((state) => state.files)
+        .catch(() => undefined),
+  );
+  return () => files.latest;
+}
+
 function scrollbox(node: Renderable) {
   for (let parent = node.parent; parent; parent = parent.parent)
     if (parent instanceof ScrollBoxRenderable) return parent;
@@ -161,20 +200,36 @@ function Row(props: { context: Context; entry: Item }) {
   );
 }
 
-function items(context: Context, session: Session, prompts: Prompts) {
+function items(context: Context, session: Session, prompts: Prompts, sent: readonly string[] | undefined) {
   const roots = [
     ...new Set([session.location.directory, context.data.project.get(session.projectID)?.canonical]),
   ].filter((root): root is string => !!root);
   const pinned = new Map<string, Item>();
-  for (const file of pinnedFiles(context, session, prompts)) {
+  const agents = context.data.location.agent.list(session.location) ?? [];
+  for (const file of pinnedFiles(context, session, prompts, agentOf(session, agents)?.id)) {
     const key = identity(file);
     if (!pinned.has(key) && existsSync(file)) pinned.set(key, item(roots, { path: file, time: 0 }, false));
   }
+  const messages = context.data.session.message.list(session.id);
+  const rules = sent
+    ? sent.flatMap((entry) => {
+        const where = ruleFile(entry);
+        return where ? [{ label: entry, path: where, color: colors.cyan }] : [];
+      })
+    : preview(session, agents, messages).map((rule) => ({ label: rule.label, path: rule.path, color: colors.muted }));
+  for (const rule of rules)
+    pinned.set(identity(rule.path), {
+      path: rule.path,
+      label: rule.label,
+      icon: glyph.collab,
+      color: rule.color,
+      time: 0,
+      compacted: false,
+    });
 
   const skills = context.data.location.skill.list(session.location);
   const skill = (id: string) => skills?.find((entry) => entry.id === id);
   const reads = new Map<string, Item>();
-  const messages = context.data.session.message.list(session.id);
   const boundary = messages.findLastIndex((message) => message.type === "compaction" && message.status === "completed");
   messages.forEach((message, index) => {
     for (const load of loads(message, session.location.directory, skill)) {
@@ -194,7 +249,7 @@ function items(context: Context, session: Session, prompts: Prompts) {
   return [...pinned.values(), ...[...reads.values()].toSorted((left, right) => right.time - left.time)];
 }
 
-function pinnedFiles(context: Context, session: Session, prompts: Prompts) {
+function pinnedFiles(context: Context, session: Session, prompts: Prompts, agent: string | undefined) {
   const start = session.location.directory;
   const home = homedir();
   const stop = inside(home, start) ? home : (context.data.project.get(session.projectID)?.canonical ?? start);
@@ -203,8 +258,7 @@ function pinnedFiles(context: Context, session: Session, prompts: Prompts) {
     files.push(path.join(dir, "AGENTS.md"));
     if (dir === stop || dir === path.dirname(dir)) break;
   }
-  if (session.agent)
-    files.push(...(prompts[session.agent] ?? [path.join(configRoot, "agents", `${session.agent}.md`)]));
+  if (agent) files.push(...(prompts[agent] ?? [path.join(configRoot, "agents", `${agent}.md`)]));
   return files;
 }
 

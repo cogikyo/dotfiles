@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { Effect } from "effect";
+import { isBlock } from "../collab/rules.ts";
 import { SYSTEM_IDENTITY } from "./claude-auth/transforms.js";
 
 const LOSS_FLOOR = 10_000;
@@ -107,6 +108,7 @@ function systemLabel(entry: unknown) {
 function mergedLabel(text: string, index: number) {
   if (index === 0) return "agent";
   if (text.startsWith("# Your Model\n")) return "model";
+  if (isBlock(text)) return "collab-model";
   if (text.startsWith("Instructions from:") || text.includes("\nInstructions from:") || text.startsWith("<env>"))
     return "instructions";
   if (text.startsWith("Drive is ") || text.startsWith("Drive state is unavailable")) return "drive";

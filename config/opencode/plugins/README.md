@@ -383,18 +383,22 @@ On a main session's first turn, if its model is the agent or config default on C
 
 `anthropic/claude-auth/transforms.js` moves non-core system text to the first user message and keeps its cache breakpoint when fewer than four other breakpoints remain.
 
-`anthropic/freeze.ts` keeps each session's agent prompt and subagent roster as they were at its last cold point, so an edit to an agent or its config does not rewrite every warm cache.
+`anthropic/freeze.ts` keeps each session's agent prompt, subagent roster, and [Collab model block](#collab-model-files) as they were at its last cold point, so an edit to an agent or its config does not rewrite every warm cache.
 The agent prompt is the system entry equal to the agent's `system` text from `ctx.agent.get`, and the roster is the `Available subagents:` tail of the `subagent` tool description.
+The model block is the system entry that `collab/rules.ts` tags; when no file matches, a Collab request on a Claude account carries the `slot` placeholder in its place instead.
+While warm, a primary request's block or slot is replaced in place with the kept text, or removed when the cold point had no block, so the moved system text stays byte-identical even after another plugin's entry joins.
+The slot is stripped from every request before it is sent, and compaction and generate requests never carry the block or slot.
+Each committed primary request reports the files in the block it sent, even when that list is empty; see [Collab model files](#collab-model-files).
 A request is warm when the session's last kept primary request was sent less than the cache TTL ago and used the same account, wire model, agent, and first user message.
 Compaction rewrites the first user message to its `<conversation-checkpoint>`, so it ends the warm window.
 Warm requests send the kept copies, and a cold primary request sends the current text.
 Only a primary request with a 2xx response keeps its text and renews the window from its send time, and a late response never replaces a newer one's copies.
 Compaction and generate requests reuse warm copies without keeping text; title requests are untouched.
-So a warm session sees edits to `COLLAB.md`, `ROUTING.md`, agent bodies, agent descriptions, and subagent visibility only after its next cold point; permission rules still apply when a tool runs.
+So a warm session sees edits to `COLLAB.md`, `collab/<family>.md`, `ROUTING.md`, agent bodies, agent descriptions, and subagent visibility only after its next cold point; permission rules still apply when a tool runs.
 Known limitation: deleting an agent's `system` text while warm costs one cache write, because no prompt entry is left to replace.
 Failover to another account is a cold point, and main-session failover writes the new account's cache twice; see [usage caps and failover](anthropic/README.md#usage-caps-and-failover).
 The copies live in memory, so a server restart or a save of any `anthropic/` file refreshes each session once on its next request.
-The plugin logs `anthropic: prompt refreshed` with the cold `reason` and changed `parts` when a cold point changes kept text.
+The plugin logs `anthropic: prompt refreshed` with the cold `reason` and changed `parts` (`prompt`, `roster`, `rules`) when a cold point changes kept text; `rules` also counts a model block that appeared or went away.
 It logs `anthropic: agent prompt not in request` when a cold request has no entry equal to the agent's prompt, which then goes unkept.
 
 `anthropic/clearing.ts` adds `clear_tool_uses_20250919` to root-session primary requests: trigger at 150K input tokens, keep the latest five tool uses, and clear at least 50K tokens per batch.
@@ -406,6 +410,7 @@ Anthropic reports usage after clearing (probed live 2026-10-15), so native compa
 The plugin logs `anthropic: tool results cleared` with `sessionID`, `toolUses`, and `inputTokens` because V2 discards `applied_edits`.
 
 `anthropic/fingerprint.ts` hashes each tool, system, and moved system-text section of a primary request, and never logs prompt text.
+It labels the Collab model block `collab-model` in `changed`, apart from the host's `instructions` block.
 It logs `anthropic: prefix loss` when a response's cache read falls below half the session's previous primary prompt total, if that total reached 10K tokens.
 The entry carries both accounts, `gap` (seconds between the sends that got the two responses), the expected, read, and written tokens, cleared tool uses, dropped thinking blocks, and the `changed` sections, or `none` when every section matched.
 It logs `anthropic: thinking dropped` with counts by reason whenever a primary response's `input_transformations` reports dropped thinking blocks.
@@ -1244,9 +1249,36 @@ Files under `workflow/` divide the work by role:
 OpenTUI 0.9.9 hard-codes `-` in the private `MarkdownRenderable.updateList`, so the plugin wraps it and rewrites the markers afterward.
 An OpenTUI upgrade can rename that method or the `_doc` and `_shown` fields it reads; setup throws if `updateList` disappears.
 
+## Collab model files
+
+`collab/server.ts` adds per-model rules to Collab sessions from `config/opencode/collab/<family>.md`.
+On each `context` request whose agent is `collab`, it pushes one system entry with a section per matched file, headed `Instructions from: collab/<family>.md`.
+When nothing matches on a Claude account from `anthropic/accounts.ts`, it pushes the `slot` placeholder so the block's position survives a deleted file; `anthropic/freeze.ts` fills or strips it, and other providers never get it.
+Other agents, title, compaction, and generate requests get nothing.
+
+A file name is `<stem>.md` directly in `collab/`, with no slash, backslash, or control character, and a non-empty stem.
+A file matches when its lowercased stem appears in the lowercased model ID between `/`, `.`, `:`, `-`, or the ends, on any provider.
+So `opus.md` matches `claude-opus-5-5` and later Opus versions, and `astra.md` matches `gpt-6.2-astra`.
+Every matching file with non-blank text loads, in sorted filename order, so an accidental double match stays visible.
+The directory is read on each request, so adding, editing, or removing a file needs no reload; a missing directory loads nothing.
+`collab/rules.ts` owns matching, discovery, and the block tag, shared by this plugin, [Markdown context](#markdown-context), and Anthropic's freeze and fingerprint.
+Anthropic sessions see these edits only after their next cold point; see [Anthropic](#anthropic).
+
+The plugin also records which files each session last sent, as plugin KV `sent/<sessionID>` holding a list of `collab/<family>.md` labels.
+For Claude accounts, only the `sent` RPC in `collab/rpc.ts` writes it; `anthropic/index.ts` calls it when `anthropic/freeze.ts` commits the winning attempt after a successful response, so a failed attempt on another account never leaves its list behind.
+For other providers, the `context` hook writes its matches.
+A Collab session's first turn stores a list even when it is empty, so a turn that sent no file differs from no turn yet; other agents get a key only to clear an earlier list.
+A write happens only when the list changes, and each change emits `changed` with the session ID.
+The RPC rejects any label that is not a direct `collab/` file, and the server reads a stored list holding one as no record.
+If the `collab` RPC is missing, Anthropic logs `anthropic: collab model files not shared` once per process and sends the request unchanged.
+
 ## Markdown context
 
 `context/tui.tsx` places Markdown Context after `sidebar.content`, with root and project instructions, the agent prompt, skills, and observed Markdown loads.
+For a Collab session, its [model files](#collab-model-files) follow the agent prompt as `collab/<family>.md` rows.
+Cyan rows are the files the session's last request sent, read through the `collab` RPC and refreshed 300 ms after a `changed` event.
+A recorded empty list shows no model rows; a session with no recorded list shows a muted preview from disk instead, using the model the host would pick: the session's model, else the agent's configured model, else its latest reply's model.
+A root session without an agent uses the location's default agent, the first in the host's agent list, for both the agent prompt row and the preview; child sessions never do.
 The list opens by default and collapses only when expanding it would make the sidebar scroll, re-checking on sidebar resize and as other sections grow.
 Rows before the latest completed compaction use a compacted marker; the list is a view of recorded loads rather than proof that every body remains in active context.
 Click the heading to toggle the list and pin that choice until the sidebar remounts, or a row to open its file with `hyprd edit`.

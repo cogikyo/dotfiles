@@ -5,6 +5,7 @@ import type { Agent } from "@opencode/schema/agent";
 import type { Model } from "@opencode/schema/model";
 import type { Session } from "@opencode/schema/session";
 import { Effect, Fiber } from "effect";
+import { api as collab } from "../collab/rpc.ts";
 import { claudeAccounts } from "./accounts.ts";
 import { isLongContextError, LONG_CONTEXT_BETAS } from "./claude-auth/betas.js";
 import { config } from "./claude-auth/model-config.js";
@@ -99,7 +100,6 @@ export default Plugin.define({
 
     const clear = clearing(log);
     const fingerprints = fingerprinting(log);
-    const freeze = freezing(log);
     const observe = (state: Signed, sessionID: string, response: Response) =>
       fingerprints.watch(state, sessionID, clear.watch(state, sessionID, response));
     const registry = new Map<string, Account>(
@@ -328,6 +328,19 @@ export default Plugin.define({
           return undefined;
         },
       );
+
+    let unreachable = false;
+    const share = ({ sessionID, agent }: { sessionID: string; agent: string }, files: string[]) => {
+      void Promise.resolve()
+        .then(() => ctx.rpc(collab).sent({ sessionID, agent, files }))
+        .catch((error: unknown) => {
+          if (unreachable) return;
+          unreachable = true;
+          log(Effect.logWarning("anthropic: collab model files not shared", { error: String(error) }));
+        });
+    };
+
+    const freeze = freezing(log, share);
 
     const composer = async (turn: Turn & { agent: Agent.ID }, draft: Draft | undefined) => {
       const { sessionID, kind, agent } = turn;
