@@ -1,11 +1,23 @@
 import { createHash } from "node:crypto";
 import { Plugin } from "@opencode/plugin/effect";
+import { Goal } from "@opencode/schema/goal";
 import type { Session } from "@opencode/schema/session";
 import type { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
-import { DateTime, Effect, Option, Schema, Stream } from "effect";
+import { Cause, DateTime, Effect, Option, Schema, Stream } from "effect";
 import { held, located, opened } from "../mail/store.ts";
+import type { Child } from "../workflow/progress.ts";
 import { api as workflow } from "../workflow/rpc.ts";
+import {
+  DECIDER,
+  explain,
+  formatDecideContext,
+  readRepo,
+  turnStarters,
+  type Field,
+  type RepoInfo,
+  type WorkflowInfo,
+} from "./decide.ts";
 import { count, measured } from "./label.ts";
 import { Model } from "@opencode/schema/model";
 import { format, pick, routing, type Ref, type Resolved } from "./pick.ts";
@@ -403,6 +415,62 @@ export default Plugin.define({
         return linked === step ? { card, step } : { brief: checklist(verdict.step), target: step, card, step };
       });
 
+      const capture = <A>(effect: Effect.Effect<A, unknown>, timeoutMS = 3000): Effect.Effect<Field<A>> =>
+        effect.pipe(
+          Effect.timeoutOption(timeoutMS),
+          Effect.map((found): Field<A> =>
+            Option.isSome(found)
+              ? { ok: true, value: found.value }
+              : { ok: false, reason: `timed out after ${timeoutMS / 1000}s` },
+          ),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.succeed<Field<A>>({ ok: false, reason: explain(Cause.squash(cause)) }),
+          ),
+        );
+
+      const decide = Effect.fn("lanes.decide")(function* (sessionID: Session.ID) {
+        const goalTask = capture(ctx.rpc(Goal.Definition).get({ sessionID }));
+        const workflowTask: Effect.Effect<Field<WorkflowInfo>> = capture(
+          Effect.gen(function* () {
+            const state = yield* flowOf(sessionID);
+            if (!state) return yield* Effect.fail(new Error("workflow state lookup failed"));
+            const flow = state.flow;
+            if (!flow) return {};
+            const entries = yield* Effect.forEach(
+              Object.keys(flow.links),
+              (id) =>
+                get(id).pipe(
+                  Effect.flatMap((child) =>
+                    Effect.try((): readonly [string, Child] | undefined => {
+                      if (!child) return undefined;
+                      const running = busy(sessionID, child);
+                      if (!running && !child.outcome) return undefined;
+                      return [id, { lane: running ? "running" : "idle", name: laneOf(child) }];
+                    }),
+                  ),
+                ),
+              { concurrency: "unbounded" },
+            );
+            return { flow, lanes: Object.fromEntries(entries.filter((entry) => entry !== undefined)) };
+          }),
+        );
+        const repoTask: Effect.Effect<Field<RepoInfo>> = capture(
+          Effect.gen(function* () {
+            const parent = yield* get(sessionID);
+            if (!parent) return yield* Effect.fail(new Error("parent session not found"));
+            const result = yield* Effect.promise(() => readRepo(parent.location.directory));
+            return result.ok ? result.value : yield* Effect.fail(new Error(result.reason));
+          }),
+        );
+        const startersTask = capture(ctx.session.context({ sessionID }).pipe(Effect.map(turnStarters)));
+        const [goal, flow, repo, starters] = yield* Effect.all([goalTask, workflowTask, repoTask, startersTask], {
+          concurrency: "unbounded",
+        });
+        return formatDecideContext({ parentSessionID: sessionID, goal, workflow: flow, repo, starters });
+      });
+
       const run = Effect.fn("lanes.subagent")(function* (
         execute: Tool.Info["execute"],
         raw: Input,
@@ -446,9 +514,11 @@ export default Plugin.define({
           });
           const note = [picked, nudge].filter(Boolean).join("\n") || undefined;
           const { model: _, ...rest } = input;
+          const injected = input.agent === DECIDER ? yield* decide(context.sessionID) : undefined;
+          const suffix = [brief, injected].filter((part): part is string => Boolean(part));
           const call = {
             ...rest,
-            ...(brief ? { prompt: `${rest.prompt}\n\n${brief}` } : {}),
+            ...(suffix.length ? { prompt: [rest.prompt, ...suffix].join("\n\n") } : {}),
             ...(sessionID ? { sessionID } : {}),
             ...(model ? { model } : {}),
           };

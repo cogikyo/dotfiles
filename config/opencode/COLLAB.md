@@ -124,9 +124,9 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
   - While drive is on, a question would otherwise need the user (except live-check Ready calls and verdicts).
   - A workflow card selects an `if:` `verify/decide` step ahead of its gate.
 - Keep its **brief mechanical** with zero narrative or finding summaries:
-  - Pass parent session ID, trigger, wave child IDs, pending question verbatim, and resolved repo, worktree, and branch.
-  - Pass picked reviewers (already run for wave triggers; unrun only for other triggers).
-  - While drive is on, include `/goal` verbatim (or none) and what started the turn.
+  - Pass the trigger, wave child IDs, pending question verbatim, and picked reviewers.
+  - Picked reviewers have already run for wave triggers and are unrun only for other triggers.
+  - `lanes` appends the parent session, `/goal`, workflow, repo, branch, and turn starters as `<decide-context>`.
 - **Act on its packet** as written: run Next, apply workflow marks, treat Answered for you as settled, and follow Health.
   - Bring Needs you to the user under Asking.
   - Before sending a mail draft, cut any claim about user requirements that does not quote the user.

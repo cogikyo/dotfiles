@@ -45,6 +45,11 @@ Known limitation: after request failover moves a running lane to another account
 
 Background children return immediately and send completion, cancellation, or error to the parent's inbox.
 
+A `verify/decide` call gets a `<decide-context>` block appended to its prompt, after any step checklist; other agents' prompts are unchanged.
+The block holds the parent session ID, the parent's `/goal` (status, rounds, and objective, or `none`), its repo directory, toplevel, linked worktree, and branch, the stored workflow status, and the turn starters.
+Turn starters are the user and synthetic messages since the parent's last idle or compaction, clipped to 180 characters, keeping the first 4 and last 8.
+Each field gets 3 seconds (Git calls 2); a field that times out or fails reads `unavailable: <reason>`, and the call still runs.
+
 The `lanes` tool lists children, including closed ones; `subagent` reuses a lane name to steer or resume one.
 Its `tokens` column shows context usage from the latest assistant message since compaction in sidebar format, or `-` when unavailable, including just after compaction.
 `lanes_close` takes `{ lanes }` with lane names or child session IDs and returns `closed <entry>` or `skipped <entry>: <reason>` per entry; it never closes a running child.
