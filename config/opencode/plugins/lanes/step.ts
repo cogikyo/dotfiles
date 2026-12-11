@@ -15,7 +15,7 @@ export function admit(state: { flow?: Flow } | undefined, n: number, linked: boo
     };
   if (flow.status === "paused")
     return {
-      error: `Workflow rev ${flow.rev} is paused for a replan. Finish the replan and call \`workflow\` with \`start\` before dispatching step ${n}.`,
+      error: `Workflow rev ${flow.rev} is paused for a regroup. Finish the regroup and call \`workflow\` with \`start\` before dispatching step ${n}.`,
     };
   const steps = parse(flow.source).steps;
   const step = steps.find((candidate) => candidate.n === n);

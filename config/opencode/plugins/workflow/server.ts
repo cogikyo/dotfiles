@@ -28,6 +28,9 @@ const Input = Schema.Struct({
   step: Schema.optionalKey(Schema.Int).annotate({
     description: "Step whose items `check` ticks; a linked lane may omit it and ticks its own step.",
   }),
+  pause: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description: "Pause the active workflow so step launches wait until a new revision starts (e.g. during /regroup).",
+  }),
   end: Schema.optionalKey(Schema.Literal(true)).annotate({ description: "Finish the workflow." }),
 });
 type Input = typeof Input.Type;
@@ -37,7 +40,7 @@ type Message = Awaited<ReturnType<Plugin.Context["session"]["context"]>>[number]
 const description = [
   "Read or update this session tree's stored workflow, which keeps step state across compaction.",
   "Call with {} to show status.",
-  "Fields combine in one call and apply in order: start, done/skip/fail, repair, check, end.",
+  "Fields combine in one call and apply in order: start, done/skip/fail, repair, check, pause, end (`pause` cannot combine with `start` or `end`).",
   "A lane linked to a step may only show status and `check` items on its own step.",
 ].join(" ");
 
@@ -159,13 +162,15 @@ export default Plugin.define({
     const run = async (input: Input, sessionID: string) => {
       const top = await root(sessionID);
       const child = top !== sessionID;
-      const { start: adopt, done, skip, fail: failed, repair, check, step, end } = input;
-      const writes = [adopt, done, skip, failed, repair, end].some((field) => field !== undefined);
+      const { start: adopt, done, skip, fail: failed, repair, check, step, pause, end } = input;
+      const writes = [adopt, done, skip, failed, repair, pause, end].some((field) => field !== undefined);
       if (child && writes)
         throw new Error(
           "Only the root session changes the workflow; a lane may only `check` items on its linked step.",
         );
       if (step !== undefined && check === undefined) throw new Error("`step` only selects where `check` ticks items.");
+      if (pause && (adopt !== undefined || end !== undefined))
+        throw new Error("`pause` cannot be combined with `start` or `end`.");
       if (!writes && check === undefined) {
         const flow = await load(top);
         if (!flow) return "No workflow is stored.";
@@ -174,6 +179,7 @@ export default Plugin.define({
           .filter(Boolean)
           .join("\n");
       }
+      const updates = [done, skip, failed, repair, check].some((field) => field !== undefined);
       const target = (flow: Flow) => {
         if (!child) {
           if (step === undefined) throw new Error("`check` needs `step`.");
@@ -192,18 +198,27 @@ export default Plugin.define({
       const { before, after, ended } = await edit(top, (flow) => {
         let next = source === undefined ? flow : start(flow, source);
         if (source !== undefined) untitled(source);
-        if (!next) throw new Error(NONE);
-        const change: Change = {
-          done,
-          skip,
-          fail: failed,
-          repair,
-          check: check && { step: target(next), items: check },
-        };
-        next = update(next, change);
+        if (!next) {
+          if (pause && !updates) return undefined;
+          throw new Error(NONE);
+        }
+        if (updates) {
+          const change: Change = {
+            done,
+            skip,
+            fail: failed,
+            repair,
+            check: check && { step: target(next), items: check },
+          };
+          next = update(next, change);
+        }
+        if (pause && next.status !== "paused") next = { ...next, status: "paused" };
         return end ? { end: next } : next;
       });
-      if (!after) return `Ended rev ${ended?.rev} and deleted the stored workflow; the next \`start\` begins at rev 1.`;
+      if (!after)
+        return ended
+          ? `Ended rev ${ended.rev} and deleted the stored workflow; the next \`start\` begins at rev 1.`
+          : "No workflow is stored.";
       const flow = after;
       const open = new Set(before && before.rev === flow.rev ? ready(before) : []);
       const fresh = ready(flow).filter((n) => !open.has(n));
@@ -211,7 +226,8 @@ export default Plugin.define({
         source !== undefined && `Started rev ${flow.rev}.`,
         source !== undefined && flow.diff && describe(flow.diff),
         source !== undefined && unlinked(before, flow),
-        source === undefined && fresh.length > 0 && `Now ready: ${fresh.join(", ")}`,
+        pause && (before?.status === "paused" ? `Rev ${flow.rev} is already paused.` : `Paused rev ${flow.rev}.`),
+        flow.status === "active" && source === undefined && fresh.length > 0 && `Now ready: ${fresh.join(", ")}`,
         await show(flow),
         source !== undefined && (await room(flow, top)),
       ]
@@ -221,12 +237,6 @@ export default Plugin.define({
 
     const rpc = await ctx.rpc.register(api, {
       state: ({ sessionID }) => state(sessionID),
-      pause: async ({ sessionID }) => {
-        const { after } = await edit(await root(sessionID), (flow) =>
-          !flow || flow.status === "paused" ? flow : { ...flow, status: "paused" },
-        );
-        return after ? { flow: after } : {};
-      },
       link: async ({ sessionID, step }) => {
         const top = await root(sessionID);
         if (top === sessionID) throw new Error("Only a child session links to a workflow step.");

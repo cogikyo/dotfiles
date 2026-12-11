@@ -3,7 +3,6 @@ import { BoxRenderable, CodeRenderable, TextRenderable, type Renderable } from "
 import { card } from "./card.ts";
 import { live } from "./live.ts";
 import { parse, type Workflow } from "./parse.ts";
-import { replan } from "./replan.ts";
 import { sidebar } from "./sidebar.tsx";
 import { palette, styled } from "./style.ts";
 import { view } from "./view.tsx";
@@ -56,19 +55,6 @@ export default Plugin.define({
           palette: true,
           bind: "<leader>w",
           run: toggle,
-        },
-        {
-          id: "workflow.replan",
-          title: "Replan workflow",
-          description: "Pause the workflow and ask Collab to review lanes, compact, and write the next revision",
-          group: "Session",
-          palette: true,
-          slash: { name: "replan" },
-          async run() {
-            const id = session();
-            if (!id) return context.ui.toast.show({ variant: "warning", message: "Open a session to replan" });
-            await replan(context, store, id).catch(store.fail);
-          },
         },
       ],
     }));

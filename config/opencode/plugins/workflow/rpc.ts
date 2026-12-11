@@ -88,7 +88,6 @@ export const api = Rpc.define({
   id: "workflow",
   methods: {
     state: { input: Schema.toStandardSchemaV1(Schema.Struct(session)), output },
-    pause: { input: Schema.toStandardSchemaV1(Schema.Struct(session)), output },
     link: {
       input: Schema.toStandardSchemaV1(Schema.Struct({ ...session, step: Schema.Int })),
       output,

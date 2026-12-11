@@ -98,7 +98,7 @@ export function live(context: Context) {
 
   void follow();
 
-  return { rpc, options, fail, shown, dispose: () => stop.abort() };
+  return { shown, dispose: () => stop.abort() };
 }
 
 function agents(

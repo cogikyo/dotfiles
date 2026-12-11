@@ -815,7 +815,7 @@ Due rules by kind:
 - **qa:** `desk` is due while the Hyprland desktop is unlocked; `phone` is never due here and shows on the phone's Parked list.
 - **check:** never due here; `because` says PM must run the command.
 
-A user message without `metadata.automation` clears the park, so a message Cullyn types or a `/replan` prompt clears it.
+A user message without `metadata.automation` clears the park, so a message Cullyn types or a `/regroup` prompt clears it.
 Mail clears it only from the `wake.on` session of a `blocked` park.
 A fork drops `park` from the new session.
 PM clears the park with `session_park` when it wakes a session, then mails it to do `next` with `resume`, or to raise `next` to Cullyn as a question form without it.
@@ -1175,7 +1175,7 @@ A new revision matches steps by owner and headline, carries unchanged results, a
 A gate's result carries only when the steps it judges, through its `after` dependencies and repair loop, are unchanged.
 Changed checklists reset ticks and unlink the child; `end: true` deletes the workflow, so the next start begins at revision 1.
 While a workflow is active, `start` refuses a fence with a different short title, the heading's text before any `: `, so a new task cannot silently replace it.
-To revise it, keep the short title; to switch tasks, end it in a separate call first or let `/replan` pause it.
+To revise it, keep the short title; to switch tasks, end it in a separate call first or pause it with `workflow({ pause: true })`.
 
 `subagent({ …, step: n })` links a child and appends the step's checklist to its brief.
 The child can tick only its own items with `workflow({ check: [n…] })`; Collab owns step marks and repairs.
@@ -1185,8 +1185,9 @@ After compaction, recovery reads `workflow` status; the store remains the source
 Starting a revision in parallel with `subagent({ …, step: n })` can link a child to the new revision with the old checklist, so its ticks land on the new step.
 Start a revision and launch its children in separate turns.
 
-The user's `/replan` pauses dispatch and sends Collab workflow status plus each lane's step, status, idle time, and context size.
-The [drive skill](../skills/orchestration/drive/SKILL.md#replan) owns lane verdicts, questions, pre-approved compaction, and the next revision that unpauses dispatch.
+`workflow({ pause: true })` pauses the stored workflow so `subagent({ …, step: n })` waits until a new revision starts, and returns `"No workflow is stored."` when none exists.
+It is root-only, idempotent while paused, and cannot combine with `start` or `end`.
+The [regroup skill](../skills/orchestration/regroup/SKILL.md) owns `/regroup`: pausing the workflow, reviewing lanes, compacting, and starting the next revision that unpauses dispatch.
 
 The sidebar shows the heading's short title and progress count, groups done steps into a `✓ 1, 2, 3` row, and lists remaining steps with agent icons and colors.
 Click the section or press `<leader>w` to replace only the chat with the full card, including checklists, repair rounds, and revision diff; the sidebar and prompt stay visible.
@@ -1206,9 +1207,9 @@ Files under `workflow/` divide the work by role:
 
 - `server.ts` owns storage and the tool; `state.ts` owns revisions, marks, ticks, and repair rules.
 - `parse.ts` reads fences and dependencies; `progress.ts` derives step phases from child state.
-- `rpc.ts` defines state, pause, link, `summaries`, and change events; `live.ts` keeps the TUI state current.
+- `rpc.ts` defines state, link, `summaries`, and change events; `live.ts` keeps the TUI state current.
 - `summary.ts` builds the per-root summaries ganglia carries to lab.cogikyo.com and defers any past the reply cap.
-- `tui.ts` registers fence rendering and commands; `replan.ts` builds the paused-run brief.
+- `tui.ts` registers fence rendering and the workflow view command.
 - `sidebar.tsx` shows compact progress; `view.tsx` swaps the chat for the full card.
 - `card.ts`, `graph.ts`, and `style.ts` draw cards; `preview.ts` prints them for inspection.
 
