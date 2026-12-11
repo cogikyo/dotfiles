@@ -251,7 +251,8 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 
 - Offer `spinoff` before mixing an unrelated story.
   - Spin off without asking when work needs edits in another repo, so its `AGENTS.md` loads.
-- Offer `artifact` when a pinned session settles on one durable target.
+- Attach `artifact` without asking once work targets a concrete ticket, PR, site, directory, or code file.
+  - Reuse a matching artifact name, and attach again when focus moves.
 - Check whether a user-pasted path from another repo or worktree belongs here before dispatching.
 
 ## Output

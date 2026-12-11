@@ -4,6 +4,8 @@ import path from "node:path";
 import { plain } from "../mail/mail.ts";
 import { tag } from "../sessions/tags.ts";
 import { api, type View } from "./rpc.ts";
+import type { Entry } from "./targets.ts";
+import { NUDGE, tracker } from "./tracker.ts";
 
 const ARTIFACT = "artifact/";
 const BIND = "bind/";
@@ -48,9 +50,11 @@ const Input = Schema.Struct({
 type Input = typeof Input.Type;
 
 const description = [
-  "Show or change the artifact this session tends: a durable thing such as a site, preview environment, page, or directory.",
+  "Show or change the artifact this session tends: a ticket or PR, a site or preview page, a directory, or a specific code file.",
   "Call with {} to show its name, links, and the other sessions attached to it.",
-  "`attach` binds this session to an artifact, moving any earlier binding; `detach` removes the binding.",
+  "`attach` binds this session to an artifact, moving any earlier binding; reuse an existing artifact name when one matches, and attach again when focus moves to another artifact.",
+  "`detach` removes the binding.",
+  "Attach directly; never ask the user through `question` first.",
   "Only root sessions can call it.",
 ].join(" ");
 
@@ -125,7 +129,12 @@ function store(ctx: Plugin.Context) {
 
   const names = async () => (await scan(ARTIFACT)).map((entry) => entry.key.slice(ARTIFACT.length));
 
-  return { bound, record, view, names };
+  const entries = async (): Promise<Entry[]> =>
+    (await scan(ARTIFACT)).flatMap((entry) =>
+      valid(entry.value) ? [{ name: entry.key.slice(ARTIFACT.length), links: entry.value.links }] : [],
+    );
+
+  return { scan, bound, record, view, names, entries };
 }
 
 async function show(kv: ReturnType<typeof store>, sessionID: string) {
@@ -135,6 +144,18 @@ async function show(kv: ReturnType<typeof store>, sessionID: string) {
   return names.length
     ? `Not attached to an artifact. Existing artifacts: ${names.join(", ")}.`
     : "Not attached to an artifact, and none exist yet.";
+}
+
+async function reconcile(ctx: Plugin.Context, kv: ReturnType<typeof store>) {
+  const entries = await kv.scan(NUDGE);
+  await Promise.all(
+    entries.map((entry) =>
+      ctx.session.get({ sessionID: entry.key.slice(NUDGE.length) }).then(
+        () => undefined,
+        (error: unknown) => (missing(error) ? ctx.storage.remove(entry.key) : undefined),
+      ),
+    ),
+  );
 }
 
 export default Plugin.define({
@@ -148,6 +169,9 @@ export default Plugin.define({
 
     const kv = store(ctx);
     const { bound, record, view } = kv;
+    const nudger = tracker(ctx, kv);
+    const note = (sessionID: string, links: readonly string[], detached: boolean) =>
+      nudger.touched(sessionID, links, detached).catch((error: unknown) => fail("artifact nudge state", error));
 
     const rpc = await ctx.rpc.register(api, {
       state: async ({ sessionID }) => {
@@ -164,11 +188,14 @@ export default Plugin.define({
       if (relink) await ctx.storage.set(ARTIFACT + name, { links });
       if (was !== name) await ctx.storage.set(BIND + sessionID, name);
       if (relink || was !== name) await rpc.events.emit("changed", {});
+      await note(sessionID, links ?? found?.links ?? [], false);
       return `Attached to "${name}".`;
     };
 
     const detach = async (sessionID: string) => {
       const was = await bound(sessionID);
+      const found = was === undefined ? undefined : await record(was);
+      await note(sessionID, found?.links ?? [], true);
       if (was === undefined) return "Not attached to an artifact.";
       await ctx.storage.remove(BIND + sessionID);
       await rpc.events.emit("changed", {});
@@ -191,6 +218,15 @@ export default Plugin.define({
       } catch (error) {
         fail("context", error);
       }
+      try {
+        event.messages = await nudger.context(event.sessionID, event.messages);
+      } catch (error) {
+        fail("context nudge", error);
+      }
+    });
+
+    await ctx.tool.hook("execute.after", async (event) => {
+      await nudger.after(event).catch((error: unknown) => fail("tool nudge", error));
     });
 
     await ctx.tool.transform((editor) =>
@@ -207,5 +243,9 @@ export default Plugin.define({
         },
       }),
     );
+
+    void reconcile(ctx, kv).catch((error: unknown) => fail("reconcile nudges", error));
+
+    return nudger.watch(fail);
   },
 });
