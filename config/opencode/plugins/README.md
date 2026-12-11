@@ -855,7 +855,8 @@ Open and Recent sort sessions without a tag state into groups; the first match w
 Both Waiting rules fill one group, which lists first.
 Search matches the group name and the detail line, so "parked usage" or "stale" filters.
 
-While an open top-level session is parked, `sessions/tui.tsx` prefixes its sidebar title with the wake glyph and tints the title in that wake's palette color, restoring the plain title and theme text color on unpark, session switch, theme reload, or cleanup.
+While a top-level session without a tag state is parked, `sessions/tui.tsx` prefixes its sidebar title with the wake glyph and tints it in that wake's palette color, keeping the tint across theme reloads.
+Unpark, session switch, or plugin cleanup restores the plain title and theme text color.
 Like `retitle/tui.tsx` and `artifact/tui.tsx`, it hooks the native title node through `retitle/title.ts`'s private-field lookup, so a host layout change silently leaves the title unstyled.
 
 `sessions/tui.tsx` binds `ctrl+o` to Open and `ctrl+r` to Recent; `sessions/open.tsx` serves both pickers.
