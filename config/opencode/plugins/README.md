@@ -539,6 +539,10 @@ It also walks literal script bodies passed through `flock`, `watch` (even with a
 Unrecoverable script handoffs (including `xargs -I` with a shell body and `find -exec sh -c '…{}…'`), active `trap` bodies, and `parallel` are rejected for every agent except `collab`.
 The guard rejects `git push` and `git send-pack` calls whose repo paths (`-C`, `--git-dir`, or `--work-tree`) or arguments expand at run time; write them literally or through variables assigned earlier in the command.
 For `collab`, pushes and `send-pack` ask for approval under `~/LeadPier`, when the repo is otherwise undeterminable, when hidden behind redirects (including named fds like `{x}>`) or a `git-core` helper path, with `-c` or `--config-env`, or for forced or destructive forms; other pushes pass this guard.
+For every agent, it denies more than one `git push` or `git send-pack` per command, and any push that does not name both a remote and a branch or refspec.
+On `push`, `--tags` counts as the refspec, and `--repo` names the remote only when no positional operand follows, as in Git.
+The push parser walks each subcommand's Git option table in one pass, accepting unique long-option prefixes, `--no-` forms, `--`, and `--end-of-options`, and denies unknown, ambiguous, or valueless options instead of guessing.
+These denials add to the `collab` ask holds above, which still apply to pushes that pass them.
 For all agents, including `collab`, it denies Git options that run a program (such as `--upload-pack`, `--receive-pack`, `--exec`, or `rebase -x`, and their abbreviations) and dangerous `git -c`, `--config`, and `--config-env` settings (including short clusters like `-4c` and abbreviations like `--conf=`).
 For all agents, `systemd-run` requires `--collect` (`-G`) or a `CollectMode=` property; use `-p CollectMode=inactive` to retain failed units deliberately, accepting hyprd health alerts.
 It also denies `systemd-run` unit names starting with `cogikyo-` (`-u`/`--unit`), protecting the voice-loop bus rights granted to `cogikyo-voice.scope`, which Cullyn's key creates.

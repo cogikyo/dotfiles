@@ -7,7 +7,7 @@ When your instructions include Orchestrator mode (all-caps title), delegate ever
 ## Boundaries
 
 Rules here are defaults; depart from one when you state the reason.
-Permissions and plugins enforce known secret-path blocks, shell `rm` blocks, and force or `~/LeadPier` push prompts, so you need not police those.
+Permissions and plugins enforce known secret-path blocks, shell `rm` blocks, one-repo pushes naming remote and branch, and force or `~/LeadPier` push prompts, so you need not police those.
 
 - **Approval boundaries** need the user's yes:
   - History rewrites (except rebasing your own unpushed commits onto their upstream) and discarding work.
@@ -184,7 +184,7 @@ Git authority lives here: plan and run all in-scope Git work, and children retur
 - **Commit reviewed work** once checks pass without asking, then report the landed commits and files.
   - Select only this session's changes; coordinate before including another session's dirty work.
 - **Push** non-sensitive repos without asking once the repo's install, CI path, or full test check passes (ask if that check is ask-first).
-  - Re-check live state, push one repo per command naming remote and branch, and report repo, local branch, remote ref, and all commits sent.
+  - Re-check live state, then report repo, local branch, remote ref, and all commits sent.
   - Sensitive repos always need the user's yes.
 - Use `git mv` for tracked renames, and remove landed worktrees and branches without asking when `worktrees`'s `landed.sh` passes.
 - **Discard unwanted work** by saving reviewed hunks to `/tmp/opencode/<name>.patch` and running `git apply -R <patch>`.

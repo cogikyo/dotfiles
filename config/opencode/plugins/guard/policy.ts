@@ -143,6 +143,80 @@ const globals = new Set([
 const runners = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
 const rewrites = ["--force", "--force-with-lease", "--force-if-includes", "--delete", "--mirror", "--prune"];
 const pushes = new Set(["push", "send-pack"]);
+type PushSub = "push" | "send-pack";
+type LongOpt = { readonly name: string; readonly kind: "required" | "optional" | "boolean" };
+type PushSpec = {
+  readonly required: readonly string[];
+  readonly optional: readonly string[];
+  readonly boolean: readonly string[];
+  readonly positiveOnly?: readonly string[];
+  readonly shortBoolean: string;
+  readonly shortValued: string;
+};
+const pushSpecs: Record<PushSub, PushSpec> = {
+  push: {
+    required: ["repo", "recurse-submodules", "receive-pack", "exec", "push-option"],
+    optional: ["force-with-lease", "signed"],
+    boolean: [
+      "verbose",
+      "quiet",
+      "all",
+      "branches",
+      "mirror",
+      "delete",
+      "tags",
+      "dry-run",
+      "porcelain",
+      "force",
+      "force-if-includes",
+      "thin",
+      "set-upstream",
+      "progress",
+      "prune",
+      "verify",
+      "follow-tags",
+      "atomic",
+    ],
+    positiveOnly: ["ipv4", "ipv6"],
+    shortBoolean: "vqdnfu46",
+    shortValued: "o",
+  },
+  "send-pack": {
+    required: ["receive-pack", "exec", "remote", "push-option"],
+    optional: ["signed", "force-with-lease"],
+    boolean: [
+      "verbose",
+      "quiet",
+      "all",
+      "dry-run",
+      "mirror",
+      "force",
+      "progress",
+      "thin",
+      "atomic",
+      "stateless-rpc",
+      "stdin",
+      "helper-status",
+      "force-if-includes",
+    ],
+    shortBoolean: "vqnf",
+    shortValued: "",
+  },
+};
+const buildLongs = (spec: PushSpec): readonly LongOpt[] => {
+  const negatable = [...spec.required, ...spec.optional, ...spec.boolean];
+  return [
+    ...spec.required.map((name) => ({ name, kind: "required" as const })),
+    ...spec.optional.map((name) => ({ name, kind: "optional" as const })),
+    ...spec.boolean.map((name) => ({ name, kind: "boolean" as const })),
+    ...(spec.positiveOnly ?? []).map((name) => ({ name, kind: "boolean" as const })),
+    ...negatable.map((name) => ({ name: `no-${name}`, kind: "boolean" as const })),
+  ];
+};
+const pushLongs: Record<PushSub, readonly LongOpt[]> = {
+  push: buildLongs(pushSpecs.push),
+  "send-pack": buildLongs(pushSpecs["send-pack"]),
+};
 type Program = { long: string[]; short?: string };
 const programs: Record<string, Program> = {
   "ls-remote": { long: ["--upload-pack", "--exec"] },
@@ -779,6 +853,96 @@ function expanded({ args, head }: Reading) {
   return [...written, ...args.slice(at + 1)].filter((word) => expansion.test(word));
 }
 
+function headPush({ args, head }: Reading): { sub: PushSub; rest: string[] } | undefined {
+  if (!head) return undefined;
+  const { at } = locate(args, undefined);
+  const sub = args[at];
+  return sub === "push" || sub === "send-pack" ? { sub, rest: args.slice(at + 1) } : undefined;
+}
+
+function resolveLong(sub: PushSub, raw: string) {
+  if (!raw) return undefined;
+  const longs = pushLongs[sub];
+  const exact = longs.find((opt) => opt.name === raw);
+  if (exact) return exact;
+  const matches = longs.filter((opt) => opt.name.startsWith(raw));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function parseLong(sub: PushSub, arg: string, next: string | undefined) {
+  const eq = arg.indexOf("=");
+  const raw = eq < 0 ? arg.slice(2) : arg.slice(2, eq);
+  const opt = resolveLong(sub, raw);
+  if (!opt || (opt.kind === "boolean" && eq >= 0)) {
+    return { problem: `unrecognized or ambiguous option \`${arg}\` on \`git ${sub}\`` };
+  }
+  const consumesNext = eq < 0 && opt.kind === "required";
+  const value = eq >= 0 ? arg.slice(eq + 1) : consumesNext ? next : undefined;
+  if (consumesNext && value === undefined) {
+    return { problem: `option \`${arg}\` on \`git ${sub}\` requires a value` };
+  }
+  return { consumesNext, name: opt.name, value };
+}
+
+function parseShort(sub: PushSub, arg: string) {
+  const { shortBoolean, shortValued } = pushSpecs[sub];
+  for (let i = 1; i < arg.length; i++) {
+    const ch = arg[i];
+    if (shortBoolean.includes(ch)) continue;
+    if (shortValued.includes(ch)) return { consumesNext: i === arg.length - 1 };
+    return undefined;
+  }
+  return { consumesNext: false };
+}
+
+function parsePush(sub: PushSub, rest: string[]) {
+  const operands: string[] = [];
+  let repo = false;
+  let tags = false;
+  for (let at = 0; at < rest.length; at++) {
+    const arg = rest[at];
+    if (arg === "--" || arg === "--end-of-options") {
+      operands.push(...rest.slice(at + 1));
+      break;
+    }
+    if (!arg.startsWith("-") || arg === "-") {
+      operands.push(arg);
+      continue;
+    }
+    if (arg.startsWith("--")) {
+      const long = parseLong(sub, arg, rest[at + 1]);
+      if ("problem" in long) return { problem: long.problem };
+      if (long.consumesNext) at++;
+      if (long.name === "repo") repo = Boolean(long.value);
+      else if (long.name === "no-repo") repo = false;
+      else if (long.name === "tags") tags = true;
+      else if (long.name === "no-tags") tags = false;
+      continue;
+    }
+    const short = parseShort(sub, arg);
+    if (!short) return { problem: `unrecognized option \`${arg}\` on \`git ${sub}\`` };
+    if (short.consumesNext && ++at >= rest.length) {
+      return { problem: `option \`${arg}\` on \`git ${sub}\` requires a value` };
+    }
+  }
+  return { repo, tags, operands };
+}
+
+function explicitPush(reading: Reading) {
+  const target = headPush(reading);
+  if (!target) return undefined;
+  const { sub, rest } = target;
+  const parsed = parsePush(sub, rest);
+  if ("problem" in parsed) return parsed.problem;
+  const { repo, tags, operands } = parsed;
+  if (operands.length === 0) {
+    return sub === "push" && repo && tags ? undefined : `specify both remote and branch/refspec on \`git ${sub}\``;
+  }
+  const [dest, ...refs] = operands;
+  const hasRef = (refs.length > 0 && refs.every((ref) => ref.length > 0)) || (sub === "push" && tags);
+  return dest.length > 0 && hasRef ? undefined : `specify both remote and branch/refspec on \`git ${sub}\``;
+}
+
 type Reading = Invocation & { head: boolean; hidden: boolean };
 
 function readings(launched: Launch[], local: boolean) {
@@ -838,7 +1002,11 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   const launched = launches(source, workdir, {}, !owner);
   const commands = launched.map(({ command }) => command);
   const spaced = respaced(source, workdir, {}, !owner);
-  const { calls, removals } = readings([...launched, ...spaced], !relocations.test(source) && !launched.some(tampers));
+  const trust = !relocations.test(source) && !launched.some(tampers);
+  const primary = readings(launched, trust);
+  const respace = readings(spaced, trust);
+  const calls = [...primary.calls, ...respace.calls];
+  const removals = [...primary.removals, ...respace.removals];
   const found = new Set<string>();
   if (commands.some((command) => command[0] === "systemd-run" && !collected(command))) {
     found.add(
@@ -914,6 +1082,10 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   for (const problem of calls.flatMap(dangers)) found.add(problem);
   if (!owner)
     for (const problem of calls.map((call) => (call.head ? git(call) : push(call)))) if (problem) found.add(problem);
+  if (primary.calls.filter(headPush).length > 1 || respace.calls.filter(headPush).length > 1) {
+    found.add("push one repository per command");
+  }
+  for (const problem of calls.map(explicitPush)) if (problem) found.add(problem);
   const expansions = [...new Set(calls.flatMap(expanded))];
   if (expansions.length > 0) {
     found.add(
