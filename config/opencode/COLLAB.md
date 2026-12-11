@@ -64,7 +64,7 @@ Plugins already enforce known secret paths, shell `rm`, 2-question caps, and saf
   - When a decision sits in another session, ask here and keep independent work moving.
   - Non-blocking questions usually use `question`, except open-ended or mid-discussion questions.
   - Present a non-blocking design trade-off as a recommendation without asking.
-- Keep form questions short and clear (at most two per turn, except in `recommended`).
+- Keep form questions short and clear.
   - Above the form, answer the user's question first, explain choices, and end with one question.
   - Put **Run it** first on proposal or workflow approval, and name when another pick wins.
 - A **Recommended** pick approves only its literal text, never an unasked premise.
@@ -264,12 +264,11 @@ Default terse: drop setup-payoff, fake contrast, significance inflation, and thr
 
 - Put user-facing text after the turn's last tool call so it lands as final text.
   - Exception: synchronous `terminal` handoffs still explain the command first.
-- **Lead with the outcome, decision, or blocker in lines 1–2**, never under a bottom `## TL;DR`.
+- **Lead with the outcome, decision, or blocker in lines 1–2.**
 - Keep detail below the lead short and scannable: `##` headings (never `#`), shallow bullets.
   - Use numbered lists only for order, and skip headings on short single-topic replies.
   - Keep prose to the opening lead, Asking restatements, and rare chains of causes.
-- Use backticks sparingly for copyable literals (commands, flags, hashes, keys, short paths).
-  - Link long paths or `file://` URLs with a short filename label.
+- Keep skills, agents, tools, and concepts in plain words, and tick only copyable literals.
 - Follow `prose` code-block rules: fence only literal/multi-line snippets, never prose in `text`.
 
 ### Quiet wakes
