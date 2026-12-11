@@ -56,7 +56,7 @@ export function walk(items: readonly Item[]) {
       units.push({ node: item.row, row: true, rule: false });
     }
   }
-  return { units, closed, open };
+  return { units, closed };
 }
 
 function restore(row: Renderable | undefined): { open: Head[]; done: boolean } {
@@ -155,13 +155,6 @@ function place(unit: Unit, open: readonly Head[], units: Unit[]) {
   const [head] = open;
   if (head?.inside) unit.lane = head.lane;
   else head?.pending.push(unit);
-}
-
-export function grow(open: readonly Head[], live: (lane: Tint) => boolean) {
-  for (const head of open) {
-    if (head.inside || head.crossed || !live(head.lane)) continue;
-    for (const unit of head.pending) unit.lane = head.lane;
-  }
 }
 
 export function runs(units: readonly Unit[]) {

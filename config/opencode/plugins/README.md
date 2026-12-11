@@ -1048,6 +1048,7 @@ Collab's next `---` blocks take matching slots in delivery order within each kin
 A lead line starting with `Mail from` takes a mail slot; any other lead line takes a lane slot, or a mail slot when no lane is pending.
 Matched blocks use the lane's role color or mail pink and join the notice or mail box when adjacent.
 Blocks without a matching slot stay unboxed.
+Text that streams before a block's opening `---` stays untinted; when the rule arrives, that text joins the box once instead of tinting while the reply is still plain.
 
 Pending slots drop at turn end, when a finished reply contains no `---`, or when a reply after a prompt starts with text instead of `---`.
 A new mail delivery replaces the previous pending mail slot.

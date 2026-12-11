@@ -12,7 +12,7 @@ import {
 import type { Plugin } from "@opencode/plugin/tui";
 import type { Mail } from "../mail/mail.ts";
 import type { Post, Stage } from "./draw.ts";
-import { apply, dashes, grow, runs, walk, type Item, type Letter, type Tint } from "./lane.ts";
+import { apply, dashes, runs, walk, type Item, type Letter, type Tint } from "./lane.ts";
 import { compose, flatten, match, notice, retrying } from "./notice.ts";
 import { question } from "./question.ts";
 import { leaves, native, owned, textual, type Ledger, type Text } from "./ledger.ts";
@@ -129,9 +129,8 @@ export function transcript(anchor: Renderable, names: Names, ledger: Ledger, { c
       ledger.restore(item.row);
       return [];
     });
-    const { units, closed, open } = walk(items);
+    const { units, closed } = walk(items);
     const found = match(items, closed, session, sessionID);
-    grow(open, (lane) => found.get(lane)?.live === true);
     apply(units, ledger);
     const letters = arrivals(items, posts, { context, ledger, closed, sessionID });
     const lanes = items.flatMap((item) => {
