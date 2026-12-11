@@ -242,7 +242,8 @@ Title, compaction, and generate requests do not run this hook, and other childre
 The line takes one of four forms:
 
 - `Drive is on since <UTC time>.` while the stored state is on.
-- `Drive is off since <UTC time>.` once it has been turned off.
+  - Root requests add `Load the drive skill and follow Driven runs.` unless their agent is `verify/decide`, as in a forked root.
+- `Drive is off since <UTC time>.` once it has been turned off, followed by `Drive was turned OFF: earlier drive skill rules and verify/decide packets no longer authorize anything.`
 - `Drive is off.` when the tree has no record.
 - `Drive state is unavailable; treat drive as off.` when any step fails, after logging `drive: context failed`.
 

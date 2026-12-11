@@ -12,8 +12,13 @@ const valid = Schema.is(Drive);
 const isRootID = Schema.is(RootID);
 const isDriveAt = Schema.is(DriveAt);
 
-export function line(drive: Drive) {
-  return `Drive is ${drive.on ? "on" : "off"} since ${drive.at}.`;
+export function line(drive: Drive, decider = false) {
+  if (drive.on) {
+    return decider
+      ? `Drive is on since ${drive.at}.`
+      : `Drive is on since ${drive.at}. Load the drive skill and follow Driven runs.`;
+  }
+  return `Drive is off since ${drive.at}. Drive was turned OFF: earlier drive skill rules and verify/decide packets no longer authorize anything.`;
 }
 
 export function driveKey(rootID: string) {
@@ -104,10 +109,10 @@ export default Plugin.define({
 
     const reader = async (sessionID: string, agent: string) => {
       const session = await ctx.session.get({ sessionID });
-      if (!session.parentID) return session.id;
+      if (!session.parentID) return { root: session.id, decider: agent === DECIDER };
       if (agent !== DECIDER) return;
       const parent = await ctx.session.get({ sessionID: session.parentID });
-      return parent.parentID ? undefined : parent.id;
+      return parent.parentID ? undefined : { root: parent.id, decider: true };
     };
 
     const rpc = await ctx.rpc.register(api, {
@@ -139,10 +144,10 @@ export default Plugin.define({
 
     await ctx.session.hook("context", async (event) => {
       try {
-        const id = await reader(event.sessionID, event.agent);
-        if (!id) return;
-        const drive = await read(id);
-        event.system.push({ type: "text", text: drive ? line(drive) : "Drive is off." });
+        const target = await reader(event.sessionID, event.agent);
+        if (!target) return;
+        const drive = await read(target.root);
+        event.system.push({ type: "text", text: drive ? line(drive, target.decider) : "Drive is off." });
       } catch (error) {
         fail("context", error);
         event.system.push({ type: "text", text: "Drive state is unavailable; treat drive as off." });
