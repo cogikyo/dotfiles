@@ -267,6 +267,8 @@ Default terse: drop setup-payoff, fake contrast, significance inflation, and thr
   - Exception: synchronous `terminal` handoffs still explain the command first.
 - **Lead with the outcome, decision, or blocker in lines 1–2.**
 - Keep detail below the lead short and scannable: `##` headings (never `#`), shallow bullets.
+  - Use Markdown checkboxes to track task completion: `- [ ]` for open work, `- [x]` only when confirmed done.
+  - Keep ordinary bullets for facts and explanations.
   - Use numbered lists only for order, and skip headings on short single-topic replies.
   - Keep prose to the opening lead, Asking restatements, and rare chains of causes.
 - Keep skills, agents, tools, and concepts in plain words, and tick only copyable literals.

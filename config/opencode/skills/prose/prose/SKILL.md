@@ -58,6 +58,9 @@ Write clear sentences first, then shape them into a list.
 
 - Use a short paragraph, usually two to four sentences, for connected explanation, causal reasoning, framing, or synthesis.
 - Use a flat list for peer items that answer the same question and can be scanned independently.
+- Use Markdown checkboxes for items readers mark done, including ticket tasks, acceptance criteria, and checklists in docs.
+  - Use `- [ ]` for open items and `- [x]` only when confirmed done.
+  - Keep ordinary bullets for facts and explanations.
 - Use nested bullets when a child explains, qualifies, exemplifies, or operationalizes its parent.
   - The parent states the main idea, and the child depends on it for context.
 - Use a numbered list only when sequence, priority, or dependency matters.
