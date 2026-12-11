@@ -785,9 +785,11 @@ Unlike `session_model`, it also refuses forks and children of `REFUSALS` session
 Its `catalog` method returns every listed model for the phone's search, with the main accounts folded into `claude` and a provider named `claude` ignored.
 It caps the list at 200 entries, replaces an invalid name with the model ID, and sends no variants for a model with more than eight.
 Its `context` method returns `{tokens, limit}` for up to 200 roots, as the statusline measures them, with `limit` set to the root model's `ladder(model).target` scale; roots with no measured turn are left out.
-All four read the model list of the location the request names in `location[directory]`.
-Its `providerStats` method reads the session store for rolling `24h` and `7d` usage per raw `providerID`: root sessions, subagents, assistant steps, tokens, and cost, leaving out `REFUSALS` trees and their forks as `sessions/query.ts` does, plus messages a fork copied from before it was created.
-It reads one snapshot in a short-lived read-only Bun subprocess, killed after 8 seconds, and each window keeps at most the 16 providers with the most tokens, sorted by ID.
+`models`, `setModel`, and `catalog` read the model list of the location the request names in `location[directory]`.
+Its `providerStats` method reads the session store for rolling `24h` and `7d` usage per raw `providerID`: root sessions, subagents, assistant steps, tokens, and cost.
+It leaves out `REFUSALS` trees and their forks as `sessions/query.ts` does, and the messages a fork copied from before it was created.
+It reads one snapshot of the store, opened read-only, in a short-lived Bun subprocess killed after 8 seconds.
+Each window keeps at most the 16 providers with the most tokens, sorted by ID.
 
 ### Parking
 
