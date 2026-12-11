@@ -16,6 +16,11 @@ Check every approval Collab is acting on against what the user actually said.
 Re-check waiting items with their recorded commands.
 If nothing changed since the last restatement, say so and briefly restate Thesis and Open only.
 
+On a fresh post-compaction wake, check for a pending regroup before restating.
+When the checkpoint's latest user request is an unfinished `/regroup`, or its **Standing** `## Regroup` marker names phase `audit` or `apply`, load `regroup` and resume at that phase instead of restating.
+`regroup` owns the checkpoint check then, so skip the background leaf below; when it rules the marker stale, restate here as usual.
+Skip this handoff when `regroup` loads this skill after its own audit.
+
 In the first turn after root compaction, **restate from the checkpoint and `workflow` status** without waiting for verification, drawing the thesis from **User words**.
 Before replying, launch one background `scout/session` leaf to verify the checkpoint.
 Bound the leaf to the session ID in the recovery line, give it the checkpoint's **Boundary**, **Standing**, and **Mail** sections, and ask it to report only discrepancies and additions:

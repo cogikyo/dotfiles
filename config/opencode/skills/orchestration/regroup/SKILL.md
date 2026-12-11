@@ -1,0 +1,95 @@
+---
+name: regroup
+description: Use when the user invokes /regroup, asks to regroup or refocus, or asks for a multi-step reset combining compaction, session review, recommended, questions, and a fresh workflow.
+---
+
+# Regroup
+
+Regroup resets a long session around the user's thesis: compact, audit the session against the user's words, restate with one batched form, and start a fresh workflow.
+Each phase defers to the skill or tool that owns it, so their rules apply here unchanged.
+`/regroup` approves the lane cleanup, the compaction, and the read-only audit; spin-offs, scope changes, and the new workflow wait for the user's answers.
+A focus argument narrows Findings and Open as it does for `recommended`.
+
+## Order
+
+Run the phases in order, with the first turn ending at compaction and the wake resuming at Phase 2.
+
+- **Skip compaction** when the session just compacted or the user says so, such as "no compact" or "already compacted".
+  - Run Phase 1 without the standing-file write and compaction, then continue to Phase 2 in the same turn.
+- **Flip the order** when the user asks to review or answer questions first, such as "review first" or "questions first".
+  - Run Phase 1 without the standing-file write and compaction, then Phases 2 and 3.
+  - After the user answers, write the marker with `phase: apply`, then compact.
+  - On wake, go straight to Phase 4 without auditing or asking again.
+
+## Marker
+
+The standing file's `## Regroup` section tells a post-compaction wake where to resume:
+
+- **`phase: audit`:** the audit is pending; resume at Phase 2.
+- **`phase: apply`:** the answers are in; resume at Phase 4.
+  - Record the approved fence body with steering and spin-offs applied.
+  - When it is too long, record the proposed fence's message ID and the user's answers.
+  - On wake, read that message with `sessions` and apply the answers to rebuild the fence.
+- Record the originating request, focus, and order overrides in either phase.
+
+Ignore a stale marker when a later user request superseded its request, or its workflow revision already started or ended.
+
+## Phase 1: Prep and compact
+
+1. When a workflow is stored, call `workflow({ pause: true })` to stop dispatch while the plan is rebuilt.
+2. Load `clear-lanes` and close finished or stale lanes.
+   - Keep running or still-needed lanes, and note active writes or stalls for Phase 3.
+3. Update `~/.local/state/opencode/standing/<session ID>.md` under COLLAB.md's **Standing file** rules.
+   - Add the marker with `phase: audit`.
+4. Call `compact({ requested: true })` and end the turn.
+
+## Phase 2: Grounded audit
+
+On wake, run the audit before restating anything.
+Launch one-shot `scout/session` bounded to this session ID and ask for both checks:
+
+- **Checkpoint verification:** with a current checkpoint, pass its **Boundary**, **Standing**, and **Mail** sections.
+  - Ask for the four checks under `recommended`'s **Rebuild**.
+  - Without a checkpoint, brief the scout from live session history, standing notes, and open mail.
+- **Past concerns:** each concern, bug, question, or requirement in the user's messages across the session, classified as one of:
+  - **Addressed**, with the evidence that shows it.
+  - **Unaddressed or dropped.**
+  - **Side concern** that distracts from the thesis, as a spin-off candidate.
+
+Without a checkpoint, read live `git status` yourself.
+Launch one-shot `scout/code` as well only when repo, worktree, or dirty-tree state is tangled or drifted past what the checkpoint's **Git** section or live status settles.
+Wait for these read-only scouts before loading `recommended` or calling `question`, so the user gets one grounded restatement and one form.
+If a launch is refused, a scout ends without a report, or `lanes` still shows it running about 15 minutes after launch, run the checks yourself with `sessions` and Git.
+
+## Phase 3: Restate and ask
+
+Load `recommended` and restate from the audit.
+This audit covers its regroup handoff and background checkpoint scout, so skip both.
+
+- Rebuild **Thesis** from the user's own words.
+- List every unaddressed past concern under **Findings** or **Open**, so none is dropped silently.
+- Give each open lane a verdict of **resume**, **start fresh**, or **close**.
+  - Judge from its result, remaining task, running state, and context size.
+  - Reconcile running children before replacing or closing them, and give fresh children full briefs.
+- Raise spin-off candidates under **Open** and in the form only when the audit found a side concern.
+  - Offer spin off, keep here, or drop or park; ask nothing about spin-offs when none exist.
+- End with the next `workflow` fence, using `you` gates for decisions and `if:` steps for spin-offs or branches.
+
+While drive is on, still call `question` for any spin-off or change to thesis or scope, since `session_create` and scope stay approval boundaries.
+Follow `drive` for routine in-scope execution.
+
+## Phase 4: Act on answers
+
+On a `phase: apply` wake, first check the checkpoint's latest user words and **Mail** for holds or steering sent during compaction; when nothing changed, skip a second scout or form.
+
+1. Load `spinoff` for each approved spin-off and remove that concern from this session's scope and workflow.
+   - On a resumed `phase: apply`, first check recent sessions with `sessions` and reuse any spin-off this regroup already created.
+2. Close lanes with a **close** verdict through `lanes_close`.
+3. Adopt the approved plan; `start` unpauses dispatch.
+   - Pass the exact approved fence body as `workflow({ start: "<fence>" })`, or write the final fence in the reply and call `start: true`.
+   - Use `start: true` alone only when the unmodified proposed fence is still in this context's assistant text.
+   - Steering answers, a spin-off, or compaction since the proposal each rule that out.
+   - When nothing remains and a workflow is stored, call `workflow({ end: true })`; with none stored, make no workflow call.
+4. After that call succeeds, or when none was needed, remove the marker from the standing file.
+   - The write moves the checkpoint's **Mail since** cutoff, so also record any promises or holds made since the audit.
+5. Continue the work.

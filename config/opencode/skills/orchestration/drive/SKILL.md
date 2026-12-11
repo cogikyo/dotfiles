@@ -81,14 +81,9 @@ Whenever drive is off, ordinary approval rules apply to the remaining work; earl
 Mark the rejecting gate failed and call **`workflow({ repair: [n…] })`** for its repair targets before relaunching them.
 This spends the gate's repair round and reopens the targets and all downstream steps, whose evidence must be renewed.
 
-## Replan
+## Regroup
 
-The user's **`/replan`** pauses dispatch and supplies workflow status and each lane's step, status, idle time, and context size.
-Load `recommended` and give each lane a reasoned verdict: **resume**, **start fresh**, or **close**.
-Judge reuse from its result, remaining task, running state, and context size.
-Give fresh children full briefs, and reconcile running children before replacing or closing them.
-Ask the open questions, then compact; `/replan` pre-approves that compaction.
-After compaction, start the next workflow revision to unpause dispatch.
+On the user's **`/regroup`**, load `regroup`; it owns pausing dispatch, lane verdicts, compaction, and the next workflow revision.
 
 ## Return boundaries
 

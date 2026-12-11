@@ -54,7 +54,7 @@ Handle incoming mail without resuming the parked work.
 
 ## Unpark
 
-- Cullyn's own message into the session clears the park, including `/replan`.
+- Cullyn's own message into the session clears the park, including `/regroup`.
 - Mail from the `blocked` session clears it; other mail does not.
 - PM clears it with `{ clear: true }` when it wakes the session, then mails it.
   - With `resume`, the session does `next`.
