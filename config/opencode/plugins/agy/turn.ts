@@ -16,8 +16,10 @@ type Parked = { id: string; reply: (called: Called) => void };
 const TURNS = Symbol.for("opencode.agy.turns");
 const followups = 2;
 const stopped = "OpenCode stopped this turn before the call returned";
+// Below agy's 3-minute MCP limit, so the bridge cancels before agy times the call out.
 const deadline = 170_000;
 
+// Kept on globalThis like the step registry, so a reloaded plugin copy still finds and cancels parked turns.
 export function turns(): Map<string, Turn> {
   const host = globalThis as typeof globalThis & { [TURNS]?: Map<string, Turn> };
   return (host[TURNS] ??= new Map());
