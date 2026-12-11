@@ -80,6 +80,13 @@ const glyph = {
   nvim: "\u{e6ae}",
 };
 
+const models = new Map([
+  ["astra", { label: "Astra", icon: "\u{f51f}", color: colors.yellow }],
+  ["neon", { label: "Neon", icon: "\u{f331}", color: colors.cyan }],
+  ["opus", { label: "Opus", icon: "\u{f001}", color: colors.magenta }],
+  ["fable", { label: "Fable", icon: "\u{edf7}", color: colors.orange }],
+]);
+
 export default Plugin.define({
   id: "context",
   setup(context) {
@@ -212,20 +219,21 @@ function items(context: Context, session: Session, prompts: Prompts, sent: reado
   }
   const messages = context.data.session.message.list(session.id);
   const rules = sent
-    ? sent.flatMap((entry) => {
-        const where = ruleFile(entry);
-        return where ? [{ label: entry, path: where, color: colors.cyan }] : [];
-      })
-    : preview(session, agents, messages).map((rule) => ({ label: rule.label, path: rule.path, color: colors.muted }));
-  for (const rule of rules)
-    pinned.set(identity(rule.path), {
-      path: rule.path,
-      label: rule.label,
-      icon: glyph.collab,
-      color: rule.color,
+    ? sent.map((entry) => ruleFile(entry))
+    : preview(session, agents, messages).map((rule) => rule.path);
+  for (const file of rules) {
+    if (!file) continue;
+    const stem = path.basename(file, ".md");
+    const model = models.get(stem.toLowerCase()) ?? { label: stem, icon: glyph.collab, color: colors.cyan };
+    pinned.set(identity(file), {
+      path: file,
+      label: model.label,
+      icon: model.icon,
+      color: sent ? model.color : colors.muted,
       time: 0,
       compacted: false,
     });
+  }
 
   const skills = context.data.location.skill.list(session.location);
   const skill = (id: string) => skills?.find((entry) => entry.id === id);

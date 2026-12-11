@@ -1318,8 +1318,8 @@ If the `collab` RPC is missing, Anthropic logs `anthropic: collab model files no
 ## Markdown context
 
 `context/tui.tsx` places Markdown Context after `sidebar.content`, with root and project instructions, the agent prompt, skills, and observed Markdown loads.
-For a Collab session, its [model files](#collab-model-files) follow the agent prompt as `collab/<family>.md` rows.
-Cyan rows are the files the session's last request sent, read through the `collab` RPC and refreshed 300 ms after a `changed` event.
+After the Collab prompt, each [model file](#collab-model-files) appears under its model name, with distinct icons for Astra, Neon, Opus, and Fable.
+Colored icons mark files the last request sent; the sidebar reads that list through the `collab` RPC and refreshes it 300 ms after a `changed` event.
 A recorded empty list shows no model rows; a session with no recorded list shows a muted preview from disk instead, using the model the host would pick: the session's model, else the agent's configured model, else its latest reply's model.
 A root session without an agent uses the location's default agent, the first in the host's agent list, for both the agent prompt row and the preview; child sessions never do.
 The list opens by default and collapses only when expanding it would make the sidebar scroll, re-checking on sidebar resize and as other sections grow.
