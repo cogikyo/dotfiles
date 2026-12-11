@@ -8,6 +8,7 @@ import { measure } from "./context.ts";
 import { catalog, models, select, setModel } from "./model.ts";
 import { Asked, kinds, line, Park, parked } from "./park.ts";
 import { api, limits, type Limit } from "./rpc.ts";
+import { readProviderStats } from "./stats.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
 import { build, parks } from "./wake.ts";
 
@@ -247,12 +248,14 @@ export default Plugin.define({
     const log = Effect.runForkWith(fiber.context);
     const store = located(ctx.app.channel);
     const chatModels = () => ctx.model.list({ types: ["chat"] }).then(({ data }) => data);
+    const controller = new AbortController();
     await ctx.rpc.register(api, {
       limited: async ({ roots }) => limited(store, roots),
       catalog: () => catalog(ctx),
       models: () => models(ctx),
       setModel: (input, context) => setModel(ctx, store, input, context),
       context: async ({ roots }) => measure(store, roots),
+      providerStats: () => readProviderStats(store, controller.signal),
     });
     await ctx.tool.transform((editor) => {
       editor.add({
@@ -390,7 +393,6 @@ export default Plugin.define({
         if (from !== undefined && !(wake?.kind === "blocked" && wake.on === from)) return;
         await ctx.session.update({ sessionID, metadata: rest });
       }).catch(fail);
-    const controller = new AbortController();
     void (async () => {
       for await (const event of ctx.event.subscribe({
         types: ["session.inbox.enqueued", "session.forked"],

@@ -47,6 +47,37 @@ const Fill = Schema.Struct({ tokens: Schema.Finite, limit: Schema.optional(Schem
 
 const most = 200;
 
+export const busiest = 16;
+
+export const ProviderID = Schema.String.check(Schema.isPattern(/^[a-z0-9._-]{1,64}$/u));
+
+const Count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
+
+const Usage = Schema.Struct({
+  provider_id: ProviderID,
+  sessions: Count,
+  subagents: Count,
+  steps: Count,
+  input_tokens: Count,
+  output_tokens: Count,
+  reasoning_tokens: Count,
+  cache_read_tokens: Count,
+  cache_write_tokens: Count,
+  cost_usd: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+
+export const ProviderStats = Schema.Struct({
+  observed_at: Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u)),
+  windows: Schema.Array(
+    Schema.Struct({
+      label: Schema.String,
+      hours: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
+      providers: Schema.Array(Usage).check(Schema.isMaxLength(busiest)),
+    }),
+  ).check(Schema.isMaxLength(3)),
+});
+export type ProviderStats = typeof ProviderStats.Type;
+
 export const api = Rpc.define({
   id: "sessions",
   methods: {
@@ -79,6 +110,10 @@ export const api = Rpc.define({
         Schema.Struct({ roots: Schema.Array(Schema.String).check(Schema.isMaxLength(most)) }),
       ),
       output: Schema.toStandardSchemaV1(Schema.Record(Schema.String, Fill)),
+    },
+    providerStats: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({})),
+      output: Schema.toStandardSchemaV1(ProviderStats),
     },
   },
   events: {},
