@@ -1,11 +1,10 @@
 import path from "node:path";
 import type { DialogSelectOption } from "@opencode/plugin/tui/context";
-import type { RGBA } from "@opentui/core";
 import { createEffect, createMemo, createRoot, createSignal, onCleanup } from "solid-js";
 import { desks, show, type Desks } from "../hyprd/open.ts";
 import { colors, pressure } from "../statusline/palette.ts";
 import { flows } from "./flows.ts";
-import { label, parked, type Wake } from "./park.ts";
+import { glyph, label, parked, tone } from "./park.ts";
 import {
   attention,
   inbox,
@@ -34,27 +33,6 @@ const ages = [15, 30, 60, 120, 240, 1440, 2880, 4320].map((minutes) => minutes *
 const WEEK = 7 * 1440 * MINUTE;
 const groups = ["Waiting", "Running", "Idle", "Parked", "Stale"] as const;
 type Group = (typeof groups)[number];
-const tint: Record<Wake["kind"], RGBA> = {
-  manual: colors.muted,
-  time: colors.yellow,
-  soak: colors.blue,
-  usage: colors.green,
-  council: colors.magenta,
-  blocked: colors.red,
-  qa: colors.sky,
-  check: colors.orange,
-};
-const glyphs: Record<Wake["kind"], string> = {
-  manual: "\u{f0e47}",
-  time: "\u{f0150}",
-  soak: "\u{f051f}",
-  usage: "\u{f029a}",
-  council: "\u{f0849}",
-  blocked: "\u{f0339}",
-  qa: "\u{f0379}",
-  check: "\u{f018d}",
-};
-const glyph = (wake: Wake) => (wake.kind === "qa" && wake.on === "phone" ? "\u{f011c}" : glyphs[wake.kind]);
 
 let last: Desks | undefined;
 
@@ -280,7 +258,10 @@ export async function open(picker: Picker, kind: Kind) {
         if (group === "Parked" && park) {
           const peer = park.wake.kind === "blocked" ? find(park.wake.on) : undefined;
           const text = label(park.wake, peer && title(peer));
-          return { tag: { text: glyph(park.wake), color: tint[park.wake.kind] }, search: `${text} ${park.why}` };
+          return {
+            tag: { text: glyph(park.wake), color: colors[tone[park.wake.kind]] },
+            search: `${text} ${park.why}`,
+          };
         }
         const flow = marker(session.id);
         if (group === "Waiting") return { step: !!flow?.you };

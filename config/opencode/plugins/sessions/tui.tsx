@@ -1,8 +1,12 @@
 import { Plugin } from "@opencode/plugin/tui";
+import type { BaseRenderable, TextRenderable } from "@opentui/core";
+import { createEffect, createSignal, onCleanup } from "solid-js";
+import { title as sidebarTitle } from "../retitle/title.ts";
 import { open } from "./open.tsx";
 import type { Kind, Picker } from "./rows.tsx";
 import { source, type Context } from "./source.ts";
 import { retag, tag, title, type State, type Tag } from "./tags.ts";
+import { active, styler } from "./title.ts";
 
 async function edit(context: Context, command: string, change: (current?: Tag) => Tag) {
   const current = context.ui.router.current();
@@ -79,6 +83,33 @@ function tagging(context: Context) {
   ] as const;
 }
 
+function ParkTitle(props: { context: Context; sessionID: string }) {
+  const [node, setNode] = createSignal<TextRenderable>();
+  const paint = styler();
+  let gone = false;
+
+  const attach = (anchor: BaseRenderable) => {
+    queueMicrotask(() => {
+      if (gone) return;
+      const found = sidebarTitle(anchor);
+      if (found && !found.isDestroyed) setNode(found);
+    });
+  };
+
+  createEffect(() => {
+    const base = props.context.theme.text.base;
+    const session = props.context.data.session.get(props.sessionID);
+    paint.apply(node(), active(session), base);
+  });
+
+  onCleanup(() => {
+    gone = true;
+    paint.clear(node(), props.context.theme.text.base);
+  });
+
+  return <box position="absolute" width={0} height={0} ref={attach} />;
+}
+
 export default Plugin.define({
   id: "sessions",
   setup(context) {
@@ -103,6 +134,11 @@ export default Plugin.define({
         };
       },
     };
+
+    context.ui.slot({
+      prepend: "sidebar.content",
+      render: (input) => <ParkTitle context={context} sessionID={input.sessionID} />,
+    });
 
     context.keymap.layer(() => ({
       mode: "global",

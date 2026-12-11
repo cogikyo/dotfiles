@@ -18,6 +18,30 @@ export const kinds = ["manual", "time", "soak", "usage", "council", "blocked", "
 export const Wake = Schema.Union([Manual, Time, Soak, Usage, Council, Blocked, Qa, Check]);
 export type Wake = typeof Wake.Type;
 
+export const tone = {
+  manual: "brightBlue",
+  time: "yellow",
+  soak: "blue",
+  usage: "green",
+  council: "magenta",
+  blocked: "red",
+  qa: "sky",
+  check: "orange",
+} as const satisfies Record<Wake["kind"], string>;
+
+const glyphs: Record<Wake["kind"], string> = {
+  manual: "\u{f0e47}",
+  time: "\u{f0150}",
+  soak: "\u{f051f}",
+  usage: "\u{f029a}",
+  council: "\u{f0849}",
+  blocked: "\u{f0339}",
+  qa: "\u{f0379}",
+  check: "\u{f018d}",
+};
+
+export const glyph = (wake: Wake) => (wake.kind === "qa" && wake.on === "phone" ? "\u{f011c}" : glyphs[wake.kind]);
+
 const At = Schema.Union([Schema.Finite, Schema.String]);
 
 export const Asked = Schema.Union([

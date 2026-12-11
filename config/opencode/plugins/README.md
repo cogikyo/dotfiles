@@ -810,7 +810,7 @@ type Wake =
   | { kind: "check"; command: string; cwd?: string };
 ```
 
-`sessions/park.ts` owns the record and wake schemas, list labels, and context line; `sessions/wake.ts` builds records and judges wakes.
+`sessions/park.ts` owns the record and wake schemas, wake glyphs and tones, list labels, and context line; `sessions/wake.ts` builds records and judges wakes.
 Each metadata update replaces the whole map, so writers spread it (`{ ...metadata, park }`), as `lanes/server.ts` does.
 
 `tools.opencode.session_park` takes `{ sessionID?, why?, next?, wake?, resume?, clear?: true }` and returns `{ sessionID, park? }`; `sessionID` defaults to the caller.
@@ -854,6 +854,9 @@ Open and Recent sort sessions without a tag state into groups; the first match w
 
 Both Waiting rules fill one group, which lists first.
 Search matches the group name and the detail line, so "parked usage" or "stale" filters.
+
+While an open top-level session is parked, `sessions/tui.tsx` prefixes its sidebar title with the wake glyph and tints the title in that wake's palette color, restoring the plain title and theme text color on unpark, session switch, theme reload, or cleanup.
+Like `retitle/tui.tsx` and `artifact/tui.tsx`, it hooks the native title node through `retitle/title.ts`'s private-field lookup, so a host layout change silently leaves the title unstyled.
 
 `sessions/tui.tsx` binds `ctrl+o` to Open and `ctrl+r` to Recent; `sessions/open.tsx` serves both pickers.
 The `ctrl+r` opener does not fire in modal dialogs except from Recent or Open.
