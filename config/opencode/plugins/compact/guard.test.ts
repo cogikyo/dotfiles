@@ -175,6 +175,35 @@ describe("checkCompact", () => {
       }),
     ).toBeUndefined();
   });
+
+  test("refuses unrequested root compaction on closed, archived, or research tags unless requested: true", () => {
+    for (const [title, state] of [
+      ["[CLOSED] Ship feature", "closed"],
+      ["[CLOSED,TODO] Ship feature", "closed"],
+      ["[ARCHIVED] Old", "archived"],
+      ["[RESEARCH] Spike", "research"],
+    ] as const) {
+      const refused = checkCompact({ root: true, title, tokens: 400_000, model: CLAUDE, children: [], messages: [] });
+      expect(refused).toContain(state);
+      expect(refused).toContain("requested: true");
+      expect(
+        checkCompact({
+          root: true,
+          requested: true,
+          title,
+          tokens: 400_000,
+          model: CLAUDE,
+          children: [],
+          messages: [],
+        }),
+      ).toBeUndefined();
+    }
+    for (const title of [undefined, "Open session", "[FIX] Active bug"]) {
+      expect(
+        checkCompact({ root: true, title, tokens: 400_000, model: CLAUDE, children: [], messages: [] }),
+      ).toBeUndefined();
+    }
+  });
 });
 
 describe("shouldConclude", () => {
@@ -245,12 +274,54 @@ describe("shouldConclude", () => {
       }),
     ).toBe(true);
   });
+
+  test("skips auto-compaction when the session title carries a closed, archived, or research state tag", () => {
+    for (const title of ["[CLOSED] Ship feature", "[CLOSED,TODO] Ship feature", "[ARCHIVED] Old", "[RESEARCH] Spike"]) {
+      expect(
+        shouldConclude({
+          root: true,
+          compacting: false,
+          title,
+          tokens: 500_000,
+          model: CLAUDE,
+          children: [],
+          messages: [],
+        }),
+      ).toBe(false);
+      expect(
+        shouldConclude({
+          root: true,
+          compacting: false,
+          title,
+          tokens: 500_000,
+          model: CLAUDE,
+          mode: "compact",
+          children: [],
+          messages: [],
+        }),
+      ).toBe(false);
+    }
+    for (const title of [undefined, "Open session", "[FIX] Active bug", "[ISSUES,REVIEWME] Active work"]) {
+      expect(
+        shouldConclude({
+          root: true,
+          compacting: false,
+          title,
+          tokens: 500_000,
+          model: CLAUDE,
+          children: [],
+          messages: [],
+        }),
+      ).toBe(true);
+    }
+  });
 });
 
 describe("nudge wording and tool description", () => {
   test("uses calm advisory wording without imperative commands and gates native warning on nativeClose", () => {
     expect(description).not.toContain("250K");
     expect(description).toContain("requested: true");
+    expect(description).toContain("`done` replaces compaction");
 
     const claude = ladder(CLAUDE);
     const gemini = ladder(GEMINI);
@@ -260,6 +331,7 @@ describe("nudge wording and tool description", () => {
           const text = nudge("ses_root", level, bounds, running);
           expect(text).toStartWith("Context note:");
           expect(text).toContain("Do not reply to, acknowledge, or mention this note to the user.");
+          expect(text).toContain("`done` replaces compaction");
           expect(text).not.toContain("Name that point in one line");
           expect(text).not.toMatch(/\bCommit finished work\b/i);
           expect(text).not.toMatch(/\bEnd the (?:active )?workflow\b/i);

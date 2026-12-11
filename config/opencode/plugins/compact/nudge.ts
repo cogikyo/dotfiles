@@ -88,9 +88,12 @@ export const CHILD =
 export const WAKE =
   "Compaction finished while the session was idle; follow the recovery line in the checkpoint summary.";
 
-export const description = `Queue compaction of this session. Compaction runs after the current turn ends, and a follow-up message then resumes the session. Pass \`requested: true\` only when the user explicitly asked to compact; otherwise call \`compact\` only past this model's context note threshold at a clear finished-work point: a commit landed or the task is done, no running children, edits, or repairs are in flight, and no question is open, including an unanswered user question. Ask through the question tool only if that point is unclear. Before calling it, a root session that owes anything past this turn updates its standing file, \`${standing("<session ID>")}\`.`;
+export const description = `Queue compaction of this session. Compaction runs after the current turn ends, and a follow-up message then resumes the session. Pass \`requested: true\` only when the user explicitly asked to compact; otherwise call \`compact\` only past this model's context note threshold at a clear finished-work point: a commit landed or the task is done, no running children, edits, or repairs are in flight, and no question is open, including an unanswered user question. Ask through the question tool only if that point is unclear. When a turn finishes the session's original ask and is closing via \`done\`, \`done\` replaces compaction. Before calling it, a root session that owes anything past this turn updates its standing file, \`${standing("<session ID>")}\`.`;
 
 const SILENT = "Do not reply to, acknowledge, or mention this note to the user.";
+
+const CLOSING =
+  "If this turn finishes the session's original ask and is closing via `done`, `done` replaces compaction; ignore this note when closing.";
 
 const POINT =
   "an eligible finished-work point (a commit landed or the task is done, no children, edits, or repairs are in flight, and no question is open, including an unanswered user question)";
@@ -121,17 +124,17 @@ export function nudge(sessionID: string, level: Level, bounds: Ladder, running =
     const body = running
       ? `Informational only: no action needed while work is active; ${after} if a natural break comes up. ${keep}`
       : `Informational only: no action needed while work is active; compacting without asking at ${POINT} is fine if one comes up, rather than mid-task or while delivering findings, a proposal, or open choices. ${keep}`;
-    return `${head} ${body} ${tail}`;
+    return `${head} ${body} ${CLOSING} ${tail}`;
   }
   if (level.kind === "target") {
     const body = running
       ? `Model target reached (${label(bounds.target)}): a good point to compact once current work naturally reaches a clean boundary; ${after}. ${keep}`
       : `Model target reached (${label(bounds.target)}): a good point to compact without asking once current work naturally reaches ${POINT}; ask through the question tool only if that point is unclear. ${keep}`;
-    return `${head} ${body} ${tail}`;
+    return `${head} ${body} ${CLOSING} ${tail}`;
   }
   const native = bounds.nativeClose ? ` ${NATIVE}` : "";
   const body = running
     ? `High context (${label(bounds.urge)}): prefer compacting at the next eligible boundary before starting new work, letting any in-flight deploy, migration, push, or coupled wave finish first; ${after}. If the user declined compaction, ask once more through the question tool instead.${native}`
     : `High context (${label(bounds.urge)}): prefer compacting without asking at the next ${POINT} before starting new work, letting any in-flight deploy, migration, push, or coupled wave finish first. If the user declined compaction, ask once more through the question tool instead.${native}`;
-  return `${head} ${body} ${tail}`;
+  return `${head} ${body} ${CLOSING} ${tail}`;
 }

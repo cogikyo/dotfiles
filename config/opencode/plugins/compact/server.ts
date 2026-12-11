@@ -30,6 +30,38 @@ const CompactInput = Schema.Struct({
   ),
 });
 
+const MediaPart = Schema.Struct({
+  type: Schema.Literal("media"),
+  media: Schema.Struct({ mediaType: Schema.String }),
+});
+const ToolFile = Schema.Struct({ type: Schema.Literal("file"), mime: Schema.String });
+const ToolContentResult = Schema.Struct({
+  type: Schema.Literal("tool-result"),
+  result: Schema.Struct({ type: Schema.Literal("content"), value: Schema.Array(Schema.Unknown) }),
+});
+const isMediaPart = Schema.is(MediaPart);
+const isToolFile = Schema.is(ToolFile);
+const isToolContentResult = Schema.is(ToolContentResult);
+
+function isImageMime(mime: string) {
+  return mime.trim().toLowerCase().startsWith("image/");
+}
+
+export function hasImages(messages: readonly HookMessage[]): boolean {
+  for (const message of messages) {
+    if (!Array.isArray(message.content)) continue;
+    for (const part of message.content) {
+      if (isMediaPart(part) && isImageMime(part.media.mediaType)) return true;
+      if (
+        isToolContentResult(part) &&
+        part.result.value.some((item: unknown) => isToolFile(item) && isImageMime(item.mime))
+      )
+        return true;
+    }
+  }
+  return false;
+}
+
 type Context = Plugin.Context;
 type ContextEvent<M extends HookMessage = HookMessage> = {
   readonly sessionID: string;
@@ -103,7 +135,19 @@ async function conclude(state: State, sessionID: string, mode: ConcludeMode) {
     ctx.session.context({ sessionID }),
   ]);
   const { total, model } = measureFrom(sessionID, session, messages);
-  if (!shouldConclude({ root: true, compacting: false, tokens: total, model, mode, children, messages })) return false;
+  if (
+    !shouldConclude({
+      root: true,
+      compacting: false,
+      title: session.title,
+      tokens: total,
+      model,
+      mode,
+      children,
+      messages,
+    })
+  )
+    return false;
   await ctx.session.compact({ sessionID, delivery: "queue" });
   return true;
 }
@@ -350,6 +394,7 @@ export default Plugin.define({
           const reason = checkCompact({
             root,
             requested: input.requested,
+            title: session.title,
             tokens: total,
             model,
             children,
@@ -372,7 +417,8 @@ export default Plugin.define({
     await ctx.session.hook("compaction", async (event) => {
       const root = await state.guard("compaction session lookup", state.primary(event.sessionID));
       if (root) {
-        const summary = await live.build(ctx, event.sessionID, state.file, fail).catch((error: unknown) => {
+        const images = hasImages(event.messages);
+        const summary = await live.build(ctx, event.sessionID, state.file, fail, images).catch((error: unknown) => {
           fail("checkpoint", error);
           return `${recovery(event.sessionID)}\n\nThe checkpoint could not be built: ${explain(error)}`;
         });

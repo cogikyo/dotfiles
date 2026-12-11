@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { render } from "./checkpoint.ts";
 import type { Entry } from "./history.ts";
+import type { Automation, Notes } from "./live.ts";
 
 const at = Date.UTC(2026, 11, 9, 12, 0, 0);
 
@@ -19,16 +20,25 @@ function workflowEnd(seq: number): Entry {
   };
 }
 
-function build(history: readonly Entry[]) {
+function build(
+  history: readonly Entry[],
+  overrides: {
+    notes?: Notes | string;
+    automations?: readonly Automation[] | string;
+    hasImages?: boolean;
+  } = {},
+) {
   return render({
     sessionID: "ses_root",
     at: at + 999_000,
     workflow: "No workflow is stored.",
     lanes: "No open lanes.",
+    automations: overrides.automations,
     mail: { received: [], sent: [], unreachable: [] },
     git: "Directory: `/tmp`",
     history,
-    notes: { state: "missing", file: "/tmp/ses_root.md" },
+    notes: overrides.notes ?? { state: "missing", file: "/tmp/ses_root.md" },
+    hasImages: overrides.hasImages,
   });
 }
 
@@ -88,5 +98,84 @@ describe("checkpoint Older user words cap", () => {
     expect(older).toContain("solo-old");
     expect(older).toContain("[clipped:");
     expect(older).not.toContain("[omitted:");
+  });
+});
+
+describe("checkpoint Standing, Mail since, Automations, and images", () => {
+  test("clips standing file past 8,000 characters and keeps <= 8,000 verbatim", () => {
+    const exact = build([], {
+      notes: { state: "written", file: "/tmp/ses_root.md", at: at + 1000, text: "s".repeat(8_000) },
+    });
+    expect(section(exact, "Standing")).not.toContain("[clipped:");
+
+    const over = build([], {
+      notes: { state: "written", file: "/tmp/ses_root.md", at: at + 1000, text: "s".repeat(8_500) },
+    });
+    const body = section(over, "Standing");
+    expect(body).toContain("[clipped: 500 characters omitted from the end of this file");
+  });
+
+  test("tells recovery to carry Mail since items in context rather than folding into standing file immediately", () => {
+    const mail = section(build([]), "Mail");
+    expect(mail).toContain("Carry any promise, waiting item, hold, relayed rule, or decision");
+    expect(mail).toContain("until the next pre-compaction, park, or handoff standing-file write");
+    expect(mail).not.toContain("Fold any promise");
+  });
+
+  test("renders Automations empty, populated, unavailable, and budgeted", () => {
+    expect(section(build([]), "Automations")).toBe("No active or paused automations.");
+    expect(section(build([], { automations: "Unavailable: db locked" }), "Automations")).toBe("Unavailable: db locked");
+
+    const populated = section(
+      build([], {
+        automations: [
+          {
+            id: "aut_1",
+            name: "Deploy watch",
+            status: "active",
+            trigger: "every 15 minutes",
+            nextDueAt: Date.UTC(2026, 11, 10, 18, 0, 0),
+            expiresAt: Date.UTC(2026, 11, 11, 0, 0, 0),
+            action: "prompt -> `ses_root`",
+          },
+          {
+            id: "aut_2",
+            name: "PR event",
+            status: "paused",
+            trigger: "event github/pr_merged",
+            action: "code",
+          },
+        ],
+      }),
+      "Automations",
+    );
+    expect(populated).toContain(
+      "- `aut_1` (active): Deploy watch — every 15 minutes, next 2026-12-10T18:00:00Z, expires 2026-12-11T00:00:00Z, action prompt -> `ses_root`",
+    );
+    expect(populated).toContain("- `aut_2` (paused): PR event — event github/pr_merged, action code");
+
+    const many = Array.from({ length: 60 }, (_, index) => ({
+      id: `aut_${index}`,
+      name: `Scheduled check ${index} ${"x".repeat(40)}`,
+      status: "active",
+      trigger: "every 10 minutes",
+      nextDueAt: Date.UTC(2026, 11, 10, 18, 0, 0),
+      action: "prompt -> `ses_root`",
+    }));
+    const trimmed = section(build([], { automations: many }), "Automations");
+    expect(trimmed.length).toBeLessThanOrEqual(4_000);
+    expect(trimmed).toContain("[omitted:");
+    expect(trimmed).toContain("more automations to fit the checkpoint budget]");
+  });
+
+  test("includes image re-read note only when hasImages is true", () => {
+    const withoutFlag = build([]);
+    const withFalse = build([], { hasImages: false });
+    const withTrue = build([], { hasImages: true });
+
+    expect(withoutFlag).not.toContain("image attachments");
+    expect(withFalse).not.toContain("image attachments");
+    expect(withTrue).toContain("Pre-compaction turns included image attachments");
+    expect(withTrue).toContain("Re-read any needed image files");
   });
 });

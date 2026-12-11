@@ -151,11 +151,13 @@ After host updates, recheck wrapped forms publishing a location so the popup app
 
 `compact/server.ts` exposes `compact` with optional `requested?: boolean`, queuing compaction after the current turn.
 Without `requested: true`, root sessions refuse below their model's `note` threshold, while any unclosed child session is running, or when the current turn has an unsettled `question` call.
+They also refuse when the session title is tagged closed, archived, or research, since those sessions finish through `done`; the same tags skip the turn-end admission and workflow-end auto-compaction below.
 The `question` guard ignores forms that already have a settled (`answered`, `dismissed`, `withdrawn`, or `failed`) synthetic response matching their `callID`.
 Both unrequested root `compact` calls (after passing the immediate tool-call guard) and root `workflow end` auto-compaction finalize admission when the turn ends (`session.step.ended` with `finish !== "tool-calls"`), skipping compaction if a parallel `question` or running child appeared in the meantime; `requested: true` and child sessions still queue compaction immediately.
 For `workflow end`, auto-compaction queues without asking when context is at or above the model's `target` threshold.
 The tool result tells the agent to end the turn without starting new work.
 The tool description and root nudges also remind a root session that owes anything past the turn to update its standing file first.
+Both also say that `done` replaces compaction when a turn finishes the session's original ask and is closing.
 
 Root compaction thresholds come from per-model ladders (`note`, `target`, `urge`) owned by `ladder()` in `compact/limits.ts`:
 
@@ -202,20 +204,26 @@ Its first line names the session ID and directs Collab to the [`recommended` ski
 Child sessions keep model summaries and delegate-scope instructions.
 
 The checkpoint uses the latest successfully ended workflow as its boundary, or session start if none has ended.
-It records stored workflow status, open lanes and a count of closed lanes, mail, live `git status --short --branch` and `git worktree list`, and the last reply.
+It records stored workflow status, open lanes and a count of closed lanes, automations, mail, live `git status --short --branch` and `git worktree list`, and the last reply.
 It quotes user messages and question-form answers since the boundary verbatim, newest first, and puts older user words in a separate `## Older user words` section.
 `compact/checkpoint.ts` keeps the entire rendered `## Older user words` section body (including tags and omission note) within 6,000 characters, clipping a single mandatory older quote if needed, while `## User words` keeps the remaining history budget.
 The renderer trims history toward a 64,000-character budget, roughly 16K tokens.
 History cuts show `[omitted: …]` with a message ID range or `[clipped: …]` inside a message.
 Failed sections show `Unavailable: <reason>`.
+When the compaction hook's messages include an image, as a user media part or an image file in a tool result, the checkpoint adds a line telling the session to re-read needed image files, since checkpoints do not carry attachments.
 
 The Standing section, right after Boundary, quotes the session's standing file, `~/.local/state/opencode/standing/<sessionID>.md`, verbatim with its write time.
 It is labeled as the session's own notes, which approve nothing and yield to the user's words.
-Past 12,000 characters it keeps the head and adds a clip marker naming the file; a missing file gets one line telling the session to create it if it owes anything past the turn.
+Past 8,000 characters it keeps the head and adds a clip marker naming the file; a missing file gets one line telling the session to create it if it owes anything past the turn.
+
+The Automations section, between Lanes and Mail, lists active and paused rows of the `automation` table in `opencode.db` that this session owns or whose prompt action targets it, active first, then by next due time.
+Each line shows the ID, status, name, a trigger summary, next due and expiry times in UTC, and the action kind with its target session or subagent; prompts, scripts, and arguments are left out.
+The section stays within 4,000 characters and counts dropped rows.
 
 The Mail section lists letters by peer, mail ID, and subject, never by body.
 **Open mail** lists up to 12 unread, owed, waiting, or asked letters, newest first.
 **Mail since** lists other sent and received letters, newest first, after the standing file's last write, else the previous compaction, else session start.
+Its intro marks these letters as context, not open asks or approvals, and says to carry their promises, holds, and decisions in context until the next standing-file write before compaction, parking, or handoff.
 Received letters count from their delivery time and sent letters from their send time.
 The anchor line shows times in UTC, and the previous-compaction fallback names that compaction's message ID and seq.
 Letters with a peer currently tagged `REFUSALS` are left out of both lists and out of the omitted counts.

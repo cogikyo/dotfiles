@@ -3,12 +3,20 @@ import type { OpenCodeEvent } from "@opencode/client/promise";
 import type { Plugin } from "@opencode/plugin";
 import { Effect } from "effect";
 import type { HookMessage } from "./nudge.ts";
-import compactPlugin from "./server.ts";
+import compactPlugin, { hasImages } from "./server.ts";
 
 type ContextEvent = {
   readonly sessionID: string;
   readonly model: { readonly providerID: string; readonly id: string };
   messages: HookMessage[];
+};
+
+type CompactionEvent = {
+  readonly sessionID: string;
+  readonly model: { readonly providerID: string; readonly id: string };
+  system: Array<{ type: string; text: string }>;
+  messages: HookMessage[];
+  result?: { summary: string; metadata?: Record<string, unknown> };
 };
 
 type ToolDef = {
@@ -27,6 +35,7 @@ type AfterEvent = {
 type SessionStub = {
   id: string;
   parentID?: string;
+  title?: string;
   location: { directory: string; workspaceID?: string };
   model?: { providerID: string; id: string };
   agent?: string;
@@ -80,6 +89,7 @@ function createHarness() {
   let tool: ToolDef | undefined;
   let afterHook: ((event: AfterEvent) => Promise<void>) | undefined;
   let contextHook: ((event: ContextEvent) => Promise<void>) | undefined;
+  let compactionHook: ((event: CompactionEvent) => Promise<void>) | undefined;
 
   const ctx = {
     app: { channel: "test" },
@@ -103,8 +113,9 @@ function createHarness() {
       context: async ({ sessionID }: { sessionID: string }) => contexts.get(sessionID) ?? [],
       synthetic: async (payload: Record<string, unknown>) => void synthetics.push(payload),
       compact: async (payload: Record<string, unknown>) => void compacts.push(payload),
-      hook: async (name: string, fn: (event: ContextEvent) => Promise<void>) => {
-        if (name === "context") contextHook = fn;
+      hook: async (name: string, fn: (event: never) => Promise<void>) => {
+        if (name === "context") contextHook = fn as (event: ContextEvent) => Promise<void>;
+        if (name === "compaction") compactionHook = fn as (event: CompactionEvent) => Promise<void>;
       },
     },
     tool: {
@@ -136,6 +147,7 @@ function createHarness() {
     tool: () => tool!,
     afterHook: () => afterHook!,
     contextHook: () => contextHook!,
+    compactionHook: () => compactionHook!,
   };
 }
 
@@ -330,6 +342,177 @@ test("defers unrequested compact and workflow end to turn end and clears pending
     await h.tool().execute({}, { sessionID: "ses_root" });
     await h.push(stepEnded("ses_root", 360_000, "length"));
     expect(h.compacts).toHaveLength(2);
+  } finally {
+    stop();
+  }
+});
+
+test("hasImages detects image media parts and image tool-result file items only", () => {
+  expect(hasImages([userMsg("m1", "plain text")])).toBe(false);
+  expect(
+    hasImages([
+      { id: "m2", role: "user", content: [{ type: "media", media: { mediaType: "application/pdf", data: "..." } }] },
+    ]),
+  ).toBe(false);
+  expect(
+    hasImages([
+      {
+        id: "m3",
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            result: { type: "content", value: [{ type: "file", mime: "application/pdf", uri: "data:..." }] },
+          },
+        ],
+      },
+    ]),
+  ).toBe(false);
+  expect(
+    hasImages([
+      { id: "m4", role: "user", content: [{ type: "media", media: { mediaType: "image/png", data: "..." } }] },
+    ]),
+  ).toBe(true);
+  expect(
+    hasImages([
+      { id: "m5", role: "user", content: [{ type: "media", media: { mediaType: "IMAGE/WEBP", data: "..." } }] },
+    ]),
+  ).toBe(true);
+  expect(
+    hasImages([
+      {
+        id: "m6",
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            result: {
+              type: "content",
+              value: [
+                { type: "text", text: "screenshot" },
+                { type: "file", mime: "image/jpeg", uri: "data:image/jpeg;base64,abc" },
+              ],
+            },
+          },
+        ],
+      },
+    ]),
+  ).toBe(true);
+});
+
+test("compaction hook passes pre-compaction image presence into root checkpoints", async () => {
+  const h = createHarness();
+  const now = Date.now();
+  h.sessions.set("ses_root", {
+    id: "ses_root",
+    location: { directory: "/tmp" },
+    time: { created: now, updated: now },
+  });
+  const stop = await h.start();
+  try {
+    const model = { providerID: "anthropic", id: "claude-opus-5-5" };
+    const plain: CompactionEvent = {
+      sessionID: "ses_root",
+      model,
+      system: [],
+      messages: [userMsg("m1", "no images here")],
+    };
+    await h.compactionHook()(plain);
+    expect(plain.result?.summary).toContain("# Checkpoint");
+    expect(plain.result?.summary).not.toContain("image attachments");
+
+    const withImage: CompactionEvent = {
+      sessionID: "ses_root",
+      model,
+      system: [],
+      messages: [
+        {
+          id: "m2",
+          role: "tool",
+          content: [
+            {
+              type: "tool-result",
+              result: {
+                type: "content",
+                value: [{ type: "file", mime: "image/png", uri: "data:image/png;base64,aa" }],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    await h.compactionHook()(withImage);
+    expect(withImage.result?.summary).toContain("Pre-compaction turns included image attachments");
+  } finally {
+    stop();
+  }
+});
+
+test("skips workflow-end auto-compaction on closed session tags while keeping open sessions working", async () => {
+  const h = createHarness();
+  const now = Date.now();
+  const model = { providerID: "anthropic", id: "claude-opus-5-5" };
+  h.sessions.set("ses_root", {
+    id: "ses_root",
+    title: "[CLOSED] Finished task",
+    location: { directory: "/repo" },
+    model,
+    time: { created: now, updated: now },
+  });
+  const stop = await h.start();
+  try {
+    await h.afterHook()({
+      tool: "workflow",
+      status: "completed",
+      sessionID: "ses_root",
+      input: { end: true },
+      result: { content: "ended" },
+    });
+    await h.push(stepEnded("ses_root", 450_000, "stop"));
+    expect(h.compacts).toHaveLength(0);
+
+    h.sessions.set("ses_root", {
+      id: "ses_root",
+      title: "[FIX] Still open",
+      location: { directory: "/repo" },
+      model,
+      time: { created: now, updated: now },
+    });
+    await h.afterHook()({
+      tool: "workflow",
+      status: "completed",
+      sessionID: "ses_root",
+      input: { end: true },
+      result: { content: "ended" },
+    });
+    await h.push(stepEnded("ses_root", 450_000, "stop"));
+    expect(h.compacts).toHaveLength(1);
+  } finally {
+    stop();
+  }
+});
+
+test("refuses unrequested compact tool call on closed root tags while allowing requested: true", async () => {
+  const h = createHarness();
+  const now = Date.now();
+  const model = { providerID: "anthropic", id: "claude-opus-5-5" };
+  h.sessions.set("ses_root", {
+    id: "ses_root",
+    title: "[CLOSED] Finished task",
+    location: { directory: "/repo" },
+    model,
+    time: { created: now, updated: now },
+  });
+  const stop = await h.start();
+  try {
+    await h.push(stepEnded("ses_root", 400_000, "tool-calls"));
+    const reason = await rejected(h.tool().execute({}, { sessionID: "ses_root" }));
+    expect(reason).toContain("closed");
+    expect(reason).toContain("requested: true");
+    expect(h.compacts).toHaveLength(0);
+
+    await h.tool().execute({ requested: true }, { sessionID: "ses_root" });
+    expect(h.compacts).toHaveLength(1);
   } finally {
     stop();
   }

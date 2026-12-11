@@ -1,4 +1,5 @@
 import type { Plugin } from "@opencode/plugin";
+import { tag } from "../sessions/tags.ts";
 import { fact } from "../workflow/progress.ts";
 import { ladder, type Ref } from "./limits.ts";
 import { label } from "./nudge.ts";
@@ -51,12 +52,16 @@ export function askedQuestion(messages: readonly TurnMessage[]) {
 export function checkCompact(facts: {
   readonly root: boolean;
   readonly requested?: boolean;
+  readonly title?: string;
   readonly tokens: number;
   readonly model?: Ref;
   readonly children: readonly ChildInfo[];
   readonly messages: readonly TurnMessage[];
 }): string | undefined {
   if (!facts.root || facts.requested) return undefined;
+  const state = tag(facts.title)?.state;
+  if (state !== undefined)
+    return `compact: refused because this session is tagged ${state}. Closed, archived, and research sessions use \`done\` rather than unrequested compaction (pass \`requested: true\` only if the user explicitly asked).`;
   const bounds = ladder(facts.model);
   if (facts.tokens < bounds.note)
     return `compact: refused at ${label(facts.tokens)} tokens; this model's context note threshold is ${label(bounds.note)}. Do not compact early unless the user explicitly asked (pass \`requested: true\` only if they did).`;
@@ -73,6 +78,7 @@ export type ConcludeMode = "compact" | "workflow";
 export function shouldConclude(facts: {
   readonly root: boolean;
   readonly compacting: boolean;
+  readonly title?: string;
   readonly tokens: number;
   readonly model?: Ref;
   readonly mode?: ConcludeMode;
@@ -80,6 +86,7 @@ export function shouldConclude(facts: {
   readonly messages: readonly TurnMessage[];
 }): boolean {
   if (facts.compacting || !facts.root) return false;
+  if (tag(facts.title)?.state !== undefined) return false;
   const bounds = ladder(facts.model);
   const min = facts.mode === "compact" ? bounds.note : bounds.target;
   if (facts.tokens < min) return false;

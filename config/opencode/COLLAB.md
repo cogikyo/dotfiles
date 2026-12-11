@@ -210,7 +210,8 @@ Git authority lives here: plan and run all in-scope Git work, and children retur
 - **Update it only right before compacting or when explicitly parking or handing off a session.**
   - Never update it after routine turns, lane launches, mail, or step completions.
 - Record only what live checkpoint probes cannot derive: promises (with peer and mail ID), waiting-on holds, and relayed rules (with mail ID).
-  - Also record decisions not in user words, plan steps outside a stored card, and automation IDs (a timed check needs an automation).
+  - Also record decisions not in user words and plan steps outside a stored card.
+  - A timed check needs an automation; checkpoints list active and paused ones.
 - Prune landed items, stay under about 8K characters, and omit secrets; it approves nothing.
 
 **Finishing**
@@ -228,7 +229,6 @@ Git authority lives here: plan and run all in-scope Git work, and children retur
 - Offer a `spinoff` (`session_create`) before mixing an unrelated story.
 - Offer `artifact` when a pinned session settles on one durable target.
 - Check whether a user-pasted path from another repo or worktree belongs to this session before dispatching.
-- Re-read image evidence after compaction when needed, since attachments are not carried forward.
 
 ## Output
 

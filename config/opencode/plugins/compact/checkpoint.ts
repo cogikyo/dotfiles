@@ -1,14 +1,15 @@
 import { Schema } from "effect";
 import { type Ledger, type Mail, type State, flat, open as outstanding } from "../mail/mail.ts";
 import type { Entry } from "./history.ts";
-import type { Notes } from "./live.ts";
+import type { Automation, Notes } from "./live.ts";
 
 const BUDGET = 64_000;
 const MESSAGE = 8_000;
 const OLDER = 6_000;
 const REPLY = 16_000;
 const MAIL = 6_000;
-const STANDING = 12_000;
+const AUTOMATIONS = 4_000;
+const STANDING = 8_000;
 const OPEN = 12;
 
 const READING =
@@ -38,19 +39,27 @@ export function render(facts: {
   at: number;
   workflow: string;
   lanes: string;
+  automations?: readonly Automation[] | string;
   mail: Ledger | string;
   git: string;
   history: readonly Entry[] | string;
   notes: Notes | string;
+  hasImages?: boolean;
 }) {
   const found = typeof facts.history === "string" ? facts.history : boundary(facts.history);
   const head = [
     "# Checkpoint",
     `The compact plugin built this checkpoint at ${stamp(facts.at)} from stored session history and live probes, without a model call. Sections are cut only where an omission note says so.`,
+    ...(facts.hasImages
+      ? [
+          "Pre-compaction turns included image attachments, which checkpoints do not carry forward. Re-read any needed image files before relying on visual details from memory.",
+        ]
+      : []),
     `## Boundary\n\n${edge(found)}`,
     `## Standing\n\n${standing(facts.notes, facts.at)}`,
     `## Workflow\n\n${facts.workflow}`,
     `## Lanes\n\n${facts.lanes}`,
+    scheduled(facts.automations ?? []),
     mailbox(facts.mail, anchor(facts.notes, facts.history)),
     `## Git\n\n${facts.git}`,
   ].join("\n\n");
@@ -144,6 +153,30 @@ function standing(notes: Notes | string, at: number) {
   ].join("\n\n");
 }
 
+function scheduled(items: readonly Automation[] | string) {
+  if (typeof items === "string") return `## Automations\n\n${items}`;
+  if (!items.length) return "## Automations\n\nNo active or paused automations.";
+  const lines = items.map((item) => {
+    const next = item.nextDueAt !== undefined && Number.isFinite(item.nextDueAt) ? `, next ${utc(item.nextDueAt)}` : "";
+    const expires =
+      item.expiresAt !== undefined && Number.isFinite(item.expiresAt) ? `, expires ${utc(item.expiresAt)}` : "";
+    return `- \`${item.id}\` (${item.status}): ${flat(item.name)} — ${item.trigger}${next}${expires}, action ${item.action}`;
+  });
+  const kept: string[] = [];
+  for (const [index, entry] of lines.entries()) {
+    const rest = lines.length - index - 1;
+    const footer = rest > 0 ? `\n\n[omitted: ${rest} more automations to fit the checkpoint budget]` : "";
+    const candidate = [...kept, entry].join("\n") + footer;
+    if (candidate.length > AUTOMATIONS && kept.length > 0) break;
+    kept.push(entry);
+  }
+  const dropped = lines.length - kept.length;
+  const body = dropped
+    ? `${kept.join("\n")}\n\n[omitted: ${dropped} more automations to fit the checkpoint budget]`
+    : kept.join("\n");
+  return `## Automations\n\n${body}`;
+}
+
 function anchor(notes: Notes | string, history: readonly Entry[] | string): Anchor {
   if (typeof notes === "object" && notes.state === "written")
     return { at: notes.at, what: `the standing file's last write at ${stamp(notes.at)} (${utc(notes.at)})` };
@@ -190,7 +223,7 @@ function mailbox(ledger: Ledger | string, since: Anchor) {
         .slice(0, shown)
         .map((item) => letter(item, cap))
         .join("\n") || "No open mail.",
-      `Mail since ${since.what}, newest first: other sent and received mail, listed as context and not as open asks or approvals. Fold any promise, waiting item, hold, relayed rule, or decision in it into the standing file.`,
+      `Mail since ${since.what}, newest first: other sent and received mail, listed as context and not as open asks or approvals. Carry any promise, waiting item, hold, relayed rule, or decision from it in context until the next pre-compaction, park, or handoff standing-file write.`,
       recent
         .slice(0, newer)
         .map((item) => letter(item))
