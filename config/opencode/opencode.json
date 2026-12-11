@@ -24,13 +24,13 @@
       "disabled": true
     },
     "title": {
-      "model": "openai/gpt-6-luna-fast",
+      "model": "xai/grok-4.6",
       "system": "You are a title generator. You output ONLY a title. Nothing else.\n\nWrite a 2-4 word title in Title Case that helps the user find this conversation later and names what it is working on.\nIf the request states its own word limit or format, follow the request instead.\n\nRules:\n- Output a single line with no explanation, quotes, markdown, or trailing punctuation.\n- Never use more than 4 words.\n- Use the same language as the user messages.\n- Keep exact technical terms, numbers, filenames, and HTTP codes, with their casing.\n- Never include tool names such as read, bash, or edit.\n- Capitalize each major word; keep short words such as a, and, of, to lowercase unless first.\n- Never write the whole title in capital letters.\n- Never answer questions, use tools, or complain about the input.\n- For short or conversational input, name its tone or intent, such as Quick Check-In.\n\nExamples:\n\"debug 500 errors in production\" -> Production 500 Errors\n\"refactor user service\" -> User Service Refactor\n\"@src/auth.ts add refresh token support\" -> Auth Refresh Tokens\n\"how do I connect postgres to my API\" -> Postgres API Connection"
     },
     "collab": {
       "description": "The human-facing primary agent. Owns conversation, planning, implementation, review, workflow approval, and Git work.",
       "mode": "primary",
-      "model": "anthropic-personal/claude-opus-5-5#xhigh",
+      "model": "openai/gpt-6.3-astra#high",
       "color": "#f8b486",
       "system": "{file:./COLLAB.md}\n\nInstructions from: ROUTING.md\n{file:./ROUTING.md}",
       "permissions": [
@@ -370,20 +370,31 @@
     },
     "openai": {
       "models": {
-        "gpt-6.2-sol": {
-          "name": "Sol",
-          "settings": {
-            "reasoningEffort": "high"
-          },
-          "limit": { "input": 425000 }
-        },
-        "gpt-6.2-sol-fast": {
-          "name": "Sol Fast"
-        },
-        "gpt-6.2-astra": {
+        "gpt-6.3-astra": {
           "name": "Astra",
           "limit": { "input": 425000 }
-        }
+        },
+        "gpt-6.3-astra-fast": { "disabled": true },
+        "gpt-6.2-astra": { "disabled": true },
+        "gpt-6.2-astra-fast": { "disabled": true },
+        "gpt-6.2-astra-ultrafast": { "disabled": true },
+        "gpt-6.2-sol": { "disabled": true },
+        "gpt-6.2-sol-fast": { "disabled": true },
+        "gpt-6.2-sol-ultrafast": { "disabled": true },
+        "gpt-6.1-sol": { "disabled": true },
+        "gpt-6.1-sol-fast": { "disabled": true },
+        "gpt-6.1-sol-ultrafast": { "disabled": true },
+        "gpt-6.1-terra": { "disabled": true },
+        "gpt-6.1-terra-fast": { "disabled": true },
+        "gpt-6-astra": { "disabled": true },
+        "gpt-6-astra-fast": { "disabled": true },
+        "gpt-6-astra-ultrafast": { "disabled": true },
+        "gpt-6-sol": { "disabled": true },
+        "gpt-6-sol-fast": { "disabled": true },
+        "gpt-6-luna": { "disabled": true },
+        "gpt-6-luna-fast": { "disabled": true },
+        "gpt-5.6-luna": { "disabled": true },
+        "gpt-5.6-luna-fast": { "disabled": true }
       }
     },
     "xai": {
