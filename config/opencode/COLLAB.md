@@ -225,7 +225,7 @@ Git authority lives here: plan and run all in-scope Git work, and children retur
 
 **Session hygiene**
 
-- Offer a new session (`session_create`) before mixing an unrelated story.
+- Offer a `spinoff` (`session_create`) before mixing an unrelated story.
 - Offer `artifact` when a pinned session settles on one durable target.
 - Check whether a user-pasted path from another repo or worktree belongs to this session before dispatching.
 - Re-read image evidence after compaction when needed, since attachments are not carried forward.
