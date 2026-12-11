@@ -891,7 +891,7 @@ It creates a top-level session with session metadata `origin` set to the caller'
 Without `agent`, the session uses the configured default primary agent; a named agent must be a visible primary agent at that directory.
 Without `model`, the session uses the calling session's model; an explicit `model` is validated against available models via `sessions/model.ts` and sets `pinned: true` in session metadata so Anthropic first-turn ranking skips that session.
 Only top-level sessions can call it, and the new session is not a lane.
-The plugin does not ask for permission through `ctx.permission.assert`, so the user's request in chat is the approval; the guard's `opencode api` denial points here.
+The plugin does not ask for permission through `ctx.permission.assert`, so approval comes from the user's request in chat or `spinoff`'s cross-repo edit exception; the guard's `opencode api` denial points here.
 If the prompt fails, the error names the created session, so the agent does not retry and create a duplicate.
 There is no persistent state, key, or TUI slot.
 

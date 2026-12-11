@@ -13,9 +13,10 @@ A spin-off moves a concern into its own top-level session, which runs unattended
 - **Spin-off (`session_create`):** the concern has its own thesis, lifecycle, repo, or worktree.
   - Also spin off a concern that distracts from or bloats this session.
 
-> [!IMPORTANT] Create a session only on the user's explicit yes in this conversation.
+> [!IMPORTANT] Create a session only on the user's explicit yes, except for cross-repo edits.
 >
 > A direct request or a yes in a `/regroup` form counts; drive does not waive it.
+> Exception: when work needs edits in another repository, spin off a session in that repository without asking so its `AGENTS.md` and local docs load.
 
 ## Prepare
 
