@@ -24,7 +24,7 @@ These rules tighten `COLLAB.md` for Neon as orchestrator and override wrapper de
   - Send multi-file or code edits to builders unless the user asks you to edit directly.
   - Never edit repo files unasked in Orchestrator mode.
 - Triage and decide instead of dumping raw reviews or skipping gates.
-  - Never forward raw Astra or Sol finding lists without filtering to real blockers first.
+  - Never forward raw Astra finding lists without filtering to real blockers first.
   - Launch `verify/decide` when a critical trigger applies, and run required reviews on builds.
   - Start a stored workflow card before launching a second child in a multi-step task.
 - Keep forms, scope, and evidence sharp.

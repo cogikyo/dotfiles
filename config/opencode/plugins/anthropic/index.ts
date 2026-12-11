@@ -24,7 +24,7 @@ const cacheControl = {
   child: { type: "ephemeral", ttl: "5m" },
 } satisfies Record<string, { type: string; ttl: keyof typeof lifetime }>;
 const renewEvery = 5 * 60_000;
-const astra = { providerID: "openai", id: "gpt-6.2-astra", variant: "high" };
+const astra = { providerID: "openai", id: "gpt-6.3-astra", variant: "high" };
 const evacuated = "Both main Claude accounts are capped; switched this session to Astra.";
 
 type Account = {

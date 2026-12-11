@@ -10,7 +10,17 @@
 Roughly ordered by the user's current trust and preference, which changes often.
 Each model's first line sets its default effort; Effort and Agents say when to leave it.
 
-1. **Fable**, `claude/claude-fable-5-2`
+1. **Astra**, `openai/gpt-6.3-astra`
+   - **Default:** `high` while its effort levels are on trial.
+     - It takes `low`, `medium`, `high`, `xhigh`, and `max`.
+     - Try other levels on real tasks, and report each launch's effort, time, and result.
+   - On trial as the first choice to orchestrate, build, and own work.
+     - Nothing learned from GPT-6.2 Astra carries over, so judge it on its own runs.
+   - **Arena:** #1 on Code Arena WebDev at `max`, with 1829.
+     - Opus 5.5 scores 1817 and Fable 5.2 scores 1815 on that board.
+     - Its Agent Arena score and cost per task are not out yet, and no other board lists it.
+
+2. **Fable**, `claude/claude-fable-5-2`
    - **Default:** `high`.
      - `xhigh` rarely pays: it barely beats `high` for much more time and cost.
      - `medium` scores close to Opus `xhigh` in about half the time.
@@ -21,7 +31,7 @@ Each model's first line sets its default effort; Effort and Agents say when to l
      - Twice the cost per token, but it may save time and money by avoiding patch rounds.
      - Worth it on creative and innovative UX/UI design tasks.
 
-2. **Neon**, `agy/gemini-4-neon`
+3. **Neon**, `agy/gemini-4-neon`
    - **Default:** `high--xhigh`.
    - Top-tier model across building, review, and hard calls, so lean on it heavily.
    - It builds as well as Opus and tends toward simpler results, though it runs slower.
@@ -39,7 +49,7 @@ Each model's first line sets its default effort; Effort and Agents say when to l
    - Its prose runs wordy, but does get the picture, good for first drafts to get things right.
      - With a precise prompt and extra emphasis, it writes well, and it reviews docs well.
 
-3. **Opus**, `claude/claude-opus-5-5`
+4. **Opus**, `claude/claude-opus-5-5`
    - **Default:** `high--xhigh`.
    - The best default: the least likely to get things wrong, at a fair cost and speed.
    - It still writes sloppy, overly complex work at times.
@@ -47,49 +57,36 @@ Each model's first line sets its default effort; Effort and Agents say when to l
    - It can be more thorough than appropriate, both a strength and a weakness.
      - When it misfires, it causes churn and wastes time and tokens.
 
-4. **Astra**, `openai/gpt-6.2-astra`
-   - **Default:** `high`.
-     - `medium` keeps most of its coding strength, so it suits bounded builds and patches.
-     - Keep reviews and open questions at `high`, since `medium` loses more on hard reasoning.
-   - **Strengths:** a good review seat, thorough as a checker.
-   - **Builder:** a strong coding agent.
-   - **Weakness:** it can miss the main point of a problem.
-
 5. **Hydrogen**, `agy/gemini-4-hydrogen`
    - **Default:** `xhigh`; avoid `medium`.
    - A fast scout, usually better than Sonnet, even on scouts that matter.
    - It rarely invents facts, and tends to admit what it doesn't know.
    - It runs through Neon's bridge, with the same tool gaps.
 
-6. **Sol**, `openai/gpt-6.2-sol`
-   - **Default:** `high`.
-   - **Strengths:** running tests and commands, web work, and review.
-   - Precise, but its noise is valid, low-value edge cases that can drive scope creep.
-
-7. **Grok Bot**, the `grok-bot` skill
+6. **Grok Bot**, the `grok-bot` skill
    - A cloud agent, not a model: Collab runs it through the skill, and `subagent` cannot launch it.
    - **Strengths:** web research, filling out forms, and tasks a direct model call does badly.
    - **Bots:** each one can specialize, so new bots extend this list.
    - **Accounts:** xAI and Cursor both have it, but use only xAI for now.
 
-8. **Sonnet**, `claude/claude-sonnet-5-5`
+7. **Sonnet**, `claude/claude-sonnet-5-5`
    - **Default:** `xhigh`; avoid `medium`.
    - **Strengths:** speed on context maps, dirty-tree reads, and bounded jobs.
 
-9. **DeepSeek**, `opencode-go/deepseek-v4.1-flash`
+8. **DeepSeek**, `opencode-go/deepseek-v4.1-flash`
    - **Default:** `max`, its top level, since it has no `xhigh`.
    - **Strengths:** very cheap, and its web research finds facts other scouts miss.
    - **Weakness:** slow, low-scoring, and it makes up facts often.
      - It runs only beside another seat.
 
-10. **GLM 5.4**, `opencode-go/glm-5.4`
-    - **Default:** `max`, its top level, since it has no `xhigh`.
-      - At `high` it makes up facts far more often.
-    - **Strengths:** decent on bounded code questions.
-    - **Weakness:** slow, and it scores well below the main seats.
-      - It runs only beside another seat.
+9. **GLM 5.4**, `opencode-go/glm-5.4`
+   - **Default:** `max`, its top level, since it has no `xhigh`.
+     - At `high` it makes up facts far more often.
+   - **Strengths:** decent on bounded code questions.
+   - **Weakness:** slow, and it scores well below the main seats.
+     - It runs only beside another seat.
 
-11. **Grok 4.7**, `xai/grok-4.7`
+10. **Grok 4.7**, `xai/grok-4.7`
     - **`x` tool only:** it powers X search and never runs as a child's model.
       - Web scouts and verifiers call `x` inside their own run, like a small subagent.
       - When xAI is capped, tell web scouts to skip `x`.
@@ -190,10 +187,9 @@ Building depends most on context, so the orchestrator picks per task from these 
 > [!INFO] Defaults
 >
 > - **Any model** can build, and the agent below sets the effort.
-> - **Neon:** the usual first choice, most often correct and efficient, but slower and a bit ugly.
+> - **Astra:** the first choice on trial, for bounded builds and `build/owner` alike.
+> - **Neon:** most often correct and efficient, but slower and a bit ugly.
 > - **Opus:** usually the cleanest code, but it can do too much and miss the efficient path.
-> - **Astra:** working, cost-efficient code for well-specified builds, though not the best overall.
->   - It may overbuild, a hunch from its reviews not yet seen in its builds.
 
 When Fable is requested or overclocked, favor it for open visual decisions.
 A strong first draft can save a redesign, so suggesting it otherwise is fine.
@@ -214,14 +210,12 @@ If the user requested Fable and it's unavailable, wait.
 
 Reviewers judge work and change nothing.
 `review/general` reviews most changes alone, and names a focused review when a change needs depth.
-Sol and Astra often report technically correct cases outside the task.
 Ask for findings that change the outcome for a real caller, and pass only those on.
 Tell Neon which findings to fix and which to skip, or it implements the whole list.
-Cap Sol and Astra feedback at two rounds **combined per change**.
 
 > [!INFO] Defaults
 >
-> - **Models:** Sol, Astra, or Neon by usage, never the model that built the change.
+> - **Models:** Astra or Neon by usage, never the model that built the change.
 > - **Neon:** tends to be best at general, simplify, profile, and security review.
 > - **Fallback:** Opus, when those seats are capped or built the change.
 > - **Effort:** step a seat up to `xhigh` on a large or risky change.
@@ -266,18 +260,17 @@ Keep required tests, rendered checks, and Ship verification in either mode.
 
 > [!INFO] Defaults
 >
-> - **Models:** Neon, Sol, or Opus, by usage.
+> - **Models:** Astra, Neon, or Opus, by usage.
 
 - `verify/general`: the default when the right check isn't clear: source, docs, or a run.
   - It has a live shell, network, and web tools, and its edit tools reach only its scratch path.
 - `verify/test`: test suites, plus temporary tests that isolate a regression outside the repository.
-  - Sol is the usual seat, at `medium` for named commands and `high` when it picks the check.
+  - Astra is the usual seat.
   - Rerun a check only after the tree changed, and name the failure or repair it rechecks.
   - Send commands with side effects to a builder or Collab, and renders to `verify/browser`.
 - `verify/decide`: settles a critical call and returns one packet.
   - Collab makes most calls itself, and launches one only on COLLAB.md's triggers.
   - Usually one fresh Opus session at `xhigh`, worth the slower pass on a hard call.
-  - Keep it off Astra, which can miss the main point.
   - Usually one per change, sending repair rechecks back to the reviewer that raised the finding.
   - Launch another only when that recheck is disputed.
 - `verify/source`: a claim against local or upstream source, cloning with `src get` as needed.
@@ -360,11 +353,11 @@ A refusal arrives as a provider error that ends the turn, not as prose.
 Each provider trips on different things, so the fix is usually another provider.
 
 - **OpenAI** refuses security reviews worded as attacks: hunt, bypass, exploit.
-  - Rewording has not worked on Sol, so rerun the seat on Neon.
+  - Rewording has not worked, so rerun the seat on Neon.
   - A cyber error that the harness retries mid-stream needs no action.
 - **Anthropic** blocks any agent whose context holds exploit or bypass detail.
   - That has hit builders, the decider, and root sessions, not only reviews.
-  - Rerun on Sol or Astra.
+  - Rerun on Astra.
 - **Gemini** has not refused yet, so Neon is the fallback for security review.
 
 ## Usage
@@ -381,7 +374,8 @@ A banked reset expiring within 7 days turns overclock on by itself.
 The line uses launch names: `claude` for every Anthropic account, or the IDs that pin one.
 
 - **Tight usage** moves the job to a fit model on another provider.
-- **Sol and Astra seats** spend weekly OpenAI credits that otherwise go unused.
+- **Astra seats** spend weekly OpenAI credits that otherwise go unused.
+  - Astra is the only OpenAI model, and the config disables the rest.
 - **Burn projection:** `usage_status` ends each projected window with a `verdict`.
   - `out`: it empties before reset, so shift work to a provider that isn't, unless overclocked.
   - `spare`: headroom will go unspent, so prefer it when fit is close, overclocked or not.

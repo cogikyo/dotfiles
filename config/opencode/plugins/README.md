@@ -192,7 +192,7 @@ The native mid-turn auto-compaction warning appears only on `urge` for models ne
 A user's decline holds until the `urge` nudge, which asks once more instead of compacting.
 In a driven run, commit finished work and queue compaction without asking.
 Thresholds use the last step's `input + output + reasoning + cache.read + cache.write`.
-The nudges are advice; native auto-compaction still runs at the model's host compaction point and can come first, at 400K on OpenAI `Sol`/`Astra` (`425K - 25K`).
+The nudges are advice; native auto-compaction still runs at the model's host compaction point and can come first, at 400K on OpenAI `Astra` (`425K - 25K`).
 Lanes get no nudges and run to that host point.
 
 Context readouts measure each session against one scale, chosen by `scale()` in `compact/limits.ts`:
@@ -1301,7 +1301,7 @@ Other agents, title, compaction, and generate requests get nothing.
 
 A file name is `<stem>.md` directly in `collab/`, with no slash, backslash, or control character, and a non-empty stem.
 A file matches when its lowercased stem appears in the lowercased model ID between `/`, `.`, `:`, `-`, or the ends, on any provider.
-So `opus.md` matches `claude-opus-5-5` and later Opus versions, and `astra.md` matches `gpt-6.2-astra`.
+So `opus.md` matches `claude-opus-5-5` and later Opus versions, and `astra.md` matches `gpt-6.3-astra`.
 Every matching file with non-blank text loads, in sorted filename order, so an accidental double match stays visible.
 The directory is read on each request, so adding, editing, or removing a file needs no reload; a missing directory loads nothing.
 `collab/rules.ts` owns matching, discovery, and the block tag, shared by this plugin, [Markdown context](#markdown-context), and Anthropic's freeze and fingerprint.
