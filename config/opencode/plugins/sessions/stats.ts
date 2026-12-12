@@ -1,8 +1,10 @@
-import { Option, Schema } from "effect";
+import { Option, Schema, type Types } from "effect";
 import { fileURLToPath } from "node:url";
 import { opened } from "../mail/store.ts";
+import { pricing } from "./pricing.ts";
 import { conceal, type Link } from "./query.ts";
-import { busiest, ProviderID, ProviderStats } from "./rpc.ts";
+import { busiest, ProviderID, ProviderStats, type Tokens } from "./rpc.ts";
+import { tag } from "./tags.ts";
 
 const hour = 3_600_000;
 const timeout = 8_000;
@@ -12,26 +14,22 @@ const windows = [
   { label: "7d", hours: 168 },
 ] as const;
 
-type Session = Link & { created: number };
+type Session = Link & { created: number; archived: number | null; closed: unknown };
 type Row = { session: string; created: number; data: string };
 type Data = {
-  model?: { providerID?: unknown };
+  model?: { providerID?: unknown; id?: unknown };
   tokens?: { input?: unknown; output?: unknown; reasoning?: unknown; cache?: { read?: unknown; write?: unknown } };
   cost?: unknown;
 };
-type Step = {
-  provider: string;
-  input: number;
-  output: number;
-  reasoning: number;
-  read: number;
-  write: number;
-  cost: number;
-};
-type Tally = Omit<Step, "provider"> & { steps: number; sessions: Set<string>; subagents: Set<string> };
-type Usage = ProviderStats["windows"][number]["providers"][number];
+type Hour = Types.Mutable<ProviderStats["hourly"][number]>;
+type Totals = ProviderStats["windows"][number]["totals"];
+type Step = Hour & { provider: string; cost_usd: number };
+type Tally = Hour & { steps: number; sessions: Set<string>; subagents: Set<string>; cost_usd: number };
 
-const links = "SELECT id, parent_id AS parent, fork_session_id AS fork, title, time_created AS created FROM session_v2";
+const links = `
+  SELECT id, parent_id AS parent, fork_session_id AS fork, title, time_created AS created,
+    time_archived AS archived, iif(json_valid(metadata), json_extract(metadata, '$.closed'), NULL) AS closed
+  FROM session_v2`;
 
 export const usage = `
   SELECT session_id AS session, time_created AS created, data
@@ -40,68 +38,96 @@ export const usage = `
 
 const valid = Schema.is(ProviderID);
 
+function inventory(sessions: Session[]) {
+  const roots = { open: 0, closed: 0 };
+  const hidden = conceal(sessions);
+  const known = new Map<string, Session>();
+  for (const session of sessions) {
+    if (hidden.has(session.id)) continue;
+    known.set(session.id, session);
+    if (session.parent !== null || session.archived !== null) continue;
+    const state = tag(session.title ?? undefined)?.state;
+    if (state === "archived" || state === "research") continue;
+    if (state === "closed" || session.closed) roots.closed++;
+    else roots.open++;
+  }
+  return { known, roots };
+}
+
 const amount = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
 
-function parse(text: string): Step | undefined {
+function parse(text: string, estimate: ReturnType<typeof pricing>): Step | undefined {
   let data: Data | null;
   try {
     data = JSON.parse(text);
   } catch {
     return undefined;
   }
-  const provider = data?.model?.providerID;
-  if (!valid(provider)) return undefined;
-  const tokens = data?.tokens;
-  return {
-    provider,
-    input: amount(tokens?.input),
-    output: amount(tokens?.output),
-    reasoning: amount(tokens?.reasoning),
-    read: amount(tokens?.cache?.read),
-    write: amount(tokens?.cache?.write),
-    cost: amount(data?.cost),
+  if (!data || !valid(data.model?.providerID)) return undefined;
+  const provider = data.model.providerID;
+  const raw = data.tokens ?? {};
+  const tokens = {
+    input_tokens: amount(raw.input),
+    output_tokens: amount(raw.output),
+    reasoning_tokens: amount(raw.reasoning),
+    cache_read_tokens: amount(raw.cache?.read),
+    cache_write_tokens: amount(raw.cache?.write),
   };
+  const cost_usd = amount(data.cost);
+  const price = cost_usd ? { estimate_usd: cost_usd, unpriced_tokens: 0 } : estimate(provider, data.model.id, tokens);
+  return { provider, cost_usd, ...tokens, ...price };
 }
 
-function add(tallies: Map<string, Tally>, step: Step, session: string, child: boolean) {
-  const tally = tallies.get(step.provider) ?? {
-    steps: 0,
-    input: 0,
-    output: 0,
-    reasoning: 0,
-    read: 0,
-    write: 0,
-    cost: 0,
-    sessions: new Set<string>(),
-    subagents: new Set<string>(),
-  };
-  tallies.set(step.provider, tally);
-  (child ? tally.subagents : tally.sessions).add(session);
+const empty = (): Hour => ({
+  input_tokens: 0,
+  output_tokens: 0,
+  reasoning_tokens: 0,
+  cache_read_tokens: 0,
+  cache_write_tokens: 0,
+  estimate_usd: 0,
+  unpriced_tokens: 0,
+});
+
+const newTally = (): Tally => ({ ...empty(), steps: 0, cost_usd: 0, sessions: new Set(), subagents: new Set() });
+
+function add(bucket: Hour, step: Step) {
+  bucket.input_tokens += step.input_tokens;
+  bucket.output_tokens += step.output_tokens;
+  bucket.reasoning_tokens += step.reasoning_tokens;
+  bucket.cache_read_tokens += step.cache_read_tokens;
+  bucket.cache_write_tokens += step.cache_write_tokens;
+  bucket.estimate_usd += step.estimate_usd;
+  bucket.unpriced_tokens += step.unpriced_tokens;
+}
+
+function record(tally: Tally, step: Step, session: Session) {
+  add(tally, step);
+  (session.parent === null ? tally.sessions : tally.subagents).add(session.id);
   tally.steps += 1;
-  tally.input += step.input;
-  tally.output += step.output;
-  tally.reasoning += step.reasoning;
-  tally.read += step.read;
-  tally.write += step.write;
-  tally.cost += step.cost;
+  tally.cost_usd += step.cost_usd;
 }
 
 const count = (value: number) => Math.min(Number.MAX_SAFE_INTEGER, Math.round(value));
 
-const shape = (provider_id: string, tally: Tally): Usage => ({
-  provider_id,
+const bucket = (tally: Hour): Hour => ({
+  input_tokens: count(tally.input_tokens),
+  output_tokens: count(tally.output_tokens),
+  reasoning_tokens: count(tally.reasoning_tokens),
+  cache_read_tokens: count(tally.cache_read_tokens),
+  cache_write_tokens: count(tally.cache_write_tokens),
+  estimate_usd: Number(tally.estimate_usd.toFixed(8)),
+  unpriced_tokens: count(tally.unpriced_tokens),
+});
+
+const shape = (tally: Tally): Totals => ({
+  ...bucket(tally),
   sessions: tally.sessions.size,
   subagents: tally.subagents.size,
   steps: tally.steps,
-  input_tokens: count(tally.input),
-  output_tokens: count(tally.output),
-  reasoning_tokens: count(tally.reasoning),
-  cache_read_tokens: count(tally.read),
-  cache_write_tokens: count(tally.write),
-  cost_usd: Number(tally.cost.toFixed(8)),
+  cost_usd: Number(tally.cost_usd.toFixed(8)),
 });
 
-const tokens = (entry: Usage) =>
+const tokens = (entry: Tokens) =>
   entry.input_tokens +
   entry.output_tokens +
   entry.reasoning_tokens +
@@ -111,41 +137,55 @@ const tokens = (entry: Usage) =>
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 const ranked = (tallies: Map<string, Tally>) =>
-  [...tallies]
-    .map(([provider, tally]) => shape(provider, tally))
+  Array.from(tallies, ([provider_id, tally]) => ({ provider_id, ...shape(tally) }))
     .toSorted((a, b) => tokens(b) - tokens(a) || b.steps - a.steps || order(a.provider_id, b.provider_id))
     .slice(0, busiest)
     .toSorted((a, b) => order(a.provider_id, b.provider_id));
 
 export const providerStats = (file: string, now = Date.now()): ProviderStats =>
   opened(file, (db) => {
+    const observed_at = new Date(now).toISOString();
+    const hourly = Array.from({ length: 24 }, empty);
+    const first = Math.floor(now / hour) - hourly.length + 1;
     const spans = windows.map(({ label, hours }) => ({
       label,
       hours,
       from: now - hours * hour,
+      totals: newTally(),
       tallies: new Map<string, Tally>(),
     }));
     db.run("BEGIN");
     try {
-      const sessions = db.query<Session, []>(links).all();
-      const hidden = conceal(sessions);
-      const known = new Map(sessions.map((session) => [session.id, session]));
+      const { known, roots } = inventory(db.query<Session, []>(links).all());
+      const estimate = pricing(db, observed_at.slice(0, 10));
       const rows = db.query<Row, [number, number]>(usage).iterate(Math.min(...spans.map((span) => span.from)), now);
       for (const row of rows) {
         const session = known.get(row.session);
-        if (!session || hidden.has(row.session) || (session.fork !== null && row.created < session.created)) continue;
-        const step = parse(row.data);
+        if (!session || (session.fork !== null && row.created < session.created)) continue;
+        const step = parse(row.data, estimate);
         if (!step) continue;
-        for (const span of spans)
-          if (row.created >= span.from) add(span.tallies, step, row.session, session.parent !== null);
+        const slot = hourly[Math.floor(row.created / hour) - first];
+        if (slot) add(slot, step);
+        for (const span of spans) {
+          if (row.created < span.from) continue;
+          record(span.totals, step, session);
+          record(span.tallies.getOrInsertComputed(step.provider, newTally), step, session);
+        }
       }
+      return {
+        observed_at,
+        roots,
+        hourly: hourly.map(bucket),
+        windows: spans.map(({ label, hours, totals, tallies }) => ({
+          label,
+          hours,
+          totals: shape(totals),
+          providers: ranked(tallies),
+        })),
+      };
     } finally {
       db.run("ROLLBACK");
     }
-    return {
-      observed_at: new Date(now).toISOString(),
-      windows: spans.map(({ label, hours, tallies }) => ({ label, hours, providers: ranked(tallies) })),
-    };
   });
 
 const Reply = Schema.Union([ProviderStats, Schema.Struct({ error: Schema.String })]);

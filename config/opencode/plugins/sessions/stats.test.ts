@@ -23,8 +23,9 @@ beforeEach(() => {
   file = path.join(root, `case-${cases}.db`);
   const db = new Database(file);
   db.run(`CREATE TABLE session_v2 (
-    id TEXT PRIMARY KEY, parent_id TEXT, fork_session_id TEXT, title TEXT,
+    id TEXT PRIMARY KEY, parent_id TEXT, fork_session_id TEXT, title TEXT, metadata TEXT, time_archived INTEGER,
     time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL)`);
+  db.run("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   db.run(`CREATE TABLE session_message (
     id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, seq INTEGER NOT NULL,
     time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL)`);
@@ -83,11 +84,23 @@ const byID = (label: string) => new Map(window(label).providers.map((entry) => [
 
 test("empty store reports both windows with no providers", () => {
   const result = stats();
+  const empty = {
+    input_tokens: 0,
+    output_tokens: 0,
+    reasoning_tokens: 0,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    estimate_usd: 0,
+    unpriced_tokens: 0,
+  };
+  const totals = { ...empty, sessions: 0, subagents: 0, steps: 0, cost_usd: 0 };
   expect(result).toEqual({
     observed_at: "2026-12-10T12:00:00.000Z",
+    roots: { open: 0, closed: 0 },
+    hourly: Array.from({ length: 24 }, () => empty),
     windows: [
-      { label: "24h", hours: 24, providers: [] },
-      { label: "7d", hours: 168, providers: [] },
+      { label: "24h", hours: 24, totals, providers: [] },
+      { label: "7d", hours: 168, totals, providers: [] },
     ],
   });
   expect(new Date(result.observed_at).getTime()).toBe(now);
@@ -194,6 +207,8 @@ test("counts only assistant rows, including ones with no tokens or cost", () => 
       cache_read_tokens: 0,
       cache_write_tokens: 0,
       cost_usd: 0,
+      estimate_usd: 0,
+      unpriced_tokens: 0,
     },
   ]);
 });
@@ -224,6 +239,8 @@ test("ignores non-positive or non-numeric amounts and skips corrupt rows", () =>
       cache_read_tokens: 0,
       cache_write_tokens: 0,
       cost_usd: 0.5,
+      estimate_usd: 0.5,
+      unpriced_tokens: 0,
     },
   ]);
 });

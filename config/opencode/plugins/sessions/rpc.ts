@@ -52,26 +52,30 @@ export const busiest = 16;
 export const ProviderID = Schema.String.check(Schema.isPattern(/^[a-z0-9._-]{1,64}$/u));
 
 const Count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
+const USD = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
-const Usage = Schema.Struct({
-  provider_id: ProviderID,
-  sessions: Count,
-  subagents: Count,
-  steps: Count,
+const Tokens = Schema.Struct({
   input_tokens: Count,
   output_tokens: Count,
   reasoning_tokens: Count,
   cache_read_tokens: Count,
   cache_write_tokens: Count,
-  cost_usd: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
 });
+export type Tokens = typeof Tokens.Type;
+
+const Hour = Schema.Struct({ ...Tokens.fields, estimate_usd: USD, unpriced_tokens: Count });
+const Totals = Schema.Struct({ ...Hour.fields, sessions: Count, subagents: Count, steps: Count, cost_usd: USD });
+const Usage = Schema.Struct({ provider_id: ProviderID, ...Totals.fields });
 
 export const ProviderStats = Schema.Struct({
   observed_at: Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u)),
+  roots: Schema.Struct({ open: Count, closed: Count }),
+  hourly: Schema.Array(Hour).check(Schema.isBetweenLength(24, 24)),
   windows: Schema.Array(
     Schema.Struct({
       label: Schema.String,
       hours: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
+      totals: Totals,
       providers: Schema.Array(Usage).check(Schema.isMaxLength(busiest)),
     }),
   ).check(Schema.isMaxLength(3)),
