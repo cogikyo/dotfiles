@@ -214,7 +214,7 @@ function Mark(props: {
   );
 }
 
-export const rows = (mailed?: Mailed, near?: Near, limits?: Limited) =>
+export const rows = (mailed?: Mailed, near?: Near, limits?: Limited, lit?: (sessionID: string) => void) =>
   function row(context: Context, session: Session, current: boolean, note: Footer): Option<string> {
     const theme = () => dialog(context);
     const text = title(session);
@@ -224,6 +224,7 @@ export const rows = (mailed?: Mailed, near?: Near, limits?: Limited) =>
     const [plain, setPlain] = createSignal(true);
     const gutter = (color: RGBA) => {
       const active = color === focused;
+      if (active) lit?.(session.id);
       setPlain(!active && !current);
       return (
         <Mark
@@ -231,7 +232,7 @@ export const rows = (mailed?: Mailed, near?: Near, limits?: Limited) =>
           sessionID={session.id}
           current={current}
           active={active}
-          color={color}
+          color={current && !active ? theme().text.formfield.selected : color}
           step={!!note.step}
         />
       );

@@ -225,7 +225,10 @@ export async function open(picker: Picker, kind: Kind) {
     const rank = seated?.rank ?? (() => urgency(context, mailed));
     const limits = limited(context, () => live().map((session) => session.id));
     const marker = flows(context, () => live().map((session) => session.id));
-    const row = rows(mailed, seated?.near, limits);
+    let lit: string | undefined;
+    const row = rows(mailed, seated?.near, limits, (sessionID) => {
+      lit = sessionID;
+    });
     const option = (
       category: string,
       session: Session,
@@ -286,6 +289,12 @@ export async function open(picker: Picker, kind: Kind) {
         ...closed.toSorted((a, b) => b.time.updated - a.time.updated).map((session) => option("Closed", session)),
       ];
     });
+    const focus = createMemo<string>((held) => {
+      if (here || (lit !== undefined && lit !== held)) return held;
+      const [first] = options();
+      if (first?.category === "Waiting") return first.value;
+      return options().some(({ value }) => value === held) ? held : (first?.value ?? held);
+    }, current ?? "");
     const selected = context.ui.dialog.select<string>({
       get title() {
         if (!here) return "Open";
@@ -298,7 +307,9 @@ export async function open(picker: Picker, kind: Kind) {
         return options() as unknown as DialogSelectOption<string>[];
       },
       // A defined current preserves selection by value as options load, even without a matching row.
-      current: current ?? "",
+      get current() {
+        return focus();
+      },
       actions: here ? edits(picker, find) : undefined,
     });
     context.ui.dialog.set({ size: "large" });
