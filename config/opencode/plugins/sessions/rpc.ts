@@ -1,5 +1,6 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { Schema } from "effect";
+import { Assignment } from "./roles.ts";
 
 export const limits = [
   "provider.rate-limit",
@@ -85,6 +86,17 @@ export type ProviderStats = typeof ProviderStats.Type;
 export const api = Rpc.define({
   id: "sessions",
   methods: {
+    setRole: {
+      input: Schema.toStandardSchemaV1(
+        Schema.Struct({
+          sessionID: Schema.String,
+          title: Schema.optional(Schema.String),
+          current: Schema.NullOr(Assignment),
+          next: Schema.NullOr(Assignment),
+        }),
+      ),
+      output: Schema.toStandardSchemaV1(Schema.Boolean),
+    },
     limited: {
       input: Schema.toStandardSchemaV1(Schema.Struct({ roots: Schema.Array(Schema.String) })),
       output: Schema.toStandardSchemaV1(Schema.Array(Limit)),

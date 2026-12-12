@@ -3,6 +3,8 @@ import type { BaseRenderable, TextRenderable } from "@opentui/core";
 import { createEffect, createSignal, onCleanup } from "solid-js";
 import { title as sidebarTitle } from "../retitle/title.ts";
 import { open } from "./open.tsx";
+import { role } from "./role.tsx";
+import { icon } from "./roles.ts";
 import type { Kind, Picker } from "./rows.tsx";
 import { source, type Context } from "./source.ts";
 import { retag, tag, title, type State, type Tag } from "./tags.ts";
@@ -83,7 +85,7 @@ function tagging(context: Context) {
   ] as const;
 }
 
-function ParkTitle(props: { context: Context; sessionID: string }) {
+function SessionTitle(props: { context: Context; sessionID: string }) {
   const [node, setNode] = createSignal<TextRenderable>();
   const paint = styler();
   let gone = false;
@@ -99,7 +101,7 @@ function ParkTitle(props: { context: Context; sessionID: string }) {
   createEffect(() => {
     const base = props.context.theme.text.base;
     const session = props.context.data.session.get(props.sessionID);
-    paint.apply(node(), active(session), base);
+    paint.apply(node(), active(session), base, session && icon(session));
   });
 
   onCleanup(() => {
@@ -137,7 +139,7 @@ export default Plugin.define({
 
     context.ui.slot({
       prepend: "sidebar.content",
-      render: (input) => <ParkTitle context={context} sessionID={input.sessionID} />,
+      render: (input) => <SessionTitle context={context} sessionID={input.sessionID} />,
     });
 
     context.keymap.layer(() => ({
@@ -175,6 +177,7 @@ export default Plugin.define({
               );
           },
         },
+        role(context),
         ...tagging(context),
       ],
     }));

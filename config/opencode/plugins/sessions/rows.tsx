@@ -7,6 +7,7 @@ import { envelope, mailable } from "../mail/mail.ts";
 import { api } from "../mail/rpc.ts";
 import { colors, roles } from "../statusline/palette.ts";
 import { mix } from "../statusline/working.tsx";
+import { icon } from "./roles.ts";
 import { api as sessions, limit, type Limit } from "./rpc.ts";
 import type { Context, Session, Source } from "./source.ts";
 import { tag, title, type State } from "./tags.ts";
@@ -28,6 +29,7 @@ export type Option<Value> = Omit<DialogSelectOption<Value>, "footer"> & {
   readonly fg?: RGBA;
   readonly searchText?: string;
   readonly titleView?: () => JSX.Element;
+  readonly icon?: string;
   readonly gutter?: (color: RGBA) => JSX.Element;
   readonly step?: boolean;
   readonly tag?: Footer["tag"];
@@ -214,10 +216,20 @@ function Mark(props: {
   );
 }
 
+function fit(text: string, note: Footer, width: number, marks: { role?: string; mail: boolean; capped: boolean }) {
+  const line = marks.role ? Math.min(LINE_WIDTH, width - 11) : LINE_WIDTH;
+  const footer = marks.role ? Bun.stringWidth(note.footer) : note.footer.length;
+  const available = marks.role || marks.capped ? Math.min(TITLE_WIDTH, line - footer) : TITLE_WIDTH;
+  const room = available - (marks.mail ? 2 : 0) - (note.tag ? 2 : 0) - (marks.capped ? LIMITED.length + 1 : 0);
+  if (marks.role) return Bun.sliceAnsi(text, 0, Math.max(1, room - 2), "…");
+  return text.length > room ? `${text.slice(0, room - 1)}…` : text;
+}
+
 export const rows = (mailed?: Mailed, near?: Near, limits?: Limited, lit?: (sessionID: string) => void) =>
   function row(context: Context, session: Session, current: boolean, note: Footer): Option<string> {
     const theme = () => dialog(context);
     const text = title(session);
+    const role = icon(session);
     // The host hands `fg` to the gutter only on the selected row; a fresh copy makes `color === focused` mean selected, where an equal theme color would not.
     const { r, g, b, a } = theme().text.action.primary.focused;
     const focused = RGBA.fromValues(r, g, b, a);
@@ -240,13 +252,6 @@ export const rows = (mailed?: Mailed, near?: Near, limits?: Limited, lit?: (sess
     const state = tag(session.title)?.state;
     const mail = () => mailable(session) && !!mailed?.(session.id);
     const capped = () => !!limits?.(session.id);
-    const fit = () => {
-      const width = capped()
-        ? Math.min(TITLE_WIDTH, LINE_WIDTH - note.footer.length) - LIMITED.length - 1
-        : TITLE_WIDTH;
-      const room = (mail() ? width - 2 : width) - (note.tag ? 2 : 0);
-      return text.length > room ? `${text.slice(0, room - 1)}…` : text;
-    };
     const style = (color: RGBA) => {
       const here = near?.(session);
       const fg = here === false ? mix(color, theme().background.base, FADE) : color;
@@ -255,6 +260,7 @@ export const rows = (mailed?: Mailed, near?: Near, limits?: Limited, lit?: (sess
     return {
       ...note,
       title: text,
+      icon: role,
       value: session.id,
       fg: focused,
       gutter,
@@ -271,7 +277,8 @@ export const rows = (mailed?: Mailed, near?: Near, limits?: Limited, lit?: (sess
           ) : (
             ""
           )}
-          {fit()}
+          {fit(text, note, context.renderer.width, { role, mail: mail(), capped: capped() })}
+          {role ? ` ${role}` : ""}
           {mail() ? (
             plain() ? (
               <span style={{ fg: colors.pink }}>{` ${envelope.closed}`}</span>
@@ -305,6 +312,7 @@ const signature = (option: Option<unknown>) =>
   [
     JSON.stringify(option.value),
     option.title,
+    option.icon ?? "",
     option.footerText ?? "",
     option.category ?? "",
     option.searchText ?? "",

@@ -26,51 +26,31 @@ export function active(session?: TitleSession): Park | undefined {
   return parked(session.metadata);
 }
 
-function strip<Child>(textNode: TitleTextNode<Child>, prefix: string) {
+function put<Child>(textNode: TitleTextNode<Child>, prev: string | undefined, next: string | undefined, end = false) {
   const children = textNode.children;
-  if (children[0] === prefix) {
-    textNode.children = children.slice(1);
+  const index = prev ? children.indexOf(prev) : -1;
+  if (index >= 0 && next && index === (end ? children.length - 1 : 0)) {
+    if (prev !== next) textNode.replace(next, index);
     return;
   }
-  const index = children.indexOf(prefix);
-  if (index > 0) {
-    textNode.children = [...children.slice(0, index), ...children.slice(index + 1)];
-  }
-}
-
-function put<Child>(textNode: TitleTextNode<Child>, prev: string | undefined, next: string) {
-  const children = textNode.children;
-  if (prev && children[0] === prev) {
-    if (prev !== next) textNode.replace(next, 0);
-    return;
-  }
-  if (prev) strip(textNode, prev);
-  textNode.add(next, 0);
+  if (index >= 0) textNode.children = children.toSpliced(index, 1);
+  if (next) textNode.add(next, end ? undefined : 0);
 }
 
 export function styler<Child = TextNodeRenderable>() {
   let prefix: string | undefined;
+  let suffix: string | undefined;
 
-  const clear = (node: TitleNode<Child> | undefined, base: RGBA) => {
-    if (!prefix) return;
-    const prev = prefix;
-    prefix = undefined;
+  const apply = (node: TitleNode<Child> | undefined, park: Park | undefined, base: RGBA, icon?: string) => {
     if (!node || node.isDestroyed) return;
-    strip(node.textNode, prev);
-    node.fg = base;
+    const start = park && `${glyph(park.wake)} `;
+    const end = icon && ` ${icon}`;
+    put(node.textNode, prefix, start);
+    put(node.textNode, suffix, end, true);
+    if (park || prefix) node.fg = park ? colors[tone[park.wake.kind]] : base;
+    prefix = start;
+    suffix = end;
   };
 
-  const apply = (node: TitleNode<Child> | undefined, park: Park | undefined, base: RGBA) => {
-    if (!node || node.isDestroyed) return;
-    if (!park) {
-      clear(node, base);
-      return;
-    }
-    const next = `${glyph(park.wake)} `;
-    put(node.textNode, prefix, next);
-    prefix = next;
-    node.fg = colors[tone[park.wake.kind]];
-  };
-
-  return { apply, clear };
+  return { apply, clear: (node: TitleNode<Child> | undefined, base: RGBA) => apply(node, undefined, base) };
 }

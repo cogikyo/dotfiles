@@ -2,6 +2,7 @@ import { Plugin } from "@opencode/plugin";
 import { Effect, Fiber } from "effect";
 import { located, opened } from "../mail/store.ts";
 import { split, tag, title as fallback } from "../sessions/tags.ts";
+import { alnum, MAX_CHARS, MAX_WORDS, MINOR, titleCase, tokens } from "./case.ts";
 import { api, pinned } from "./rpc.ts";
 
 const TRIGGER = 2;
@@ -11,31 +12,9 @@ const OPENING = 2;
 const SAMPLED = 4;
 const LATEST = 3;
 const MESSAGE_CHARS = 400;
-const MAX_CHARS = 36;
-const MAX_WORDS = 4;
 const FIXING = Symbol.for("opencode.retitle.fixing");
 const ORCHESTRATOR =
   "Orchestrator mode: the user gave this session an all-caps title. Keep decisions, synthesis, Git, and the user conversation here; send every edit, investigation, data pull, and check to children.";
-const MINOR = new Set([
-  "a",
-  "an",
-  "and",
-  "as",
-  "at",
-  "but",
-  "by",
-  "for",
-  "in",
-  "nor",
-  "of",
-  "on",
-  "or",
-  "the",
-  "to",
-  "vs",
-  "via",
-  "with",
-]);
 
 type State = { count: number; wrote: number; running: boolean };
 
@@ -119,10 +98,6 @@ function fit(title: string) {
   return titleCase(clip(cut(title), MAX_CHARS));
 }
 
-const tokens = (title: string) => title.split(/\s+/u).filter(Boolean);
-
-const alnum = (token: string) => /[\p{L}\p{N}]/u.test(token);
-
 const filler = (token = "") => !alnum(token) || MINOR.has(token.toLowerCase());
 
 const count = (title: string) => tokens(title).filter(alnum).length;
@@ -151,19 +126,6 @@ function shortening(title: string) {
 function fixing() {
   const host = globalThis as typeof globalThis & { [FIXING]?: Map<string, boolean> };
   return (host[FIXING] ??= new Map());
-}
-
-function titleCase(title: string) {
-  const words = tokens(title);
-  const first = words.findIndex(alnum);
-  const last = words.findLastIndex(alnum);
-  return words
-    .map((word, index) => {
-      if (/\p{Lu}/u.test(word)) return word;
-      if (index > first && index < last && MINOR.has(word)) return word;
-      return word.replace(/\p{Ll}/u, (letter) => letter.toUpperCase());
-    })
-    .join(" ");
 }
 
 export default Plugin.define({
