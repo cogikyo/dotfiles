@@ -5,10 +5,10 @@ import { createEffect, createSignal, on, onCleanup, Show, type Accessor } from "
 import { hover } from "../context/section.tsx";
 import { title } from "../retitle/title.ts";
 import { message } from "../sessions/source.ts";
-import { api, type View } from "./rpc.ts";
+import { api, type Slot, type View } from "./rpc.ts";
 
 type Context = Plugin.Context;
-type Choice = { link: string } | { session: string };
+type Choice = { link: string; main: boolean } | { session: string };
 
 const glyph = "\u{f0031}";
 
@@ -34,6 +34,30 @@ function open(context: Context, link: string) {
       context.ui.toast.show({ title: "Open failed", message: `xdg-open exited ${code}: ${link}`, variant: "error" });
   });
   child.unref();
+}
+
+function place(context: Context, link: string, slot: Slot) {
+  const failed = (text: string) => context.ui.toast.show({ title: "Open failed", message: text, variant: "error" });
+  const child = spawn("hyprd", ["browser", "slot", slot.snapshot, String(slot.tab), new URL(link).href], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  const collect = (chunk: Buffer) => {
+    output = `${output}${chunk.toString()}`.slice(-1_024);
+  };
+  child.stdout.on("data", collect);
+  child.stderr.on("data", collect);
+  child.once("error", (error) => {
+    output ||= error.message;
+  });
+  child.once("close", (code) => {
+    if (code !== 0) failed(output.trim() || `hyprd exited ${code ?? "without a status"}`);
+  });
+}
+
+function main(context: Context, view: View) {
+  if (view.slot) return place(context, view.links[0], view.slot);
+  open(context, view.links[0]);
 }
 
 // The host's title box keeps a blank line under the title (`paddingBottom={1}` in routes/session/sidebar.tsx); close it while the row shows.
@@ -88,7 +112,7 @@ function Row(props: { context: Context; sessionID: string; pulse: Accessor<numbe
           flexDirection="row"
           justifyContent="center"
           paddingRight={1}
-          onMouseUp={() => open(props.context, shown().links[0])}
+          onMouseUp={() => main(props.context, shown())}
           onMouseOver={() => setHovered(true)}
           onMouseOut={() => setHovered(false)}
         >
@@ -110,7 +134,7 @@ async function pick(context: Context) {
   const choice = await context.ui.dialog.select<Choice>({
     title: `Artifact ${shown.name}`,
     options: [
-      ...shown.links.map((link) => ({ title: link, value: { link }, category: "Links" })),
+      ...shown.links.map((link, index) => ({ title: link, value: { link, main: index === 0 }, category: "Links" })),
       ...shown.sessions.map((session) => ({
         title: session.title,
         value: { session: session.id },
@@ -119,7 +143,7 @@ async function pick(context: Context) {
     ],
   });
   if (!choice) return;
-  if ("link" in choice) return open(context, choice.link);
+  if ("link" in choice) return choice.main ? main(context, shown) : open(context, choice.link);
   context.ui.router.navigate({ type: "session", sessionID: choice.session });
 }
 

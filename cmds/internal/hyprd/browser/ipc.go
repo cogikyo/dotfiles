@@ -89,6 +89,11 @@ type ipcOpenTabResponse struct {
 	WindowID string `json:"windowId"`
 }
 
+type ipcSlotResponse struct {
+	ipcBaseResponse
+	Loaded bool `json:"loaded"`
+}
+
 type ipcOpenBlankResponse struct {
 	ipcBaseResponse
 	WindowID string `json:"windowId"`
@@ -238,6 +243,24 @@ func (b *Browser) ipcOpenTab(windowID, url string) error {
 		return errors.New(resp.Error)
 	}
 	return nil
+}
+
+func (b *Browser) ipcSlot(windowID, layout string, tab int, url string) (bool, error) {
+	var resp ipcSlotResponse
+	err := b.ipcCall(map[string]any{
+		"op":       "slot",
+		"windowId": windowID,
+		"layout":   layout,
+		"tab":      tab,
+		"url":      url,
+	}, &resp, ipcQuickTimeout)
+	if err != nil {
+		return false, err
+	}
+	if !resp.OK {
+		return false, errors.New(resp.Error)
+	}
+	return resp.Loaded, nil
 }
 
 func (b *Browser) ipcOpenBlank(url string) (ipcOpenBlankResponse, error) {

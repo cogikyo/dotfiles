@@ -930,23 +930,33 @@ There is no persistent state, key, or TUI slot.
 ## Artifact
 
 `artifact/server.ts` attaches a root session to an artifact: the concrete thing it tends, such as a ticket or PR, a site or preview page, a directory, or a specific code file.
-An attached session shows one centered sidebar row under its title, an anchor glyph and the artifact name in the theme's interactive color; a click runs `xdg-open` on the first link.
+An attached session shows one centered sidebar row under its title, an anchor glyph and the artifact name in the theme's interactive color; a click opens the first link (see [Slots](#slots)).
 While the row shows, it removes the host's blank line under the title through `retitle/title.ts`'s private-field lookup and restores it when the row goes, so a host layout change can leave the blank line in place.
-`/artifact` lists the links, then the other sessions attached; a link opens with `xdg-open`, and a session opens in place.
+`/artifact` lists the links, then the other sessions attached; the first link opens like the row, later links open with `xdg-open`, and a session opens in place.
 
 The `artifact` tool, for root sessions only, shows the artifact, links, and other sessions with `{}`, or lists existing names when unattached.
 `attach` with optional `links` binds the session, moving any earlier binding; a new name needs `links`, and links change only when given.
 The description tells the agent to attach directly without asking through `question`, reuse an existing name when one matches, and attach again when focus moves.
 `detach` removes the binding; artifact records are never deleted.
+`slot` sets or, with `null`, clears this session's Firefox slot, alone or with `attach`; the description says to set it only when the user asks.
 A name is one line of 1 to 40 characters without `/`, and a link is an http or https URL or an absolute path.
-Plugin KV holds `artifact/<name>` as `{ links }` and `bind/<sessionID>` as the artifact name.
+Plugin KV holds `artifact/<name>` as `{ links }` and `bind/<sessionID>` as the artifact name, or as `{ name, slot }` while a slot is set.
 Other sessions are found by scanning `bind/`, hiding sessions that are gone or whose [title tag](#sessions) has a state.
 Listing them also removes the `bind/` keys of sessions that are gone; a `session.deleted` handler would miss them, since that event reaches only the plugin copy at the deleted session's location.
 
-For an attached session, the `context` hook adds a fixed line naming the artifact and its first link, pointing to the tool, and asking the agent to read live state at the source before saying what the artifact serves.
-The line depends only on those two values, because Anthropic requests carry system text in the first user message (see [Anthropic](#anthropic)) and any change rebuilds the prompt cache.
+For an attached session, the `context` hook adds a fixed line naming the artifact, its first link, and any active slot, pointing to the tool, and asking the agent to read live state at the source before saying what the artifact serves.
+The line depends only on those values, because Anthropic requests carry system text in the first user message (see [Anthropic](#anthropic)) and any change rebuilds the prompt cache.
 It rides every request, so it survives compaction.
-`artifact/rpc.ts` defines the `state` method and the `changed` event the TUI follows after each attach, link change, or detach.
+`artifact/rpc.ts` defines the `state` method and the `changed` event the TUI follows after each attach, link change, slot change, or detach.
+
+### Slots
+
+A slot `{ snapshot, tab }` makes the session's first link replace the page in a numbered tab of a hyprd browser snapshot window, such as `leadpier` tab 2.
+The sidebar row and the first `/artifact` link run `hyprd browser slot <snapshot> <tab> <url>`, which counts tabs like Alt+1–8 at that moment; see [hyprd's browser commands](../../../cmds/cmd/hyprd/README.md#browser).
+A failure shows an error toast with hyprd's output and never falls back to `xdg-open` or another tab.
+A slot belongs to one session's binding, so other attached sessions keep plain opens.
+Attaching again to the same artifact keeps the slot; attaching elsewhere or detaching clears it.
+A slot is inactive while the first link is a path, and setting one then fails.
 
 ### Nudges
 

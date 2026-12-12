@@ -510,6 +510,7 @@ func (d *Daemon) focusBody(name string) (string, error) {
 
 func (d *Daemon) handleBrowser(arg string) string {
 	b := browser.NewBrowser(d.hypr, d.state)
+	b.Monocle = wm.NewMonocle(d.hypr, d.state)
 	result, err := b.Execute(strings.TrimSpace(arg))
 	if err != nil {
 		return fmt.Sprintf("error: %v", err)

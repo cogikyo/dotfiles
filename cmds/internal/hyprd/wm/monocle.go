@@ -134,7 +134,7 @@ func (m *Monocle) Show(address string) (string, error) {
 		return "", nil
 	}
 	if ms.Parked(address) {
-		parked, err := m.isParked(wsID, address)
+		parked, err := m.IsParked(wsID, address)
 		if err != nil || !parked {
 			return "", err
 		}
@@ -292,7 +292,7 @@ func matchBody(ms state.MonocleState, clients []hypr.Window, class, title string
 
 func (m *Monocle) rezoom(wsID int, ms, next state.MonocleState, incoming string) (string, error) {
 	if incoming != ms.Focused {
-		parked, err := m.isParked(wsID, incoming)
+		parked, err := m.IsParked(wsID, incoming)
 		if err != nil {
 			return "", err
 		}
@@ -332,7 +332,7 @@ func (m *Monocle) commit(wsID int, ms, next state.MonocleState) {
 	m.state.SetMonocle(wsID, &next)
 }
 
-func (m *Monocle) isParked(wsID int, address string) (bool, error) {
+func (m *Monocle) IsParked(wsID int, address string) (bool, error) {
 	clients, err := m.hypr.Clients()
 	if err != nil {
 		return false, err

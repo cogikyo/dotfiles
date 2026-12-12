@@ -237,6 +237,7 @@ Known apps use tinted single-color SVG icons from `config/quickshell/lock/icons/
 ```bash
 hyprd browser launch
 hyprd browser open <url>
+hyprd browser slot <snapshot> <1..8> <url>
 hyprd browser windows [--all]
 hyprd browser snapshot [--all | <name> [active|ws<N>|largest|index]]
 hyprd browser show <name>
@@ -263,6 +264,14 @@ Command meanings:
   - Without a snapshot, it opens a new-tab window; `hyprd three-body browser` uses it.
 - `open` opens a URL in the current workspace's Firefox, swapping a parked shadow into view first.
   - When the workspace has no Firefox, it opens a new window instead of using another workspace's.
+- `slot` loads an http or https URL in numbered tab n of the current workspace's Firefox, then focuses it like `open`.
+  - The workspace's active session must use the snapshot, and its Firefox must be the window hyprd tracks for it.
+  - When monocle parks that window on the workspace's `special:mono<n>`, monocle shows it and stays active.
+  - Tabs count like Alt+1–8 (`hyprd tab`): pinned tabs count, and tabs in collapsed groups are skipped.
+  - It fails on a missing tab or a window ID or layout tag mismatch, and never opens, moves, or restores a tab or window.
+  - When the tab already shows the URL, it only selects the tab.
+  - A tab Firefox has not loaded yet gets the URL once its session restore starts, and the command fails after 2 seconds without it.
+  - Firefox refuses it while another bridge request that changes windows is running.
 - `windows` lists live windows with workspace, layout tag, tab count, and groups.
   - Without `--all`, it hides single-tab blank or new-tab windows.
 - `snapshot` saves a live window to its `snapshot.yaml` and tags the window with the snapshot name.
@@ -280,7 +289,7 @@ Command meanings:
 
 hyprd drives Firefox through a user-only Unix socket at `$XDG_RUNTIME_DIR/hyprd-firefox.sock`, served by `system/usr/lib/firefox-developer-edition/firefox.cfg`.
 The bridge starts only when `hyprd.ipc.enabled` is set, as `config/firefox/user.js` does, and skips headless and OpenCode agent profiles.
-`windows` and `snapshot` fail when the bridge is down.
+`windows`, `snapshot`, and `slot` fail when the bridge is down.
 `restore` starts Firefox when hyprd's profile is not running, fails when Firefox runs without the bridge, and never restarts Firefox.
 hyprd tracks restored windows by Hyprland address and Firefox window ID, so page-title changes do not lose them; title matching only pairs untracked windows.
 

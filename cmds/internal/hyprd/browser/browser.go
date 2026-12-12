@@ -9,8 +9,10 @@ import (
 	"dotfiles/cmds/internal/hyprd/detach"
 	"dotfiles/cmds/internal/hyprd/hypr"
 	"dotfiles/cmds/internal/hyprd/state"
+	"dotfiles/cmds/internal/hyprd/windows"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,9 +24,10 @@ import (
 )
 
 const (
-	browserUsage         = "usage: browser {launch|open|windows|snapshot|show|list|restore}"
+	browserUsage         = "usage: browser {launch|open|slot|windows|snapshot|show|list|restore}"
 	browserLaunchUsage   = "usage: browser launch"
 	browserOpenUsage     = "usage: browser open <url>"
+	browserSlotUsage     = "usage: browser slot <snapshot> <1..8> <url>"
 	browserWindowsUsage  = "usage: browser windows [--all]"
 	browserSnapshotUsage = "usage: browser snapshot [--all | <name> [active|ws<N>|largest|index]]"
 	browserShowUsage     = "usage: browser show <name>"
@@ -32,11 +35,17 @@ const (
 	browserRestoreUsage  = "usage: browser restore <name> [--force] [--group <name>] [--ws <n>] [--dry-run]"
 )
 
+type Monocle interface {
+	IsParked(wsID int, address string) (bool, error)
+	Show(address string) (string, error)
+}
+
 // Browser exposes Firefox session commands backed by Hyprland, hyprd state, and firefox.cfg IPC.
 type Browser struct {
 	hypr       *hypr.Client
 	state      *state.State
 	socketPath string // optional override for tests
+	Monocle    Monocle
 }
 
 // NewBrowser returns a Browser wired to the given Hyprland and state backends (either may be nil).
@@ -56,6 +65,8 @@ func (b *Browser) Execute(args string) (string, error) {
 		return b.executeLaunch(parts[1:])
 	case "open":
 		return b.executeOpen(parts[1:])
+	case "slot":
+		return b.executeSlot(parts[1:])
 	case "windows":
 		return b.executeWindows(parts[1:])
 	case "snapshot":
@@ -119,6 +130,90 @@ func (b *Browser) executeOpen(args []string) (string, error) {
 		return "", err
 	}
 	return "opened browser URL", nil
+}
+
+func (b *Browser) executeSlot(args []string) (string, error) {
+	if len(args) != 3 {
+		return "", errors.New(browserSlotUsage)
+	}
+	name, raw := args[0], args[2]
+	n, err := strconv.Atoi(args[1])
+	if err != nil || n < 1 || n > 8 {
+		return "", errors.New(browserSlotUsage)
+	}
+	if u, err := url.Parse(raw); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("browser slot needs an http or https URL, got %q", raw)
+	}
+	if b.hypr == nil || b.state == nil {
+		return "", errors.New("browser slot requires running hyprd daemon")
+	}
+
+	b.state.LockLayout()
+	defer b.state.UnlockLayout()
+	windowID, show, err := b.slotTarget(name)
+	if err != nil {
+		return "", err
+	}
+	loaded, err := b.ipcSlot(windowID, name, n, raw)
+	if err != nil {
+		return "", fmt.Errorf("%s tab %d: %w", name, n, err)
+	}
+	if err := show(); err != nil {
+		return "", err
+	}
+	if !loaded {
+		return fmt.Sprintf("%s tab %d already shows the URL", name, n), nil
+	}
+	return fmt.Sprintf("loaded URL in %s tab %d", name, n), nil
+}
+
+func (b *Browser) slotTarget(name string) (string, func() error, error) {
+	ws, err := b.currentWorkspaceID()
+	if err != nil {
+		return "", nil, err
+	}
+	if session, ok := b.state.ActiveSession(ws); !ok || session.Browser.Snapshot != name {
+		return "", nil, fmt.Errorf("workspace %d's session does not use browser snapshot %q", ws, name)
+	}
+	clients, err := b.hypr.Clients()
+	if err != nil {
+		return "", nil, err
+	}
+	target, found := firefoxOpenTargetForWorkspace(clients, ws, b.threeBodyState(ws))
+	mismatch := fmt.Errorf("workspace %d's Firefox is not the tracked %q window; restore or snapshot it first", ws, name)
+	tracked, ok := b.state.GetBrowserLayout(name)
+	ms := b.state.GetMonocle(ws)
+	switch {
+	case !ok || tracked.WindowID == "" || tracked.Address == "":
+		return "", nil, mismatch
+	case found && target.Window.Address == tracked.Address:
+		return tracked.WindowID, func() error { return b.focusFirefoxOpenTarget(target) }, nil
+	case ms != nil && ms.Parked(tracked.Address):
+		return b.monocleSlot(ws, tracked, clients, mismatch)
+	case !found:
+		return "", nil, fmt.Errorf("workspace %d has no Firefox window", ws)
+	}
+	return "", nil, mismatch
+}
+
+func (b *Browser) monocleSlot(ws int, tracked state.BrowserLayoutWindow, clients []hypr.Window, mismatch error) (string, func() error, error) {
+	if b.Monocle == nil {
+		return "", nil, fmt.Errorf("workspace %d's Firefox is parked by monocle, which browser slot cannot show here", ws)
+	}
+	parked, err := b.Monocle.IsParked(ws, tracked.Address)
+	if err != nil {
+		return "", nil, err
+	}
+	if w := windows.Find(clients, tracked.Address); w == nil || !IsFirefoxWindow(*w) || !parked {
+		return "", nil, mismatch
+	}
+	return tracked.WindowID, func() error {
+		shown, err := b.Monocle.Show(tracked.Address)
+		if err == nil && shown == "" {
+			err = fmt.Errorf("monocle did not show Firefox window %s", tracked.Address)
+		}
+		return err
+	}, nil
 }
 
 // executeLaunch opens a workspace browser for three-body (Alt+R).

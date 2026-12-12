@@ -227,8 +227,13 @@ func cmdSplit()   { sendCommand("split " + strings.Join(os.Args[2:], " ")) }
 func cmdPicker()  { sendCommand("picker " + strings.Join(os.Args[2:], " ")) }
 func cmdLayout()  { sendCommand("layout " + strings.Join(os.Args[2:], " ")) }
 func cmdBrowser() {
-	_ = requireArg("usage: hyprd browser {launch|open|windows|snapshot|show|list|restore} ...")
-	sendCommand("browser " + strings.Join(os.Args[2:], " "))
+	_ = requireArg("usage: hyprd browser {launch|open|slot|windows|snapshot|show|list|restore} ...")
+	cmd := "browser " + strings.Join(os.Args[2:], " ")
+	if os.Args[2] == "slot" && len(cmd) > 4096 {
+		fmt.Fprintln(os.Stderr, "hyprd browser slot: command exceeds the daemon's 4096-byte read")
+		os.Exit(1)
+	}
+	sendCommand(cmd)
 }
 func cmdProject() { sendCommand("project " + strings.Join(os.Args[2:], " ")) }
 func cmdLock() {
@@ -504,6 +509,7 @@ OpenCode:
 Browser:
   hyprd browser launch
   hyprd browser open <url>
+  hyprd browser slot <snapshot> <1..8> <url>
   hyprd browser windows [--all]
   hyprd browser snapshot [--all | <name> [active|ws<N>|largest|index]]
   hyprd browser show <name>
