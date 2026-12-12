@@ -1,12 +1,17 @@
-import { realpathSync } from "node:fs";
+import type { Plugin } from "@opencode/plugin/tui";
+import { Schema } from "effect";
+import { existsSync, realpathSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { loaded } from "../collab/rules.ts";
+import { isCollab, loaded } from "../collab/rules.ts";
 
 export const configRoot = path.resolve(import.meta.dirname, "..", "..");
 
 const rootFiles = ["AGENTS.md", "COLLAB.md", "ROUTING.md"];
+const temporary = ["/tmp/", "/var/tmp/", `${tmpdir()}/`];
 const maxLabel = 36;
 
+type Session = NonNullable<ReturnType<Plugin.Context["data"]["session"]["get"]>>;
 type Model = { id: string };
 type Turn = { type: string; model?: Model };
 type Agent = { id: string; mode?: string; hidden?: boolean; model?: Model };
@@ -33,6 +38,7 @@ export function kindOf(filePath: string): Kind {
 const identities = new Map<string, string>();
 
 export function identity(filePath: string) {
+  if (filePath.startsWith("skill://")) return filePath;
   const normalized = path.normalize(filePath);
   const cached = identities.get(normalized);
   if (cached) return cached;
@@ -53,7 +59,73 @@ export function isGlobal(filePath: string) {
 }
 
 export function isBuiltin(filePath: string) {
-  return path.dirname(path.normalize(filePath)) === "/builtin";
+  return filePath.startsWith("skill://") || path.dirname(path.normalize(filePath)) === "/builtin";
+}
+
+export function isTemporary(file: string, resolved = identity(file)) {
+  return temporary.some((root) => file.startsWith(root) || resolved.startsWith(root));
+}
+
+function ancestors(start: string, canonical?: string) {
+  const home = homedir();
+  const underHome = start === home || start.startsWith(home + path.sep);
+  const nested: string[] = [];
+  let root: string | undefined;
+  for (let dir = start; ; dir = path.dirname(dir)) {
+    if (!root && (dir === canonical || existsSync(path.join(dir, ".git")) || existsSync(path.join(dir, ".hg"))))
+      root = dir;
+    const file = path.join(dir, "AGENTS.md");
+    if (existsSync(file) && !isTemporary(file)) nested.push(file);
+    if (dir === (underHome ? home : (root ?? canonical ?? start)) || dir === path.dirname(dir)) break;
+  }
+  return { root: root ?? start, nested };
+}
+
+export function instructions(context: Plugin.Context, session: Session) {
+  const project = context.data.project.get(session.projectID);
+  const { root, nested } = ancestors(session.location.directory, project?.canonical);
+  const agents = context.data.location.agent.list(session.location) ?? [];
+  const agent = agentOf(session, agents)?.id;
+  const file = path.join(root, "AGENTS.md");
+  const soul = path.join(configRoot, "AGENTS.md");
+  const prompt = (name: string) => {
+    const target = path.join(configRoot, name);
+    return isCollab(agent) && existsSync(target) ? target : undefined;
+  };
+  const name = project?.name || path.basename(project?.canonical ?? "") || path.basename(root);
+  return {
+    agents,
+    agent,
+    nested,
+    name,
+    links: {
+      soul,
+      collab: prompt("COLLAB.md"),
+      routing: prompt("ROUTING.md"),
+      project: nested.includes(file) && identity(file) !== identity(soul) ? file : undefined,
+    },
+  };
+}
+
+const Usage = Schema.Struct({
+  window: Schema.Struct({ measured: Schema.Number }),
+  prompt: Schema.Struct({ system: Schema.Array(Schema.Struct({ source: Schema.String, label: Schema.String })) }),
+});
+
+export async function indexed(context: Plugin.Context, sessionID: string, file: string) {
+  try {
+    const api = context.client.experimental.session;
+    if (!("contextUsage" in api) || typeof api.contextUsage !== "function") return false;
+    const usage: unknown = await api.contextUsage({ sessionID, topItems: 1 });
+    if (!Schema.is(Usage)(usage) || !usage.window.measured) return false;
+    return usage.prompt.system.some(
+      (part) =>
+        (part.source === "core/instructions" || part.source === "core/cwd-instructions") &&
+        identity(part.label) === identity(file),
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function isConfigAgents(filePath: string) {
@@ -90,7 +162,12 @@ function rawLabel(roots: readonly string[], filePath: string, kind: Kind) {
   if (kind === "readme" || kind === "agents") {
     if (kind === "agents" && isConfigAgents(filePath)) return configLabel(filePath);
     const dir = path.dirname(relative);
-    return dir === "." ? rootName(roots, filePath) : dir;
+    if (dir !== ".") return dir;
+    const owner = path.dirname(path.normalize(filePath));
+    const start = roots[0] && path.normalize(roots[0]);
+    return start && owner !== start && within([owner], start) !== undefined
+      ? `${path.basename(owner)} (parent)`
+      : rootName(roots, filePath);
   }
   return stripExtension(relative);
 }

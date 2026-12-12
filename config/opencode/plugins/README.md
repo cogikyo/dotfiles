@@ -1042,7 +1042,7 @@ While running, the fire glyph fades between the gauge color and up to 35% red ov
 V2 has no slot on the prompt's model row, so the bar is absolutely positioned two rows up into the prompt box; a prompt layout change upstream can misplace it.
 It replaces the built-in prompt footer, disabled in `cli.json`, with running subagent and shell counts and context size, without session cost.
 The size shows tokens and their share of the session's scale, such as `311.1K (78%)` for a root, or tokens alone when a lane's model limits are unknown.
-It replaces the built-in sidebar footer, also disabled, with the OpenCode version line.
+The sidebar footer shows the OpenCode version and [instruction shortcuts](#markdown-context).
 A linked worktree shows its main repository path and a worktree glyph in place of the branch glyph.
 While the session runs, `statusline/working.tsx` widens the prompt's left border to a half cell and pulses it in a brightened agent color.
 The border pulse, fire fade, and gauge wave stop when `animations` is off in `cli.json`; the wide border stays.
@@ -1317,14 +1317,23 @@ If the `collab` RPC is missing, Anthropic logs `anthropic: collab model files no
 
 ## Markdown context
 
-`context/tui.tsx` places Markdown Context after `sidebar.content`, with root and project instructions, the agent prompt, skills, and observed Markdown loads.
-After the Collab prompt, each [model file](#collab-model-files) appears under its model name, with distinct icons for Astra, Neon, Opus, and Fable.
+`context/tui.tsx` places Markdown Context after `sidebar.content`.
+Collab's [model files](#collab-model-files) come first, with distinct icons for Astra, Neon, Opus, and Fable.
+Other agents keep their prompt row.
+Skills follow, then nested instructions and other Markdown reads, newest first within each group.
+The list and count exclude temporary files and footer shortcuts.
 Colored icons mark files the last request sent; the sidebar reads that list through the `collab` RPC and refreshes it 300 ms after a `changed` event.
 A recorded empty list shows no model rows; a session with no recorded list shows a muted preview from disk instead, using the model the host would pick: the session's model, else the agent's configured model, else its latest reply's model.
-A root session without an agent uses the location's default agent, the first in the host's agent list, for both the agent prompt row and the preview; child sessions never do.
+A root session without an agent uses the location's default agent, the first in the host's agent list, for prompt links and the preview; child sessions never do.
 The list opens by default and collapses only when expanding it would make the sidebar scroll, re-checking on sidebar resize and as other sections grow.
 Rows before the latest completed compaction use a compacted marker; the list is a view of recorded loads rather than proof that every body remains in active context.
 Click the heading to toggle the list and pin that choice until the sidebar remounts, or a row to open its file with `hyprd edit`.
+
+In the sidebar footer, click the green DNA icon for the global `AGENTS.md`, the handshake for `COLLAB.md`, or the signpost for `ROUTING.md`.
+Only Collab shows the handshake and signpost.
+Click the project name to edit its `AGENTS.md` when present, or hover over a clipped name to give it the full row.
+The library icon shows when the file exists on disk; it turns blue when `experimental.session.contextUsage` also lists the path in the initial system instructions after a measured reply, and stays muted otherwise.
+That index may reconstruct instructions from disk, so blue is not proof of delivery.
 The plugin does not change loaded context and has no tool, key, or state file.
 
 ## Shell environment

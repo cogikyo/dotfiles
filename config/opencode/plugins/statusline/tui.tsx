@@ -1,7 +1,9 @@
 import { Plugin } from "@opencode/plugin/tui";
-import type { RGBA } from "@opentui/core";
+import type { BoxRenderable, RGBA } from "@opentui/core";
 import { createEffect, createMemo, createResource, createRoot, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { configured, lane, scale } from "../compact/limits.ts";
+import { cyan, edit, glyph as shortcut, hover } from "../context/section.tsx";
+import { indexed, instructions } from "../context/source.ts";
 import { measured } from "../lanes/label.ts";
 import { Delivery } from "./delivery.tsx";
 import { Effort } from "./effort.tsx";
@@ -23,7 +25,6 @@ const glyph = {
   empty: "\u{25cb}",
   branch: "\u{e725} ",
   worktree: "\u{ec7e} ",
-  bullet: "\u{2022}",
   ahead: "\u{2bad}",
   behind: "\u{2baf}",
   modified: "\u{f417} ",
@@ -107,11 +108,7 @@ export default Plugin.define({
       const Mirror = mirror(context);
       context.ui.slot({
         append: "sidebar.footer",
-        render: () => (
-          <Mirror>
-            <Footer context={context} />
-          </Mirror>
-        ),
+        render: (input) => <Footer context={context} sessionID={input.sessionID} Mirror={Mirror} />,
       });
       return dispose;
     });
@@ -169,17 +166,99 @@ function Git(props: { status: GitStatus; worktree: boolean }) {
   );
 }
 
-function Footer(props: { context: Context }) {
+function Footer(props: { context: Context; sessionID: string; Mirror: ReturnType<typeof mirror> }) {
   const theme = () => props.context.theme.text;
+  const pins = createMemo(() => {
+    const session = props.context.data.session.get(props.sessionID);
+    return session && instructions(props.context, session);
+  });
+  const links = () => pins()?.links;
+  const query = createMemo(
+    () => {
+      const file = links()?.project;
+      if (!file || !load(props.context, props.sessionID)) return;
+      return { file, sessionID: props.sessionID };
+    },
+    undefined,
+    { equals: Bun.deepEquals },
+  );
+  const [included] = createResource(query, ({ sessionID, file }) => indexed(props.context, sessionID, file));
+  const [expanded, expand] = createSignal(false);
 
   return (
-    <text fg={theme().muted} wrapMode="none">
-      <span style={{ fg: colors.green }}>{glyph.bullet}</span>
-      <span style={{ fg: theme().base }}>
-        <b>{" OpenCode"}</b>
-      </span>
-      {` ${props.context.app.version}`}
-    </text>
+    <props.Mirror>
+      <box flexDirection="row" justifyContent={expanded() ? "flex-end" : "space-between"} gap={1}>
+        <box flexDirection="row" flexShrink={0} gap={1} visible={!expanded()}>
+          <Shortcut context={props.context} file={links()?.soul} icon={shortcut.core} color={colors.green} />
+          <text fg={theme().muted} wrapMode="none">
+            <span style={{ fg: theme().base }}>
+              <b>OpenCode</b>
+            </span>
+            {` ${props.context.app.version}`}
+          </text>
+          <Show when={links()?.collab}>
+            {(file) => <Shortcut context={props.context} file={file()} icon={shortcut.collab} color={cyan} />}
+          </Show>
+          <Show when={links()?.routing}>
+            {(file) => <Shortcut context={props.context} file={file()} icon={shortcut.routing} color={cyan} />}
+          </Show>
+        </box>
+        <Shortcut
+          context={props.context}
+          file={links()?.project}
+          icon={shortcut.library}
+          color={query() && included.state === "ready" && included() ? colors.blue : theme().muted}
+          label={pins()?.name}
+          expand={expand}
+        />
+      </box>
+    </props.Mirror>
+  );
+}
+
+function Shortcut(props: {
+  context: Context;
+  file?: string;
+  icon: string;
+  color: RGBA;
+  label?: string;
+  expand?: (value: boolean) => void;
+}) {
+  const [over, setOver] = createSignal(false);
+  let box: BoxRenderable | undefined;
+  const hoverLink = (active: boolean) => {
+    setOver(active);
+    if (!active) props.expand?.(false);
+    else if (props.label && box && box.width < Bun.stringWidth(props.label) + (props.file ? 2 : 0))
+      props.expand?.(true);
+  };
+  onCleanup(() => props.expand?.(false));
+  return (
+    <box
+      ref={(node) => (box = node)}
+      flexDirection="row"
+      minWidth={0}
+      flexShrink={1}
+      onMouseDown={() => props.file && edit(props.context, props.file)}
+      onMouseOver={() => hoverLink(true)}
+      onMouseOut={() => hoverLink(false)}
+    >
+      <Show when={props.file}>
+        <text fg={over() ? hover : props.color} wrapMode="none" flexShrink={0}>
+          {over() ? shortcut.nvim : props.icon}
+        </text>
+      </Show>
+      <Show when={props.label}>
+        <text
+          fg={over() && props.file ? hover : props.context.theme.text.muted}
+          wrapMode="none"
+          truncate
+          flexShrink={1}
+        >
+          {`${props.file ? " " : ""}${props.label}`}
+        </text>
+      </Show>
+    </box>
   );
 }
 

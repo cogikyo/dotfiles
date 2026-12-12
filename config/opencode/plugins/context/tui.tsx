@@ -1,6 +1,5 @@
 import { Plugin } from "@opencode/plugin/tui";
 import { type BoxRenderable, type Renderable, RGBA, ScrollBoxRenderable } from "@opentui/core";
-import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -8,16 +7,17 @@ import { Schema } from "effect";
 import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import { api as collab } from "../collab/rpc.ts";
 import { file as ruleFile } from "../collab/rules.ts";
-import { hover, Section } from "./section.tsx";
+import { cyan, edit, fail, glyph as shortcuts, hover, Section } from "./section.tsx";
 import {
-  agentOf,
   configRoot,
   identity,
+  instructions,
   isBuiltin,
   isConfigAgents,
   isGlobal,
   isMarkdown,
   isSubagent,
+  isTemporary,
   kindOf,
   label,
   preview,
@@ -37,6 +37,7 @@ type Item = {
   color: RGBA;
   time: number;
   compacted: boolean;
+  skill: boolean;
   builtin?: Skill;
 };
 
@@ -56,19 +57,16 @@ const colors = {
   red: RGBA.fromHex("#f08898"),
   magenta: RGBA.fromHex("#b29ae8"),
   pink: RGBA.fromHex("#ea76c0"),
-  cyan: RGBA.fromHex("#50dec8"),
+  cyan,
   sky: RGBA.fromHex("#7cc5ef"),
   muted: RGBA.fromHex("#7b7fb0"),
 } as const;
 
 const glyph = {
+  ...shortcuts,
   agents: "\u{f0bc9}",
-  core: "\u{e272}",
-  collab: "\u{f1218}",
-  routing: "\u{f0781}",
   subagent: "\u{e36e}",
   folder: "\u{ea83}",
-  library: "\u{eb46}",
   skill: "\u{f0e7}",
   skillProject: "\u{f03d7}",
   command: "\u{f0633}",
@@ -77,7 +75,6 @@ const glyph = {
   markdown: "\u{f0354}",
   compacted: "\u{ef2d}",
   readme: "\u{ef0d}",
-  nvim: "\u{e6ae}",
 };
 
 const models = new Map([
@@ -108,9 +105,14 @@ function Sidebar(props: { context: Context; sessionID: string; prompts: Prompts 
     if (!agent.list(location)) void agent.sync(location);
   });
   const sent = sentFiles(props);
+  const pins = createMemo(() => {
+    const current = session();
+    return current && instructions(props.context, current);
+  });
   const list = createMemo(() => {
     const current = session();
-    return current ? items(props.context, current, props.prompts, sent()) : [];
+    const files = pins();
+    return current && files ? items(props, current, files, sent()) : [];
   });
 
   const [box, setBox] = createSignal<BoxRenderable>();
@@ -207,16 +209,23 @@ function Row(props: { context: Context; entry: Item }) {
   );
 }
 
-function items(context: Context, session: Session, prompts: Prompts, sent: readonly string[] | undefined) {
+function items(
+  props: { context: Context; prompts: Prompts },
+  session: Session,
+  pins: ReturnType<typeof instructions>,
+  sent: readonly string[] | undefined,
+) {
+  const context = props.context;
   const roots = [
     ...new Set([session.location.directory, context.data.project.get(session.projectID)?.canonical]),
   ].filter((root): root is string => !!root);
+  const { agent, agents } = pins;
+  const footer = new Set(Object.values(pins.links).flatMap((file) => (file ? [identity(file)] : [])));
   const pinned = new Map<string, Item>();
-  const agents = context.data.location.agent.list(session.location) ?? [];
-  for (const file of pinnedFiles(context, session, prompts, agentOf(session, agents)?.id)) {
+  const visible = (file: string) => {
     const key = identity(file);
-    if (!pinned.has(key) && existsSync(file)) pinned.set(key, item(roots, { path: file, time: 0 }, false));
-  }
+    return isTemporary(file, key) || footer.has(key) || pinned.has(key) ? undefined : key;
+  };
   const messages = context.data.session.message.list(session.id);
   const rules = sent
     ? sent.map((entry) => ruleFile(entry))
@@ -232,17 +241,28 @@ function items(context: Context, session: Session, prompts: Prompts, sent: reado
       color: sent ? model.color : colors.muted,
       time: 0,
       compacted: false,
+      skill: false,
     });
+  }
+  if (agent) {
+    for (const file of props.prompts[agent] ?? [path.join(configRoot, "agents", `${agent}.md`)]) {
+      const key = visible(file);
+      if (key && existsSync(file)) pinned.set(key, item(roots, { path: file, time: 0 }, false));
+    }
   }
 
   const skills = context.data.location.skill.list(session.location);
   const skill = (id: string) => skills?.find((entry) => entry.id === id);
   const reads = new Map<string, Item>();
+  for (const file of pins.nested) {
+    const key = visible(file);
+    if (key) reads.set(key, item(roots, { path: file, time: 0 }, false));
+  }
   const boundary = messages.findLastIndex((message) => message.type === "compaction" && message.status === "completed");
   messages.forEach((message, index) => {
     for (const load of loads(message, session.location.directory, skill)) {
-      const key = identity(load.path);
-      if (pinned.has(key)) continue;
+      const key = visible(load.path);
+      if (!key) continue;
       const compacted = index < boundary;
       const existing = reads.get(key);
       if (!existing) {
@@ -254,20 +274,10 @@ function items(context: Context, session: Session, prompts: Prompts, sent: reado
     }
   });
 
-  return [...pinned.values(), ...[...reads.values()].toSorted((left, right) => right.time - left.time)];
-}
-
-function pinnedFiles(context: Context, session: Session, prompts: Prompts, agent: string | undefined) {
-  const start = session.location.directory;
-  const home = homedir();
-  const stop = inside(home, start) ? home : (context.data.project.get(session.projectID)?.canonical ?? start);
-  const files = [path.join(configRoot, "AGENTS.md")];
-  for (let dir = start; ; dir = path.dirname(dir)) {
-    files.push(path.join(dir, "AGENTS.md"));
-    if (dir === stop || dir === path.dirname(dir)) break;
-  }
-  if (agent) files.push(...(prompts[agent] ?? [path.join(configRoot, "agents", `${agent}.md`)]));
-  return files;
+  const ordered = [...reads.values()].toSorted(
+    (left, right) => Number(right.skill) - Number(left.skill) || right.time - left.time,
+  );
+  return [...pinned.values(), ...ordered];
 }
 
 function loads(message: Message, directory: string, skill: (id: string) => Skill | undefined): Load[] {
@@ -287,16 +297,23 @@ function loads(message: Message, directory: string, skill: (id: string) => Skill
     if (part.type !== "tool" || part.state.status !== "completed") return [];
     const time = part.time.completed ?? message.time.created;
     const input = part.state.input;
-    if (part.name === "read" && typeof input.path === "string" && isMarkdown(input.path))
-      return [{ path: path.resolve(directory, expand(input.path)), time }];
+    if (part.name === "read" && typeof input.path === "string") return read(input.path, directory, time, skill);
     if (part.name !== "skill" || typeof input.id !== "string") return [];
     const entry = skill(input.id);
     if (entry) return [skillLoad(entry, time)];
     const dir = part.state.metadata?.directory;
-    if (typeof dir !== "string") return [];
+    if (typeof dir !== "string" || isBuiltin(dir)) return [];
     const file = path.join(dir, "SKILL.md");
     return isBuiltin(file) ? [] : [{ path: file, time }];
   });
+}
+
+function read(file: string, directory: string, time: number, skill: (id: string) => Skill | undefined): Load[] {
+  if (!file.startsWith("skill://"))
+    return isMarkdown(file) ? [{ path: path.resolve(directory, expand(file)), time }] : [];
+  const [id, ...rest] = file.slice("skill://".length).replace(/\/+$/, "").split("/");
+  const entry = rest.join("/") === "SKILL.md" ? skill(id) : undefined;
+  return entry?.path.startsWith("skill://") ? [skillLoad(entry, time)] : [];
 }
 
 function skillLoad(entry: Skill, time: number): Load {
@@ -308,27 +325,28 @@ function item(roots: readonly string[], load: Load, compacted: boolean): Item {
   const kind = kindOf(file);
   return {
     path: file,
-    label: label(roots, file, kind),
+    label: builtin?.name ?? label(roots, file, kind),
+    skill: !!builtin || kind === "skill",
     time,
     compacted,
     builtin,
-    ...(compacted ? { icon: glyph.compacted, color: colors.red } : appearance(roots, file, kind)),
+    ...(compacted ? { icon: glyph.compacted, color: colors.red } : appearance(file, kind)),
   };
 }
 
-function appearance(roots: readonly string[], file: string, kind: ReturnType<typeof kindOf>) {
+function appearance(file: string, kind: ReturnType<typeof kindOf>) {
   switch (kind) {
     case "readme":
       return { icon: glyph.readme, color: colors.green };
     case "agents":
       if (isConfigAgents(file)) return { icon: coreIcon(file), color: colors.cyan };
-      return { icon: isRoot(roots, file) ? glyph.library : glyph.folder, color: colors.blue };
+      return { icon: glyph.folder, color: colors.blue };
     case "agent":
       return isSubagent(file)
         ? { icon: glyph.subagent, color: colors.magenta }
         : { icon: glyph.agents, color: colors.blue };
     case "skill":
-      return isGlobal(file)
+      return isBuiltin(file) || isGlobal(file)
         ? { icon: glyph.skill, color: colors.orange }
         : { icon: glyph.skillProject, color: colors.pink };
     case "command":
@@ -347,16 +365,6 @@ function coreIcon(file: string) {
   if (name === "COLLAB.md") return glyph.collab;
   if (name === "ROUTING.md") return glyph.routing;
   return glyph.core;
-}
-
-function isRoot(roots: readonly string[], file: string) {
-  const dir = path.normalize(path.dirname(file));
-  return roots.some((root) => path.normalize(root) === dir);
-}
-
-function inside(root: string, file: string) {
-  const relative = path.relative(root, file);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
 function expand(value: string) {
@@ -389,21 +397,4 @@ function open(context: Context, entry: Item) {
     return fail(context, error instanceof Error ? error.message : `cannot write ${file}`);
   }
   edit(context, file);
-}
-
-function edit(context: Context, file: string) {
-  const child = spawn("hyprd", ["edit", file], { detached: true, stdio: ["ignore", "ignore", "pipe"] });
-  let stderr = "";
-  child.stderr.on("data", (chunk) => {
-    stderr += String(chunk);
-  });
-  child.once("error", (error) => fail(context, error.message || file));
-  child.once("close", (code) => {
-    if (code !== 0) fail(context, stderr.trim() || `hyprd exited ${code ?? "without a status"}: ${file}`);
-  });
-  child.unref();
-}
-
-function fail(context: Context, message: string) {
-  context.ui.toast.show({ title: "Markdown open failed", message, variant: "warning" });
 }
