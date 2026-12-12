@@ -6,7 +6,8 @@ description: Use when Cullyn or SESSION PM asks to park a session, set it aside 
 # Park
 
 A parked session is set aside on purpose, with a reason and a wake condition.
-Cullyn sees it in the Open list's Parked group, and SESSION PM wakes it when the condition holds.
+Open (`Ctrl+O`) normally lists parked sessions under Parked.
+It shows desk QA under Waiting without clearing the park.
 
 > [!IMPORTANT] Park only when Cullyn or SESSION PM asks.
 >

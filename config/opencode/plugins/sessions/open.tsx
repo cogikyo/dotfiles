@@ -252,13 +252,14 @@ export async function open(picker: Picker, kind: Kind) {
       const sort = (session: Session): Group => {
         if (attention(context, session.id)) return "Waiting";
         if (running(context, session.id)) return "Running";
-        if (parked(session.metadata)) return "Parked";
+        const wake = parked(session.metadata)?.wake;
+        if (wake) return kind === "open" && wake.kind === "qa" && wake.on === "desk" ? "Waiting" : "Parked";
         if (marker(session.id)?.you) return "Waiting";
         return now - session.time.updated < WEEK ? "Idle" : "Stale";
       };
       const more = (group: Group, session: Session) => {
         const park = parked(session.metadata);
-        if (group === "Parked" && park) {
+        if (park && (group === "Parked" || (group === "Waiting" && !attention(context, session.id)))) {
           const peer = park.wake.kind === "blocked" ? find(park.wake.on) : undefined;
           const text = label(park.wake, peer && title(peer));
           return {

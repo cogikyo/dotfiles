@@ -885,13 +885,14 @@ Open and Recent sort sessions without a tag state into groups; the first match w
 
 - **Waiting:** a pending question form or permission prompt.
 - **Running:** mid-turn, or with a child mid-turn.
-- **Parked:** `park` set; the row leads with an icon for the wake kind, colored by kind, and search also matches `why`.
+- **Waiting:** in Open only, a session parked for desktop QA (`qa · desk`) keeps its monitor icon and park search terms.
+- **Parked:** all other parks, including desktop QA in Recent. The wake icon and its color indicate the kind, and search matches `why`.
   - Search also matches the kind label: manual, until <date>, soak · until <date>, usage · <provider>, council, blocked · <peer title>, qa · <device>, check, dependency · <on>, work, personal, or backburner.
 - **Waiting:** a ready `you` step in an active workflow, marked `◆` in the gutter where a form shows `?` or `!`.
 - **Idle:** updated within 7 days; footers lead with "workflow 3/7" for an unfinished stored workflow.
 - **Stale:** updated more than 7 days ago; PM re-evaluates or respawns these by hand.
 
-Both Waiting rules fill one group, which lists first.
+Waiting lists permissions first, then questions, then the remaining Waiting sessions.
 Search matches the group name and the detail line, so "parked usage" or "stale" filters.
 
 While a top-level session without a tag state is parked, `sessions/tui.tsx` prefixes its sidebar title with the wake glyph and tints it in that wake's palette color, keeping the tint across theme reloads.
