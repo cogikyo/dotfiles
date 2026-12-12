@@ -41,6 +41,9 @@ Repair routing, limits, reruns, and evidence invalidation are process mechanics,
 Size each workflow to the headroom `workflow` reports.
 Judge the actual work: wide, cheap steps can fit where a few deep sequential steps cannot.
 End each workflow at a commit, compaction into the next workflow, a `you` gate, or done.
+Use `you` only when Cullyn has a specific decision to make or action to take.
+When the approved work is done and nothing needs Cullyn, end the workflow instead of asking what's next.
+Ongoing sessions can stay idle.
 
 Keep ordinary workflows small; add design, review, or verification steps only when they change the result.
 A proposal shows its checks, destructive intent, dependencies, parallel steps, and repair limits.
