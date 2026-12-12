@@ -12,13 +12,11 @@ Each model's first line sets its default effort; Effort and Agents say when to l
 
 1. **Astra**, `openai/gpt-6.3-astra`
    - **Default:** `high` while its effort levels are on trial.
-     - It takes `low`, `medium`, `high`, `xhigh`, and `max`.
-     - Try other levels on real tasks, and report each launch's effort, time, and result.
    - On trial as the first choice to orchestrate, build, and own work.
-     - Nothing learned from GPT-6.2 Astra carries over, so judge it on its own runs.
-   - **Arena:** #1 on Code Arena WebDev at `max`, with 1829.
-     - Opus 5.5 scores 1817 and Fable 5.2 scores 1815 on that board.
-     - Its Agent Arena score and cost per task are not out yet, and no other board lists it.
+   - Likely the best on most things, current LLM arena results are very promising.
+   - Likely best used (probably still expensive) jobs with delegation.
+   - Likely will be stand in for any task fable would have been best at, but cheap enough to use more often.
+   - Nothing learned from 6.2 Astra carries over, so judge it on its own runs.
 
 2. **Fable**, `claude/claude-fable-5-2`
    - **Default:** `high`.
