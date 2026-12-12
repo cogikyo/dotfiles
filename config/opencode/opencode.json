@@ -30,7 +30,7 @@
     "collab": {
       "description": "The human-facing primary agent. Owns conversation, planning, implementation, review, workflow approval, and Git work.",
       "mode": "primary",
-      "model": "openai/gpt-6.3-astra#high",
+      "model": "openai/gpt-6.3-astra#xhigh",
       "color": "#f8b486",
       "system": "{file:./COLLAB.md}\n\nInstructions from: ROUTING.md\n{file:./ROUTING.md}",
       "permissions": [

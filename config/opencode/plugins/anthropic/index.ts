@@ -6,6 +6,7 @@ import type { Model } from "@opencode/schema/model";
 import type { Session } from "@opencode/schema/session";
 import { Effect, Fiber } from "effect";
 import { api as collab } from "../collab/rpc.ts";
+import { astra } from "../sessions/picks.ts";
 import { claudeAccounts } from "./accounts.ts";
 import { isLongContextError, LONG_CONTEXT_BETAS } from "./claude-auth/betas.js";
 import { config } from "./claude-auth/model-config.js";
@@ -24,7 +25,6 @@ const cacheControl = {
   child: { type: "ephemeral", ttl: "5m" },
 } satisfies Record<string, { type: string; ttl: keyof typeof lifetime }>;
 const renewEvery = 5 * 60_000;
-const astra = { providerID: "openai", id: "gpt-6.3-astra", variant: "high" };
 const evacuated = "Both main Claude accounts are capped; switched this session to Astra.";
 
 type Account = {
@@ -255,7 +255,8 @@ export default Plugin.define({
     const evacuate = async (own: Account, from: Account, turn: Turn, model: string) => {
       if (turn.kind !== "primary" || !(await moves(own, turn.sessionID))) return false;
       if ((await open(model, undefined, turn.sessionID)).length || !(await current(turn, from))) return false;
-      if (!(await persist(turn.sessionID, astra, astra.providerID))) return false;
+      const target = { id: astra.modelID, variant: astra.variant };
+      if (!(await persist(turn.sessionID, target, astra.providerID))) return false;
       log(
         Effect.logInfo("anthropic: main accounts capped; switched to Astra", {
           from: from.id,

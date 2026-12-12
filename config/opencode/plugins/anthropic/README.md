@@ -50,7 +50,7 @@ Lanes keep a replacement until it caps, so their prompt cache stays warm; Trend 
 Either drops a replacement that is capped or unavailable.
 If every alternative is capped or lacks usable credentials, the original 429 is returned.
 The exception is a main session when Cogikyo and Cullyn are both capped.
-It saves Astra (`openai/gpt-6.3-astra`, variant `high`) as the session model, with the same persistence skips, and retries the turn on Astra at once.
+It saves Astra (`openai/gpt-6.3-astra`, variant `xhigh`) as the session model, with the same persistence skips, and retries the turn on Astra at once.
 Missing credentials alone do not trigger the switch.
 
 ## Verification

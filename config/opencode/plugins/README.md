@@ -374,8 +374,9 @@ While any provider is overclocked, each session request gets one system line nam
 It uses local credential refresh and vendored request-shaping modules from `opencode-claude-auth` 2.2.1.
 See [account state and login](anthropic/README.md) before changing auth code.
 
-`anthropic/tui.ts` binds `ctrl+m` to cycle the prompt's model through the `picks` list in `sessions/picks.ts`: Opus, Neon, Astra, then Fable, each at a fixed variant; other models switch to Opus.
-For Opus and Fable, `pool.ts` picks Cogikyo or Cullyn from usage caches, falling back to Trend when both are capped.
+`anthropic/tui.ts` binds `ctrl+m` to cycle through the `picks` in `sessions/picks.ts`: Astra, Neon, then Opus, all at `xhigh`.
+From any other model, including a manually selected Fable, `ctrl+m` switches to Astra.
+For Opus, `pool.ts` picks Cogikyo or Cullyn from usage caches, falling back to Trend when both are capped.
 When all three accounts are capped, it picks the one that reopens first and shows a warning toast.
 The TUI plugin API has no model setter, so it steps `model.cycle_favorite`; each step enters the recent-models list.
 Each target, on the chosen account for Claude models, must be a favorite, or an error toast names it.
