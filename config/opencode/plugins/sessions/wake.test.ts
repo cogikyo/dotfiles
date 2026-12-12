@@ -227,7 +227,7 @@ function insertSession(id: string, title: string) {
   db.close();
 }
 
-test("dependency trims its condition, backburner takes only its kind, and both default resume to false", async () => {
+test("dependency trims its condition and PM-reviewed holds default resume to false", async () => {
   const dependency = await build(
     { why: "needs QA", next: "ship", wake: { kind: "dependency", on: "  team confirms QA \n" } },
     "ses_pm",
@@ -236,17 +236,16 @@ test("dependency trims its condition, backburner takes only its kind, and both d
   expect(dependency.wake).toEqual({ kind: "dependency", on: "team confirms QA" });
   expect(dependency.resume).toBe(false);
 
-  const backburner = await build(
-    { why: "someday", next: "sketch it", wake: { kind: "backburner" } },
-    "ses_pm",
-    listModels,
+  const kinds = ["manual", "work", "personal", "backburner"] as const;
+  await Promise.all(
+    kinds.map(async (kind) => {
+      const input = { why: "later", next: "do it", wake: { kind } };
+      const built = await build(input, "ses_pm", listModels);
+      expect(built.wake).toEqual({ kind });
+      expect(built.resume).toBe(false);
+      expect((await build({ ...input, resume: true }, "ses_pm", listModels)).resume).toBe(true);
+    }),
   );
-  expect(backburner.wake).toEqual({ kind: "backburner" });
-  expect(backburner.resume).toBe(false);
-
-  const manual = await build({ why: "later", next: "do it", wake: { kind: "manual" } }, "ses_pm", listModels);
-  expect(manual.wake).toEqual({ kind: "manual" });
-  expect(manual.resume).toBe(false);
 
   const approved = await build(
     { why: "needs QA", next: "ship", wake: { kind: "dependency", on: "team confirms QA" }, resume: true },
@@ -263,16 +262,18 @@ test("blank dependency conditions are rejected at build", async () => {
     ).toBe("session_park: a dependency wake needs `on`, the condition it waits for");
 });
 
-test("manual, dependency, and backburner are never due and filter on their own kind", async () => {
+test("PM-reviewed holds are never due and filter on their own kind", async () => {
   const now = Date.now();
   insertPark("ses_manual", "Manual", { kind: "manual" });
   insertPark("ses_dependency", "Dependency", { kind: "dependency", on: "team confirms QA" }, true);
+  insertPark("ses_work", "Work", { kind: "work" }, true);
+  insertPark("ses_personal", "Personal", { kind: "personal" });
   insertPark("ses_backburner", "Backburner", { kind: "backburner" });
   insertPark("ses_timed", "Timed", { kind: "time", at: now - HOUR_MS });
 
   const rows = await parks(dbPath, listModels);
   const byID = new Map(rows.map((row) => [row.id, row]));
-  expect(rows).toHaveLength(4);
+  expect(rows).toHaveLength(6);
   expect(byID.get("ses_manual")).toMatchObject({
     due: false,
     because: "manual: ready to revisit",
@@ -281,16 +282,27 @@ test("manual, dependency, and backburner are never due and filter on their own k
     due: false,
     because: "waiting for confirmation: team confirms QA",
   });
+  expect(byID.get("ses_work")).toMatchObject({
+    due: false,
+    because: "waiting for Cullyn to say he's back on paid work",
+  });
+  expect(byID.get("ses_personal")).toMatchObject({
+    due: false,
+    because: "waiting for Cullyn to say he's on personal time",
+  });
   expect(byID.get("ses_backburner")).toMatchObject({
     due: false,
     because: "backburner: pair with related work",
   });
   expect(byID.get("ses_timed")?.due).toBe(true);
 
-  for (const kind of ["manual", "dependency", "backburner"] as const) {
-    const filtered = await parks(dbPath, listModels, kind);
-    expect(filtered.map((row) => row.id)).toEqual([`ses_${kind}`]);
-  }
+  const kinds = ["manual", "dependency", "work", "personal", "backburner"] as const;
+  await Promise.all(
+    kinds.map(async (kind) => {
+      const filtered = await parks(dbPath, listModels, kind);
+      expect(filtered.map((row) => row.id)).toEqual([`ses_${kind}`]);
+    }),
+  );
 });
 
 test("blocked still waits on a session ID and wakes once the blocker closes or is gone", async () => {

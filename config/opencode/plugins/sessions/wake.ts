@@ -121,6 +121,10 @@ async function judge(
       return { due: false, because: "manual: ready to revisit" };
     case "dependency":
       return { due: false, because: `waiting for confirmation: ${wake.on}` };
+    case "work":
+      return { due: false, because: "waiting for Cullyn to say he's back on paid work" };
+    case "personal":
+      return { due: false, because: "waiting for Cullyn to say he's on personal time" };
     case "backburner":
       return { due: false, because: "backburner: pair with related work" };
     case "check":

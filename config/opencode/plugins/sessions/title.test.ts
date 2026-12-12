@@ -88,6 +88,8 @@ describe("sessions/park glyph and tone", () => {
       qa: { kind: "qa", on: "desk" },
       check: { kind: "check", command: "true" },
       dependency: { kind: "dependency", on: "team confirms QA" },
+      work: { kind: "work" },
+      personal: { kind: "personal" },
       backburner: { kind: "backburner" },
     };
     expect(new Set<string>(kinds)).toEqual(new Set(Object.keys(samples)));
@@ -101,17 +103,25 @@ describe("sessions/park glyph and tone", () => {
     expect(glyph({ kind: "qa", on: "desk" })).toBe("\u{f0379}");
     expect(glyph(samples.dependency)).toBe("\u{f0dd6}");
     expect(tone.dependency).toBe("pink");
+    expect(glyph(samples.work)).toBe("\u{f491}");
+    expect(tone.work).toBe("brightYellow");
+    expect(glyph(samples.personal)).toBe("\u{f46d}");
+    expect(tone.personal).toBe("brightGreen");
     expect(glyph(samples.backburner)).toBe("\u{f1a1b}");
     expect(tone.backburner).toBe("muted");
     expect(label(samples.dependency)).toBe("dependency · team confirms QA");
+    expect(label(samples.work)).toBe("work");
+    expect(label(samples.personal)).toBe("personal");
     expect(label(samples.backburner)).toBe("backburner");
   });
 
-  test("context line names the wake for manual, dependency, and backburner", () => {
+  test("context line names the wake for holds PM reviews", () => {
     expect(line(makePark({ kind: "manual" }))).toContain(" · wakes on Cullyn's word · ");
     expect(line(makePark({ kind: "dependency", on: "team confirms QA" }))).toContain(
       " · wakes on confirmation: team confirms QA · ",
     );
+    expect(line(makePark({ kind: "work" }))).toContain(" · wakes on Cullyn saying he's back on paid work · ");
+    expect(line(makePark({ kind: "personal" }))).toContain(" · wakes on Cullyn saying he's on personal time · ");
     expect(line(makePark({ kind: "backburner" }))).toContain(
       " · wakes on related active work worth doing alongside it · ",
     );

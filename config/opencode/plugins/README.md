@@ -840,6 +840,8 @@ type Wake =
   | { kind: "qa"; on: "desk" | "phone" }
   | { kind: "check"; command: string; cwd?: string }
   | { kind: "dependency"; on: string } // nonblank named condition
+  | { kind: "work" }
+  | { kind: "personal" }
   | { kind: "backburner" };
 ```
 
@@ -849,7 +851,8 @@ Each metadata update replaces the whole map, so writers spread it (`{ ...metadat
 `tools.opencode.session_park` takes `{ sessionID?, why?, next?, wake?, resume?, clear?: true }` and returns `{ sessionID, park? }`; `sessionID` defaults to the caller.
 A set needs `why`, `next`, and `wake` and replaces any earlier park; they are optional only because `clear: true` shares the input.
 Clearing an unparked session writes nothing.
-A set stores `time.at` and `soak.at` given as an ISO string or ms as ms, and `resume` defaults to true for `usage` and `council`.
+The tool accepts `time.at` and `soak.at` as ISO strings or ms and stores them as ms.
+`resume` defaults to true for `usage` and `council`, false otherwise.
 It rejects an unknown usage provider ID or one with no weekly window, a council seat that is not an available chat `provider/model` ref, a blank `dependency.on`, and a `blocked.on` that is not another existing top-level session or is flagged `REFUSALS`.
 Only top-level sessions can call it or be parked; it refuses closed, archived, and research sessions, and other sessions flagged `REFUSALS`.
 
@@ -858,6 +861,7 @@ It skips sessions with a tag state or the `REFUSALS` flag.
 Due rules by kind:
 
 - **manual**, **dependency**, and **backburner:** never due; PM follows the [park skill](../skills/orchestration/park/SKILL.md#pm) to decide when to bring them back.
+- **work** and **personal:** never due; PM waits for Cullyn to say he's back on paid work or on personal time, matching any narrower scope in `why`.
 - **time** and **soak:** due once `wake.at` has passed; soak marks a wait for data to build up before a measurement.
 - **usage:** due on overclock, or when every current weekly window of the provider is `spare`.
   - A window without a verdict counts as not spare.
@@ -868,10 +872,12 @@ Due rules by kind:
 - **qa:** `desk` is due while the Hyprland desktop is unlocked; `phone` is never due here and shows on the phone's Parked list.
 - **check:** never due here; `because` says PM must run the command.
 
-A user message without `metadata.automation` clears the park, so a message Cullyn types or a `/regroup` prompt clears it.
+A user message without `metadata.automation`, including `/regroup`, clears only that session's park.
 Mail clears it only from the `wake.on` session of a `blocked` park.
 A fork drops `park` from the new session.
 PM clears the park with `session_park` when it wakes a session, then mails it to do `next` with `resume`, or to raise `next` to Cullyn as a question form without it.
+PM wakes matching focus holds only with `resume: true` and an approved `next`.
+It leaves the rest parked and brings them to Cullyn once as a group.
 While `park` is set, the session's system context carries one Parked line with `why`, a short phrase for the wake, such as "Cullyn's word" or "openai headroom", and `next`.
 The line tells the session to stay parked and handle mail without resuming the work.
 
@@ -880,7 +886,7 @@ Open and Recent sort sessions without a tag state into groups; the first match w
 - **Waiting:** a pending question form or permission prompt.
 - **Running:** mid-turn, or with a child mid-turn.
 - **Parked:** `park` set; the row leads with an icon for the wake kind, colored by kind, and search also matches `why`.
-  - Search also matches the kind label: manual, until <date>, soak · until <date>, usage · <provider>, council, blocked · <peer title>, qa · <device>, check, dependency · <on>, or backburner.
+  - Search also matches the kind label: manual, until <date>, soak · until <date>, usage · <provider>, council, blocked · <peer title>, qa · <device>, check, dependency · <on>, work, personal, or backburner.
 - **Waiting:** a ready workflow step owned by `you`, marked `◆` in the gutter where a form shows `?` or `!`.
 - **Idle:** updated within 7 days; footers lead with "workflow 3/7" for an unfinished stored workflow.
 - **Stale:** updated more than 7 days ago; PM re-evaluates or respawns these by hand.

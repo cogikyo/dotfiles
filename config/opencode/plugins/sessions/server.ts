@@ -188,7 +188,7 @@ const ParkInput = Schema.Struct({
   wake: Schema.optional(
     Asked.annotate({
       description:
-        "When it comes back: manual (rare: ready work Cullyn chose to defer), time (`at` as ISO string or ms epoch), soak (`at` like time, for data to build up before a measurement), usage (`provider` usage ID), council (`seats` as `provider/model`), blocked (`on` session ID), qa (`on` desk or phone), check (`command`, optional `cwd`; exit 0 means ready), dependency (`on` the named condition in words, such as `team confirms QA`, not a session ID), or backburner (low-priority work to pick up alongside related active work).",
+        "When it comes back: manual (rare: ready work Cullyn deferred), time (`at` as ISO string or ms epoch), soak (`at` like time, for data to build up), usage (`provider` usage ID), council (`seats` as `provider/model`), blocked (`on` session ID), qa (`on` desk or phone), check (`command`, optional `cwd`; exit 0 means ready), dependency (`on` a named prerequisite, not a session ID), or backburner (low priority, pair with related work). Use work or personal when waiting for Cullyn to say he's back on paid work or on personal time. Put narrower scope in `why`.",
     }),
   ),
   resume: flag(
@@ -201,7 +201,7 @@ const ParkOutput = Schema.Struct({ sessionID: Schema.String, park: Schema.option
 
 const parkDescription = [
   "Park a top-level session with a reason, the exact next step, and a wake condition, or unpark it with `clear: true`.",
-  "Setting replaces any earlier park. Cullyn's next message, or mail from the session a blocked park waits on, clears it.",
+  "Setting replaces any earlier park. Cullyn's next message there, or mail from the session a blocked park waits on, clears it.",
   "Park only when Cullyn or PM asks. Only top-level sessions can call it; refuses closed, archived, research, and REFUSALS sessions.",
 ].join(" ");
 
@@ -226,7 +226,8 @@ const ParkedOutput = Schema.Struct({
 const parkedDescription = [
   "List parked top-level sessions with whether each wake is due and one line saying why.",
   "Due: time and soak once `at` passes; usage when the provider's weekly windows are all spare or overclock is on; council when no seat is capped; blocked when the blocker closed or is gone; qa desk while the desktop is unlocked.",
-  "Manual, dependency, backburner, qa phone, and check parks are never due here; run a check park's command yourself.",
+  "Manual, dependency, work, personal, backburner, qa phone, and check parks are never due here; run a check park's command yourself.",
+  "For work or personal, require Cullyn's explicit signal matching the kind and any scope in `why`. Review matches together per the park skill.",
   "Reconsider manual parks at review, wait for confirmation of a dependency, and raise backburner work only when worth pairing with active work.",
 ].join(" ");
 

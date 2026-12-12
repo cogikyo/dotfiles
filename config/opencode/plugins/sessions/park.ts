@@ -13,6 +13,8 @@ const Check = Schema.Struct({
   cwd: Schema.optional(Schema.String),
 });
 const Dependency = Schema.Struct({ kind: Schema.Literal("dependency"), on: Schema.String });
+const Work = Schema.Struct({ kind: Schema.Literal("work") });
+const Personal = Schema.Struct({ kind: Schema.Literal("personal") });
 const Backburner = Schema.Struct({ kind: Schema.Literal("backburner") });
 
 export const kinds = [
@@ -25,10 +27,25 @@ export const kinds = [
   "qa",
   "check",
   "dependency",
+  "work",
+  "personal",
   "backburner",
 ] as const;
 
-export const Wake = Schema.Union([Manual, Time, Soak, Usage, Council, Blocked, Qa, Check, Dependency, Backburner]);
+export const Wake = Schema.Union([
+  Manual,
+  Time,
+  Soak,
+  Usage,
+  Council,
+  Blocked,
+  Qa,
+  Check,
+  Dependency,
+  Work,
+  Personal,
+  Backburner,
+]);
 export type Wake = typeof Wake.Type;
 
 export const tone = {
@@ -41,6 +58,8 @@ export const tone = {
   qa: "sky",
   check: "orange",
   dependency: "pink",
+  work: "brightYellow",
+  personal: "brightGreen",
   backburner: "muted",
 } as const satisfies Record<Wake["kind"], string>;
 
@@ -54,6 +73,8 @@ const glyphs: Record<Wake["kind"], string> = {
   qa: "\u{f0379}",
   check: "\u{f018d}",
   dependency: "\u{f0dd6}",
+  work: "\u{f491}",
+  personal: "\u{f46d}",
   backburner: "\u{f1a1b}",
 };
 
@@ -71,6 +92,8 @@ export const Asked = Schema.Union([
   Qa,
   Check,
   Dependency,
+  Work,
+  Personal,
   Backburner,
 ]);
 
@@ -123,8 +146,10 @@ export function label(wake: Wake, peer?: string) {
       return "check";
     case "dependency":
       return `dependency · ${wake.on}`;
+    case "work":
+    case "personal":
     case "backburner":
-      return "backburner";
+      return wake.kind;
   }
 }
 
@@ -148,6 +173,10 @@ function wakes(wake: Wake) {
       return `\`${wake.command}\` passing`;
     case "dependency":
       return `confirmation: ${wake.on}`;
+    case "work":
+      return "Cullyn saying he's back on paid work";
+    case "personal":
+      return "Cullyn saying he's on personal time";
     case "backburner":
       return "related active work worth doing alongside it";
   }

@@ -43,12 +43,16 @@ Never invent a wake condition that was not stated.
 | `qa`         | `{ kind: "qa", on }`               | Cullyn is on `on`: desk or phone    |
 | `check`      | `{ kind: "check", command, cwd? }` | PM runs `command` and it exits 0    |
 | `dependency` | `{ kind: "dependency", on }`       | evidence shows `on` is met          |
+| `work`       | `{ kind: "work" }`                 | Cullyn says he's back on paid work  |
+| `personal`   | `{ kind: "personal" }`             | Cullyn says he's on personal time   |
 | `backburner` | `{ kind: "backburner" }`           | PM raises it for related work       |
 
 For `blocked`, also mail the blocking session asking it to mail back when its result lands, because its mail is what clears the park.
 Send that mail as `info`: any mail from the blocker clears the park, and an `ask` would draw an immediate reply.
 
-Use `dependency` for a nonblank, named condition that no specific kind covers, including an explicit return to a work focus.
+Choose `work` or `personal` by the focus Cullyn is returning to.
+Put any narrower scope, such as “back at work on LeadPier”, in `why`.
+Use `dependency` for a nonblank, named prerequisite no specific kind covers, including a result needed from another project.
 When the condition is Cullyn's choice, wait for his explicit signal; activity does not imply it.
 Use `backburner` for low-priority ideas that sit in the pile.
 
@@ -61,7 +65,7 @@ Handle incoming mail without resuming the parked work.
 
 ## Unpark
 
-- Cullyn's own message into the session clears the park, including `/regroup`.
+- Cullyn's own message, including `/regroup`, clears only that session's park.
 - Mail from the `blocked` session clears it; other mail does not.
 - PM clears it with `{ clear: true }` when it wakes the session, then mails it.
   - With `resume`, the session does `next`.
@@ -73,18 +77,22 @@ Handle incoming mail without resuming the parked work.
 It returns `{ rows }`; each row carries the `park` record, whether it is `due`, and a short `because` to relay.
 `check` rows are never due there; PM runs the command itself.
 
-`manual`, `dependency`, and `backburner` rows are never due there; PM decides them by judgment.
+`manual`, `dependency`, `work`, `personal`, and `backburner` rows are never due there.
 PM never wakes one on a schedule or by age.
 
 During the reviews and focus changes PM already does, check these holds:
 
 - **manual:** reconsider it and suggest it back to Cullyn when the put-off work now fits; do not wake it in bulk.
+- **work** and **personal:** wait for Cullyn to say he's back, matching both the kind and any scope in `why`.
+  - If another session relays his signal, verify what he said.
+  - Never infer a return from activity, titles, desk presence, repo, schedule, or unrelated mail.
+  - A return does not authorize parking sessions for the other focus.
 - **dependency:** act only on confirmation of that exact condition, not on a focus change generally.
-  - When `resume` is true and `next` is approved, PM may clear the park and mail the session to do `next`.
-  - Otherwise PM raises it to Cullyn, and it starts no unrequested work.
 - **backburner:** check it only when active work starts or changes scope so that doing both is worthwhile; age or a shared repo is not enough.
 
-Raise a shared hold once, as one group, not as a nag per session.
+For matching focus holds and confirmed dependencies, clear and mail only sessions with `resume: true` and an already-approved `next`.
+Leave the rest parked and bring them to Cullyn without starting work.
+Raise each shared hold once as a group.
 Raising a hold is not approval to unpark it, and a prompt Cullyn dismissed stays dismissed.
 
 Sessions idle more than 7 days and not parked show as Stale.
