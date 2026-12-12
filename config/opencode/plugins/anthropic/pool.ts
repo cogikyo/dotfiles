@@ -2,7 +2,7 @@ import { inspectProviderCache, type ProviderCacheView } from "../usage/cache.ts"
 import { claudeAccounts } from "./accounts.ts";
 
 export const staleAfter = 10 * 60_000;
-const quotaDelay = 30_000;
+export const quotaDelay = 30_000;
 const hold = 15 * 60_000;
 
 export type Availability = {
@@ -10,6 +10,7 @@ export type Availability = {
   age?: number;
   known: boolean;
   capped: number[];
+  reset?: number;
   weekly: number;
   headroom?: { label: string; left: number; reset: number };
 };
@@ -23,18 +24,29 @@ const ids = all.map(({ id }) => id);
 export const mains = all.filter((account) => account.main);
 
 const CAPS = Symbol.for("opencode.anthropic.caps");
+const EXHAUSTED = Symbol.for("opencode.anthropic.exhausted");
+const host = globalThis as typeof globalThis & { [CAPS]?: Map<string, number>; [EXHAUSTED]?: Map<string, number> };
+const caps = (host[CAPS] ??= new Map());
+const exhausted = (host[EXHAUSTED] ??= new Map());
 
-function caps() {
-  const host = globalThis as typeof globalThis & { [CAPS]?: Map<string, number> };
-  return (host[CAPS] ??= new Map());
+export function recordLimit(sessionID: string, until?: number) {
+  if (until === undefined) {
+    exhausted.delete(sessionID);
+    return;
+  }
+  const now = Date.now();
+  for (const [id, expiry] of exhausted) if (expiry <= now) exhausted.delete(id);
+  exhausted.set(sessionID, until);
 }
 
+export const limited = (sessionID: string) => (exhausted.get(sessionID) ?? 0) > Date.now();
+
 export function cap(id: string, until: number) {
-  caps().set(id, until);
+  caps.set(id, until);
 }
 
 export function cappedUntil(id: string, now = Date.now()) {
-  const until = caps().get(id) ?? 0;
+  const until = caps.get(id) ?? 0;
   return until > now ? until : undefined;
 }
 
@@ -63,14 +75,14 @@ async function availability(id: string, modelID: string, now = Date.now(), hourl
   const weekly = known.find((window) => window.label === "W");
   const [tightest] = known.toSorted((a, b) => a.left! - b.left!);
   const live = cappedUntil(id, now);
+  const full = fresh(view) ? known.filter((window) => window.left! <= 0).map((window) => window.reset) : [];
+  const reset = Math.max(...full);
   return {
     id,
     age,
     known: !issue && windows.length > 0 && known.length === windows.length,
-    capped: [
-      ...(fresh(view) ? known.filter((window) => window.left! <= 0).map((window) => window.reset) : []),
-      ...(live === undefined ? [] : [live]),
-    ],
+    capped: live === undefined ? full : [...full, live],
+    reset: !issue && reset >= (live ?? now) ? reset : undefined,
     weekly: weekly?.reset ?? Infinity,
     headroom: tightest && { label: tightest.label, left: Math.max(0, tightest.left!), reset: tightest.reset },
   };

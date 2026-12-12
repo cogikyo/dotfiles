@@ -6,7 +6,6 @@ import type { Model } from "@opencode/schema/model";
 import type { Session } from "@opencode/schema/session";
 import { Effect, Fiber } from "effect";
 import { api as collab } from "../collab/rpc.ts";
-import { astra } from "../sessions/picks.ts";
 import { claudeAccounts } from "./accounts.ts";
 import { isLongContextError, LONG_CONTEXT_BETAS } from "./claude-auth/betas.js";
 import { config } from "./claude-auth/model-config.js";
@@ -16,7 +15,7 @@ import { Credentials, type Failure } from "./credentials.ts";
 import { fingerprinting, type Sections } from "./fingerprint.ts";
 import { type Draft, freezing } from "./freeze.ts";
 import { sign } from "./headers.ts";
-import { cap, capped, cappedUntil, ranked, survey } from "./pool.ts";
+import { cap, capped, cappedUntil, ranked, recordLimit, survey } from "./pool.ts";
 
 const lifetime = { "5m": 5 * 60_000, "1h": 60 * 60_000 };
 // Roots often idle 5-60 min between requests; children rarely pause, so the 1h write premium only pays off for roots.
@@ -25,7 +24,6 @@ const cacheControl = {
   child: { type: "ephemeral", ttl: "5m" },
 } satisfies Record<string, { type: string; ttl: keyof typeof lifetime }>;
 const renewEvery = 5 * 60_000;
-const evacuated = "Both main Claude accounts are capped; switched this session to Astra.";
 
 type Account = {
   id: string;
@@ -233,7 +231,7 @@ export default Plugin.define({
 
     const current = async (turn: Turn, from: Account) => {
       const session = await ctx.session.get({ sessionID: turn.sessionID }).catch(() => undefined);
-      if (!session) return false;
+      if (!session || session.metadata?.pinned === true) return false;
       const { model } = session;
       return (
         !model ||
@@ -241,29 +239,6 @@ export default Plugin.define({
           model.id === turn.model.id &&
           (model.variant ?? "default") === (turn.model.variant ?? "default"))
       );
-    };
-
-    const stay = async (own: Account, from: Account, next: Account, turn: Turn) => {
-      if (!(await moves(own, turn.sessionID))) {
-        if (next === own) own.sticky.delete(turn.sessionID);
-        else own.sticky.set(turn.sessionID, next.id);
-        return;
-      }
-      if (turn.kind === "primary" && (await current(turn, from))) await persist(turn.sessionID, turn.model, next.id);
-    };
-
-    const evacuate = async (own: Account, from: Account, turn: Turn, model: string) => {
-      if (turn.kind !== "primary" || !(await moves(own, turn.sessionID))) return false;
-      if ((await open(model, undefined, turn.sessionID)).length || !(await current(turn, from))) return false;
-      const target = { id: astra.modelID, variant: astra.variant };
-      if (!(await persist(turn.sessionID, target, astra.providerID))) return false;
-      log(
-        Effect.logInfo("anthropic: main accounts capped; switched to Astra", {
-          from: from.id,
-          sessionID: turn.sessionID,
-        }),
-      );
-      return true;
     };
 
     const shift = async (own: Account, turn: Turn, model: string) => {
@@ -274,8 +249,9 @@ export default Plugin.define({
         log(Effect.logWarning("anthropic: failover account unavailable", { providerID: next.id, failure: found }));
         return undefined;
       }
-      await stay(own, own, next, turn);
-      log(Effect.logInfo("anthropic: failover", { from: own.id, to: next.id, sessionID: turn.sessionID }));
+      log(
+        Effect.logInfo("anthropic: trying failover account", { from: own.id, to: next.id, sessionID: turn.sessionID }),
+      );
       return { account: next, found };
     };
 
@@ -368,14 +344,11 @@ export default Plugin.define({
       });
     });
 
-    await ctx.session.hook("retry", (event) => {
-      if (event.error.message === evacuated) event.decision = { retry: true, delay: 0 };
-    });
-
     for (const own of registry.values()) {
       await ctx.session.hook(
         "http.request",
         async (event) => {
+          if (event.kind === "primary") recordLimit(event.sessionID);
           const request = event.request;
           const base = new Headers(request.headers);
           base.delete("x-api-key");
@@ -501,7 +474,10 @@ export default Plugin.define({
               const { trial, result } = tried;
               const until = await capped(result, next.id, state.model);
               if (until === undefined) {
-                await stay(own, from, next, event);
+                if (!(await moves(own, sessionID))) {
+                  if (next === own) own.sticky.delete(sessionID);
+                  else own.sticky.set(sessionID, next.id);
+                }
                 Object.assign(state, trial);
                 log(Effect.logInfo("anthropic: failover", { from: from.id, to: next.id, sessionID }));
                 return result;
@@ -511,8 +487,18 @@ export default Plugin.define({
             }
           };
 
-          const finish = (response: Response) => {
-            if (response.ok) state.commit(state.started);
+          const finish = async (response: Response) => {
+            if (response.ok) {
+              state.commit(state.started);
+              if (
+                state.account !== own &&
+                event.kind === "primary" &&
+                (await moves(own, sessionID)) &&
+                (await current(event, own)) &&
+                !event.request.signal.aborted
+              )
+                await persist(sessionID, event.model, state.account.id);
+            }
             event.response = transformResponseStream(observe(state, sessionID, response));
           };
 
@@ -520,7 +506,7 @@ export default Plugin.define({
           if (typeof settled === "string") {
             const moved =
               settled === "transient" && (await moves(own, sessionID)) ? await move(state.account) : undefined;
-            if (moved) finish(moved);
+            if (moved) await finish(moved);
             else event.response = failure(state.account, settled);
             return;
           }
@@ -536,6 +522,7 @@ export default Plugin.define({
             });
             const moved = await move(state.account);
             if (!moved) {
+              if (event.kind === "primary" && !event.request.signal.aborted) recordLimit(sessionID, until);
               log(
                 Effect.logWarning("anthropic: every Claude account is capped", {
                   from: state.account.id,
@@ -543,15 +530,11 @@ export default Plugin.define({
                   until: new Date(until).toISOString(),
                 }),
               );
-              if (await evacuate(own, state.account, event, state.model)) {
-                event.response = apiError(429, "rate_limit_error", evacuated);
-                return;
-              }
             }
             response = moved ?? original;
           }
 
-          finish(response);
+          await finish(response);
         },
         { providerID: own.id },
       );

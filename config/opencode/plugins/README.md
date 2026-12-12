@@ -792,6 +792,24 @@ It leaves out `REFUSALS` trees and their forks as `sessions/query.ts` does, and 
 It reads one snapshot of the store, opened read-only, in a short-lived Bun subprocess killed after 8 seconds.
 Each window keeps at most the 16 providers with the most tokens, sorted by ID.
 
+### Quota recovery
+
+After [Claude account failover](anthropic/README.md#usage-caps-and-failover), `sessions/recovery.ts` handles confirmed rate and usage limits on top-level Collab requests.
+It retries the same step on the first available `xhigh` pick in `sessions/picks.ts`, skipping models that failed this turn and excluding Trend.
+It preserves pinned sessions and user changes to the model or variant.
+It stops the retry if the failed step already produced text or called a tool.
+
+Native usage and quota errors qualify directly.
+For a rate-limit error, Claude must have exhausted account failover, or another provider must have asked for a delay longer than 30 seconds.
+Short bursts keep the host's retry policy.
+For `agy`, only the explicit `RESOURCE_EXHAUSTED` notice with code 429 qualifies; a refusal does not.
+
+If no pick remains, a failed root can [park](#parking) until the first known reset from a fresh, full usage window, with `resume: true`.
+A retry delay alone cannot set a wake time.
+Pending input, running children, and text or tools since the last input prevent automatic parking.
+When a child hits a limit, the host sends its usual error report to the parent.
+The context hook adds replacement guidance to that report and leaves the decision to the parent.
+
 ### Parking
 
 A parked session is set aside with a reason and a wake condition; the [park skill](../skills/orchestration/park/SKILL.md) says when agents park.

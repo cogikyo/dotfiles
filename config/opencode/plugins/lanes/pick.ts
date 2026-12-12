@@ -1,10 +1,13 @@
 import path from "node:path";
 import { claudeAccounts } from "../anthropic/accounts.ts";
-import { ranked, reopens, staleAfter, survey } from "../anthropic/pool.ts";
+import { mains, ranked, reopens, staleAfter, survey } from "../anthropic/pool.ts";
 import { Model } from "@opencode/schema/model";
+import { Schema } from "effect";
 import { missing } from "../sessions/model.ts";
+import { picks, pool } from "../sessions/picks.ts";
 import { inspectProviderCache, type ProviderCacheView } from "../usage/cache.ts";
 import { usageProviders, type UsageProviderSpec } from "../usage/providers.ts";
+import { Time } from "../usage/rpc.ts";
 import { formatProximity } from "../usage/status.ts";
 import type { Card } from "./step.ts";
 
@@ -22,15 +25,13 @@ type Listed = Parameters<typeof missing>[0][number] & {
 
 type Room = { label: string; left: number; reset?: number };
 
-type Reading = { ref: Ref; spent?: string; room?: Room; unsure?: string; notes: string[] };
+type Reading = { ref: Ref; spent?: string; reset?: number; room?: Room; unsure?: string; notes: string[] };
 
 type Chosen = { model: string; note?: string };
 
 export const routing = path.join(import.meta.dirname, "..", "..", "ROUTING.md");
 
 export const format = (ref: Ref) => `${ref.providerID}/${ref.id}${ref.variant ? `#${ref.variant}` : ""}`;
-
-const pool = "claude";
 
 const accounts = new Set<string>(Object.values(claudeAccounts).map(({ id }) => id));
 
@@ -101,7 +102,7 @@ async function windowed(
   const why = doubt(view, spec.staleAfterMS);
   if (why) return { ...open(why), unsure: `${spec.label} usage ${why}` };
   const { windows } = view;
-  const [tightest] = windows
+  const rooms = windows
     .filter((window) => (!only || window.label === only) && !window.postReset && window.usedPercent !== undefined)
     .map((window) => ({
       label: `${spec.label} ${window.label}`,
@@ -109,10 +110,14 @@ async function windowed(
       reset: window.resetAt ? Date.parse(window.resetAt) : undefined,
     }))
     .toSorted((a, b) => a.left - b.left);
+  const [tightest] = rooms;
   if (tightest && tightest.left <= 0)
     return {
       ref,
       spent: `the ${tightest.label} ${only ? "pool" : "window"} is spent for ${ref.id}${resetting(tightest.reset)}`,
+      reset: view.issue
+        ? undefined
+        : Math.max(...rooms.filter((room) => room.left <= 0).map((room) => room.reset ?? Infinity)),
       notes: [],
     };
   const gaps = required.filter((tag) => windows.find((window) => window.label === tag)?.usedPercent === undefined);
@@ -149,6 +154,45 @@ export async function spent(seat: string, models: Parameters<typeof missing>[0])
   const providerID = pooled(ref.providerID);
   const reading = await readers[providerID]?.({ ...ref, providerID });
   return reading?.spent ?? reading?.unsure;
+}
+
+const valid = Schema.is(Time);
+
+function earliest(choices: readonly { reset?: number }[]) {
+  const now = Date.now();
+  const resets = choices.flatMap(({ reset }) => (valid(reset) && reset > now ? [reset] : []));
+  return resets.length ? Math.min(...resets) : undefined;
+}
+
+export async function alternatives(models: readonly Listed[], tried: ReadonlySet<string>, target: "root" | "child") {
+  const listed = models.filter((info) => info.status !== "deprecated");
+  const choices = await Promise.all(
+    picks.map(async ({ providerID, modelID: id, variant }) => {
+      const ref = { providerID, id, variant };
+      if (unavailable(listed, ref)) return {};
+      if (providerID !== pool) {
+        const reading = await readers[providerID]!(ref);
+        return { open: reading.spent ? undefined : ref, reset: reading.reset };
+      }
+      if (target === "child") {
+        const reading = await claude(ref);
+        return { open: reading.spent || missing(listed, reading.ref) ? undefined : ref };
+      }
+      const eligible = (await survey(id)).filter(
+        (account) =>
+          mains.some((main) => main.id === account.id) && !missing(listed, { ...ref, providerID: account.id }),
+      );
+      const [account] = ranked(eligible);
+      return {
+        open: account && { ...ref, providerID: account.id },
+        reset: earliest(eligible),
+      };
+    }),
+  );
+  return {
+    open: choices.flatMap(({ open }) => (open && !tried.has(open.id) ? [open] : [])),
+    reset: earliest(choices),
+  };
 }
 
 function chosen({ ref, room, notes }: Reading, lead: readonly string[] = []): Chosen {

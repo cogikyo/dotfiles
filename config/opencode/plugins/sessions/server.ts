@@ -7,6 +7,7 @@ import { located, opened } from "../mail/store.ts";
 import { measure } from "./context.ts";
 import { catalog, models, select, setModel } from "./model.ts";
 import { Asked, kinds, line, Park, parked } from "./park.ts";
+import { recovery, terminal } from "./recovery.ts";
 import { api, limits, type Limit } from "./rpc.ts";
 import { readProviderStats } from "./stats.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
@@ -375,15 +376,19 @@ export default Plugin.define({
         },
       });
     });
+    const fail = (error: unknown) =>
+      log(
+        Effect.logError("sessions: lifecycle hook failed", {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    const quota = await recovery(ctx, store, fail);
     await ctx.session.hook("context", async (event) => {
       const session = await ctx.session.get({ sessionID: event.sessionID });
       const park = session.parentID ? undefined : parked(session.metadata);
       if (park) event.system.push({ type: "text", text: line(park) });
+      else await quota.notify(session, event);
     });
-    const fail = (error: unknown) =>
-      log(
-        Effect.logError("sessions: unpark failed", { error: error instanceof Error ? error.message : String(error) }),
-      );
     const unpark = (sessionID: string, from?: string) =>
       serial(sessionID, async () => {
         const session = await ctx.session.get({ sessionID });
@@ -395,11 +400,16 @@ export default Plugin.define({
       }).catch(fail);
     void (async () => {
       for await (const event of ctx.event.subscribe({
-        types: ["session.inbox.enqueued", "session.forked"],
+        types: ["session.inbox.enqueued", "session.forked", ...terminal],
         signal: controller.signal,
       })) {
         if (event.type === "session.forked") {
           void unpark(event.data.sessionID);
+          continue;
+        }
+        if (event.type !== "session.inbox.enqueued") {
+          const park = quota.settle(event);
+          if (park) void serial(event.data.sessionID, park).catch(fail);
           continue;
         }
         const { sessionID, item } = event.data;
