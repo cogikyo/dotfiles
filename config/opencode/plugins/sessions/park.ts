@@ -45,12 +45,12 @@ export const tone = {
 } as const satisfies Record<Wake["kind"], string>;
 
 const glyphs: Record<Wake["kind"], string> = {
-  manual: "\u{f0e47}",
+  manual: "\u{f03e6}",
   time: "\u{f0150}",
   soak: "\u{f051f}",
   usage: "\u{f029a}",
   council: "\u{f0849}",
-  blocked: "\u{f0339}",
+  blocked: "\u{f479}",
   qa: "\u{f0379}",
   check: "\u{f018d}",
   dependency: "\u{f0dd6}",
