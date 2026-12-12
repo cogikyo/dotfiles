@@ -132,6 +132,81 @@ const benign = [
   "printf '%s\\n' git push origin",
 ];
 
+const linear = [
+  "git merge --ff-only 6f79377a1e6efa19d725fa4e71e998ae8eb6182f",
+  "git merge -q --ff-only feat",
+  "git merge --ff-only --verify-signatures --no-stat --no-progress --no-edit feat",
+  `git -C ${repo} merge --ff-only feat`,
+  "git merge --ff-only git-merge",
+  "git merge --abort",
+  "git merge --quit",
+  "git merge-base HEAD main",
+  "git merge-tree --write-tree main feat",
+  "git rebase main",
+  "git rebase --no-rebase-merges main",
+  "git rebase --onto main old feat",
+  "git rebase -Xours main",
+  "git fetch origin",
+  "git fetch origin git-pull",
+  "git log origin/git-merge",
+  "git add scripts/git-merge",
+  "man git-merge",
+];
+
+const labels = ["git merge", "git pull", "git rebase -r"];
+
+const merges: [string, string][] = [
+  ["git diff --cached --quiet && git merge --no-ff --no-commit 6f79377a1e6efa19d725fa4e71e998ae8eb6182f", "git merge"],
+  ["git merge feat", "git merge"],
+  ["git merge --ff feat", "git merge"],
+  ["git merge --ff-only", "git merge"],
+  ["git merge --ff-only main feat", "git merge"],
+  ["git merge --ff-only --no-ff feat", "git merge"],
+  ["git merge --ff-only -m note feat", "git merge"],
+  ["git merge --squash feat", "git merge"],
+  ["git merge -m --abort feat", "git merge"],
+  ["git merge --continue", "git merge"],
+  ["sh -c 'git merge feat'", "git merge"],
+  ["env git merge topic", "git merge"],
+  ["command git merge topic", "git merge"],
+  ["/usr/lib/git-core/git-merge feat", "git merge"],
+  ["git pull", "git pull"],
+  ["git pull --rebase origin main", "git pull"],
+  ["git pull --ff-only", "git pull"],
+  ["git rebase -r main", "git rebase -r"],
+  ["git rebase --rebase-merges=rebase-cousins main", "git rebase -r"],
+];
+
+describe("linear history policy", () => {
+  test("allows fast-forward landing, recovery, rebase, and innocent mentions", () => {
+    for (const command of linear) expect(inspect(command, "collab", repo).problems, command).toEqual([]);
+  });
+
+  test("ignores git-merge and git-pull words outside command position for every agent", () => {
+    for (const agent of ["collab", "build/general"]) {
+      for (const command of linear) {
+        const { problems } = inspect(command, agent, repo);
+        expect(
+          problems.filter((problem) => labels.some((label) => problem.startsWith(`\`${label}\``))),
+          `${agent}: ${command}`,
+        ).toEqual([]);
+      }
+    }
+  });
+
+  test("denies merge-producing commands and pull for every agent", () => {
+    for (const agent of ["collab", "build/general"]) {
+      for (const [command, label] of merges) {
+        const { problems } = inspect(command, agent, repo);
+        expect(
+          problems.some((problem) => problem.startsWith(`\`${label}\``)),
+          `${agent}: ${command}`,
+        ).toBe(true);
+      }
+    }
+  });
+});
+
 describe("git push policy", () => {
   test("allows single explicit pushes for collab", () => {
     for (const command of allowed) {

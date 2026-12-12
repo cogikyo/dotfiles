@@ -555,6 +555,9 @@ On `push`, `--tags` counts as the refspec, and `--repo` names the remote only wh
 The push parser walks each subcommand's Git option table in one pass, accepting unique long-option prefixes, `--no-` forms, `--`, and `--end-of-options`, and denies unknown, ambiguous, or valueless options instead of guessing.
 These denials add to the `collab` ask holds above, which still apply to pushes that pass them.
 For all agents, including `collab`, it denies Git options that run a program (such as `--upload-pack`, `--receive-pack`, `--exec`, or `rebase -x`, and their abbreviations) and dangerous `git -c`, `--config`, and `--config-env` settings (including short clusters like `-4c` and abbreviations like `--conf=`).
+For all agents, it denies `git pull`, `git rebase -r` (`--rebase-merges`), and `git merge` except a bare `--abort` or `--quit`, or `--ff-only` with one commit and only non-merging display or verification flags.
+These checks cover Git in command position, including `sh -c`, `env`, and `git-core` helpers, not words such as `origin/git-merge`.
+They read command forms, not repo state or history, so finishing an already-started merge with `git commit` stays a `COLLAB.md` rule.
 For all agents, `systemd-run` requires `--collect` (`-G`) or a `CollectMode=` property; use `-p CollectMode=inactive` to retain failed units deliberately, accepting hyprd health alerts.
 It also denies `systemd-run` unit names starting with `cogikyo-` (`-u`/`--unit`), protecting the voice-loop bus rights granted to `cogikyo-voice.scope`, which Cullyn's key creates.
 For every agent, it denies recognized shell Grok launches, `opencode api` calls, and shell commands or Code Mode `execute` scripts naming `reset_rate_limits` or `rate-limit-reset-credits/consume`, the routes that redeem banked usage resets; the user redeems resets in the provider UI.

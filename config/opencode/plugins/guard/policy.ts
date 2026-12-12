@@ -819,6 +819,42 @@ function dangers({ args }: { args: string[] }) {
   });
 }
 
+const landing = new Set([
+  "--ff-only",
+  "-q",
+  "--quiet",
+  "-v",
+  "--verbose",
+  "--verify-signatures",
+  "--no-stat",
+  "--no-progress",
+  "--no-edit",
+]);
+const recovery = new Set(["--abort", "--quit"]);
+const mergeReason =
+  "`git merge` may create a merge commit; rebase onto the target, then land with `git merge --ff-only <tip>`, or recover with `git merge --abort` or `--quit`";
+const pullReason =
+  "`git pull` merges or rebases as config decides; run `git fetch <remote>`, then rebase onto `<remote>/<branch>`";
+const rebaseReason = "`git rebase -r` (`--rebase-merges`) recreates merge commits; rebase with `--no-rebase-merges`";
+
+function linear({ args, head }: Reading) {
+  if (!head) return undefined;
+  const { at } = locate(args, undefined);
+  const sub = args[at];
+  const rest = args.slice(at + 1);
+  if (sub === "pull") return pullReason;
+  if (sub === "rebase") {
+    const { switches } = parts(rest, ["-s", "-X", "-x", "-C"]);
+    return switches.some((flag) => flag === "-r" || abbreviates(flag, ["--rebase-merges"])) ? rebaseReason : undefined;
+  }
+  if (sub !== "merge") return undefined;
+  const { switches, operands } = parts(rest);
+  if (operands.length === 0 && switches.length === 1 && recovery.has(switches[0])) return undefined;
+  if (operands.length === 1 && switches.includes("--ff-only") && switches.every((flag) => landing.has(flag)))
+    return undefined;
+  return mergeReason;
+}
+
 function rewrite(sub: string, args: string[]) {
   for (const arg of args) {
     const flag = arg.startsWith("--") ? arg.split("=")[0] : /^-[^-]*?([fd])/u.exec(arg)?.[1];
@@ -1080,6 +1116,7 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   }
   for (const reason of pathCredentials(literalLaunches(source, workdir, !owner))) found.add(reason);
   for (const problem of calls.flatMap(dangers)) found.add(problem);
+  for (const problem of calls.map(linear)) if (problem) found.add(problem);
   if (!owner)
     for (const problem of calls.map((call) => (call.head ? git(call) : push(call)))) if (problem) found.add(problem);
   if (primary.calls.filter(headPush).length > 1 || respace.calls.filter(headPush).length > 1) {

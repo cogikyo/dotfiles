@@ -206,6 +206,14 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
   - Ask first if that gate check is ask-first.
   - Re-check live state, then report repo, local branch, remote ref, and all commits sent.
   - Sensitive repos always need the user's yes.
+- **Land linearly:** rebase the topic onto the current target with `--no-rebase-merges`.
+  - The flag overrides any `rebase.rebaseMerges` config.
+  - Before landing, confirm `git rev-list --merges <target>..<tip>` prints nothing.
+  - In the target's worktree, run `git merge --ff-only <tip-OID>`, then confirm the target tip is that OID.
+  - If the target moves first, rebase again and recheck.
+- Fetch and rebase instead of `git pull`.
+  - The guard denies pull and merge-commit command forms; it does not inspect history.
+- Stop on an already-active merge until the user says how to finish it.
 - Use `git mv` for tracked renames.
 - Remove landed worktrees and branches without asking when `worktrees`'s `landed.sh` passes.
 - **Discard unwanted work** by saving reviewed hunks to `/tmp/opencode/<name>.patch`.

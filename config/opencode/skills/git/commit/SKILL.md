@@ -166,7 +166,7 @@ Resume committing only after that repair settles.
 
 ## Active merge
 
-This skill may finish an active merge, but it does not start any integration operation.
+This skill may finish an active merge only when the user directs it, and it does not start any integration operation.
 If a rebase is active, stop this workflow without aborting it and return for a separately approved `rebase` action.
 
 1. Inspect each conflict from the merge base, ours, and theirs.
