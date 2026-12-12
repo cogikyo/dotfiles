@@ -117,7 +117,7 @@ An answer counts when its `from` and `to` reverse the ask's endpoints and its `r
 Owed asks and delivered sent asks also leave when the peer is closed, `REFUSALS`, or deleted.
 The section hides when nothing is open.
 Incoming rows show the kind glyph and age; sent rows have a closed envelope while waiting in the target and an open envelope while awaiting an ask's reply.
-Urgent incoming glyphs and waiting sent envelopes are red; byline postmarks read `urgent info` or `urgent ask`.
+Urgent incoming glyphs and waiting sent envelopes are red; Byline mail bars show urgent glyphs in red and start their right side with `urgent`.
 Rows open the peer session when clicked.
 The sidebar refreshes on inbox enqueue, delivery, and cancellation, `session.deleted`, `server.connected`, and successful `mail` calls, debounced by 300 ms.
 
@@ -1119,8 +1119,8 @@ The notice puts the subagent's description on the left and `icon Scope / icon Ag
 Lane icons, colors, model names, and token counts use the same source as the Lanes sidebar.
 
 New lane notices reveal the whole row in about 1.2 s: build forge, review scan, scout ping, or verify decode.
-Newly delivered mail opens and types its header behind a pink cursor in up to about 2.6 s, ending with a blink and postmark stamp.
-The mail body fades as typing ends.
+Newly delivered mail opens its envelope glyph and types its header behind a pink cursor in up to about 2.6 s, ending with a blink and postmark stamp.
+Delivery opens only the envelope; the body stays folded.
 After their reveals, lane and delivered-mail icons breathe until their reply box closes or their slot drops; a queued row, a retry footer, or a still-streaming reply (even a partial `--`) does not by itself stop breathing.
 Newly sent mail types its header, then closes and seals in at most about 1.1 s without breathing.
 Both mail reveals play only for fresh items; received freshness uses delivery time, so long-parked mail still reveals on arrival.
@@ -1139,8 +1139,12 @@ Text that streams before a block's opening `---` stays untinted; when the rule a
 Pending slots drop at turn end, when a finished reply contains no `---`, or when a reply after a prompt starts with text instead of `---`.
 A new mail delivery replaces the previous pending mail slot.
 
-Delivered mail and the sender's completed `mail` tool call render in pink boxes with the peer, subject, and body.
-The header shows the kind glyph, keeps `<kind> · <time>` on the right, and cuts long subjects with `…` instead of wrapping.
+Delivered mail and the sender's completed `mail` tool call render as one-line pink bars with the kind glyph and subject on the left.
+The muted right side shows the peer and time, with `→` before a sent letter's recipient.
+On narrow rows the time drops first and then the peer, before the subject is cut with `…`.
+A left click on the header, including its left edge, opens the full subject and body beneath it, and a second click folds it.
+Bars start folded, several can stay open, and open state is kept in memory only.
+Drags, other mouse buttons, and clicks on an open body do not toggle a bar.
 At low verbosity the sender's `mail` call folds into `+ N tools`; the host's `grouping/session.ts` exempts only `question` from tool grouping.
 
 Byline matches each queued outcome to its call by message ID and call ID.

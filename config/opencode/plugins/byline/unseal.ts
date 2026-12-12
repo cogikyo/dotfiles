@@ -108,7 +108,7 @@ function cells(text: TextRenderable) {
 }
 
 function rows(pen: Pen, frame: Frame, node: Renderable, t: number) {
-  if (t >= 1) return;
+  if (t >= 1 || !node.visible) return;
   const top = Math.trunc(node.screenY);
   for (let y = top; y < top + Math.trunc(node.height); y++) pen.sweep({ ...frame, y }, () => ({ t }));
 }

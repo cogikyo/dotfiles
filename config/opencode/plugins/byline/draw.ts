@@ -7,6 +7,7 @@ import { length, seal, unseal } from "./unseal.ts";
 export type Post = {
   kind: "mail" | "sent";
   tone: RGBA;
+  ink: RGBA;
   reply: Reply;
   mark: Mark;
   text: TextRenderable;
@@ -147,7 +148,7 @@ export class Stage {
     if (!pen.claim(mark.glyph, x, y)) return;
     const now = performance.now();
     const p = reveals(seen, now);
-    if (p === undefined) return breathe(pen, { seen, reply, now }, { icon: mark.glyph, x, y, tone });
+    if (p === undefined) return breathe(pen, { seen, reply, now }, { icon: mark.glyph, x, y, tone: post.ink });
     const frame = { y, left, right, start: x, x, icon: mark.glyph, tone, p };
     if (post.kind === "mail") unseal(pen, frame, post, p * seen.span);
     else seal(pen, frame, post, p * seen.span);

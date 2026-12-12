@@ -1,26 +1,41 @@
-import { isTextNodeRenderable, TextNodeRenderable, TextRenderable, type RGBA, type Renderable } from "@opentui/core";
+import {
+  isTextNodeRenderable,
+  MouseButton,
+  TextRenderable,
+  Yoga,
+  type CliRenderer,
+  type MouseEvent,
+  type Renderable,
+} from "@opentui/core";
 import type { Plugin } from "@opencode/plugin/tui";
 import { LayoutSlotRenderable } from "@opentui/solid";
 import { glyphs, type Mail, read, sent, source } from "../mail/mail.ts";
 import { colors } from "../statusline/palette.ts";
-import type { Item, Letter } from "./lane.ts";
+import { padding, type Item, type Letter } from "./lane.ts";
 import { native, owned, textual, type Ledger } from "./ledger.ts";
-import { flatten, locate, put, whole } from "./notice.ts";
+import { clip, flatten, locate, put, whole } from "./notice.ts";
 
 type Context = Plugin.Context;
 type Data = Context["data"]["session"];
 type Kind = "mail" | "sent";
 type Found = Extract<Item, { kind: Kind }>;
-type Part = [text: string, color: RGBA];
 type Scan = { context: Context; ledger: Ledger };
-type Extra = { parent: Renderable; key: string; style: Record<string, unknown>; content: string };
+type Extra = { parent: Renderable; key: string; style: Record<string, unknown>; content: string; visible?: boolean };
 
 const tone = colors.pink;
+const gutter = 2;
+const legible = 32;
 const marks = new Set<string>(Object.values(glyphs));
 const separator = " · ";
 const letters = new WeakMap<Renderable, Letter>();
-const heads = new WeakMap<TextNodeRenderable, { key: string; node: TextNodeRenderable }>();
 const extras = new WeakMap<Renderable, Map<string, TextRenderable>>();
+const folds = new WeakMap<Renderable, string | undefined>();
+const opened = new Set<string>();
+const primary: number = MouseButton.LEFT;
+let armed: string | undefined;
+const disarm = () => {
+  armed = undefined;
+};
 
 function inline(row: Renderable) {
   const [box, ...more] = shown(row);
@@ -80,25 +95,60 @@ export function resolve(items: readonly Item[], session: Data, sessionID?: strin
       break;
     }
   }
-  pair(items, messages, found);
+  pair(items, messages, order, found);
   return found;
 }
 
-function pair(items: readonly Item[], messages: Parameters<typeof sent>[0], found: Map<Letter, Mail>) {
-  const outbox = sent(messages);
-  let next = 0;
-  for (const item of items) {
+function pair(
+  items: readonly Item[],
+  messages: Parameters<typeof sent>[0],
+  order: readonly (number | undefined)[],
+  found: Map<Letter, Mail>,
+) {
+  const index = new Map(messages.map((message, at) => [message, at]));
+  const outbox = sent(messages).map(({ message, part, state, mail }) => ({
+    message,
+    part,
+    mail,
+    at: index.get(message) ?? -1,
+    full: summary(part.name, state.input),
+  }));
+  type Entry = (typeof outbox)[number];
+  const used = new Set<Entry>();
+  const bind = (item: Found, entry: Entry) => {
+    found.set(item.lane, entry.mail);
+    used.add(entry);
+  };
+  const settle = (run: readonly Found[], first: number) => {
+    const end = first + run.length;
+    const low = order.findLast((value, at) => at < first && value !== undefined) ?? 0;
+    const next = order.findIndex((value, at) => at >= end && value !== undefined);
+    const bound = order[next];
+    const high = bound === undefined ? messages.length : messages[bound].id === items[next].row.id ? bound : bound + 1;
+    const pool = outbox.filter((entry) => !used.has(entry) && entry.at >= low && entry.at < high);
+    const fits = pool.flatMap((_, at) => (run.every((item, j) => pool[at + j]?.full === item.lane.full) ? [at] : []));
+    if (fits.length === 1) run.forEach((item, j) => bind(item, pool[fits[0] + j]));
+  };
+  let run: Found[] = [];
+  for (const [at, item] of items.entries()) {
+    if (item.kind === "sent" && order[at] === undefined) {
+      run.push(item);
+      continue;
+    }
+    if (run.length > 0) settle(run, at - run.length);
+    run = [];
     if (item.kind !== "sent") continue;
-    const [, messageID, partID] = /^session-part:([^:]+):(.+)$/.exec(item.row.id) ?? [];
-    const at = outbox.findIndex(({ message, part, state }, index) => {
-      if (summary(part.name, state.input) !== item.lane.full) return false;
-      if (partID) return message.id === messageID && part.id === partID;
-      return index >= next && (!item.row.id || message.id === item.row.id);
-    });
-    if (at === -1) continue;
-    found.set(item.lane, outbox[at].mail);
-    next = at + 1;
+    const [, messageID = item.row.id, partID] = /^session-part:([^:]+):(.+)$/.exec(item.row.id) ?? [];
+    const entry = outbox.find(
+      (call) =>
+        !used.has(call) &&
+        call.full === item.lane.full &&
+        call.message.id === messageID &&
+        (partID === undefined || call.part.id === partID),
+    );
+    if (entry) bind(item, entry);
   }
+  if (run.length > 0) settle(run, items.length - run.length);
 }
 
 export function compose(item: Found, mail: Mail, scan: Scan) {
@@ -112,18 +162,32 @@ export function compose(item: Found, mail: Mail, scan: Scan) {
   if (!line || !box || !(text instanceof TextRenderable) || !isTextNodeRenderable(mark) || !isTextNodeRenderable(node))
     return;
   const theme = context.theme.text;
-  const lead: Part[] = kind === "sent" ? [["→ ", theme.muted]] : [];
-  const prefix: Part[] = [...lead, [kind === "sent" ? mail.recipient : mail.sender, tone], [separator, theme.muted]];
-  const postmark = ` ${stamp(mail)}${separator}${when(mail.sent)}`;
-  const used = Bun.stringWidth(prefix.map(([value]) => value).join("")) + Bun.stringWidth(postmark);
-  const room = Math.trunc(line.width) - Math.trunc(icon.width) - used;
-  const parts: Part[] = [...prefix, [fit(mail.subject, room), theme.base]];
-  const label = parts.map(([value]) => value).join("");
+  const key = `${kind}:${mail.id}`;
+  const open = opened.has(key);
+  const indent = padding(box, Yoga.Edge.Left);
+  const room = Math.trunc(box.width) - indent - gutter;
+  const { postmark, subject } = header(kind, mail, room, open);
+  const ink = mail.urgent ? colors.red : tone;
   const edits = [
     ledger.write(row, mark, 0, glyphs[mail.kind]),
-    ledger.paint(row, icon, tone),
-    put(row, node, { key: "mail", full, value: head(node, parts), label }, ledger),
-    ledger.adjust(row, "wrap", "none", { get: () => text.wrapMode, set: (value) => (text.wrapMode = value) }),
+    ledger.paint(row, icon, ink),
+    put(row, node, { key: "mail", full, value: subject, label: subject }, ledger),
+    ledger.paint(row, node, tone),
+    ledger.adjust(row, "wrap", open ? "word" : "none", {
+      get: () => text.wrapMode,
+      set: (value) => (text.wrapMode = value),
+    }),
+    attach(
+      row,
+      {
+        parent: box,
+        key: "edge",
+        style: { position: "absolute", top: 0, bottom: 0, left: 0, width: indent, selectable: false },
+        content: "",
+      },
+      scan,
+    ),
+    ledger.adjust<string | undefined>(row, "fold", key, fold(line, box, context.renderer)),
     attach(
       row,
       {
@@ -131,33 +195,58 @@ export function compose(item: Found, mail: Mail, scan: Scan) {
         key: "detail",
         style: { fg: theme.muted, flexShrink: 0 },
         content: postmark,
+        visible: postmark !== "",
       },
       scan,
     ),
     attach(
       row,
-      { parent: box, key: "body", style: { wrapMode: "word", marginLeft: 2, fg: theme.base }, content: mail.body },
+      {
+        parent: row,
+        key: "body",
+        style: { wrapMode: "word", marginLeft: indent + gutter, fg: theme.base },
+        content: mail.body,
+        visible: open,
+      },
       scan,
     ),
   ];
-  if (edits.includes(true)) text.onLifecyclePass?.();
   const detail = extras.get(line)?.get("detail");
-  const body = extras.get(box)?.get("body");
+  const body = extras.get(row)?.get("body");
+  if (edits.includes(true)) text.onLifecyclePass?.();
   if (!detail || !body) return;
-  return { mark: { node: icon, x: 0, glyph: glyphs[mail.kind] }, text, detail, body };
+  return { mark: { node: icon, x: 0, glyph: glyphs[mail.kind] }, ink, text, detail, body };
 }
 
-function head(node: TextNodeRenderable, parts: readonly Part[]) {
-  const key = JSON.stringify(parts.map(([value, color]) => [value, color.toInts()]));
-  const known = heads.get(node);
-  if (known?.key === key) return known.node;
-  const made = TextNodeRenderable.fromNodes(parts.map(([value, fg]) => TextNodeRenderable.fromString(value, { fg })));
-  owned.add(made);
-  heads.set(node, { key, node: made });
-  return made;
+function fold(line: Renderable, box: Renderable, renderer: CliRenderer) {
+  return {
+    get: () => folds.get(line),
+    set: (key: string | undefined) => {
+      folds.set(line, key);
+      const down = (event: MouseEvent) => {
+        armed = event.button === primary ? key : undefined;
+      };
+      const up = (event: MouseEvent) => {
+        const click = key !== undefined && armed === key;
+        armed = undefined;
+        if (renderer.getSelection()?.getSelectedText()) return;
+        event.stopPropagation();
+        if (!click) return;
+        if (!opened.delete(key)) opened.add(key);
+        line.requestRender();
+      };
+      for (const target of [line, extras.get(box)?.get("edge")]) {
+        if (!target) continue;
+        target.onMouseDown = key === undefined ? undefined : down;
+        target.onMouseDrag = key === undefined ? undefined : disarm;
+        target.onMouseDrop = key === undefined ? undefined : disarm;
+        target.onMouseUp = key === undefined ? undefined : up;
+      }
+    },
+  };
 }
 
-function attach(row: Renderable, { parent, key, style, content }: Extra, { context, ledger }: Scan) {
+function attach(row: Renderable, { parent, key, style, content, visible = true }: Extra, { context, ledger }: Scan) {
   const slots = extras.get(parent) ?? new Map<string, TextRenderable>();
   extras.set(parent, slots);
   const known = slots.get(key);
@@ -165,22 +254,24 @@ function attach(row: Renderable, { parent, key, style, content }: Extra, { conte
   owned.add(text);
   slots.set(key, text);
   if (text.plainText !== content) text.content = content;
-  if (text.parent === parent) return false;
+  const toggled = text.visible !== visible;
+  text.visible = visible;
+  if (text.parent === parent) return toggled;
   parent.add(text);
   ledger.record(row, text, () => text.destroy());
   return true;
 }
 
-const stamp = (mail: Mail) => (mail.urgent ? `urgent ${mail.kind}` : mail.kind);
-
-function fit(value: string, room: number) {
-  if (room <= 0 || Bun.stringWidth(value) <= room) return value;
-  let out = "";
-  for (const { segment } of new Intl.Segmenter().segment(value)) {
-    if (Bun.stringWidth(out + segment) > room - 1) break;
-    out += segment;
-  }
-  return `${out}…`;
+function header(kind: Kind, mail: Mail, room: number, open: boolean) {
+  const peer = kind === "sent" ? `→ ${mail.recipient}` : mail.sender;
+  const lead = mail.urgent ? ["urgent"] : [];
+  const want = Math.min(Bun.stringWidth(mail.subject), legible);
+  const tiers = [[...lead, peer, when(mail.sent)], [...lead, peer], lead].map((parts) =>
+    parts.length > 0 ? ` ${parts.join(separator)}` : "",
+  );
+  const postmark = tiers.find((value) => room - Bun.stringWidth(value) >= want) ?? tiers[tiers.length - 1];
+  const subject = open ? mail.subject : clip(mail.subject, room - Bun.stringWidth(postmark));
+  return { postmark, subject };
 }
 
 function when(time: number) {
