@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { RGBA } from "@opentui/core";
 import { colors } from "../statusline/palette.ts";
-import { glyph, kinds, tone, type Park, type Wake } from "./park.ts";
+import { glyph, kinds, label, line, tone, type Park, type Wake } from "./park.ts";
 import { active, styler, type TitleNode } from "./title.ts";
 
 type TextChild = { text: string };
@@ -87,7 +87,10 @@ describe("sessions/park glyph and tone", () => {
       blocked: { kind: "blocked", on: "ses_peer" },
       qa: { kind: "qa", on: "desk" },
       check: { kind: "check", command: "true" },
+      dependency: { kind: "dependency", on: "team confirms QA" },
+      backburner: { kind: "backburner" },
     };
+    expect(new Set<string>(kinds)).toEqual(new Set(Object.keys(samples)));
     for (const kind of kinds) {
       expect(glyph(samples[kind]).length).toBeGreaterThan(0);
       expect(colors[tone[kind]]).toBeInstanceOf(RGBA);
@@ -96,6 +99,22 @@ describe("sessions/park glyph and tone", () => {
     expect(colors[tone.manual]).toBe(colors.brightBlue);
     expect(glyph({ kind: "qa", on: "phone" })).toBe("\u{f011c}");
     expect(glyph({ kind: "qa", on: "desk" })).toBe("\u{f0379}");
+    expect(glyph(samples.dependency)).toBe("\u{f0dd6}");
+    expect(tone.dependency).toBe("pink");
+    expect(glyph(samples.backburner)).toBe("\u{f00c3}");
+    expect(tone.backburner).toBe("muted");
+    expect(label(samples.dependency)).toBe("dependency · team confirms QA");
+    expect(label(samples.backburner)).toBe("backburner");
+  });
+
+  test("context line names the wake for manual, dependency, and backburner", () => {
+    expect(line(makePark({ kind: "manual" }))).toContain(" · wakes on Cullyn's word · ");
+    expect(line(makePark({ kind: "dependency", on: "team confirms QA" }))).toContain(
+      " · wakes on confirmation: team confirms QA · ",
+    );
+    expect(line(makePark({ kind: "backburner" }))).toContain(
+      " · wakes on related active work worth doing alongside it · ",
+    );
   });
 });
 

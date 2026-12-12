@@ -216,3 +216,94 @@ test("soak wakes like time, defaults resume to false, and filters on its own kin
   expect(byID.get("ses_soaking")).toMatchObject({ due: false });
   expect(byID.get("ses_soaking")?.because).toStartWith("soak · until ");
 });
+
+function insertSession(id: string, title: string) {
+  const db = new Database(dbPath);
+  db.query("INSERT INTO session_v2 (id, parent_id, title, directory, metadata) VALUES (?1, NULL, ?2, ?3, NULL)").run(
+    id,
+    title,
+    "/home/cullyn/dotfiles",
+  );
+  db.close();
+}
+
+test("dependency trims its condition, backburner takes only its kind, and both default resume to false", async () => {
+  const dependency = await build(
+    { why: "needs QA", next: "ship", wake: { kind: "dependency", on: "  team confirms QA \n" } },
+    "ses_pm",
+    listModels,
+  );
+  expect(dependency.wake).toEqual({ kind: "dependency", on: "team confirms QA" });
+  expect(dependency.resume).toBe(false);
+
+  const backburner = await build(
+    { why: "someday", next: "sketch it", wake: { kind: "backburner" } },
+    "ses_pm",
+    listModels,
+  );
+  expect(backburner.wake).toEqual({ kind: "backburner" });
+  expect(backburner.resume).toBe(false);
+
+  const manual = await build({ why: "later", next: "do it", wake: { kind: "manual" } }, "ses_pm", listModels);
+  expect(manual.wake).toEqual({ kind: "manual" });
+  expect(manual.resume).toBe(false);
+
+  const approved = await build(
+    { why: "needs QA", next: "ship", wake: { kind: "dependency", on: "team confirms QA" }, resume: true },
+    "ses_pm",
+    listModels,
+  );
+  expect(approved.resume).toBe(true);
+});
+
+test("blank dependency conditions are rejected at build", async () => {
+  for (const on of ["", "   ", "\n\t"])
+    expect(
+      await rejection(build({ why: "needs QA", next: "ship", wake: { kind: "dependency", on } }, "ses_pm", listModels)),
+    ).toBe("session_park: a dependency wake needs `on`, the condition it waits for");
+});
+
+test("manual, dependency, and backburner are never due and filter on their own kind", async () => {
+  const now = Date.now();
+  insertPark("ses_manual", "Manual", { kind: "manual" });
+  insertPark("ses_dependency", "Dependency", { kind: "dependency", on: "team confirms QA" }, true);
+  insertPark("ses_backburner", "Backburner", { kind: "backburner" });
+  insertPark("ses_timed", "Timed", { kind: "time", at: now - HOUR_MS });
+
+  const rows = await parks(dbPath, listModels);
+  const byID = new Map(rows.map((row) => [row.id, row]));
+  expect(rows).toHaveLength(4);
+  expect(byID.get("ses_manual")).toMatchObject({
+    due: false,
+    because: "manual: ready to revisit",
+  });
+  expect(byID.get("ses_dependency")).toMatchObject({
+    due: false,
+    because: "waiting for confirmation: team confirms QA",
+  });
+  expect(byID.get("ses_backburner")).toMatchObject({
+    due: false,
+    because: "backburner: pair with related work",
+  });
+  expect(byID.get("ses_timed")?.due).toBe(true);
+
+  for (const kind of ["manual", "dependency", "backburner"] as const) {
+    const filtered = await parks(dbPath, listModels, kind);
+    expect(filtered.map((row) => row.id)).toEqual([`ses_${kind}`]);
+  }
+});
+
+test("blocked still waits on a session ID and wakes once the blocker closes or is gone", async () => {
+  insertSession("ses_peer", "Peer Work");
+  insertSession("ses_done", "[CLOSED] Done Work");
+  insertPark("ses_waiting", "Waiting", { kind: "blocked", on: "ses_peer" });
+  insertPark("ses_closed", "Closed Blocker", { kind: "blocked", on: "ses_done" });
+  insertPark("ses_gone", "Gone Blocker", { kind: "blocked", on: "ses_missing" });
+
+  const rows = await parks(dbPath, listModels, "blocked");
+  const byID = new Map(rows.map((row) => [row.id, row]));
+  expect(rows).toHaveLength(3);
+  expect(byID.get("ses_waiting")).toMatchObject({ due: false, because: "waiting on Peer Work" });
+  expect(byID.get("ses_closed")).toMatchObject({ due: true, because: "blocker closed" });
+  expect(byID.get("ses_gone")).toMatchObject({ due: true, because: "blocker gone" });
+});

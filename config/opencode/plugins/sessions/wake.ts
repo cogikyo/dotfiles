@@ -58,6 +58,11 @@ function settle(wake: typeof Asked.Type): Wake {
     if (!wake.seats.length) throw new Error("session_park: a council wake needs seats");
     for (const seat of wake.seats) Model.Ref.parse(seat);
   }
+  if (wake.kind === "dependency") {
+    const on = wake.on.trim();
+    if (!on) throw new Error("session_park: a dependency wake needs `on`, the condition it waits for");
+    return { kind: "dependency", on };
+  }
   if (wake.kind !== "time" && wake.kind !== "soak") return wake;
   const at = typeof wake.at === "number" ? wake.at : Date.parse(wake.at);
   if (!Number.isFinite(at)) throw new Error(`session_park: wake.at "${wake.at}" is not an ISO time or ms epoch`);
@@ -113,7 +118,11 @@ async function judge(
 ) {
   switch (wake.kind) {
     case "manual":
-      return { due: false, because: "manual; only Cullyn wakes it" };
+      return { due: false, because: "manual: ready to revisit" };
+    case "dependency":
+      return { due: false, because: `waiting for confirmation: ${wake.on}` };
+    case "backburner":
+      return { due: false, because: "backburner: pair with related work" };
     case "check":
       return { due: false, because: `PM must run \`${wake.command}\`` };
     case "qa": {

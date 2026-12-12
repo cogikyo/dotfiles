@@ -12,10 +12,23 @@ const Check = Schema.Struct({
   command: Schema.String,
   cwd: Schema.optional(Schema.String),
 });
+const Dependency = Schema.Struct({ kind: Schema.Literal("dependency"), on: Schema.String });
+const Backburner = Schema.Struct({ kind: Schema.Literal("backburner") });
 
-export const kinds = ["manual", "time", "soak", "usage", "council", "blocked", "qa", "check"] as const;
+export const kinds = [
+  "manual",
+  "time",
+  "soak",
+  "usage",
+  "council",
+  "blocked",
+  "qa",
+  "check",
+  "dependency",
+  "backburner",
+] as const;
 
-export const Wake = Schema.Union([Manual, Time, Soak, Usage, Council, Blocked, Qa, Check]);
+export const Wake = Schema.Union([Manual, Time, Soak, Usage, Council, Blocked, Qa, Check, Dependency, Backburner]);
 export type Wake = typeof Wake.Type;
 
 export const tone = {
@@ -27,6 +40,8 @@ export const tone = {
   blocked: "red",
   qa: "sky",
   check: "orange",
+  dependency: "pink",
+  backburner: "muted",
 } as const satisfies Record<Wake["kind"], string>;
 
 const glyphs: Record<Wake["kind"], string> = {
@@ -38,6 +53,8 @@ const glyphs: Record<Wake["kind"], string> = {
   blocked: "\u{f0339}",
   qa: "\u{f0379}",
   check: "\u{f018d}",
+  dependency: "\u{f0dd6}",
+  backburner: "\u{f00c3}",
 };
 
 export const glyph = (wake: Wake) => (wake.kind === "qa" && wake.on === "phone" ? "\u{f011c}" : glyphs[wake.kind]);
@@ -53,6 +70,8 @@ export const Asked = Schema.Union([
   Blocked,
   Qa,
   Check,
+  Dependency,
+  Backburner,
 ]);
 
 export const Park = Schema.Struct({
@@ -102,6 +121,10 @@ export function label(wake: Wake, peer?: string) {
       return `qa · ${wake.on}`;
     case "check":
       return "check";
+    case "dependency":
+      return `dependency · ${wake.on}`;
+    case "backburner":
+      return "backburner";
   }
 }
 
@@ -123,6 +146,10 @@ function wakes(wake: Wake) {
       return wake.on === "phone" ? "you on the phone" : "you at the desk";
     case "check":
       return `\`${wake.command}\` passing`;
+    case "dependency":
+      return `confirmation: ${wake.on}`;
+    case "backburner":
+      return "related active work worth doing alongside it";
   }
 }
 
