@@ -32,9 +32,9 @@ const limit = 6000;
 const chunk = 64 * 1024;
 const failures = ["sudo: a terminal is required", "sudo: a password is required"];
 const redirect =
-  "`sudo` without `-n` prompts for a password the shell cannot supply; use `approve` for a non-interactive root command, or `terminal` for an interactive one or while the user is at the desk.";
+  "`sudo` without `-n` prompts for a password the shell cannot supply; use `approve` for a non-interactive root command, or `terminal` for an interactive one.";
 const hint =
-  "sudo needed a password the shell cannot supply; use `approve` for a non-interactive root command, or `terminal` for an interactive one or while the user is at the desk, with `ssh -t` inside `terminal` for remote sudo.";
+  "sudo needed a password the shell cannot supply; use `approve` for a non-interactive root command, or `terminal` for an interactive one, with `ssh -t` inside `terminal` for remote sudo.";
 const controls = [
   [
     "command",
@@ -57,7 +57,7 @@ const Input = Schema.Struct({
 
 const description = [
   "Run a command in a new terminal window on the user's desktop, where the user types passwords and answers prompts directly.",
-  "Use it only when the command needs the user's keyboard: passwords and passphrases, [Y/n] prompts, interactive commands and logins, and `dctl` root stages; send non-interactive root commands to `approve` while the user may be away, and run everything else in the shell.",
+  "Use it only when the command needs the user's keyboard: passwords and passphrases, [Y/n] prompts, interactive commands and logins, and `dctl` root stages; send non-interactive root commands to `approve`, and run everything else in the shell.",
   "Only top-level sessions can call it; a child session returns the command to its parent as a blocker.",
   "The window covers the session, so before calling, write your results, show the command in a bash fence, and say what it does and what the user will type.",
   "Get any required approval first, including the repository's ask-first root stages, then call terminal without a Ready popup; the call asks the user to Run it or Run manually.",
@@ -151,19 +151,30 @@ export function tail(text: string, cut: boolean) {
   return { text: line < 0 ? rest : rest.slice(line + 1), cut: true };
 }
 
-type Run = { kitty: string; cwd: string; session: string; reason: string; command: string };
+export function desktop(): { readonly kitty: string } | { readonly error: string } {
+  if (!process.env.WAYLAND_DISPLAY && !process.env.DISPLAY) {
+    return { error: "the OpenCode server has no WAYLAND_DISPLAY or DISPLAY, so it cannot open a terminal window" };
+  }
+  const kitty = Bun.which("kitty");
+  if (!kitty) return { error: "kitty is not on the OpenCode server's PATH, so it cannot open a terminal window" };
+  return { kitty };
+}
 
-async function popup(dir: string, run: Run, signal: AbortSignal) {
-  await rm(dir, { recursive: true, force: true });
-  await mkdir(dir, { recursive: true, mode: 0o700 });
+export function label(title: string | undefined) {
+  return (title ?? "").replace(/\p{Cc}+/gu, " ").trim() || "OpenCode";
+}
+
+type Window = { title: string; args: readonly string[]; cwd: string; signal?: AbortSignal };
+
+export function window(kitty: string, { title, args, cwd, signal }: Window) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("KITTY_")));
-  const proc = Bun.spawn(
+  return Bun.spawn(
     [
-      run.kitty,
+      kitty,
       "--class",
       "opencode-terminal",
       "--title",
-      `${run.session} — ${run.reason}`,
+      title,
       "-o",
       "allow_remote_control=no",
       "-o",
@@ -171,14 +182,19 @@ async function popup(dir: string, run: Run, signal: AbortSignal) {
       "-e",
       "bash",
       runner,
-      dir,
-      shell(),
-      run.session,
-      run.reason,
-      run.command,
+      ...args,
     ],
-    { cwd: run.cwd, env, stdin: "ignore", stdout: "ignore", stderr: "pipe", signal },
+    { cwd, env, stdin: "ignore", stdout: "ignore", stderr: "pipe", signal },
   );
+}
+
+type Run = { kitty: string; cwd: string; session: string; reason: string; command: string };
+
+async function popup(dir: string, run: Run, signal: AbortSignal) {
+  await rm(dir, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const args = [dir, shell(), run.session, run.reason, run.command];
+  const proc = window(run.kitty, { title: `${run.session} — ${run.reason}`, args, cwd: run.cwd, signal });
   const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
   return report(dir, code, stderr);
 }
@@ -235,17 +251,8 @@ export default Plugin.define({
               if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
                 return yield* new Tool.Error({ message: `workdir ${cwd} is not a directory` });
               }
-              if (!process.env.WAYLAND_DISPLAY && !process.env.DISPLAY) {
-                return yield* new Tool.Error({
-                  message: "the OpenCode server has no WAYLAND_DISPLAY or DISPLAY, so it cannot open a terminal window",
-                });
-              }
-              const kitty = Bun.which("kitty");
-              if (!kitty) {
-                return yield* new Tool.Error({
-                  message: "kitty is not on the OpenCode server's PATH, so it cannot open a terminal window",
-                });
-              }
+              const screen = desktop();
+              if ("error" in screen) return yield* new Tool.Error({ message: screen.error });
               yield* ctx.permission.assert({
                 sessionID: context.sessionID,
                 agent: context.agent,
@@ -264,9 +271,9 @@ export default Plugin.define({
               if (answer === "Run manually") return { content: manual(cd), metadata: { choice: "manual" } };
               if (answer !== "Run it") return { content: typed(answer), metadata: { choice: "typed" } };
               const dir = path.join(root, context.id.replace(/[^\w.-]/gu, "_"));
-              const label = (session.title ?? "").replace(/\p{Cc}+/gu, " ").trim() || "OpenCode";
               const result = yield* Effect.tryPromise({
-                try: (signal) => popup(dir, { ...input, kitty, cwd, session: label }, signal),
+                try: (signal) =>
+                  popup(dir, { ...input, kitty: screen.kitty, cwd, session: label(session.title) }, signal),
                 catch: (error) => new Tool.Error({ message: `terminal failed: ${(error as Error).message}` }),
               });
               return { ...result, metadata: { ...result.metadata, choice: "run" } };

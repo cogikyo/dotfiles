@@ -78,7 +78,7 @@ Plugins already enforce known secret paths, shell `rm`, 2-question caps, and saf
 - **Direct instructions** for bounded work run now, including "do it yourself" and rapid patches.
   - Confirmations approve only the preceding proposal or active task.
 - **Hand the user** only steps needing them (passphrases, first credentials, interactive logins).
-  - Use `approve` for non-interactive root commands while the user may be away.
+  - Use `approve` for every non-interactive root command; the user approves it at the desk or on the phone.
   - Use `terminal` for passwords, prompts, and interactive or `dctl` root stages.
   - Check for a CLI, API, or repo tool before handing over GUI steps.
   - Re-check live Git or remote state before suggesting a manual push, PR, merge, or check.

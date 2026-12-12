@@ -1,11 +1,13 @@
 import { Plugin } from "@opencode/plugin/effect";
 import { Tool } from "@opencode/schema/tool";
-import { Effect, Option, Schema, Stream } from "effect";
+import { Cause, Deferred, Effect, Fiber, Option, Schema, Scope, Stream } from "effect";
 import { statSync } from "node:fs";
-import { clean, tail } from "../terminal/server.ts";
-import { Shown } from "./record.ts";
+import { clean, label, tail } from "../terminal/server.ts";
+import { offer, seat, settle, type Choice, type Offer } from "./prompt.ts";
+import { Stored } from "./record.ts";
 
 const turnkey = "/usr/local/bin/turnkey";
+const socket = "/run/turnkey/sock";
 
 const Input = Schema.Struct({
   argv: Schema.Array(Schema.String).check(Schema.isMinLength(1)).annotate({
@@ -13,15 +15,17 @@ const Input = Schema.Struct({
       "Command and arguments; argv[0] without a slash resolves in /usr/local/sbin, /usr/local/bin, /usr/bin.",
   }),
   reason: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)).annotate({
-    description: "One line shown on the phone: what the command does and why.",
+    description: "One line shown in the prompt and on the phone: what the command does and why.",
   }),
 });
 
 const description = [
-  "Ask the user to approve one non-interactive root command with a passkey on their phone; use it when a command needs root and the user may be away from the desk.",
+  "Ask the user to approve one non-interactive root command, at the desk with sudo or with a passkey on their phone; use it for every command that needs root but not the user's keyboard.",
   "The command runs with cwd `/`, no stdin or tty, and a clean environment, so pass absolute paths and leave out `sudo`.",
   "Use `terminal` instead for interactive commands, password prompts, and `dctl` root stages.",
   "Only top-level sessions can call it; a child session returns the command to its parent as a blocker.",
+  "Get any approval the user or repository requires first, such as ask-first root stages; then call it without a Ready popup, since the call itself offers Run it, Run manually, and Deny.",
+  "Never hand the user the command to run with sudo themselves; Run manually shows them a line that approves only this request.",
   "An identical retry attaches to the same pending request.",
   "Never call it in a loop: repeated denials start a cooldown.",
   "The call blocks until the user answers (up to 15 minutes) and the command ends, then returns the outcome, a journal pointer, and an output tail.",
@@ -63,11 +67,12 @@ const advice: Readonly<Record<string, string>> = {
   "limit-rate": "too many requests this hour; wait before asking again",
   cooldown: "recent denials started a cooldown; wait it out and ask the user before retrying",
   "not-found": "argv[0] is not an executable; pass an absolute path",
-  unreachable:
-    "the client never reached the daemon, so nothing was submitted; use `terminal` while the user is at the desk",
+  unreachable: "the client never reached the daemon, so nothing was submitted; tell the user turnkey is unreachable",
 };
 const lost = new Set(["stopping", "disconnected", "interrupted"]);
-const Recorded = Schema.fromJsonString(Shown);
+const final = new Set(["running", "done", "denied", "expired", "failed", "start-failed", "wait-failed"]);
+const Recorded = Schema.fromJsonString(Stored);
+const Id = /^[0-9a-f]{32}$/u;
 
 type Event = typeof Event.Type;
 type Outcome = Exclude<Event["event"], "pending" | "running" | "output">;
@@ -78,7 +83,10 @@ type State = {
   summary?: string;
   exit?: number;
   output?: { text?: string; error?: string };
+  failure?: string;
+  choice?: Choice;
 };
+type Prompt = Omit<Offer, "id" | "stored">;
 
 function unsafe(input: { argv: readonly string[]; reason: string }) {
   const fields = [...input.argv.map((value, index) => [`argv[${index}]`, value] as const), ["reason", input.reason]];
@@ -90,23 +98,57 @@ function unsafe(input: { argv: readonly string[]; reason: string }) {
   }
 }
 
-function step(state: State, line: string, context: Tool.Context) {
+type Asking = {
+  readonly start: (id: string, stored: Stored) => Effect.Effect<void, never, Scope.Scope>;
+  readonly stop: Effect.Effect<void>;
+};
+type Call = { readonly argv: readonly string[]; readonly context: Tool.Context; readonly asking: Asking };
+type Pending = Extract<Event, { event: "pending" }>;
+
+function misrouted(state: State, event: Event) {
+  const id = "id" in event ? event.id : undefined;
+  if (id === undefined) return;
+  if (!Id.test(id)) return `turnkey sent a malformed id: ${id}`;
+  if (state.id !== undefined && id !== state.id) return `turnkey switched from request ${state.id} to ${id}`;
+}
+
+function pending(state: State, event: Pending, { argv, context, asking }: Call) {
+  return Effect.gen(function* () {
+    const stored = Schema.decodeUnknownOption(Recorded)(Buffer.from(event.record, "base64url").toString("utf8"));
+    if (Option.isNone(stored)) {
+      return yield* new Tool.Error({ message: `turnkey sent a record approve cannot read: ${event.record}` });
+    }
+    const shown = stored.value;
+    if (shown.id !== event.id || shown.argv.length !== argv.length || shown.argv.some((arg, i) => arg !== argv[i])) {
+      return yield* new Tool.Error({ message: `turnkey sent a record for another request: ${event.record}` });
+    }
+    if (state.id !== undefined) return;
+    state.id = event.id;
+    yield* asking.start(event.id, shown);
+    const { exe, flags, expires } = shown;
+    return yield* context.progress({ phase: "pending", id: event.id, argv: shown.argv, exe, flags, expires });
+  });
+}
+
+function conclude(event: Exclude<Event, Pending>) {
+  if (!("id" in event) || event.id === undefined) return;
+  if (final.has(event.event === "error" ? event.error : event.event)) settle(event.id);
+}
+
+function step(state: State, line: string, call: Call) {
   return Effect.gen(function* () {
     const event = Option.getOrUndefined(Schema.decodeUnknownOption(Line)(line));
     if (!event) return;
+    const wrong = misrouted(state, event);
+    if (wrong) return yield* new Tool.Error({ message: wrong });
+    if (event.event === "pending") return yield* pending(state, event, call);
+    yield* call.asking.stop;
+    conclude(event);
     switch (event.event) {
-      case "pending": {
-        const shown = Schema.decodeUnknownOption(Recorded)(Buffer.from(event.record, "base64url").toString("utf8"));
-        if (Option.isNone(shown)) {
-          return yield* new Tool.Error({ message: `turnkey sent a record approve cannot read: ${event.record}` });
-        }
-        state.id = event.id;
-        return yield* context.progress({ phase: "pending", id: event.id, ...shown.value });
-      }
       case "running":
         state.id = event.id;
         state.unit = event.unit;
-        return yield* context.progress({ phase: "running", id: event.id, unit: event.unit });
+        return yield* call.context.progress({ phase: "running", id: event.id, unit: event.unit });
       case "done": {
         const signal = event.code === "exited" ? `exit ${event.status}` : `${event.code} by signal ${event.status}`;
         const result = normal.has(event.result) ? "" : ` (${event.result})`;
@@ -128,6 +170,7 @@ function step(state: State, line: string, context: Tool.Context) {
         const detail = event.detail?.replace(/\s+/gu, " ").trim();
         const hint = lost.has(event.error) ? unknown(state) : advice[event.error];
         state.outcome = "error";
+        state.failure = event.error;
         state.summary = `turnkey error: ${event.error}${detail ? ` ${detail}` : ""}${hint ? `; ${hint}` : ""}`;
         return;
       }
@@ -141,6 +184,23 @@ function unknown(state: State) {
     return "the outcome is unknown; run `turnkey status` and `systemctl list-units 'turnkey-*'` before asking again";
   }
   return `the outcome is unknown and the command may have run as ${unit}; check systemctl status ${unit} or journalctl -u ${unit} before asking again`;
+}
+
+function abandoned(choice: Choice, id: string) {
+  const closed = [
+    `This call stopped waiting and closed its turnkey client for request ${id}.`,
+    "Whether the command runs is unknown: another client still waiting on the request, or an approval that landed first, can run it.",
+    "Do not run this command another way, and do not call `approve` again for it unless the user asks.",
+  ].join(" ");
+  if (choice.kind === "dismissed") {
+    return `The approval form closed without an answer, by Esc, a non-interactive client such as \`opencode run\`, or a reload. ${closed}`;
+  }
+  return [
+    `The user typed an answer instead of choosing an option: "${choice.text}".`,
+    "Treat it as feedback, not as approval.",
+    closed,
+    "If the answer asks something or voices doubt, answer it; otherwise act on it within those limits.",
+  ].join(" ");
 }
 
 function report(state: State, code: number, stderr: string) {
@@ -164,7 +224,7 @@ function report(state: State, code: number, stderr: string) {
   return Effect.succeed({ content: lines.join("\n"), metadata });
 }
 
-function run(bin: string, input: typeof Input.Type, context: Tool.Context) {
+function run(bin: string, input: typeof Input.Type, context: Tool.Context, prompt: Prompt | undefined) {
   return Effect.gen(function* () {
     const command = [
       bin,
@@ -185,23 +245,56 @@ function run(bin: string, input: typeof Input.Type, context: Tool.Context) {
       (child) => Effect.sync(() => child.kill()),
     );
     const state: State = {};
+    const broken = yield* Deferred.make<never, Tool.Error>();
+    let fiber: Fiber.Fiber<unknown> | undefined;
+    const asking: Asking = {
+      start: (id, stored) =>
+        Effect.gen(function* () {
+          if (!prompt) return;
+          const place = yield* Effect.acquireRelease(
+            Effect.sync(() => seat(id)),
+            (taken) => Effect.sync(() => taken?.leave()),
+          );
+          if (!place) return;
+          fiber = yield* offer({ ...prompt, id, stored }, place).pipe(
+            Effect.flatMap((choice) =>
+              Effect.sync(() => {
+                if (!choice) return;
+                state.choice = choice;
+                proc.kill();
+              }),
+            ),
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Deferred.failCause(broken, cause),
+            ),
+            Effect.forkScoped,
+          );
+        }),
+      stop: Effect.suspend(() => (fiber ? Fiber.interrupt(fiber) : Effect.void)),
+    };
     const events = Stream.fromReadableStream({
       evaluate: () => proc.stdout,
       onError: (error) => new Tool.Error({ message: `reading turnkey output failed: ${String(error)}` }),
     }).pipe(
       Stream.decodeText(),
       Stream.splitLines,
-      Stream.runForEach((line) => step(state, line, context)),
+      Stream.runForEach((line) => step(state, line, { argv: input.argv, context, asking })),
     );
-    const [, stderr, code] = yield* Effect.all(
-      [events, Effect.promise(() => new Response(proc.stderr).text()), Effect.promise(() => proc.exited)],
-      { concurrency: "unbounded" },
+    const [, stderr, code] = yield* Effect.raceFirst(
+      Effect.all([events, Effect.promise(() => new Response(proc.stderr).text()), Effect.promise(() => proc.exited)], {
+        concurrency: "unbounded",
+      }),
+      Deferred.await(broken),
     );
+    const { id, unit, outcome, choice } = state;
+    if (choice && id && !unit && (outcome === undefined || state.failure === "interrupted")) {
+      return { content: abandoned(choice, id), metadata: { id, outcome: "abandoned", choice: choice.kind } };
+    }
     return yield* report(state, code, stderr);
   }).pipe(Effect.scoped);
 }
 
-export function create(bin: string) {
+export function create(bin: string, sock = socket) {
   return Plugin.define({
     id: "approve",
     effect: (ctx) =>
@@ -223,7 +316,7 @@ export function create(bin: string) {
               }
               if (!statSync(bin, { throwIfNoEntry: false })?.isFile()) {
                 return yield* new Tool.Error({
-                  message: `turnkey is not installed at ${bin}; use \`terminal\` while the user is at the desk`,
+                  message: `turnkey is not installed at ${bin}; tell the user`,
                 });
               }
               yield* ctx.permission.assert({
@@ -233,7 +326,23 @@ export function create(bin: string) {
                 resources: [input.argv.join(" ")],
                 source: { type: "tool", messageID: context.messageID, id: context.id },
               });
-              return yield* run(bin, input, context);
+              const forms = (ctx.session as { form?: Offer["forms"] }).form;
+              const prompt = forms && {
+                forms,
+                sessionID: context.sessionID,
+                tool: { messageID: context.messageID, id: context.id },
+                session: label(session.title),
+                socket: sock,
+                permit: (line: string) =>
+                  ctx.permission.assert({
+                    sessionID: context.sessionID,
+                    agent: context.agent,
+                    action: "terminal",
+                    resources: [line],
+                    source: { type: "tool", messageID: context.messageID, id: context.id },
+                  }),
+              };
+              return yield* run(bin, input, context, prompt);
             }),
         });
       }),

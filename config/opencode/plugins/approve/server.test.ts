@@ -12,8 +12,10 @@ type Execute = (input: unknown, context: unknown) => Effect.Effect<Result, unkno
 const dir = mkdtempSync(path.join(tmpdir(), "approve-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
+const id = "0123456789abcdef0123456789abcdef";
 const record = Buffer.from(
   JSON.stringify({
+    id,
     argv: ["pacman", "-Syu"],
     claim: { reason: "update", session: "ses_a" },
     exe: "/usr/bin/pacman",
@@ -22,7 +24,6 @@ const record = Buffer.from(
     host: "costello",
   }),
 ).toString("base64url");
-const id = "0123456789abcdef0123456789abcdef";
 const unit = `turnkey-${id}.service`;
 const pending = JSON.stringify({ event: "pending", id, record });
 

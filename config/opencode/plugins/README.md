@@ -608,7 +608,7 @@ Shell writes (`cp`, `tee`, `>`) are not covered.
 
 `terminal/server.ts` exposes `terminal` with `command`, `reason`, and optional `workdir`, which defaults to the session directory.
 Use it only for commands that need the user's keyboard, including passwords, interactive prompts, and `dctl` root stages.
-Send non-interactive root commands to [`approve`](#approve) while the user may be away, and run other commands in `shell`.
+Send non-interactive root commands to [`approve`](#approve), and run other commands in `shell`.
 Only top-level sessions can call it; children get an error before any question or window and must return the command to their parent as a blocker.
 The `reason` tells the user what the command does and what they must type or answer.
 Before calling, state your results, show the command in a bash fence, and explain what the user must do, because the window covers the session.
@@ -624,6 +624,10 @@ Esc propagates the question's dismissal and ends the step.
 Completed results carry `choice: "run" | "manual" | "typed"` metadata.
 
 `terminal/tui.tsx` follows `metadata.tool` to a tool part named `terminal`, then turns the docked form's left border and `Questions` title the theme's error red.
+It tints [`approve`](#approve) forms the same way when `metadata.kind` is `approve` and `metadata.tool` names a running `approve` part whose pending `id` matches `turnkeyID`.
+Their command is the `turnkey approve` line when `Run manually` shows it, and otherwise that part's stored `argv`.
+When an `approve` call reports `running` or ends, the plugin resyncs the session's permission list if it still holds that call's own `terminal` request for the `turnkey approve` line.
+The host drops a permission request whose wait was interrupted without publishing `permission.replied`, so a phone approval could otherwise leave that prompt on screen; the resync never replies to or cancels a request.
 It renders the command as a bash code block with code-blocks' Vagari style and bash parser, matching transcript fences; if the exact command text is not found, the command stays plain.
 Other forms keep host colors, and the plugin restores its changes when the form goes away.
 
@@ -639,30 +643,73 @@ The call blocks until the window exits, then returns the recorded command exit c
 The report distinguishes a window closed before startup from one closed during execution without an exit code.
 For debugging, inspect the call directory's `result` record and `runner.err`; runner failures are reported separately from command exit codes.
 
+[`approve`](#approve) runs the same runner with `--approve <session> <reason> <command> <id>`, which prints the header with `#` before the command and no working directory.
+It rejects an id that is not 32 lowercase hex characters, then runs only `/usr/bin/sudo -k /usr/local/bin/turnkey approve <id>`, with no log or result record.
+
 The plugin rejects recognized `shell` calls to `sudo` without `-n` or `--non-interactive` before execution.
-The rejection points to [`approve`](#approve) for non-interactive root commands, and to `terminal` for interactive ones or while the user is at the desk.
+The rejection points to [`approve`](#approve) for non-interactive root commands, and to `terminal` for interactive ones.
 It also appends that pointer when shell output contains `sudo: a terminal is required` or `sudo: a password is required`, with `ssh -t` inside `terminal` suggested for remote sudo.
 
 ## Approve
 
 `approve/server.ts` exposes `approve` with `argv` and a one-line `reason` of at most 500 characters.
-It asks the user to approve one root command with a passkey on their phone, through the `turnkey` client at `/usr/local/bin/turnkey`.
-Use it for non-interactive root commands, including while the user is away; use `terminal` for interactive commands, password prompts, and `dctl` root stages.
+It asks the user to approve one root command through the `turnkey` client at `/usr/local/bin/turnkey`, at the desk with sudo or with a passkey on their phone.
+Use it for every non-interactive root command, wherever the user is; use `terminal` for interactive commands, password prompts, and `dctl` root stages.
+Get any approval the user or repository requires first, such as ask-first root stages; the form does not replace it.
 The command runs as root in a transient `turnkey-<id>.service` unit with cwd `/`, no stdin or tty, and a clean environment.
 
-Unlike `question`, it opens no form or permission prompt, and mail does not withdraw it.
-No OpenCode reply, permission click, or lab "permit once" completes it; only a passkey assertion verified by the root `turnkey` daemon starts the command.
+Only the root `turnkey` daemon starts the command, after a passkey assertion from the phone or `sudo turnkey approve <id>` at the desk.
+No OpenCode reply, permission click, or lab "permit once" completes it.
 The plugin calls `ctx.permission.assert` with action `approve`, so configured deny rules still block, while the default allow rule passes without a prompt.
 
 Only top-level sessions can call it; children get an error and must return the command to their parent as a blocker.
-The plugin rejects control characters in `argv` and `reason`, and fails with a pointer to `terminal` when `turnkey` is not installed.
-It runs `turnkey run --json --session <session id> --reason <reason> -- <argv…>` and blocks until the client exits.
+The plugin rejects control characters in `argv` and `reason`, and fails when `turnkey` is not installed.
+It runs `turnkey run --json --session <session id> --reason <reason> -- <argv…>` and blocks until the client exits; that one event stream decides the result.
 Aborting the call kills the client, which abandons a pending request; a unit that already started keeps running.
 An identical retry attaches to the same pending request, and three denials within an hour start a 15-minute cooldown.
 
-When `turnkey` reports a pending request, the plugin decodes its signed record and sends `argv`, `exe`, `flags`, and `expires` as tool progress metadata.
-The host's generic tool view ignores that metadata, so `approve/tui.tsx` docks a card above the composer while the call runs.
-The card reads "Waiting for your passkey on your phone" with the expiry time, then the argv, the resolved executable, and each record flag in plain words.
+### Prompt
+
+When `turnkey` reports a pending request, the plugin checks that the id is 32 lowercase hex characters and that the signed record carries the same id and the call's exact `argv`; any mismatch, or a later event naming another id, fails the call.
+It then claims a seat for that id and sends `argv`, `exe`, `flags`, and `expires` as tool progress metadata.
+`approve/prompt.ts` opens a native form through `ctx.session.form`, titled `Run as root`, with metadata exactly `{ kind: "approve", turnkeyID, tool: { messageID, id } }`.
+The form shows the record's reason, the expiry, `runs <exe>`, each record flag in plain words, and the stored command last.
+[Terminal](#terminal)'s TUI tints it like a `terminal` prompt and highlights its last command.
+The host pushes only `question` forms to the phone, and neither the question plugin nor mail withdraws this form.
+The plugin API has no wait for a form answer, so the prompt reads the form's state every 500 ms.
+
+The form offers these answers:
+
+- **`Run it`** opens a Kitty window with `terminal`'s flags that runs only `sudo -k turnkey approve <id>`.
+  - The id comes from the client's own `pending` event; the window shows the stored command and never handles the password.
+  - It is offered only when the server has a display and `kitty`.
+- **`Run manually`** reopens the form with `/usr/bin/sudo -k /usr/local/bin/turnkey approve <id>` as its last line, for the user to run in their own terminal.
+  - That line approves only this request; nothing is launched, and the stream, the record review, and the phone stay live.
+  - The reopened form drops `Run manually` and keeps `Deny`, plus `Run it` when it is offered.
+- **`Deny`** sends an `answer` with `deny: true` for that id to `/run/turnkey/sock`, then waits for the stream's `denied`.
+- A typed answer or Esc abandons the request by closing the client, which counts no denial; typed text is feedback, never approval.
+
+`Run it` and `Run manually` first assert the `terminal` permission for `/usr/bin/sudo -k /usr/local/bin/turnkey approve <id>` from the same call, once per call.
+A policy block reopens the form without either, so only the phone and `Deny` remain; a user decline or correction ends the call.
+Option values carry a random token per form, so a typed `Deny`, `Run it`, or `Run manually` counts as a typed answer.
+If the window closes, including after a failed sudo, or a deny fails while the request is still pending, the form reopens under a fresh form ID.
+The host keeps settled form IDs for 10 minutes, so a reused ID would fail.
+
+Calls attached to the same request share a process-wide record of that id: only the first shows a form or window, and the next takes over when it abandons.
+`running`, `done`, `denied`, `expired`, `failed`, `start-failed`, or `wait-failed` seen by any call settles the id, as does a successful deny.
+Settling withdraws every form and window for the id, stops queued and later prompts for it, and passes no turn; each call still waits for its own stream's result.
+Transport errors such as `stopping` or `disconnected` end only that call, and the next call takes over.
+Settled ids are kept for 15 minutes, at most 64 at a time, to stop late prompts.
+Abort and teardown withdraw the call's form and kill its window, so the result never waits for the window to close.
+The phone passkey stays valid while sudo asks for a password.
+
+An abandon result says whether the command runs is unknown, since another waiting client or an earlier approval can still run it.
+It tells the agent not to run the command another way, and gives no command to copy; a missing unit or status entry is no proof that nothing ran.
+A failed prompt, such as a form the host refuses, fails the call.
+Without `ctx.session.form`, the plugin shows nothing and waits for the phone.
+Non-interactive `opencode run` cancels every form it cannot answer, which reads as Esc, so there the call abandons at once.
+
+### Results
 
 The result's first line is the outcome: `approved and ran: exit N`, `denied`, `expired after 15 min`, `failed: three bad assertions`, or `turnkey error: <code> <detail>`.
 An error line adds advice for codes where the next step differs, such as waiting out `cooldown` or passing an absolute path after `not-found`.
@@ -670,6 +717,7 @@ An error line adds advice for codes where the next step differs, such as waiting
 With an id from any event they name `turnkey-<id>.service` to check before asking again; without one they point to `turnkey status` and `systemctl list-units 'turnkey-*'`.
 Only `unreachable`, where the client never connected, says nothing was submitted.
 A run adds `Log: journalctl -u <unit>` and the journal output tail, cleaned and trimmed like `terminal` output, or `Output unavailable: <why>` when the journal could not be read.
+An abandoned request returns `outcome: "abandoned"` with `choice: "typed" | "dismissed"` only when the stream ended with no outcome or with the client's own `interrupted`; a run, settlement, or other error from the stream is reported as itself.
 Result and progress metadata omit absent keys, because the host stores tool metadata as JSON and rejects `undefined` values.
 A client exit with no outcome, such as a crash or usage error, fails with the exit code and `turnkey`'s stderr.
 `approve/server.test.ts` covers these paths against a fake `turnkey` script; run it with `bun test plugins/approve`.

@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { quote } from "../guard/shell.ts";
 
 export const Flag = Schema.Struct({
   arg: Schema.Int,
@@ -16,6 +17,13 @@ export const Shown = Schema.Struct({
   expires: Schema.Int,
 });
 
+export const Stored = Schema.Struct({
+  ...Shown.fields,
+  id: Schema.String,
+  claim: Schema.Struct({ reason: Schema.String }),
+});
+export type Stored = typeof Stored.Type;
+
 export const Waiting = Schema.Struct({ phase: Schema.Literal("pending"), id: Schema.String, ...Shown.fields });
 export type Waiting = typeof Waiting.Type;
 
@@ -28,3 +36,14 @@ export const words: Readonly<Record<string, string>> = {
   "template-unit": "systemctl template instance",
   reboot: "reboots or powers off; the machine waits at the disk-unlock prompt",
 };
+
+export function explain(flag: Flag, argv: readonly string[]) {
+  const detail = flag.path ?? flag.name ?? argv[flag.arg];
+  return `${words[flag.kind] ?? flag.kind}${detail ? ` (${detail})` : ""}`;
+}
+
+export function command(argv: readonly string[]) {
+  return argv.map((token) => (/^[\w@%+=:,./-]+$/u.test(token) ? token : quote(token))).join(" ");
+}
+
+export const approver = (id: string) => `/usr/bin/sudo -k /usr/local/bin/turnkey approve ${id}`;
