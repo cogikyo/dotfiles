@@ -20,7 +20,7 @@ export function flows(context: Context, roots: () => string[]) {
     const finished = steps.filter(({ n }) => settled(flow, n)).length;
     if (finished === steps.length) return;
     const open = new Set(ready(flow, steps));
-    const you = steps.some((step) => step.owner.kind === "you" && open.has(step.n));
+    const you = flow.status === "active" && steps.some((step) => step.owner.kind === "you" && open.has(step.n));
     const marker = { done: finished, total: steps.length, you };
     setKnown((map) => new Map(map).set(sessionID, marker));
   };

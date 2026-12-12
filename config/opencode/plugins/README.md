@@ -887,7 +887,7 @@ Open and Recent sort sessions without a tag state into groups; the first match w
 - **Running:** mid-turn, or with a child mid-turn.
 - **Parked:** `park` set; the row leads with an icon for the wake kind, colored by kind, and search also matches `why`.
   - Search also matches the kind label: manual, until <date>, soak · until <date>, usage · <provider>, council, blocked · <peer title>, qa · <device>, check, dependency · <on>, work, personal, or backburner.
-- **Waiting:** a ready workflow step owned by `you`, marked `◆` in the gutter where a form shows `?` or `!`.
+- **Waiting:** a ready `you` step in an active workflow, marked `◆` in the gutter where a form shows `?` or `!`.
 - **Idle:** updated within 7 days; footers lead with "workflow 3/7" for an unfinished stored workflow.
 - **Stale:** updated more than 7 days ago; PM re-evaluates or respawns these by hand.
 
