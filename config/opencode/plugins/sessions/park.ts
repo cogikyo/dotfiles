@@ -54,10 +54,10 @@ const glyphs: Record<Wake["kind"], string> = {
   qa: "\u{f0379}",
   check: "\u{f018d}",
   dependency: "\u{f0dd6}",
-  backburner: "\u{f00c3}",
+  backburner: "\u{f1a1b}",
 };
 
-export const glyph = (wake: Wake) => (wake.kind === "qa" && wake.on === "phone" ? "\u{f011c}" : glyphs[wake.kind]);
+export const glyph = (wake: Wake) => (wake.kind === "qa" && wake.on === "phone" ? "\u{f42c}" : glyphs[wake.kind]);
 
 const At = Schema.Union([Schema.Finite, Schema.String]);
 

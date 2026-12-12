@@ -97,11 +97,11 @@ describe("sessions/park glyph and tone", () => {
     }
     expect(tone.manual).toBe("brightBlue");
     expect(colors[tone.manual]).toBe(colors.brightBlue);
-    expect(glyph({ kind: "qa", on: "phone" })).toBe("\u{f011c}");
+    expect(glyph({ kind: "qa", on: "phone" })).toBe("\u{f42c}");
     expect(glyph({ kind: "qa", on: "desk" })).toBe("\u{f0379}");
     expect(glyph(samples.dependency)).toBe("\u{f0dd6}");
     expect(tone.dependency).toBe("pink");
-    expect(glyph(samples.backburner)).toBe("\u{f00c3}");
+    expect(glyph(samples.backburner)).toBe("\u{f1a1b}");
     expect(tone.backburner).toBe("muted");
     expect(label(samples.dependency)).toBe("dependency · team confirms QA");
     expect(label(samples.backburner)).toBe("backburner");
