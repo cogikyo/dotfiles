@@ -10,6 +10,7 @@ A spin-off moves a concern into its own top-level session, which runs unattended
 ## Lane or spin-off
 
 - **Delegate lane (`subagent`):** the work serves this session's thesis and its result returns here.
+  - Use a named lane for work you own and want to resume, unless it needs edits in another repo.
 - **Spin-off (`session_create`):** the concern has its own thesis, lifecycle, repo, or worktree.
   - Also spin off a concern that distracts from or bloats this session.
 
@@ -36,10 +37,18 @@ The new session sees none of this conversation, so the prompt carries everything
 - **Goal:** the user's own words, quoted where available, with hedges kept as hedges.
 - **Context:** file paths, commits, branches or worktrees, and findings so far.
 - **Exclusions:** what stays with the parent, including dirty paths not to touch.
+  - If you restrict changes to other sessions, metadata, or user data, explicitly allow the spin-off's own `done` steps.
 - **Authority:** propose-first, or the pre-approved scope.
 - **Coupling:** whether the parent depends on the result.
   - When coupled, tell the new session to `mail` back when the result is ready.
   - When independent, say no mail back is needed.
+
+A spin-off owns its closeout even when the parent depends on its result.
+Tell it to send any required final handoff, then follow **Finishing** in `COLLAB.md` for automatic `done` without waiting for the parent to finish.
+
+Honor explicit user holds and ongoing responsibilities.
+Don't add blanket bans on closing or keep a session open for possible follow-up.
+For a temporary hold, name the dependency, what it blocks, and what releases the hold.
 
 ## Create and clean up
 
