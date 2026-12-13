@@ -107,7 +107,7 @@ test("usage.status returns all 9 entries with windows, units, projections, and d
   const byID = new Map(status.providers.map((p) => [p.id, p]));
   expect(byID.get("openai")).toEqual({
     id: "openai",
-    label: "OpenAI",
+    label: "OpenAI [Cogikyo]",
     fresh: true,
     fetchedAt: new Date(BASE).toISOString(),
     ageMS: 0,
@@ -151,7 +151,7 @@ test("usage.status returns all 9 entries with windows, units, projections, and d
   });
   expect(byID.get("colab")).toEqual({
     id: "colab",
-    label: "Colab",
+    label: "Colab [Cogikyo]",
     host: "agy",
     fresh: true,
     fetchedAt: new Date(BASE).toISOString(),
@@ -255,7 +255,7 @@ test("usage.status enforces exact stale and reset boundaries consistently with r
   });
   expect(atReset?.windows[1]).toMatchObject({ current: true, usedPercent: 40 });
   expect(atReset?.windows[1]?.projection?.verdict).toBe("spare");
-  expect(await renderUsageStatus(hReset)).toContain("OpenAI [fresh+post-reset]");
+  expect(await renderUsageStatus(hReset)).toContain("OpenAI [Cogikyo] [fresh+post-reset]");
 
   const freshEdge = (await readUsageStatus(BASE + staleAfter)).providers.find((p) => p.id === "openai");
   expect(freshEdge).toMatchObject({
@@ -279,7 +279,7 @@ test("usage.status enforces exact stale and reset boundaries consistently with r
     resetAt: new Date(wReset).toISOString(),
     period: WEEK_MS,
   });
-  expect(await renderUsageStatus(BASE + staleAfter + 1)).toContain("OpenAI [stale]");
+  expect(await renderUsageStatus(BASE + staleAfter + 1)).toContain("OpenAI [Cogikyo] [stale]");
 
   const colabTTL = usageProviders.colab.staleAfterMS;
   const colabFresh = (await readUsageStatus(BASE + colabTTL)).providers.find((p) => p.id === "colab");

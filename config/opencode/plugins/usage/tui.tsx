@@ -276,7 +276,6 @@ function Header(props: {
   now: number;
 }) {
   const theme = () => props.context.theme;
-  const name = () => props.provider.label.match(/^.*? \[([^\]]+)\]$/)?.[1] ?? props.provider.label;
   const weekly = () => {
     const window = props.provider.windows.find(({ label }) => label === "W");
     return window && burn(window, props.now);
@@ -300,43 +299,47 @@ function Header(props: {
     props.onToggle();
   };
   return (
-    <box flexDirection="row" gap={0} onMouseDown={press}>
-      <Show when={props.overclocked}>
-        <text selectable={false} fg={theme().text.feedback.error.base} flexShrink={0}>
-          {"\u{f0238} "}
+    <box flexDirection="column" gap={0} onMouseDown={press}>
+      <box flexDirection="row" gap={0}>
+        <Show when={props.overclocked}>
+          <text selectable={false} fg={theme().text.feedback.error.base} flexShrink={0}>
+            {"\u{f0238} "}
+          </text>
+        </Show>
+        <text selectable={false} fg={labelColor()} flexShrink={0}>
+          <b>{props.provider.label}</b>
+        </text>
+        <Show when={props.refreshing}>
+          <text selectable={false} fg={colors.orange}>{` ${frame()}`}</text>
+        </Show>
+        <box flexGrow={1} minWidth={1} />
+        <Show when={weekly()}>
+          {(pace) => (
+            <text
+              selectable={false}
+              fg={rateColor(props.context, pace().projection.rate, props.overclocked)}
+              flexShrink={0}
+            >
+              {`${formatDaily(pace().projection.rate)} `}
+            </text>
+          )}
+        </Show>
+        <text
+          selectable={false}
+          fg={hovered() ? hover : theme().text.muted}
+          flexShrink={0}
+          onMouseDown={toggle}
+          onMouseOver={() => setHovered(true)}
+          onMouseOut={() => setHovered(false)}
+        >
+          {props.collapsed ? "\u{f0b2c}" : "\u{f0b27}"}
+        </text>
+      </box>
+      <Show when={props.provider.note}>
+        <text selectable={false} fg={noteColor(props.context, props.provider)}>
+          {props.provider.note}
         </text>
       </Show>
-      <text selectable={false} fg={labelColor()} flexShrink={0}>
-        <b>{name()}</b>
-      </text>
-      <Show when={props.refreshing}>
-        <text selectable={false} fg={colors.orange}>{` ${frame()}`}</text>
-      </Show>
-      <Show when={props.provider.note}>
-        <text selectable={false} fg={noteColor(props.context, props.provider)}>{` ${props.provider.note}`}</text>
-      </Show>
-      <box flexGrow={1} minWidth={1} />
-      <Show when={weekly()}>
-        {(pace) => (
-          <text
-            selectable={false}
-            fg={rateColor(props.context, pace().projection.rate, props.overclocked)}
-            flexShrink={0}
-          >
-            {`${formatDaily(pace().projection.rate)} `}
-          </text>
-        )}
-      </Show>
-      <text
-        selectable={false}
-        fg={hovered() ? hover : theme().text.muted}
-        flexShrink={0}
-        onMouseDown={toggle}
-        onMouseOver={() => setHovered(true)}
-        onMouseOut={() => setHovered(false)}
-      >
-        {props.collapsed ? "\u{f0b2c}" : "\u{f0b27}"}
-      </text>
     </box>
   );
 }

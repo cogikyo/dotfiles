@@ -347,7 +347,7 @@ The sidebar draws the cells from the fill to the projected fill as a dimmed `▒
 Once a window's reset has passed, the sidebar drops its projection until the next fetch: no ghost cells, heading rate, or hover text.
 The pace tick is orange at or under a linear pace, the theme's error color over it, and muted without data; the reset countdown is muted at rest.
 
-A provider heading shows only the tag of a `Name [Tag]` label, such as `Cogikyo`; `usage_status` keeps the full label.
+Each sidebar heading shows the same full provider label as `usage_status`, such as `Anthropic [Trend]`, with any note on the next line.
 On its right, the heading shows the `W` window's burn rate per day with one decimal, such as `16.7%/d`, and shows nothing without a projected `W`.
 The daily rate is the projection's hourly rate times 24; cached projections and RPC keep the hourly rate.
 At rest, only the rate changes color, by its ratio to a six-day target of `100/6` or about 16.7%/d.
@@ -369,7 +369,7 @@ Rows without a projection, and rows that share the `W` reset and show no countdo
 
 `usage_status` adds `burn=<%/d> lookback=<span> basis=<basis>`, with the same daily rate as the heading, then `used-at-reset=<%>` when burning, `runout=<ISO>` when it comes first, and `verdict=<verdict>`.
 It adds nothing for a window shorter than a day or at 100%, and shows `burn=?` when any other window has no projection, such as one with too little history.
-While the cache is stale or holds an error, `usage_status` reports `remaining=?` and withholds the forecast; the sidebar keeps the last projection beside the heading's note until a fetch succeeds or the window resets.
+While the cache is stale or holds an error, `usage_status` reports `remaining=?` and withholds the forecast; the sidebar keeps the last projection until a fetch succeeds or the window resets.
 
 An overclocked Anthropic or OpenAI provider with banked usage resets gets an `R` row: the count per kind and the time to the soonest expiry.
 `usage_status` lists each unexpired held reset's kind and expiry whether or not the provider is overclocked, and shows `none` when every reset has expired.

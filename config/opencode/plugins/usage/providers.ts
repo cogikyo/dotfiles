@@ -11,7 +11,7 @@ export type UsageProviderSpec = {
 export const usageProviders = {
   openai: {
     id: "openai",
-    label: "OpenAI",
+    label: "OpenAI [Cogikyo]",
     staleAfterMS: 2 * 60_000,
   },
   anthropic: {
@@ -31,13 +31,13 @@ export const usageProviders = {
   },
   agy: {
     id: "agy",
-    label: "Gemini",
+    label: "Gemini [Cogikyo]",
     staleAfterMS: 10 * 60_000,
     overclock: false,
   },
   colab: {
     id: "colab",
-    label: "Colab",
+    label: "Colab [Cogikyo]",
     staleAfterMS: 10 * 60_000,
     host: "agy",
     overclock: false,
@@ -45,17 +45,17 @@ export const usageProviders = {
   },
   xai: {
     id: "xai",
-    label: "xAI",
+    label: "xAI [Cogikyo]",
     staleAfterMS: 10 * 60_000,
   },
   cursor: {
     id: "cursor",
-    label: "Cursor",
+    label: "Cursor [Trend]",
     staleAfterMS: 10 * 60_000,
   },
   opencodeGo: {
     id: "opencode-go",
-    label: "OpenCode",
+    label: "OpenCode [Trend]",
     staleAfterMS: 2 * 60_000,
   },
 } as const satisfies Record<string, UsageProviderSpec>;
