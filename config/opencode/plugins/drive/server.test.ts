@@ -21,12 +21,14 @@ function emptyEvents() {
   };
 }
 
-async function createDriveHarness() {
-  const kv = new Map<string, unknown>();
+async function createDriveHarness(kv = new Map<string, unknown>()) {
+  const hooks = { beforeWrite: async () => {}, beforeEmit: () => {} };
+  const commands: unknown[] = [];
   const emitted: Array<{ name: string; data: unknown }> = [];
   const synthetics: unknown[] = [];
   const sessions = new Map<string, { id: string; parentID?: string }>([
     ["ses_root", { id: "ses_root" }],
+    ["ses_other", { id: "ses_other" }],
     ["ses_decider", { id: "ses_decider", parentID: "ses_root" }],
     ["ses_worker", { id: "ses_worker", parentID: "ses_root" }],
     ["ses_grandchild", { id: "ses_grandchild", parentID: "ses_worker" }],
@@ -38,13 +40,14 @@ async function createDriveHarness() {
   let tool: ToolDef | undefined;
   let handlers: Record<string, RpcHandler> | undefined;
 
-  const rpc = Object.assign(() => ({ get: async () => undefined }), {
+  const rpc = Object.assign(() => ({ get: async () => ({ status: "active" }) }), {
     register: async (_definition: unknown, map: Record<string, RpcHandler>) => {
       handlers = map;
       return {
         dispose: async () => undefined,
         events: {
           emit: async (name: string, data: unknown) => {
+            hooks.beforeEmit();
             emitted.push({ name, data });
           },
         },
@@ -60,6 +63,7 @@ async function createDriveHarness() {
         return kv.get(key);
       },
       set: async (key: string, value: unknown) => {
+        await hooks.beforeWrite();
         kv.set(key, value);
       },
       remove: async (key: string) => {
@@ -77,7 +81,7 @@ async function createDriveHarness() {
         if (name === "context") contextHook = fn;
         return { dispose: async () => undefined };
       },
-      command: async () => undefined,
+      command: async (command: unknown) => commands.push(command),
       synthetic: async (payload: unknown) => {
         synthetics.push(payload);
       },
@@ -102,6 +106,9 @@ async function createDriveHarness() {
   };
 
   return {
+    hooks,
+    commands,
+    kv,
     atOf,
     emitted,
     synthetics,
@@ -111,12 +118,102 @@ async function createDriveHarness() {
       return event.system.map((part) => part.text);
     },
     set: (sessionID: string, on: boolean) => handlers!.set({ sessionID, on }, { signal: new AbortController().signal }),
+    enable: (sessionID: string) => handlers!.enableIfUnset({ sessionID }, {}),
     driveOff: (sessionID: string) => tool!.execute({}, { sessionID }),
     close: async () => {
       await cleanup?.();
     },
   };
 }
+
+describe("drive.enableIfUnset", () => {
+  const id = "ses_root";
+  const key = driveKey(id);
+  const at = "2026-12-10T12:00:00Z";
+
+  test.each([
+    [null, "unavailable"],
+    [{ on: false }, "unavailable"],
+    [{ on: true, at: "bad" }, "unavailable"],
+    [{ on: "yes", at }, "unavailable"],
+    [{ on: true, at }, "preserved"],
+    [{ on: false, at }, "preserved"],
+  ] as const)("leaves the raw record %j alone", async (record, result) => {
+    const h = await createDriveHarness();
+    try {
+      h.kv.set(key, record);
+      expect(await h.enable(id)).toBe(result);
+      expect(h.kv.get(key)).toBe(record);
+      expect(h.emitted).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("only an absent root record can be enabled", async () => {
+    const h = await createDriveHarness();
+    try {
+      expect(await h.enable("ses_worker")).toBe("unavailable");
+      expect(await h.enable("ses_broken_kv")).toBe("unavailable");
+      expect(h.kv.size).toBe(0);
+      expect(h.emitted).toEqual([]);
+      expect(await Promise.all([h.enable(id), h.enable(id)])).toEqual(["enabled", "preserved"]);
+      expect(h.kv.get(key)).toEqual({ on: true, at: h.atOf(id) });
+      expect(h.emitted).toEqual([{ name: "changed", data: { root: id, on: true } }]);
+      expect(h.commands).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("a failed write or a lost event cannot certify Drive off", async () => {
+    const h = await createDriveHarness();
+    try {
+      h.hooks.beforeWrite = async () => {
+        throw new Error("write");
+      };
+      expect(await h.enable(id)).toBe("uncertain");
+      expect(h.kv.has(key)).toBeFalse();
+      h.hooks.beforeWrite = async () => {};
+      h.hooks.beforeEmit = () => {
+        throw new Error("emit");
+      };
+      expect(await h.enable(id)).toBe("uncertain");
+      expect(h.kv.get(key)).toEqual({ on: true, at: h.atOf(id) });
+      expect(await h.enable(id)).toBe("preserved");
+    } finally {
+      await h.close();
+    }
+  });
+
+  test.each(["set", "drive_off"])("%s waits for an in-flight enable across plugin instances", async (method) => {
+    const first = await createDriveHarness();
+    const second = await createDriveHarness(first.kv);
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    first.hooks.beforeWrite = () => {
+      started.resolve();
+      return release.promise;
+    };
+    try {
+      const enable = first.enable(id);
+      await started.promise;
+      const stop = method === "set" ? second.set("ses_worker", false) : second.driveOff(id);
+      await second.set("ses_other", false);
+      release.resolve();
+      expect(await enable).toBe("enabled");
+      expect(await stop).toEqual(method === "set" ? { root: id, on: false } : { content: "Drive turned off." });
+      expect(first.kv.get(key)).toEqual({ on: false, at: first.atOf(id) });
+      expect(second.emitted).toEqual([{ name: "changed", data: { root: id, on: false } }]);
+      expect(second.commands).toEqual([{ sessionID: id, name: "goal", text: "pause" }]);
+      expect(await first.enable(id)).toBe("preserved");
+    } finally {
+      release.resolve();
+      await first.close();
+      await second.close();
+    }
+  });
+});
 
 describe("drive line formatting", () => {
   const at = "2026-12-10T12:00:00Z";

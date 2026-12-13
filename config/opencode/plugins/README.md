@@ -265,7 +265,8 @@ The follow-up is suppressed by user input, including queued input, an assistant 
 ## Drive
 
 `drive/server.ts` stores one drive state per root session in plugin KV `root/<root>`: `{ on, at }`, with `at` as a UTC time without milliseconds.
-The user flips it in the TUI with `<leader>d`, `/drive`, or Toggle drive in the palette; no tool turns it on.
+The user flips it in the TUI with `<leader>d`, `/drive`, or Toggle drive in the palette.
+The user can also enable Drive when [assigning a session role](#sessions). No agent tool turns it on.
 `drive_off` turns it off for the caller's tree; only a root session may call it, and children get an error.
 Any flip from on to off also pauses the root's active `/goal` in the background; turning drive back on leaves the goal paused, and a failed pause only logs `drive: goal pause failed`.
 State survives compaction and restart, and a session made with `session_create` starts off.
@@ -300,7 +301,10 @@ With `animations` on, changes in color, brightness, and speed ease over 600 ms; 
 While the chevrons travel, `Pace` holds statusline's shared animation clock, so an idle session renders about 10 frames per second while its terminal has focus.
 When the model row's run is shorter than 7 cells, `drive/arrows.ts` draws no chevrons in any row and the work light shows instead.
 `drive/wheel.ts` puts a steering wheel in the editor's top-right corner when text leaves room, in the work color while the family runs and bright blue otherwise, and preserves the queue glyph.
-`drive/rpc.ts` defines the `state` and `set` methods and the `changed` event the TUI follows.
+`drive/rpc.ts` defines `state` and `set` for the toggle and the `changed` event the TUI follows.
+`/role` reads `states` to distinguish a missing record (off without `at`) from a saved choice or an unavailable setting.
+The root-only `enableIfUnset` RPC checks the raw record again in the same per-root queue as `set` and `drive_off`.
+It writes only if the key is still absent.
 
 ## Usage
 
@@ -811,6 +815,19 @@ It reports `focused: false` on disposal.
 There is no tool, key, or TUI slot.
 
 ## Sessions
+
+Use `/role` in an open top-level session to preview the scope and title before assigning a role.
+Roles grant no permissions. A fork does not inherit the original session's role.
+When you switch to Owner or Coordinator and the session has no Drive record, choose:
+
+- **Save and enable Drive** (default) saves the role first, then tries to turn on Drive.
+- **Save with Drive off** saves only the role. Switching to another eligible role can offer Drive again.
+- **Cancel** or **Esc** leaves the role, title, and Drive unchanged.
+
+`/role` preserves saved Drive choices, including off, and leaves unavailable settings alone.
+Editing only the scope, assigning a contributor, or clearing a role never changes Drive.
+Clearing a role keeps the title.
+If Drive cannot be confirmed after the role saves, check its state before toggling it.
 
 `sessions/server.ts` exposes read-only history queries over `${XDG_DATA_HOME:-~/.local/share}/opencode/opencode.db` as `tools.opencode.sessions` inside `execute`, returning `{ rows, hidden }`.
 Agents denied `execute`, such as `verify/browser`, get the direct `opencode_sessions` tool with rendered text instead.

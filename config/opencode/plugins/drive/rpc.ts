@@ -29,6 +29,7 @@ export type StatesOutput = typeof StatesOutput.Type;
 
 const session = { sessionID: Schema.String };
 const State = Schema.Struct({ root: Schema.String, on: Schema.Boolean });
+export const EnableResult = Schema.Literals(["enabled", "preserved", "unavailable", "uncertain"]);
 
 export const api = Rpc.define({
   id: "drive",
@@ -37,6 +38,10 @@ export const api = Rpc.define({
     set: {
       input: Schema.toStandardSchemaV1(Schema.Struct({ ...session, on: Schema.Boolean })),
       output: Schema.toStandardSchemaV1(State),
+    },
+    enableIfUnset: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: RootID })),
+      output: Schema.toStandardSchemaV1(EnableResult),
     },
     states: {
       input: Schema.toStandardSchemaV1(StatesInput),

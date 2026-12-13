@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin";
 import { Goal } from "@opencode/schema/goal";
 import { Effect, Fiber, Schema } from "effect";
-import { api, DriveAt, MAX_ROOT_IDS, RootID, type DriveState, type StatesOutput } from "./rpc.ts";
+import { api, DriveAt, MAX_ROOT_IDS, RootID, type DriveState, type EnableResult, type StatesOutput } from "./rpc.ts";
 
 const PREFIX = "root/";
 const DECIDER = "verify/decide";
@@ -11,6 +11,20 @@ type Drive = typeof Drive.Type;
 const valid = Schema.is(Drive);
 const isRootID = Schema.is(RootID);
 const isDriveAt = Schema.is(DriveAt);
+const stored = (value: unknown): value is Drive =>
+  valid(value) && isDriveAt(value.at) && Number.isFinite(Date.parse(value.at));
+
+const queues = new Map<string, Promise<unknown>>();
+
+function serial<T>(id: string, work: () => Promise<T>) {
+  const run = (queues.get(id) ?? Promise.resolve()).then(work);
+  const tail = run.catch(() => undefined);
+  queues.set(id, tail);
+  void tail.finally(() => {
+    if (queues.get(id) === tail) queues.delete(id);
+  });
+  return run;
+}
 
 export function line(drive: Drive, decider = false) {
   if (drive.on) {
@@ -44,9 +58,7 @@ export async function readDriveStates(
         return { root: id, status: "unavailable" };
       }
       if (value === undefined) return { root: id, status: "off" };
-      if (!valid(value) || !isDriveAt(value.at) || !Number.isFinite(Date.parse(value.at))) {
-        return { root: id, status: "unavailable" };
-      }
+      if (!stored(value)) return { root: id, status: "unavailable" };
       return { root: id, status: value.on ? "on" : "off", at: value.at };
     }),
   );
@@ -122,8 +134,28 @@ export default Plugin.define({
       },
       set: async ({ sessionID, on }) => {
         const id = await root(sessionID);
-        return { root: id, on: (await set(id, on))?.on ?? false };
+        await set(id, on);
+        return { root: id, on };
       },
+      enableIfUnset: ({ sessionID }) =>
+        serial<typeof EnableResult.Type>(sessionID, async () => {
+          try {
+            const session = await ctx.session.get({ sessionID });
+            if (session.id !== sessionID || session.parentID) return "unavailable";
+            const value = await ctx.storage.get(driveKey(sessionID));
+            if (value !== undefined) return stored(value) ? "preserved" : "unavailable";
+          } catch (error) {
+            fail("conditional lookup", error);
+            return "unavailable";
+          }
+          try {
+            await write(sessionID, true);
+            return "enabled";
+          } catch (error) {
+            fail("conditional enable", error);
+            return "uncertain";
+          }
+        }),
       states: ({ rootIDs }) =>
         readDriveStates(
           (key) => ctx.storage.get(key),
@@ -132,15 +164,19 @@ export default Plugin.define({
         ),
     });
 
-    const set = async (id: string, on: boolean) => {
-      const current = await read(id);
-      if ((current?.on ?? false) === on) return current;
+    const write = async (id: string, on: boolean) => {
       const next = { on, at: new Date().toISOString().replace(/\.\d+Z$/, "Z") };
-      await ctx.storage.set(PREFIX + id, next);
+      await ctx.storage.set(driveKey(id), next);
       await rpc.events.emit("changed", { root: id, on });
       if (!on) pause(ctx, id).catch((error: unknown) => fail("goal pause", error));
-      return next;
     };
+
+    const set = (id: string, on: boolean) =>
+      serial(id, async () => {
+        if (((await read(id))?.on ?? false) === on) return false;
+        await write(id, on);
+        return true;
+      });
 
     await ctx.session.hook("context", async (event) => {
       try {
@@ -164,9 +200,8 @@ export default Plugin.define({
         execute: async (_input, context) => {
           const session = await ctx.session.get({ sessionID: context.sessionID });
           if (session.parentID) throw new Error("drive_off: only the root session can turn drive off");
-          const was = (await read(session.id))?.on ?? false;
-          await set(session.id, false);
-          return { content: was ? "Drive turned off." : "Drive was already off." };
+          const changed = await set(session.id, false);
+          return { content: changed ? "Drive turned off." : "Drive was already off." };
         },
       }),
     );

@@ -1,5 +1,5 @@
 import { Option, Schema } from "effect";
-import { RootID, type DriveStatus } from "../drive/rpc.ts";
+import { RootID } from "../drive/rpc.ts";
 import { MAX_CHARS, MAX_WORDS, titleCase, tokens } from "../retitle/case.ts";
 import { pinned } from "../retitle/rpc.ts";
 import { split, tag } from "./tags.ts";
@@ -47,7 +47,6 @@ type Session = {
   readonly parentID?: string | null;
   readonly title?: string;
   readonly metadata?: Readonly<Record<string, unknown>> | null;
-  readonly driveChoice?: DriveStatus;
 };
 
 export const eligible = (session: Session & { time: { archived?: number } }) =>
@@ -58,10 +57,24 @@ export const eligible = (session: Session & { time: { archived?: number } }) =>
 
 const decode = Schema.decodeUnknownOption(Assignment, { onExcessProperty: "error" });
 
-export function recover(session: Session, saved: unknown = session.metadata?.sessionRole) {
+export function recover(session: Session) {
+  const saved = session.metadata?.sessionRole;
   if (session.parentID || !saved) return undefined;
   const assignment = Option.getOrUndefined(decode(saved));
   return assignment?.root === session.id ? assignment : undefined;
+}
+
+export const sameRole = Schema.toEquivalence(Schema.NullOr(Assignment));
+
+export function unchanged(
+  session: Session,
+  expected: { sessionID: string; title?: string; current: Assignment | null },
+) {
+  return (
+    session.id === expected.sessionID &&
+    session.title === expected.title &&
+    sameRole(expected.current, recover(session) ?? null)
+  );
 }
 
 export function icon(session: Session) {
@@ -87,10 +100,10 @@ export function propose(root: string, role: Role, label: string): Assignment {
     : { root, scope, role };
 }
 
-export function naming(assignment: Assignment, title: string, label = assignment.scope) {
+export function naming(assignment: Assignment, title: string) {
   const { prefix, plain } = split(title);
   const role = kind(assignment);
-  const scope = normalize(role, label);
+  const scope = normalize(role, assignment.scope);
   if (role === "coordinator" && !scope) return { issue: "Enter a milestone before PM." };
   if (!valid(scope)) return { issue: "Use a short name with letters and no tags." };
   let name = scope.toUpperCase();
@@ -110,19 +123,6 @@ export function naming(assignment: Assignment, title: string, label = assignment
   return { proposed: prefix + name, matches: plain === name };
 }
 
-export function preview(session: Session, saved?: unknown, label?: string) {
-  const assignment = recover(session, saved);
-  const explicitChoice = "driveChoice" in session ? (session.driveChoice ?? "unavailable") : null;
-  const defaultAtUserAppointment =
-    !assignment || explicitChoice ? null : assignment.role === "contributor" ? "off" : "on";
-  const current = { title: session.title, drive: { explicitChoice, defaultAtUserAppointment } };
-  if (!assignment) return { ...current, assignment: null };
-  const { lifetime, behavior } = roles[kind(assignment)];
-  return {
-    ...current,
-    assignment,
-    lifetime,
-    behavior,
-    naming: naming(assignment, session.title ?? "", label),
-  };
+export function appointment(current: Assignment | null, next: Assignment | null) {
+  return next !== null && next.role !== "contributor" && current?.role !== next.role;
 }

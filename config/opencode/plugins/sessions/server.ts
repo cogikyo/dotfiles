@@ -2,6 +2,7 @@ import { Plugin } from "@opencode/plugin";
 import { Model } from "@opencode/schema/model";
 import { Effect, Fiber, Option, Schema } from "effect";
 import { fileURLToPath } from "node:url";
+import { api as drive } from "../drive/rpc.ts";
 import { read } from "../mail/mail.ts";
 import { located, opened } from "../mail/store.ts";
 import { measure } from "./context.ts";
@@ -9,8 +10,8 @@ import { waits } from "./inventory.ts";
 import { catalog, models, select, setModel } from "./model.ts";
 import { Asked, kinds, line, Park, parked } from "./park.ts";
 import { recovery, terminal } from "./recovery.ts";
-import { Assignment, eligible, naming, note, recover } from "./roles.ts";
-import { api, limits, type Limit } from "./rpc.ts";
+import { appointment, eligible, naming, note, recover, sameRole, unchanged } from "./roles.ts";
+import { api, limits, type Limit, type RoleResult } from "./rpc.ts";
 import { readProviderStats } from "./stats.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
 import { build, parks } from "./wake.ts";
@@ -234,7 +235,6 @@ const parkedDescription = [
 ].join(" ");
 
 const queues = new Map<string, Promise<unknown>>();
-const sameRole = Schema.toEquivalence(Schema.NullOr(Assignment));
 
 function serial<T>(sessionID: string, work: () => Promise<T>) {
   const run = (queues.get(sessionID) ?? Promise.resolve()).then(work, work);
@@ -256,25 +256,35 @@ export default Plugin.define({
     const chatModels = () => ctx.model.list({ types: ["chat"] }).then(({ data }) => data);
     const controller = new AbortController();
     await ctx.rpc.register(api, {
-      setRole: ({ sessionID, title: expected, current, next }) =>
-        serial(sessionID, async () => {
+      setRole: (input) =>
+        serial<RoleResult>(input.sessionID, async () => {
+          const { sessionID, current, next, enableDrive } = input;
           const session = await ctx.session.get({ sessionID });
-          if (!eligible(session) || session.title !== expected || !sameRole(current, recover(session) ?? null))
-            return false;
+          if (!eligible(session) || !unchanged(session, input) || (enableDrive && !appointment(current, next)))
+            return "stale";
           const { sessionRole, ...metadata } = session.metadata ?? {};
-          if (!next) {
-            if (current) await ctx.session.update({ sessionID, metadata });
-            return true;
+          try {
+            if (!next) {
+              if (current) await ctx.session.update({ sessionID, metadata });
+              return "saved";
+            }
+            const name = naming(next, session.title ?? "");
+            if (next.root !== sessionID || !name.proposed) return "stale";
+            if (!name.matches || !sameRole(current, next))
+              await ctx.session.update({
+                sessionID,
+                title: name.matches ? undefined : name.proposed,
+                metadata: { ...metadata, sessionRole: next },
+              });
+          } catch {
+            return "unconfirmed";
           }
-          const name = naming(next, expected ?? "");
-          if (next.root !== sessionID || !name.proposed) return false;
-          if (!name.matches || !sameRole(current, next))
-            await ctx.session.update({
-              sessionID,
-              title: name.matches ? undefined : name.proposed,
-              metadata: { ...metadata, sessionRole: next },
-            });
-          return true;
+          if (!enableDrive) return "saved";
+          try {
+            return await ctx.rpc(drive).enableIfUnset({ sessionID });
+          } catch {
+            return "uncertain";
+          }
         }),
       limited: async ({ roots }) => limited(store, roots),
       waits: async () => waits(store),

@@ -1,6 +1,6 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { Schema } from "effect";
-import { RootID } from "../drive/rpc.ts";
+import { EnableResult, RootID } from "../drive/rpc.ts";
 import { Assignment } from "./roles.ts";
 
 export const limits = [
@@ -87,19 +87,23 @@ export const ProviderStats = Schema.Struct({
 });
 export type ProviderStats = typeof ProviderStats.Type;
 
+const RoleResult = Schema.Union([Schema.Literals(["saved", "stale", "unconfirmed"]), EnableResult]);
+export type RoleResult = typeof RoleResult.Type;
+
 export const api = Rpc.define({
   id: "sessions",
   methods: {
     setRole: {
       input: Schema.toStandardSchemaV1(
         Schema.Struct({
-          sessionID: Schema.String,
+          sessionID: RootID,
           title: Schema.optional(Schema.String),
           current: Schema.NullOr(Assignment),
           next: Schema.NullOr(Assignment),
+          enableDrive: Schema.Boolean,
         }),
       ),
-      output: Schema.toStandardSchemaV1(Schema.Boolean),
+      output: Schema.toStandardSchemaV1(RoleResult),
     },
     limited: {
       input: Schema.toStandardSchemaV1(Schema.Struct({ roots: Schema.Array(Schema.String) })),
