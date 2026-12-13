@@ -3,6 +3,7 @@ import { claudeAccounts } from "../anthropic/accounts.ts";
 import { mains, ranked, reopens, staleAfter, survey } from "../anthropic/pool.ts";
 import { Model } from "@opencode/schema/model";
 import { Schema } from "effect";
+import { opened } from "../mail/store.ts";
 import { missing } from "../sessions/model.ts";
 import { picks, pool } from "../sessions/picks.ts";
 import { inspectProviderCache, type ProviderCacheView } from "../usage/cache.ts";
@@ -13,9 +14,24 @@ import type { Card } from "./step.ts";
 
 export type Ref = { providerID: string; id: string; variant?: string };
 
-export type Resolved = { model?: string; note?: string; anchor?: Ref };
+const ids = picks.map(({ modelID }) => modelID);
+export const Fallback = Schema.Array(Schema.Literals(ids));
+export type Policy = readonly string[];
 
-export type Launch = { model?: string; card?: Card; resume?: { current?: Ref; stored?: Ref } };
+const validPolicy = Schema.is(Fallback);
+export const policy = (value: unknown, allowed?: Policy): Policy => {
+  if (!validPolicy(value)) return [];
+  return allowed ? value.filter((id) => allowed.includes(id)) : value;
+};
+
+export type Resolved = { model: string; note?: string; anchor?: Ref; fallback: Policy };
+
+export type Launch = {
+  model?: string;
+  card?: Card;
+  fallback?: Policy;
+  resume?: { current?: Ref; stored?: Ref; running?: boolean; pinned?: boolean };
+};
 
 type Listed = Parameters<typeof missing>[0][number] & {
   readonly family?: string;
@@ -27,15 +43,36 @@ type Room = { label: string; left: number; reset?: number };
 
 type Reading = { ref: Ref; spent?: string; reset?: number; room?: Room; unsure?: string; notes: string[] };
 
-type Chosen = { model: string; note?: string };
-
 export const routing = path.join(import.meta.dirname, "..", "..", "ROUTING.md");
 
 export const format = (ref: Ref) => `${ref.providerID}/${ref.id}${ref.variant ? `#${ref.variant}` : ""}`;
 
 const accounts = new Set<string>(Object.values(claudeAccounts).map(({ id }) => id));
 
+const pinned = (ref?: Ref) => ref && accounts.has(ref.providerID);
+
 const pooled = (providerID: string) => (accounts.has(providerID) ? pool : providerID);
+
+export function history(store: string, parentID: string) {
+  return opened(store, (db) =>
+    db
+      .query<{ sessionID: string; agent: string; model: string | null }, [string]>(`
+    SELECT DISTINCT m.session_id AS sessionID, json_extract(m.data, '$.agent') AS agent,
+      json_extract(m.data, '$.model.id') AS model
+    FROM session_v2 s JOIN session_message m ON m.session_id = s.id
+    WHERE (s.parent_id = ?1 OR s.id = ?1) AND m.type = 'assistant'
+  `)
+      .all(parentID),
+  );
+}
+
+export function restrict(store: string, parentID: string, agent: string, fallback?: Policy) {
+  if (!agent.startsWith("review/")) return fallback;
+  if (!fallback?.length) return [];
+  const built = history(store, parentID).filter((row) => row.agent?.startsWith("build/"));
+  if (!built.length || built.some((row) => !row.model)) return [];
+  return fallback.filter((id) => !built.some((row) => row.model === id));
+}
 
 const trendHourly = 90;
 
@@ -61,10 +98,14 @@ function doubt({ issue, ageMS, windows }: ProviderCacheView, staleAfterMS: numbe
   if (issue && !(issue === "error" && ageMS !== undefined && windows.length)) return `is unusable (${issue})`;
 }
 
-async function claude(ref: Ref, only?: string): Promise<Reading> {
+async function claude(ref: Ref, models?: readonly Listed[]): Promise<Reading> {
   const now = Date.now();
+  const only = ref.providerID === pool ? undefined : ref.providerID;
   const surveyed = await survey(ref.id, now, { [claudeAccounts.trend.id]: trendHourly });
-  const list = only ? surveyed.filter((account) => account.id === only) : surveyed;
+  const list = surveyed.filter(
+    ({ id }) => (!only || id === only) && (!models || !missing(models, { ...ref, providerID: id })),
+  );
+  if (!list.length) return { ref, spent: `no account lists ${format(ref)}`, notes: [] };
   const stale = list
     .filter((account) => account.age !== undefined && account.age > staleAfter)
     .map((account) => `${account.id} ${age(account.age!)}`);
@@ -175,8 +216,8 @@ export async function alternatives(models: readonly Listed[], tried: ReadonlySet
         return { open: reading.spent ? undefined : ref, reset: reading.reset };
       }
       if (target === "child") {
-        const reading = await claude(ref);
-        return { open: reading.spent || missing(listed, reading.ref) ? undefined : ref };
+        const reading = await claude(ref, listed);
+        return { open: reading.spent ? undefined : reading.ref };
       }
       const eligible = (await survey(id)).filter(
         (account) =>
@@ -195,32 +236,51 @@ export async function alternatives(models: readonly Listed[], tried: ReadonlySet
   };
 }
 
-function chosen({ ref, room, notes }: Reading, lead: readonly string[] = []): Chosen {
+function chosen({ ref, room, notes }: Reading, lead: readonly string[] = []) {
   const lines = room ? [...lead, ...notes, `lanes: ${describe(room)}.`] : [...lead, ...notes];
   return { model: format(ref), note: lines.join("\n") || undefined };
 }
 
-function backup(ref: Ref, absent: (ref: Ref) => string | undefined) {
-  if (ref.providerID !== pool) return undefined;
+function backup(ref: Ref, models: readonly Listed[]) {
+  if (pooled(ref.providerID) !== pool) return undefined;
   const spare = { ...ref, providerID: usageProviders.cursor.id };
-  if (!absent(spare)) return spare;
+  if (!missing(models, spare)) return spare;
   const bare = { providerID: spare.providerID, id: ref.id };
-  return absent(bare) ? undefined : bare;
+  return missing(models, bare) ? undefined : bare;
+}
+
+export async function nextChild(
+  ref: Ref,
+  models: readonly Listed[],
+  tried: ReadonlySet<string>,
+  fallback: Policy,
+): Promise<Ref | undefined> {
+  if (!fallback.length) return;
+  const spare = backup(
+    ref,
+    models.filter((info) => info.status !== "deprecated"),
+  );
+  if (spare && !(await cursor(spare)).spent) return spare;
+  const { open } = await alternatives(models, tried, "child");
+  return open.find(({ id }) => fallback.includes(id));
 }
 
 async function options(models: readonly Listed[], skip: readonly Ref[]) {
   const now = Date.now();
   const refs = new Map<string, Ref>();
   const families = new Set<string>();
-  for (const { providerID, id, family, status } of models.toSorted((a, b) => b.time.released - a.time.released)) {
+  for (const { providerID, id, family } of models.toSorted((a, b) => b.time.released - a.time.released)) {
     const ref = { providerID: pooled(providerID), id };
     const kin = family && `${ref.providerID}/${family}`;
-    if (status === "deprecated" || (kin && families.has(kin) && !refs.has(format(ref)))) continue;
+    if (kin && families.has(kin) && !refs.has(format(ref))) continue;
     if (kin) families.add(kin);
     if (!skip.some((taken) => taken.providerID === ref.providerID && taken.id === ref.id)) refs.set(format(ref), ref);
   }
   const read = await Promise.all(
-    [...refs.values()].map(async (ref) => ({ ref, reading: await readers[ref.providerID]?.(ref) })),
+    [...refs.values()].map(async (ref) => ({
+      ref,
+      reading: ref.providerID === pool ? await claude(ref, models) : await readers[ref.providerID]?.(ref),
+    })),
   );
   const open = read
     .filter(({ reading }) => !reading?.spent)
@@ -239,83 +299,80 @@ async function options(models: readonly Listed[], skip: readonly Ref[]) {
 
 async function choose(
   ref: Ref,
-  absent: (ref: Ref) => string | undefined,
   models: readonly Listed[],
-): Promise<Chosen | { error: string }> {
-  const read = readers[ref.providerID];
-  if (!read) return { model: format(ref) };
-  const first = await read(ref);
+  fallback: Policy,
+): Promise<Pick<Resolved, "model" | "note"> | { error: string }> {
+  const first = pooled(ref.providerID) === pool ? await claude(ref, models) : await readers[ref.providerID]?.(ref);
+  if (!first) return { model: format(ref) };
   if (!first.spent) return chosen(first);
-  const spare = backup(ref, absent);
-  const second = spare && (await cursor(spare));
-  if (second && !second.spent)
-    return chosen(second, [...first.notes, `lanes: ${first.spent}; using ${format(spare)}.`]);
-  const open = await options(models, spare ? [ref, spare] : [ref]);
+  if (fallback.length && accounts.has(ref.providerID)) {
+    const other = await claude(
+      { ...ref, providerID: pool },
+      models.filter((info) => info.providerID !== ref.providerID),
+    );
+    if (!other.spent) return chosen(other, [`lanes: ${first.spent}; using ${format(other.ref)}.`]);
+  }
+  const next = await nextChild(ref, models, new Set([ref.id]), fallback);
+  if (!next) return { error: `lanes: ${format(ref)} is capped: ${first.spent}. No permitted fallback is open.` };
+  return { model: format(next), note: `lanes: ${first.spent}; using ${format(next)}.` };
+}
+
+function resumed(resume: NonNullable<Launch["resume"]>, asked: Ref | undefined, fallback: Policy) {
+  const current = resume.current ?? (resume.stored?.providerID === pool ? undefined : resume.stored);
+  if (!current) return { error: "lanes: cannot resume a lane with an unknown model." };
+  const ref =
+    asked?.providerID === pool && accounts.has(current.providerID)
+      ? { ...asked, providerID: current.providerID }
+      : (asked ?? current);
+  if (
+    ref.providerID !== current.providerID ||
+    ((!fallback.length || resume.running) && format(ref) !== format(current))
+  )
+    return { error: `lanes: cannot change this lane from ${format(current)} to ${format(ref)} on resume.` };
+  return ref;
+}
+
+function preference({ model, card, resume }: Launch, models: readonly Listed[]): Ref | { error: string } | undefined {
+  const asked = model ?? (resume ? undefined : card?.token);
+  if (!asked) return;
+  const source = model ? "lanes: `model`" : `Step ${card!.step}'s card model`;
+  let ref: Ref;
+  try {
+    ref = Model.Ref.parse(asked);
+  } catch {
+    return { error: `${source} \`${asked}\` is not \`provider/model#variant\`; ${pointer}.` };
+  }
+  const why = unavailable(models, ref);
+  if (why)
+    return {
+      error: `${source} \`${asked}\` is unusable: ${why}. ${model ? `${pointer}.` : "Pass model, or fix the card."}`,
+    };
+  return ref;
+}
+
+export async function pick(launch: Launch, models: readonly Listed[]): Promise<Resolved | { error: string }> {
+  const listed = models.filter((info) => info.status !== "deprecated");
+  const anchor = preference(launch, listed);
+  if (anchor && "error" in anchor) return anchor;
+  const { resume } = launch;
+  const fallback = pinned(anchor) || pinned(resume?.stored) ? [] : (launch.fallback ?? ids);
+  const effective = resume?.pinned ? [] : fallback;
+  const ref = resume ? resumed(resume, anchor, effective) : anchor;
+  if (!ref) return { error: `lanes: pass \`model\` as \`provider/model#variant\`; ${pointer}.` };
+  if ("error" in ref) return ref;
+  if (resume?.running) return { model: format(ref), fallback };
+  const why = resume && unavailable(listed, ref);
+  if (why) return { error: `lanes: cannot resume ${format(ref)}: ${why}.` };
+  const picked = await choose(ref, listed, effective);
+  if (!("error" in picked)) return { ...picked, fallback, ...(!resume && { anchor }) };
+  if (resume || launch.fallback || pinned(anchor)) return picked;
+  const spare = backup(ref, listed);
+  const open = await options(listed, spare ? [ref, spare] : [ref]);
   return {
     error: [
-      `lanes: ${format(ref)} is capped: ${first.spent}${second?.spent ? `, and ${second.spent}` : ""}.`,
+      picked.error,
       `Pass another \`model\`; ${pointer}.`,
       ...(open.length ? ["Pools with headroom:", ...open] : ["No other pool has headroom."]),
     ].join("\n"),
   };
-}
-
-const restart = (launch: Ref | undefined) =>
-  `close it with \`lanes_close\` and start a fresh lane${launch ? ` (it launched as \`${format(launch)}\`)` : ""}`;
-
-async function resumed(
-  current: Ref,
-  asked: Ref | undefined,
-  launch: Ref | undefined,
-  absent: (ref: Ref) => string | undefined,
-): Promise<Resolved | { error: string }> {
-  const refuse = (why: string) => ({
-    error: `lanes: this lane runs on ${format(current)}; ${why}. A resume never moves a lane to another provider or account, so ${restart(launch)}.`,
-  });
-  const kept =
-    !asked ||
-    asked.providerID === current.providerID ||
-    (asked.providerID === pool && accounts.has(current.providerID));
-  if (!kept) return refuse(`\`${format(asked)}\` is on another provider or account`);
-  const target = asked ? { ...asked, providerID: current.providerID } : current;
-  const gone = absent(target);
-  if (gone) return refuse(`\`${format(target)}\` is unusable: ${gone}`);
-  const reading = accounts.has(target.providerID)
-    ? await claude(target, target.providerID)
-    : await readers[target.providerID]?.(target);
-  if (reading?.spent) return refuse(reading.spent);
-  const note = reading && chosen(reading).note;
-  return { model: format(target), note, ...(asked && { anchor: asked }) };
-}
-
-export async function pick(
-  { model, card, resume }: Launch,
-  models: readonly Listed[],
-): Promise<Resolved | { error: string }> {
-  const absent = (ref: Ref) => unavailable(models, ref);
-  const asked = model ?? card?.token;
-  let ref: Ref | undefined;
-  if (asked) {
-    const source = model ? "lanes: `model`" : `Step ${card!.step}'s card model`;
-    try {
-      ref = Model.Ref.parse(asked);
-    } catch {
-      return { error: `${source} \`${asked}\` is not \`provider/model#variant\`; ${pointer}.` };
-    }
-    const why = absent(ref);
-    if (why)
-      return {
-        error: `${source} \`${asked}\` is unusable: ${why}. ${model ? `${pointer}.` : "Pass model, or fix the card."}`,
-      };
-  }
-  if (resume) {
-    const current = resume.current ?? (resume.stored?.providerID === pool ? undefined : resume.stored);
-    if (current) return resumed(current, ref, resume.stored, absent);
-    return {
-      error: `lanes: this lane's model is unknown, so a resume cannot keep its provider and account; ${restart(resume.stored)}.`,
-    };
-  }
-  if (!ref) return { error: `lanes: pass \`model\` as \`provider/model#variant\`; ${pointer}.` };
-  const picked = await choose(ref, absent, models);
-  return "error" in picked ? picked : { ...picked, anchor: ref };
 }

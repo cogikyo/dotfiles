@@ -20,13 +20,14 @@ Their four leader binds use separate base-mode inline layers, so they do not fir
 ## Lanes
 
 `lanes/server.ts` extends native `subagent` with a reusable `lane` name, and `lanes/pick.ts` resolves each launch's model.
-Inputs are `agent`, `description`, `prompt`, and optional `model`, `sessionID`, `lane`, and `step`.
+Inputs are `agent`, `description`, `prompt`, and optional `model`, `fallback`, `sessionID`, `lane`, and `step`.
 Models use `provider/model#variant`; without `#variant`, the model's default applies.
-A launch uses the explicit `model`, else the `step` card's model, and fails if the model or variant is not listed.
+A new child prefers the explicit `model`, else the `step` card's model, and fails if the model or variant is not listed.
 A new launch with neither fails and points to `ROUTING.md`, which guides the choice; the plugin does not read it.
-A resume with neither keeps the lane's model, provider, and account: the session's model, else its latest reply's, else a launch model outside the `claude` pool; with none, the resume fails.
+A resume ignores the card and defaults to the session's actual model, else its latest reply's, else a launch model outside the `claude` pool.
+With none, the resume fails.
 
-Before a launch, `lanes/pick.ts` checks the usage cache of a `claude`, Cursor, Gemini, xAI, OpenAI, or OpenCode Go pool; other providers, including direct `anthropic*` accounts, launch unchecked.
+Before a launch or idle resume, `lanes/pick.ts` checks the usage cache for Claude accounts, Cursor, Gemini, xAI, OpenAI, and OpenCode Go.
 A pool is capped when a fresh window reads 100% and has not reset; missing, stale, or unusable usage counts as open and adds a note.
 Cursor's `composer-*`, `grok-*`, `auto`, and `default` use its `C` window, and other models use `O`.
 Gemini checks its 5-hour `H` and weekly `W` windows, and xAI checks its credit window `W` and monthly window `M`.
@@ -35,13 +36,21 @@ The launch note shows the tightest window's headroom and reset time.
 The `claude` pool picks an Anthropic account from usage caches and live cap marks.
 A usage-cap 429 marks an account capped until its reset, and a stale or unusable cache never caps one.
 It treats Trend's 5-hour window as full at 90%, so headroom notes count to 90%; request failover keeps 100%.
-When every account is capped, a new launch moves to the same model on Cursor if Cursor lists it, keeping the variant if Cursor has it, and adds a note.
-When no backup is open, the launch fails and lists the newest non-deprecated model of each family whose pool is open, with its headroom or why usage is unknown.
+An idle resume keeps the current account while open.
+On a cap, routine lanes try another listed Claude account, then the same model on Cursor, keeping the variant if available.
+Next they try the [quota recovery](#quota-recovery) queue.
+The tool reports a substitution or returns an error when no permitted pick remains.
+For an unrestricted new launch, that error lists other pools with headroom.
+A running child takes steering input without a model override.
 
-A resume never moves a lane to another provider or account, because the move would rewrite its whole prompt cache.
-A resume's `model` or card model must name the lane's provider, or `claude` for a lane on a Claude account, and runs on the lane's account.
-The resume also fails when that account or pool is capped or the model is unlisted; the error names the launch model and says to close the lane with `lanes_close` and start a fresh one.
-Known limitation: after request failover moves a running lane to another account, its session still names the first account, so resumes are refused while that account is capped even though the lane's cache is warm elsewhere.
+`fallback` restricts the queue by model ID, without changing its order.
+Pass `[]` for user picks and councils to block lane switches, including Cursor.
+A direct `anthropic*` account also locks the lane route; the [HTTP account hook](anthropic/README.md#usage-caps-and-failover) still handles request failover separately.
+The wrapper stores allowed IDs in `laneFallback` in child metadata before the first prompt.
+Resumes can narrow this list. A temporary session pin suspends fallback without changing the list.
+Reviewers need explicit alternatives and recorded builder history.
+It excludes models that `build/` agents used in the parent or its direct children, including earlier models in the same lane.
+The caller must check the initial seat and any independence constraints outside that history.
 
 Background children return immediately and send completion, cancellation, or error to the parent's inbox.
 
@@ -51,6 +60,7 @@ Turn starters are the user and synthetic messages since the parent's last idle o
 Each field gets 3 seconds (Git calls 2); a field that times out or fails reads `unavailable: <reason>`, and the call still runs.
 
 The `lanes` tool lists children, including closed ones; `subagent` reuses a lane name to steer or resume one.
+Check `model` for the current selection and `used` for all model IDs in that child's assistant history before choosing a reviewer.
 Its `tokens` column shows context usage from the latest assistant message since compaction in sidebar format, or `-` when unavailable, including just after compaction.
 `lanes_close` takes `{ lanes }` with lane names or child session IDs and returns `closed <entry>` or `skipped <entry>: <reason>` per entry; it never closes a running child.
 Closing moves the name from `lane` to `closed: { lane, by, at }` in child metadata and appends a session rule that denies every permission.
@@ -854,8 +864,11 @@ Each window keeps at most the 16 providers with the most tokens, sorted by ID.
 
 ### Quota recovery
 
-After [Claude account failover](anthropic/README.md#usage-caps-and-failover), `sessions/recovery.ts` handles confirmed rate and usage limits on top-level Collab requests.
-It retries the same step on the first available `xhigh` pick in `sessions/picks.ts`, skipping models that failed this turn and excluding Trend.
+After [Claude account failover](anthropic/README.md#usage-caps-and-failover), `sessions/recovery.ts` handles confirmed rate and usage limits on primary Collab and child requests.
+Only children try the same Claude model on Cursor before the shared queue.
+Recovery retries the same step on the first available `xhigh` pick in `sessions/picks.ts`, skipping models that failed this turn.
+Root recovery excludes Trend.
+Children use [lane restrictions](#lanes) and stay in the same session and workflow step.
 It preserves pinned sessions and user changes to the model or variant.
 It stops the retry if the failed step already produced text or called a tool.
 
@@ -867,8 +880,9 @@ For `agy`, only the explicit `RESOURCE_EXHAUSTED` notice with code 429 qualifies
 If no pick remains, a failed root can [park](#parking) until the first known reset from a fresh, full usage window, with `resume: true`.
 A retry delay alone cannot set a wake time.
 Pending input, running children, and text or tools since the last input prevent automatic parking.
-When a child hits a limit, the host sends its usual error report to the parent.
-The context hook adds replacement guidance to that report and leaves the decision to the parent.
+If a child cannot switch safely, the host sends its usual error report to the parent.
+The context hook asks the parent to check prior work before continuing.
+Recovery never parks or replaces a child.
 
 ### Parking
 

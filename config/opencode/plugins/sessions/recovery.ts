@@ -1,9 +1,10 @@
+import { isDeepStrictEqual } from "node:util";
 import type { OpenCodeEvent, SessionExecutionFailed } from "@opencode/client/promise";
 import type { Plugin } from "@opencode/plugin";
 import type { SessionContext, SessionRetry } from "@opencode/plugin/promise/session";
 import { Fiber, Schema } from "effect";
 import { all, limited, quotaDelay } from "../anthropic/pool.ts";
-import { alternatives, format, type Ref } from "../lanes/pick.ts";
+import { alternatives, format, nextChild, policy, restrict, type Ref } from "../lanes/pick.ts";
 import { opened } from "../mail/store.ts";
 import { content } from "./query.ts";
 import { limit } from "./rpc.ts";
@@ -42,7 +43,6 @@ function confirmed(sessionID: string, model: Ref, error: Failure) {
 function eligible(session: Session) {
   const marked = tag(session.title);
   return (
-    !session.parentID &&
     !session.id.startsWith("ses_aut_") &&
     !session.revert &&
     session.time.archived === undefined &&
@@ -53,12 +53,14 @@ function eligible(session: Session) {
   );
 }
 
-function current(session: Session, model: Ref) {
+function current(session: Session, model: Ref, agent = "collab") {
   const selected = session.model;
+  if (session.parentID ? agent === "collab" || !selected || session.time.busy === undefined : agent !== "collab")
+    return false;
+  if ((session.agent ?? "collab") !== agent) return false;
   return (
     eligible(session) &&
     session.metadata?.pinned !== true &&
-    (!session.agent || session.agent === "collab") &&
     (!selected ||
       (selected.id === model.id &&
         selected.providerID === model.providerID &&
@@ -108,7 +110,7 @@ const report = `${lineage}
     AND json_extract(c.metadata, '$.closed') IS NULL AND c.time_archived IS NULL
     AND i.seq = (SELECT max(seq) FROM session_message WHERE session_id = c.id) AND i.type = 'idle'
     AND i.time_created <= notice.time_created AND a.type = 'assistant'
-    AND a.seq = (SELECT max(seq) FROM session_message WHERE session_id = c.id AND seq < i.seq)
+    AND a.seq = (SELECT max(seq) FROM session_message WHERE session_id = c.id AND seq < i.seq AND type != 'model-switched')
     AND json_extract(a.data, '$.error.type') = json_extract(i.data, '$.error.type')
     AND json_extract(a.data, '$.error.message') = json_extract(i.data, '$.error.message')`;
 
@@ -116,11 +118,9 @@ const failedChild = Schema.is(
   Schema.Struct({ source: Schema.Literal("subagent"), state: Schema.Literal("error"), childID: Schema.String }),
 );
 
-async function handoff(ctx: Plugin.Context, store: string, event: SessionContext) {
+async function handoff(store: string, event: SessionContext) {
   const messages: Message[] = event.messages;
   const start = messages.findLastIndex((message) => message.role === "assistant") + 1;
-  const failures = new Map<number, string>();
-  const tried = new Set<string>();
   for (let i = start; i < messages.length; i++) {
     const { id, metadata } = messages[i];
     if (!failedChild(metadata) || !id) continue;
@@ -128,20 +128,9 @@ async function handoff(ctx: Plugin.Context, store: string, event: SessionContext
       db.query<Ref & Failure, [string, string, string]>(report).get(event.sessionID, metadata.childID, id),
     );
     if (!child || !confirmed(metadata.childID, child, child)) continue;
-    failures.set(i, metadata.childID);
-    tried.add(child.id);
-  }
-  if (!failures.size) return;
-  const { data } = await ctx.model.list({ types: ["chat"] });
-  const { open } = await alternatives(data, tried, "child");
-  for (const [i, id] of failures) {
     const text = [
-      `Quota stopped ${id}. Keep unrelated work moving. Check its writes, tools and outstanding work before taking over.`,
-      "Honor user pins. A reviewer must not use the model that built the change. Never duplicate a writer or switch a running lane.",
-      "To replace it, confirm it is idle, close it with lanes_close, then launch a fresh lane for only the remaining work.",
-      open.length
-        ? `Consider in order, skipping attempted or incompatible models: ${open.map(format).join(", ")}.`
-        : "No listed fallback is open.",
+      `Quota stopped ${metadata.childID} on ${format(child)}. Check lanes, writes, tools and outstanding work before resuming only the remaining work.`,
+      "Honor user pins and council seats. Exclude every actual builder model from review. Never replay partial steps or duplicate a writer.",
       "Only park a blocked root if no safe choice remains and a quota reset is confirmed. Use a time wake at that reset with resume:true and the exact remaining step; otherwise surface the blocker.",
     ].join(" ");
     const message = messages[i];
@@ -169,11 +158,50 @@ async function parkBlocked(ctx: Plugin.Context, store: string, pending: Blocked,
 }
 
 function attempt(run: Turn, event: SessionRetry) {
-  if (run.primary !== event.model || event.agent !== "collab") return false;
+  if (run.primary !== event.model) return false;
   run.primary = undefined;
   if (event.attempt !== 2 && event.attempt !== (run.attempt ?? 0) + 1) return false;
   run.attempt = event.attempt;
   return confirmed(event.sessionID, event.model, event.error);
+}
+
+async function retryChild(ctx: Plugin.Context, store: string, event: SessionRetry, run: Turn) {
+  const fiber = Fiber.getCurrent();
+  const { sessionID, model, agent } = event;
+  const child = await ctx.session.get({ sessionID });
+  if (!child.parentID) return;
+  event.decision = { retry: false };
+  if (!fiber || !current(child, model, agent)) return;
+  const input = inspect(store, sessionID);
+  if (!input || input.partial) return;
+  const allowed = policy(child.metadata?.laneFallback);
+  const fallback = restrict(store, child.parentID, agent, allowed);
+  if (!fallback?.length) return;
+  const { data } = await ctx.model.list({ types: ["chat"] });
+  const next = await nextChild(model, data, tried(run, input.id, model), fallback);
+  if (!next) return;
+  const fresh = await ctx.session.get({ sessionID });
+  const last = inspect(store, sessionID);
+  if (last?.id !== input.id || last.partial || fiber.pollUnsafe()) return;
+  if (!unchanged(child, fresh) || !current(fresh, model, agent)) return;
+  await ctx.session.switchModel({ sessionID, model: next });
+  event.decision = { retry: true, delay: 0 };
+}
+
+function unchanged(before: Session, after: Session) {
+  return (
+    after.parentID === before.parentID &&
+    after.time.busy === before.time.busy &&
+    isDeepStrictEqual(after.metadata?.laneFallback, before.metadata?.laneFallback)
+  );
+}
+
+function tried(run: Turn, input: string, model: Ref) {
+  if (run.input !== input) {
+    run.input = input;
+    run.tried.clear();
+  }
+  return run.tried.add(model.id);
 }
 
 export async function recovery(ctx: Plugin.Context, store: string, fail: (error: unknown) => void) {
@@ -195,13 +223,10 @@ export async function recovery(ctx: Plugin.Context, store: string, fail: (error:
     const run = runs.get(fiber);
     const { sessionID, error, model } = event;
     if (!run || !attempt(run, event)) return;
+    if (event.agent !== "collab") return retryChild(ctx, store, event, run);
     const input = inspect(store, sessionID);
     if (!input) return;
-    if (run.input !== input.id) {
-      run.input = input.id;
-      run.tried.clear();
-    }
-    run.tried.add(model.id);
+    tried(run, input.id, model);
     const { open, reset } = input.partial
       ? { open: [], reset: undefined }
       : await alternatives(await list(), run.tried, "root");
@@ -226,7 +251,7 @@ export async function recovery(ctx: Plugin.Context, store: string, fail: (error:
   await ctx.session.hook("retry", (event) => retry(event).catch(fail));
 
   return {
-    notify: (session: Session, event: SessionContext) => eligible(session) && handoff(ctx, store, event).catch(fail),
+    notify: (session: Session, event: SessionContext) => eligible(session) && handoff(store, event).catch(fail),
     settle: (event: Extract<OpenCodeEvent, { type: (typeof terminal)[number] }>) => {
       const { sessionID } = event.data;
       const pending = blocked.get(sessionID);

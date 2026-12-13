@@ -3,7 +3,9 @@
 ## Precedence
 
 **The user's picks** of model, effort, or account override this page.
-**Model order:** an explicit `model`, then the `step` card's model.
+Pass `fallback: []` to `subagent` for a user pick, even when the pick is on a workflow card.
+Otherwise `model` and the `step` card name preferences, in that order, for a new child.
+Omit `model` on follow-ups to keep the lane's actual seat.
 
 ## Models
 
@@ -107,6 +109,9 @@ Usage a lower effort saves goes to other threads, so always try to fit each laun
 Pick a tier per task before picking agents.
 It sets how much review and verification run.
 Never have a model **review its own build**, in any tier.
+After the builder settles, check `lanes` before choosing or resuming a reviewer.
+Exclude every builder model in `model` and `used`, including earlier models before a quota switch.
+Pass `fallback: []` for a builder standing in for review, since its role permits routine switches.
 
 ### Draft: build fast, the user reviews
 
@@ -215,6 +220,11 @@ Tell Neon which findings to fix and which to skip, or it implements the whole li
 > - **Opus:** a strong choice for well-defined reviews, even when Astra and Neon are available.
 > - **Effort:** step a seat up to `xhigh` on a large or risky change.
 
+For routine reviews, check `lanes` and pass the independent Ctrl+M model IDs in `fallback`, without providers or variants.
+Exclude every builder model, the other seats, and any models the review must be independent of.
+If the evidence is incomplete or no independent alternative remains, pass `fallback: []`.
+Omitting `fallback` on a new reviewer also locks its seat.
+
 - `review/general`: the default for a change: bugs, cuts, and wasted work in one read.
   - Its report names the focused reviews it wants.
   - Launch them all in Ship; in Draft and Land, only for a trust boundary or an unproven blocker.
@@ -314,8 +324,9 @@ Resume a lane when the work needs what it already knows, and start fresh when it
   - Quick fixes go to `build/patch` or a small fresh lane, not a large lane with an old cache.
 - **Mind a lane's size** before resuming it, since a big lane often does better as a fresh one.
   - Past roughly 200K, prefer a fresh lane with a brief over compacting the old one.
-- **Lanes keep their provider and account** on resume.
-  - To move a lane, close it and start a fresh one.
+- **Quota switches** keep the lane, its context, and its workflow step.
+  - The card does not switch a resumed lane back.
+  - Steer a running lane without changing its agent, model, or fallback.
   - Lanes on the retired `gemini/` provider can't resume, so close them and brief a fresh `agy/` lane.
 
 ### Sharing and closing
@@ -336,6 +347,7 @@ One seat is the default: it can cover several concerns with one read and one rep
 - **Councils** usually run on request.
   - Suggesting one is fine when a call would really benefit.
   - Give models from different providers the same brief and baseline, blind to each other.
+  - Pass `fallback: []` for each seat so a cap cannot merge their choices.
   - Include Grok 4.7 often when there's room for another perspective.
     - Prefer Cursor when its `C` pool has spare capacity, otherwise use xAI if available.
     - The two providers offer the same model, so give Grok one seat.
@@ -382,7 +394,7 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
   - Under Anthropic overclock, favor Opus for builds and reviews. Keep scouts on Hydrogen.
 - **Gemini:** hold back the last 10% of its weekly `W` window while that row reads `verdict=out`.
   - Past 90% used, route Neon and Hydrogen work to another seat, Astra first for reviews.
-  - Nothing enforces the reserve: a launch fails only once a Gemini window caps.
+  - Automatic routing checks the cap, not the reserve.
   - The user can lift it by asking for Gemini.
 - **Cursor:** the launcher checks `C` (Auto) for Grok and `O` for Opus and Sonnet.
   - The small `O` pool suits short, bounded jobs.
@@ -393,9 +405,14 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
 **What the plugins do on their own:**
 
 - Write `claude/<model>#<variant>`, and the lanes plugin picks the Anthropic account.
-  - `anthropic`, `anthropic-personal`, and `anthropic-cullyn` pin one account, with no usage check.
-- A new `claude/` launch on a capped model moves to the same model on Cursor, without its variant.
-  - Fable has no Cursor seat, so a capped Fable launch errors instead.
-  - A resume never moves, and a capped lane's resume errors until you start fresh.
+  - A direct `anthropic`, `anthropic-personal`, or `anthropic-cullyn` pick locks the lane's route.
+  - The HTTP hook can still move a request. If the user forbids that, stop before launching.
+- For a capped routine seat, the plugins try the same Claude model on Cursor after account failover.
+  - Cursor keeps the variant if it has it.
+  - Next comes the Ctrl+M queue: Astra, Neon, then Opus, at `xhigh`.
+  - `fallback` narrows that queue without reordering it, and `[]` locks the seat.
+- This applies to launches, idle resumes, and confirmed limits before a step emits text or tools.
+  - If it stops, check the lane's work before continuing only what remains.
+  - Never replay a partial step, duplicate a writer, or park a child.
 - Trend gets no new jobs near the top of its 5-hour window.
-- A launch with no model errors; a capped one errors and lists pools with headroom.
+- A new child needs a model or a card. A cap with no safe alternative returns to the parent.

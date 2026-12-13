@@ -1,9 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { rejects } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Goal } from "@opencode/schema/goal";
 import { DateTime, Effect, Exit, Logger, Schema, Scope, Stream } from "effect";
+import { writeProviderCache } from "../usage/cache.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { start } from "../workflow/state.ts";
 import {
@@ -20,9 +23,10 @@ import {
 } from "./decide.ts";
 import plugin from "./server.ts";
 
+type Progress = { progress: (input: { sessionID: string }) => Effect.Effect<void> };
 type Execute = (
   input: unknown,
-  context: unknown,
+  context: Progress,
 ) => Effect.Effect<{ readonly content: unknown; readonly metadata?: unknown }, unknown>;
 
 const scratchRoot = "/tmp/opencode/lanes-decide-test";
@@ -337,27 +341,37 @@ describe("lanes/server verify/decide injection", () => {
     workflowState?: { ok: true; value: { flow?: ReturnType<typeof start> } } | { ok: false; error: string };
     messages?: ContextMessage[];
     sessionGet?: (sessionID: string) => Effect.Effect<unknown, unknown>;
+    update?: (input: { metadata: Record<string, unknown> }) => Effect.Effect<void>;
+    models?: unknown[];
+    childID?: string;
     goalCalls: number;
     captured: { prompt: string; agent: string }[];
   };
 
   async function mount(world: World) {
     let execute: Execute | undefined;
+    const tools = new Map<string, Execute>();
+    const storage = new Map<string, unknown>();
     const scope = await Effect.runPromise(Scope.make());
     const now = DateTime.makeUnsafe(Date.now());
     const ctx = {
       app: { channel: "test" },
       storage: {
-        get: () => Effect.succeed(undefined),
-        set: () => Effect.void,
+        get: (key: string) => Effect.succeed(storage.get(key)),
+        set: (key: string, value: unknown) => Effect.sync(() => storage.set(key, value)),
         remove: () => Effect.void,
-        scan: () => Effect.succeed({ entries: [], next: undefined }),
+        scan: ({ prefix }: { prefix: string }) =>
+          Effect.succeed({
+            entries: [...storage.keys()].filter((key) => key.startsWith(prefix)).map((key) => ({ key })),
+          }),
       },
       event: { subscribe: () => Stream.empty },
       model: {
         list: () =>
           Effect.succeed({
-            data: [{ providerID: "local", id: "test-model", status: "active", variants: [], time: { released: 0 } }],
+            data: world.models ?? [
+              { providerID: "local", id: "test-model", status: "active", variants: [], time: { released: 0 } },
+            ],
           }),
       },
       session: {
@@ -369,7 +383,7 @@ describe("lanes/server verify/decide injection", () => {
                 location: { directory: world.parentDir },
                 time: { created: now, updated: now },
               }),
-        update: () => Effect.void,
+        update: world.update ?? (() => Effect.void),
         context: () => Effect.succeed(world.messages ?? []),
         compact: () => Effect.succeed({ id: "msg_c" }),
         wait: () => Effect.void,
@@ -411,16 +425,17 @@ describe("lanes/server verify/decide injection", () => {
                     description: Schema.String,
                     prompt: Schema.String,
                   }),
-                  execute: (call: unknown) =>
-                    Effect.sync(() => {
+                  execute: (call: unknown, context: Progress) =>
+                    Effect.gen(function* () {
                       world.captured.push(call as { prompt: string; agent: string });
+                      if (world.childID) yield* context.progress({ sessionID: world.childID });
                       return { content: "launched", metadata: {} };
                     }),
                 };
                 edit(tool);
                 execute = tool.execute;
               },
-              add: () => undefined,
+              add: (tool: { name: string; execute: Execute }) => tools.set(tool.name, tool.execute),
             }),
           ),
       },
@@ -437,11 +452,126 @@ describe("lanes/server verify/decide injection", () => {
       progress: () => Effect.void,
     };
     return {
+      storage,
+      tool: (name: string, input: Record<string, unknown>) => Effect.runPromise(tools.get(name)!(input, context)),
       call: (input: Record<string, unknown>) =>
         Effect.runPromise(execute!(input, context).pipe(Effect.provide(logger))),
       close: () => Effect.runPromise(Scope.close(scope, Exit.void)),
     };
   }
+
+  test.each(["steering", "unindexed", "concurrent", "pin", "anchor"])("named quota routing: %s", async (scenario) => {
+    const previous = { db: process.env.OPENCODE_DB, cache: process.env.XDG_CACHE_HOME };
+    process.env.OPENCODE_DB = path.join(tempDir, `${scenario}.db`);
+    process.env.XDG_CACHE_HOME = path.join(tempDir, scenario);
+    const db = new Database(process.env.OPENCODE_DB);
+    db.run(`
+      CREATE TABLE session_v2(id TEXT, time_suspended INTEGER, time_busy INTEGER);
+      CREATE TABLE session_message(id TEXT, session_id TEXT, type TEXT, seq INTEGER, data TEXT);
+      CREATE TABLE session_part(message_id TEXT, ordinal INTEGER, data TEXT);
+      CREATE TABLE session_inbox(session_id TEXT);
+      INSERT INTO session_v2 VALUES ('ses_child',1,1);
+    `);
+    const astra = { providerID: "openai", id: "gpt-6.3-astra", variant: "xhigh" };
+    const neon = { providerID: "agy", id: "gemini-4-neon", variant: "xhigh" };
+    const child = {
+      id: "ses_child",
+      parentID: "ses_parent",
+      agent: "build/general",
+      model: astra,
+      metadata: {} as Record<string, unknown>,
+    };
+    const flow = start(undefined, SAMPLE_WORKFLOW.replace("local/test-model", "openai/gpt-6.3-astra#xhigh"));
+    const world: World = {
+      parentDir: tempDir,
+      goalCalls: 0,
+      captured: [],
+      childID: child.id,
+      models: [astra, neon].map((model) => ({
+        providerID: model.providerID,
+        id: model.id,
+        variants: [{ id: "xhigh" }, { id: "high" }],
+        status: "active",
+      })),
+      workflowState: { ok: true, value: { flow: { ...flow, links: { [child.id]: 1 } } } },
+      sessionGet: () => Effect.succeed(child),
+      update: ({ metadata }) =>
+        Effect.sync(() => {
+          child.metadata = metadata;
+        }),
+    };
+    const host = await mount(world);
+    try {
+      const input = { agent: child.agent, description: "build", prompt: "delta", step: 1, lane: "builder" };
+      await host.call({ ...input, fallback: [neon.id] });
+      expect(child.metadata).toEqual({ lane: input.lane, laneFallback: [neon.id] });
+      expect(world.captured[0]).not.toHaveProperty("fallback");
+      if (scenario === "steering") {
+        await host.call(input);
+        expect(world.captured[1]).not.toHaveProperty("model");
+      }
+      db.run("UPDATE session_v2 SET time_suspended = NULL");
+      if (scenario === "pin") {
+        child.metadata.pinned = true;
+        await host.call(input);
+        expect(child.metadata.laneFallback).toEqual([neon.id]);
+      }
+      if (scenario === "anchor") {
+        await host.call({ ...input, model: "openai/gpt-6.3-astra#high" });
+        expect(host.storage.get(`anchor/${child.id}`)).toBe("openai/gpt-6.3-astra#xhigh");
+        return;
+      }
+      await writeProviderCache("openai", {
+        fetchedAt: Date.now(),
+        usage: { id: "openai", label: "OpenAI", windows: [{ label: "W", usedPercent: 100 }] },
+      });
+      if (scenario === "pin") {
+        await rejects(host.call(input), /No permitted fallback/u);
+        delete child.metadata.pinned;
+      }
+      if (scenario === "unindexed") {
+        host.storage.delete(`child/${child.parentID}/${child.id}`);
+        await host.call({ ...input, sessionID: child.id });
+      } else if (scenario === "concurrent") {
+        const entered = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        let reads = 0;
+        world.sessionGet = () =>
+          ++reads !== 2
+            ? Effect.succeed(child)
+            : Effect.promise(async () => {
+                entered.resolve();
+                await release.promise;
+                return child;
+              });
+        const first = host.call(input);
+        await entered.promise;
+        try {
+          await rejects(host.call(input), /still starting/u);
+          await rejects(host.call({ ...input, lane: undefined, sessionID: child.id }), /already resuming/u);
+          const outcomes = await Promise.all(
+            ["lanes_close", "lanes_compact"].map((name) => host.tool(name, { lanes: [input.lane] })),
+          );
+          for (const outcome of outcomes) expect(outcome.content).toBe("skipped builder: running");
+        } finally {
+          release.resolve();
+          await first;
+        }
+        expect(world.captured).toHaveLength(2);
+      } else await host.call(input);
+      expect(world.captured.at(-1)).toMatchObject({ sessionID: child.id, model: "agy/gemini-4-neon#xhigh" });
+      child.model = neon;
+      await host.call(input);
+      expect(world.captured.at(-1)).not.toHaveProperty("model");
+    } finally {
+      await host.close();
+      db.close();
+      if (previous.db === undefined) delete process.env.OPENCODE_DB;
+      else process.env.OPENCODE_DB = previous.db;
+      if (previous.cache === undefined) delete process.env.XDG_CACHE_HOME;
+      else process.env.XDG_CACHE_HOME = previous.cache;
+    }
+  });
 
   test("auto-injects <decide-context> for verify/decide and leaves other agents untouched", async () => {
     const plainDir = path.join(tempDir, "server-plain");

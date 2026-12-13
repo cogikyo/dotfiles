@@ -35,7 +35,7 @@ Authentication errors do not move a request to another account.
 Lane picks, `ctrl+m`, and failover share `pool.ts`.
 `ctrl+m` falls back to Trend only when Cogikyo and Cullyn are capped; root-session failover excludes Trend.
 Among uncapped accounts, prefer fresh usage data over unknown accounts, then Trend, then the soonest weekly reset.
-A lane resume never changes account; [lanes](../README.md#lanes) refuses the resume instead.
+On an idle resume, [lanes](../README.md#lanes) keeps an open account and can move a capped routine lane to another account before trying Cursor or the shared model queue.
 Trend leads because its 5-hour window limits how fast it can spend weekly usage, so it cannot be drained in a burst later.
 Cogikyo and Cullyn have no 5-hour window, so soonest-reset-first uses their weekly capacity before it expires.
 
@@ -47,6 +47,7 @@ Main-session failover uses the ranked Cogikyo or Cullyn pick and saves the accou
 Persistence skips title and compaction requests, pinned sessions, and user model changes made mid-request.
 The new account writes its prompt cache twice: once for the resent request OpenCode built for the old account, and again for the next request, which OpenCode builds for the saved account with a new `# Your Model` line and thinking blocks.
 Lanes keep a replacement until it caps, so their prompt cache stays warm; Trend roots keep one only while the original account's cap mark lasts.
+This HTTP failover can use a different account without changing the child session's selected provider, even when lane routing is locked.
 Either drops a replacement that is capped or unavailable.
 If every alternative is capped or lacks usable credentials, the original 429 is returned.
 The account hook marks that primary request as capped until the next primary Claude request in the session or the cap expires.

@@ -1,0 +1,309 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import type { SessionRetryDecision } from "@opencode/plugin/promise/session";
+import { Effect } from "effect";
+import { format, pick, policy, restrict, type Ref } from "../lanes/pick.ts";
+import { writeProviderCache } from "../usage/cache.ts";
+import { recovery } from "./recovery.ts";
+import { picks } from "./picks.ts";
+
+const astra = { providerID: "openai", id: "gpt-6.3-astra", variant: "xhigh" };
+const neon = { providerID: "agy", id: "gemini-4-neon", variant: "xhigh" };
+const opus = { providerID: "anthropic-personal", id: "claude-opus-5-5", variant: "xhigh" };
+const fable = { ...opus, id: "claude-fable-5-2" };
+const pooled = { ...fable, providerID: "claude" };
+const allowed = picks.map(({ modelID }) => modelID);
+const catalog = [astra, neon, opus, fable].map(({ providerID, id }) => ({
+  providerID,
+  id,
+  variants: [{ id: "xhigh" }],
+  status: "active",
+  time: { released: 0 },
+}));
+const cap = (id: string) =>
+  writeProviderCache(id, {
+    fetchedAt: Date.now(),
+    usage: { id, label: id, windows: [{ label: "W", usedPercent: 100 }] },
+  });
+
+let dir: string;
+let db: Database;
+let cache: string | undefined;
+beforeEach(() => {
+  cache = process.env.XDG_CACHE_HOME;
+  dir = mkdtempSync("/tmp/opencode/child-fallback-");
+  process.env.XDG_CACHE_HOME = dir;
+  db = new Database(`${dir}/db`);
+  db.run(`
+    CREATE TABLE session_v2(id TEXT, parent_id TEXT, fork_session_id TEXT, title TEXT, time_suspended INTEGER);
+    CREATE TABLE session_message(id TEXT, session_id TEXT, type TEXT, data TEXT, seq INTEGER);
+    CREATE TABLE session_part(message_id TEXT, ordinal INTEGER, data TEXT);
+    CREATE TABLE session_inbox(session_id TEXT);
+    INSERT INTO session_v2 VALUES('child','parent',NULL,NULL,1), ('parent',NULL,NULL,NULL,NULL);
+    INSERT INTO session_message VALUES('ask','child','user','{}',1);
+  `);
+});
+afterEach(() => {
+  db.close();
+  if (cache === undefined) delete process.env.XDG_CACHE_HOME;
+  else process.env.XDG_CACHE_HOME = cache;
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("a capped pooled launch uses the first open pick and reports the actual seat", async () => {
+  await Promise.all(["anthropic", opus.providerID, "anthropic-cullyn"].map(cap));
+  const picked = await pick({ model: format(pooled) }, catalog);
+  expect(picked).toMatchObject({ model: format(astra), note: expect.stringContaining(format(astra)) });
+});
+
+test("resume moves a capped lane and ignores its original card on follow-up", async () => {
+  await Promise.all(["anthropic", opus.providerID, "anthropic-cullyn"].map(cap));
+  const card = { step: 2, token: format(pooled) };
+  expect(await pick({ card, resume: { current: fable, stored: pooled } }, catalog)).toMatchObject({
+    model: format(astra),
+  });
+  expect(await pick({ card, resume: { current: astra, stored: pooled } }, catalog)).toMatchObject({
+    model: format(astra),
+  });
+});
+
+test("the same model on a listed account, then Cursor, precedes the shared queue", async () => {
+  const trend = { ...opus, providerID: "anthropic" };
+  const cursor = { ...catalog[2], providerID: "cursor", variants: [] };
+  const models = [...catalog, { ...catalog[2], ...trend }, cursor];
+  const resume = { current: trend, stored: { ...opus, providerID: "claude" } };
+  await cap(trend.providerID);
+  expect(await pick({ resume }, models)).toMatchObject({ model: format(opus) });
+  await cap(opus.providerID);
+  expect(await pick({ resume }, models)).toMatchObject({ model: `cursor/${opus.id}` });
+  await writeProviderCache("cursor", {
+    fetchedAt: Date.now(),
+    usage: { id: "cursor", label: "Cursor", windows: [{ label: "O", usedPercent: 100 }] },
+  });
+  expect(await pick({ resume }, models)).toMatchObject({ model: format(astra) });
+});
+
+test("the queue skips missing variants, deprecated models and caps; Opus resolves to a real account", async () => {
+  await cap("openai");
+  const models = [...catalog, { ...catalog[2], providerID: "anthropic", variants: [] }];
+  const launch = { model: format(astra) };
+  expect(await pick(launch, models)).toMatchObject({ model: format(neon) });
+  models[1] = { ...models[1], status: "deprecated" };
+  expect(await pick(launch, models)).toMatchObject({ model: format(opus) });
+  await cap(opus.providerID);
+  expect(await pick(launch, models)).toHaveProperty("error");
+});
+
+test("direct accounts, explicit locks and running prompts never change seats", async () => {
+  expect(await pick({ model: format(opus) }, catalog)).toMatchObject({ fallback: [] });
+  expect(await pick({ model: format(astra), fallback: [] }, catalog)).toMatchObject({ fallback: [] });
+  await Promise.all([cap("openai"), cap(opus.providerID)]);
+  expect(await pick({ model: format(astra), fallback: [] }, catalog)).toHaveProperty("error");
+  expect(await pick({ model: format(opus) }, catalog)).toHaveProperty("error");
+  expect(await pick({ resume: { current: opus, stored: opus } }, catalog)).toHaveProperty("error");
+  const resume = { current: astra, running: true };
+  expect(await pick({ resume }, catalog)).toMatchObject({ model: format(astra) });
+  expect(await pick({ model: format(neon), resume }, catalog)).toHaveProperty("error");
+  expect(policy([], allowed)).toEqual([]);
+  expect(policy([neon.id], allowed)).toEqual([neon.id]);
+  expect(policy("bad")).toEqual([]);
+});
+
+test("only exhausted unrestricted launches suggest pools outside the queue", async () => {
+  await Promise.all([cap("openai"), cap("agy"), cap(opus.providerID)]);
+  const models = [...catalog, { ...catalog[0], providerID: "local", id: "other" }];
+  const model = format(astra);
+  expect(await pick({ model }, models)).toMatchObject({
+    error: expect.stringContaining("Pools with headroom:\n- local/other"),
+  });
+  for (const result of await Promise.all([
+    pick({ model, fallback: [] }, models),
+    pick({ model, fallback: allowed }, models),
+    pick({ model: format(opus) }, models),
+    pick({ resume: { current: astra } }, models),
+  ]))
+    expect(result).toMatchObject({ error: expect.not.stringContaining("Pools with headroom") });
+});
+
+function builder(...models: Ref[]) {
+  db.run("INSERT INTO session_v2 VALUES('builder','parent',NULL,NULL,NULL)");
+  const insert = db.query("INSERT INTO session_message VALUES(?,'builder','assistant',?,?)");
+  for (const [i, model] of models.entries())
+    insert.run(`b${i}`, JSON.stringify({ model, agent: "build/general" }), i + 1);
+}
+
+const seats = (list?: string[]) => restrict(`${dir}/db`, "parent", "review/general", list);
+
+test("review substitutions need explicit permission and exclude current and prior builder models", async () => {
+  expect(seats(allowed)).toEqual([]);
+  builder(astra, opus);
+  expect(seats()).toEqual([]);
+  expect(seats(allowed)).toEqual([neon.id]);
+  await cap(opus.providerID);
+  expect(await pick({ model: format(pooled), fallback: seats(allowed) }, catalog)).toMatchObject({
+    model: format(neon),
+  });
+  expect(await pick({ model: format(pooled), fallback: seats([astra.id]) }, catalog)).toHaveProperty("error");
+});
+
+const quota = { type: "provider.quota", message: "Out of credits" };
+
+async function harness(agent = "build/general", laneFallback: unknown = allowed) {
+  const session = {
+    id: "child",
+    agent,
+    parentID: agent === "collab" ? undefined : "parent",
+    model: fable as Ref,
+    metadata: { laneFallback, pinned: false },
+    time: { busy: 1 },
+  };
+  const hooks: Record<string, (event: unknown) => Promise<void>> = {};
+  const switched: Ref[] = [];
+  const ctx = {
+    session: {
+      get: async () => structuredClone(session),
+      hook: (name: string, fn: (typeof hooks)[string]) => {
+        hooks[name] = fn;
+      },
+      switchModel: async ({ model }: { model: Ref }) => {
+        switched.push(model);
+        session.model = model;
+      },
+    },
+    model: { list: async () => ({ data: catalog }) },
+  };
+  const api = await recovery(ctx as never, `${dir}/db`, (error) => {
+    throw error;
+  });
+  const retry = (attempt = 2, error: unknown = quota, kind = "primary", model = session.model) =>
+    Effect.gen(function* () {
+      const event = {
+        sessionID: session.id,
+        agent,
+        model,
+        attempt,
+        error,
+        decision: { retry: true, delay: 1000 } as SessionRetryDecision,
+      };
+      yield* Effect.promise(async () => hooks["model.request"]({ ...event, kind }));
+      yield* Effect.promise(async () => hooks.retry(event));
+      return event.decision;
+    });
+  return { api, ctx, session, switched, retry };
+}
+
+test("a failed primary switches in place and exhausts the queue without parking a child", async () => {
+  const { api, switched, retry } = await harness();
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      expect(yield* retry()).toEqual({ retry: true, delay: 0 });
+      expect(yield* retry(3)).toEqual({ retry: true, delay: 0 });
+      expect(
+        yield* retry(4, {
+          type: "provider.rate-limit",
+          message: `agy agent gave up on ${neon.id}: ⚠ RESOURCE_EXHAUSTED (code 429): quota`,
+        }),
+      ).toEqual({ retry: true, delay: 0 });
+      expect(yield* retry(5)).toEqual({ retry: false });
+    }),
+  );
+  expect(switched).toEqual([astra, neon, opus]);
+  expect(
+    api.settle({ type: "session.execution.failed", data: { sessionID: "child", error: quota } } as never),
+  ).toBeUndefined();
+});
+
+test("a switch recorded after the retried assistant still hands exhaustion back to the parent", async () => {
+  const { api } = await harness();
+  db.run(`
+    ALTER TABLE session_v2 ADD COLUMN idle_outcome TEXT;
+    ALTER TABLE session_v2 ADD COLUMN metadata TEXT;
+    ALTER TABLE session_v2 ADD COLUMN time_archived INTEGER;
+    ALTER TABLE session_message ADD COLUMN time_created INTEGER DEFAULT 1;
+    UPDATE session_v2 SET time_suspended = NULL, idle_outcome = 'failed' WHERE id = 'child';
+    INSERT INTO session_message VALUES
+      ('reply','child','assistant','${JSON.stringify({ model: opus, error: quota })}',2,2),
+      ('switch','child','model-switched','{}',3,3),
+      ('idle','child','idle','${JSON.stringify({ error: quota })}',4,4),
+      ('notice','parent','synthetic','{}',1,5);
+  `);
+  const messages = [
+    {
+      id: "notice",
+      role: "user",
+      metadata: { source: "subagent", state: "error", childID: "child" },
+      content: [],
+    },
+  ];
+  await api.notify({ id: "parent", time: {} } as never, { sessionID: "parent", messages } as never);
+  expect(messages[0].content).toMatchObject([{ type: "text", text: expect.stringContaining("Quota stopped child") }]);
+});
+
+test("the retry rechecks review history and cannot broaden a pin", async () => {
+  builder(astra, opus);
+  const review = await harness("review/general");
+  await Effect.runPromise(review.retry());
+  expect(review.switched).toEqual([neon]);
+  await Promise.all(
+    [[], null, [astra.id]].map(async (fallback) => {
+      const locked = await harness("review/general", fallback);
+      expect(await Effect.runPromise(locked.retry())).toEqual({ retry: false });
+      expect(locked.switched).toEqual([]);
+    }),
+  );
+});
+
+test("short limits, auth, refusals, overload, cancellations and non-primary requests keep host policy", async () => {
+  const { retry, switched } = await harness();
+  const unchanged = { retry: true, delay: 1000 };
+  const errors = [
+    { type: "provider.rate-limit", message: "slow down", retryAfterMs: 5000 },
+    { ...quota, status: 401 },
+    ...["refusal", "overloaded", "cancelled", "token refresh"].map((message) => ({ type: quota.type, message })),
+  ];
+  const cases = [...errors.map((error) => retry(2, error)), retry(2, quota, "title"), retry(2, quota, "compaction")];
+  for (const result of await Promise.all(cases.map((item) => Effect.runPromise(item))))
+    expect(result).toEqual(unchanged);
+  expect(switched).toEqual([]);
+});
+
+test("partial inline text and split tool output stop retry, completed earlier steps do not", async () => {
+  const { retry, switched } = await harness();
+  db.run(`INSERT INTO session_message VALUES('a','child','assistant','{"content":[{"type":"text"}]}',2)`);
+  expect(await Effect.runPromise(retry())).toEqual({ retry: false });
+  db.run(`UPDATE session_message SET data = '{}' WHERE id = 'a';
+    INSERT INTO session_part VALUES('a',0,'{"type":"tool"}')`);
+  expect(await Effect.runPromise(retry())).toEqual({ retry: false });
+  expect(switched).toEqual([]);
+  db.run(`UPDATE session_message SET data = '{"time":{"completed":1}}' WHERE id = 'a'`);
+  expect(await Effect.runPromise(retry())).toEqual({ retry: true, delay: 0 });
+});
+
+test.each(["stop", "steer", "manual", "pin", "policy"])(
+  "%s during lookup defeats an in-flight switch",
+  async (change) => {
+    const { ctx, retry, session, switched } = await harness();
+    ctx.model.list = async () => {
+      if (change === "stop") db.run("UPDATE session_v2 SET time_suspended = NULL");
+      if (change === "steer") db.run("INSERT INTO session_inbox VALUES('child')");
+      if (change === "manual") session.model = { ...fable, variant: "medium" };
+      if (change === "pin") session.metadata.pinned = true;
+      if (change === "policy") session.metadata.laneFallback = [];
+      return { data: catalog };
+    };
+    expect(await Effect.runPromise(retry())).toEqual({ retry: false });
+    expect(switched).toEqual([]);
+  },
+);
+
+test("Collab roots retain their own queue, pin behavior and exclusion of Trend", async () => {
+  const { ctx, retry, switched, session } = await harness("collab", []);
+  session.metadata.pinned = true;
+  expect(await Effect.runPromise(retry())).toEqual({ retry: true, delay: 1000 });
+  session.metadata.pinned = false;
+  expect(await Effect.runPromise(retry())).toEqual({ retry: true, delay: 0 });
+  ctx.model.list = async () => ({ data: [{ ...catalog[2], providerID: "anthropic" }] });
+  expect(await Effect.runPromise(retry())).toEqual({ retry: false });
+  expect(switched).toEqual([astra]);
+});

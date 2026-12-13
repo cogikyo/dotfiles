@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { Plugin } from "@opencode/plugin/effect";
 import { Goal } from "@opencode/schema/goal";
 import type { Session } from "@opencode/schema/session";
@@ -20,7 +21,18 @@ import {
 } from "./decide.ts";
 import { count, measured } from "./label.ts";
 import { Model } from "@opencode/schema/model";
-import { format, pick, routing, type Ref, type Resolved } from "./pick.ts";
+import {
+  Fallback,
+  format,
+  history,
+  pick,
+  policy,
+  restrict,
+  routing,
+  type Policy,
+  type Ref,
+  type Resolved,
+} from "./pick.ts";
 import { api, type Outcome } from "./rpc.ts";
 import { admit, type Card, cardOf, checklist } from "./step.ts";
 
@@ -30,6 +42,7 @@ type Input = {
   description: string;
   prompt: string;
   model?: string;
+  fallback?: typeof Fallback.Type;
   sessionID?: Session.ID;
   background?: boolean;
   lane?: string;
@@ -38,7 +51,11 @@ type Input = {
 
 const fields = {
   model: Schema.optionalKey(Schema.String).annotate({
-    description: `Chat model as "providerID/modelID#variant". A new subagent needs one unless its workflow step card names one; a resume stays on the lane's provider and account, and a move needs \`lanes_close\` and a fresh lane. Pick the model, effort, and seat count from ${routing}.`,
+    description: `Preferred "providerID/modelID#variant". Required unless starting from a step card or resuming. Omit on resume to keep the actual model, including quota switches. See ${routing}.`,
+  }),
+  fallback: Schema.optionalKey(Fallback).annotate({
+    description:
+      "Quota fallback model IDs allowed from Ctrl+M, in picker order. Omit for routine work. Pass [] for user pins and councils. For review, check lanes for all builder models first; only allow independent alternatives. Review defaults to []. Restrictions persist on resume.",
   }),
   lane: Schema.optionalKey(Schema.String).annotate({
     description:
@@ -138,7 +155,7 @@ export default Plugin.define({
       const file = located(ctx.app.channel);
       const live = new Map<string, Status>();
       const creating = new Set<string>();
-      const prompting = new Map<string, string>();
+      const resuming = new Set<string>();
 
       const status = (session: Session.Info): Status =>
         live.get(session.id) ??
@@ -164,14 +181,22 @@ export default Plugin.define({
         return sessions.filter((session) => session !== undefined);
       });
 
-      const tag = Effect.fn("lanes.tag")(function* (parentID: string, childID: string, lane: string | undefined) {
+      const tag = Effect.fn("lanes.tag")(function* (
+        parentID: string,
+        childID: string,
+        lane: string | undefined,
+        fallback: Policy,
+      ) {
         yield* ctx.storage.set(`child/${parentID}/${childID}`, true);
-        if (!lane) return;
         const child = yield* get(childID);
-        if (!child || laneOf(child) === lane) return;
+        if (!child) return yield* Effect.die(new Error(`lanes: cannot save routing for ${childID}.`));
+        if ((!lane || laneOf(child) === lane) && isDeepStrictEqual(child.metadata?.laneFallback, fallback)) return;
         yield* ctx.session
-          .update({ sessionID: child.id, metadata: { ...child.metadata, lane } })
-          .pipe(Effect.tapCause(Effect.logError), Effect.ignore);
+          .update({
+            sessionID: child.id,
+            metadata: { ...child.metadata, ...(lane && { lane }), laneFallback: fallback },
+          })
+          .pipe(Effect.orDie);
       });
 
       const seal = Effect.fn("lanes.seal")(function* (child: Session.Info, by: Closed["by"]) {
@@ -193,12 +218,12 @@ export default Plugin.define({
           );
       });
 
+      const executing = (child: Session.Info) => status(child) === "running" || held(child.id, file);
+
       const busy = (parentID: string, child: Session.Info) => {
         const lane = laneOf(child);
         return (
-          status(child) === "running" ||
-          held(child.id, file) ||
-          (lane !== undefined && creating.has(`${parentID}/${lane}`))
+          resuming.has(child.id) || executing(child) || (lane !== undefined && creating.has(`${parentID}/${lane}`))
         );
       };
 
@@ -304,11 +329,6 @@ export default Plugin.define({
             if (event.type === "session.execution.succeeded") live.set(event.data.sessionID, "idle");
             if (event.type === "session.execution.failed") live.set(event.data.sessionID, "error");
             if (event.type === "session.execution.interrupted") live.set(event.data.sessionID, "interrupted");
-            if (event.type === "session.inbox.enqueued" && event.data.item.type === "user") {
-              const key = prompting.get(event.data.sessionID);
-              if (key !== undefined) creating.delete(key);
-              prompting.delete(event.data.sessionID);
-            }
             const settled =
               event.type === "session.execution.succeeded" ||
               event.type === "session.execution.failed" ||
@@ -362,16 +382,46 @@ export default Plugin.define({
 
       const resolve = Effect.fn("lanes.resolve")(function* (
         input: Input,
-        existing: Session.Info | undefined,
+        { existing, running }: { existing?: Session.Info; running: boolean },
         card: Card | undefined,
+        parentID: string,
       ): Effect.fn.Return<Resolved, Tool.Error> {
         const { data } = yield* ctx.model
-          .list()
+          .list({ types: ["chat"] })
           .pipe(Effect.mapError(() => new Tool.Error({ message: "lanes: listing models failed; retry the launch." })));
-        const resume = existing && { current: yield* bound(existing), stored: yield* anchored(existing.id) };
-        const picked = yield* Effect.promise(() => pick({ model: input.model, card, resume }, data));
+        const resume = existing && {
+          current: yield* bound(existing),
+          stored: yield* anchored(existing.id),
+          running,
+          pinned: existing.metadata?.pinned === true,
+        };
+        const saved = existing?.metadata?.laneFallback;
+        const requested =
+          existing && existing.agent !== input.agent && input.agent.startsWith("review/")
+            ? (input.fallback ?? [])
+            : input.fallback;
+        const allowed = saved === undefined ? requested : policy(saved, requested);
+        const fallback = restrict(file, parentID, input.agent, allowed);
+        const picked = yield* Effect.promise(() => pick({ model: input.model, card, resume, fallback }, data));
         if ("error" in picked) return yield* new Tool.Error({ message: picked.error });
         return picked;
+      });
+
+      const active = (child: Session.Info) => executing(child) || !!queued(child.id);
+
+      const checkResume = Effect.fn("lanes.checkResume")(function* (existing: Session.Info, running: boolean) {
+        const fresh = yield* get(existing.id);
+        if (
+          !fresh ||
+          fresh.agent !== existing.agent ||
+          closedOf(fresh) ||
+          active(fresh) !== running ||
+          (!running &&
+            (!isDeepStrictEqual(fresh.model, existing.model) ||
+              !isDeepStrictEqual(fresh.metadata, existing.metadata) ||
+              fresh.outcome !== existing.outcome))
+        )
+          return yield* new Tool.Error({ message: `Lane ${existing.id} changed while resuming; check lanes first.` });
       });
 
       const flowOf = (sessionID: string) =>
@@ -476,7 +526,7 @@ export default Plugin.define({
         raw: Input,
         context: Tool.Context,
       ) {
-        const { lane: named, step: n, ...input } = raw;
+        const { lane: named, step: n, fallback: _, ...input } = raw;
         const lane = named?.trim() || undefined;
         const key = `${context.sessionID}/${lane}`;
         if (lane && creating.has(key))
@@ -484,43 +534,64 @@ export default Plugin.define({
             message: `Lane "${lane}" is still starting; name it again once it has started.`,
           });
         if (lane) creating.add(key);
+        let claimed: string | undefined;
 
         return yield* Effect.gen(function* () {
           const found = lane ? (yield* children(context.sessionID)).find((child) => laneOf(child) === lane) : undefined;
-          if (found) creating.delete(key);
           if (found && input.sessionID && input.sessionID !== found.id)
             return yield* new Tool.Error({
               message: `Lane "${lane}" is session ${found.id}, not ${input.sessionID}; pass one of lane or sessionID.`,
             });
           const sessionID = input.sessionID ?? found?.id;
           const existing = found ?? (sessionID ? yield* get(sessionID) : undefined);
+          if (sessionID && (!existing || existing.parentID !== context.sessionID))
+            return yield* new Tool.Error({ message: `Session ${sessionID} is not a child of this session.` });
           const closed = existing && closedOf(existing);
           if (closed)
             return yield* new Tool.Error({
               message: `Session ${existing.id} is ${closed.lane ? `closed lane "${closed.lane}"` : "closed"} and cannot resume; start a fresh lane by name instead.`,
             });
+          if (existing) {
+            if (resuming.has(existing.id))
+              return yield* new Tool.Error({ message: `Lane ${existing.id} is already resuming.` });
+            claimed = existing.id;
+            resuming.add(claimed);
+          }
+          const running = existing !== undefined && active(existing);
+          if (running && (existing.agent !== input.agent || raw.fallback))
+            return yield* new Tool.Error({
+              message: "lanes: steer a running lane without changing its agent or fallback.",
+            });
           const { brief, target, nudge, card, step } = yield* gate(context.sessionID, input.agent, n, existing);
-          const { model, note: picked, anchor } = yield* resolve(input, existing, card);
+          const {
+            model,
+            note: picked,
+            anchor,
+            fallback,
+          } = yield* resolve(raw, { existing, running }, card, context.sessionID);
           yield* logLaunch({
             parentSessionID: context.sessionID,
             childSessionID: sessionID,
             agent: input.agent,
             lane,
             step,
-            requested: input.model ?? card?.token,
+            requested: input.model ?? (existing ? undefined : card?.token),
             resolved: model,
             existing,
             prompt: input.prompt,
           });
           const note = [picked, nudge].filter(Boolean).join("\n") || undefined;
-          const { model: _, ...rest } = input;
+          const { model: _model, ...rest } = input;
           const injected = input.agent === DECIDER ? yield* decide(context.sessionID) : undefined;
           const suffix = [brief, injected].filter((part): part is string => Boolean(part));
+          const override =
+            !existing || existing.agent !== input.agent || !existing.model || format(modelOf(existing)!) !== model;
+          if (existing) yield* checkResume(existing, running);
           const call = {
             ...rest,
             ...(suffix.length ? { prompt: [rest.prompt, ...suffix].join("\n\n") } : {}),
             ...(sessionID ? { sessionID } : {}),
-            ...(model ? { model } : {}),
+            ...(!running && override ? { model } : {}),
           };
 
           let tagged = false;
@@ -528,10 +599,13 @@ export default Plugin.define({
             Effect.gen(function* () {
               if (!tagged && typeof update.sessionID === "string") {
                 tagged = true;
-                yield* tag(context.sessionID, update.sessionID, lane);
+                if (!claimed) {
+                  claimed = update.sessionID;
+                  resuming.add(claimed);
+                }
+                if (!running) yield* tag(context.sessionID, update.sessionID, lane, fallback);
                 if (anchor) yield* ctx.storage.set(`anchor/${update.sessionID}`, format(anchor));
                 if (target !== undefined) yield* bind(update.sessionID, target);
-                if (lane && creating.has(key)) prompting.set(update.sessionID, key);
               }
               yield* context.progress(update);
             });
@@ -560,9 +634,8 @@ export default Plugin.define({
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
-              if (!lane) return;
-              creating.delete(key);
-              for (const [childID, pending] of prompting) if (pending === key) prompting.delete(childID);
+              if (claimed) resuming.delete(claimed);
+              if (lane) creating.delete(key);
             }),
           ),
         );
@@ -582,7 +655,7 @@ export default Plugin.define({
         editor.add({
           name: "lanes",
           description:
-            "List this session's subagent children with lane name, agent, model, status, context tokens, last activity, and sessionID.",
+            "List children with current model and all recorded assistant model IDs (used). Check both before picking an independent reviewer.",
           input: Schema.Struct({}),
           options: { codemode: false },
           execute: (_input, context) =>
@@ -591,6 +664,7 @@ export default Plugin.define({
                 (a, b) => DateTime.toEpochMillis(b.time.updated) - DateTime.toEpochMillis(a.time.updated),
               );
               if (!list.length) return { content: "No subagent children." };
+              const used = Map.groupBy(history(file, context.sessionID), (row) => row.sessionID);
               const sizes = yield* Effect.forEach(
                 list,
                 (child) => size(child).pipe(Effect.option, Effect.map(Option.getOrUndefined)),
@@ -601,13 +675,16 @@ export default Plugin.define({
                   laneOf(child) ?? closedOf(child)?.lane ?? "-",
                   String(child.agent ?? "-"),
                   child.model ? format(child.model) : "-",
+                  [...new Set(used.get(child.id)?.map((row) => row.model ?? "?"))].join(", ") || "-",
                   closedOf(child) ? "closed" : status(child),
                   sizes[at] === undefined ? "-" : count(sizes[at]),
                   ago(child.time.updated),
                   child.id,
                 ].join(" | "),
               );
-              return { content: ["lane | agent | model | status | tokens | last | sessionID", ...rows].join("\n") };
+              return {
+                content: ["lane | agent | model | used | status | tokens | last | sessionID", ...rows].join("\n"),
+              };
             }),
         });
 
