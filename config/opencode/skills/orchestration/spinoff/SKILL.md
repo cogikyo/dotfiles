@@ -1,23 +1,22 @@
 ---
 name: spinoff
-description: Use when moving an independent, distracting, or mixed concern out of this session into its own top-level session (standalone or from /regroup), instead of keeping it in a delegate lane.
+description: Use when offering or creating a separate top-level session for work with its own objective, owner, or lifecycle, including during /regroup.
 ---
 
 # Spinoff
 
 A spin-off moves a concern into its own top-level session, which runs unattended until the user opens it.
 
-## Lane or spin-off
+## Delegate or spin off
 
-- **Delegate lane (`subagent`):** the work serves this session's thesis and its result returns here.
-  - Use a named lane for work you own and want to resume, unless it needs edits in another repo.
-- **Spin-off (`session_create`):** the concern has its own thesis, lifecycle, repo, or worktree.
-  - Also spin off a concern that distracts from or bloats this session.
+- **Delegate (`subagent`)** when the work serves this session's objective and returns here.
+  - Follow `ROUTING.md` for lanes, one-shots, and permitted helpers.
+  - Size, helper use, or edits across repos or worktrees alone do not warrant a spin-off.
+- **Offer a spin-off (`session_create`)** when the work needs its own objective, owner, or lifecycle.
 
-> [!IMPORTANT] Create a session only on the user's explicit yes, except for cross-repo edits.
+> [!IMPORTANT] Each new top-level session needs the user's explicit yes, even under Drive.
 >
-> A direct request or a yes in a `/regroup` form counts; drive does not waive it.
-> Exception: when work needs edits in another repository, spin off a session in that repository without asking so its `AGENTS.md` and local docs load.
+> A direct request or approval in this conversation counts, including a yes to the spin-off in a `/regroup` form.
 
 ## Prepare
 

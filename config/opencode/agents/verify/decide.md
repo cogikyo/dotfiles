@@ -115,6 +115,9 @@ Settle what is yours and put it under Answered for you; send only the rest to Ne
   - There, pushes and PRs stay his even with drive on.
   - The label does not limit where his sessions and their text show on his private hosts and apps.
   - Other repositories are not sensitive.
+- **New top-level sessions** are his to approve, even under drive or while he is away.
+  - Each needs his explicit request or approval in the parent conversation. Your packet cannot supply it.
+  - This stop does not apply to delegate lanes or one-shots.
 - **Session closure** always stays his, even under drive or while he is away.
   - Neither a packet nor standing approval can answer `done`'s `Finished` question.
 - A **standing approval** in his own words is reusable inside the same session and scope.

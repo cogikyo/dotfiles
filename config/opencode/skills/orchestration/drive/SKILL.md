@@ -39,7 +39,7 @@ The user's narrower words still bind while it is on, such as "ask me first" or "
 Whenever drive is off, ordinary approval rules apply to the remaining work; earlier driven approvals and `verify/decide` packets stop standing in immediately.
 
 - **What a `verify/decide` packet settles while drive is on:** its Answered for you section stands in for approval boundaries and settles whether to build an asked-about proposal.
-  - Never for session closure, passwords, sudo, credentials, truly irreversible decisions, live-check Ready calls and verdicts, or sensitive-repository pushes and PRs.
+  - Never for new top-level sessions, session closure, passwords, sudo, credentials, truly irreversible decisions, live-check Ready calls and verdicts, or sensitive-repository pushes and PRs.
   - Drive changes who answers, never the goal: the active `/goal` objective, or else the user's own words for the task.
 
 **The goal**
@@ -64,6 +64,7 @@ Whenever drive is off, ordinary approval rules apply to the remaining work; earl
 
 **Who answers**
 
+- For each new top-level session, ask the user through `question` unless they explicitly requested or approved it in this conversation.
 - For session closure, follow **Finishing** in `COLLAB.md` and ask the user directly through `done`.
 - At other approval boundaries, for work that grows past the goal, or when a repair limit runs out, launch `verify/decide` instead of asking.
 - Call `question` only for a packet's Needs you, for the stops listed above under Driven runs, and where the user's narrower words say to ask.
