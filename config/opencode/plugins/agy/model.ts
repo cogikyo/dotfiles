@@ -11,6 +11,7 @@ import type {
   LanguageModelV3Usage,
 } from "@ai-sdk/provider";
 import type { Plugin } from "@opencode/plugin";
+import type { TokenUsage } from "@opencode/schema/token-usage";
 import { temp } from "../guard/paths.ts";
 import type { Listed } from "./bridge.ts";
 import type { Owner } from "./gate.ts";
@@ -131,7 +132,8 @@ export class Agy implements LanguageModelV3 {
       if (part.type === "finish") finish = part;
     }
     if (!finish) throw new Error("agy agent stream ended without a finish");
-    return { content, finishReason: finish.finishReason, usage: finish.usage, warnings: [] };
+    const { finishReason, usage, providerMetadata } = finish;
+    return { content, finishReason, usage, providerMetadata, warnings: [] };
   }
 
   private open(conversation: Plan, owner: Owner, lane: string | undefined, tools: () => Promise<Listed[]>) {
@@ -155,12 +157,14 @@ export class Agy implements LanguageModelV3 {
     turn.transcript.end();
     const declined = turn.gate.declined;
     if (!declined) this.check(result, turn.transcript, turn.session.tier);
+    const usage = result.usage && tokens(result.usage);
     return {
       type: "finish",
       finishReason: declined
         ? { unified: "stop", raw: "declined" }
         : { unified: stops[result.stopReason] ?? "other", raw: result.stopReason },
-      usage: usage(result.usage, turn.transcript.used),
+      usage: context(usage, turn.transcript.used),
+      providerMetadata: usage && { agy: { usage } },
     };
   }
 
@@ -189,7 +193,7 @@ function park(turn: Turn): LanguageModelV3StreamPart {
   return {
     type: "finish",
     finishReason: { unified: "tool-calls", raw: "tool_use" },
-    usage: usage(undefined, turn.transcript.used),
+    usage: context(undefined, turn.transcript.used),
   };
 }
 
@@ -200,18 +204,28 @@ async function prompt(turn: Turn, conversation: Plan, dir: string) {
   return spill(blocks, path.join(dir, `prompt-${randomUUID()}.txt`), budget, "prompt");
 }
 
-export function usage(counts: Usage | undefined, used: number | undefined): LanguageModelV3Usage {
+function tokens(counts: Usage) {
+  const reasoning = counts.thoughtTokens ?? 0;
+  return {
+    input: counts.inputTokens,
+    output: counts.outputTokens - reasoning,
+    reasoning,
+    cache: { read: counts.cachedReadTokens ?? 0, write: counts.cachedWriteTokens ?? 0 },
+  } satisfies TokenUsage.Info;
+}
+
+function context(counts: TokenUsage.Info | undefined, used: number | undefined): LanguageModelV3Usage {
   if (!counts)
     return {
       inputTokens: { total: used, noCache: used, cacheRead: undefined, cacheWrite: undefined },
       outputTokens: { total: undefined, text: undefined, reasoning: undefined },
     };
-  const read = counts.cachedReadTokens ?? 0;
+  const total = counts.output + counts.reasoning;
   // The host sums input + output for context and skips zero input.
-  const output = used === undefined ? counts.outputTokens : Math.min(counts.outputTokens, used - 1);
-  const text = Math.min(counts.outputTokens - (counts.thoughtTokens ?? 0), output);
-  const input = used === undefined ? counts.inputTokens + read : used - output;
-  const cached = Math.min(read, input);
+  const output = used === undefined ? total : Math.min(total, used - 1);
+  const text = Math.min(counts.output, output);
+  const input = used === undefined ? counts.input + counts.cache.read : used - output;
+  const cached = Math.min(counts.cache.read, input);
   return {
     inputTokens: { total: input, noCache: input - cached, cacheRead: cached, cacheWrite: 0 },
     outputTokens: { total: output, text, reasoning: output - text },

@@ -25,6 +25,7 @@ export type Usage = {
   inputTokens: number;
   outputTokens: number;
   cachedReadTokens?: number;
+  cachedWriteTokens?: number;
   thoughtTokens?: number;
 };
 
@@ -38,6 +39,7 @@ export function add(a: Usage | undefined, b: Usage | undefined): Usage | undefin
     inputTokens: a.inputTokens + b.inputTokens,
     outputTokens: a.outputTokens + b.outputTokens,
     cachedReadTokens: (a.cachedReadTokens ?? 0) + (b.cachedReadTokens ?? 0),
+    cachedWriteTokens: (a.cachedWriteTokens ?? 0) + (b.cachedWriteTokens ?? 0),
     thoughtTokens: (a.thoughtTokens ?? 0) + (b.thoughtTokens ?? 0),
   };
 }

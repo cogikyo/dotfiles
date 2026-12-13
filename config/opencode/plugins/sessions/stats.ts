@@ -19,6 +19,7 @@ type Row = { session: string; created: number; data: string };
 type Data = {
   model?: { providerID?: unknown; id?: unknown };
   tokens?: { input?: unknown; output?: unknown; reasoning?: unknown; cache?: { read?: unknown; write?: unknown } };
+  native?: { usage?: Data["tokens"] };
   cost?: unknown;
 };
 type Hour = Types.Mutable<ProviderStats["hourly"][number]>;
@@ -65,7 +66,7 @@ function parse(text: string, estimate: ReturnType<typeof pricing>): Step | undef
   }
   if (!data || !valid(data.model?.providerID)) return undefined;
   const provider = data.model.providerID;
-  const raw = data.tokens ?? {};
+  const raw = (provider === "agy" || provider === "gemini" ? data.native?.usage : data.tokens) ?? {};
   const tokens = {
     input_tokens: amount(raw.input),
     output_tokens: amount(raw.output),

@@ -27,6 +27,36 @@ beforeAll(() => {
 });
 
 describe("agy turn", () => {
+  test("keeps tool pauses context-only and reports each prompt's usage once at the final finish", () => {
+    expect(results.accounting.pause).toEqual({
+      type: "finish",
+      finishReason: { unified: "tool-calls", raw: "tool_use" },
+      usage: { inputTokens: { total: 90, noCache: 90 }, outputTokens: {} },
+    });
+    expect(results.accounting.final).toEqual({
+      type: "finish",
+      finishReason: { unified: "stop", raw: "end_turn" },
+      usage: {
+        inputTokens: { total: 120, noCache: 0, cacheRead: 120, cacheWrite: 0 },
+        outputTokens: { total: 30, text: 20, reasoning: 10 },
+      },
+      providerMetadata: { agy: { usage: { input: 50, output: 20, reasoning: 10, cache: { read: 180, write: 7 } } } },
+    });
+  });
+
+  test("generate forwards uncapped usage only when the agent reports it", () => {
+    expect(results.accounting.generated).toEqual({
+      usage: {
+        inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 149, text: 149, reasoning: 0 },
+      },
+      providerMetadata: { agy: { usage: { input: 10, output: 175, reasoning: 25, cache: { read: 0, write: 0 } } } },
+    });
+    expect(results.accounting.missing).toEqual({
+      usage: { inputTokens: { total: 150, noCache: 150 }, outputTokens: {} },
+    });
+  });
+
   test("answers a waiting call in the same agy process", () => {
     expect(results.live).toEqual({
       first: parked,

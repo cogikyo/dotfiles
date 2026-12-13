@@ -213,6 +213,50 @@ test("counts only assistant rows, including ones with no tokens or cost", () => 
   ]);
 });
 
+test("prices agy native usage once without counting context snapshots or changing other providers", () => {
+  const model = { id: "gemini-4-neon", providerID: "agy" };
+  const native = { usage: { input: 50, output: 20, reasoning: 10, cache: { read: 180, write: 7 } } };
+  seed(({ session, message }) => {
+    session("ses_old");
+    session("ses_turn");
+    message("ses_old", now - 2 * hour, { model, tokens: { input: 5000 } });
+    message("ses_old", now - 2 * hour, {
+      model,
+      tokens: { input: 6000 },
+      native: { usage: { input: "100", output: -1, reasoning: true, cache: { read: "400", write: null } } },
+    });
+    message("ses_turn", now - hour, { model, tokens: { input: 90 }, finish: "tool-calls" });
+    message("ses_turn", now, { model, tokens: { cache: { read: 120 }, output: 20, reasoning: 10 }, native });
+    message("ses_old", now - 3 * day, { model: { ...model, providerID: "gemini" }, tokens: { input: 7000 } });
+    message("ses_turn", now - 2 * day, {
+      model: { ...model, providerID: "google-ai-plan" },
+      tokens: { input: 2 },
+      native,
+    });
+  });
+  const reported = {
+    input_tokens: 50,
+    output_tokens: 20,
+    reasoning_tokens: 10,
+    cache_read_tokens: 180,
+    cache_write_tokens: 7,
+    estimate_usd: 0.000627,
+    unpriced_tokens: 7,
+  };
+  const agy = { ...reported, sessions: 2, subagents: 0, steps: 4, cost_usd: 0 };
+  const result = stats();
+  expect(result.hourly.at(-1)).toEqual(reported);
+  for (const slot of result.hourly.slice(-3, -1))
+    expect(slot).toMatchObject({ input_tokens: 0, estimate_usd: 0, unpriced_tokens: 0 });
+  expect(result.windows[0].totals).toEqual(agy);
+  expect(result.windows[1].providers).toEqual([
+    { provider_id: "agy", ...agy },
+    expect.objectContaining({ provider_id: "gemini", sessions: 1, steps: 1, input_tokens: 0, estimate_usd: 0 }),
+    expect.objectContaining({ provider_id: "google-ai-plan", steps: 1, input_tokens: 2, estimate_usd: 0.000006 }),
+  ]);
+  expect(result.windows[1].totals).toEqual({ ...agy, steps: 6, input_tokens: 52, estimate_usd: 0.000633 });
+});
+
 test("ignores non-positive or non-numeric amounts and skips corrupt rows", () => {
   seed(({ session, message }) => {
     session("ses_a");

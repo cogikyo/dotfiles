@@ -2,7 +2,7 @@ import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { LanguageModelV3Prompt, LanguageModelV3StreamPart } from "@ai-sdk/provider";
 import { Agy, type Setup } from "../model.ts";
-import { Session } from "../session.ts";
+import { Session, type Usage } from "../session.ts";
 import { turns, type Turn } from "../turn.ts";
 
 type Entry = { pid: number; event: string; detail?: unknown };
@@ -161,6 +161,45 @@ async function live() {
   return { first: shown(first), second: shown(second), processes: pids().length, registry: [...turns().keys()] };
 }
 
+async function accounting() {
+  const id = lane("accounting");
+  const model = agent(id, "park");
+  const reports: (Usage | undefined)[] = [
+    { inputTokens: 30, outputTokens: 12, thoughtTokens: 4, cachedReadTokens: 80, cachedWriteTokens: 3 },
+    undefined,
+    { inputTokens: 20, outputTokens: 18, thoughtTokens: 6, cachedReadTokens: 100, cachedWriteTokens: 4 },
+  ];
+  const original = Session.open.bind(Session);
+  Session.open = async (start, sink) => {
+    const session = await original(start, sink);
+    const prompt = session.prompt.bind(session);
+    session.prompt = async (blocks) => {
+      sink.update({ sessionUpdate: "usage_update", used: 90 });
+      const result = await prompt(blocks);
+      sink.update({ sessionUpdate: "usage_update", used: 150 });
+      return { ...result, usage: reports.shift() };
+    };
+    return session;
+  };
+  try {
+    const first = await step(model, id, [system, ask]);
+    parked(id).gate.take = () => (reports.length ? ["refused"] : []);
+    const second = await step(model, id, answered(first.parts, "workflow ok"));
+    const prompt = [{ role: "user" as const, content: [{ type: "text" as const, text: "echo" }] }];
+    reports.push({ inputTokens: 10, outputTokens: 200, thoughtTokens: 25 });
+    const generated = await model.doGenerate({ prompt });
+    const missing = await model.doGenerate({ prompt });
+    return {
+      pause: first.parts.find((part) => part.type === "finish"),
+      final: second.parts.find((part) => part.type === "finish"),
+      generated: { usage: generated.usage, providerMetadata: generated.providerMetadata },
+      missing: { usage: missing.usage, providerMetadata: missing.providerMetadata },
+    };
+  } finally {
+    Session.open = original;
+  }
+}
+
 async function forward() {
   const id = lane("forward");
   const model = agent(id, "park");
@@ -241,6 +280,7 @@ async function double() {
 
 const results = {
   live: await live(),
+  accounting: await accounting(),
   forward: await forward(),
   reverse: await reverse(),
   settle: await settle(),
