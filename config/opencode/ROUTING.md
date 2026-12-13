@@ -78,9 +78,9 @@ Each model's first line sets its default effort; Effort and Agents say when to l
    - **Weakness:** slow, and it scores well below the main seats.
      - It runs only beside another seat.
 
-10. **Grok 4.7**, `xai/grok-4.7`
-    - **`x` tool only:** it powers X search and never runs as a child's model.
-      - Web scouts and verifiers call `x` inside their own run, like a small subagent.
+10. **Grok 4.7**, `cursor/grok-4.7` or `xai/grok-4.7`
+    - **Default:** `high`. Use it directly only on councils.
+    - For X search, web scouts and verifiers call `x` instead of running on Grok.
       - When xAI is capped, tell web scouts to skip `x`.
 
 ## Effort
@@ -336,6 +336,9 @@ One seat is the default: it can cover several concerns with one read and one rep
 - **Councils** usually run on request.
   - Suggesting one is fine when a call would really benefit.
   - Give models from different providers the same brief and baseline, blind to each other.
+  - Include Grok 4.7 often when there's room for another perspective.
+    - Prefer Cursor when its `C` pool has spare capacity, otherwise use xAI if available.
+    - The two providers offer the same model, so give Grok one seat.
   - In the synthesis, name the seat behind each finding and say whether it held.
   - Keep material dissent, and pass the seats to the decider as picks on a critical call.
 - **Cheap extra seats:** GLM 5.4 on code or DeepSeek on web can widen a critical scout or review.
@@ -381,7 +384,8 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
   - Past 90% used, route Neon and Hydrogen work to another seat, Astra first for reviews.
   - Nothing enforces the reserve: a launch fails only once a Gemini window caps.
   - The user can lift it by asking for Gemini.
-- **Cursor:** its small Opus and Sonnet pool suits short, bounded jobs.
+- **Cursor:** the launcher checks `C` (Auto) for Grok and `O` for Opus and Sonnet.
+  - The small `O` pool suits short, bounded jobs.
 - Check `usage_status` before a launch outside `claude` and `cursor`.
 - **Keep usage out of replies:** the plugins switch accounts, and the user already sees usage.
   - Mention a cap only when no fit model is left and the work has to stop.
