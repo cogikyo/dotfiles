@@ -4,15 +4,19 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { Plugin } from "@opencode/plugin";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { type Ledger, flat } from "../mail/mail.ts";
-import { ledger as readLedger, opened, sessions } from "../mail/store.ts";
-import { tag } from "../sessions/tags.ts";
+import { ledger as readLedger, opened } from "../mail/store.ts";
+import { MAX_CHARS } from "../retitle/case.ts";
+import { Park } from "../sessions/park.ts";
+import { conceal, type Link } from "../sessions/query.ts";
+import { split, tag } from "../sessions/tags.ts";
 import { children, fact } from "../workflow/progress.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { status } from "../workflow/state.ts";
 import { render } from "./checkpoint.ts";
 import { history } from "./history.ts";
+import type { Root } from "./peers.ts";
 
 const run = promisify(execFile);
 const LINES = 200;
@@ -151,12 +155,13 @@ export async function build(
       return `Unavailable: ${error instanceof Error ? error.message : JSON.stringify(error)}`;
     });
   const at = Date.now();
-  const [entries, flow, openLanes, scheduled, mail, repo, standingNotes] = await Promise.all([
+  const [entries, flow, openLanes, scheduled, mail, sessions, repo, standingNotes] = await Promise.all([
     section("history", async () => history(sessionID, file)),
     section("workflow", () => tracked(ctx, sessionID)),
     section("lanes", () => lanes(ctx, sessionID)),
     section("automations", async () => automations(sessionID, file)),
-    section("mail", async () => screened(readLedger(sessionID, file), file)),
+    section("mail", async () => readLedger(sessionID, file)),
+    section("sessions", async () => inventory(file)),
     section("git", async () => git((await ctx.session.get({ sessionID })).location.directory)),
     section("standing", () => notes(sessionID)),
   ]);
@@ -166,7 +171,8 @@ export async function build(
     workflow: flow,
     lanes: openLanes,
     automations: scheduled,
-    mail,
+    mail: typeof sessions === "string" ? sessions : screened(mail, sessions.hidden),
+    roots: typeof sessions === "string" ? sessions : sessions.roots,
     git: repo,
     history: entries,
     notes: standingNotes,
@@ -214,16 +220,34 @@ export async function lanes(ctx: Context, sessionID: string) {
   ].join("\n");
 }
 
-export function screened(ledger: Ledger, file: string): Ledger {
-  const refused = new Set(
-    sessions(file)
-      .filter((session) => tag(session.title ?? undefined)?.flags.includes("refusals"))
-      .map((session) => session.id),
-  );
+type Session = Link & { active: number; park: string | null };
+const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Park));
+const links = `
+  SELECT id, parent_id AS parent, fork_session_id AS fork, title,
+    parent_id IS NULL AND time_archived IS NULL AND
+      iif(json_valid(metadata), json_type(metadata, '$.closed') IS NULL, metadata IS NULL) AS active,
+    iif(parent_id IS NULL AND json_valid(metadata), metadata -> '$.park', NULL) AS park
+  FROM session_v2`;
+
+function inventory(file: string) {
+  const sessions = opened(file, (db) => db.query<Session, []>(links).all());
+  const hidden = conceal(sessions);
+  const roots = new Map<string, Root>();
+  for (const { id, active, title, park } of sessions) {
+    if (!active || hidden.has(id) || id.startsWith("ses_aut_") || tag(title ?? undefined)?.state) continue;
+    const wake = park ? Option.getOrUndefined(decode(park))?.wake : undefined;
+    const name = short(split(title ?? "").plain, MAX_CHARS);
+    roots.set(id, { name, on: wake?.kind === "blocked" ? wake.on : undefined });
+  }
+  return { hidden, roots };
+}
+
+function screened(ledger: Ledger | string, hidden: Set<string>) {
+  if (typeof ledger === "string") return ledger;
   return {
-    ...ledger,
-    received: ledger.received.filter(({ mail }) => !refused.has(mail.from)),
-    sent: ledger.sent.filter(({ mail }) => !refused.has(mail.to)),
+    received: ledger.received.filter(({ mail }) => !hidden.has(mail.from)),
+    sent: ledger.sent.filter(({ mail }) => !hidden.has(mail.to)),
+    unreachable: ledger.unreachable.filter((id) => !hidden.has(id)),
   };
 }
 

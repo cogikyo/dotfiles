@@ -1,7 +1,8 @@
 import { Schema } from "effect";
-import { type Ledger, type Mail, type State, flat, open as outstanding } from "../mail/mail.ts";
+import { type Ledger, type Mail, type Open, type State, flat, open as outstanding } from "../mail/mail.ts";
 import type { Entry } from "./history.ts";
 import type { Automation, Notes } from "./live.ts";
+import { brief, type Root } from "./peers.ts";
 
 const BUDGET = 64_000;
 const MESSAGE = 8_000;
@@ -41,12 +42,15 @@ export function render(facts: {
   lanes: string;
   automations?: readonly Automation[] | string;
   mail: Ledger | string;
+  roots?: ReadonlyMap<string, Root> | string;
   git: string;
   history: readonly Entry[] | string;
   notes: Notes | string;
   hasImages?: boolean;
 }) {
   const found = typeof facts.history === "string" ? facts.history : boundary(facts.history);
+  const pending = typeof facts.mail === "string" ? [] : outstanding(facts.mail);
+  const peers = brief(facts, pending);
   const head = [
     "# Checkpoint",
     `The compact plugin built this checkpoint at ${stamp(facts.at)} from stored session history and live probes, without a model call. Sections are cut only where an omission note says so.`,
@@ -60,7 +64,8 @@ export function render(facts: {
     `## Workflow\n\n${facts.workflow}`,
     `## Lanes\n\n${facts.lanes}`,
     scheduled(facts.automations ?? []),
-    mailbox(facts.mail, anchor(facts.notes, facts.history)),
+    mailbox(facts.mail, anchor(facts.notes, facts.history), pending),
+    ...(peers ? [peers] : []),
     `## Git\n\n${facts.git}`,
   ].join("\n\n");
   if (typeof facts.history === "string")
@@ -191,9 +196,8 @@ function anchor(notes: Notes | string, history: readonly Entry[] | string): Anch
     : { at: 0, what: "the session start" };
 }
 
-function mailbox(ledger: Ledger | string, since: Anchor) {
+function mailbox(ledger: Ledger | string, since: Anchor, pending: readonly Open[]) {
   if (typeof ledger === "string") return `## Mail\n\n${ledger}`;
-  const pending = outstanding(ledger);
   const known = new Set(pending.map((item) => item.mail.id));
   const recent = [
     ...ledger.received.map(({ mail, delivered }) => ({
