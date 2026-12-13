@@ -26,6 +26,12 @@ export const api = Rpc.define({
       input: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: Schema.String })),
       output: Schema.toStandardSchemaV1(State),
     },
+    bindings: {
+      input: Schema.toStandardSchemaV1(
+        Schema.Struct({ roots: Schema.Array(Schema.String).check(Schema.isMaxLength(200)) }),
+      ),
+      output: Schema.toStandardSchemaV1(Schema.Record(Schema.String, Schema.String)),
+    },
   },
   events: { changed: { schema: Schema.toStandardSchemaV1(Schema.Struct({})) } },
 });

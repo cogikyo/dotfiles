@@ -67,10 +67,17 @@ export function harness(seed: Record<string, unknown> = {}) {
   const events = stream();
   const hooks: { context?: (event: ContextEvent) => Promise<void>; after?: (event: AfterEvent) => Promise<void> } = {};
   const tools: { artifact?: ToolDef } = {};
+  const rpc: { bindings?: (input: { roots: readonly string[] }) => Promise<Record<string, string>> } = {};
+  const emitted: string[] = [];
   const ctx = {
     location: { directory: "/repo" },
     storage: storage(kv),
-    rpc: { register: async () => ({ events: { emit: async () => undefined } }) },
+    rpc: {
+      register: async (_api: unknown, handlers: typeof rpc) => {
+        Object.assign(rpc, handlers);
+        return { events: { emit: async (name: string) => void emitted.push(name) } };
+      },
+    },
     session: {
       get: async ({ sessionID }: { sessionID: string }) => sessions.get(sessionID) ?? Promise.reject(notFound()),
       context: async ({ sessionID }: { sessionID: string }) => contexts.get(sessionID) ?? [],
@@ -96,7 +103,7 @@ export function harness(seed: Record<string, unknown> = {}) {
       void dispose?.();
     };
   };
-  return { kv, sessions, contexts, events, hooks, tools, start };
+  return { kv, sessions, contexts, events, hooks, tools, ctx, rpc, emitted, start };
 }
 
 type Harness = ReturnType<typeof harness>;

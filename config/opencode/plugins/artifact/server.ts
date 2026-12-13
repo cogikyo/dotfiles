@@ -23,6 +23,8 @@ const Name = Schema.String.annotate({
   ),
 );
 
+const validName = Schema.is(Name);
+
 const web = (value: string) => /^https?:\/\//u.test(value) && URL.canParse(value);
 
 const Link = Schema.Trim.check(
@@ -259,6 +261,15 @@ export default Plugin.define({
       state: async ({ sessionID }) => {
         const artifact = await view(sessionID);
         return artifact ? { artifact } : {};
+      },
+      bindings: async ({ roots }) => {
+        const entries = await Promise.all(
+          Array.from(new Set(roots), async (root) => {
+            const name = await kv.bound(root);
+            if (validName(name) && (await kv.record(name))) return [root, name] as const;
+          }),
+        );
+        return Object.fromEntries(entries.filter((entry) => entry !== undefined));
       },
     });
 
