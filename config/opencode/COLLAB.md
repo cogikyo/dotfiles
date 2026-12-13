@@ -236,6 +236,24 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 
 ## Context continuity
 
+**Milestone coordinator**
+
+- At planning or handoff, consider a coordinator only for an **explicitly named milestone**.
+  - Verify what each of 2+ independent active roots must do for a shared handoff still needing coordination.
+  - Prefer assigned Owners, but include unassigned domain or repo sessions with evidence.
+  - Don't infer roles or need from titles, shared links, broadcasts, wake counts or waits.
+- **Skip** if context shows someone already coordinating, even informally, or a prior offer or decline.
+- Check `tools.opencode.sessions` (`query: "sql"`) across **all visible projects**.
+  - Filter `session_v2` in SQL for valid JSON metadata containing `sessionRole` before paging.
+  - Page all matches by ID with `offset` before concluding none visible. Skip if incomplete.
+  - Exclude children, `ses_aut_` IDs, archived rows, `metadata.closed` and closed, archived or research tags.
+  - For every role, including Owner, require a valid assignment with `root` equal to the row ID.
+  - Skip the suggestion if a `coordinator` scope matches, ignoring case and trailing `PM`.
+- **Suggest once in chat**: `<MILESTONE> PM`, each participant's status and the unresolved handoff.
+  - Point to `/role` on a suitable existing session, preferably unassigned, since it replaces any role.
+  - Or suggest `/role` in a new `spinoff`, which needs the user's explicit yes even under Drive.
+  - The suggestion triggers no action, prompt or approval change. Continue approved work.
+
 **Mail**
 
 - Use **`mail`** for cross-session handoffs in three sentences: problem, solution/gap, action.

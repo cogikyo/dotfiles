@@ -126,24 +126,3 @@ export function preview(session: Session, saved?: unknown, label?: string) {
     naming: naming(assignment, session.title ?? "", label),
   };
 }
-
-type Work =
-  | { kind: "task" | "broadcast" | "overlap" | "activity" }
-  | { kind: "milestone"; scope: string; owners: readonly string[]; handoff?: string };
-
-export function suggestCoordinator(work: Work, assignments: readonly Assignment[]) {
-  if (work.kind !== "milestone" || !milestone(work.scope) || !work.handoff?.trim())
-    return { suggestion: null, reason: "No milestone needs a shared handoff." };
-  const scope = milestone(work.scope);
-  const owners = new Set<string>();
-  for (const assignment of assignments) {
-    if (assignment.role === "coordinator" && milestone(assignment.scope).toLowerCase() === scope.toLowerCase())
-      return { suggestion: null, reason: `${assignment.root} already coordinates ${scope}.` };
-    if (assignment.role === "owner" && work.owners.includes(assignment.root)) owners.add(assignment.root);
-  }
-  if (owners.size < 2) return { suggestion: null, reason: "Fewer than two independent owners need the handoff." };
-  return {
-    suggestion: { role: "coordinator", scope } as const,
-    reason: `${owners.size} owners need a shared handoff for ${scope}: ${work.handoff}`,
-  };
-}
