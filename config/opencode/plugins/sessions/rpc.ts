@@ -1,5 +1,6 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { Schema } from "effect";
+import { RootID } from "../drive/rpc.ts";
 import { Assignment } from "./roles.ts";
 
 export const limits = [
@@ -19,6 +20,9 @@ export const limit = (error: { readonly type: string }) => set.has(error.type);
 
 export const Limit = Schema.Struct({ sessionID: Schema.String, root: Schema.String, waiting: Schema.Boolean });
 export type Limit = typeof Limit.Type;
+
+const Wait = Schema.Struct({ id: RootID, on: RootID });
+export type Wait = typeof Wait.Type;
 
 const Pick = Schema.Struct({
   providerID: Schema.String,
@@ -100,6 +104,10 @@ export const api = Rpc.define({
     limited: {
       input: Schema.toStandardSchemaV1(Schema.Struct({ roots: Schema.Array(Schema.String) })),
       output: Schema.toStandardSchemaV1(Schema.Array(Limit)),
+    },
+    waits: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({})),
+      output: Schema.toStandardSchemaV1(Schema.Array(Wait).check(Schema.isMaxLength(1000))),
     },
     models: {
       input: Schema.toStandardSchemaV1(Schema.Struct({})),

@@ -1,10 +1,11 @@
 import path from "node:path";
-import type { DialogSelectOption } from "@opencode/plugin/tui/context";
+import type { DialogSelectOption, DialogSelectOptions } from "@opencode/plugin/tui/context";
 import { createEffect, createMemo, createRoot, createSignal, onCleanup } from "solid-js";
 import { desks, show, type Desks } from "../hyprd/open.ts";
 import { colors, pressure } from "../statusline/palette.ts";
 import { flows } from "./flows.ts";
-import { glyph, label, parked, tone } from "./park.ts";
+import { browse, links } from "./links.ts";
+import { glyph, label, parked, tone, type Park } from "./park.ts";
 import { pending } from "./pending.ts";
 import {
   inbox,
@@ -98,7 +99,7 @@ function seats(context: Context, fallback: Rank, loading: Promise<void>, directo
   };
 }
 
-function place(context: Context, session: Session) {
+function place(context: Context, session: Session, count: number) {
   const project = context.data.project.get(session.projectID);
   const name = projectName(project);
   const directory = session.location.directory;
@@ -107,10 +108,16 @@ function place(context: Context, session: Session) {
     name && directory !== project?.canonical && name.toLowerCase() !== base.toLowerCase()
       ? `${name} · ${base}`
       : name || base;
-  const shown = label.length > 30 ? `${label.slice(0, 29)}…` : label;
+  const waiting = count ? `${count} waiting · ` : "";
+  const shown = waiting
+    ? Bun.sliceAnsi(label, 0, 30 - waiting.length, "…")
+    : label.length > 30
+      ? `${label.slice(0, 29)}…`
+      : label;
   return {
     searchText: `${session.id} ${directory}`,
-    footer: `${shown ? `${shown} · ` : ""}${timeAgo(session.time.updated)}`,
+    footer: `${waiting}${shown ? `${shown} · ` : ""}${timeAgo(session.time.updated)}`,
+    waiting: !!count,
   };
 }
 
@@ -209,7 +216,6 @@ export async function open(picker: Picker, kind: Kind) {
       if (!scope || session.location.directory !== scope.directory) return false;
       return !scope.projectID || session.projectID === scope.projectID;
     };
-    const footer: (context: Context, session: Session) => Footer = here ? local : place;
     const all = () => sessions(context, source.loaded());
     const find = (sessionID: string) => all().find((session) => session.id === sessionID);
     const loading = source.load();
@@ -219,6 +225,15 @@ export async function open(picker: Picker, kind: Kind) {
     void context.data.project.sync().catch(() => undefined);
     const list = createMemo(() => all().filter(scoped));
     const live = createMemo(() => list().filter((session) => !tag(session.title)?.state));
+    const linked = here ? undefined : links(context, () => live(), source.load);
+    const count = (id: string) => linked?.()?.counts.get(id) ?? 0;
+    const search = (id: string, { wake, why }: Park) => {
+      if (wake.kind !== "blocked") return `${label(wake)} ${why}`;
+      const data = linked?.();
+      const peer = here ? find(wake.on) : data?.on.get(id) === wake.on && data.roots.get(wake.on);
+      if (!here && !peer) return "blocked";
+      return `${label(wake, peer ? title(peer) : undefined)} ${why}`;
+    };
     const seated = here
       ? undefined
       : seats(context, fallback, loading, () => live().map((session) => session.location.directory));
@@ -240,10 +255,11 @@ export async function open(picker: Picker, kind: Kind) {
       session: Session,
       more: Partial<Pick<Footer, "footerColor" | "step" | "tag">> & { mark?: string; search?: string } = {},
     ): Option<string> => {
-      const note = footer(context, session);
+      const note: Footer = here ? local(context, session) : place(context, session, count(session.id));
       return {
         ...row(context, session, session.id === current, {
           footer: more.mark ? `${more.mark} · ${note.footer}` : note.footer,
+          waiting: note.waiting,
           footerColor: more.footerColor,
           step: more.step,
           tag: more.tag,
@@ -266,11 +282,9 @@ export async function open(picker: Picker, kind: Kind) {
       const more = (group: Group, session: Session) => {
         const park = parked(session.metadata);
         if (park && (group === "Parked" || (group === "Waiting" && !needs(session.id)))) {
-          const peer = park.wake.kind === "blocked" ? find(park.wake.on) : undefined;
-          const text = label(park.wake, peer && title(peer));
           return {
             tag: { text: glyph(park.wake), color: colors[tone[park.wake.kind]] },
-            search: `${text} ${park.why}`,
+            search: search(session.id, park),
           };
         }
         const flow = marker(session.id);
@@ -290,7 +304,10 @@ export async function open(picker: Picker, kind: Kind) {
       return [
         ...groups.flatMap((group) => {
           const ranked = order(sorted.get(group) ?? [], by);
-          const listed = group === "Waiting" ? ranked.toSorted((a, b) => weight(a) - weight(b)) : ranked;
+          const listed =
+            group === "Waiting"
+              ? ranked.toSorted((a, b) => weight(a) - weight(b) || count(b.id) - count(a.id))
+              : ranked;
           return listed.map((session) => option(group, session, more(group, session)));
         }),
         ...closed.toSorted((a, b) => b.time.updated - a.time.updated).map((session) => option("Closed", session)),
@@ -302,7 +319,7 @@ export async function open(picker: Picker, kind: Kind) {
       if (first?.category === "Waiting") return first.value;
       return options().some(({ value }) => value === held) ? held : (first?.value ?? held);
     }, current ?? "");
-    const selected = context.ui.dialog.select<string>({
+    const menu: DialogSelectOptions<string> = {
       get title() {
         if (!here) return "Open";
         const projectID = here()?.projectID;
@@ -318,8 +335,9 @@ export async function open(picker: Picker, kind: Kind) {
         return focus();
       },
       actions: here ? edits(picker, find) : undefined,
-    });
-    context.ui.dialog.set({ size: "large" });
+    };
+    const selected = linked ? browse(picker, menu, linked) : context.ui.dialog.select(menu);
+    if (here) context.ui.dialog.set({ size: "large" });
     return [selected, dispose, find] as const;
   });
   const sessionID = await pick;

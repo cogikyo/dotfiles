@@ -4,13 +4,12 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { Plugin } from "@opencode/plugin";
-import { Option, Schema } from "effect";
+import { Schema } from "effect";
 import { type Ledger, flat } from "../mail/mail.ts";
 import { ledger as readLedger, opened } from "../mail/store.ts";
 import { MAX_CHARS } from "../retitle/case.ts";
-import { Park } from "../sessions/park.ts";
-import { conceal, type Link } from "../sessions/query.ts";
-import { split, tag } from "../sessions/tags.ts";
+import { inventory } from "../sessions/inventory.ts";
+import { split } from "../sessions/tags.ts";
 import { children, fact } from "../workflow/progress.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { status } from "../workflow/state.ts";
@@ -161,7 +160,7 @@ export async function build(
     section("lanes", () => lanes(ctx, sessionID)),
     section("automations", async () => automations(sessionID, file)),
     section("mail", async () => readLedger(sessionID, file)),
-    section("sessions", async () => inventory(file)),
+    section("sessions", async () => peers(file)),
     section("git", async () => git((await ctx.session.get({ sessionID })).location.directory)),
     section("standing", () => notes(sessionID)),
   ]);
@@ -220,24 +219,12 @@ export async function lanes(ctx: Context, sessionID: string) {
   ].join("\n");
 }
 
-type Session = Link & { active: number; park: string | null };
-const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Park));
-const links = `
-  SELECT id, parent_id AS parent, fork_session_id AS fork, title,
-    parent_id IS NULL AND time_archived IS NULL AND
-      iif(json_valid(metadata), json_type(metadata, '$.closed') IS NULL, metadata IS NULL) AS active,
-    iif(parent_id IS NULL AND json_valid(metadata), metadata -> '$.park', NULL) AS park
-  FROM session_v2`;
-
-function inventory(file: string) {
-  const sessions = opened(file, (db) => db.query<Session, []>(links).all());
-  const hidden = conceal(sessions);
+function peers(file: string) {
+  const { hidden, roots: visible } = inventory(file);
   const roots = new Map<string, Root>();
-  for (const { id, active, title, park } of sessions) {
-    if (!active || hidden.has(id) || id.startsWith("ses_aut_") || tag(title ?? undefined)?.state) continue;
-    const wake = park ? Option.getOrUndefined(decode(park))?.wake : undefined;
+  for (const [id, { title, on }] of visible) {
     const name = short(split(title ?? "").plain, MAX_CHARS);
-    roots.set(id, { name, on: wake?.kind === "blocked" ? wake.on : undefined });
+    roots.set(id, { name, on });
   }
   return { hidden, roots };
 }

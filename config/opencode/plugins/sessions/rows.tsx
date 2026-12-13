@@ -39,6 +39,7 @@ export type Option<Value> = Omit<DialogSelectOption<Value>, "footer"> & {
 
 export type Footer = {
   readonly footer: string;
+  readonly waiting?: boolean;
   readonly footerColor?: RGBA;
   readonly searchText?: string;
   readonly step?: boolean;
@@ -244,11 +245,12 @@ function Mark(props: {
 }
 
 function fit(text: string, note: Footer, width: number, marks: { role?: string; mail: boolean; capped: boolean }) {
-  const line = marks.role ? Math.min(LINE_WIDTH, width - 11) : LINE_WIDTH;
-  const footer = marks.role ? Bun.stringWidth(note.footer) : note.footer.length;
-  const available = marks.role || marks.capped ? Math.min(TITLE_WIDTH, line - footer) : TITLE_WIDTH;
+  const measured = marks.role || note.waiting;
+  const line = measured ? Math.min(LINE_WIDTH, width - 11) : LINE_WIDTH;
+  const footer = measured ? Bun.stringWidth(note.footer) : note.footer.length;
+  const available = measured || marks.capped ? Math.min(TITLE_WIDTH, line - footer) : TITLE_WIDTH;
   const room = available - (marks.mail ? 2 : 0) - (note.tag ? 2 : 0) - (marks.capped ? LIMITED.length + 1 : 0);
-  if (marks.role) return Bun.sliceAnsi(text, 0, Math.max(1, room - 2), "…");
+  if (measured) return Bun.sliceAnsi(text, 0, Math.max(1, room - (marks.role ? 2 : 0)), "…");
   return text.length > room ? `${text.slice(0, room - 1)}…` : text;
 }
 

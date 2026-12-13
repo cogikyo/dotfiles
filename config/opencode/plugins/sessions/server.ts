@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { read } from "../mail/mail.ts";
 import { located, opened } from "../mail/store.ts";
 import { measure } from "./context.ts";
+import { waits } from "./inventory.ts";
 import { catalog, models, select, setModel } from "./model.ts";
 import { Asked, kinds, line, Park, parked } from "./park.ts";
 import { recovery, terminal } from "./recovery.ts";
@@ -276,6 +277,7 @@ export default Plugin.define({
           return true;
         }),
       limited: async ({ roots }) => limited(store, roots),
+      waits: async () => waits(store),
       catalog: () => catalog(ctx),
       models: () => models(ctx),
       setModel: (input, context) => setModel(ctx, store, input, context),
