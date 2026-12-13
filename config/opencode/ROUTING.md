@@ -11,7 +11,9 @@ Roughly ordered by the user's current trust and preference, which changes often.
 Each model's first line sets its default effort; Effort and Agents say when to leave it.
 
 1. **Astra**, `openai/gpt-6.3-astra`
-   - **Default:** `high`.
+   - **Default:** `high` for delegated work, `xhigh` when Astra orchestrates.
+     - Use `medium` for well-specified patches or docs that reconcile multiple sources.
+     - Try `low` for short, well-defined prose edits.
    - Our strongest model and first choice to orchestrate.
    - Especially good at design and at problems other models struggle to solve.
 
