@@ -4,8 +4,9 @@ import type { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Effect, Exit, Option, Predicate, Schema, Scope } from "effect";
 import * as store from "../mail/store.ts";
+import { api as workflow } from "../workflow/rpc.ts";
 import { asked } from "./asked.ts";
-import { marker, review } from "./check.ts";
+import { exempt, marker, review, type Turn } from "./check.ts";
 import { api } from "./rpc.ts";
 
 const WITHDRAWN =
@@ -20,11 +21,13 @@ const DISMISSED =
   "The user closed the form without answering; no answer was recorded, and none is promised in chat. Do not re-ask on this alone. If they return to the decision or later work still waits on it, ask or decide as usual, unless they declined, deferred, or chose to answer in chat. A dismissed live-check verdict still waits for their chat reply.";
 
 const CHECK = [
-  "Ask check: your last reply may leave an answer or approval waiting on the user in chat text, where the session looks idle. Before the turn ends:",
-  "- If nothing waits on the user, a handoff is underway, a review of finished work waits on a ready `you` step in the stored workflow (approvals and live checks still use `question`), or they answered, declined, deferred, or chose chat, continue or end without repeating the ask. A dismissed live-check verdict counts as choosing chat.",
+  "Ask check: before going idle, check your last reply and any ready `you` steps in the active workflow. A status or workflow marker cannot replace a question.",
+  "- Handle newer input first. Honor answers, dismissals, declines, deferrals, chat choices, and manual handoffs without asking again. A dismissed live-check verdict waits for chat.",
+  "- Check what still needs an answer. A form answer settles only what it covers. Ready for a live check is not its verdict.",
+  "- If nothing needs the user, continue approved work or finish without asking. Update the workflow to match.",
   "- Otherwise, if the decision meets a `verify/decide` trigger and a packet would help, launch the decider; your drive line and approval limits still apply.",
-  "- Otherwise, call `question`, or `terminal` for a step that needs their keyboard.",
-  "Handle any other input that arrived with this note first. This note approves nothing and comes once per turn.",
+  "- Otherwise, call `question` now, including for review of finished work or confirmation they reviewed it. Make the question answerable days later: name what to review, where to find it, and what the answer decides. Use `terminal` for a step that needs their keyboard.",
+  "This internal check approves nothing. Do not ask for permission just to continue approved work.",
 ].join("\n");
 
 const inbox = "SELECT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1) AS pending";
@@ -138,6 +141,33 @@ const hasRecommended = (messages: readonly SessionMessage.Info[]) =>
 
 const queued = new Map<string, Queued>();
 
+const check = (ctx: Plugin.Context, file: string, session: Session.Info, background: Turn["background"]) =>
+  Effect.gen(function* () {
+    if (exempt(session)) return;
+    const sessionID = session.id;
+    const messages = yield* ctx.session.context({ sessionID }).pipe(Effect.orDie);
+    const state = yield* Effect.suspend(() => ctx.rpc(workflow).state({ sessionID })).pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logError("question: workflow state failed", cause).pipe(Effect.as(undefined)),
+      ),
+    );
+    const verdict = review({ sessionID, session, messages, background, flow: state?.flow });
+    if (verdict.action === "skip") return;
+    const { messageID } = verdict;
+    if (verdict.action === "warn")
+      return yield* Effect.logWarning("question: unresolved handoff after its check", { sessionID, messageID });
+    if (yield* pending(file, sessionID)) return;
+    yield* ctx.session.synthetic({
+      sessionID,
+      text: verdict.steps ? `Ready \`you\` steps: ${verdict.steps.join(", ")}.\n${CHECK}` : CHECK,
+      description: "Ask check",
+      metadata: { ...marker, messageID },
+      resume: false,
+    });
+  });
+
 export default Plugin.define({
   id: "question",
   effect: (ctx) =>
@@ -224,36 +254,17 @@ export default Plugin.define({
         });
       });
 
-      const nudge = (sessionID: Session.ID, messageID: string) =>
+      yield* ctx.session.hook("experimental.idle", ({ sessionID, background }) =>
         alone(
           sessionID,
           Effect.gen(function* () {
-            if (yield* pending(file, sessionID)) return;
-            yield* ctx.session.synthetic({
-              sessionID,
-              text: CHECK,
-              description: "Ask check",
-              metadata: { ...marker, messageID },
-              resume: false,
-            });
+            const entry = queued.get(sessionID);
+            queued.delete(sessionID);
+            const session = yield* ctx.session.get({ sessionID }).pipe(Effect.orDie);
+            if (entry && current(entry, session.time)) return yield* open(entry);
+            yield* check(ctx, file, session, background);
           }),
-        );
-
-      yield* ctx.session.hook("experimental.idle", ({ sessionID, background }) =>
-        Effect.gen(function* () {
-          const entry = queued.get(sessionID);
-          queued.delete(sessionID);
-          const session = yield* ctx.session.get({ sessionID }).pipe(Effect.orDie);
-          if (entry && current(entry, session.time)) return yield* open(entry);
-          const messages = yield* ctx.session.context({ sessionID }).pipe(Effect.orDie);
-          const verdict = review({ sessionID, session, messages, background });
-          if (verdict.action === "warn")
-            return yield* Effect.logWarning("question: text ask left after its check", {
-              sessionID,
-              messageID: verdict.messageID,
-            });
-          if (verdict.action === "nudge") yield* nudge(sessionID, verdict.messageID);
-        }).pipe(
+        ).pipe(
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError("question: idle hook failed", cause),
           ),

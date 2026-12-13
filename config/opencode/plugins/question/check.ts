@@ -1,4 +1,7 @@
+import { parked } from "../sessions/park.ts";
 import { tag } from "../sessions/tags.ts";
+import { parse, type Step } from "../workflow/parse.ts";
+import { ready, type Flow } from "../workflow/state.ts";
 
 export const marker = { source: "question", state: "check" } as const;
 
@@ -12,6 +15,7 @@ type Part = {
   readonly native?: { readonly metadata?: Readonly<Record<string, unknown>> };
   readonly state?: {
     readonly status: string;
+    readonly input?: unknown;
     readonly content?: readonly { readonly type: string; readonly text?: string }[];
     readonly metadata?: Readonly<Record<string, unknown>>;
   };
@@ -32,13 +36,18 @@ export type Turn = {
   readonly session: {
     readonly parentID?: string;
     readonly title?: string;
+    readonly metadata?: Readonly<Record<string, unknown>>;
     readonly time?: { readonly archived?: unknown };
   };
+  readonly flow?: Flow;
   readonly messages: readonly Message[];
   readonly background: readonly Background[];
 };
 
-export type Verdict = { readonly action: "skip" } | { readonly action: "nudge" | "warn"; readonly messageID: string };
+export type Verdict =
+  | { readonly action: "skip" }
+  | { readonly action: "nudge"; readonly messageID: string; readonly steps?: readonly number[] }
+  | { readonly action: "warn"; readonly messageID: string };
 
 const skip: Verdict = { action: "skip" };
 
@@ -85,17 +94,53 @@ function choice(part: Part) {
 
 const handedOff = (message: Message) => (message.content ?? []).some((part) => choice(part) === "manual");
 
-const checked = (message: Message | undefined) =>
-  message?.type === "synthetic" &&
-  message.metadata?.source === marker.source &&
-  message.metadata.state === marker.state;
+const outcome = (message: Message | undefined) =>
+  message?.type === "synthetic" && message.metadata?.source === marker.source ? message.metadata.state : undefined;
 
-function exempt(session: Turn["session"]) {
-  const state = tag(session.title)?.state;
-  return !!session.parentID || session.time?.archived !== undefined || state === "closed" || state === "archived";
+const fromUser = (message: Message) =>
+  (message.type === "user" && !message.metadata?.automation) || outcome(message) === "answered";
+
+const includes = (list: unknown, n: number) => Array.isArray(list) && list.includes(n);
+
+function released(part: Part, step: Step, diff: Flow["diff"]) {
+  if (part.name !== "workflow" && part.name !== "mcp_opencode_workflow") return false;
+  if (part.state?.status !== "completed") return false;
+  const { input } = part.state;
+  if (typeof input !== "object" || input === null) return false;
+  if ("start" in input && (!diff || diff.added.includes(step.n) || diff.changed.some(({ n }) => n === step.n)))
+    return true;
+  if ("repair" in input && includes(input.repair, step.n)) return true;
+  return step.after.some(
+    (n) => ("done" in input && includes(input.done, n)) || ("skip" in input && includes(input.skip, n)),
+  );
 }
 
-export function review({ sessionID, session, messages, background }: Turn): Verdict {
+function outstanding(flow: Flow | undefined, turn: readonly Message[]) {
+  if (flow?.status !== "active") return [];
+  const { steps } = parse(flow.source);
+  const open = new Set(ready(flow, steps));
+  const decisions = steps.filter((step) => step.owner.kind === "you" && open.has(step.n));
+  if (!decisions.length) return [];
+  const hold = turn.findLastIndex((message) => handedOff(message) || outcome(message) === "dismissed");
+  if (hold < 0 && fromUser(turn[0])) return decisions.map(({ n }) => n);
+  const work = turn.slice(hold + 1).flatMap((message) => message.content ?? []);
+  return decisions.filter((step) => work.some((part) => released(part, step, flow.diff))).map(({ n }) => n);
+}
+
+const checked = (message: Message | undefined) => outcome(message) === marker.state;
+
+export function exempt(session: Turn["session"]) {
+  const state = tag(session.title)?.state;
+  return (
+    !!session.parentID ||
+    session.time?.archived !== undefined ||
+    !!parked(session.metadata) ||
+    state === "closed" ||
+    state === "archived"
+  );
+}
+
+export function review({ sessionID, session, messages, background, flow }: Turn): Verdict {
   if (exempt(session)) return skip;
   if (background.some((job) => job.kind === "subagent" && job.sessionID === sessionID && job.agent === DECIDER))
     return skip;
@@ -103,12 +148,14 @@ export function review({ sessionID, session, messages, background }: Turn): Verd
   const start = messages.findLastIndex((message) => message.type === "idle");
   if (start < 0 && messages.some((message) => message.type === "compaction")) return skip;
   const period = messages.slice(start + 1);
-  const input = period.findLastIndex((message) => message.type === "user" || message.type === "synthetic");
-  const response = period.slice(input + 1);
+  const turn = period.slice(Math.max(0, period.findLastIndex(fromUser)));
+  const input = turn.findLastIndex((message) => message.type === "user" || message.type === "synthetic");
+  const response = turn.slice(input + 1);
   const reply = response.findLast((message) => message.type === "assistant");
   if (!reply || reply.agent !== COLLAB) return skip;
-  if (response.some(handedOff)) return skip;
-  if (!waiting(closing(reply))) return skip;
-  if (!period.some(checked)) return { action: "nudge", messageID: reply.id };
-  return checked(period[input]) ? { action: "warn", messageID: reply.id } : skip;
+  if (outcome(turn[input]) === "dismissed" || response.some(handedOff)) return skip;
+  const steps = outstanding(flow, turn);
+  if (!steps.length && !waiting(closing(reply))) return skip;
+  if (!turn.some(checked)) return { action: "nudge", messageID: reply.id, ...(steps.length && { steps }) };
+  return checked(turn[input]) ? { action: "warn", messageID: reply.id } : skip;
 }

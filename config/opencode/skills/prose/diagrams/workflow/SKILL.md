@@ -42,8 +42,16 @@ Size each workflow to the headroom `workflow` reports.
 Judge the actual work: wide, cheap steps can fit where a few deep sequential steps cannot.
 End each workflow at a commit, compaction into the next workflow, a `you` gate, or done.
 Use `you` only when Cullyn has a specific decision to make or action to take.
+
+Before going idle, check which `you` steps are ready in the active workflow.
+Ask through `question` for each outstanding decision, including confirmation that Cullyn reviewed finished work.
+Name what to review, where to find it, and what the answer decides.
+An answer covers only the decision asked about. Check what remains on that step and the others.
+Honor dismissals, declines, deferrals, chat choices, and manual handoffs without asking again.
+
+Continue approved work that needs no answer.
 When the approved work is done and nothing needs Cullyn, end the workflow instead of asking what's next.
-Ongoing sessions can stay idle.
+Ongoing sessions can then stay idle.
 
 Keep ordinary workflows small; add design, review, or verification steps only when they change the result.
 A proposal shows its checks, destructive intent, dependencies, parallel steps, and repair limits.

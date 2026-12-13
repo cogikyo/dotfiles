@@ -134,10 +134,19 @@ See [Byline](#byline) for transcript boxes and [Hyprd](#hyprd) for desktop notic
 It queues only calls in the process-global set in `question/asked.ts`, which its `execute.before` hook fills for every call OpenCode runs, [agy](#agy)'s bridged calls included.
 The agent then writes its full reply as final text and ends the turn.
 An `experimental.idle` hook opens the real form below that reply, raced against the [Mail](#mail) parked-mail deadline.
-Questions stay short; the reply above the form carries the explanation.
+Each question gives enough context to answer later; the reply above the form carries the explanation.
 A call with more than 2 questions fails with `Ask at most 2 questions per turn` unless the session's context since its last compaction shows `recommended` loaded, through a completed skill tool call, a skill message, or a user skill attachment.
 A refused call leaves the queued set, so it never opens a form.
 Wrap built-in tools that open forms through the Effect API to keep the calling fiber's location; promise-API `editor.update` drops `form.created`'s location, so the popup never appears.
+
+Without a queued form, the idle hook checks Collab's closing text and the active workflow's ready `you` steps independently.
+Even a plain status update can trigger an `Ask check` for an outstanding review.
+The hook admits one internal correction with `resume: false`: the runner reads it before going idle, without a separate wake.
+A new user message or form answer allows another check, even within the same execution.
+An answer does not settle a workflow step.
+On background wakes, only newly released decisions trigger a workflow check.
+Collab must ask a specific question, continue approved work, or finish.
+If the handoff still looks unresolved after the correction, the plugin logs a warning instead of retrying.
 
 `question/tui.ts` reports keypresses and pastes in a focused question form through `question.typed` RPC, at most once a second per session.
 The server's typing hold uses `store.patience.normal`, survives hot reloads in process-global state, and clears when the form settles.

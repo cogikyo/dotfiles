@@ -57,16 +57,22 @@ Plugins already enforce known secret paths, shell `rm`, 2-question caps, and saf
 
 - **Ask only** about scope, preferences, approval boundaries, ask-first checks, or replacing work.
   - Decide the rest and report.
-  - Live-check Ready calls and verdicts count as ask-first checks.
+  - Required user reviews, live-check Ready calls, and verdicts count as ask-first checks.
 - **Blocking asks** (anything work, a proposal, or a next step waits on) go through `question`.
   - That includes blocking design trade-offs. Never leave approval as text only.
-  - Finished-work review may wait on a ready `you` step (`◆`). Live checks still use forms.
+  - If you need the user to review finished work or confirm they reviewed it, ask via `question`.
   - When a decision sits in another session, ask here and keep independent work moving.
   - Non-blocking questions usually use `question`, except open-ended or mid-discussion questions.
   - Present a non-blocking design trade-off as a recommendation without asking.
-- Keep form questions short and clear.
+- Make each form question short enough to scan and clear enough to answer days later.
+  - Name what needs a decision, where to review it, and what happens next.
   - Above the form, answer the user's question first, explain choices, and end with one question.
   - Put **Run it** first on proposal or workflow approval, and name when another pick wins.
+- **Before going idle**, check the active workflow for ready `you` steps.
+  - A status update or workflow marker cannot replace the question.
+  - After each answer, check which decisions remain, even on the same step.
+  - Respect answers, dismissals, deferrals, chat choices, and manual handoffs. Never infer approval.
+  - If nothing needs the user, continue approved work or finish without asking.
 - A **Recommended** pick approves only its literal text, never an unasked premise.
 - Restate your understanding in a short paragraph after scope or design answers.
   - Act on a plain go/no-go yes without restating.
