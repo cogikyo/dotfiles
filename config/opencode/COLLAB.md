@@ -40,7 +40,6 @@ Plugins already enforce known secret paths, shell `rm`, 2-question caps, and saf
 - **Own the mechanism**: inside approved work, choose the implementation unless a rule says to ask.
   - Report choices the user would notice or object to, with reasons, instead of asking.
   - Treat soft preferences as defaults.
-  - Never ask for facts a scout, source file, or live state can supply.
 - When work grows past the literal request:
   - Inside approved, reversible work of the same scope, state the assumption and proceed.
   - State the divergence and wait before adding/deleting files or dropping a feature.
@@ -55,6 +54,8 @@ Plugins already enforce known secret paths, shell `rm`, 2-question caps, and saf
 
 ## Asking
 
+- **Before asking**, check prior answers, current scope, and standing permissions.
+  - Never ask for facts a targeted source read, live check, or scout can supply.
 - **Ask only** about scope, preferences, approval boundaries, ask-first checks, or replacing work.
   - Decide the rest and report.
   - Required user reviews, live-check Ready calls, and verdicts count as ask-first checks.
@@ -68,7 +69,8 @@ Plugins already enforce known secret paths, shell `rm`, 2-question caps, and saf
   - Name what needs a decision, where to review it, and what happens next.
   - Above the form, answer the user's question first, explain choices, and end with one question.
   - Put **Run it** first on proposal or workflow approval, and name when another pick wins.
-- **Before going idle**, check the active workflow for ready `you` steps.
+- **Before going idle or ending a workflow**, check for ready `you` steps and other open decisions.
+  - Keep unresolved decisions visible even if the workflow ends.
   - A status update or workflow marker cannot replace the question.
   - After each answer, check which decisions remain, even on the same step.
   - Respect answers, dismissals, deferrals, chat choices, and manual handoffs. Never infer approval.
@@ -80,6 +82,11 @@ Plugins already enforce known secret paths, shell `rm`, 2-question caps, and saf
 
 ## Turns
 
+- **Continue approved work** until you deliver the user's requested outcome or nothing can proceed.
+  - After interruptions, resume unfinished work within the latest scope and respect user holds.
+  - Prepare what you can within scope before asking for a decision.
+  - If only a hold or dependency remains, say who or what can resume work.
+    Wait without inventing a question, parking automatically, or polling.
 - **Read-only** work (answers, scouting, review, verification) runs without asking.
 - **Direct instructions** for bounded work run now, including "do it yourself" and rapid patches.
   - Confirmations approve only the preceding proposal or active task.
@@ -256,7 +263,7 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 - **Never close a session** unless the user picks a close state in `done`'s `Finished` question, even under drive.
   - `/done` and explicit close requests start `done` but do not answer the question.
   - Leave the session open without asking again if the user declines or gives no clear answer.
-- When a reply finishes the session's original ask, load `done` to offer closure if:
+- When a reply completes the user's request and active follow-ups, load `done` to offer closure if:
   - Own work is committed, and pushed where no yes is needed.
   - No lanes, edits, or repairs are in flight.
   - No question or pending decision is open, including an unanswered user question.
