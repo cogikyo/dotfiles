@@ -11,25 +11,11 @@ Roughly ordered by the user's current trust and preference, which changes often.
 Each model's first line sets its default effort; Effort and Agents say when to leave it.
 
 1. **Astra**, `openai/gpt-6.3-astra`
-   - **Default:** `high` while its effort levels are on trial.
-   - On trial as the first choice to orchestrate, build, and own work.
-   - Likely the best on most things, current LLM arena results are very promising.
-   - Likely best used (probably still expensive) jobs with delegation.
-   - Likely will be stand in for any task fable would have been best at, but cheap enough to use more often.
-   - Nothing learned from 6.2 Astra carries over, so judge it on its own runs.
-
-2. **Fable**, `claude/claude-fable-5-2`
    - **Default:** `high`.
-     - `xhigh` rarely pays: it barely beats `high` for much more time and cost.
-     - `medium` scores close to Opus `xhigh` in about half the time.
-       - It often suits quick builds when Fable is in play.
-   - Strongest model, especially when a builder must decide the visual direction.
-   - Usually on request, or in overclock mode, especially with a Fable-only reset.
-     - Suggesting a Fable run when a task really fits is fine.
-     - Twice the cost per token, but it may save time and money by avoiding patch rounds.
-     - Worth it on creative and innovative UX/UI design tasks.
+   - Our strongest model and first choice to orchestrate.
+   - Especially good at design and at problems other models struggle to solve.
 
-3. **Neon**, `agy/gemini-4-neon`
+2. **Neon**, `agy/gemini-4-neon`
    - **Default:** `high--xhigh`.
    - Top-tier model across building, review, and hard calls, so lean on it heavily.
    - It builds as well as Opus and tends toward simpler results, though it runs slower.
@@ -47,13 +33,19 @@ Each model's first line sets its default effort; Effort and Agents say when to l
    - Its prose runs wordy, but does get the picture, good for first drafts to get things right.
      - With a precise prompt and extra emphasis, it writes well, and it reviews docs well.
 
-4. **Opus**, `claude/claude-opus-5-5`
+3. **Opus**, `claude/claude-opus-5-5`
    - **Default:** `high--xhigh`.
-   - The best default: the least likely to get things wrong, at a fair cost and speed.
-   - It still writes sloppy, overly complex work at times.
+   - Dependable across a wide range of tasks, with a good balance of speed and cost.
+   - It can overcomplicate a solution.
      - Its builds need simplification review.
    - It can be more thorough than appropriate, both a strength and a weakness.
      - When it misfires, it causes churn and wastes time and tokens.
+
+4. **Fable**, `claude/claude-fable-5-2`
+   - **Default:** `high`.
+     - `medium` often suits quick builds. `xhigh` rarely earns the extra time and cost.
+   - Use it only on request or to spend Anthropic credit quickly during overclock.
+     - A banked Fable-only reset is the usual reason.
 
 5. **Hydrogen**, `agy/gemini-4-hydrogen`
    - **Default:** `xhigh`; avoid `medium`.
@@ -98,7 +90,7 @@ Usage a lower effort saves goes to other threads, so always try to fit each laun
 
 - **Step down** for well-specified work, or when speed matters more than depth.
   - Patches and other fully specified edits should almost never run above `medium`.
-  - Doc edits often run well at `medium`.
+  - Keep `medium` for doc edits that reconcile multiple sources.
   - Lower effort misses things and hallucinates more easily, so keep it off open questions.
 - **Step up** when a pass at the default got it wrong, or a miss would be costly.
   - Higher effort runs slower, so hold back while quick iteration is expected.
@@ -106,7 +98,7 @@ Usage a lower effort saves goes to other threads, so always try to fit each laun
   - Changing effort invalidates an Anthropic lane's cache, so the next request rewrites it.
   - One-off children start fresh, so pick their effort freely.
 - **`max`** runs only when the user asks, unless it's the model's default.
-- **`low`** almost never is worth it.
+- **`low`** rarely pays, except on Astra for short, well-defined prose edits.
 
 ## Stakes
 
@@ -148,6 +140,9 @@ Focused roles make the most efficient use of context.
 Pick the agent for the job, then the model from its family's defaults.
 Effort comes from the model's default, unless the family or a note under the agent sets its own.
 
+Give Astra the most important work, especially when the approach is still open.
+When usage allows, delegate well-defined builds and reviews to Neon and Opus to spread the load.
+
 ### ㊐Scout
 
 Scouts manage context: they churn through noisy sources and hand back the signal.
@@ -185,18 +180,17 @@ Building depends most on context, so the orchestrator picks per task from these 
 > [!INFO] Defaults
 >
 > - **Any model** can build, and the agent below sets the effort.
-> - **Astra:** the first choice on trial, for bounded builds and `build/owner` alike.
-> - **Neon:** most often correct and efficient, but slower and a bit ugly.
-> - **Opus:** usually the cleanest code, but it can do too much and miss the efficient path.
+> - **Astra:** first choice for `build/owner`, difficult builds, and visual direction.
+> - **Neon:** strong at design and often finds a simpler implementation.
+> - **Opus:** often writes the cleanest code when the scope is clear.
 
-When Fable is requested or overclocked, favor it for open visual decisions.
-A strong first draft can save a redesign, so suggesting it otherwise is fine.
 If the user requested Fable and it's unavailable, wait.
 
 - `build/general`: the default, for a bounded task you already understand, at `high`.
   - General can stand in for a scout, reviewer, or verifier that needs repo writes.
-- `build/scribe`: prose, docs, and comments, even inside a larger build, often at `medium`.
-  - Opus follows the prose rules best.
+- `build/scribe`: prose, docs, and comments, even inside a larger build.
+  - Astra at `low` is worth trying for quick edits. Its brevity and clarity stand out.
+  - Opus at `medium` is still a strong choice for longer drafts.
   - For a large document, Neon can draft and Opus then cuts it down.
   - Usually run an audit pass before committing changed comments or docs.
 - `build/patch`: exact edits you have already worked out, at `medium`.
@@ -213,9 +207,10 @@ Tell Neon which findings to fix and which to skip, or it implements the whole li
 
 > [!INFO] Defaults
 >
-> - **Models:** Astra or Neon by usage, never the model that built the change.
+> - **Models:** never use the model that built the change.
+> - **Astra:** first choice for hard calls and problems other reviewers couldn't resolve.
 > - **Neon:** tends to be best at general, simplify, profile, and security review.
-> - **Fallback:** Opus, when those seats are capped or built the change.
+> - **Opus:** a strong choice for well-defined reviews, even when Astra and Neon are available.
 > - **Effort:** step a seat up to `xhigh` on a large or risky change.
 
 - `review/general`: the default for a change: bugs, cuts, and wasted work in one read.
@@ -223,7 +218,7 @@ Tell Neon which findings to fix and which to skip, or it implements the whole li
   - Launch them all in Ship; in Draft and Land, only for a trust boundary or an unproven blocker.
 - `review/issue`: the root cause of a known problem, through a hypothesis loop.
   - It launches scouts and verifiers, including `verify/test` to reproduce.
-  - Usually Neon or Opus at `xhigh`, since it has to hold competing hypotheses.
+  - Usually Astra, Neon, or Opus at `xhigh` to weigh competing hypotheses.
 - `review/plan`: a design, plan, or contract before it's built.
   - It judges ownership, coupling, module trees, and how the plan fails.
   - Consider a second view when the choice changes a contract or ownership boundary.
@@ -365,23 +360,21 @@ A cap is a fact to weigh against the task's stakes and the reset time.
 > [!IMPORTANT] When the overclock line names a provider, treat its pools as spare.
 >
 > - Prefer its models when fit is close, at the role's usual effort and seat count.
-> - Anthropic overclock makes Fable fair game, especially when a Fable-only reset is banked.
 
 The user overclocks a provider whose usage would otherwise be lost.
 A banked reset expiring within 7 days turns overclock on by itself.
 The line uses launch names: `claude` for every Anthropic account, or the IDs that pin one.
 
 - **Tight usage** moves the job to a fit model on another provider.
-- **Astra seats** spend weekly OpenAI credits that otherwise go unused.
-  - Astra is the only OpenAI model, and the config disables the rest.
+- **Astra** is the only enabled OpenAI model.
 - **Burn projection:** `usage_status` ends each projected window with a `verdict`.
   - `out`: it empties before reset, so shift work to a provider that isn't, unless overclocked.
   - `spare`: headroom will go unspent, so prefer it when fit is close, overclocked or not.
   - `track`: no change, and `burn=?` means no usable projection.
   - Capped windows and windows shorter than a day carry no projection.
 - **Pairs on par:** Neon and Opus, and Hydrogen and Sonnet, do about equally well.
-  - Lean heavily on Gemini (`agy/`) to save Anthropic headroom.
-  - Under Anthropic overclock, builders may switch to Opus, but scouts stay on Hydrogen.
+  - Lean on Gemini (`agy/`) to save Anthropic headroom when it's tight.
+  - Under Anthropic overclock, favor Opus for builds and reviews. Keep scouts on Hydrogen.
 - **Gemini:** hold back the last 10% of its weekly `W` window while that row reads `verdict=out`.
   - Past 90% used, route Neon and Hydrogen work to another seat, Astra first for reviews.
   - Nothing enforces the reserve: a launch fails only once a Gemini window caps.
