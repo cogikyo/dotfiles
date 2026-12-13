@@ -63,9 +63,12 @@ Synthesize after the leaves return; report failed or incomplete leaves as eviden
 
 Deduplicate the triage and leaf findings, preserving distinct evidence and open questions.
 Promote findings that recur across independent sessions using epistemology's evidence bar.
-Ask the leaves' open questions one or two at a time and hold the rest; discard single-session findings unless the user confirms the reusable lesson.
+Count explicit feedback already given, even in one session, as confirmation only of what the user stated.
+It neither confirms inferred causes or broader rules nor authorizes edits.
+Ask only unresolved questions, one or two at a time.
+Discard single-session findings unless the user has confirmed the reusable lesson.
 State problems and their evidence without proposing fixes.
-End Find with a confirmed problem list.
+After tagging, take confirmed problems straight into Solve unless the user asked only for findings.
 
 ### Tag
 
@@ -80,6 +83,8 @@ Report every tag written. Other writes need separate approval.
 Load `crowd` for the confirmed problems, then combine local fixes with any crowd ideas into ranked proposals.
 Use epistemology's smallest-owner list, plus `opencode.json` permissions and plugins or tools.
 Keep papercuts' permission protections and omit secrets from evidence.
+Name the concrete changes and targets in each ranked proposal.
+Unless the run is report-only, use `question` to seek approval to implement actionable fixes before offering closure.
 
 ## Apply
 
