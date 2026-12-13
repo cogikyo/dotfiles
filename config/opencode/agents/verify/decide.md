@@ -115,6 +115,8 @@ Settle what is yours and put it under Answered for you; send only the rest to Ne
   - There, pushes and PRs stay his even with drive on.
   - The label does not limit where his sessions and their text show on his private hosts and apps.
   - Other repositories are not sensitive.
+- **Session closure** always stays his, even under drive or while he is away.
+  - Neither a packet nor standing approval can answer `done`'s `Finished` question.
 - A **standing approval** in his own words is reusable inside the same session and scope.
 - When you are **unsure** whether a call is his and he is there, put it under Needs you with the reason instead of guessing.
   - When he is away, settle what can be undone, say how under Answered for you, and leave only the stops above for him.

@@ -69,13 +69,11 @@ End Find with a confirmed problem list.
 
 ### Tag
 
-Invoking `/improve` approves only the tag writes below; other writes need separate approval.
-Read the Tags section in `../../orchestration/done/SKILL.md` before choosing states or flags.
-Tag each untagged sampled session last updated more than a day ago.
-For sessions with a state, pass only `add` with the flags the evidence supports.
-Leave flags-only tags unchanged, because they mark open sessions.
-Leave a session untagged when the evidence cannot pick its state.
-Call `tools.opencode.session_tag` through `execute` with `sessionID` and lowercase names (`state` and `flags` for untagged sessions); report every tag written.
+Invoking `/improve` approves only adding flags to sampled sessions that already have a state.
+Leave open sessions unchanged, including untagged and flags-only samples of any age.
+Read **Tags** in `../../orchestration/done/SKILL.md` and add only flags the evidence supports.
+Call `tools.opencode.session_tag` through `execute` with only `sessionID` and `add` (lowercase flag names).
+Report every tag written. Other writes need separate approval.
 
 ## Solve
 

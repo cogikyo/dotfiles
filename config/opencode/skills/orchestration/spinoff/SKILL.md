@@ -44,10 +44,10 @@ The new session sees none of this conversation, so the prompt carries everything
   - When independent, say no mail back is needed.
 
 A spin-off owns its closeout even when the parent depends on its result.
-Tell it to send any required final handoff, then follow **Finishing** in `COLLAB.md` for automatic `done` without waiting for the parent to finish.
+Tell it to send any required final handoff, then follow **Finishing** in `COLLAB.md` to offer closure in its own session without waiting for the parent to finish.
 
 Honor explicit user holds and ongoing responsibilities.
-Don't add blanket bans on closing or keep a session open for possible follow-up.
+Don't withhold the offer just because follow-up is possible.
 For a temporary hold, name the dependency, what it blocks, and what releases the hold.
 
 ## Create and clean up

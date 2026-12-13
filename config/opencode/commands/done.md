@@ -1,5 +1,5 @@
 ---
-description: Finish this session's comments, commits, and retro, then ask to close it.
+description: Finish comments and commits, then offer to close the session, keep it open, or run a retro first.
 ---
 
 Load the `done` skill and follow it.

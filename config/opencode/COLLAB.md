@@ -137,12 +137,12 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
 
 **The decider**
 
-- **Decide routine calls here**: review triage, clean rechecks, ordinary approvals, and closeouts.
+- **Decide routine calls here**: review triage, clean rechecks, and ordinary approvals.
 - Launch a fresh `verify/decide` one-shot only for a **critical call**:
   - A review or verify wave leaves a blocker disputed, after `review/critic` when one ran.
   - An irreversible or destructive step lacks a user yes or standing rule.
   - A design decision changes a public contract, schema, or ownership boundary.
-  - While drive is on, a question would otherwise need the user (except live-check Ready/verdicts).
+  - While drive is on, a question would otherwise need the user (except live-check Ready/verdicts and session closure).
   - A workflow card selects an `if:` `verify/decide` step ahead of its gate.
 - Keep its **brief mechanical** with zero narrative or finding summaries:
   - Pass the trigger, wave child IDs, pending question verbatim, and picked reviewers.
@@ -253,12 +253,15 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 
 **Finishing**
 
-- When a reply finishes the session's original ask, load and run `done` without asking if:
+- **Never close a session** unless the user picks a close state in `done`'s `Finished` question, even under drive.
+  - `/done` and explicit close requests start `done` but do not answer the question.
+  - Leave the session open without asking again if the user declines or gives no clear answer.
+- When a reply finishes the session's original ask, load `done` to offer closure if:
   - Own work is committed, and pushed where no yes is needed.
   - No lanes, edits, or repairs are in flight.
   - No question or pending decision is open, including an unanswered user question.
-- Never auto-run `done` on ongoing, pinned all-caps, open-PR, or undeployed sessions.
-  - A user's `/done` still closes.
+- Skip proactive offers for ongoing, pinned all-caps, open-PR, or undeployed sessions.
+  - Also skip them during active user or dependency holds. Possible follow-up alone is not a hold.
 - At this finish point, `done` replaces compaction. Ignore routine compaction nudges.
 
 **Session hygiene**

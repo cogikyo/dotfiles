@@ -1,13 +1,13 @@
 ---
 name: done
-description: Use on /done, a request to finish and close, or COLLAB.md's automatic finish point.
+description: Use on /done, an explicit close request, or when COLLAB.md's Finishing rules call for a close offer.
 ---
 
 # Done
 
-Collab runs these steps in order.
-Either trigger approves the comment pass, retro handling below, removing landed worktrees, deleting this session tree's own scratch and stopping processes running from it, turning drive off, and closing finished lanes and the session.
-It approves nothing else; Git operations follow Collab's `Git` rules.
+Collab prepares the session, then asks the user how to finish.
+Every `done` trigger, including a proactive offer, pre-approves the comment pass and retro assessment but never closure.
+Git operations follow Collab's `Git` rules.
 
 ## Comments
 
@@ -22,14 +22,32 @@ Ask one question with the `question` tool only when ownership of a path or hunk 
 Leave other sessions' work dirty and skip when nothing is left.
 Push where COLLAB.md needs no yes; report unpushed commits.
 
-## Retro
+## Finished
 
 Judge in-session, without subagents, using the Qualify bar in `../../improve/retro/SKILL.md` over this session and its children.
 Drop candidates this session already fixed.
-On an automatic run, skip live retro; when any candidate qualifies, add `ISSUES` and name the candidates in the report, since `/improve` sweeps `ISSUES` sessions first.
-On a user's `/done` or request to finish and close, when any candidate qualifies, load `retro` and run live mode now without asking first; its own confirmation exchange still applies.
-Commit approved retro changes under the Commit rules above.
-When nothing qualifies, say so in one line.
+Name qualifying candidates and explain that closing defers them to `/improve` with `ISSUES`.
+When none qualify, say so in one line.
+
+Recheck **Finishing** in `COLLAB.md` before a proactive offer.
+On `/done` or an explicit request, warn about blockers before asking: active user or dependency holds, uncommitted work, open lanes, pending decisions, or unaddressed retro findings.
+Warn that closing removes landed worktrees and branches, stops processes in session scratch, and deletes that scratch.
+It also closes finished lanes, turns drive off, and tags this session.
+
+Ask the user directly with one single-choice `question` headed `Finished`, even under drive.
+Recommend the close state that fits the outcome, or **Keep open** if closing looks mistaken.
+
+- **Close as Done** (`closed`): the work landed.
+- **Close as Research** (`research`): the result is findings rather than changes.
+- **Close as Archived** (`archived`): the session was shelved and nothing landed.
+- **Keep open**: stop here.
+- **Retro first**: load `retro` and run live mode with its own confirmation and approval steps.
+  - Commit approved changes under **Commit**, then return to the state choice when the retro finishes.
+
+When the form queues, end the turn with the full reply and wait for the user's selection.
+Only a clear **Close as** answer to this form authorizes the remaining steps for the selected state.
+On **Keep open**, dismissal, withdrawal, failure, or no clear answer, leave the session open without cleanup, lane closure, `drive_off`, or tagging.
+Do not repeat the offer unless the user returns to it.
 
 ## Knowledge base
 
@@ -50,27 +68,19 @@ Write each selected path literally, without trailing slashes; do not build a pat
 
 ## Close
 
-On a user's `/done` or request to finish and close, ask once with the `question` tool only when closing looks like a mistake, such as own work left uncommitted, an open lane or pending decision, or a retro finding the user has not addressed; on no, stop without tagging.
-The automatic finish point requires those blockers to be absent; deferred retro candidates become `ISSUES` instead.
 Load `clear-lanes` and close finished lanes under its judgment.
 Call `drive_off` even when drive looks off.
-Choose the state and flags below, then call `tools.opencode.session_tag` through `execute`, omitting `sessionID`.
 
 ## Tags
 
-Choose one state and any flags without asking; pass the names below in lowercase as `state` and `flags`.
-Pass all applicable flags in `flags`, or `[]` when none apply; `flags` replaces current flags except `REFUSALS`, and omitting it keeps existing ones.
-
-Pick the state by outcome:
-
-- `CLOSED`: the session's work landed.
-- `ARCHIVED`: the session was shelved and nothing landed.
-- `RESEARCH`: the session's result is findings rather than changes.
+Call `tools.opencode.session_tag` through `execute`, omitting `sessionID`.
+Pass the user's selected `state` and all applicable `flags` in lowercase.
+Use `[]` when none apply; `flags` replaces current flags except `REFUSALS`, and omitting it keeps existing ones.
 
 Add each flag that applies:
 
 - `FIX`: the work repaired a bug or regression.
-- `ISSUES`: the session hit friction the retro did not resolve.
+- `ISSUES`: retro candidates were deferred or friction remains unresolved.
 - `REVIEWME`: landed work deserves a later look, such as a risky or unreviewed change.
 - `TODO`: follow-up work remains.
 - `REFUSALS`: the session's content made a model stop or refuse; this excludes its history from agents' session-history queries.

@@ -39,7 +39,7 @@ The user's narrower words still bind while it is on, such as "ask me first" or "
 Whenever drive is off, ordinary approval rules apply to the remaining work; earlier driven approvals and `verify/decide` packets stop standing in immediately.
 
 - **What a `verify/decide` packet settles while drive is on:** its Answered for you section stands in for approval boundaries and settles whether to build an asked-about proposal.
-  - Never for passwords, sudo, credentials, truly irreversible decisions, live-check Ready calls and verdicts, or sensitive-repository pushes and PRs.
+  - Never for session closure, passwords, sudo, credentials, truly irreversible decisions, live-check Ready calls and verdicts, or sensitive-repository pushes and PRs.
   - Drive changes who answers, never the goal: the active `/goal` objective, or else the user's own words for the task.
 
 **The goal**
@@ -64,7 +64,8 @@ Whenever drive is off, ordinary approval rules apply to the remaining work; earl
 
 **Who answers**
 
-- At COLLAB.md's approval boundaries, for work that grows past the goal, or when a repair limit runs out, launch `verify/decide` instead of asking.
+- For session closure, follow **Finishing** in `COLLAB.md` and ask the user directly through `done`.
+- At other approval boundaries, for work that grows past the goal, or when a repair limit runs out, launch `verify/decide` instead of asking.
 - Call `question` only for a packet's Needs you, for the stops listed above under Driven runs, and where the user's narrower words say to ask.
   - Live-check Ready calls and verdicts count among those stops.
   - Hold live UI checks for the final report unless later work depends on the verdict.
@@ -74,7 +75,7 @@ Whenever drive is off, ordinary approval rules apply to the remaining work; earl
 **Final report**
 
 - End each completed user task with one final report: the goal quoted beside what was reached, landed commits, forks decided and why, forks not taken, queued mail, and unpushed commits.
-- The report ends that task; drive stays on for the next one.
+- The report ends that task; drive stays on for the next one unless the user confirms closure.
 
 ## Evidence and repair
 
