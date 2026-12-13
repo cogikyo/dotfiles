@@ -1,5 +1,6 @@
 import type { DialogSelectOption } from "@opencode/plugin/tui/context";
 import { RGBA, TextAttributes } from "@opentui/core";
+import { Effect } from "effect";
 import path from "node:path";
 import { createEffect, createMemo, createSignal, Match, onCleanup, Switch, untrack, type JSX } from "solid-js";
 import { spinner } from "../context/section.tsx";
@@ -7,6 +8,7 @@ import { envelope, mailable } from "../mail/mail.ts";
 import { api } from "../mail/rpc.ts";
 import { colors, roles } from "../statusline/palette.ts";
 import { mix } from "../statusline/working.tsx";
+import type { pending, Kind as RequestKind } from "./pending.ts";
 import { icon } from "./roles.ts";
 import { api as sessions, limit, type Limit } from "./rpc.ts";
 import type { Context, Session, Source } from "./source.ts";
@@ -48,7 +50,8 @@ export type Near = (session: Session) => boolean | undefined;
 
 const FADE = 0.3;
 
-type Attention = "permission" | "question" | false;
+type Attention = RequestKind | false;
+type Needs = (sessionID: string) => Attention;
 
 type Live = {
   readonly active?: () => string[];
@@ -82,9 +85,6 @@ export function attention(context: Context, sessionID: string): Attention {
 }
 
 export type Mailed = (sessionID: string) => boolean;
-
-const urgent = (context: Context, session: Session, mailed?: Mailed) =>
-  !!attention(context, session.id) || (mailable(session) && !!mailed?.(session.id));
 
 export function inbox(context: Context): Mailed {
   const [parked, setParked] = createSignal<ReadonlySet<string>>(new Set());
@@ -158,29 +158,55 @@ export const running = (context: Context, sessionID: string) =>
 export type Rank = (session: Session) => number;
 
 export const urgency =
-  (context: Context, mailed?: Mailed): Rank =>
+  (needs: Needs, mailed: Mailed): Rank =>
   (session) =>
-    urgent(context, session, mailed) ? 0 : 1;
+    needs(session.id) || (mailable(session) && mailed(session.id)) ? 0 : 1;
 
 export function order(list: Session[], rank: Rank) {
   const ranks = new Map(list.map((session) => [session.id, rank(session)]));
   return list.toSorted((a, b) => ranks.get(a.id)! - ranks.get(b.id)! || b.time.updated - a.time.updated);
 }
 
-export function watch(context: Context, known: () => Session[]) {
+function sync(ids: string[], read: (id: string) => Promise<unknown>) {
+  if (!ids.length) return;
+  const work = Effect.forEach(ids, (id) => Effect.promise(() => read(id).catch(() => undefined)), {
+    concurrency: 4,
+    discard: true,
+  });
+  const controller = new AbortController();
+  void Effect.runPromise(work, { signal: controller.signal }).catch(() => undefined);
+  onCleanup(() => controller.abort());
+}
+
+export function watch(context: Context, known: () => Session[], recovered?: ReturnType<typeof pending>): Needs {
   const live = context.data.session as Context["data"]["session"] & Live;
+  if (recovered)
+    createEffect(() => {
+      if (recovered() !== null) return;
+      sync(live.active?.() ?? [], (id) => Promise.allSettled([live.permission.sync(id), live.form.sync(id)]));
+    });
   createEffect(() => {
     const active = live.active?.() ?? [];
-    for (const id of active) {
-      void live.permission.sync(id).catch(() => undefined);
-      void live.form.sync(id).catch(() => undefined);
+    if (!recovered) {
+      for (const id of active) {
+        void live.permission.sync(id).catch(() => undefined);
+        void live.form.sync(id).catch(() => undefined);
+      }
     }
     const ids = new Set(known().map((session) => session.id));
-    const pending = [...(live.permission.sessions?.() ?? []), ...(live.form.sessions?.() ?? []), ...active];
-    for (const root of new Set(pending.map((id) => live.root(id)))) {
-      if (!ids.has(root) && !live.get(root)) void live.sync(root).catch(() => undefined);
-    }
+    const owners = recovered?.()?.keys() ?? [
+      ...(live.permission.sessions?.() ?? []),
+      ...(live.form.sessions?.() ?? []),
+    ];
+    const roots = new Set([...owners, ...active].map((id) => live.root(id)));
+    const missing = [...roots].filter((root) => !ids.has(root) && !live.get(root));
+    if (recovered) return sync(missing, (root) => live.sync(root));
+    for (const root of missing) void live.sync(root).catch(() => undefined);
   });
+  return (id) => {
+    const roots = recovered?.();
+    return roots ? (roots.get(id) ?? false) : attention(context, id);
+  };
 }
 
 function Spin(props: { color: RGBA }) {
@@ -190,13 +216,14 @@ function Spin(props: { color: RGBA }) {
 
 function Mark(props: {
   context: Context;
+  needs: Needs;
   sessionID: string;
   current: boolean;
   active: boolean;
   color: RGBA;
   step: boolean;
 }) {
-  const state = () => attention(props.context, props.sessionID);
+  const state = () => props.needs(props.sessionID);
   const busy = () => !state() && running(props.context, props.sessionID);
   const warn = (glyph: string, fg: RGBA) => (
     <text fg={props.active ? props.color : fg} attributes={TextAttributes.BOLD}>
@@ -225,7 +252,15 @@ function fit(text: string, note: Footer, width: number, marks: { role?: string; 
   return text.length > room ? `${text.slice(0, room - 1)}…` : text;
 }
 
-export const rows = (mailed?: Mailed, near?: Near, limits?: Limited, lit?: (sessionID: string) => void) =>
+type Markers = {
+  needs: Needs;
+  mailed: Mailed;
+  near?: Near;
+  limits: Limited;
+  lit: (sessionID: string) => void;
+};
+
+export const rows = ({ needs, mailed, near, limits, lit }: Markers) =>
   function row(context: Context, session: Session, current: boolean, note: Footer): Option<string> {
     const theme = () => dialog(context);
     const text = title(session);
@@ -236,11 +271,12 @@ export const rows = (mailed?: Mailed, near?: Near, limits?: Limited, lit?: (sess
     const [plain, setPlain] = createSignal(true);
     const gutter = (color: RGBA) => {
       const active = color === focused;
-      if (active) lit?.(session.id);
+      if (active) lit(session.id);
       setPlain(!active && !current);
       return (
         <Mark
           context={context}
+          needs={needs}
           sessionID={session.id}
           current={current}
           active={active}
@@ -250,8 +286,8 @@ export const rows = (mailed?: Mailed, near?: Near, limits?: Limited, lit?: (sess
       );
     };
     const state = tag(session.title)?.state;
-    const mail = () => mailable(session) && !!mailed?.(session.id);
-    const capped = () => !!limits?.(session.id);
+    const mail = () => mailable(session) && mailed(session.id);
+    const capped = () => limits(session.id);
     const style = (color: RGBA) => {
       const here = near?.(session);
       const fg = here === false ? mix(color, theme().background.base, FADE) : color;

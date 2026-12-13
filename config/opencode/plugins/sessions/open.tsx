@@ -5,8 +5,8 @@ import { desks, show, type Desks } from "../hyprd/open.ts";
 import { colors, pressure } from "../statusline/palette.ts";
 import { flows } from "./flows.ts";
 import { glyph, label, parked, tone } from "./park.ts";
+import { pending } from "./pending.ts";
 import {
-  attention,
   inbox,
   limited,
   located,
@@ -19,7 +19,6 @@ import {
   urgency,
   watch,
   type Kind,
-  type Mailed,
   type Option,
   type Footer,
   type Picker,
@@ -44,7 +43,7 @@ function seat(desk: Desks): Rank {
   };
 }
 
-function seats(context: Context, mailed: Mailed, loading: Promise<void>, directories: () => string[]) {
+function seats(context: Context, fallback: Rank, loading: Promise<void>, directories: () => string[]) {
   const [desk, setDesk] = createSignal(last);
   const [ready, setReady] = createSignal(false);
   void loading.finally(() => setReady(true));
@@ -90,7 +89,7 @@ function seats(context: Context, mailed: Mailed, loading: Promise<void>, directo
   return {
     rank: (): Rank => {
       const known = desk();
-      return known ? seat(known) : urgency(context, mailed);
+      return known ? seat(known) : fallback;
     },
     near: (session: Session) => {
       const known = desk();
@@ -213,21 +212,28 @@ export async function open(picker: Picker, kind: Kind) {
     const footer: (context: Context, session: Session) => Footer = here ? local : place;
     const all = () => sessions(context, source.loaded());
     const find = (sessionID: string) => all().find((session) => session.id === sessionID);
-    watch(context, source.loaded);
-    const mailed = inbox(context);
     const loading = source.load();
+    const needs = watch(context, source.loaded, here ? undefined : pending(context, loading));
+    const mailed = inbox(context);
+    const fallback = urgency(needs, mailed);
     void context.data.project.sync().catch(() => undefined);
     const list = createMemo(() => all().filter(scoped));
     const live = createMemo(() => list().filter((session) => !tag(session.title)?.state));
     const seated = here
       ? undefined
-      : seats(context, mailed, loading, () => live().map((session) => session.location.directory));
-    const rank = seated?.rank ?? (() => urgency(context, mailed));
+      : seats(context, fallback, loading, () => live().map((session) => session.location.directory));
+    const rank = seated?.rank ?? (() => fallback);
     const limits = limited(context, () => live().map((session) => session.id));
     const marker = flows(context, () => live().map((session) => session.id));
     let lit: string | undefined;
-    const row = rows(mailed, seated?.near, limits, (sessionID) => {
-      lit = sessionID;
+    const row = rows({
+      needs,
+      mailed,
+      near: seated?.near,
+      limits,
+      lit: (sessionID) => {
+        lit = sessionID;
+      },
     });
     const option = (
       category: string,
@@ -250,7 +256,7 @@ export async function open(picker: Picker, kind: Kind) {
       const now = Date.now();
       const by = rank();
       const sort = (session: Session): Group => {
-        if (attention(context, session.id)) return "Waiting";
+        if (needs(session.id)) return "Waiting";
         if (running(context, session.id)) return "Running";
         const wake = parked(session.metadata)?.wake;
         if (wake) return kind === "open" && wake.kind === "qa" && wake.on === "desk" ? "Waiting" : "Parked";
@@ -259,7 +265,7 @@ export async function open(picker: Picker, kind: Kind) {
       };
       const more = (group: Group, session: Session) => {
         const park = parked(session.metadata);
-        if (park && (group === "Parked" || (group === "Waiting" && !attention(context, session.id)))) {
+        if (park && (group === "Parked" || (group === "Waiting" && !needs(session.id)))) {
           const peer = park.wake.kind === "blocked" ? find(park.wake.on) : undefined;
           const text = label(park.wake, peer && title(peer));
           return {
@@ -276,8 +282,8 @@ export async function open(picker: Picker, kind: Kind) {
         };
       };
       const weight = (session: Session) => {
-        const kind = attention(context, session.id);
-        return kind === "permission" ? 0 : kind ? 1 : 2;
+        const request = needs(session.id);
+        return request === "permission" ? 0 : request ? 1 : 2;
       };
       const sorted = Map.groupBy(live(), sort);
       const closed = list().filter((session) => tag(session.title)?.state);
