@@ -18,10 +18,11 @@ Each model's first line sets its default effort; Effort and Agents say when to l
      - Try `low` for short, well-defined prose edits.
    - Our strongest model and first choice to orchestrate.
    - Especially good at design and at problems other models struggle to solve.
+   - It can overcomplicate reviews and give up too early on a fix.
 
 2. **Neon**, `agy/gemini-4-neon`
    - **Default:** `high--xhigh`.
-   - Top-tier model across building, review, and hard calls, so lean on it heavily.
+   - Our best troubleshooter, especially for crashes, slowdowns, and stubborn bugs.
    - It builds as well as Opus and tends toward simpler results, though it runs slower.
      - Gemini caps can kill a build mid-run, so check headroom before a long one.
      - It can get eager to refactor from light suggestions, so cap scope in the brief.
@@ -42,7 +43,6 @@ Each model's first line sets its default effort; Effort and Agents say when to l
      - With headroom, try `max` for hard, tool-heavy builds or UI work from a visual reference.
    - Dependable across a wide range of tasks, with a good balance of speed and cost.
    - It can overcomplicate a solution.
-     - Its builds need simplification review.
    - It can be more thorough than appropriate, both a strength and a weakness.
      - When it misfires, it causes churn and wastes time and tokens.
 
@@ -110,6 +110,10 @@ Usage a lower effort saves goes to other threads, so always try to fit each laun
 
 Pick a tier per task before picking agents.
 It sets how much review and verification run.
+
+In workflows, put effort into the build and its checks before adding optional reviews.
+Add a pass only for a concrete risk the required reviews and checks won't cover.
+
 Never have a model **review its own build**, in any tier.
 After the builder settles, check `lanes` before choosing or resuming a reviewer.
 Exclude every builder model in `model` and `used`, including earlier models before a quota switch.
@@ -149,8 +153,11 @@ Focused roles make the most efficient use of context.
 Pick the agent for the job, then the model from its family's defaults.
 Effort comes from the model's default, unless the family or a note under the agent sets its own.
 
-Give Astra the most important work, especially when the approach is still open.
-When usage allows, delegate well-defined builds and reviews to Neon and Opus to spread the load.
+Give Astra the most important builds, especially when the approach is still open.
+When usage allows, delegate well-defined work to Neon and Opus to spread the load.
+
+When Astra gets stuck on a technical problem, give Neon the failure and what Astra tried.
+If Neon built the change, it can diagnose and fix it, but another model reviews it.
 
 ### ㊐Scout
 
@@ -190,12 +197,15 @@ Building depends most on context, so the orchestrator picks per task from these 
 >
 > - **Any model** can build, and the agent below sets the effort.
 > - **Astra:** first choice for `build/owner`, difficult builds, and visual direction.
-> - **Neon:** strong at design and often finds a simpler implementation.
-> - **Opus:** often writes the cleanest code when the scope is clear.
+> - **Neon:** first choice to fix bugs and performance problems. Also strong at design.
+> - **Opus:** often use `xhigh` for substantial builds with a clear scope.
+
+When Astra delegates a fix to Opus, pass the observed failure and how to check the fix.
+Leave out speculative changes from the review.
 
 If the user requested Fable and it's unavailable, wait.
 
-- `build/general`: the default, for a bounded task you already understand, at `high`.
+- `build/general`: the default, for a bounded task you already understand, usually at `high`.
   - General can stand in for a scout, reviewer, or verifier that needs repo writes.
 - `build/scribe`: prose, docs, and comments, even inside a larger build.
   - Astra at `low` is worth trying for quick edits. Its brevity and clarity stand out.
@@ -217,9 +227,9 @@ Tell Neon which findings to fix and which to skip, or it implements the whole li
 > [!INFO] Defaults
 >
 > - **Models:** never use the model that built the change.
-> - **Astra:** first choice for hard calls and problems other reviewers couldn't resolve.
-> - **Neon:** tends to be best at general, simplify, profile, and security review.
-> - **Opus:** a strong choice for well-defined reviews, even when Astra and Neon are available.
+> - **Neon:** first choice for general review, simplification, profiling, and root cause analysis.
+> - **Opus:** a strong choice for well-defined reviews.
+> - **Astra:** prefer a specific design question over a broad search for blockers.
 > - **Effort:** step a seat up to `xhigh` on a large or risky change.
 
 For routine reviews, check `lanes` and pass the independent Ctrl+M model IDs in `fallback`, without providers or variants.
@@ -232,7 +242,7 @@ Omitting `fallback` on a new reviewer also locks its seat.
   - Launch them all in Ship; in Draft and Land, only for a trust boundary or an unproven blocker.
 - `review/issue`: the root cause of a known problem, through a hypothesis loop.
   - It launches scouts and verifiers, including `verify/test` to reproduce.
-  - Usually Astra, Neon, or Opus at `xhigh` to weigh competing hypotheses.
+  - Prefer Neon at `xhigh` to weigh competing hypotheses.
 - `review/plan`: a design, plan, or contract before it's built.
   - It judges ownership, coupling, module trees, and how the plan fails.
   - Consider a second view when the choice changes a contract or ownership boundary.
@@ -395,9 +405,9 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
   - Capped windows and windows shorter than a day carry no projection.
 - **Pairs on par:** Neon and Opus, and Hydrogen and Sonnet, do about equally well.
   - Lean on Gemini (`agy/`) to save Anthropic headroom when it's tight.
-  - Under Anthropic overclock, favor Opus for builds and reviews. Keep scouts on Hydrogen.
+  - Under Anthropic overclock, favor Opus for builds and scoped reviews. Keep scouts on Hydrogen.
 - **Gemini:** hold back the last 10% of its weekly `W` window while that row reads `verdict=out`.
-  - Past 90% used, route Neon and Hydrogen work to another seat, Astra first for reviews.
+  - Past 90% used, route Neon and Hydrogen work to another seat.
   - Automatic routing checks the cap, not the reserve.
   - The user can lift it by asking for Gemini.
 - **Cursor:** the launcher checks `C` (Auto) for Grok and `O` for Opus and Sonnet.
