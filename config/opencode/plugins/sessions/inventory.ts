@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import { Option, Schema } from "effect";
 import { opened } from "../mail/store.ts";
 import { Park } from "./park.ts";
@@ -13,8 +14,10 @@ const links = `
     iif(parent_id IS NULL AND json_valid(metadata), metadata -> '$.park', NULL) AS park
   FROM session_v2`;
 
-export function inventory(file: string) {
-  const sessions = opened(file, (db) => db.query<Session, []>(links).all());
+export const inventory = (file: string) => opened(file, screen);
+
+export function screen(db: Database) {
+  const sessions = db.query<Session, []>(links).all();
   const hidden = conceal(sessions);
   const roots = new Map<string, { title: string | null; on?: string }>();
   for (const { id, active, title, park } of sessions) {

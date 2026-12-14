@@ -131,9 +131,12 @@ Urgent incoming glyphs and waiting sent envelopes are red; Byline mail bars show
 Rows open the peer session when clicked.
 The sidebar refreshes on inbox enqueue, delivery, and cancellation, `session.deleted`, `server.connected`, and successful `mail` calls, debounced by 300 ms.
 
-`mail/rpc.ts` exposes `ledger` and `parked`; `mail/store.ts` reads the OpenCode DB read-only because the TUI initially loads only the newest 20 messages per session.
+`mail/rpc.ts` exposes `ledger`, `parked`, and `field`; `mail/store.ts` reads the OpenCode DB read-only because the TUI initially loads only the newest 20 messages per session.
 The question plugin reads this parked-mail store for its withdrawal check.
 The queries depend on host tables `session_v2`, `session_message`, `session_part`, and `session_inbox`, including their JSON message and metadata shapes; review these after host updates.
+`field` takes up to 100 root IDs and a time, and counts mail delivered between those roots in the 7 days ending at that time, including the end time.
+For each pair it returns counts and latest times in each direction and the number of UTC dates with mail in both directions, capped at 400 pairs with a `truncated` flag.
+It drops closed, archived, hidden, automation, and tagged-state roots, and returns no mail text, kinds, or titles.
 Received history is filtered by `to` and sent history by `from`, so forks do not inherit a parent's mail.
 This plugin has no key or separate state file.
 See [Byline](#byline) for transcript boxes and [Hyprd](#hyprd) for desktop notices.
