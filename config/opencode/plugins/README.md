@@ -1043,7 +1043,13 @@ The `artifact` tool, for root sessions only, shows the artifact, links, and othe
 The description tells the agent to attach directly without asking through `question`, reuse an existing name when one matches, and attach again when focus moves.
 `detach` removes the binding; artifact records are never deleted.
 `slot` sets or, with `null`, clears this session's Firefox slot, alone or with `attach`; the description says to set it only when the user asks.
-A name is one line of 1 to 40 characters without `/`, and a link is an http or https URL or an absolute path.
+
+Reuse an existing name for the same destination.
+For a new name, identify what opens rather than copying the session title: prefer `LeadPier #74` over `LeadPier #74 Payment Settings Scope`.
+Use one line of 1 to 34 display cells without `/` so the name fits beside the anchor in the 42-cell sidebar.
+Older names still work and wrap when needed.
+A link is an http or https URL or an absolute path.
+
 Plugin KV holds `artifact/<name>` as `{ links }` and `bind/<sessionID>` as the artifact name, or as `{ name, slot }` while a slot is set.
 Other sessions are found by scanning `bind/`, hiding sessions that are gone or whose [title tag](#sessions) has a state.
 Listing them also removes the `bind/` keys of sessions that are gone; a `session.deleted` handler would miss them, since that event reaches only the plugin copy at the deleted session's location.

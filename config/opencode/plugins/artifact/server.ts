@@ -11,19 +11,24 @@ const ARTIFACT = "artifact/";
 const BIND = "bind/";
 
 const Name = Schema.String.annotate({
-  description:
-    "Artifact name to attach this session to: one line of 1 to 40 characters without `/`. A new name needs `links`.",
+  description: "Name the destination in 1 to 34 display cells on one line without `/`. A new name needs `links`.",
 }).pipe(
   Schema.decodeTo(
     Schema.Trim.check(
-      Schema.isPattern(/^[^/\p{Cc}]{1,40}$/u, {
-        message: "An artifact name is one line of 1 to 40 characters without `/`.",
+      Schema.isPattern(/^[^/\p{Cc}\p{Zl}\p{Zp}]+$/u, {
+        message: "An artifact name is one nonempty line without `/`.",
       }),
     ),
   ),
 );
 
-const validName = Schema.is(Name);
+function fits(name: string) {
+  const width = Bun.stringWidth(name);
+  return width > 0 && width <= 34;
+}
+
+const legacy = /^.{1,40}$/u;
+const validName = (name: unknown): name is string => Schema.is(Name)(name) && (fits(name) || legacy.test(name));
 
 const web = (value: string) => /^https?:\/\//u.test(value) && URL.canParse(value);
 
@@ -190,7 +195,10 @@ type Hooks = {
 function binder(ctx: Plugin.Context, kv: ReturnType<typeof store>, { changed, note }: Hooks) {
   const attach = async (sessionID: string, name: string, links?: readonly string[], slot?: Slot | null) => {
     const found = await kv.record(name);
-    if (!found && !links) throw new Error(`artifact: "${name}" is new; give it at least one link in \`links\``);
+    if (!found) {
+      if (!fits(name)) throw new Error("artifact: use 1 to 34 display cells for a new name");
+      if (!links) throw new Error(`artifact: "${name}" is new; give it at least one link in \`links\``);
+    }
     const next = links ?? found?.links ?? [];
     const was = await kv.attachment(sessionID);
     const bound = settle(was, name, slot, next[0]);

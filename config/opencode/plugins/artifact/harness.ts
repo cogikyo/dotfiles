@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, type Schema } from "effect";
 import type { HookMessage } from "./nudge.ts";
 import plugin from "./server.ts";
 
@@ -12,6 +12,7 @@ type AfterEvent = {
   result: { content?: Content; metadata?: Record<string, unknown> };
 };
 type ToolDef = {
+  input: Schema.Codec<Record<string, unknown>>;
   execute: (input: Record<string, unknown>, context: { sessionID: string }) => Promise<{ content: string }>;
 };
 type Session = { id: string; parentID?: string; title?: string; time: { created: number; archived?: number } };

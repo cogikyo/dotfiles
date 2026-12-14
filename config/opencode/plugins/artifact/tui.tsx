@@ -117,7 +117,7 @@ function Row(props: { context: Context; sessionID: string; pulse: Accessor<numbe
           onMouseOut={() => setHovered(false)}
         >
           <text fg={ink()} wrapMode="none" flexShrink={0}>{`${glyph} `}</text>
-          <text fg={ink()} wrapMode="none" truncate flexShrink={1} minWidth={0}>
+          <text fg={ink()} wrapMode="word" flexShrink={1} minWidth={0}>
             {shown().name}
           </text>
         </box>

@@ -1,8 +1,77 @@
 import { expect, spyOn, test } from "bun:test";
-import { harness, ISSUE, root, run } from "./harness.ts";
+import { Schema } from "effect";
+import { harness, ISSUE, root, run, send, user } from "./harness.ts";
 import { api } from "./rpc.ts";
 
 const slot = { snapshot: "work", tab: 2 };
+
+test.each(["Dash", "A".repeat(34), "界".repeat(17), "🌿".repeat(17), "e\u0301".repeat(34)])(
+  "new name %s fits after trimming, independent of code point count",
+  async (name) => {
+    const h = harness();
+    const sessionID = "ses_root";
+    root(h, sessionID, { title: name });
+    await run(h, async () => {
+      const tool = h.tools.artifact;
+      if (!tool) throw new Error("missing artifact tool");
+      const input = Schema.decodeUnknownSync(tool.input)({ attach: ` ${name} `, links: [ISSUE] });
+      await tool.execute(input, { sessionID });
+      expect(h.kv.get(`bind/${sessionID}`)).toBe(name);
+      expect(await h.rpc.bindings?.({ roots: [sessionID] })).toEqual({ [sessionID]: name });
+    });
+  },
+);
+
+test("invalid new names fail without writing bindings or links", async () => {
+  const h = harness();
+  const sessionID = "ses_root";
+  root(h, sessionID, { title: "Dash" });
+  await run(h, async () => {
+    const tool = h.tools.artifact;
+    if (!tool) throw new Error("missing artifact tool");
+    const decode = Schema.decodeUnknownSync(tool.input);
+    const bind = (attach: string) => tool.execute(decode({ attach, links: [ISSUE] }), { sessionID });
+    const before = [...h.kv];
+    const invalid = ["LeadPier #74 Payment Settings Scope", "界".repeat(17) + "x", "🌿".repeat(18), "\u200B"];
+    const results = await Promise.allSettled(invalid.map(bind));
+    for (const result of results) {
+      expect(result.status).toBe("rejected");
+      if (result.status === "rejected") expect(String(result.reason)).toContain("1 to 34 display cells");
+    }
+    for (const name of ["", "  ", "A/B", "A\nB", "A\u0085B", "A\u2028B"]) {
+      expect(() => decode({ attach: name })).toThrow();
+    }
+    expect([...h.kv]).toEqual(before);
+  });
+});
+
+test("long legacy names survive lookup, context, reslotting, relinking and reattachment", async () => {
+  const name = "LeadPier #74 Payment Settings Scope";
+  const sessionID = "ses_root";
+  const links = [ISSUE.replace("88", "74"), "/repo"];
+  const h = harness({ [`bind/${sessionID}`]: name, [`artifact/${name}`]: { links } });
+  root(h);
+  await run(h, async () => {
+    const tool = h.tools.artifact;
+    if (!tool) throw new Error("missing artifact tool");
+    const call = (input: Record<string, unknown>) =>
+      tool.execute(Schema.decodeUnknownSync(tool.input)(input), { sessionID });
+    expect((await call({})).content).toContain(name);
+    await call({ slot });
+    expect(h.kv.get(`bind/${sessionID}`)).toEqual({ name, slot });
+    const event = await send(h, [user("m0", "hello")]);
+    expect(event.system[0].text).toContain(name);
+    expect(event.system[0].text).toContain("Firefox tab 2");
+    await call({ attach: name, links: [...links, "/more"] });
+    expect(h.kv.get(`bind/${sessionID}`)).toEqual({ name, slot });
+    await call({ slot: null });
+    expect(h.kv.get(`bind/${sessionID}`)).toBe(name);
+    await call({ detach: true });
+    await call({ attach: name });
+    expect(await h.rpc.bindings?.({ roots: [sessionID] })).toEqual({ [sessionID]: name });
+    expect(h.kv.get(`artifact/${name}`)).toEqual({ links: [...links, "/more"] });
+  });
+});
 
 test("bindings reads only requested keys and returns just the exact names for legacy and slotted bindings", async () => {
   const name = "Cafe\u0301 #88";
