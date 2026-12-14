@@ -176,9 +176,13 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
 - Before calling **visual work done** or publishing, render locally or in an unpublished preview.
   - Inspect the exact candidate render in the intended viewport and states.
   - A functional pass never clears visual review. Leave the gate open if you cannot render.
-  - Follow `ROUTING.md` Stakes: in Draft (including previews/lab), show the user that render first.
   - In Land/Ship, or after Draft sign-off, run `review/simplify` over before/after renders.
   - When preserving a palette, diff resolved tokens against baseline and reject unapproved deltas.
+- In **Draft**, show the user the render first unless it's an internal UI draft for live review.
+- For **internal UI drafts**, default to the authorized private app or named preview.
+  - Respect local-only requests and owner holds. Follow Asking for missing approvals.
+  - Run required checks and deploy without waiting for a screenshot or localhost verdict.
+  - Verify the target serves the change, then send the live link for feedback.
 
 **Briefs**
 

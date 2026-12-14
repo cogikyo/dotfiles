@@ -124,10 +124,17 @@ Pass `fallback: []` for a builder standing in for review, since its role permits
 It covers reversible work nobody else depends on yet:
 UI drafts, preview pages, design rounds, and read-only tools.
 
-- **One builder** runs the smallest check, renders visual work, and hands it over.
+Reversible internal UI stays in Draft through live feedback, including on Lab.
+Deploying solely for private review doesn't raise the stakes.
+All other Land and Ship rules still apply, including those for auth and schema changes.
+
+- **One builder** runs the smallest check and renders visual work before handoff.
+- For internal UI, commit and push before feedback if the authorized deployment requires it.
+  - Keep all required checks, safeguards, and push approvals.
+  - Deployment approval alone doesn't authorize a sensitive push.
 - No review or decider runs before the **user has seen it**.
 - The user's feedback goes back to the **lane that built it**.
-- Once the user says it works, run **one review seat**, then commit.
+- Once the user says it works, run **one review seat**, then commit any remaining changes.
   - Run another round only if the user asks or the first finds a blocker.
 
 ### Land: settle with standard review
