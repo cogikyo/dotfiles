@@ -270,6 +270,8 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 
 - Use **`mail`** for cross-session handoffs in three sentences: problem, solution/gap, action.
   - Put large artifacts in files and pass their paths.
+- Batch routine progress into one handoff.
+  - Send required notices, replies, blockers, and anything that unblocks a peer promptly.
 - Before mailing a question, read the target transcript (`sessions` or `scout/session`) first.
   - Drop questions the transcript already answers.
 - Answer every `ask`, even if blocked or queued.
