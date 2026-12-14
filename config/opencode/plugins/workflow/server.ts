@@ -6,7 +6,7 @@ import { measured } from "../lanes/label.ts";
 import { children } from "./progress.ts";
 import { api, caps, Roots, type State } from "./rpc.ts";
 import { describe, Flow, headroom, link, ready, start, status, unlink, update, type Change } from "./state.ts";
-import { pack, summarize } from "./summary.ts";
+import { cards, detail, pack, summarize } from "./summary.ts";
 
 const Steps = Schema.Array(Schema.Int);
 
@@ -260,6 +260,12 @@ export default Plugin.define({
           }),
         );
         return pack(found.flat());
+      },
+      parse: async ({ texts }) => ({ cards: texts.map(cards) }),
+      detail: async ({ sessionID }) => {
+        const flow = await load(await root(sessionID));
+        const card = flow && detail(flow, await lanes(flow, { strict: true }));
+        return card ? { card } : {};
       },
     });
 

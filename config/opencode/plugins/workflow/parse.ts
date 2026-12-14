@@ -57,16 +57,17 @@ export function parse(source: string, partial = false): Workflow {
 }
 
 export function fences(input: string) {
-  const lines = input.split("\n");
+  const lines = input.split(/\r?\n/);
   const found: { text: string; partial: boolean }[] = [];
   for (let at = 0; at < lines.length; at++) {
-    const [, fence, info = ""] = /^ {0,3}(`{3,}|~{3,})workflow(?:\s(.*))?$/.exec(lines[at]) ?? [];
+    const [, fence, info = ""] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(lines[at]) ?? [];
     if (!fence || (fence[0] === "`" && info.includes("`"))) continue;
     const close = lines.findIndex(
       (line, index) => index > at && /^ {0,3}(`{3,}|~{3,})\s*$/.test(line) && line.trim().startsWith(fence),
     );
     const stop = close === -1 ? lines.length : close;
-    found.push({ text: lines.slice(at + 1, stop).join("\n"), partial: close === -1 });
+    if (/^workflow(?:\s|$)/.test(info))
+      found.push({ text: lines.slice(at + 1, stop).join("\n"), partial: close === -1 });
     at = stop;
   }
   return found;
@@ -235,6 +236,10 @@ function link(drafts: readonly Draft[], log: Log): Step[] {
   for (const [index, { n, repair: loop }] of drafts.entries()) {
     if (!loop) continue;
     const to = loop.to.filter((target) => {
+      if (target === n) {
+        log.errors.push({ line: loop.line, message: `step ${n} cannot repair itself` });
+        return false;
+      }
       const message = !known.has(target)
         ? `unknown step ${target}`
         : !upstream.get(n)?.has(target)

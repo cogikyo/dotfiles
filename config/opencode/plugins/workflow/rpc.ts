@@ -18,11 +18,27 @@ export const caps = {
   after: 40,
   summary: 64 * 1024,
   reply: 256 * 1024,
+  card: {
+    summary: 600,
+    detail: 240,
+    seat: 40,
+    effort: 16,
+    errors: 12,
+    error: 160,
+    details: 24,
+    bytes: 32 * 1024,
+    fences: 4,
+  },
 } as const;
 
 const encoder = new TextEncoder();
 
-export const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
+const escaped = /[<>&\u2028\u2029]/g;
+
+export const bytes = (value: unknown) =>
+  encoder.encode(
+    JSON.stringify(value).replace(escaped, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`),
+  ).length;
 
 export const space = String.raw`\p{White_Space}`;
 
@@ -68,6 +84,67 @@ export const Summary = Schema.Struct({
 );
 export type Summary = typeof Summary.Type;
 
+const Numbers = Schema.Array(Count).check(Schema.isMaxLength(caps.after), Schema.isUnique());
+const Seat = Schema.optionalKey(Text(caps.card.seat));
+
+const Row = Schema.Struct({
+  n: Count,
+  owner: Schema.Union([Owner, Schema.Literal("")]),
+  scope: Seat,
+  lane: Seat,
+  model: Seat,
+  effort: Schema.optionalKey(Text(caps.card.effort)),
+  headline: Text(caps.headline),
+  after: Numbers,
+  details: Schema.Array(
+    Schema.Struct({ kind: Schema.Literals(["item", "done", "if"]), text: Text(caps.card.detail) }),
+  ).check(Schema.isMaxLength(caps.card.details)),
+  repair: Schema.optionalKey(Schema.Struct({ to: Numbers, max: Positive })),
+});
+
+const Tracked = Schema.Struct({
+  ...Row.fields,
+  phase: Phase,
+  ticks: Schema.optionalKey(Schema.Array(Positive).check(Schema.isMaxLength(caps.card.details), Schema.isUnique())),
+  rounds: Schema.optionalKey(Count),
+});
+
+const heading = {
+  title: Text(caps.title),
+  summary: Schema.optionalKey(Text(caps.card.summary)),
+  partial: Schema.Boolean,
+  errors: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ line: Positive, message: Text(caps.card.error) })).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(caps.card.errors),
+    ),
+  ),
+  total: Count,
+};
+
+const fits = [
+  Schema.makeFilter(
+    ({ total, steps }: { total: number; steps: readonly unknown[] }) =>
+      steps.length === Math.min(total, caps.steps) || `steps must hold min(total, ${caps.steps})`,
+  ),
+  Schema.makeFilter((card: object) => {
+    const size = bytes(card);
+    return size <= caps.card.bytes || `card is ${size} bytes, over ${caps.card.bytes}`;
+  }),
+] as const;
+
+export const Card = Schema.Struct({ ...heading, steps: Schema.Array(Row) }).check(...fits);
+export type Card = typeof Card.Type;
+
+export const Detail = Schema.Struct({
+  ...heading,
+  rev: Positive,
+  status: Flow.fields.status,
+  done: Count,
+  steps: Schema.Array(Tracked),
+}).check(...fits);
+export type Detail = typeof Detail.Type;
+
 export const Roots = Schema.Struct({ rootIDs: Schema.Array(RootID).check(Schema.isMaxLength(caps.roots)) });
 
 export const Reply = Schema.Struct({
@@ -93,6 +170,16 @@ export const api = Rpc.define({
       output,
     },
     summaries: { input: Schema.toStandardSchemaV1(Roots), output: Schema.toStandardSchemaV1(Reply) },
+    parse: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({ texts: Schema.Array(Schema.String) })),
+      output: Schema.toStandardSchemaV1(
+        Schema.Struct({ cards: Schema.Array(Schema.Array(Card).check(Schema.isMaxLength(caps.card.fences))) }),
+      ),
+    },
+    detail: {
+      input: Schema.toStandardSchemaV1(Schema.Struct(session)),
+      output: Schema.toStandardSchemaV1(Schema.Struct({ card: Schema.optionalKey(Detail) })),
+    },
   },
   events: {
     changed: {

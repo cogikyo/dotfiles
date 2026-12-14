@@ -1,7 +1,8 @@
 import { Schema } from "effect";
-import { items, parse, type Step } from "./parse.ts";
+import { family } from "../lanes/label.ts";
+import { fences, items, parse, type Step, type Workflow } from "./parse.ts";
 import { complete, phases, type Child } from "./progress.ts";
-import { bytes, caps, space, Summary, type Reply } from "./rpc.ts";
+import { bytes, Card, caps, Detail, space, Summary, type Reply } from "./rpc.ts";
 import { ready, type Flow } from "./state.ts";
 
 type Sized = { summary: Summary; size: number };
@@ -55,6 +56,81 @@ export function pack(found: readonly Sized[]): Reply {
   };
 }
 
+export function cards(text: string) {
+  const found: Card[] = [];
+  for (const { text: body, partial } of fences(text).slice(0, caps.card.fences)) {
+    const card = draw(parse(body, partial), partial);
+    if (bytes(card) > caps.card.bytes) break;
+    found.push(Schema.decodeUnknownSync(Card)(card));
+  }
+  return found;
+}
+
+export function detail(flow: Flow, lanes: Readonly<Record<string, Child>>): Detail | undefined {
+  const workflow = parse(flow.source);
+  const phased = phases(flow, workflow.steps, ready(flow, workflow.steps), (id) => lanes[id]?.lane);
+  const card = draw(workflow, false);
+  const tracked = {
+    ...card,
+    rev: flow.rev,
+    status: flow.status,
+    done: complete(phased),
+    steps: card.steps.map((step) => {
+      const count = step.details.filter((item) => item.kind === "item").length;
+      const ticks = (flow.ticks[step.n] ?? []).filter((n) => n >= 1 && n <= count);
+      return {
+        ...step,
+        phase: phased[step.n],
+        ...(ticks.length ? { ticks } : {}),
+        ...(step.repair ? { rounds: flow.rounds[step.n] ?? 0 } : {}),
+      };
+    }),
+  };
+  return bytes(tracked) > caps.card.bytes ? undefined : Schema.decodeUnknownSync(Detail)(tracked);
+}
+
+function draw({ title, summary, errors, steps }: Workflow, partial: boolean): Card {
+  return {
+    title: shorten(clean(title), caps.title),
+    ...(summary === undefined ? {} : { summary: shorten(clean(summary), caps.card.summary) }),
+    partial,
+    ...(errors.length
+      ? {
+          errors: errors
+            .slice(0, caps.card.errors)
+            .map(({ line, message }) => ({ line, message: shorten(clean(message), caps.card.error) })),
+        }
+      : {}),
+    total: steps.length,
+    steps: steps.slice(0, caps.steps).map(plot),
+  };
+}
+
+function plot(step: Step): Card["steps"][number] {
+  const { n, owner, headline, details, after, repair } = step;
+  const lane = owner.kind === "lane" && owner.role && owner.scope ? owner : undefined;
+  const seats = Object.entries({
+    scope: [lane?.scope, caps.card.seat],
+    lane: [lane?.lane, caps.card.seat],
+    model: [lane?.model && family(lane.model), caps.card.seat],
+    effort: [lane?.variant, caps.card.effort],
+  } as const).flatMap(([key, [value, max]]) => {
+    const text = value && shorten(clean(value), max);
+    return text ? [[key, text]] : [];
+  });
+  return {
+    n,
+    owner: owner.kind === "lane" ? (lane?.role ?? "") : owner.kind,
+    ...Object.fromEntries(seats),
+    headline: shorten(clean(headline), caps.headline),
+    after: after.slice(0, caps.after),
+    details: details
+      .slice(0, caps.card.details)
+      .map((item) => ({ kind: item.kind, text: shorten(clean(item.text), caps.card.detail) })),
+    ...(repair ? { repair: { to: repair.to.slice(0, caps.after), max: repair.max } } : {}),
+  };
+}
+
 function kind({ n, owner }: Step) {
   const found = owner.kind === "lane" ? owner.role : owner.kind;
   if (!found) throw new Error(`step ${n} has no known owner role`);
@@ -62,7 +138,11 @@ function kind({ n, owner }: Step) {
 }
 
 function clean(text: string) {
-  return text.toWellFormed().replaceAll("\0", "").replace(edges, "");
+  return text
+    .toWellFormed()
+    .replaceAll("\0", "")
+    .replace(/\p{Cc}/gu, " ")
+    .replace(edges, "");
 }
 
 function shorten(text: string, max: number) {
