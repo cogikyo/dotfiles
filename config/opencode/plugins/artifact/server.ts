@@ -4,8 +4,8 @@ import path from "node:path";
 import { plain } from "../mail/mail.ts";
 import { tag } from "../sessions/tags.ts";
 import { api, Slot, type View } from "./rpc.ts";
-import type { Entry } from "./targets.ts";
-import { NUDGE, tracker } from "./tracker.ts";
+import { guidance } from "./nudge.ts";
+import { NUDGE, remind, watch } from "./tracker.ts";
 
 const ARTIFACT = "artifact/";
 const BIND = "bind/";
@@ -61,13 +61,13 @@ const Input = Schema.Struct({
 type Input = typeof Input.Type;
 
 const description = [
-  "Show or change the artifact this session tends: a ticket or PR, a site or preview page, a directory, or a specific code file.",
+  "Show or change this root session's artifact.",
+  guidance,
+  "For LeadPier management tickets, prefer `LeadPier #<number>`.",
   "Call with {} to show its name, links, and the other sessions attached to it.",
-  "`attach` binds this session to an artifact, moving any earlier binding; reuse an existing artifact name when one matches, and attach again when focus moves to another artifact.",
+  "`attach` replaces any current binding. Change it only when ownership changes or the user asks.",
   "`detach` removes the binding.",
   "`slot` makes the main link open in place of a numbered Firefox tab for this session only; set it only when the user asks.",
-  "Attach directly; never ask the user through `question` first.",
-  "Only root sessions can call it.",
 ].join(" ");
 
 const tab = (slot: Slot) => `Firefox tab ${slot.tab} of snapshot "${slot.snapshot}"`;
@@ -170,12 +170,7 @@ function store(ctx: Plugin.Context) {
 
   const names = async () => (await scan(ARTIFACT)).map((entry) => entry.key.slice(ARTIFACT.length));
 
-  const entries = async (): Promise<Entry[]> =>
-    (await scan(ARTIFACT)).flatMap((entry) =>
-      valid(entry.value) ? [{ name: entry.key.slice(ARTIFACT.length), links: entry.value.links }] : [],
-    );
-
-  return { scan, attachment, bound, record, current, view, names, entries };
+  return { scan, attachment, bound, record, current, view, names };
 }
 
 async function show(kv: ReturnType<typeof store>, sessionID: string) {
@@ -187,12 +182,7 @@ async function show(kv: ReturnType<typeof store>, sessionID: string) {
     : "Not attached to an artifact, and none exist yet.";
 }
 
-type Hooks = {
-  readonly changed: () => Promise<unknown>;
-  readonly note: (sessionID: string, links: readonly string[], detached: boolean) => Promise<unknown>;
-};
-
-function binder(ctx: Plugin.Context, kv: ReturnType<typeof store>, { changed, note }: Hooks) {
+function binder(ctx: Plugin.Context, kv: ReturnType<typeof store>, changed: () => Promise<unknown>) {
   const attach = async (sessionID: string, name: string, links?: readonly string[], slot?: Slot | null) => {
     const found = await kv.record(name);
     if (!found) {
@@ -207,14 +197,12 @@ function binder(ctx: Plugin.Context, kv: ReturnType<typeof store>, { changed, no
     if (relink) await ctx.storage.set(ARTIFACT + name, { links });
     if (rebind) await ctx.storage.set(BIND + sessionID, bound.slot ? bound : name);
     if (relink || rebind) await changed();
-    await note(sessionID, next, false);
     return attached(name, active(bound, next));
   };
 
   const detach = async (sessionID: string) => {
     const was = await kv.bound(sessionID);
-    const found = was === undefined ? undefined : await kv.record(was);
-    await note(sessionID, found?.links ?? [], true);
+    await ctx.storage.set(NUDGE + sessionID, { detached: true });
     if (was === undefined) return "Not attached to an artifact.";
     await ctx.storage.remove(BIND + sessionID);
     await changed();
@@ -261,9 +249,6 @@ export default Plugin.define({
 
     const kv = store(ctx);
     const { current, view } = kv;
-    const nudger = tracker(ctx, kv);
-    const note = (sessionID: string, links: readonly string[], detached: boolean) =>
-      nudger.touched(sessionID, links, detached).catch((error: unknown) => fail("artifact nudge state", error));
 
     const rpc = await ctx.rpc.register(api, {
       state: async ({ sessionID }) => {
@@ -281,24 +266,16 @@ export default Plugin.define({
       },
     });
 
-    const run = binder(ctx, kv, { changed: () => rpc.events.emit("changed", {}), note });
+    const run = binder(ctx, kv, () => rpc.events.emit("changed", {}));
 
     await ctx.session.hook("context", async (event) => {
       try {
         const shown = await current(event.sessionID);
         if (shown) event.system.push({ type: "text", text: line(shown.name, shown.links[0], shown.slot) });
+        else event.messages = await remind(ctx, event.sessionID, event.messages, kv.record);
       } catch (error) {
         fail("context", error);
       }
-      try {
-        event.messages = await nudger.context(event.sessionID, event.messages);
-      } catch (error) {
-        fail("context nudge", error);
-      }
-    });
-
-    await ctx.tool.hook("execute.after", async (event) => {
-      await nudger.after(event).catch((error: unknown) => fail("tool nudge", error));
     });
 
     await ctx.tool.transform((editor) =>
@@ -318,6 +295,6 @@ export default Plugin.define({
 
     void reconcile(ctx, kv).catch((error: unknown) => fail("reconcile nudges", error));
 
-    return nudger.watch(fail);
+    return watch(ctx, fail);
   },
 });

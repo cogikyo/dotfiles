@@ -1,54 +1,24 @@
 import { Effect, type Schema } from "effect";
-import type { HookMessage } from "./nudge.ts";
+import type { HookMessage } from "./tracker.ts";
 import plugin from "./server.ts";
 
-type Content = string | { type: string; text?: string }[];
 type ContextEvent = { readonly sessionID: string; system: { type: string; text: string }[]; messages: HookMessage[] };
-type AfterEvent = {
-  tool: string;
-  status: "completed";
-  sessionID: string;
-  input: unknown;
-  result: { content?: Content; metadata?: Record<string, unknown> };
-};
 type ToolDef = {
   input: Schema.Codec<Record<string, unknown>>;
+  description: string;
   execute: (input: Record<string, unknown>, context: { sessionID: string }) => Promise<{ content: string }>;
 };
-type Session = { id: string; parentID?: string; title?: string; time: { created: number; archived?: number } };
+type Session = {
+  id: string;
+  parentID?: string;
+  title?: string;
+  metadata?: Record<string, unknown>;
+  time: { created: number; archived?: number };
+};
 
 export const ISSUE = "https://git.linecode.dev/LeadPier/management/issues/88";
 export const SILENT = "Do not reply to, acknowledge, or mention this note to the user.";
 const notFound = () => Object.assign(new Error("missing"), Object.fromEntries([["_tag", "Session.NotFoundError"]]));
-
-type Event = { readonly type: string; readonly data?: unknown; readonly location?: unknown };
-
-function stream() {
-  const queue: Event[] = [];
-  let wake: ((result: IteratorResult<Event>) => void) | undefined;
-  let closed = false;
-  const iterable: AsyncIterable<Event> = {
-    [Symbol.asyncIterator]: () => ({
-      next: () => {
-        const value = queue.shift();
-        if (value) return Promise.resolve({ value, done: false });
-        if (closed) return Promise.resolve({ value: undefined, done: true });
-        return new Promise((resolve) => (wake = resolve));
-      },
-    }),
-  };
-  const push = async (event: Event) => {
-    if (wake) wake({ value: event, done: false });
-    else queue.push(event);
-    wake = undefined;
-    await Bun.sleep(15);
-  };
-  const close = () => {
-    closed = true;
-    wake?.({ value: undefined, done: true });
-  };
-  return { iterable, push, close };
-}
 
 function storage(kv: Map<string, unknown>) {
   return {
@@ -65,8 +35,11 @@ export function harness(seed: Record<string, unknown> = {}) {
   const kv = new Map(Object.entries(seed));
   const sessions = new Map<string, Session>();
   const contexts = new Map<string, unknown[]>();
-  const events = stream();
-  const hooks: { context?: (event: ContextEvent) => Promise<void>; after?: (event: AfterEvent) => Promise<void> } = {};
+  const deleted: string[] = [];
+  const hooks: { context?: (event: ContextEvent) => Promise<void>; tools: string[]; events: string[] } = {
+    tools: [],
+    events: [],
+  };
   const tools: { artifact?: ToolDef } = {};
   const rpc: { bindings?: (input: { roots: readonly string[] }) => Promise<Record<string, string>> } = {};
   const emitted: string[] = [];
@@ -87,24 +60,21 @@ export function harness(seed: Record<string, unknown> = {}) {
     tool: {
       transform: async (fn: (editor: { add: (def: ToolDef) => void }) => void) =>
         fn({ add: (def) => void (tools.artifact = def) }),
-      hook: async (_name: string, fn: (event: AfterEvent) => Promise<void>) => void (hooks.after = fn),
+      hook: async (name: string) => void hooks.tools.push(name),
     },
     event: {
-      subscribe: ({ types }: { types: readonly string[] }) => ({
-        async *[Symbol.asyncIterator]() {
-          for await (const event of events.iterable) if (types.includes(event.type)) yield event;
-        },
-      }),
+      async *subscribe({ types }: { types: readonly string[] }) {
+        hooks.events.push(...types);
+        if (types.includes("session.deleted"))
+          for (const sessionID of deleted) yield { type: "session.deleted", data: { sessionID } };
+      },
     },
   };
   const start = async () => {
     const dispose = await Effect.runPromise(Effect.promise(async () => Reflect.apply(plugin.setup, plugin, [ctx])));
-    return () => {
-      events.close();
-      void dispose?.();
-    };
+    return () => void dispose?.();
   };
-  return { kv, sessions, contexts, events, hooks, tools, ctx, rpc, emitted, start };
+  return { kv, sessions, contexts, deleted, hooks, tools, ctx, rpc, emitted, start };
 }
 
 type Harness = ReturnType<typeof harness>;
@@ -121,6 +91,10 @@ export const user = (id: string, text: string): HookMessage => ({
 export const reply = (id: string): HookMessage => ({ id, role: "assistant", content: [{ type: "text", text: "ok" }] });
 
 export async function send(h: Harness, messages: HookMessage[], sessionID = "ses_root") {
+  const head = messages[0];
+  const part = head?.content[0];
+  if (head?.role === "user" && !h.contexts.has(sessionID) && part && typeof part === "object" && "text" in part)
+    h.contexts.set(sessionID, [{ type: "user", id: head.id, text: part.text }]);
   const event: ContextEvent = { sessionID, system: [], messages };
   await h.hooks.context?.(event);
   return event;
@@ -132,20 +106,6 @@ export function added(message: HookMessage | undefined) {
     .map((part) => (typeof part === "object" && part !== null && "text" in part ? String(part.text) : ""));
 }
 
-export async function call(
-  h: Harness,
-  tool: string,
-  input: unknown,
-  { content = "ok", sessionID = "ses_root" }: { content?: Content; sessionID?: string } = {},
-) {
-  const event: AfterEvent = { tool, status: "completed", sessionID, input, result: { content } };
-  await h.hooks.after?.(event);
-  return event.result.content;
-}
-
-export const ended = (h: Harness, sessionID = "ses_root") =>
-  h.events.push({ type: "session.execution.succeeded", data: { sessionID } });
-
 export async function run(h: Harness, body: () => Promise<void>) {
   const stop = await h.start();
   try {
@@ -153,15 +113,4 @@ export async function run(h: Harness, body: () => Promise<void>) {
   } finally {
     stop();
   }
-}
-
-const here = { directory: "/repo" };
-export const compaction = (h: Harness, phase: "started" | "ended" | "failed", sessionID = "ses_root") =>
-  h.events.push({ type: `session.compaction.${phase}`, location: here, data: { sessionID } });
-
-export async function drain(h: Harness, epoch: string) {
-  h.contexts.set("ses_root", [{ type: "compaction", id: epoch }]);
-  await compaction(h, "started");
-  await compaction(h, "ended");
-  await ended(h);
 }

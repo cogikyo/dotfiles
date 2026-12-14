@@ -312,8 +312,12 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 **Session hygiene**
 
 - Offer `spinoff` for a separate objective, owner, or lifecycle.
-- Attach `artifact` without asking once work targets a concrete ticket, PR, site, directory, or code file.
-  - Reuse a matching artifact name, and attach again when focus moves.
+- Leave `artifact` unset unless this session itself owns one lasting ticket, PR or deliverable.
+  - Attach without asking when ownership is clear. Mentions, reads and delegation do not count.
+  - PMs and cross-ticket sessions attach only an aggregate view the user explicitly chose.
+  - Respect manual detaches. Only switch when ownership changes or the user asks.
+  - Reuse a name for the same destination. Prefer `LeadPier #<number>` for management tickets.
+  - Name the destination in at most 34 display cells rather than copying the session title.
 - Check whether a user-pasted path from another repo or worktree belongs here before dispatching.
 
 ## Output

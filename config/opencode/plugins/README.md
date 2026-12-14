@@ -1033,14 +1033,18 @@ There is no persistent state, key, or TUI slot.
 
 ## Artifact
 
-`artifact/server.ts` attaches a root session to an artifact: the concrete thing it tends, such as a ticket or PR, a site or preview page, a directory, or a specific code file.
+Leave a root session unattached by default.
+The agent attaches without asking when the session itself owns one lasting ticket, PR or deliverable, such as a site, directory or file.
+Reading files, mentioning links and delegating work do not establish ownership.
+PMs and other cross-ticket sessions attach only an aggregate view the user explicitly chose, such as **LeadPier Kanban** for **LEADPIER ISSUES**.
+
 An attached session shows one centered sidebar row under its title, an anchor glyph and the artifact name in the theme's interactive color; a click opens the first link (see [Slots](#slots)).
 While the row shows, it removes the host's blank line under the title through `retitle/title.ts`'s private-field lookup and restores it when the row goes, so a host layout change can leave the blank line in place.
 `/artifact` lists the links, then the other sessions attached; the first link opens like the row, later links open with `xdg-open`, and a session opens in place.
 
 The `artifact` tool, for root sessions only, shows the artifact, links, and other sessions with `{}`, or lists existing names when unattached.
 `attach` with optional `links` binds the session, moving any earlier binding; a new name needs `links`, and links change only when given.
-The description tells the agent to attach directly without asking through `question`, reuse an existing name when one matches, and attach again when focus moves.
+Switch only when ownership changes or the user asks.
 `detach` removes the binding; artifact records are never deleted.
 `slot` sets or, with `null`, clears this session's Firefox slot, alone or with `attach`; the description says to set it only when the user asks.
 
@@ -1070,40 +1074,22 @@ A slot is inactive while the first link is a path, and setting one then fails.
 
 ### Nudges
 
-Root sessions get silent `Artifact check` notes at work milestones, so they attach or update the artifact without being asked.
-`artifact/targets.ts` extracts targets, `artifact/nudge.ts` decides and phrases notes, and `artifact/tracker.ts` wires hooks and events.
-Each note names up to three targets and up to three matching artifact names, canonical LeadPier names first, and says to attach or update directly with `artifact`, never through `question`.
-It also says to skip silently when nothing durable exists yet or the session is meta or Q&A, and never to acknowledge the note.
-Child and archived sessions, sessions whose [title tag](#sessions) has a state (closed, archived, or research), and `REFUSALS` sessions get none.
+An unattached root can get one silent `Artifact check` on its opening user message.
+The message must identify one ticket or PR in a leading `target: task` heading or name the same target as the session title.
+If the message identifies a LeadPier management ticket, a matching `#number` at the start of the title after any tags can confirm it.
+The message can repeat `#number` before or after the full reference, but a bare number alone cannot identify a ticket.
+Another ticket, PR or unrelated URL makes the match ambiguous.
+`artifact/targets.ts` recognizes GitHub and `git.linecode.dev` issue and PR URLs and LeadPier management ticket shorthand.
+If the canonical LeadPier name already opens a different destination, the plugin skips the reminder.
+The agent still checks ownership before attaching.
 
-| Milestone        | Binding    | Trigger                                                                    |
-| ---------------- | ---------- | -------------------------------------------------------------------------- |
-| `initial`        | Unattached | First turn with a target, file access, or `subagent` launch                |
-| `regroup`        | Either     | `regroup` skill load, after a non-compacting turn or after the compaction  |
-| `emerged`        | Unattached | New ticket or site, or a first file write 2+ minutes after the last note   |
-| `shift`          | Attached   | New ticket or site outside the bound links, 3+ minutes after the last note |
-| `workflow start` | Either     | `workflow` with `start`                                                    |
-| `workflow end`   | Unattached | `workflow` with `end` that ended a stored workflow                         |
+Coordinators, legacy all-caps `… PM` sessions and `LEADPIER ISSUES` get no reminders.
+Neither do children, archived or closed sessions, sessions with a [title tag](#sessions) state, or `REFUSALS` sessions.
+Later mentions, tool activity, workflows and regroups never trigger a reminder or suggest a switch.
 
-`emerged` and `shift` each send at most two notes per compaction epoch.
-Workflow notes append to the `workflow` result through `tool.execute.after`; `start` also clears a pending regroup note.
-The other milestones arm when a turn succeeds (`session.execution.succeeded`) and anchor through the `context` hook onto the next incoming `role: "user"` message, which keeps each note pinned there for the epoch.
-A first-turn `initial` can also come from the opening user message, the only case anchored at index 0, and only before any compaction.
-An `artifact` call skips the turn's remaining milestones, including later workflow notes, and clears a pending regroup.
-
-**Targets.**
-Ticket and PR URLs on GitHub and `git.linecode.dev` keep a repo-scoped key, except `LeadPier/management/issues/<n>`, which maps with `LeadPier #<n>`, `LeadPier/management #<n>`, and `management#<n>` to the canonical `LeadPier #<n>`.
-Live hosts (`cogikyo.com`, `cullyn.dev`, `leadpier.com`) count as sites; loopback hosts count only from user text or stored links, which also contribute other URLs and paths.
-Tool calls contribute file paths from read, edit, write, and patch calls, and ticket and site references from other tool inputs and from `shell`, `run_command`, and `subagent` output.
-Three or more distinct web targets in one extraction or turn mark a sweep, which drops those web targets and suppresses web-driven notes for the turn.
-`agy` native tools (`read_file`, `edit_file`, `write_file`, `run_command`) run provider-side, so the tracker records their `session.tool.called` IDs and reads their parts from `ctx.session.context` when the turn ends.
-`detach` records the old links as dropped: they stop counting, and file-only notes stop until a new ticket or site, a workflow start, or a regroup; a later attach clears them.
-
-**State.**
-Plugin KV holds `nudge/<sessionID>` per compaction epoch, keyed by the ID of the compaction message heading the session context.
-A new epoch resets notes and counts but keeps the pending regroup and dropped links.
-The `context` hook refreshes the cached epoch when the first message ID changes, and a head-only compaction checkpoint adds no targets.
-Each plugin copy acts only on sessions its hooks saw at its own location, from filtered `event.subscribe` events.
+`artifact/tracker.ts` keeps the note and its opening message ID in `nudge/<sessionID>` so the `context` hook can replay it on that message until attachment or compaction.
+`detach` stores a marker there to silence reminders, even when already unattached.
+The hook ignores older milestone records.
 `session.deleted` removes the key, and setup removes keys whose session lookup fails with `Session.NotFoundError`.
 
 ## Diagram

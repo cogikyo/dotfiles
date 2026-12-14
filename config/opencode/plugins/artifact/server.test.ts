@@ -1,159 +1,160 @@
-import { expect, setSystemTime, test } from "bun:test";
-import { added, call, ended, harness, ISSUE, reply, root, run, send, SILENT, user } from "./harness.ts";
+import { expect, test } from "bun:test";
+import { propose } from "../sessions/roles.ts";
+import { added, harness, ISSUE, reply, root, run, send, SILENT, user } from "./harness.ts";
+
+test("a dedicated PR gets one repo-scoped reminder without unrelated stored names", async () => {
+  const pull = "https://git.linecode.dev/LeadPier/statistics/pulls/88";
+  const h = harness({ "artifact/LeadPier #88": { links: [ISSUE, pull] } });
+  root(h, "ses_root", { title: "STATISTICS" });
+  await run(h, async () => {
+    const event = await send(h, [user("m0", `${pull}: finish the review`)]);
+    const [note] = added(event.messages[0]);
+    expect(note).toContain(pull);
+    expect(note).not.toContain("LeadPier #88");
+    expect(h.tools.artifact?.description).toContain("only when this session itself owns one lasting");
+    expect(h.tools.artifact?.description).toContain("34 display cells");
+    expect(h.tools.artifact?.description).toContain("aggregate view");
+  });
+});
+
+test("PMs and LEADPIER ISSUES stay quiet but can explicitly attach an aggregate and keep its slot", async () => {
+  const h = harness();
+  root(h, "ses_pm", { title: "LEADPIER PM" });
+  root(h, "ses_coord", {
+    title: "Delivery",
+    metadata: { sessionRole: propose("ses_coord", "coordinator", "Delivery") },
+  });
+  root(h, "ses_issues", { title: "LEADPIER ISSUES" });
+  const head = user("m0", "LeadPier #88: fix status");
+  const attach = "LeadPier Kanban";
+  const links = [
+    "https://git.linecode.dev/LeadPier/-/projects/5",
+    "https://git.linecode.dev/LeadPier/management/issues",
+  ];
+  const slot = { snapshot: "leadpier", tab: 2 };
+  await run(h, async () => {
+    await Promise.all(
+      Array.from(h.sessions.keys(), async (sessionID) => {
+        expect(added((await send(h, [head], sessionID)).messages[0])).toEqual([]);
+        await h.tools.artifact?.execute({ attach, links, slot }, { sessionID });
+        const history = [head, reply("a0"), user("m1", "LeadPier #74: inspect this")];
+        const event = await send(h, history, sessionID);
+        expect(event.messages.flatMap(added)).toEqual([]);
+        expect(event.system[0].text).toContain(attach);
+        expect(event.system[0].text).toContain(links[0]);
+        expect(event.system[0].text).toContain("Firefox tab 2");
+        expect(h.kv.get(`bind/${sessionID}`)).toEqual({ name: attach, slot });
+      }),
+    );
+  });
+});
+
+test("role and title changes suppress even a previously anchored reminder", async () => {
+  const h = harness();
+  root(h);
+  await run(h, async () => {
+    const head = user("m0", "LeadPier #88: fix status");
+    expect(added((await send(h, [head])).messages[0])).toHaveLength(1);
+    root(h, "ses_root", { title: "LEADPIER PM" });
+    expect(added((await send(h, [head, reply("a0")])).messages[0])).toEqual([]);
+    root(h, "ses_root", { metadata: { sessionRole: propose("ses_root", "coordinator", "Delivery") } });
+    expect(added((await send(h, [head, reply("a0")])).messages[0])).toEqual([]);
+  });
+});
+
+const task = "LeadPier #88: fix status";
+test.each([
+  { type: "synthetic", id: "m0", text: task },
+  { type: "skill", id: "m0", text: task },
+  { type: "shell", id: "m0", text: task },
+  { type: "user", id: "m0", text: "hello" },
+  { type: "user", id: "other", text: task },
+])("only original user text counts, not %j", async (original) => {
+  const h = harness();
+  root(h);
+  await run(h, async () => {
+    h.contexts.set("ses_root", [original]);
+    expect(added((await send(h, [user("m0", task)])).messages[0])).toEqual([]);
+  });
+});
 
 test("turn-1 prompt anchors an initial note on messages[0] and replays it byte-identically", async () => {
   const h = harness({
     "artifact/#88 Partner Status": { links: [ISSUE] },
+    "artifact/LeadPier #74": { links: [ISSUE.replace("88", "74"), ISSUE] },
     "artifact/LeadPier #88": { links: [ISSUE] },
   });
-  root(h);
+  root(h, "ses_root", { title: "[FIX] #88 Status" });
   await run(h, async () => {
-    const first = await send(h, [user("m0", `Fix ${ISSUE}.`)]);
+    const head = user("m0", `Fix #88 in ${ISSUE}.`);
+    const first = await send(h, [head]);
     const [initial] = added(first.messages[0]);
-    expect(initial).toContain("Artifact check: this session started concrete work");
-    expect(initial).toContain('Matching artifacts: "LeadPier #88"; reuse one by name.');
+    expect(initial).toContain("Artifact check:");
+    expect(initial).toContain("`LeadPier #88`");
+    expect(initial).not.toContain("#74");
     expect(initial).not.toContain("Partner Status");
     expect(initial).toContain(SILENT);
 
-    const step = await send(h, [user("m0", `Fix ${ISSUE}.`), reply("a0")]);
+    const step = await send(h, [head, reply("a0")]);
     expect(added(step.messages[0])).toEqual([initial]);
-    await ended(h);
-    const next = await send(h, [user("m0", `Fix ${ISSUE}.`), reply("a0"), user("m1", "thanks")]);
+    const next = await send(h, [head, reply("a0"), user("m1", "see LeadPier #74")]);
     expect(added(next.messages[0])).toEqual([initial]);
     expect(added(next.messages[2])).toEqual([]);
   });
 });
 
-test("turn-end initial arms on concrete work and anchors only on the next user message", async () => {
-  const h = harness();
-  root(h);
-  await run(h, async () => {
-    expect(added((await send(h, [user("m0", "hello")])).messages[0])).toEqual([]);
-    await call(h, "read", { path: "/repo/src/a.ts" });
-    const steer = await send(h, [user("m0", "hello"), reply("a0")]);
-    expect(added(steer.messages[0])).toEqual([]);
-    await ended(h);
-    const head = await send(h, [user("m0", "hello")]);
-    expect(added(head.messages[0])).toEqual([]);
-    const next = await send(h, [user("m0", "hello"), reply("a0"), user("m1", "go on")]);
-    expect(added(next.messages[0])).toEqual([]);
-    expect(added(next.messages[2])[0]).toContain("`/repo/src/a.ts`");
-    await ended(h);
-    await call(h, "read", { path: "/repo/src/b.ts" });
-    await ended(h);
-    const later = await send(h, [user("m0", "hello"), reply("a0"), user("m1", "go on"), user("m2", "more")]);
-    expect(added(later.messages[3])).toEqual([]);
-    expect(added(later.messages[2])).toHaveLength(1);
-  });
-});
-
-test("an arm left undelivered by a turn without a user message expires at that turn's end", async () => {
-  const h = harness();
-  root(h);
-  await run(h, async () => {
-    await send(h, [user("m0", "hello")]);
-    await call(h, "read", { path: "/repo/src/a.ts" });
-    await ended(h);
-    await send(h, [user("m0", "hello"), reply("a0")]);
-    await ended(h);
-    const next = await send(h, [user("m0", "hello"), reply("a0"), user("m1", "go on")]);
-    expect(added(next.messages[2])).toEqual([]);
-  });
-});
-
-test("workflow start and end append notes to the tool result unless artifact ran this turn", async () => {
-  const h = harness({ "artifact/Dash": { links: ["https://dash.cogikyo.com"] } });
-  root(h);
-  await run(h, async () => {
-    await send(h, [user("m0", "check https://dash.cogikyo.com/x")]);
-    const started = await call(h, "workflow", { start: true }, { content: "Started rev 1." });
-    expect(started).toStartWith("Started rev 1.\n\nArtifact check (workflow started): if this workflow");
-    expect(started).toContain('Matching artifacts: "Dash"');
-    const array = await call(h, "workflow", { end: true }, { content: [{ type: "text", text: "Ended" }] });
-    expect(array).toMatchObject([{ type: "text", text: "Ended" }, { type: "text" }]);
-    expect(JSON.stringify(array)).toContain("Artifact check (workflow ended)");
-    expect(await call(h, "workflow", { done: [1] }, { content: "Done." })).toBe("Done.");
-
-    await h.tools.artifact?.execute({ attach: "Dash" }, { sessionID: "ses_root" });
-    expect(await call(h, "workflow", { start: true }, { content: "Started rev 2." })).toBe("Started rev 2.");
-    await ended(h);
-    const attached = await call(h, "workflow", { start: true }, { content: "Started rev 3." });
-    expect(attached).toContain('Artifact check (workflow started): this session is attached to "Dash"');
-    expect(await call(h, "workflow", { end: true }, { content: "Ended." })).toBe("Ended.");
-  });
-});
-
-const tool = (id: string, name: string, input: unknown, { text = "ok", executed = true } = {}) => ({
+const tool = (name: string, input: unknown, content = "ok") => ({
   type: "tool",
-  id,
   name,
-  executed,
-  state: { status: "completed", input, content: [{ type: "text", text }] },
+  state: { status: "completed", input, content },
 });
 
-test("agy provider-executed tools feed file work and command output once", async () => {
+test("reads, writes, delegation, shell results, workflows and regroup do not trigger reminders", async () => {
   const h = harness();
   root(h);
-  const pull = "https://git.linecode.dev/LeadPier/statistics/pulls/45";
-  const called = (id: string, executed = true) =>
-    h.events.push({ type: "session.tool.called", data: { sessionID: "ses_root", id, executed, input: {} } });
   await run(h, async () => {
-    await send(h, [user("m0", "hi")]);
-    h.contexts.set("ses_root", [
-      { type: "user" },
-      {
-        type: "assistant",
-        content: [
-          tool("c1", "write_file", { Path: "/repo/a.ts", Content: "x" }),
-          tool("c2", "run_command", { CommandLine: "tea pr create" }, { text: `Created ${pull}`, executed: false }),
-        ],
-      },
-    ]);
-    await called("c1");
-    await called("c2", false);
-    await ended(h);
-    const next = await send(h, [user("m0", "hi"), reply("a0"), user("m1", "go")]);
-    const [initial] = added(next.messages[2]);
-    expect(initial).toContain("`/repo/a.ts`");
-    expect(initial).not.toContain(pull);
-
-    h.contexts.set("ses_root", [
-      { type: "user" },
-      {
-        type: "assistant",
-        content: [tool("c3", "run_command", { CommandLine: "tea pr create" }, { text: `Created ${pull}` })],
-      },
-    ]);
-    await called("c3");
-    await ended(h);
-    const later = await send(h, [user("m0", "hi"), reply("a0"), user("m1", "go"), user("m2", "more")]);
-    expect(added(later.messages[3])[0]).toContain(`a concrete target emerged (\`${pull}\`)`);
+    expect(h.hooks.tools).toEqual([]);
+    expect(h.hooks.events).toEqual(["session.deleted"]);
+    const head = user("m0", "hello");
+    expect(added((await send(h, [head])).messages[0])).toEqual([]);
+    const content = [
+      tool("read", { path: "/repo/src/a.ts" }),
+      tool("write_file", { Path: "/repo/src/a.ts" }),
+      tool("subagent", { prompt: task }, ISSUE),
+      tool("shell", { command: `echo ${ISSUE}` }, ISSUE),
+      tool("run_command", { CommandLine: "tea pr create" }, ISSUE.replace("issues", "pulls")),
+      tool("workflow", { start: true }, "Started rev 1."),
+      tool("skill", { id: "regroup" }),
+      tool("workflow", { end: true }, "Ended."),
+    ];
+    const history = [head, { id: "a0", role: "assistant", content }, user("m1", task)];
+    const before = structuredClone(history);
+    expect((await send(h, history)).messages).toEqual(before);
+    expect(h.kv.has("nudge/ses_root")).toBe(false);
   });
 });
 
-test("emerged arms on a new PR URL after the initial note; shift arms when attached work moves", async () => {
+test("a canonical name whose main link points elsewhere cannot suggest a ticket", async () => {
+  const h = harness({ "artifact/LeadPier #88": { links: [ISSUE.replace("88", "74"), ISSUE] } });
+  root(h);
+  await run(h, async () => {
+    const head = user("m0", "LeadPier #88: fix status");
+    expect(added((await send(h, [head])).messages[0])).toEqual([]);
+    const next = await send(h, [head, reply("a0"), user("m1", "LeadPier #74: look here")]);
+    expect(added(next.messages[2])).toEqual([]);
+    expect(added(next.messages[0])).toEqual([]);
+  });
+});
+
+test("new links and ticket mentions do not shift an existing binding", async () => {
   const h = harness({ "artifact/Dash": { links: ["https://dash.cogikyo.com"] } });
   root(h);
   await run(h, async () => {
-    await send(h, [user("m0", "fix ~/apps/dash/a.ts")]);
-    await ended(h);
-    await call(h, "shell", { command: "tea pr create" }, { content: `Created ${ISSUE.replace("issues", "pulls")}` });
-    await ended(h);
-    const emerged = await send(h, [user("m0", "x"), reply("a0"), user("m1", "next")]);
-    expect(added(emerged.messages[2])[0]).toContain("Artifact check: a concrete target emerged");
-
     await h.tools.artifact?.execute({ attach: "Dash" }, { sessionID: "ses_root" });
-    await ended(h);
-    setSystemTime(new Date(Date.now() + 10 * 60_000));
-    try {
-      await send(h, [user("m0", "x"), reply("a0"), user("m2", "now look at https://api.cullyn.dev/v1")]);
-      await ended(h);
-      const shift = await send(h, [user("m0", "x"), reply("a0"), user("m3", "go")]);
-      expect(added(shift.messages[2])[0]).toContain('attached to "Dash", but work moved to new targets');
-      expect(added(shift.messages[2])[0]).toContain("`https://api.cullyn.dev/v1`");
-    } finally {
-      setSystemTime();
-    }
+    const shift = await send(h, [user("m0", task), reply("a0"), user("m1", "see https://api.cullyn.dev/v1")]);
+    expect(shift.messages.flatMap(added)).toEqual([]);
+    expect(shift.system[0].text).toContain('attached to the artifact "Dash"');
+    expect(shift.system[0].text).not.toContain("LeadPier");
   });
 });
 
@@ -168,46 +169,38 @@ test("multi-URL sweeps, exempt sessions, and child sessions get no nudges", asyn
     const sweep = await send(h, [user("m0", "board: LeadPier #1, LeadPier #2, LeadPier #3")]);
     expect(added(sweep.messages[0])).toEqual([]);
     const quiet = await Promise.all(
-      ["ses_closed", "ses_refusals", "ses_archived", "ses_child"].map(async (id) => [
-        added((await send(h, [user("m0", `Fix ${ISSUE}`)], id)).messages[0]),
-        await call(h, "workflow", { start: true }, { content: "Started.", sessionID: id }),
-      ]),
+      ["ses_closed", "ses_refusals", "ses_archived", "ses_child"].map(async (id) =>
+        added((await send(h, [user("m0", task)], id)).messages[0]),
+      ),
     );
-    expect(quiet).toEqual(Array.from({ length: 4 }, () => [[], "Started."]));
+    expect(quiet).toEqual([[], [], [], []]);
   });
 });
 
-test("manual detach and attach record targets; moved sessions stop arming here; deleted sessions lose state", async () => {
-  const h = harness({ "artifact/LeadPier #88": { links: [ISSUE] }, "nudge/ses_gone": { epoch: "" } });
+test("manual detach suppresses replay and later suggestions", async () => {
+  const h = harness({ "artifact/LeadPier #88": { links: [ISSUE] } });
   root(h);
   await run(h, async () => {
-    await Bun.sleep(15);
-    expect(h.kv.has("nudge/ses_gone")).toBe(false);
+    const head = user("m0", "LeadPier #88: fix status");
+    expect(added((await send(h, [head])).messages[0])).toHaveLength(1);
     await h.tools.artifact?.execute({ attach: "LeadPier #88" }, { sessionID: "ses_root" });
-    expect(h.kv.get("nudge/ses_root")).toMatchObject({ seenTargets: ["leadpier#88"] });
+    expect(added((await send(h, [head])).messages[0])).toEqual([]);
     await h.tools.artifact?.execute({ detach: true }, { sessionID: "ses_root" });
-    expect(h.kv.get("nudge/ses_root")).toMatchObject({ manualDetached: ["leadpier#88"] });
-    await ended(h);
+    expect(h.kv.get("nudge/ses_root")).toEqual({ detached: true });
+    expect(added((await send(h, [head])).messages[0])).toEqual([]);
+    const next = await send(h, [head, reply("a0"), user("m1", "LeadPier #74: next")]);
+    expect(next.messages.flatMap(added)).toEqual([]);
+  });
+});
 
-    await send(h, [user("m0", "hi")]);
-    await call(h, "read", { path: "/repo/a.ts" });
-    await ended(h);
-    const routine = await send(h, [user("m0", "hi"), reply("a0"), user("m1", "x")]);
-    expect(added(routine.messages[2])).toEqual([]);
-
-    root(h, "ses_move");
-    const history = [user("m0", "hi"), reply("a0"), user("m1", "regroup")];
-    await send(h, history, "ses_move");
-    await call(h, "skill", { id: "regroup" }, { sessionID: "ses_move" });
-    await h.events.push({ type: "session.moved", data: { sessionID: "ses_move" } });
-    await ended(h, "ses_move");
-    const moved = await send(h, [...history, user("m2", "x")], "ses_move");
-    expect(added(moved.messages[3])).toEqual([]);
-    await ended(h, "ses_move");
-    const kept = await send(h, [...history, user("m2", "x"), user("m3", "y")], "ses_move");
-    expect(added(kept.messages[4])[0]).toContain("Artifact check (after regroup)");
-
-    await h.events.push({ type: "session.deleted", data: { sessionID: "ses_root" } });
-    expect(h.kv.has("nudge/ses_root")).toBe(false);
+test("reconciliation and session deletion clear only the corresponding reminder records", async () => {
+  const marker = { detached: true };
+  const h = harness({ "nudge/ses_gone": marker, "nudge/ses_deleted": marker, "nudge/ses_root": marker });
+  root(h);
+  root(h, "ses_deleted");
+  h.deleted.push("ses_deleted");
+  await run(h, async () => {
+    await Bun.sleep(0);
+    expect([...h.kv]).toEqual([["nudge/ses_root", marker]]);
   });
 });

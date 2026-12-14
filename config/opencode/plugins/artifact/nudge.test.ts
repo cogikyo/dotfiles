@@ -1,310 +1,149 @@
 import { describe, expect, test } from "bun:test";
-import { homedir } from "node:os";
-import {
-  applyNotes,
-  COOLDOWN,
-  decode,
-  deliver,
-  exempt,
-  flowed,
-  opening,
-  phrase,
-  settle,
-  touch,
-  type Anchor,
-  type HookMessage,
-  type State,
-} from "./nudge.ts";
-import { absorb, extract, file, linked, match, observe, regrouped, turn, type Target } from "./targets.ts";
+import { propose } from "../sessions/roles.ts";
+import { ISSUE, SILENT } from "./harness.ts";
+import { exempt, phrase } from "./nudge.ts";
+import { opening, ticket } from "./targets.ts";
 
-const BASE = "/repo";
-const ISSUE = "https://git.linecode.dev/LeadPier/management/issues/88";
-const keys = (found: readonly Target[]) => found.map((target) => target.key);
-const state = (patch: Partial<State> = {}): State => ({ ...decode(undefined, ""), ...patch });
-const user = (id: string, text: string): HookMessage => ({ id, role: "user", content: [{ type: "text", text }] });
-const note = (kind: Anchor["kind"], anchorID: string): Anchor => ({ kind, anchorID, text: `${kind} note` });
-const texts = (message?: HookMessage) =>
-  (message?.content ?? []).map((part) =>
-    typeof part === "object" && part !== null && "text" in part ? String(part.text) : "",
+const pull = "https://git.linecode.dev/LeadPier/statistics/pulls/88";
+const github = "https://github.com/org/management/pull/88";
+
+describe("ticket identity", () => {
+  test.each([
+    ISSUE,
+    `${ISSUE}#issuecomment-4`,
+    `${ISSUE}/?x=1`,
+    "LeadPier #88",
+    "LeadPier/management#88",
+    "management#88",
+  ])("identifies %s as the LeadPier management ticket", (value) => {
+    expect(ticket(value)).toEqual({ key: "leadpier#88", name: "LeadPier #88", label: "LeadPier #88" });
+  });
+
+  test.each([pull, github, ISSUE.replace("issues", "pulls"), ISSUE.replace("git.linecode.dev", "github.com")])(
+    "scopes %s by forge, owner, repo and kind",
+    (value) => {
+      const target = ticket(`${value}#comment`);
+      expect(target?.key).toBe(value.slice(8).toLowerCase());
+      expect(target?.label).toBe(value);
+      expect(target?.name).toBeUndefined();
+    },
   );
 
-describe("extract", () => {
-  test("normalizes LeadPier Gitea URLs and shorthand refs to one ticket key", () => {
-    const found = extract(`See ${ISSUE}#issuecomment-4, then https://git.linecode.dev/LeadPier/Web/pulls/90).`, BASE);
-    expect(keys(found)).toEqual(["leadpier#88", "git.linecode.dev/leadpier/web/pulls/90"]);
-    expect(found[0]?.label).toBe(ISSUE);
-    expect(keys(extract("LeadPier #12, LeadPier/management#13 and management#14", BASE))).toEqual([
-      "leadpier#12",
-      "leadpier#13",
-      "leadpier#14",
-    ]);
+  test.each([
+    "web#88",
+    "Other/management#88",
+    "LeadPier/statistics#88",
+    "#88",
+    `${ISSUE}extra`,
+    `${ISSUE}/files`,
+    "https://localhost:3000",
+    "/repo/code",
+  ])("does not infer a ticket from %s", (value) => expect(ticket(value)).toBeUndefined());
+});
+
+describe("opening", () => {
+  test("a dedicated heading or matching session title supports one target", () => {
+    expect(opening(`LeadPier #88: fix the status shown in ${ISSUE}.`, "Partner Status")).toEqual(ticket(ISSUE));
+    expect(opening(`Fix ${ISSUE}.`, "[FIX] LeadPier #88 Status")).toEqual(ticket(ISSUE));
+    expect(opening(`${github}: review the changes`, "")).toEqual(ticket(github));
+    expect(opening(`${pull}: implement the review`, "")).toEqual(ticket(pull));
   });
 
-  test("keys other LeadPier repos by full URL and ignores their shorthand", () => {
-    expect(keys(extract("fix web#5 and management#6", BASE))).toEqual(["leadpier#6"]);
-    expect(keys(extract("LeadPier: step#2, worker#1, LeadPier/statistics#45", BASE))).toEqual([]);
-    const pull = extract("https://git.linecode.dev/LeadPier/statistics/pulls/45", BASE);
-    expect(keys([...pull, ...extract("https://git.linecode.dev/LeadPier/management/issues/45", BASE)])).toEqual([
-      "git.linecode.dev/leadpier/statistics/pulls/45",
-      "leadpier#45",
-    ]);
-    expect(phrase({ kind: "emerged", targets: pull, matches: [] })).not.toContain("LeadPier #45");
+  test.each([
+    ["LeadPier #74: fix payment settings", "#74 Payment Settings"],
+    ["Fix LeadPier #74", "[FIX] #74 Payment Settings"],
+    ["LeadPier #74: finish #74", "Payment Settings"],
+    ["Check #74 against LeadPier/management#74", "#74 Payment Settings"],
+    [`Fix #74 using ${ISSUE.replace("88", "74")}`, "[FIX,ISSUES] #74 Payment Settings"],
+    ["Fix management#74 (#74)", "LeadPier #74"],
+  ])("resolves repeated numbers in %s with title %s", (text, title) => {
+    expect(opening(text, title)).toEqual(ticket("LeadPier #74"));
   });
 
-  test("keys live sites by host and GitHub tickets by URL, dropping boilerplate", () => {
-    const found = extract(
-      [
-        "https://dash.cogikyo.com/settings?tab=1 http://localhost:3000/a/ https://github.com/o/r/pull/7",
-        "https://opencode.ai/config.json https://www.w3.org/2000/svg https://schemas.example.dev/x https://example.com",
-      ].join(" "),
-      BASE,
-    );
-    expect(found.map(({ key, kind }) => `${kind}:${key}`)).toEqual([
-      "site:dash.cogikyo.com",
-      "ticket:github.com/o/r/pull/7",
-    ]);
-    expect(keys(extract("http://127.0.0.1:41234/x", BASE, true))).toEqual(["127.0.0.1:41234"]);
-    expect(keys(linked(["http://localhost:3000"]))).toEqual(["localhost:3000"]);
+  test.each([
+    ["#88: fix status", "#88 Status"],
+    ["Fix #88", "LeadPier #88"],
+    ["#88: see LeadPier #88", "Status"],
+    ["Fix LeadPier #88", "Status #88"],
+    ["Fix LeadPier #88", "[FIX] #89 Status"],
+    ["Fix #89 and LeadPier #88", "#88 Status"],
+    ["Fix LeadPier #88", "web#88 Status"],
+    ["Fix LeadPier #88 and Other/management#88", "#88 Status"],
+    ["Fix LeadPier #88 and LeadPier/statistics #88", "#88 Status"],
+    ["Fix LeadPier #88 and PR #88", "#88 Status"],
+    [`Fix LeadPier #88 and ${pull}`, "#88 Status"],
+    [`Fix ${github}`, "#88 Status"],
+    [`${pull}: review #88`, "Status"],
+    [`Fix ${ISSUE.replace("management", "statistics")}`, "#88 Status"],
+    ["Fix LeadPier #88 and https://example.org/88", "#88 Status"],
+  ])("does not infer scope from %s with title %s", (text, title) => {
+    expect(opening(text, title)).toBeUndefined();
   });
 
-  test("keeps general URLs and paths only from loose sources", () => {
-    const said = "Read https://docs.rs/x and ~/dotfiles/a.ts, /home/me/apps/dash/, /tmp/opencode/output/x, /regroup";
-    expect(keys(extract(said, BASE))).toEqual([]);
-    expect(keys(extract(said, BASE, true))).toEqual(["docs.rs/x", `${homedir()}/dotfiles/a.ts`, "/home/me/apps/dash"]);
-    expect(keys(extract("/home/me/x/node_modules/y/z.js", BASE, true))).toEqual([]);
-    expect(file("/", BASE)?.key).toBe("/");
+  test.each([
+    "hello",
+    ISSUE,
+    `See ${ISSUE}.`,
+    `Read ${ISSUE} and report back`,
+    "LeadPier #88",
+    "Compare LeadPier #88 with the current build",
+    "https://dash.cogikyo.com: details",
+    "http://localhost:3000: demo",
+    "~/apps/dash: check this directory",
+    "/repo/a.ts: change this file",
+    "LeadPier #88: check #89",
+    "LeadPier #88: check management#89",
+    "LeadPier #88: compare LeadPier #89 and LeadPier #87",
+    `LeadPier #88: compare ${pull}`,
+    `LeadPier #88: compare ${github}`,
+    "LeadPier #88: work on https://dash.cogikyo.com",
+    `Other/management#88: see ${ISSUE}`,
+  ])("stays quiet for weak or conflicting evidence: %s", (text) => {
+    expect(opening(text, "Status")).toBeUndefined();
+  });
+
+  test("a conflicting title disqualifies even a ticket heading", () => {
+    expect(opening("LeadPier #88: fix status", "LeadPier #87")).toBeUndefined();
+    expect(opening("LeadPier #88: fix status", pull)).toBeUndefined();
+  });
+
+  test("the reminder is conditional, silent and limited to its own destination", () => {
+    const target = ticket(ISSUE);
+    if (!target) throw new Error("missing ticket");
+    const note = phrase(target);
+    expect(note).toContain("`LeadPier #88`");
+    expect(note).toContain("only when this session itself owns one lasting");
+    expect(note).toContain("without asking");
+    expect(note).toContain("34 display cells");
+    expect(note).toContain(SILENT);
+    expect(note).not.toContain("moved");
   });
 });
 
-describe("turn", () => {
-  test("a source with three distinct URLs is a sweep and keeps only its files", () => {
-    const into = turn();
-    absorb(into, extract("LeadPier #1, LeadPier #1 and https://a.cogikyo.com ~/x/y", BASE, true));
-    expect(into.sweep).toBe(false);
-    const board = turn();
-    absorb(board, extract("LeadPier #1, LeadPier #2, LeadPier #3, see ~/x/y", BASE, true));
-    expect(board.sweep).toBe(true);
-    expect(keys([...board.targets.values()])).toEqual([`${homedir()}/x/y`]);
+describe("eligible sessions", () => {
+  const session = { id: "ses_root", time: {} };
+  test("children, archived, closed, tagged and refusing sessions are exempt", () => {
+    expect(exempt(session)).toBe(false);
+    expect(exempt({ ...session, parentID: "ses_p" })).toBe(true);
+    expect(exempt({ ...session, time: { archived: 1 } })).toBe(true);
+    expect(exempt({ ...session, metadata: { closed: {} } })).toBe(true);
+    for (const title of ["[CLOSED] x", "[RESEARCH] x", "[ARCHIVED] x", "[REFUSALS] x"])
+      expect(exempt({ ...session, title })).toBe(true);
+    expect(exempt({ ...session, title: "[FIX] x" })).toBe(false);
   });
 
-  test("URLs spread across one turn add up to a sweep", () => {
-    const into = turn();
-    absorb(into, extract("LeadPier #1", BASE));
-    absorb(into, extract("LeadPier #2", BASE));
-    expect(into.sweep).toBe(false);
-    absorb(into, extract("LeadPier #3", BASE));
-    expect(into.sweep).toBe(true);
-  });
-
-  test("observe records file tools, patches, launches, and scanned outputs", () => {
-    const into = turn();
-    observe(into, { tool: "read_file", input: { Path: "src/a.ts" }, result: {} }, BASE);
-    expect(into.files && !into.wrote).toBe(true);
-    observe(into, { tool: "edit", input: { path: "/repo/b.ts" }, result: {} }, BASE);
-    observe(into, { tool: "patch", input: {}, result: { output: { applied: [{ target: "/repo/c.ts" }] } } }, BASE);
-    observe(into, { tool: "subagent", input: {}, result: { content: [{ type: "text", text: `PR: ${ISSUE}` }] } }, BASE);
-    observe(into, { tool: "read", input: { path: "/repo/d.md" }, result: { content: "https://x.cogikyo.com" } }, BASE);
-    expect(into.wrote && into.launched).toBe(true);
-    expect(keys([...into.targets.values()])).toEqual([
-      "/repo/src/a.ts",
-      "/repo/b.ts",
-      "/repo/c.ts",
-      "leadpier#88",
-      "/repo/d.md",
-    ]);
-  });
-
-  test("ignored paths do not count as file work", () => {
-    const into = turn();
-    observe(into, { tool: "write", input: { path: "/tmp/opencode/output/x" }, result: {} }, BASE);
-    observe(into, { tool: "read", input: { path: "/repo/node_modules/y/z.js" }, result: {} }, BASE);
-    expect(into).toMatchObject({ files: false, wrote: false });
-    expect(into.targets.size).toBe(0);
-  });
-
-  test("detects the regroup skill", () => {
-    expect(regrouped({ tool: "skill", input: { id: "regroup" }, result: {} })).toBe(true);
-    expect(regrouped({ tool: "skill", input: {}, result: { metadata: { name: "regroup" } } })).toBe(true);
-    expect(regrouped({ tool: "skill", input: { id: "prose" }, result: {} })).toBe(false);
-  });
-});
-
-describe("match", () => {
-  const records = [
-    { name: "#88 Partner Status", links: [ISSUE] },
-    { name: "LeadPier #88", links: ["https://git.linecode.dev/LeadPier/management/issues/88"] },
-    { name: "Dash", links: ["https://dash.cogikyo.com", "/home/me/apps/dash"] },
-    { name: "Other", links: ["https://other.cullyn.dev"] },
-  ];
-
-  test("prefers the canonical LeadPier name over duplicates", () => {
-    expect(match(records, extract("management#88", BASE))).toEqual(["LeadPier #88"]);
-  });
-
-  test("matches sites by host and files under a linked directory", () => {
-    const found = [...extract("https://dash.cogikyo.com/x", BASE), ...linked(["/home/me/apps/dash/src/a.ts"])];
-    expect(match(records, found)).toEqual(["Dash"]);
-    expect(match(records, extract("https://nothing.cogikyo.com", BASE))).toEqual([]);
-  });
-
-  test("returns at most three names", () => {
-    const many = ["a", "b", "c", "d"].map((name) => ({ name, links: ["https://dash.cogikyo.com"] }));
-    expect(match(many, extract("https://dash.cogikyo.com", BASE))).toHaveLength(3);
-  });
-});
-
-describe("applyNotes", () => {
-  const messages = [user("m0", "first"), user("m1", "second")];
-
-  test("anchors index 0 only for a turn-1 initial note before compaction", () => {
-    const head = applyNotes(messages, [note("initial", "m0")], "");
-    expect(texts(head[0])).toEqual(["first", "initial note"]);
-    expect(texts(messages[0])).toEqual(["first"]);
-    expect(texts(applyNotes(messages, [note("regroup", "m0")], "")[0])).toEqual(["first"]);
-    expect(texts(applyNotes(messages, [note("initial", "m0")], "cmp_1")[0])).toEqual(["first"]);
-  });
-
-  test("anchors later notes on their own user message", () => {
-    const next = applyNotes(messages, [note("emerged", "m1"), note("shift", "gone")], "cmp_1");
-    expect(texts(next[1])).toEqual(["second", "emerged note"]);
-    expect(next[0]).toBe(messages[0]);
-  });
-});
-
-describe("state", () => {
-  test("a new epoch resets counters but keeps pending regroup and manual detaches", () => {
-    const old = state({
-      epoch: "",
-      initialSent: true,
-      pendingRegroup: true,
-      manualDetached: ["x"],
-      seenTargets: ["y"],
-    });
-    expect(decode(old, "")).toBe(old);
-    const next = decode(old, "cmp_1");
-    expect(next).toMatchObject({ epoch: "cmp_1", initialSent: false, pendingRegroup: true, manualDetached: ["x"] });
-    expect(next.seenTargets).toEqual([]);
-    expect(decode({ epoch: "" }, "").notes).toEqual([]);
-  });
-
-  test("deliver spends caps and clears pending regroup", () => {
-    const target = extract("LeadPier #1", BASE);
-    const next = deliver(state({ pendingRegroup: true }), { kind: "regroup", targets: [] }, note("regroup", "m1"), 5);
-    expect(next).toMatchObject({ pendingRegroup: false, lastNudgeAt: 5, notes: [note("regroup", "m1")] });
-    const emerged = deliver(state(), { kind: "emerged", targets: target }, note("emerged", "m2"), 6);
-    expect(emerged).toMatchObject({ notes: [note("emerged", "m2")], seenTargets: ["leadpier#1"] });
-    expect(flowed(state({ pendingRegroup: true }), true, false, 7)).toMatchObject({
-      initialSent: true,
-      pendingRegroup: false,
-      lastNudgeAt: 7,
-    });
-    expect(flowed(state({ pendingRegroup: true }), false, false, 7).pendingRegroup).toBe(true);
-    expect(flowed(state(), true, true, 7).initialSent).toBe(false);
-  });
-
-  test("touch records manual detaches and attaches", () => {
-    const links = linked([ISSUE]);
-    const detached = touch(state({ pendingRegroup: true }), links, true);
-    expect(detached).toMatchObject({ manualDetached: ["leadpier#88"], pendingRegroup: false });
-    expect(touch({ ...detached, pendingRegroup: true }, links, false)).toMatchObject({
-      manualDetached: [],
-      seenTargets: ["leadpier#88"],
-      pendingRegroup: false,
-    });
-  });
-
-  test("exempts children, archived, tagged, and refusing sessions", () => {
-    const time = {};
-    expect(exempt({ time })).toBe(false);
-    expect(exempt({ parentID: "ses_p", time })).toBe(true);
-    expect(exempt({ time: { archived: 1 } })).toBe(true);
-    expect(exempt({ title: "[CLOSED] x", time })).toBe(true);
-    expect(exempt({ title: "[RESEARCH] x", time })).toBe(true);
-    expect(exempt({ title: "[REFUSALS] x", time })).toBe(true);
-    expect(exempt({ title: "[FIX] x", time })).toBe(false);
-  });
-});
-
-const worked = (text: string, patch: Partial<ReturnType<typeof turn>> = {}) => {
-  const into = Object.assign(turn(), patch);
-  absorb(into, extract(text, BASE, true));
-  return into;
-};
-
-describe("milestones", () => {
-  const bound = { name: "Dash", links: linked(["https://dash.cogikyo.com"]) };
-
-  test("opening fires on a concrete turn-1 prompt before any compaction", () => {
-    expect(opening(state(), `fix ${ISSUE}`, BASE)?.kind).toBe("initial");
-    expect(opening(state(), "hello", BASE)).toBeUndefined();
-    expect(opening(state({ epoch: "cmp_1" }), `fix ${ISSUE}`, BASE)).toBeUndefined();
-    expect(opening(state(), "LeadPier #1, LeadPier #2, LeadPier #3", BASE)).toBeUndefined();
-  });
-
-  test("initial arms on concrete non-sweep work while unattached", () => {
-    expect(settle(state(), worked("", { files: true }), undefined, 0).arm?.kind).toBe("initial");
-    expect(settle(state(), worked("", { launched: true }), undefined, 0).arm?.kind).toBe("initial");
-    expect(settle(state(), worked("hi"), undefined, 0).arm).toBeUndefined();
-    expect(settle(state(), worked("LeadPier #1 LeadPier #2 LeadPier #3"), undefined, 0).arm).toBeUndefined();
-    const dir = state({ manualDetached: ["/home/me/dir"] });
-    expect(settle(dir, worked("/home/me/elsewhere.ts", { files: true }), undefined, 0).arm).toBeUndefined();
-    expect(settle(dir, worked("/home/me/dir/a.ts", { files: true }), undefined, 0).arm).toBeUndefined();
-    expect(settle(dir, worked("", { files: true, launched: true }), undefined, 0).arm).toBeUndefined();
-    const web = settle(dir, worked("/home/me/dir/a.ts https://dash.cogikyo.com", { files: true }), undefined, 0);
-    expect(web.arm).toEqual({ kind: "initial", targets: extract("https://dash.cogikyo.com", BASE) });
-    const sent = state({ initialSent: true, manualDetached: ["/home/me/dir"] });
-    expect(settle(sent, worked("/home/me/x.ts", { files: true, wrote: true }), undefined, 1e9).arm).toBeUndefined();
-  });
-
-  test("same-turn artifact calls suppress arming and clear a pending regroup", () => {
-    const settled = settle(state({ pendingRegroup: true }), worked(ISSUE, { touched: true }), undefined, 0);
-    expect(settled).toEqual({ state: state() });
-  });
-
-  test("regroup arms unless compaction was started this turn", () => {
-    expect(settle(state({ pendingRegroup: true }), turn(), bound, 0).arm?.kind).toBe("regroup");
-    expect(settle(state({ pendingRegroup: true }), worked("", { compacting: true }), bound, 0).arm).toBeUndefined();
-  });
-
-  test("emerged arms on a brand-new URL or a first write after cooldown", () => {
-    const sent = state({ initialSent: true, lastNudgeAt: 1_000 });
-    expect(settle(sent, worked(ISSUE), undefined, 1_001).arm?.kind).toBe("emerged");
-    expect(settle({ ...sent, seenTargets: ["leadpier#88"] }, worked(ISSUE), undefined, 1_001).arm).toBeUndefined();
-    const write = worked("", { wrote: true, files: true });
-    expect(settle(sent, write, undefined, 1_001).arm).toBeUndefined();
-    const nudged = worked("", { wrote: true, files: true, nudged: true });
-    expect(settle(sent, nudged, undefined, 1e9).arm).toBeUndefined();
-    expect(settle(sent, worked(ISSUE, { nudged: true }), undefined, 1_001).arm?.kind).toBe("emerged");
-    const later = settle(sent, write, undefined, 1_000 + COOLDOWN.emerged);
-    expect(later.arm?.kind).toBe("emerged");
-    expect(later.state.wrote).toBe(true);
-    expect(settle(later.state, write, undefined, 1e9).arm).toBeUndefined();
-    const twice = [note("emerged", "m1"), note("emerged", "m2")];
-    expect(settle({ ...sent, notes: twice }, worked(ISSUE), undefined, 1e9).arm).toBeUndefined();
-  });
-
-  test("shift arms on a new ticket or site outside the bound links, with cooldown and cap", () => {
-    const now = COOLDOWN.shift;
-    expect(settle(state(), worked(`${ISSUE} https://dash.cogikyo.com/x`), bound, now).arm).toEqual({
-      kind: "shift",
-      targets: extract(ISSUE, BASE),
-    });
-    expect(settle(state(), worked("https://dash.cogikyo.com/y"), bound, now).arm).toBeUndefined();
-    expect(settle(state(), worked("/home/me/z.ts", { wrote: true }), bound, now).arm).toBeUndefined();
-    expect(settle(state({ lastNudgeAt: 1 }), worked(ISSUE), bound, COOLDOWN.shift).arm).toBeUndefined();
-    const twice = [note("shift", "m1"), note("shift", "m2")];
-    expect(settle(state({ notes: twice }), worked(ISSUE), bound, 1e9).arm).toBeUndefined();
-  });
-
-  test("phrase stays silent, direct, and names matches and the canonical ticket name", () => {
-    const said = phrase({ kind: "initial", targets: extract(ISSUE, BASE), matches: ["LeadPier #88"] });
-    expect(said).toContain(`(\`${ISSUE}\`)`);
-    expect(said).toContain('Matching artifacts: "LeadPier #88"; reuse one by name.');
-    expect(said).toContain('Name a LeadPier ticket "LeadPier #88".');
-    expect(said).toContain("never ask the user via `question`");
-    expect(said).toContain("Do not reply to, acknowledge, or mention this note to the user.");
-    const shifted = phrase({ kind: "shift", current: "Dash", targets: [], matches: ["Dash"] });
-    expect(shifted).toContain('attached to "Dash"');
-    expect(shifted).not.toContain("Matching artifacts");
+  test("only valid coordinator roles count, with an uppercase fallback for legacy PMs", () => {
+    const role = propose(session.id, "coordinator", "Migration");
+    const assigned = (sessionRole: unknown) => exempt({ ...session, metadata: { sessionRole } });
+    expect(assigned(role)).toBe(true);
+    expect(assigned({ ...role, root: "ses_other" })).toBe(false);
+    expect(assigned({ ...role, scope: "" })).toBe(false);
+    expect(assigned({ ...role, extra: 1 })).toBe(false);
+    for (const kind of ["owner", "task", "ongoing"] as const)
+      expect(assigned(propose(session.id, kind, "Dash"))).toBe(false);
+    for (const title of ["LEADPIER PM", "[FIX] RELEASE PM", "LEADPIER ISSUES", "[ISSUES] LEADPIER ISSUES"])
+      expect(exempt({ ...session, title })).toBe(true);
+    for (const title of ["LEADPIER", "DASH", "Update PM", "PM Report", "BUILD RPM"])
+      expect(exempt({ ...session, title })).toBe(false);
   });
 });
