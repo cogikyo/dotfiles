@@ -6,6 +6,7 @@ import { api as drive } from "../drive/rpc.ts";
 import { read } from "../mail/mail.ts";
 import { located, opened } from "../mail/store.ts";
 import { measure } from "./context.ts";
+import { readDashboard } from "./dashboard.ts";
 import { waits } from "./inventory.ts";
 import { catalog, models, select, setModel } from "./model.ts";
 import { Asked, kinds, line, Park, parked } from "./park.ts";
@@ -293,6 +294,7 @@ export default Plugin.define({
       setModel: (input, context) => setModel(ctx, store, input, context),
       context: async ({ roots }) => measure(store, roots),
       providerStats: () => readProviderStats(store, controller.signal),
+      dashboard: () => readDashboard(store, controller.signal),
     });
     await ctx.tool.transform((editor) => {
       editor.add({

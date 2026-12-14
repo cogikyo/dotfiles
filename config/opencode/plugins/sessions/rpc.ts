@@ -87,6 +87,30 @@ export const ProviderStats = Schema.Struct({
 });
 export type ProviderStats = typeof ProviderStats.Type;
 
+export const Dashboard = Schema.Struct({
+  observed_at: ProviderStats.fields.observed_at,
+  windows: Schema.Array(
+    Schema.Struct({
+      period: Schema.Literals(["hour", "1h", "8h", "24h", "7d", "30d"]),
+      sessions: Count,
+      subagents: Count,
+      steps: Count,
+      timed: Count,
+      untimed_steps: Count,
+      median_ms: Count,
+      bins: Schema.Array(
+        Schema.Struct({
+          ...Hour.fields,
+          assistant_ms: Count,
+          unreported_steps: Count,
+          deferred_steps: Count,
+        }),
+      ).check(Schema.isMaxLength(32)),
+    }),
+  ).check(Schema.isBetweenLength(6, 6)),
+});
+export type Dashboard = typeof Dashboard.Type;
+
 const RoleResult = Schema.Union([Schema.Literals(["saved", "stale", "unconfirmed"]), EnableResult]);
 export type RoleResult = typeof RoleResult.Type;
 
@@ -142,6 +166,10 @@ export const api = Rpc.define({
     providerStats: {
       input: Schema.toStandardSchemaV1(Schema.Struct({})),
       output: Schema.toStandardSchemaV1(ProviderStats),
+    },
+    dashboard: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({})),
+      output: Schema.toStandardSchemaV1(Dashboard),
     },
   },
   events: {},

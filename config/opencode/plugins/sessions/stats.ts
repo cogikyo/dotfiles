@@ -14,20 +14,29 @@ const windows = [
   { label: "7d", hours: 168 },
 ] as const;
 
-type Session = Link & { created: number; archived: number | null; closed: unknown };
+export type Session = Link & { created: number; archived: number | null; closed: unknown };
 type Row = { session: string; created: number; data: string };
 type Data = {
   model?: { providerID?: unknown; id?: unknown };
   tokens?: { input?: unknown; output?: unknown; reasoning?: unknown; cache?: { read?: unknown; write?: unknown } };
   native?: { usage?: Data["tokens"] };
   cost?: unknown;
+  finish?: string;
+  time?: { streamed?: number; completed?: number };
+  content?: { type?: string; time?: { created?: number } }[];
 };
 type Hour = Types.Mutable<ProviderStats["hourly"][number]>;
 type Totals = ProviderStats["windows"][number]["totals"];
-type Step = Hour & { provider: string; cost_usd: number };
+export type Step = Hour & {
+  provider: string;
+  cost_usd: number;
+  data: Data;
+  usage: NonNullable<Data["tokens"]>;
+  native: boolean;
+};
 type Tally = Hour & { steps: number; sessions: Set<string>; subagents: Set<string>; cost_usd: number };
 
-const links = `
+export const links = `
   SELECT id, parent_id AS parent, fork_session_id AS fork, title, time_created AS created,
     time_archived AS archived, iif(json_valid(metadata), json_extract(metadata, '$.closed'), NULL) AS closed
   FROM session_v2`;
@@ -39,7 +48,7 @@ export const usage = `
 
 const valid = Schema.is(ProviderID);
 
-function inventory(sessions: Session[]) {
+export function inventory(sessions: Session[]) {
   const roots = { open: 0, closed: 0 };
   const hidden = conceal(sessions);
   const known = new Map<string, Session>();
@@ -57,7 +66,7 @@ function inventory(sessions: Session[]) {
 
 const amount = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
 
-function parse(text: string, estimate: ReturnType<typeof pricing>): Step | undefined {
+export function parse(text: string, estimate: ReturnType<typeof pricing>): Step | undefined {
   let data: Data | null;
   try {
     data = JSON.parse(text);
@@ -66,7 +75,8 @@ function parse(text: string, estimate: ReturnType<typeof pricing>): Step | undef
   }
   if (!data || !valid(data.model?.providerID)) return undefined;
   const provider = data.model.providerID;
-  const raw = (provider === "agy" || provider === "gemini" ? data.native?.usage : data.tokens) ?? {};
+  const native = provider === "agy" || provider === "gemini";
+  const raw = (native ? data.native?.usage : data.tokens) ?? {};
   const tokens = {
     input_tokens: amount(raw.input),
     output_tokens: amount(raw.output),
@@ -76,10 +86,10 @@ function parse(text: string, estimate: ReturnType<typeof pricing>): Step | undef
   };
   const cost_usd = amount(data.cost);
   const price = cost_usd ? { estimate_usd: cost_usd, unpriced_tokens: 0 } : estimate(provider, data.model.id, tokens);
-  return { provider, cost_usd, ...tokens, ...price };
+  return { provider, cost_usd, ...tokens, ...price, data, usage: raw, native };
 }
 
-const empty = (): Hour => ({
+export const empty = (): Hour => ({
   input_tokens: 0,
   output_tokens: 0,
   reasoning_tokens: 0,
@@ -91,7 +101,7 @@ const empty = (): Hour => ({
 
 const newTally = (): Tally => ({ ...empty(), steps: 0, cost_usd: 0, sessions: new Set(), subagents: new Set() });
 
-function add(bucket: Hour, step: Step) {
+export function add(bucket: Hour, step: Step) {
   bucket.input_tokens += step.input_tokens;
   bucket.output_tokens += step.output_tokens;
   bucket.reasoning_tokens += step.reasoning_tokens;
@@ -110,7 +120,7 @@ function record(tally: Tally, step: Step, session: Session) {
 
 const count = (value: number) => Math.min(Number.MAX_SAFE_INTEGER, Math.round(value));
 
-const bucket = (tally: Hour): Hour => ({
+export const bucket = (tally: Hour): Hour => ({
   input_tokens: count(tally.input_tokens),
   output_tokens: count(tally.output_tokens),
   reasoning_tokens: count(tally.reasoning_tokens),
@@ -192,9 +202,18 @@ export const providerStats = (file: string, now = Date.now()): ProviderStats =>
 const Reply = Schema.Union([ProviderStats, Schema.Struct({ error: Schema.String })]);
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Reply));
 
-export async function readProviderStats(store: string, signal: AbortSignal) {
-  const deadline = AbortSignal.timeout(timeout);
-  const proc = Bun.spawn([process.execPath, fileURLToPath(import.meta.url), store], {
+export async function readStats<A extends object>(
+  store: string,
+  signal: AbortSignal,
+  job: {
+    name: string;
+    url: string;
+    timeout: number;
+    decode: (text: string) => Option.Option<A | { error: string }>;
+  },
+) {
+  const deadline = AbortSignal.timeout(job.timeout);
+  const proc = Bun.spawn([process.execPath, fileURLToPath(job.url), store], {
     env: { ...process.env, BUN_BE_BUN: "1" },
     stdout: "pipe",
     stderr: "pipe",
@@ -206,14 +225,17 @@ export async function readProviderStats(store: string, signal: AbortSignal) {
     new Response(proc.stderr).text(),
     proc.exited,
   ]);
-  if (proc.signalCode && signal.aborted) throw new Error("provider stats aborted by the caller");
-  if (proc.signalCode && deadline.aborted) throw new Error(`provider stats timed out after ${timeout / 1000}s`);
-  if (proc.signalCode) throw new Error(`provider stats killed by ${proc.signalCode}`);
-  const reply = decode(stdout);
-  if (Option.isNone(reply)) throw new Error(`provider stats failed: ${stderr.trim().slice(-1000) || "no output"}`);
+  if (proc.signalCode && signal.aborted) throw new Error(`${job.name} aborted by the caller`);
+  if (proc.signalCode && deadline.aborted) throw new Error(`${job.name} timed out after ${job.timeout / 1000}s`);
+  if (proc.signalCode) throw new Error(`${job.name} killed by ${proc.signalCode}`);
+  const reply = job.decode(stdout);
+  if (Option.isNone(reply)) throw new Error(`${job.name} failed: ${stderr.trim().slice(-1000) || "no output"}`);
   if ("error" in reply.value) throw new Error(reply.value.error);
   return reply.value;
 }
+
+export const readProviderStats = (store: string, signal: AbortSignal) =>
+  readStats<ProviderStats>(store, signal, { name: "provider stats", url: import.meta.url, timeout, decode });
 
 if (import.meta.main) {
   try {
