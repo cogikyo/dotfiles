@@ -39,6 +39,7 @@ Each model's first line sets its default effort; Effort and Agents say when to l
 
 3. **Opus**, `claude/claude-opus-5-5`
    - **Default:** `high--xhigh`.
+     - With headroom, try `max` for hard, tool-heavy builds or UI work from a visual reference.
    - Dependable across a wide range of tasks, with a good balance of speed and cost.
    - It can overcomplicate a solution.
      - Its builds need simplification review.
@@ -48,7 +49,8 @@ Each model's first line sets its default effort; Effort and Agents say when to l
 4. **Fable**, `claude/claude-fable-5-2`
    - **Default:** `high`.
      - `medium` often suits quick builds. `xhigh` rarely earns the extra time and cost.
-   - Use it only on request or to spend Anthropic credit quickly during overclock.
+   - Consider it for UI design when Astra usage is tight.
+   - Otherwise, use it only on request or to spend Anthropic credit quickly during overclock.
      - A banked Fable-only reset is the usual reason.
 
 5. **Hydrogen**, `agy/gemini-4-hydrogen`
@@ -101,7 +103,7 @@ Usage a lower effort saves goes to other threads, so always try to fit each laun
 - **Keep a lane's effort** on resume, unless the task changed enough to be worth a cache rewrite.
   - Changing effort invalidates an Anthropic lane's cache, so the next request rewrites it.
   - One-off children start fresh, so pick their effort freely.
-- **`max`** runs only when the user asks, unless it's the model's default.
+- Use **`max`** only on request or where the model's entry recommends it.
 - **`low`** rarely pays, except on Astra for short, well-defined prose edits.
 
 ## Stakes
@@ -351,6 +353,8 @@ One seat is the default: it can cover several concerns with one read and one rep
   - Include Grok 4.7 often when there's room for another perspective.
     - Prefer Cursor when its `C` pool has spare capacity, otherwise use xAI if available.
     - The two providers offer the same model, so give Grok one seat.
+  - When the UI direction is open, consider using `x` to find fresh design examples.
+    - Bring them to the council as suggestions, not requirements.
   - In the synthesis, name the seat behind each finding and say whether it held.
   - Keep material dissent, and pass the seats to the decider as picks on a critical call.
 - **Cheap extra seats:** GLM 5.4 on code or DeepSeek on web can widen a critical scout or review.
