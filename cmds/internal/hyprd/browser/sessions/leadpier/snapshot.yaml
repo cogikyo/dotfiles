@@ -1,10 +1,12 @@
 name: leadpier
 workspace: 3
-selected: 1
+selected: 2
 tabs:
     - group: gitea
       color: cyan
       tabs:
+        - url: https://git.linecode.dev/
+          title: cullyn - Dashboard - Linecode
         - url: https://git.linecode.dev/LeadPier/-/projects/5
           title: Leadpier General - LeadPier - Linecode
     - group: local
