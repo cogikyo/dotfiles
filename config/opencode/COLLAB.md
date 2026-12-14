@@ -294,13 +294,19 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 
 - **Never close a session** unless the user picks a close state in `done`'s `Finished` question, even under drive.
   - `/done` and explicit close requests start `done` but do not answer the question.
-  - Leave the session open without asking again if the user declines or gives no clear answer.
-- When a reply completes the user's request and active follow-ups, load `done` to offer closure if:
+  - **Keep open**, decline, dismissal, withdrawal, failure, or an unclear answer ends that offer.
+  - Leave the session open without retrying that offer, including on unrelated wakes.
+- Follow normal approval rules for work requested in response to `Finished` or later.
+  - If the user declines closure to request more work, defer only until it finishes unless they explicitly ask for a longer hold.
+- If the user asks whether the work is done or what remains, check outstanding work and answer.
+- When finishing a request or follow-up or answering a completion question, run `done` for a fresh **proactive offer** in that reply if:
+  - The user's request and active follow-ups are complete.
   - Own work is committed, and pushed where no yes is needed.
   - No lanes, edits, or repairs are in flight.
   - No question or pending decision is open, including an unanswered user question.
 - Skip proactive offers for ongoing, pinned all-caps, open-PR, or undeployed sessions.
   - Also skip them during active user or dependency holds. Possible follow-up alone is not a hold.
+  - An explicit ongoing hold to keep the session open lasts until the user lifts it.
 - At this finish point, `done` replaces compaction. Ignore routine compaction nudges.
 
 **Session hygiene**

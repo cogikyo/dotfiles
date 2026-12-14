@@ -47,7 +47,7 @@ Recommend the close state that fits the outcome, or **Keep open** if closing loo
 When the form queues, end the turn with the full reply and wait for the user's selection.
 Only a clear **Close as** answer to this form authorizes the remaining steps for the selected state.
 On **Keep open**, dismissal, withdrawal, failure, or no clear answer, leave the session open without cleanup, lane closure, `drive_off`, or tagging.
-Do not repeat the offer unless the user returns to it.
+Follow **Finishing** in `COLLAB.md` for when to start `done` again.
 
 ## Knowledge base
 
