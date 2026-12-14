@@ -277,7 +277,15 @@ export default Plugin.define({
     await ctx.rpc.register(api, {
       ledger: async ({ sessionID }) => store.ledger(sessionID, file),
       parked: async () => store.inboxes(file),
-      field: async ({ roots, at }) => field(file, roots, at),
+      field: async ({ roots, at }) => {
+        const start = performance.now();
+        try {
+          return field(file, roots, at);
+        } finally {
+          const duration = performance.now() - start;
+          if (duration > 100) log(Effect.logWarning("mail: field slow", { ms: Math.round(duration * 10) / 10 }));
+        }
+      },
     });
     await ctx.tool.transform((editor) => {
       editor.add({
