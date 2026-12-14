@@ -1417,8 +1417,10 @@ Files under `workflow/` divide the work by role:
 
 - `server.ts` owns storage and the tool; `state.ts` owns revisions, marks, ticks, and repair rules.
 - `parse.ts` reads fences and dependencies; `progress.ts` derives step phases from child state.
-- `rpc.ts` defines state, link, `summaries`, and change events; `live.ts` keeps the TUI state current.
-- `summary.ts` builds the per-root summaries ganglia carries to lab.cogikyo.com and defers any past the reply cap.
+- `rpc.ts` defines state, link, `summaries`, `parse`, `detail`, and change events; `live.ts` keeps the TUI state current.
+- `summary.ts` builds what ganglia carries to lab.cogikyo.com: per-root summaries, deferring any past the reply cap, and cards.
+  - `parse` turns message texts into fence cards; `detail` returns the stored workflow as a card with phases and ticks.
+  - Card and page byte caps count Go's JSON escaping, so ganglia and lab measure the same size.
 - `tui.ts` registers fence rendering and the workflow view command.
 - `sidebar.tsx` shows compact progress; `view.tsx` swaps the chat for the full card.
 - `card.ts`, `graph.ts`, and `style.ts` draw cards; `preview.ts` prints them for inspection.
