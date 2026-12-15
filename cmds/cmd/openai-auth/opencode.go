@@ -8,8 +8,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 )
 
@@ -18,6 +20,33 @@ type server struct {
 	lease    io.WriteCloser
 	url      string
 	password string
+}
+
+func privateDir() (string, error) {
+	runtime := os.Getenv("XDG_RUNTIME_DIR")
+	if !filepath.IsAbs(runtime) {
+		return "", errors.New("expected an absolute runtime directory")
+	}
+	dir, err := os.MkdirTemp(runtime, "openai-auth-")
+	if err != nil {
+		return "", errors.New("could not prepare private OpenCode directory")
+	}
+	return dir, nil
+}
+
+func openStore(ctx context.Context, dir string) (*server, error) {
+	data := os.Getenv("XDG_DATA_HOME")
+	if data == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, errors.New("cannot locate OpenCode data")
+		}
+		data = filepath.Join(home, ".local", "share")
+	}
+	if !filepath.IsAbs(data) {
+		return nil, errors.New("expected an absolute OpenCode data directory")
+	}
+	return standalone(ctx, dir, "XDG_DATA_HOME="+data)
 }
 
 func standalone(ctx context.Context, dir, storage string) (*server, error) {
@@ -68,6 +97,34 @@ func (s *server) read(ctx context.Context, result any, args ...string) error {
 	return json.Unmarshal(out, result)
 }
 
+func (s *server) write(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, s.url+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.SetBasicAuth("opencode", s.password)
+	req.Header.Set("Content-Type", "application/json")
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return client.Do(req)
+}
+
+func (s *server) rename(ctx context.Context, id, label string) error {
+	failed := errors.New("could not confirm the label update; rerun to review remaining changes")
+	body, err := json.Marshal(map[string]string{"label": label})
+	if err != nil {
+		return failed
+	}
+	resp, err := s.write(ctx, http.MethodPatch, "/api/credential/"+url.PathEscape(id), body)
+	if err != nil {
+		return failed
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		return failed
+	}
+	return nil
+}
+
 func (s *server) create(ctx context.Context, value json.RawMessage, label string, activate bool) (string, error) {
 	failed := errors.New("could not confirm saving the new OpenAI sign-in")
 	body, err := json.Marshal(map[string]any{"integrationID": "openai", "label": label, "value": value, "activate": activate})
@@ -75,14 +132,7 @@ func (s *server) create(ctx context.Context, value json.RawMessage, label string
 		return "", failed
 	}
 	defer clear(body)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url+"/api/credential", bytes.NewReader(body))
-	if err != nil {
-		return "", failed
-	}
-	req.SetBasicAuth("opencode", s.password)
-	req.Header.Set("Content-Type", "application/json")
-	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
+	resp, err := s.write(ctx, http.MethodPost, "/api/credential", body)
 	if err != nil {
 		return "", failed
 	}

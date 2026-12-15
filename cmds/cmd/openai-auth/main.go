@@ -22,31 +22,40 @@ const (
 	trend   = "OpenAI [Trend]"
 )
 
+var payers = map[string]string{"trend": trend, "cogikyo": cogikyo}
+
 func main() {
-	payers := map[string]string{"trend": trend, "cogikyo": cogikyo}
-	if len(os.Args) != 2 || payers[os.Args[1]] == "" {
+	args := os.Args[1:]
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	var err error
+	switch {
+	case len(args) > 0 && args[0] == "label":
+		err = label(ctx, args[1:])
+	case len(args) == 1 && payers[args[0]] != "":
+		payer := payers[args[0]]
+		err = run(ctx, payer)
+		if err == nil {
+			fmt.Println(payer, "signed in.")
+		}
+	default:
 		fmt.Fprintln(os.Stderr, "usage: openai-auth trend|cogikyo")
+		fmt.Fprintln(os.Stderr, "       "+labelUsage)
 		os.Exit(2)
 	}
-	payer := payers[os.Args[1]]
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	err := run(ctx, payer)
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "openai-auth:", err)
 		os.Exit(1)
 	}
-	fmt.Println(payer, "signed in.")
 }
 
 func run(ctx context.Context, payer string) error {
-	runtime := os.Getenv("XDG_RUNTIME_DIR")
-	if !filepath.IsAbs(runtime) || (os.Getenv("WAYLAND_DISPLAY") == "" && os.Getenv("DISPLAY") == "") {
+	if os.Getenv("WAYLAND_DISPLAY") == "" && os.Getenv("DISPLAY") == "" {
 		return errors.New("run this on the desktop")
 	}
-	dir, err := os.MkdirTemp(runtime, "openai-auth-")
+	dir, err := privateDir()
 	if err != nil {
-		return errors.New("could not prepare private sign-in")
+		return err
 	}
 	defer os.RemoveAll(dir)
 
@@ -55,20 +64,9 @@ func run(ctx context.Context, payer string) error {
 	if err != nil {
 		return err
 	}
-	data := os.Getenv("XDG_DATA_HOME")
-	if data == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return errors.New("cannot locate OpenCode data")
-		}
-		data = filepath.Join(home, ".local", "share")
-	}
-	if !filepath.IsAbs(data) {
-		return errors.New("expected an absolute OpenCode data directory")
-	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	store, err := standalone(ctx, dir, "XDG_DATA_HOME="+data)
+	store, err := openStore(ctx, dir)
 	if err != nil {
 		return err
 	}
