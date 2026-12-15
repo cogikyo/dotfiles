@@ -27,6 +27,10 @@
 	path = ~/.config/git/config-work
 [includeIf "hasconfig:remote.*.url:https://git.trendcapital.io/**"]
 	path = ~/.config/git/config-work
+[includeIf "hasconfig:remote.*.url:git@git.tdcl.io:*/**"]
+	path = ~/.config/git/config-work
+[includeIf "hasconfig:remote.*.url:https://git.tdcl.io/**"]
+	path = ~/.config/git/config-work
 [credential "https://github.com"]
 	helper = 
 	helper = !/usr/bin/gh auth git-credential
