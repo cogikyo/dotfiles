@@ -3,7 +3,6 @@ import { Plugin } from "@opencode/plugin";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Effect, Fiber, Schema, SchemaTransformation } from "effect";
 import { retag, tag } from "../sessions/tags.ts";
-import { field } from "./field.ts";
 import { flat, glyphs, kinds, type Mail, mailable, plain, source } from "./mail.ts";
 import { api } from "./rpc.ts";
 import * as store from "./store.ts";
@@ -277,15 +276,6 @@ export default Plugin.define({
     await ctx.rpc.register(api, {
       ledger: async ({ sessionID }) => store.ledger(sessionID, file),
       parked: async () => store.inboxes(file),
-      field: async ({ roots, at }) => {
-        const start = performance.now();
-        try {
-          return field(file, roots, at);
-        } finally {
-          const duration = performance.now() - start;
-          if (duration > 100) log(Effect.logWarning("mail: field slow", { ms: Math.round(duration * 10) / 10 }));
-        }
-      },
     });
     await ctx.tool.transform((editor) => {
       editor.add({

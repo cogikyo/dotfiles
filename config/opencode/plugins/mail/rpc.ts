@@ -37,10 +37,6 @@ export const api = Rpc.define({
       input: Schema.toStandardSchemaV1(Schema.Struct({})),
       output: Schema.toStandardSchemaV1(Schema.Array(Schema.String)),
     },
-    field: {
-      input: Schema.toStandardSchemaV1(Schema.Struct({ roots: Roots, at: Whole })),
-      output: Schema.toStandardSchemaV1(Field),
-    },
   },
   events: {},
 });
