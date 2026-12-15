@@ -72,8 +72,10 @@ Each model's first line sets its default effort; Effort and Agents say when to l
 8. **DeepSeek**, `opencode-go/deepseek-v4.1-flash`
    - **Default:** `max`, its top level, since it has no `xhigh`.
    - **Strengths:** very cheap, and its web research finds facts other scouts miss.
-   - **Weakness:** slow, low-scoring, and it makes up facts often.
-     - It runs only beside another seat.
+   - It can run alone on bounded `scout/code` or `scout/web` jobs when speed isn't critical.
+     - Otherwise, run it beside another seat.
+   - It can miss caveats or mistake a partial listing for a complete one.
+     - Check consequential claims at the source.
 
 9. **GLM 5.4**, `opencode-go/glm-5.4`
    - **Default:** `max`, its top level, since it has no `xhigh`.
