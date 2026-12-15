@@ -46,14 +46,17 @@ async function fetchAndCache(adapter: ProviderAdapter, force: boolean) {
       ? usage.windows
       : await track(adapter, usage.windows, fetchedAt, latest.account);
   const cache = {
-    fetchedAt,
-    account: adapter.account,
+    ...identity(adapter, usage, latest, fetchedAt),
     usage: cleanUsage({ ...usage, windows }),
-    backoffUntil:
-      usage.windows.length === 0 && isInformationalNote(usage) ? Date.now() + adapter.poll.warnBackoffMS : undefined,
+    backoffUntil: usage.windows.length === 0 ? Date.now() + adapter.poll.warnBackoffMS : undefined,
   } satisfies CachedProviderUsage;
   await writeProviderCache(adapter.id, cache).catch(() => undefined);
   return cachedUsage(adapter, cache);
+}
+
+function identity(adapter: ProviderAdapter, usage: ProviderUsage, latest: CachedProviderUsage, fetchedAt: number) {
+  if (usage.note === "account unknown") return { account: latest.account ?? undefined };
+  return { fetchedAt, account: adapter.account };
 }
 
 function sameAccount(adapter: ProviderAdapter, cache: CachedProviderUsage) {

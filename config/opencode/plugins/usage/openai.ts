@@ -14,7 +14,7 @@ const WEEK_SECONDS = 7 * DAY_SECONDS;
 const CODEX_METHODS = new Set(["chatgpt-browser", "chatgpt-headless"]);
 
 type Group = {
-  accounts: Map<string, { id: string; access: string }>;
+  accounts: Map<string, string>;
   unresolved: boolean;
 };
 type Account = { account: string; access: string };
@@ -27,35 +27,34 @@ export async function openaiUsage(integration: Plugin.Context["integration"]): P
 
   const cogikyo: Group = { accounts: new Map(), unresolved: false };
   const trend: Group = { accounts: new Map(), unresolved: false };
-  await Promise.all(
+  const logins = await Promise.all(
     response.data.connections.map(async (connection) => {
       if (connection.type !== "credential" || connection.method !== "oauth") return;
       const group = connection.label === openaiTrend.label ? trend : cogikyo;
       const credential = await integration.connection.resolve(connection).catch(() => undefined);
-      if (!credential) {
-        group.unresolved = true;
-        return;
-      }
+      if (!credential) return { group };
       if (credential.type !== "oauth" || !CODEX_METHODS.has(credential.methodID)) return;
       const { access, metadata } = credential;
       const account = str(metadata?.accountID)?.trim() || accountIDFromToken(access)?.trim();
-      if (!account) {
-        group.unresolved = true;
-        return;
-      }
-      const previous = group.accounts.get(account);
-      if (!previous || previous.id < connection.id) group.accounts.set(account, { id: connection.id, access });
+      return { group, account, access };
     }),
   );
+  for (const login of logins) {
+    if (!login) continue;
+    const { group, account, access } = login;
+    if (!account || !access) {
+      if (group.accounts.size === 0) group.unresolved = true;
+    } else if (!group.accounts.has(account)) group.accounts.set(account, access);
+  }
   return [adapter(openai, select(cogikyo), listedAt), adapter(openaiTrend, select(trend, cogikyo), listedAt)];
 }
 
 function select(group: Group, cogikyo?: Group): Login {
-  if (group.unresolved) return { note: "account unknown" };
   if (group.accounts.size > 1) return { note: "ambiguous accounts" };
+  if (group.unresolved) return { note: "account unknown" };
   const entry = group.accounts.entries().next().value;
   if (!entry) return { account: cogikyo ? null : undefined, note: "needs login" };
-  const [account, { access }] = entry;
+  const [account, access] = entry;
   if (cogikyo?.accounts.has(account)) return { note: "same account as Cogikyo" };
   return { account, access };
 }

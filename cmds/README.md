@@ -42,6 +42,7 @@ Commands that depend on each other (e.g. hide needs to know about monocle) share
 - **[hyprd](cmd/hyprd/)** — Window management: monocle, split ratios, hide/show, swap, workspace nav, session layouts
 - **[keys](cmd/keys/)** — Svalboard keymap viewer: local HTTP server with app bind overlays; unrelated to `dctl keys`
 - **[newtab](cmd/newtab/)** — Firefox new tab page: local HTTP server with bookmarks, history, and suggestions
+- **[openai-auth](cmd/openai-auth/)** — Sign in or reconnect with `openai-auth cogikyo` or `openai-auth trend`. Sign in to Cogikyo first.
 - **[src](cmd/src/)** — Source inspection cache for upstream repos, Go modules, npm package repos, and Arch package sources
 
 ## Layout

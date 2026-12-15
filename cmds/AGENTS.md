@@ -29,6 +29,7 @@ Apply `converge` before changing state-mutating commands or setup stages.
 - Keep `../system/etc/greetd/config.toml` → `--locked-cmd "hyprd lock client"` aligned with the local `hyprd lock client` verb in `cmd/hyprd/main.go`.
 - Names in `config/ewwd.yaml` → `windows.{full,compact}` must match `defwindow` names under `../config/eww/yuck/`.
 - Hyprd's `query display` selects ewwd's window set from the `config/hyprd.yaml` → `displays` profile; hyprd requests `ewwd relayout` when the profile's `eww` layout or the monitor changes.
+- `cmd/openai-auth` verifies inactive payer reauth against `account` in `$XDG_CACHE_HOME/opencode/usage-sidebar/openai{,-trend}.json` (default cache root `~/.cache`); `../config/opencode/plugins/usage/poll.ts` writes it and retains it through `account unknown`.
 - `internal/dctl/binaries/` → `Names` drives ISO builds, installer placement, and CLI updates.
 - Register setup stages in execution order in `internal/dctl/cli/setup.go`; consecutive root stages share one sudo child, and background work must finish before later root work or stages that need sudo.
 - `luks.Needs` is computed from the non-optional phase-1 catalog; keep lock stages after phase 1 in `internal/dctl/cli/setup.go`.

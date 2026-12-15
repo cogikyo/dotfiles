@@ -24,14 +24,15 @@ Local `AGENTS.md` files cover `cmds/`, `config/hypr/`, `config/eww/`, and `packa
 
 ## Commands
 
-| Command  | Role                        | Docs                               |
-| -------- | --------------------------- | ---------------------------------- |
-| `dctl`   | Install, setup, update, ISO | [Guide](cmds/cmd/dctl/README.md)   |
-| `hyprd`  | Hyprland daemon and CLI     | [Guide](cmds/cmd/hyprd/README.md)  |
-| `ewwd`   | Widget signals and actions  | [Guide](cmds/cmd/ewwd/README.md)   |
-| `newtab` | Firefox new-tab server      | [Guide](cmds/cmd/newtab/README.md) |
-| `keys`   | Svalboard keymap viewer     | [Guide](cmds/cmd/keys/README.md)   |
-| `src`    | Upstream source cache       | [Source](cmds/internal/src/)       |
+| Command       | Role                         | Docs                               |
+| ------------- | ---------------------------- | ---------------------------------- |
+| `dctl`        | Install, setup, update, ISO  | [Guide](cmds/cmd/dctl/README.md)   |
+| `hyprd`       | Hyprland daemon and CLI      | [Guide](cmds/cmd/hyprd/README.md)  |
+| `ewwd`        | Widget signals and actions   | [Guide](cmds/cmd/ewwd/README.md)   |
+| `newtab`      | Firefox new-tab server       | [Guide](cmds/cmd/newtab/README.md) |
+| `keys`        | Svalboard keymap viewer      | [Guide](cmds/cmd/keys/README.md)   |
+| `src`         | Upstream source cache        | [Source](cmds/internal/src/)       |
+| `openai-auth` | ChatGPT sign-in for OpenCode | [Guide](cmds/README.md#commands)   |
 
 Hyprd and ewwd talk over `/tmp/<name>.sock`.
 
