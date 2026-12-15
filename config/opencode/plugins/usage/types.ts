@@ -40,7 +40,6 @@ export type Credentials = (integrationID: string) => Promise<Credential | undefi
 export type ProviderAdapter = {
   id: string;
   label: string;
-  account?: string | null;
   placeholders?: string[];
   poll: {
     minFetchIntervalMS: number;
@@ -50,7 +49,7 @@ export type ProviderAdapter = {
     staleAfterMS: number;
   };
   load(previous?: ProviderUsage): Promise<ProviderUsage>;
-};
+} & ({ account?: string } | { account: null; absentAt: number });
 
 export function normalizePercent(value: number | undefined): number | undefined {
   if (value === undefined || !Number.isFinite(value)) return undefined;

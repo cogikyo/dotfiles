@@ -21,8 +21,9 @@ type Account = { account: string; access: string };
 type Login = Account | { account?: null; note: string };
 
 export async function openaiUsage(integration: Plugin.Context["integration"]): Promise<ProviderAdapter[]> {
+  const listedAt = Date.now();
   const response = await integration.get({ integrationID: openai.id }).catch(() => undefined);
-  if (!response) return [openai, openaiTrend].map((spec) => adapter(spec, { note: "account unknown" }));
+  if (!response) return [openai, openaiTrend].map((spec) => adapter(spec, { note: "account unknown" }, listedAt));
 
   const cogikyo: Group = { accounts: new Map(), unresolved: false };
   const trend: Group = { accounts: new Map(), unresolved: false };
@@ -46,7 +47,7 @@ export async function openaiUsage(integration: Plugin.Context["integration"]): P
       if (!previous || previous.id < connection.id) group.accounts.set(account, { id: connection.id, access });
     }),
   );
-  return [adapter(openai, select(cogikyo)), adapter(openaiTrend, select(trend, cogikyo))];
+  return [adapter(openai, select(cogikyo), listedAt), adapter(openaiTrend, select(trend, cogikyo), listedAt)];
 }
 
 function select(group: Group, cogikyo?: Group): Login {
@@ -59,11 +60,11 @@ function select(group: Group, cogikyo?: Group): Login {
   return { account, access };
 }
 
-function adapter({ id, label, staleAfterMS }: UsageProviderSpec, login: Login): ProviderAdapter {
+function adapter({ id, label, staleAfterMS }: UsageProviderSpec, login: Login, listedAt: number): ProviderAdapter {
   return {
     id,
     label,
-    account: login.account,
+    ...(login.account === null ? { account: null, absentAt: listedAt } : { account: login.account }),
     poll: {
       minFetchIntervalMS: 60_000,
       errorBackoffMS: 60_000,

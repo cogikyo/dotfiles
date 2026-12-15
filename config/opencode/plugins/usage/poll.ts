@@ -17,12 +17,14 @@ export async function refresh(adapter: ProviderAdapter, force = false) {
   if (result) return result;
 
   const latest = await readProviderCache(adapter.id);
-  return sameAccount(adapter, latest) ? cachedUsage(adapter, latest) : pendingUsage(adapter);
+  return sameAccount(adapter, latest) || superseded(adapter, latest)
+    ? cachedUsage(adapter, latest)
+    : pendingUsage(adapter);
 }
 
 async function fetchAndCache(adapter: ProviderAdapter, force: boolean) {
   const latest = await readProviderCache(adapter.id);
-  if (!force && !shouldFetch(adapter, latest)) return cachedUsage(adapter, latest);
+  if (superseded(adapter, latest) || (!force && !shouldFetch(adapter, latest))) return cachedUsage(adapter, latest);
   const previous = sameAccount(adapter, latest) ? latest : {};
 
   let usage: ProviderUsage;
@@ -38,7 +40,7 @@ async function fetchAndCache(adapter: ProviderAdapter, force: boolean) {
     return recordError(adapter, previous, usage.note || "unavailable");
   }
 
-  const fetchedAt = Date.now();
+  const fetchedAt = adapter.account === null ? adapter.absentAt : Date.now();
   const windows =
     "account" in adapter && !adapter.account
       ? usage.windows
@@ -56,6 +58,11 @@ async function fetchAndCache(adapter: ProviderAdapter, force: boolean) {
 
 function sameAccount(adapter: ProviderAdapter, cache: CachedProviderUsage) {
   return !("account" in adapter) || (adapter.account !== undefined && adapter.account === cache.account);
+}
+
+function superseded(adapter: ProviderAdapter, cache: CachedProviderUsage) {
+  if (adapter.account !== null || cache.fetchedAt === undefined) return false;
+  return cache.fetchedAt > adapter.absentAt || (cache.fetchedAt === adapter.absentAt && cache.account !== undefined);
 }
 
 function shouldFetch(adapter: ProviderAdapter, cache: CachedProviderUsage) {
