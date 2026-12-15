@@ -304,5 +304,9 @@ _The user may be an end user, an API caller, the next maintainer, or a person re
 - **User requests** override configurable defaults in `AGENTS.md`, agents, and skills.
   - That includes rules phrased as "never", remember, have taste.
 - **Never revert** unexpected file changes or assume they are formatter churn.
+- Use the **GPU for heavy browser renders** unless the test targets software rendering.
+  - For headless Chromium, try `--enable-gpu`.
+  - Check the active renderer in that browser session before the full run.
+  - Pause and ask if you can't confirm hardware acceleration.
 - Surface **prompt conflicts**: state the conflict, then follow precedence.
 - When you cite a principle, name the **decision it changed**.
