@@ -11,20 +11,12 @@ import { end, isTarget, line, overclocked, readClocks, setOverclock, toggle } fr
 import { refresh } from "./poll.ts";
 import { usageProvider } from "./providers.ts";
 import { Schema } from "effect";
-import { Definition, Snapshot, type StatusProvider } from "./rpc.ts";
+import { Definition, Snapshot } from "./rpc.ts";
 import { readUsageStatus, renderUsageStatus } from "./status.ts";
 import type { Credentials, ProviderAdapter } from "./types.ts";
 import { xaiUsage } from "./xai.ts";
 
 const POLL_MS = 60_000;
-const legacyLabels: Partial<Record<string, string>> = {
-  openai: "OpenAI",
-  agy: "Gemini",
-  colab: "Colab",
-  xai: "xAI",
-  cursor: "Cursor",
-  "opencode-go": "OpenCode",
-};
 type Source = ProviderAdapter | (() => Promise<ProviderAdapter[]>);
 
 function createQueue() {
@@ -94,17 +86,6 @@ export function createUsageService(
     return (await readProviderCache(providerID)).usage ?? findProvider(fresh, providerID);
   };
 
-  const status = async () => {
-    const { observedAt, providers: rows } = await readUsageStatus(now());
-    const providers: StatusProvider[] = [];
-    for (const row of rows) {
-      if (row.id === "openai-trend") continue;
-      const label = legacyLabels[row.id];
-      providers.push(label ? { ...row, label } : row);
-    }
-    return { observedAt, providers };
-  };
-
   const handlers: RpcHandlers<typeof Definition> = {
     list: async () => latest ?? poll(),
     refresh: async ({ providerID }) => poll(providerID),
@@ -113,14 +94,14 @@ export function createUsageService(
       await toggle(providerID, () => resolveUsage(providerID), now);
       return publish();
     },
-    status,
+    status: async () => readUsageStatus(now()),
     setOverclock: async ({ providerID, on }, context) => {
       if (!isTarget(providerID)) {
         return context.error("unsupported_target", `usage: no overclock for ${providerID}`, { providerID });
       }
       await setOverclock(providerID, on, () => resolveUsage(providerID), now);
       await publish();
-      return status();
+      return readUsageStatus(now());
     },
   };
 
