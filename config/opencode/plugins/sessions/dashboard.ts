@@ -2,8 +2,20 @@ import type { Database } from "bun:sqlite";
 import { Schema } from "effect";
 import { opened } from "../mail/store.ts";
 import { pricing } from "./pricing.ts";
-import { Dashboard } from "./rpc.ts";
-import { add, bucket, empty, inventory, links, parse, readStats, type Session, type Step } from "./stats.ts";
+import { Dashboard, modelLimit, seriesLimit } from "./rpc.ts";
+import {
+  add,
+  bucket,
+  empty,
+  inventory,
+  links,
+  order,
+  parse,
+  readStats,
+  tokens,
+  type Session,
+  type Step,
+} from "./stats.ts";
 
 const minute = 60_000;
 const periods = [
@@ -16,6 +28,22 @@ const periods = [
 ] as const;
 
 type Row = { id: string; session: string; created: number; data: string };
+type Model = ReturnType<typeof empty> & { provider_id: string; model_id: string; series: number[] };
+
+const approved = [
+  /^(openai|cursor|opencode)\/gpt-(6\.[23]-astra|6\.2-sol|5\.[24])$/u,
+  /^(agy|gemini|google|google-ai-plan|cursor)\/gemini-4-(neon|hydrogen|carbon)$/u,
+  /^(claude|anthropic|anthropic-personal|anthropic-cullyn|cursor|opencode)\/claude-(opus-5-5|sonnet-5-5|fable-5-2)$/u,
+  /^(xai|cursor)\/grok-4\.7$/u,
+  /^opencode-go\/(deepseek-v4\.1-flash|glm-5\.4)$/u,
+];
+
+function modelKey(step: Step) {
+  const id = step.data.model?.id;
+  if (typeof id !== "string" || id.length > 64) return;
+  const key = `${step.provider}/${id}`;
+  if (approved.some((pattern) => pattern.test(key))) return key;
+}
 
 const earlier = `
   SELECT id, session_id AS session, time_created AS created, data
@@ -53,12 +81,23 @@ function span([period, minutes, size]: (typeof periods)[number], now: number) {
     roots: new Set<string>(),
     children: new Set<string>(),
     durations: new Map<string, number>(),
+    models: new Map<string, Model>(),
     steps: 0,
     untimed: 0,
   };
 }
 
 type Span = ReturnType<typeof span>;
+
+function modelRow(model: Model, rank: number) {
+  const { provider_id, model_id, series } = model;
+  return {
+    provider_id,
+    model_id,
+    ...bucket(model),
+    series: rank < seriesLimit && series.every(Number.isSafeInteger) ? series : undefined,
+  };
+}
 
 function finish(s: Span) {
   const times = Array.from(s.durations.values()).toSorted((a, b) => a - b);
@@ -72,6 +111,10 @@ function finish(s: Span) {
     untimed_steps: s.untimed,
     timed: times.length,
     median_ms: Math.round(median),
+    models: Array.from(s.models.values())
+      .toSorted((a, b) => tokens(b) - tokens(a) || order(a.provider_id, b.provider_id) || order(a.model_id, b.model_id))
+      .slice(0, modelLimit)
+      .map(modelRow),
     bins: s.bins.map((bin) => ({
       ...bucket(bin),
       assistant_ms: bin.assistant_ms,
@@ -106,22 +149,34 @@ function coverage({ data, usage, native }: Step) {
   return "unreported";
 }
 
-function record(
-  s: Span,
-  step: Step,
-  session: Session,
-  interval: { created: number; start: number; end?: number; usage: ReturnType<typeof coverage> },
-) {
+type Interval = { created: number; start: number; end?: number; usage: ReturnType<typeof coverage>; key?: string };
+
+function recordUsage(s: Span, step: Step, { created, usage, key }: Interval) {
+  const index = Math.floor((created - s.from) / s.width);
+  const bin = s.bins[index];
+  if (usage === "deferred") {
+    bin.deferred_steps++;
+    return;
+  }
+  if (usage === "unreported") {
+    bin.unreported_steps++;
+    if (step.native || !step.cost_usd) return;
+  }
+  add(bin, step);
+  if (!key) return;
+  const model = s.models.getOrInsertComputed(key, () => {
+    const [provider_id, model_id] = key.split("/");
+    return { ...empty(), provider_id, model_id, series: Array<number>(s.bins.length).fill(0) };
+  });
+  add(model, step);
+  model.series[index] += tokens(step);
+}
+
+function record(s: Span, step: Step, session: Session, interval: Interval) {
   const { created, start, end } = interval;
   const { id, parent } = session;
   if (created >= s.from) {
-    const bin = s.bins[Math.floor((created - s.from) / s.width)];
-    if (interval.usage === "reported") add(bin, step);
-    else if (interval.usage === "deferred") bin.deferred_steps++;
-    else {
-      bin.unreported_steps++;
-      if (!step.native) bin.estimate_usd += step.cost_usd;
-    }
+    recordUsage(s, step, interval);
     (parent === null ? s.roots : s.children).add(id);
     s.steps++;
     if (parent === null && end === undefined) s.untimed++;
@@ -137,6 +192,18 @@ function record(
     s.bins[i].assistant_ms += next - at;
     at = next;
   }
+}
+
+function fit(output: Dashboard): Dashboard {
+  const fits = () => Buffer.byteLength(JSON.stringify({ output })) <= 256 * 1024;
+  if (fits()) return output;
+  const windows = output.windows.map((w) => ({
+    ...w,
+    models: w.models?.map(({ series: _, ...model }) => model),
+  }));
+  output = { ...output, windows };
+  if (fits()) return output;
+  return { ...output, windows: windows.map(({ models: _, ...w }) => w) };
 }
 
 export const dashboard = (file: string, now = Date.now()): Dashboard =>
@@ -160,10 +227,10 @@ export const dashboard = (file: string, now = Date.now()): Dashboard =>
         const end = root ? stop(step, created, now, () => tool.get(row.id)?.started ?? null) : undefined;
         const start = Math.max(created, until.get(id) ?? created);
         if (end !== undefined && end > start) until.set(id, end);
-        const interval = { created, start, end, usage: coverage(step) } as const;
+        const interval = { created, start, end, usage: coverage(step), key: modelKey(step) } as const;
         for (const s of spans) record(s, step, session, interval);
       }
-      return { observed_at, windows: spans.map(finish) };
+      return fit({ observed_at, windows: spans.map(finish) });
     } finally {
       db.run("ROLLBACK");
     }

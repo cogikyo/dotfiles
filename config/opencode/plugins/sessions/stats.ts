@@ -138,14 +138,14 @@ const shape = (tally: Tally): Totals => ({
   cost_usd: Number(tally.cost_usd.toFixed(8)),
 });
 
-const tokens = (entry: Tokens) =>
+export const tokens = (entry: Tokens) =>
   entry.input_tokens +
   entry.output_tokens +
   entry.reasoning_tokens +
   entry.cache_read_tokens +
   entry.cache_write_tokens;
 
-const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+export const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 const ranked = (tallies: Map<string, Tally>) =>
   Array.from(tallies, ([provider_id, tally]) => ({ provider_id, ...shape(tally) }))

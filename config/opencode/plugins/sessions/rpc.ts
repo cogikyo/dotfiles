@@ -87,6 +87,15 @@ export const ProviderStats = Schema.Struct({
 });
 export type ProviderStats = typeof ProviderStats.Type;
 
+export const modelLimit = 24;
+export const seriesLimit = 8;
+const DashboardModel = Schema.Struct({
+  provider_id: ProviderID,
+  model_id: Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9._-]{0,63}$/u)),
+  ...Hour.fields,
+  series: Schema.optional(Schema.Array(Count).check(Schema.isMaxLength(32))),
+});
+
 export const Dashboard = Schema.Struct({
   observed_at: ProviderStats.fields.observed_at,
   windows: Schema.Array(
@@ -98,6 +107,7 @@ export const Dashboard = Schema.Struct({
       timed: Count,
       untimed_steps: Count,
       median_ms: Count,
+      models: Schema.optional(Schema.Array(DashboardModel).check(Schema.isMaxLength(modelLimit))),
       bins: Schema.Array(
         Schema.Struct({
           ...Hour.fields,
