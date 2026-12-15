@@ -53,10 +53,14 @@ func (s *server) close() {
 	s.cmd.Wait()
 }
 
-func (s *server) read(ctx context.Context, result any, args ...string) error {
+func (s *server) command(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "opencode", append([]string{"--server", s.url}, args...)...)
 	cmd.Dir, cmd.Env = s.cmd.Dir, s.cmd.Env
-	out, err := cmd.Output()
+	return cmd
+}
+
+func (s *server) read(ctx context.Context, result any, args ...string) error {
+	out, err := s.command(ctx, args...).Output()
 	if err != nil {
 		return err
 	}

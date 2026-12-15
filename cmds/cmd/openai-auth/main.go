@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -48,8 +50,8 @@ func run(ctx context.Context, payer string) error {
 	}
 	defer os.RemoveAll(dir)
 
-	fmt.Println("Sign in to", payer, "in the private window. Close it to cancel.")
-	fresh, err := login(ctx, dir, payer)
+	fmt.Println("Sign in to", payer, "in Firefox. Press Ctrl+C here to cancel.")
+	fresh, err := login(ctx, dir)
 	if err != nil {
 		return err
 	}
@@ -104,27 +106,43 @@ type signIn struct {
 	value   json.RawMessage
 }
 
-func login(ctx context.Context, dir, payer string) (signIn, error) {
+func login(ctx context.Context, dir string) (signIn, error) {
+	const method = "chatgpt-browser"
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	private, err := standalone(ctx, dir, "OPENCODE_DB=:memory:")
 	if err != nil {
 		return signIn{}, err
 	}
-	window := exec.CommandContext(ctx, "kitty", "--config", "NONE", "--class", "opencode-terminal",
-		"--title", payer+" sign-in", "-o", "allow_remote_control=no", "-o", "listen_on=none",
-		"-e", "bash", "-c", `opencode --server "$1" auth login --method chatgpt-headless openai </dev/null && : > "$HOME/approved"`, "login", private.url)
-	window.Dir = dir
-	window.Env = append(private.cmd.Env, "XDG_RUNTIME_DIR="+os.Getenv("XDG_RUNTIME_DIR"),
-		"WAYLAND_DISPLAY="+os.Getenv("WAYLAND_DISPLAY"), "DISPLAY="+os.Getenv("DISPLAY"), "XAUTHORITY="+os.Getenv("XAUTHORITY"))
-	window.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	defer private.close()
-	if window.Run() != nil {
-		return signIn{}, errors.New("private sign-in window closed or unavailable")
+
+	cmd := private.command(ctx, "auth", "login", "--method", method, "openai")
+	out, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		return signIn{}, errors.New("could not start ChatGPT sign-in")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "approved")); err != nil {
+	link := regexp.MustCompile(`https://auth\.openai\.com/oauth/authorize\?[^[:space:][:cntrl:]]+`)
+	lines := bufio.NewScanner(out)
+	opened := false
+	for lines.Scan() {
+		url := link.FindString(lines.Text())
+		if opened || url == "" {
+			continue
+		}
+		if exec.CommandContext(ctx, "hyprd", "browser", "open", url).Run() != nil {
+			cancel()
+			cmd.Wait()
+			return signIn{}, errors.New("could not open Firefox")
+		}
+		opened = true
+	}
+	if lines.Err() != nil {
+		cancel()
+	}
+	if cmd.Wait() != nil || lines.Err() != nil || !opened {
 		return signIn{}, errors.New("sign-in canceled or incomplete")
 	}
+
 	var entries []struct {
 		IntegrationID string
 		Value         json.RawMessage
@@ -137,7 +155,7 @@ func login(ctx context.Context, dir, payer string) (signIn, error) {
 		Expires                         int64
 		Metadata                        struct{ AccountID string }
 	}
-	if json.Unmarshal(entries[0].Value, &value) != nil || value.Type != "oauth" || value.MethodID != "chatgpt-headless" ||
+	if json.Unmarshal(entries[0].Value, &value) != nil || value.Type != "oauth" || value.MethodID != method ||
 		value.Access == "" || value.Refresh == "" || value.Expires <= time.Now().UnixMilli() || strings.TrimSpace(value.Metadata.AccountID) == "" {
 		return signIn{}, errors.New("could not verify the new ChatGPT account")
 	}
