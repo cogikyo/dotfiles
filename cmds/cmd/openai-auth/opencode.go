@@ -13,6 +13,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"time"
 )
 
 type server struct {
@@ -97,13 +99,19 @@ func (s *server) read(ctx context.Context, result any, args ...string) error {
 	return json.Unmarshal(out, result)
 }
 
-func (s *server) write(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, s.url+path, bytes.NewReader(body))
+func (s *server) do(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+	var payload io.Reader = http.NoBody
+	if body != nil {
+		payload = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, s.url+path, payload)
 	if err != nil {
 		return nil, err
 	}
 	req.SetBasicAuth("opencode", s.password)
-	req.Header.Set("Content-Type", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return client.Do(req)
 }
@@ -114,7 +122,7 @@ func (s *server) rename(ctx context.Context, id, label string) error {
 	if err != nil {
 		return failed
 	}
-	resp, err := s.write(ctx, http.MethodPatch, "/api/credential/"+url.PathEscape(id), body)
+	resp, err := s.do(ctx, http.MethodPatch, "/api/credential/"+url.PathEscape(id), body)
 	if err != nil {
 		return failed
 	}
@@ -132,7 +140,7 @@ func (s *server) create(ctx context.Context, value json.RawMessage, label string
 		return "", failed
 	}
 	defer clear(body)
-	resp, err := s.write(ctx, http.MethodPost, "/api/credential", body)
+	resp, err := s.do(ctx, http.MethodPost, "/api/credential", body)
 	if err != nil {
 		return "", failed
 	}
@@ -143,9 +151,146 @@ func (s *server) create(ctx context.Context, value json.RawMessage, label string
 			Active bool
 		}
 	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&created) != nil ||
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&created) != nil ||
 		created.Data.ID == "" || created.Data.Active != activate {
 		return "", failed
 	}
 	return created.Data.ID, nil
+}
+
+type oauthAttempt struct {
+	id       string
+	url      string
+	redirect *url.URL
+	state    string
+	expires  int64
+}
+
+func (s *server) waitOAuthMethod(ctx context.Context, method string) error {
+	const pollInterval = 50 * time.Millisecond
+	for {
+		if s.hasOAuthMethod(ctx, method) {
+			return nil
+		}
+		timer := time.NewTimer(pollInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errors.New("could not start ChatGPT sign-in")
+		case <-timer.C:
+		}
+	}
+}
+
+func (s *server) hasOAuthMethod(ctx context.Context, method string) bool {
+	resp, err := s.do(ctx, http.MethodGet, "/api/integration/openai", nil)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	var integration struct {
+		Data struct {
+			ID      string
+			Methods []struct {
+				ID   string
+				Type string
+			}
+		}
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&integration) != nil || integration.Data.ID != "openai" {
+		return false
+	}
+	return slices.ContainsFunc(integration.Data.Methods, func(m struct {
+		ID   string
+		Type string
+	}) bool {
+		return m.Type == "oauth" && m.ID == method
+	})
+}
+
+func (s *server) startOAuth(ctx context.Context, method string) (oauthAttempt, error) {
+	failed := errors.New("could not start ChatGPT sign-in")
+	body, err := json.Marshal(map[string]string{"methodID": method})
+	if err != nil {
+		return oauthAttempt{}, failed
+	}
+	resp, err := s.do(ctx, http.MethodPost, "/api/integration/openai/connect/oauth", body)
+	if err != nil {
+		return oauthAttempt{}, failed
+	}
+	defer resp.Body.Close()
+	var started struct {
+		Data struct {
+			AttemptID string
+			URL       string
+			Mode      string
+			Paste     bool
+			Time      struct {
+				Expires int64
+			}
+		}
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&started) != nil ||
+		started.Data.AttemptID == "" || started.Data.Mode != "auto" || !started.Data.Paste ||
+		(started.Data.Time.Expires > 0 && started.Data.Time.Expires <= time.Now().UnixMilli()) {
+		return oauthAttempt{}, failed
+	}
+	redirect, state, err := parseAuthorizeURL(started.Data.URL)
+	if err != nil {
+		return oauthAttempt{}, err
+	}
+	return oauthAttempt{
+		id:       started.Data.AttemptID,
+		url:      started.Data.URL,
+		redirect: redirect,
+		state:    state,
+		expires:  started.Data.Time.Expires,
+	}, nil
+}
+
+func (s *server) completeOAuth(ctx context.Context, attemptID, callback string) error {
+	failed := errors.New("could not submit sign-in callback")
+	body, err := json.Marshal(map[string]string{"code": callback})
+	if err != nil {
+		return failed
+	}
+	defer clear(body)
+	resp, err := s.do(ctx, http.MethodPost, "/api/integration/openai/connect/oauth/"+url.PathEscape(attemptID)+"/complete", body)
+	if err != nil {
+		return failed
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		return failed
+	}
+	return nil
+}
+
+func (s *server) oauthStatus(ctx context.Context, attemptID string) (string, error) {
+	failed := errors.New("could not confirm ChatGPT sign-in")
+	resp, err := s.do(ctx, http.MethodGet, "/api/integration/openai/connect/oauth/"+url.PathEscape(attemptID), nil)
+	if err != nil {
+		return "", failed
+	}
+	defer resp.Body.Close()
+	var status struct {
+		Data struct {
+			Status string
+		}
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&status) != nil || status.Data.Status == "" {
+		return "", failed
+	}
+	return status.Data.Status, nil
+}
+
+func (s *server) cancelOAuth(ctx context.Context, attemptID string) {
+	resp, err := s.do(ctx, http.MethodDelete, "/api/integration/openai/connect/oauth/"+url.PathEscape(attemptID), nil)
+	if err != nil {
+		return
+	}
+	resp.Body.Close()
 }
