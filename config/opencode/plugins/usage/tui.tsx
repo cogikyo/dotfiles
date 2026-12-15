@@ -280,6 +280,7 @@ function Header(props: {
     const window = props.provider.windows.find(({ label }) => label === "W");
     return window && burn(window, props.now);
   };
+  const label = () => props.provider.label.match(/^(.+) \[(.+)\]$/);
   const labelColor = () => {
     if (props.active) return colors.orange;
     if (props.overclocked) return theme().text.feedback.error.base;
@@ -307,7 +308,8 @@ function Header(props: {
           </text>
         </Show>
         <text selectable={false} fg={labelColor()} flexShrink={0}>
-          <b>{props.provider.label}</b>
+          <b>{label()?.[1] ?? props.provider.label}</b>
+          <Show when={label()?.[2]}>{(payer) => <span style={{ fg: theme().text.muted }}>{` ${payer()}`}</span>}</Show>
         </text>
         <Show when={props.refreshing}>
           <text selectable={false} fg={colors.orange}>{` ${frame()}`}</text>
@@ -335,7 +337,7 @@ function Header(props: {
           {props.collapsed ? "\u{f0b2c}" : "\u{f0b27}"}
         </text>
       </box>
-      <Show when={props.provider.note}>
+      <Show when={props.provider.note && props.provider.note !== "needs login"}>
         <text selectable={false} fg={noteColor(props.context, props.provider)}>
           {props.provider.note}
         </text>
