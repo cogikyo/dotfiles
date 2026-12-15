@@ -91,7 +91,7 @@ function mockAdapters(
 }
 
 test("agy and hosted colab opt out of overclock targets", () => {
-  expect(usageProviderList).toHaveLength(9);
+  expect(usageProviderList).toHaveLength(10);
   expect(isTarget("agy")).toBe(false);
   expect(isTarget("colab")).toBe(false);
   expect(isTarget("openai")).toBe(true);

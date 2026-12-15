@@ -14,6 +14,12 @@ export const usageProviders = {
     label: "OpenAI [Cogikyo]",
     staleAfterMS: 2 * 60_000,
   },
+  openaiTrend: {
+    id: "openai-trend",
+    label: "OpenAI [Trend]",
+    staleAfterMS: 2 * 60_000,
+    overclock: false,
+  },
   anthropic: {
     id: claudeAccounts.trend.id,
     label: claudeAccounts.trend.label,

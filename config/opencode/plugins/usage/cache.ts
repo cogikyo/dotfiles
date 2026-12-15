@@ -7,6 +7,7 @@ import { num, record, str, type NoteKind, type ProviderUsage, type Resets, type 
 
 export type CachedProviderUsage = {
   fetchedAt?: number;
+  account?: string | null;
   backoffUntil?: number;
   usage?: ProviderUsage;
   error?: string;
@@ -39,6 +40,7 @@ function isNoteKind(value: unknown): value is NoteKind {
 
 const Cache = Schema.Struct({
   fetchedAt: Schema.optional(Schema.Finite),
+  account: Schema.optional(Schema.NullOr(Schema.NonEmptyString)),
   backoffUntil: Schema.optional(Schema.Finite),
   usage: Schema.optional(
     Usage.mapFields((fields) => ({

@@ -1,9 +1,10 @@
-import { usageProviders } from "./providers.ts";
+import type { Plugin } from "@opencode/plugin";
+import { usageProviders, type UsageProviderSpec } from "./providers.ts";
 import { isPeriod } from "./rpc.ts";
 import { expiryMS, heldCount, normalizePercent, num, record, str, tally, type Json } from "./types.ts";
-import type { HeldReset, ProviderAdapter, ProviderUsage, Resets, StoredCredentials, UsageWindow } from "./types.ts";
+import type { HeldReset, ProviderAdapter, ProviderUsage, Resets, UsageWindow } from "./types.ts";
 
-const { id, label, staleAfterMS } = usageProviders.openai;
+const { openai, openaiTrend } = usageProviders;
 const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const CREDITS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
 const DETAIL_MS = 60 * 60_000;
@@ -12,10 +13,57 @@ const DAY_SECONDS = 24 * 60 * 60;
 const WEEK_SECONDS = 7 * DAY_SECONDS;
 const CODEX_METHODS = new Set(["chatgpt-browser", "chatgpt-headless"]);
 
-export function openaiUsage(credentials: StoredCredentials): ProviderAdapter {
+type Group = {
+  accounts: Map<string, { id: string; access: string }>;
+  unresolved: boolean;
+};
+type Account = { account: string; access: string };
+type Login = Account | { account?: null; note: string };
+
+export async function openaiUsage(integration: Plugin.Context["integration"]): Promise<ProviderAdapter[]> {
+  const response = await integration.get({ integrationID: openai.id }).catch(() => undefined);
+  if (!response) return [openai, openaiTrend].map((spec) => adapter(spec, { note: "account unknown" }));
+
+  const cogikyo: Group = { accounts: new Map(), unresolved: false };
+  const trend: Group = { accounts: new Map(), unresolved: false };
+  await Promise.all(
+    response.data.connections.map(async (connection) => {
+      if (connection.type !== "credential" || connection.method !== "oauth") return;
+      const group = connection.label === openaiTrend.label ? trend : cogikyo;
+      const credential = await integration.connection.resolve(connection).catch(() => undefined);
+      if (!credential) {
+        group.unresolved = true;
+        return;
+      }
+      if (credential.type !== "oauth" || !CODEX_METHODS.has(credential.methodID)) return;
+      const { access, metadata } = credential;
+      const account = str(metadata?.accountID)?.trim() || accountIDFromToken(access)?.trim();
+      if (!account) {
+        group.unresolved = true;
+        return;
+      }
+      const previous = group.accounts.get(account);
+      if (!previous || previous.id < connection.id) group.accounts.set(account, { id: connection.id, access });
+    }),
+  );
+  return [adapter(openai, select(cogikyo)), adapter(openaiTrend, select(trend, cogikyo))];
+}
+
+function select(group: Group, cogikyo?: Group): Login {
+  if (group.unresolved) return { note: "account unknown" };
+  if (group.accounts.size > 1) return { note: "ambiguous accounts" };
+  const entry = group.accounts.entries().next().value;
+  if (!entry) return { account: cogikyo ? null : undefined, note: "needs login" };
+  const [account, { access }] = entry;
+  if (cogikyo?.accounts.has(account)) return { note: "same account as Cogikyo" };
+  return { account, access };
+}
+
+function adapter({ id, label, staleAfterMS }: UsageProviderSpec, login: Login): ProviderAdapter {
   return {
     id,
     label,
+    account: login.account,
     poll: {
       minFetchIntervalMS: 60_000,
       errorBackoffMS: 60_000,
@@ -23,21 +71,20 @@ export function openaiUsage(credentials: StoredCredentials): ProviderAdapter {
       rateLimitBackoffMS: 10 * 60_000,
       staleAfterMS,
     },
-    load: (previous) => load(credentials, previous),
+    async load(previous) {
+      if ("note" in login) return { id, label, windows: [], note: login.note, noteKind: "warn" };
+      return { id, label, ...(await load(login, previous)) };
+    },
   };
 }
 
-async function load(credentials: StoredCredentials, previous?: ProviderUsage): Promise<ProviderUsage> {
-  const credential = await codexCredential(credentials);
-  if (!credential) return { ...usage([], "usage needs Codex login"), noteKind: "warn" };
-
-  const accountID = str(credential.metadata?.accountID) || accountIDFromToken(credential.access);
+async function load({ access, account }: Account, previous?: ProviderUsage) {
   const headers = new Headers({
-    Authorization: `Bearer ${credential.access}`,
+    Authorization: `Bearer ${access}`,
+    "ChatGPT-Account-Id": account,
     Accept: "application/json",
     "User-Agent": "opencode-usage",
   });
-  if (accountID) headers.set("ChatGPT-Account-Id", accountID);
 
   const response = await fetch(USAGE_URL, {
     method: "GET",
@@ -45,7 +92,7 @@ async function load(credentials: StoredCredentials, previous?: ProviderUsage): P
     redirect: "error",
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
-  if (!response.ok) return usage([], `${response.status}`);
+  if (!response.ok) return { windows: [], note: `${response.status}` };
 
   const payload = record(await response.json());
   const rateLimit = record(payload?.rate_limit);
@@ -56,9 +103,9 @@ async function load(credentials: StoredCredentials, previous?: ProviderUsage): P
       ].filter((window) => window !== undefined)
     : [];
 
-  if (windows.length === 0) return usage([], "no windows");
+  if (windows.length === 0) return { windows, note: "no windows" };
   const count = num(record(payload?.rate_limit_reset_credits)?.available_count);
-  return { ...usage(windows), resets: await resets(count, previous?.resets, headers) };
+  return { windows, resets: await resets(count, previous?.resets, headers) };
 }
 
 async function resets(count: number | undefined, previous: Resets | undefined, headers: Headers, now = Date.now()) {
@@ -105,18 +152,6 @@ export function creditResets(count: number, detail: Json, now = Date.now()): Res
   }
   if (left > 0) held.push({ kind: "full", count: left });
   return { held: tally(held), fetchedAt: now };
-}
-
-async function codexCredential(credentials: StoredCredentials) {
-  // OpenAI rejects token-sharing tokens at wham/usage, so use a stored Codex login even if inactive.
-  for await (const credential of credentials("openai")) {
-    if (credential.type === "oauth" && CODEX_METHODS.has(credential.methodID)) return credential;
-  }
-  return undefined;
-}
-
-function usage(windows: UsageWindow[], note?: string): ProviderUsage {
-  return { id, label, windows, note };
 }
 
 function accountIDFromToken(token: string) {

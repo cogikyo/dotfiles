@@ -97,7 +97,7 @@ async function seedBaseline() {
   });
 }
 
-test("usage.status returns all 9 entries with windows, units, projections, and deadlines", async () => {
+test("usage.status returns all entries with windows, units, projections, and deadlines", async () => {
   await seedBaseline();
 
   const status = expectValid(Definition.methods.status.output, await readUsageStatus(BASE));

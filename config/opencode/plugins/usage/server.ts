@@ -13,10 +13,11 @@ import { usageProvider } from "./providers.ts";
 import { Schema } from "effect";
 import { Definition, Snapshot } from "./rpc.ts";
 import { readUsageStatus, renderUsageStatus } from "./status.ts";
-import type { Credentials, ProviderAdapter, StoredCredentials } from "./types.ts";
+import type { Credentials, ProviderAdapter } from "./types.ts";
 import { xaiUsage } from "./xai.ts";
 
 const POLL_MS = 60_000;
+type Source = ProviderAdapter | (() => Promise<ProviderAdapter[]>);
 
 function createQueue() {
   let tail: Promise<unknown> = Promise.resolve();
@@ -43,7 +44,7 @@ function findProvider(snapshot: Snapshot, providerID: string) {
 }
 
 export function createUsageService(
-  adapters: readonly ProviderAdapter[],
+  sources: readonly Source[],
   emit: (snapshot: Snapshot) => Promise<void>,
   now = () => Date.now(),
 ) {
@@ -62,9 +63,13 @@ export function createUsageService(
 
   const poll = (providerID?: string) => {
     if (running && !providerID) return running;
+    const read = (adapter: ProviderAdapter) =>
+      refresh(adapter, forced(adapter.id, providerID)).catch(() => unavailable(adapter));
     const task = Promise.all(
-      adapters.map((adapter) => refresh(adapter, forced(adapter.id, providerID)).catch(() => unavailable(adapter))),
-    ).then(publish);
+      sources.map(async (source) =>
+        typeof source === "function" ? Promise.all((await source()).map(read)) : read(source),
+      ),
+    ).then((rows) => publish(rows.flat()));
     const clear = () => {
       if (running === task) running = undefined;
     };
@@ -115,21 +120,8 @@ export default Plugin.define({
       if (!connection) return undefined;
       return ctx.integration.connection.resolve(connection);
     };
-    const stored: StoredCredentials = async function* (integrationID) {
-      const { data } = await ctx.integration.get({ integrationID });
-      const failures: unknown[] = [];
-      // Connections lack methodID; resolve one at a time so a Codex match leaves the remaining credentials untouched.
-      for (const connection of data.connections) {
-        const credential = await ctx.integration.connection.resolve(connection).catch((error: unknown) => {
-          failures.push(error);
-          return undefined;
-        });
-        if (credential) yield credential;
-      }
-      if (failures.length > 0) throw new AggregateError(failures);
-    };
-    const adapters: ProviderAdapter[] = [
-      openaiUsage(stored),
+    const sources: Source[] = [
+      () => openaiUsage(ctx.integration),
       anthropicUsage,
       anthropicPersonalUsage,
       anthropicCullynUsage,
@@ -141,7 +133,7 @@ export default Plugin.define({
     ];
 
     let emit: ((snapshot: Snapshot) => Promise<void>) | undefined;
-    const service = createUsageService(adapters, async (snapshot) => emit?.(snapshot));
+    const service = createUsageService(sources, async (snapshot) => emit?.(snapshot));
     const rpc = await ctx.rpc.register(Definition, service.handlers);
     emit = (snapshot) => rpc.events.emit("updated", snapshot);
 

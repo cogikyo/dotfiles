@@ -1,9 +1,11 @@
+import { createHmac } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { Option, Schema } from "effect";
 import { cacheDir, writeJSON } from "./cache.ts";
+import { usageProviders } from "./providers.ts";
 import { Percent, Time, type Period, type Projection } from "./rpc.ts";
-import { HOUR_MS, type UsageWindow } from "./types.ts";
+import { HOUR_MS, type ProviderAdapter, type UsageWindow } from "./types.ts";
 
 const SAME_RESET_MS = 5 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -14,7 +16,13 @@ export const MIN_ELAPSED = 0.1;
 
 type Verdict = "out" | "track" | "spare";
 
-const Sample = Schema.Struct({ at: Time, used: Percent, reset: Time, drop: Schema.optional(Schema.Literal(true)) });
+const Sample = Schema.Struct({
+  at: Time,
+  used: Percent,
+  reset: Time,
+  drop: Schema.optional(Schema.Literal(true)),
+  proof: Schema.optional(Schema.String),
+});
 type Sample = typeof Sample.Type;
 const isSample = Schema.is(Sample);
 const History = Schema.Record(Schema.String, Schema.Array(Sample));
@@ -72,11 +80,39 @@ function daysIn(date: Date) {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
 }
 
-export async function track(providerID: string, windows: UsageWindow[], at: number) {
-  const history = await read(providerID);
+type Source = Pick<ProviderAdapter, "id" | "account">;
+
+function proof(account: string, id: string, series: string, sample: Sample) {
+  const data = JSON.stringify([id, series, sample.at, sample.used, sample.reset]);
+  return createHmac("sha256", account).update(data).digest("base64url");
+}
+
+function verified(history: History, id: string, account: string, previous?: string | null): History {
+  const matched: Record<string, readonly Sample[]> = {};
+  for (const [series, samples] of Object.entries(history)) {
+    const last = samples.at(-1);
+    if (!last) continue;
+    const { proof: stored, ...sample } = last;
+    if (stored === undefined) {
+      if (id !== usageProviders.openai.id || (previous && previous !== account)) continue;
+    } else if (stored !== proof(account, id, series, sample)) continue;
+    matched[series] = samples.with(samples.length - 1, sample);
+  }
+  return matched;
+}
+
+export async function track({ id, account }: Source, windows: UsageWindow[], at: number, previous?: string | null) {
+  const history = await read(id);
   if (!history) return windows;
-  const next = log(history, windows, at);
-  await writeJSON(file(providerID), next).catch(() => undefined);
+  const prior = account ? verified(history, id, account, previous) : history;
+  const next = { ...log(prior, windows, at) };
+  if (account) {
+    for (const [series, samples] of Object.entries(next)) {
+      const last = samples.at(-1);
+      if (last) next[series] = samples.with(samples.length - 1, { ...last, proof: proof(account, id, series, last) });
+    }
+  }
+  await writeJSON(file(id), next).catch(() => undefined);
   return windows.map((window) => {
     const projection = project(next[key(window)] ?? [], window, at);
     return projection ? { ...window, projection } : window;

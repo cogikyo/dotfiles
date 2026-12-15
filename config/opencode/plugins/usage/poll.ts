@@ -16,30 +16,36 @@ export async function refresh(adapter: ProviderAdapter, force = false) {
   const result = await withProviderLock(adapter.id, () => fetchAndCache(adapter, force));
   if (result) return result;
 
-  return cachedUsage(adapter, await readProviderCache(adapter.id));
+  const latest = await readProviderCache(adapter.id);
+  return sameAccount(adapter, latest) ? cachedUsage(adapter, latest) : pendingUsage(adapter);
 }
 
 async function fetchAndCache(adapter: ProviderAdapter, force: boolean) {
   const latest = await readProviderCache(adapter.id);
   if (!force && !shouldFetch(adapter, latest)) return cachedUsage(adapter, latest);
+  const previous = sameAccount(adapter, latest) ? latest : {};
 
   let usage: ProviderUsage;
   try {
-    usage = await adapter.load(latest.usage);
+    usage = await adapter.load(previous.usage);
   } catch {
-    return recordError(adapter, latest, "unavailable");
+    return recordError(adapter, previous, "unavailable");
   }
 
-  if (usage.note === "429") return recordError(adapter, latest, "429");
+  if (usage.note === "429") return recordError(adapter, previous, "429");
 
   if (usage.windows.length === 0 && !isInformationalNote(usage)) {
-    return recordError(adapter, latest, usage.note || "unavailable");
+    return recordError(adapter, previous, usage.note || "unavailable");
   }
 
   const fetchedAt = Date.now();
-  const windows = await track(adapter.id, usage.windows, fetchedAt);
+  const windows =
+    "account" in adapter && !adapter.account
+      ? usage.windows
+      : await track(adapter, usage.windows, fetchedAt, latest.account);
   const cache = {
     fetchedAt,
+    account: adapter.account,
     usage: cleanUsage({ ...usage, windows }),
     backoffUntil:
       usage.windows.length === 0 && isInformationalNote(usage) ? Date.now() + adapter.poll.warnBackoffMS : undefined,
@@ -48,7 +54,12 @@ async function fetchAndCache(adapter: ProviderAdapter, force: boolean) {
   return cachedUsage(adapter, cache);
 }
 
+function sameAccount(adapter: ProviderAdapter, cache: CachedProviderUsage) {
+  return !("account" in adapter) || (adapter.account !== undefined && adapter.account === cache.account);
+}
+
 function shouldFetch(adapter: ProviderAdapter, cache: CachedProviderUsage) {
+  if (!sameAccount(adapter, cache)) return true;
   const now = Date.now();
   if (cache.backoffUntil && now < cache.backoffUntil) return false;
   if (!cache.fetchedAt) return true;
@@ -57,7 +68,8 @@ function shouldFetch(adapter: ProviderAdapter, cache: CachedProviderUsage) {
 
 async function recordError(adapter: ProviderAdapter, previous: CachedProviderUsage, error: string) {
   const cache = {
-    fetchedAt: previous.fetchedAt,
+    fetchedAt: previous.fetchedAt ?? (adapter.account ? Date.now() : undefined),
+    account: adapter.account,
     usage: previous.usage,
     error,
     backoffUntil: Date.now() + (error === "429" ? adapter.poll.rateLimitBackoffMS : adapter.poll.errorBackoffMS),
