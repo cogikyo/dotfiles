@@ -18,15 +18,24 @@ import (
 )
 
 const (
-	cogikyo = "OpenAI [Cogikyo]"
-	trend   = "OpenAI [Trend]"
+	cogikyo       = "OpenAI [Cogikyo]"
+	trend         = "OpenAI [Trend]"
+	browserMethod = "chatgpt-browser"
 )
 
-var payers = map[string]string{"trend": trend, "cogikyo": cogikyo}
+var (
+	payers          = map[string]string{"trend": trend, "cogikyo": cogikyo}
+	errWrongAccount = errors.New("wrong ChatGPT account")
+)
+
+func wrongAccount(payer string) error {
+	return fmt.Errorf("%w for %s", errWrongAccount, payer)
+}
 
 func main() {
 	args := os.Args[1:]
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	paste := false
 	var err error
 	switch {
 	case len(args) > 0 && args[0] == "label":
@@ -37,14 +46,20 @@ func main() {
 		if err == nil {
 			fmt.Println(payer, "signed in.")
 		}
+	case len(args) == 2 && payers[args[0]] != "" && args[1] == "--paste":
+		paste = true
+		err = runPaste(ctx, payers[args[0]])
 	default:
-		fmt.Fprintln(os.Stderr, "usage: openai-auth trend|cogikyo")
+		fmt.Fprintln(os.Stderr, "usage: openai-auth trend|cogikyo [--paste]")
 		fmt.Fprintln(os.Stderr, "       "+labelUsage)
 		os.Exit(2)
 	}
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "openai-auth:", err)
+		if paste && errors.Is(err, errWrongAccount) {
+			os.Exit(3)
+		}
 		os.Exit(1)
 	}
 }
@@ -64,6 +79,7 @@ func run(ctx context.Context, payer string) error {
 	if err != nil {
 		return err
 	}
+	defer clear(fresh.value)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	store, err := openStore(ctx, dir)
@@ -105,7 +121,6 @@ type signIn struct {
 }
 
 func login(ctx context.Context, dir string) (signIn, error) {
-	const method = "chatgpt-browser"
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	private, err := standalone(ctx, dir, "OPENCODE_DB=:memory:")
@@ -114,7 +129,7 @@ func login(ctx context.Context, dir string) (signIn, error) {
 	}
 	defer private.close()
 
-	cmd := private.command(ctx, "auth", "login", "--method", method, "openai")
+	cmd := private.command(ctx, "auth", "login", "--method", browserMethod, "openai")
 	out, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		return signIn{}, errors.New("could not start ChatGPT sign-in")
@@ -140,7 +155,10 @@ func login(ctx context.Context, dir string) (signIn, error) {
 	if cmd.Wait() != nil || lines.Err() != nil || !opened {
 		return signIn{}, errors.New("sign-in canceled or incomplete")
 	}
+	return exportSignIn(ctx, private)
+}
 
+func exportSignIn(ctx context.Context, private *server) (signIn, error) {
 	var entries []struct {
 		IntegrationID string
 		Value         json.RawMessage
@@ -153,11 +171,13 @@ func login(ctx context.Context, dir string) (signIn, error) {
 		Expires                         int64
 		Metadata                        struct{ AccountID string }
 	}
-	if json.Unmarshal(entries[0].Value, &value) != nil || value.Type != "oauth" || value.MethodID != method ||
-		value.Access == "" || value.Refresh == "" || value.Expires <= time.Now().UnixMilli() || strings.TrimSpace(value.Metadata.AccountID) == "" {
+	if json.Unmarshal(entries[0].Value, &value) != nil || value.Type != "oauth" || value.MethodID != browserMethod ||
+		value.Access == "" || value.Refresh == "" || value.Expires <= time.Now().UnixMilli() ||
+		strings.TrimSpace(value.Metadata.AccountID) == "" {
+		clear(entries[0].Value)
 		return signIn{}, errors.New("could not verify the new ChatGPT account")
 	}
-	return signIn{value.Metadata.AccountID, entries[0].Value}, nil
+	return signIn{strings.TrimSpace(value.Metadata.AccountID), entries[0].Value}, nil
 }
 
 type connection struct {
@@ -193,6 +213,43 @@ func (s *server) connections(ctx context.Context) ([]connection, error) {
 	return nil, nil
 }
 
+func (s *server) activeAccount(ctx context.Context) (string, error) {
+	var provider struct {
+		Data struct {
+			Headers map[string]string
+		}
+	}
+	if s.read(ctx, &provider, "api", "get", "/api/provider/openai") != nil {
+		return "", errors.New("could not check the active ChatGPT account")
+	}
+	active := strings.TrimSpace(provider.Data.Headers["chatgpt-account-id"])
+	if active == "" {
+		return "", errors.New("OpenCode could not identify the active ChatGPT account")
+	}
+	return active, nil
+}
+
+func cachedAccount(payer string) (string, error) {
+	root, err := os.UserCacheDir()
+	if err != nil {
+		return "", errors.New("cannot locate OpenCode usage cache")
+	}
+	file := "openai.json"
+	if payer == trend {
+		file = "openai-trend.json"
+	}
+	data, err := os.ReadFile(filepath.Join(root, "opencode", "usage-sidebar", file))
+	var cache struct{ Account string }
+	if err != nil || json.Unmarshal(data, &cache) != nil {
+		return "", errors.New("cannot verify the previous account; refresh " + payer + " in the usage sidebar")
+	}
+	account := strings.TrimSpace(cache.Account)
+	if account == "" {
+		return "", errors.New("cannot verify the previous account; refresh " + payer + " in the usage sidebar")
+	}
+	return account, nil
+}
+
 func (s *server) verify(ctx context.Context, connections []connection, payer, account string) error {
 	if len(connections) == 0 {
 		if payer == trend {
@@ -200,19 +257,11 @@ func (s *server) verify(ctx context.Context, connections []connection, payer, ac
 		}
 		return nil
 	}
-	var provider struct {
-		Data struct {
-			Headers map[string]string
-		}
+	active, err := s.activeAccount(ctx)
+	if err != nil {
+		return err
 	}
-	if s.read(ctx, &provider, "api", "get", "/api/provider/openai") != nil {
-		return errors.New("could not check the active ChatGPT account")
-	}
-	active := provider.Data.Headers["chatgpt-account-id"]
-	if active == "" {
-		return errors.New("OpenCode could not identify the active ChatGPT account")
-	}
-	wrong := errors.New("wrong ChatGPT account for " + payer)
+	wrong := wrongAccount(payer)
 	if connections[0].payer() == payer {
 		if account != active {
 			return wrong
@@ -225,20 +274,11 @@ func (s *server) verify(ctx context.Context, connections []connection, payer, ac
 	if !slices.ContainsFunc(connections, func(c connection) bool { return c.payer() == payer }) {
 		return nil
 	}
-	root, err := os.UserCacheDir()
+	cached, err := cachedAccount(payer)
 	if err != nil {
-		return errors.New("cannot locate OpenCode usage cache")
+		return err
 	}
-	file := "openai.json"
-	if payer == trend {
-		file = "openai-trend.json"
-	}
-	data, err := os.ReadFile(filepath.Join(root, "opencode", "usage-sidebar", file))
-	var cache struct{ Account string }
-	if err != nil || json.Unmarshal(data, &cache) != nil || cache.Account == "" {
-		return errors.New("cannot verify the previous account; refresh " + payer + " in the usage sidebar")
-	}
-	if cache.Account != account {
+	if cached != account {
 		return wrong
 	}
 	return nil
