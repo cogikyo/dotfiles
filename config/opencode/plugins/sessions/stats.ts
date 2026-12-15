@@ -64,7 +64,8 @@ export function inventory(sessions: Session[]) {
   return { known, roots };
 }
 
-const amount = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
+export const amount = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
 
 export function parse(text: string, estimate: ReturnType<typeof pricing>): Step | undefined {
   let data: Data | null;

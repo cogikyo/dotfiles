@@ -5,6 +5,7 @@ import { pricing } from "./pricing.ts";
 import { Dashboard, modelLimit, seriesLimit } from "./rpc.ts";
 import {
   add,
+  amount,
   bucket,
   empty,
   inventory,
@@ -32,7 +33,7 @@ type Model = ReturnType<typeof empty> & { provider_id: string; model_id: string;
 
 const approved = [
   /^(openai|cursor|opencode)\/gpt-(6\.[23]-astra|6\.2-sol|5\.[24])$/u,
-  /^(agy|gemini|google|google-ai-plan|cursor)\/gemini-4-(neon|hydrogen|carbon)$/u,
+  /^(agy|google|google-ai-plan|cursor)\/gemini-4-(neon|hydrogen|carbon)$/u,
   /^(claude|anthropic|anthropic-personal|anthropic-cullyn|cursor|opencode)\/claude-(opus-5-5|sonnet-5-5|fable-5-2)$/u,
   /^(xai|cursor)\/grok-4\.7$/u,
   /^opencode-go\/(deepseek-v4\.1-flash|glm-5\.4)$/u,
@@ -41,7 +42,7 @@ const approved = [
 function modelKey(step: Step) {
   const id = step.data.model?.id;
   if (typeof id !== "string" || id.length > 64) return;
-  const key = `${step.provider}/${id}`;
+  const key = `${step.provider === "gemini" ? "agy" : step.provider}/${id}`;
   if (approved.some((pattern) => pattern.test(key))) return key;
 }
 
@@ -146,7 +147,21 @@ function coverage({ data, usage, native }: Step) {
   if (counts.some((v) => typeof v === "number" && Number.isFinite(v) && v >= 0)) return "reported";
   if (native && data.finish === "tool-calls") return "deferred";
   if (data.time && !data.time.completed && !data.finish) return "deferred";
+  if (native && !data.native?.usage && data.finish === "stop" && Number.isSafeInteger(data.time?.completed))
+    return "recovered";
   return "unreported";
+}
+
+function recover(step: Step, estimate: ReturnType<typeof pricing>): Step {
+  const { output, reasoning, cache } = step.data.tokens ?? {};
+  const counts = {
+    input_tokens: 0,
+    output_tokens: amount(output),
+    reasoning_tokens: amount(reasoning),
+    cache_read_tokens: amount(cache?.read),
+    cache_write_tokens: 0,
+  };
+  return { ...step, ...counts, ...estimate(step.provider, step.data.model?.id, counts) };
 }
 
 type Interval = { created: number; start: number; end?: number; usage: ReturnType<typeof coverage>; key?: string };
@@ -158,10 +173,8 @@ function recordUsage(s: Span, step: Step, { created, usage, key }: Interval) {
     bin.deferred_steps++;
     return;
   }
-  if (usage === "unreported") {
-    bin.unreported_steps++;
-    if (step.native || !step.cost_usd) return;
-  }
+  if (usage !== "reported") bin.unreported_steps++;
+  if (usage === "unreported" && (step.native || !step.cost_usd)) return;
   add(bin, step);
   if (!key) return;
   const model = s.models.getOrInsertComputed(key, () => {
@@ -221,13 +234,15 @@ export const dashboard = (file: string, now = Date.now()): Dashboard =>
         const { session: id, created } = row;
         const session = known.get(id);
         if (!session || (session.fork !== null && created < session.created)) continue;
-        const step = parse(row.data, estimate);
-        if (!step) continue;
+        const parsed = parse(row.data, estimate);
+        if (!parsed) continue;
+        const usage = coverage(parsed);
+        const step = usage === "recovered" ? recover(parsed, estimate) : parsed;
         const root = session.parent === null;
         const end = root ? stop(step, created, now, () => tool.get(row.id)?.started ?? null) : undefined;
         const start = Math.max(created, until.get(id) ?? created);
         if (end !== undefined && end > start) until.set(id, end);
-        const interval = { created, start, end, usage: coverage(step), key: modelKey(step) } as const;
+        const interval = { created, start, end, usage, key: modelKey(step) } as const;
         for (const s of spans) record(s, step, session, interval);
       }
       return fit({ observed_at, windows: spans.map(finish) });
