@@ -269,7 +269,7 @@ const copiers = new Set(["tee", "cp", "mv", "ln", "install"]);
 const nonliteral = /[$`*?[{]|^~/u;
 const expansion = /[$`]/u;
 const entries = 20_000;
-const attended = path.join(home, "LeadPier");
+const attended = [path.join(home, "LeadPier"), path.join(home, "trend")];
 const dangerous =
   /^(?:core\.(?:fsmonitor|hookspath|sshcommand|editor|pager|askpass|gitproxy|worktree)|.+\.command|alias\..+|uploadpack\..+|credential\..*|diff\.external|diff\..+\.textconv|filter\..+|gpg\..+|sequence\.editor|protocol\..+|include(?:if)?\..+|pager\..+|merge\..+\.driver|remote\..+\.(?:uploadpack|receivepack|proxy))$/iu;
 const harmless =
@@ -874,11 +874,14 @@ function push({ args, cwd, local, head, hidden }: Reading) {
   if (hidden)
     return `\`git ${sub}\` sits behind a wrapper, redirect, or helper path the guard does not parse; run it as plain \`git ${sub}\``;
   if (configs.length > 0) return `\`git ${sub}\` with \`-c\` or \`--config-env\` can change what it pushes`;
-  if (!local || places.some((place) => place === undefined)) {
+  if (!local || !places.every((place) => place !== undefined)) {
     return `\`git ${sub}\` runs in a repo the guard cannot determine`;
   }
-  const place = places.find((dir) => dir !== undefined && within(located(dir), located(attended)));
-  if (place) return `\`git ${sub}\` from ${place} needs approval for repos under ${attended}`;
+  for (const place of places) {
+    const real = located(place);
+    const root = attended.find((dir) => within(real, located(dir)));
+    if (root) return `\`git ${sub}\` from ${place} needs approval for repos under ${root}`;
+  }
   return undefined;
 }
 

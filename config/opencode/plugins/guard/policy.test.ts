@@ -4,7 +4,8 @@ import { home } from "./paths.ts";
 import { inspect } from "./policy.ts";
 
 const repo = path.join(home, "dotfiles");
-const attended = path.join(home, "LeadPier");
+const leadPier = path.join(home, "LeadPier");
+const trend = path.join(home, "trend");
 
 const allowed = [
   "git push origin main",
@@ -34,6 +35,7 @@ const allowed = [
   "git push -- origin main",
   "git push --end-of-options origin main",
   `git -C ${repo} push origin main`,
+  `git -C ${path.join(home, "trend-personal")} push origin main`,
   "git send-pack origin main",
   "git send-pack --end-of-options https://example/repo.git main",
   "git send-pack --remote origin https://example/repo.git main",
@@ -119,7 +121,12 @@ const held: [string, string, string][] = [
   ["git push --end-of-options origin +HEAD:main", repo, "rewrites or deletes"],
   ["git push origin :old-branch", repo, "rewrites or deletes"],
   ["git send-pack --force origin main", repo, "rewrites or deletes"],
-  ["git push origin main", attended, "LeadPier"],
+  ["git push origin main", leadPier, `under ${leadPier}`],
+  ["git push origin main", path.join(trend, "offer-engine/api"), `under ${trend}`],
+  ["git push origin main", path.join(trend, "pfm/api"), `under ${trend}`],
+  ["git send-pack origin main", path.join(trend, "future-project"), `under ${trend}`],
+  [`git -C ${path.join(trend, "offer-engine/api")} push origin main`, repo, `under ${trend}`],
+  [`git -C ${path.join(trend, "pfm/api")} send-pack origin main`, repo, `under ${trend}`],
   ["git -c user.name=test push origin main", repo, "`-c` or `--config-env`"],
   ["git >/dev/null push origin main", repo, "behind a wrapper, redirect, or helper path"],
   ["/usr/lib/git-core/git-push origin main", repo, "behind a wrapper, redirect, or helper path"],

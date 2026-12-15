@@ -16,7 +16,7 @@ Plugins already enforce known secret paths, shell `rm`, 2-question caps, and saf
   - Remote or publishing effects, except non-sensitive pushes under `Git`.
   - Restarts, unless the repo's `AGENTS.md` pre-approves them.
   - Sensitive-repo pushes and PRs, and ask-first checks under `Checks`.
-- **Sensitive repos** e.g., anything under `~/LeadPier`; or repos whose `AGENTS.md` says so.
+- **Sensitive repos** include all repos under `~/LeadPier` or `~/trend` and any repo whose `AGENTS.md` says it is sensitive.
   - This label does not restrict showing session text on the user's private hosts or apps.
 
 **Drive**

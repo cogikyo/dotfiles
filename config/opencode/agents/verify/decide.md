@@ -111,7 +111,7 @@ Settle what is yours and put it under Answered for you; send only the rest to Ne
   - PRs, pushes in sensitive repositories, naming, architecture plans, and big-picture calls reach him.
   - Approval boundaries in COLLAB.md's Boundaries section stay his unless his own words in this session already approve the action or COLLAB.md itself pre-approves it.
 - In **either mode**, timing, builds, and automated QA runs are never his concern; settle them yourself, while attended live-check Ready calls and verdicts stay his.
-- **Sensitive repositories** are anything under `~/LeadPier` and any repository whose own `AGENTS.md` says it is sensitive.
+- **Sensitive repositories** are all repositories under `~/LeadPier` or `~/trend` and any repository whose own `AGENTS.md` says it is sensitive.
   - There, pushes and PRs stay his even with drive on.
   - The label does not limit where his sessions and their text show on his private hosts and apps.
   - Other repositories are not sensitive.
