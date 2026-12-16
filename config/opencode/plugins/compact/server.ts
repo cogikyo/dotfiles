@@ -1,13 +1,18 @@
 import type { OpenCodeEvent } from "@opencode/client/promise";
 import { Plugin } from "@opencode/plugin";
 import { Event } from "@opencode/schema/event";
+import { Goal } from "@opencode/schema/goal";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { TokenUsage } from "@opencode/schema/token-usage";
 import { Effect, Fiber, Schema } from "effect";
+import { members } from "../done/state.ts";
+import { api as drive } from "../drive/rpc.ts";
 import { located } from "../mail/store.ts";
+import { review } from "../question/check.ts";
+import { active } from "../sessions/roles.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { Ends, recovery } from "./checkpoint.ts";
-import { checkCompact, shouldConclude, type ConcludeMode } from "./guard.ts";
+import { checkCompact, checkStandby, shouldConclude, type ConcludeMode } from "./guard.ts";
 import { due, ladder, type Ref } from "./limits.ts";
 import * as live from "./live.ts";
 import {
@@ -28,7 +33,14 @@ const CompactInput = Schema.Struct({
       description: "Set true only when the user explicitly asked to compact this session.",
     }),
   ),
+  standby: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description: "Assigned Owner with Drive on only: compact quietly between assignments at 100K+ tokens.",
+    }),
+  ),
 });
+
+const STANDBY = 100_000;
 
 const MediaPart = Schema.Struct({
   type: Schema.Literal("media"),
@@ -152,6 +164,39 @@ async function conclude(state: State, sessionID: string, mode: ConcludeMode) {
   return true;
 }
 
+async function standby(state: State, sessionID: string, messageID: string) {
+  const { ctx, file } = state;
+  const session = await ctx.session.get({ sessionID });
+  if (active(session)?.role !== "owner") return "Standby needs an assigned Owner at this root.";
+  if (state.compacting.has(sessionID)) return "Compaction is already running.";
+  const [status, { flow }, goal, children, messages, notes] = await Promise.all([
+    ctx.rpc(drive).state({ sessionID }),
+    ctx.rpc(workflow).state({ sessionID }),
+    ctx.rpc(Goal.Definition).get({ sessionID }),
+    live.list(ctx, sessionID),
+    ctx.session.context({ sessionID }),
+    live.notes(sessionID),
+  ]);
+  if (!status.on || status.root !== sessionID) return "Standby needs Drive on for this root.";
+  if (flow || (goal && goal.status !== "complete")) return "Standby must wait for the workflow or goal to finish.";
+  const work = checkStandby(session, children, messages, messageID);
+  if (work) return work;
+  const tree = members(file, sessionID, session.time.busy);
+  if (!tree.some((member) => member.id === sessionID) || tree.some((member) => member.active))
+    return "Handle pending input and finish active jobs and lanes before standby.";
+  if (notes.state !== "written" || !notes.text.trim()) return `Save the handoff in ${notes.file} before standby.`;
+  return state.seedTokens(sessionID, messages) >= STANDBY && { session, messages };
+}
+
+async function quiet(state: State, sessionID: string, messageID: string) {
+  const ready = await standby(state, sessionID, messageID);
+  if (!ready || typeof ready === "string") return;
+  if (review({ sessionID, ...ready, standby: true, background: [] }).action !== "skip") return;
+  const id = SessionMessage.ID.create();
+  const admitted = await state.ctx.session.compact({ sessionID, id, delivery: "queue" });
+  if (admitted.id === id) state.quiet.set(sessionID, id);
+}
+
 async function annotate<M extends HookMessage>(state: State, event: ContextEvent<M>) {
   const { sessionID, model } = event;
   if (!(await state.primary(sessionID))) return;
@@ -191,6 +236,7 @@ async function annotate<M extends HookMessage>(state: State, event: ContextEvent
 function resetLocation(state: State, sessionID: string) {
   for (const cache of [
     state.requests,
+    state.quiet,
     state.compacting,
     state.tokens,
     state.epochs,
@@ -230,6 +276,7 @@ async function track(state: State, event: OpenCodeEvent) {
     }
     case "session.inbox.cancelled":
       if (requests.get(event.data.sessionID)?.id === event.data.inboxID) requests.delete(event.data.sessionID);
+      if (state.quiet.get(event.data.sessionID) === event.data.inboxID) state.quiet.delete(event.data.sessionID);
       return;
     case "session.execution.succeeded": {
       const { sessionID } = event.data;
@@ -259,7 +306,7 @@ async function act(state: State, event: OpenCodeEvent) {
     owned.add(sessionID);
     if (event.data.finish !== "tool-calls") {
       const mode = pendingCompact.get(sessionID);
-      if (mode) {
+      if (typeof mode === "string") {
         pendingCompact.delete(sessionID);
         await guard(
           mode === "compact" ? "deferred compact" : "compact at workflow end",
@@ -273,12 +320,17 @@ async function act(state: State, event: OpenCodeEvent) {
     const { sessionID } = event.data;
     const id = event.data.inputID ?? SessionMessage.ID.fromEvent(Event.ID.make(event.id));
     const prior = requests.get(sessionID);
-    requests.set(sessionID, prior?.id === id ? { ...prior, steered: false } : { id, halted: false, steered: false });
-    compacting.add(sessionID);
+    if (state.quiet.get(sessionID) === id) {
+      state.quiet.delete(sessionID);
+      requests.delete(sessionID);
+    } else
+      requests.set(sessionID, prior?.id === id ? { ...prior, steered: false } : { id, halted: false, steered: false });
+    compacting.set(sessionID, id);
     pendingCompact.delete(sessionID);
   }
   if (event.type === "session.compaction.ended") {
     const { sessionID } = event.data;
+    const id = compacting.get(sessionID);
     tokens.delete(sessionID);
     compacting.delete(sessionID);
     epochs.delete(sessionID);
@@ -286,7 +338,8 @@ async function act(state: State, event: OpenCodeEvent) {
     owned.delete(sessionID);
     armed.delete(sessionID);
     const request = requests.get(sessionID);
-    if (request) void guard("follow up after compaction", resume(state, sessionID, request, event.created));
+    if (request && request.id === id)
+      void guard("follow up after compaction", resume(state, sessionID, request, event.created));
   }
   if (event.type === "session.compaction.failed") {
     const { sessionID } = event.data;
@@ -343,10 +396,11 @@ function createState(ctx: Context, fail: Fail) {
     primaries,
     epochs,
     records,
-    compacting: new Set<string>(),
+    compacting: new Map<string, string>(),
+    quiet: new Map<string, string>(),
     owned: new Set<string>(),
     armed: new Set<string>(),
-    pendingCompact: new Map<string, ConcludeMode>(),
+    pendingCompact: new Map<string, ConcludeMode | { messageID: string }>(),
     requests: new Map<string, Request>(),
     mine: (location?: { directory: string; workspaceID?: string }) =>
       location?.directory === ctx.location.directory && location.workspaceID === ctx.location.workspaceID,
@@ -358,6 +412,7 @@ function createState(ctx: Context, fail: Fail) {
       ),
     record,
     size,
+    seedTokens,
     measureFrom,
   };
 }
@@ -378,6 +433,15 @@ export default Plugin.define({
         input: CompactInput,
         options: { codemode: false },
         execute: async (input, context) => {
+          if (input.standby) {
+            if (input.requested) throw new Error("Standby cannot be combined with requested compaction.");
+            const { sessionID, messageID } = context;
+            const ready = await standby(state, sessionID, messageID);
+            if (typeof ready === "string") throw new Error(ready);
+            if (!ready) return { content: "Below 100K. End the turn without retrying." };
+            state.pendingCompact.set(sessionID, { messageID });
+            return { content: "End the turn. If still eligible at idle, standby compacts without a follow-up." };
+          }
           const root = await state.primary(context.sessionID);
           if (!root || input.requested) {
             await ctx.session.compact({ sessionID: context.sessionID, delivery: "queue" });
@@ -412,6 +476,13 @@ export default Plugin.define({
 
     await ctx.session.hook("context", async (event) => {
       await state.guard("context nudge", annotate(state, event));
+    });
+
+    await ctx.session.hook("experimental.idle", async ({ sessionID, background }) => {
+      const pending = state.pendingCompact.get(sessionID);
+      if (typeof pending !== "object") return;
+      state.pendingCompact.delete(sessionID);
+      if (!background.length) await state.guard("standby", quiet(state, sessionID, pending.messageID));
     });
 
     await ctx.session.hook("compaction", async (event) => {

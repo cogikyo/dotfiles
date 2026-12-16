@@ -162,6 +162,7 @@ The `Ask check` lists unstarted steps, returned results and ready `you` steps se
 Only an assigned Owner can stand by between assignments awaiting mail or PM work.
 `sessions/roles.ts` validates the assignment against the session ID, and the Drive RPC must confirm Drive is on for that same root.
 The title does not count. Standby alone cannot excuse ready work, returned results, an elapsed wait or a request for user input.
+At that boundary the [Owner](../collab/modes/owner.md) saves a short handoff and requests [quiet compaction](#compact).
 
 The hook admits one internal correction with `resume: false`: the runner reads it before going idle, without a separate wake.
 A new user message or form answer allows another check, even within the same execution; an automation prompt does not.
@@ -239,11 +240,23 @@ It leaves scratch and its processes to Collab under the [Cleanup rules](../skill
 
 ## Compact
 
-`compact/server.ts` exposes `compact` with optional `requested?: boolean`, queuing compaction after the current turn.
-Without `requested: true`, root sessions refuse below their model's `note` threshold, while any unclosed child session is running, or when the current turn has an unsettled `question` call.
+`compact/server.ts` exposes `compact` with optional `requested` and `standby` booleans that cannot both be true.
+Without `requested: true`, root sessions refuse while any unclosed child session is running or when the current turn has an unsettled `question` call.
 They also refuse when the session title is tagged closed, archived, or research, since those sessions finish through `done`; the same tags skip the turn-end admission and workflow-end auto-compaction below.
 The `question` guard ignores forms that already have a settled (`answered`, `dismissed`, `withdrawn`, or `failed`) synthetic response matching their `callID`.
-Both unrequested root `compact` calls (after passing the immediate tool-call guard) and root `workflow end` auto-compaction finalize admission when the turn ends (`session.step.ended` with `finish !== "tool-calls"`), skipping compaction if a parallel `question` or running child appeared in the meantime; `requested: true` and child sessions still queue compaction immediately.
+
+`compact({ standby: true })` is for an assigned root Owner entering standby with Drive on.
+The Owner saves the thesis, key decisions, obligations, holds and wake conditions in the standing file and gives the user the short handoff once.
+Standby skips below 100K tokens. An Owner keeping that much context must say why.
+The plugin checks the assignment, Drive, standing file and work guards at the call and again at `experimental.idle`.
+At idle, it skips compaction if Question's `Ask check` flags an unresolved request or elapsed wait, regardless of hook order.
+A stored workflow, unfinished goal, park, active job or pending input blocks standby.
+New input or further tool use cancels the request.
+Standby replaces any pending workflow-end request for that turn.
+
+Ordinary unrequested root calls require the model's `note` threshold.
+These calls and root `workflow end` auto-compaction finalize admission when the turn ends (`session.step.ended` with `finish !== "tool-calls"`), skipping compaction if a parallel `question` or running child appeared in the meantime.
+`requested: true` and ordinary child calls queue compaction immediately.
 For `workflow end`, auto-compaction queues without asking when context is at or above the model's `target` threshold.
 The tool result tells the agent to end the turn without starting new work.
 The tool description and root nudges also remind a root session that owes anything past the turn to update its standing file first.
@@ -321,7 +334,9 @@ Letters from closed peers can appear under Mail since, including an unanswered a
 The section stays within 6,000 characters, taken from the history budget.
 Open-mail subjects shorten before open rows drop; Mail since rows fill the remaining room, and dropped rows get a count per category.
 
-After root compaction, the plugin waits for a successful idle session and queues a wake-up follow-up.
+For standby, the plugin skips the wake only for its own admitted compaction ID.
+The next real activation recovers from the checkpoint through `recommended`.
+After other root compactions, the plugin waits for a successful idle session and queues a wake-up follow-up.
 The follow-up is suppressed by user input, including queued input, an assistant reply after compaction, a superseding compaction, or a failure or non-shutdown interruption between the compaction request and idle.
 
 `limits.ts` treats a missing configuration location as no configured buffer and caches that result without a toast; other config errors still show one.

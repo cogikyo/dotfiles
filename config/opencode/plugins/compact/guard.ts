@@ -65,11 +65,34 @@ export function checkCompact(facts: {
   const bounds = ladder(facts.model);
   if (facts.tokens < bounds.note)
     return `compact: refused at ${label(facts.tokens)} tokens; this model's context note threshold is ${label(bounds.note)}. Do not compact early unless the user explicitly asked (pass \`requested: true\` only if they did).`;
-  const active = runningChildren(facts.children);
+  return checkWork(facts.children, facts.messages);
+}
+
+function checkWork(children: readonly ChildInfo[], messages: readonly TurnMessage[]) {
+  const active = runningChildren(children);
   if (active.length)
     return `compact: refused while running children are in flight (${active.map(describeChild).join(", ")}). Wait for them to finish before compacting.`;
-  if (askedQuestion(facts.messages))
+  if (askedQuestion(messages))
     return "compact: refused because a `question` form is queued for the user on this turn. Finish the turn so the user can answer before compacting.";
+  return undefined;
+}
+
+export function checkStandby(
+  session: ChildInfo,
+  children: readonly ChildInfo[],
+  messages: Awaited<ReturnType<Plugin.Context["session"]["context"]>>,
+  messageID: string,
+) {
+  if (session.metadata?.park || session.revert) return "Standby cannot replace a park or commit a staged undo.";
+  const work = checkWork(children, messages);
+  if (work) return work;
+  const call = messages.findLastIndex((message) => message.id === messageID);
+  if (call < 0) return "Standby no longer belongs to this turn.";
+  for (const message of messages.slice(call)) {
+    if (message.type !== "assistant") return "New input superseded standby.";
+    if (message.content.some((part) => part.type === "tool" && (message.id !== messageID || part.name !== "compact")))
+      return "Call standby alone as the last tool of the turn.";
+  }
   return undefined;
 }
 
@@ -90,7 +113,5 @@ export function shouldConclude(facts: {
   const bounds = ladder(facts.model);
   const min = facts.mode === "compact" ? bounds.note : bounds.target;
   if (facts.tokens < min) return false;
-  if (runningChildren(facts.children).length > 0) return false;
-  if (askedQuestion(facts.messages)) return false;
-  return true;
+  return !checkWork(facts.children, facts.messages);
 }
