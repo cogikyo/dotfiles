@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -54,7 +55,7 @@ func (u *UI) Checklist(title string, options []string, checked []bool) ([]bool, 
 }
 
 func (u *UI) Text(label, initial string) (string, error) {
-	m := newInput(u.lead(), styleStep.Render(label), false, !u.opts.Plain)
+	m := newInput(u.lead(), styleStep.Render(label), textinput.EchoNormal, !u.opts.Plain)
 	m.field.SetValue(initial)
 	if err := u.run(m, &m.canceled); err != nil {
 		return "", err
@@ -63,7 +64,15 @@ func (u *UI) Text(label, initial string) (string, error) {
 }
 
 func (u *UI) Secret(label string) (string, error) {
-	m := newInput(u.lead(), styleStep.Render(label), true, !u.opts.Plain)
+	return u.secret(label, textinput.EchoPassword)
+}
+
+func (u *UI) CountedSecret(label string) (string, error) {
+	return u.secret(label, textinput.EchoNone)
+}
+
+func (u *UI) secret(label string, echo textinput.EchoMode) (string, error) {
+	m := newInput(u.lead(), styleStep.Render(label), echo, !u.opts.Plain)
 	if err := u.run(m, &m.canceled); err != nil {
 		return "", err
 	}
@@ -318,23 +327,20 @@ func (m *checklist) View() tea.View {
 
 type input struct {
 	lead, label    string
-	secret, blink  bool
-	reveal         bool
+	blink, reveal  bool
 	field          textinput.Model
 	done, canceled bool
 }
 
-func newInput(lead, label string, secret, blink bool) *input {
+func newInput(lead, label string, echo textinput.EchoMode, blink bool) *input {
 	field := textinput.New()
 	field.Prompt = ""
+	field.EchoMode = echo
 	styles := textinput.DefaultStyles(true)
 	styles.Cursor.Blink = blink
 	field.SetStyles(styles)
-	if secret {
-		field.EchoMode = textinput.EchoPassword
-	}
 	field.Focus()
-	return &input{lead: lead, label: label, secret: secret, blink: blink, field: field}
+	return &input{lead: lead, label: label, blink: blink, field: field}
 }
 
 func (m *input) Init() tea.Cmd {
@@ -356,6 +362,9 @@ func (m *input) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	pos := m.field.Position()
 	var cmd tea.Cmd
 	m.field, cmd = m.field.Update(msg)
+	if m.field.EchoMode != textinput.EchoPassword {
+		return m, cmd
+	}
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		r := []rune(msg.Text)
@@ -370,7 +379,7 @@ func (m *input) answer() string {
 	switch {
 	case m.canceled:
 		return m.label + " " + styleDim.Render("canceled")
-	case m.done && !m.secret:
+	case m.done && m.field.EchoMode == textinput.EchoNormal:
 		return m.label + " " + m.field.Value()
 	case m.done:
 		return m.label
@@ -382,8 +391,16 @@ func (m *input) View() tea.View {
 	if m.done || m.canceled {
 		return tea.NewView("")
 	}
-	if !m.secret {
+	switch m.field.EchoMode {
+	case textinput.EchoNormal:
 		return tea.NewView(m.lead + m.label + " " + m.field.View())
+	case textinput.EchoNone:
+		n := utf8.RuneCountInString(strings.TrimSpace(m.field.Value()))
+		count := fmt.Sprintf("%d characters", n)
+		if n == 1 {
+			count = "1 character"
+		}
+		return tea.NewView(m.lead + m.label + "  " + styleDim.Render(count))
 	}
 	return tea.NewView(m.lead + m.label + " " + m.masked())
 }

@@ -716,6 +716,16 @@ Secret recovery does not restore user data; keep a separate off-site backup.
    dctl secrets decrypt <name>
    ```
 
+### Keyring entries
+
+On Linux, run `dctl secret set opencode-console` as your user to save the OpenCode Console service-account key for Collab.
+This uses `secret-tool` from libsecret and stores the key in your desktop keyring, outside the age manifest and Git.
+Paste the key, check the character count, then paste it again to confirm.
+Piped input accepts one value up to 64 KiB without confirmation.
+
+Pipe `dctl secret get opencode-console` to the program that needs the key.
+It writes the value without a newline. Use `--show` only if the key can stay in terminal scrollback.
+
 ## Keys
 
 Keys commands prepare YubiKeys, manage enrollment, and replace the boot TOTP.
