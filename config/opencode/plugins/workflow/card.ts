@@ -1,7 +1,8 @@
 import { clip } from "../byline/notice.ts";
 import { family } from "../lanes/label.ts";
 import { draw, type Graph } from "./graph.ts";
-import { topic, type Detail, type Owner, type Step, type Workflow } from "./parse.ts";
+import { roles, topic, type Detail, type Owner, type Step, type Workflow } from "./parse.ts";
+import type { Proposal } from "./rpc.ts";
 import { complete, symbols, type Progress } from "./progress.ts";
 import { entries, type Diff } from "./state.ts";
 import { icon, ink, pill, shades, type Row, type Segment } from "./style.ts";
@@ -23,6 +24,43 @@ const watch: Segment = { text: "◎ ", tone: "orange" };
 const checked: Segment = { text: "☑ ", tone: "success" };
 const seen: Segment = { text: "◉ ", tone: "success" };
 const gap = 2;
+
+export function review({ base, card: proposal, seats }: Proposal): Row[] {
+  const rows: Row[] = [
+    [{ text: `Proposed revision ${base + 1}`, tone: "muted" }],
+    headline(proposal.title, { tone: "accent", bold: true }),
+  ];
+  if (proposal.summary) rows.push([{ text: proposal.summary, tone: "text" }]);
+  for (const step of proposal.steps) {
+    const seat = seats.find(({ n }) => n === step.n);
+    const role = roles.find((name) => name === step.owner);
+    const tone = role ?? (step.owner === "you" ? "yellow" : step.owner === "gate" ? "orange" : "muted");
+    const agent = role ? `${role}/${step.scope}` : step.owner;
+    rows.push(
+      [],
+      [
+        { text: `${step.n}  ${agent}`, tone, bold: true },
+        ...(step.lane ? [{ text: `  ${step.lane}`, tone: "text" as const }] : []),
+      ],
+    );
+    if (seat)
+      rows.push([
+        { text: `${seat.provider_id}/${seat.model_id}`, tone: "text" },
+        { text: seat.variant ? `#${seat.variant}` : " · default effort", tone: "magenta" },
+      ]);
+    rows.push(headline(step.headline, { tone: "text", bold: true }));
+    const after = step.after.join(", ") || "none";
+    rows.push([{ text: `After: ${after}`, tone: "muted" }]);
+    if (step.repair)
+      rows.push([{ text: `Repair: ${step.repair.to.join(", ")} · max ${step.repair.max}`, tone: "orange" }]);
+    for (const { kind, text } of step.details)
+      rows.push([
+        { text: kind === "item" ? "• " : kind === "if" ? "Only if: " : "Done: ", tone: "muted" },
+        { text, tone: "text" },
+      ]);
+  }
+  return rows;
+}
 
 export function card(flow: Workflow, width: number, progress?: Progress): Row[] {
   const head: Row[] = flow.errors.map(({ line, message }) => [{ text: `✗ line ${line}: ${message}`, tone: "error" }]);

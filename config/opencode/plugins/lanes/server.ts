@@ -8,6 +8,7 @@ import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Effect, Option, Schema, Stream } from "effect";
 import { held, located, opened } from "../mail/store.ts";
 import type { Child } from "../workflow/progress.ts";
+import { parse } from "../workflow/parse.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import {
   DECIDER,
@@ -51,11 +52,11 @@ type Input = {
 
 const fields = {
   model: Schema.optionalKey(Schema.String).annotate({
-    description: `Preferred "providerID/modelID#variant". Required unless starting from a step card or resuming. Omit on resume to keep the actual model, including quota switches. See ${routing}.`,
+    description: `Preferred "providerID/modelID#variant". Required unless resuming or linked to a workflow. Linked seats are fixed by the approved card. See ${routing}.`,
   }),
   fallback: Schema.optionalKey(Fallback).annotate({
     description:
-      "Quota fallback model IDs allowed from Ctrl+M, in picker order. Omit for routine work. Pass [] for user pins and councils. For review, check lanes for all builder models first; only allow independent alternatives. Review defaults to []. Restrictions persist on resume.",
+      "Quota fallback model IDs allowed from Ctrl+M, in picker order. Omit for routine work. Pass [] for user pins and councils. Workflow steps always use []. For review, check lanes for all builder models first; only allow independent alternatives. Review defaults to []. Restrictions persist on resume.",
   }),
   lane: Schema.optionalKey(Schema.String).annotate({
     description:
@@ -395,6 +396,25 @@ export default Plugin.define({
           running,
           pinned: existing.metadata?.pinned === true,
         };
+        if (card) {
+          if (
+            (input.model !== undefined && input.model !== card.token) ||
+            input.fallback?.length ||
+            (existing && !existing.model) ||
+            (running && !isDeepStrictEqual(existing?.metadata?.laneFallback, []))
+          )
+            return yield* new Tool.Error({
+              message: `Step ${card.step} requires ${card.token} without fallback. Propose a revision to change seats.`,
+            });
+          const pinned = yield* Effect.promise(() =>
+            pick({ card, model: resume && card.token, resume, fallback: [] }, data),
+          );
+          if ("error" in pinned)
+            return yield* new Tool.Error({
+              message: `${pinned.error} Stop and propose a revised workflow before changing the seat.`,
+            });
+          return pinned;
+        }
         const saved = existing?.metadata?.laneFallback;
         const requested =
           existing && existing.agent !== input.agent && input.agent.startsWith("review/")
@@ -402,7 +422,7 @@ export default Plugin.define({
             : input.fallback;
         const allowed = saved === undefined ? requested : policy(saved, requested);
         const fallback = restrict(file, parentID, input.agent, allowed);
-        const picked = yield* Effect.promise(() => pick({ model: input.model, card, resume, fallback }, data));
+        const picked = yield* Effect.promise(() => pick({ model: input.model, resume, fallback }, data));
         if ("error" in picked) return yield* new Tool.Error({ message: picked.error });
         return picked;
       });
@@ -416,10 +436,9 @@ export default Plugin.define({
           fresh.agent !== existing.agent ||
           closedOf(fresh) ||
           active(fresh) !== running ||
-          (!running &&
-            (!isDeepStrictEqual(fresh.model, existing.model) ||
-              !isDeepStrictEqual(fresh.metadata, existing.metadata) ||
-              fresh.outcome !== existing.outcome))
+          !isDeepStrictEqual(fresh.model, existing.model) ||
+          !isDeepStrictEqual(fresh.metadata, existing.metadata) ||
+          (!running && fresh.outcome !== existing.outcome)
         )
           return yield* new Tool.Error({ message: `Lane ${existing.id} changed while resuming; check lanes first.` });
       });
@@ -434,35 +453,48 @@ export default Plugin.define({
             ),
           );
 
-      const bind = (childID: string, step: number) =>
-        ctx
-          .rpc(workflow)
-          .link({ sessionID: childID, step })
-          .pipe(
-            Effect.asVoid,
-            Effect.catchCause((cause) => Effect.logError(`lanes: linking ${childID} to step ${step} failed`, cause)),
-          );
-
       const gate = Effect.fn("lanes.gate")(function* (
         parentID: string,
-        agent: string,
-        n: number | undefined,
+        { agent, step: n, lane }: Input,
         existing: Session.Info | undefined,
       ) {
         const build = agent.startsWith("build/");
-        if (n === undefined && !build && !existing) return {};
+        if (n === undefined && !build && !existing && !lane) return {};
         const state = yield* flowOf(parentID);
+        if (!state && (existing || n !== undefined))
+          return yield* new Tool.Error({ message: "Cannot verify workflow links. Retry before launching." });
         const flow = state?.flow;
         const linked = existing ? flow?.links[existing.id] : undefined;
         const step = n ?? linked;
+        const name = lane?.trim() || (existing && laneOf(existing));
+        if (
+          step === undefined &&
+          name &&
+          flow &&
+          parse(flow.source).steps.some(({ owner }) => owner.kind === "lane" && owner.lane === name)
+        )
+          return yield* new Tool.Error({ message: `Lane "${name}" belongs to a workflow. Supply its approved step.` });
         if (step === undefined)
           return build && flow?.status === "active"
             ? { nudge: "lanes: a workflow is active; does this work belong on a `step`, or in a new revision?" }
             : {};
         const verdict = admit(state, step, linked === step);
         if ("error" in verdict) return yield* new Tool.Error({ message: verdict.error });
-        const card = n === undefined ? undefined : cardOf(verdict.step);
-        return linked === step ? { card, step } : { brief: checklist(verdict.step), target: step, card, step };
+        const { owner } = verdict.step;
+        const card = cardOf(verdict.step);
+        if (
+          !flow ||
+          !card ||
+          owner.kind !== "lane" ||
+          agent !== `${owner.role}/${owner.scope}` ||
+          owner.lane !== name ||
+          (existing && (existing.agent !== agent || laneOf(existing) !== name))
+        )
+          return yield* new Tool.Error({
+            message: `Use the approved agent and lane for step ${step}, or propose a revision.`,
+          });
+        const target = { step, rev: flow.rev, ...(flow.approval && { approval: flow.approval }) };
+        return { brief: linked === step ? undefined : checklist(verdict.step), target, card, step, approvedLane: name };
       });
 
       const capture = <A>(effect: Effect.Effect<A, unknown>, timeoutMS = 3000): Effect.Effect<Field<A>> =>
@@ -526,7 +558,7 @@ export default Plugin.define({
         raw: Input,
         context: Tool.Context,
       ) {
-        const { lane: named, step: n, fallback: _, ...input } = raw;
+        const { lane: named, step: _step, fallback: _, ...input } = raw;
         const lane = named?.trim() || undefined;
         const key = `${context.sessionID}/${lane}`;
         if (lane && creating.has(key))
@@ -562,7 +594,7 @@ export default Plugin.define({
             return yield* new Tool.Error({
               message: "lanes: steer a running lane without changing its agent or fallback.",
             });
-          const { brief, target, nudge, card, step } = yield* gate(context.sessionID, input.agent, n, existing);
+          const { brief, target, nudge, card, step, approvedLane } = yield* gate(context.sessionID, raw, existing);
           const {
             model,
             note: picked,
@@ -605,12 +637,44 @@ export default Plugin.define({
                 }
                 if (!running) yield* tag(context.sessionID, update.sessionID, lane, fallback);
                 if (anchor) yield* ctx.storage.set(`anchor/${update.sessionID}`, format(anchor));
-                if (target !== undefined) yield* bind(update.sessionID, target);
+                if (target) {
+                  const child = yield* get(update.sessionID);
+                  if (
+                    !child ||
+                    child.parentID !== context.sessionID ||
+                    child.agent !== input.agent ||
+                    laneOf(child) !== approvedLane ||
+                    closedOf(child) ||
+                    !child.model ||
+                    format(modelOf(child)!) !== model ||
+                    !isDeepStrictEqual(child.metadata?.laneFallback, [])
+                  )
+                    return yield* Effect.die(
+                      new Error("The approved workflow seat could not be verified before launch."),
+                    );
+                  const { flow } = yield* ctx
+                    .rpc(workflow)
+                    .link({ sessionID: child.id, ...target })
+                    .pipe(Effect.orDie);
+                  if (
+                    !flow ||
+                    flow.approval !== target.approval ||
+                    flow.rev !== target.rev ||
+                    flow.status !== "active" ||
+                    flow.links[child.id] !== target.step
+                  )
+                    return yield* Effect.die(new Error("The workflow changed before launch. Check workflow status."));
+                }
               }
               yield* context.progress(update);
             });
 
           const result = yield* execute(call, { ...context, progress }).pipe(
+            Effect.catchDefect((error) =>
+              target
+                ? Effect.fail(new Tool.Error({ message: `Workflow launch stopped: ${explain(error)}` }))
+                : Effect.die(error),
+            ),
             Effect.mapError((error) =>
               note === undefined
                 ? error

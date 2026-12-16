@@ -8,21 +8,26 @@ description: Use to write workflow fences for proposals with parallel lanes, con
 ## Declare the work
 
 Every `workflow` fence has a title, then a required summary of one to three sentences on what the work achieves and why it matters to the user; never restate the title or describe scope, constraints, shape, or step interactions.
-The renderer word-wraps the summary; nothing else wraps.
+The transcript wraps the summary; the approval view wraps the entire proposal.
 Blank lines are ignored; the renderer supplies the graph and styling.
 It flags invalid declarations inline, including unknown keys or step numbers, duplicate numbers, and missing child models.
 Start each step at column zero as `number owner: headline`, with a unique positive integer, normally in order.
 Write **every headline**, including the workflow heading, as **`Title: context`**.
 Use a **Title Case** title of **2–4 words** and at most **20 display cells**; the renderer emphasizes it.
-`start` refuses colon-less headlines over 20 cells.
+The tool refuses colon-less headlines over 20 cells.
 Keep checklist items under about 70 characters, with no trailing periods.
-Write the fence in **reply text** before `workflow({ start: true })`; it cannot read a fence that exists only in reasoning.
+Write the full fence in **reply text**, call `workflow({ propose: true })` alone and end the turn.
+Only the root session can propose. Every version needs **Run this version**, even under Drive or for read-only work.
+Do not bundle a proposal with `question`, `questions` or `done`, or accept a chat reply as Run.
+For edits or context, apply the requested choices to a new full fence and propose again.
+Explain any unavailable choice instead of substituting a model or effort.
+After the approval notice, check `workflow({})` before dispatch.
 
 - **Owners:** `self` for Collab's work, `gate` only for Collab's own decisions, and `you` for user actions and approvals, including route changes.
 - **Children:** use `role/scope [lane] provider/model[#variant]` as the owner.
   - Roles are `build`, `review`, `scout`, and `verify`; scope is the agent name after the slash.
   - The optional lane is a kebab-case name for its concern, such as `preset-tests`; omit it for a one-shot child.
-  - Require the model token to match the child's launch.
+  - Launch and resume with `step` and the exact agent and lane. The card pins the model and effort without fallback.
 - **Details:** indent each line by two spaces under its step.
   - Use `- text` for what the step does; builder checklists name the files or behavior they change.
   - Use `done: text` only for specific acceptance beside a checklist, never as the only detail line; omit generic verdicts.
@@ -58,7 +63,8 @@ When the request is complete and nothing needs Cullyn, end the workflow and foll
 
 Keep ordinary workflows small; add design, review, or verification steps only when they change the result.
 A proposal shows its checks, destructive intent, dependencies, parallel steps, and repair limits.
-For a wave of an approved workflow whose card the user has seen, list its step numbers instead of re-rendering; re-render only when an approved delta changes it.
+For a wave of an approved workflow, list its step numbers instead of re-rendering.
+Any change to the workflow requires a fresh full proposal and Run.
 
 Keep cheap checks inside their owning step, avoid splitting one assignment by file, and check parallel write scopes for overlap.
 A gate marks only Collab's routing, acceptance, or repair-versus-return decision; routine report receipt needs none.

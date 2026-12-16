@@ -493,7 +493,7 @@ describe("lanes/server verify/decide injection", () => {
         variants: [{ id: "xhigh" }, { id: "high" }],
         status: "active",
       })),
-      workflowState: { ok: true, value: { flow: { ...flow, links: { [child.id]: 1 } } } },
+      workflowState: { ok: true, value: { flow } },
       sessionGet: () => Effect.succeed(child),
       update: ({ metadata }) =>
         Effect.sync(() => {
@@ -507,8 +507,8 @@ describe("lanes/server verify/decide injection", () => {
         fetchedAt: Date.now(),
         usage: { id: "openai", label: "OpenAI", windows: [{ label: "W", usedPercent: 20 }] },
       });
-      const input = { agent: child.agent, description: "build", prompt: "delta", step: 1, lane: "builder" };
-      await host.call({ ...input, fallback: [neon.id] });
+      const input = { agent: child.agent, description: "build", prompt: "delta", lane: "builder" };
+      await host.call({ ...input, model: "openai/gpt-6.3-astra#xhigh", fallback: [neon.id] });
       expect(child.metadata).toEqual({ lane: input.lane, laneFallback: [neon.id] });
       expect(world.captured[0]).not.toHaveProperty("fallback");
       if (scenario === "steering") {

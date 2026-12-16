@@ -1,7 +1,8 @@
 import { type DateTime, Predicate, Schema } from "effect";
-import { awaiting } from "../publish/server.ts";
+import { awaiting as publishing } from "../publish/server.ts";
 import { parked, waitAlarm, waitInput } from "../sessions/park.ts";
 import { tag } from "../sessions/tags.ts";
+import { awaiting as proposing } from "../workflow/consent.ts";
 import { parse } from "../workflow/parse.ts";
 import { phases, type Lane } from "../workflow/progress.ts";
 import { ready, type Flow } from "../workflow/state.ts";
@@ -260,7 +261,7 @@ export function exempt(session: Turn["session"]) {
   );
 }
 
-function offering({ sessionID, session }: Turn, response: readonly Message[]) {
+function offering({ sessionID, session }: Turn, response: readonly Message[], awaiting: typeof publishing) {
   for (let i = response.length - 1; i >= 0; i--) {
     const message = response[i];
     if (message.type !== "assistant") return false;
@@ -345,7 +346,13 @@ function current(info: Turn) {
   const history = messages.slice(Math.max(0, messages.findLastIndex(fromUser)));
   const held = history.findLastIndex(hold);
   if (held >= 0 && !history.slice(held + 1).some((message) => input(message) && !checked(message))) return;
-  return { turn, reply, held: held >= 0 || offering(info, response), deadline: wake === "deadline" };
+  return {
+    turn,
+    reply,
+    held: held >= 0 || offering(info, response, publishing),
+    deadline: wake === "deadline",
+    response,
+  };
 }
 
 export function review(info: Turn): Verdict {
@@ -353,7 +360,7 @@ export function review(info: Turn): Verdict {
   if (exempt(session)) return skip;
   const found = current(info);
   if (!found) return skip;
-  const { turn, reply, held, deadline } = found;
+  const { turn, reply, held, deadline, response } = found;
   const jobs = background.filter((job) => job.sessionID === sessionID);
   const deciding = jobs.some((job) => job.kind === "subagent" && job.agent === DECIDER);
   const open = info.ledger ?? [];
@@ -372,7 +379,7 @@ export function review(info: Turn): Verdict {
   const decision = !held && !deciding && (steps.length > 0 || ask);
   if (!unstarted.length && !returned.length && !decision) {
     if (jobs.length || running || wait) return skip;
-    if (!deadline && (held || info.standby)) return skip;
+    if (!deadline && (held || info.standby || offering(info, response, proposing))) return skip;
   }
   if (turn.some(checked)) return { action: "warn", messageID: reply.id };
   return {

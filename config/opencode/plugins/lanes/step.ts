@@ -6,21 +6,23 @@ export type Verdict = { step: Step } | { error: string };
 export function admit(state: { flow?: Flow } | undefined, n: number, linked: boolean): Verdict {
   if (!state)
     return {
-      error: `The workflow plugin didn't answer, so step ${n} can't be checked or linked. Retry, or launch without \`step\`.`,
+      error: `The workflow plugin didn't answer, so step ${n} can't be checked or linked. Retry before launching.`,
     };
   const { flow } = state;
   if (!flow)
     return {
-      error: `No active workflow is stored, so step ${n} has nothing to link to. Propose a \`\`\`workflow fence and call \`workflow\` with \`start\`, or launch without \`step\`.`,
+      error: `No active workflow is stored for step ${n}. Write a full fence, call workflow({ propose: true }) and wait for Run this version.`,
     };
   if (flow.status === "paused")
     return {
-      error: `Workflow rev ${flow.rev} is paused for a regroup. Finish the regroup and call \`workflow\` with \`start\` before dispatching step ${n}.`,
+      error: `Workflow rev ${flow.rev} is paused. Propose the revised workflow and wait for Run this version before dispatching step ${n}.`,
     };
-  const steps = parse(flow.source).steps;
+  const { steps, errors } = parse(flow.source);
+  if (errors.length) return { error: "Invalid stored workflow. Propose a corrected version." };
   const step = steps.find((candidate) => candidate.n === n);
   if (!step)
     return { error: `Rev ${flow.rev} has no step ${n}; its steps are ${steps.map((known) => known.n).join(", ")}.` };
+  if (step.owner.kind !== "lane" || !step.owner.model) return { error: `Step ${n} has no delegated seat.` };
   if (linked) return { step };
   if (settled(flow, n)) {
     const mark = flow.marks[n];
@@ -28,7 +30,7 @@ export function admit(state: { flow?: Flow } | undefined, n: number, linked: boo
     return {
       error: gated
         ? `Step ${n} is marked ${mark}. Call \`workflow\` with \`repair: [${n}]\` first to reopen it and spend a round of its gate's budget.`
-        : `Step ${n} is marked ${mark} and no gate repairs it. Revise the step and call \`workflow\` with \`start\` if it needs another pass.`,
+        : `Step ${n} is marked ${mark} and no gate repairs it. Propose a revised workflow if it needs another pass.`,
     };
   }
   const unmet = waits(flow, step);

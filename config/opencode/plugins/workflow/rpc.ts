@@ -136,6 +136,23 @@ const fits = [
 export const Card = Schema.Struct({ ...heading, steps: Schema.Array(Row) }).check(...fits);
 export type Card = typeof Card.Type;
 
+const slug = Schema.String.check(Schema.isPattern(/^[a-z0-9._-]{1,64}$/));
+export const Choice = Schema.Struct({
+  n: Positive,
+  provider_id: slug,
+  model_id: slug,
+  variant: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-z0-9_-]{1,16}$/))),
+});
+export type Choice = typeof Choice.Type;
+
+export const Proposal = Schema.Struct({
+  id: Schema.NonEmptyString,
+  base: Count,
+  card: Card,
+  seats: Schema.Array(Choice),
+}).check(Schema.makeFilter((offer) => bytes(offer) <= 64 * 1024 || "Workflow exceeds 64 KiB"));
+export type Proposal = typeof Proposal.Type;
+
 export const Detail = Schema.Struct({
   ...heading,
   rev: Positive,
@@ -166,7 +183,9 @@ export const api = Rpc.define({
   methods: {
     state: { input: Schema.toStandardSchemaV1(Schema.Struct(session)), output },
     link: {
-      input: Schema.toStandardSchemaV1(Schema.Struct({ ...session, step: Schema.Int })),
+      input: Schema.toStandardSchemaV1(
+        Schema.Struct({ ...session, step: Positive, rev: Positive, approval: Flow.fields.approval }),
+      ),
       output,
     },
     summaries: { input: Schema.toStandardSchemaV1(Roots), output: Schema.toStandardSchemaV1(Reply) },

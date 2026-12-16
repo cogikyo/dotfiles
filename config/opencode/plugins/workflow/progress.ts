@@ -65,7 +65,8 @@ export function fact({
   time,
   outcome,
   metadata,
-}: Pick<Info, "outcome" | "metadata"> & {
+}: Pick<Info, "outcome"> & {
+  metadata?: Readonly<Record<string, unknown>>;
   time: Pick<Info["time"], "busy" | "idle">;
 }): Child | undefined {
   const name = typeof metadata?.lane === "string" ? metadata.lane : undefined;
@@ -76,7 +77,7 @@ export function fact({
 const missing = Schema.is(Schema.Struct({ _tag: Schema.Literal("Session.NotFoundError") }));
 
 export async function children(
-  get: (sessionID: string) => Promise<Info>,
+  get: (sessionID: string) => Promise<Parameters<typeof fact>[0]>,
   links: Readonly<Record<string, number>>,
   { strict = false } = {},
 ): Promise<Record<string, Child>> {

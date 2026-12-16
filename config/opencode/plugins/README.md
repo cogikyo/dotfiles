@@ -22,9 +22,14 @@ Their four leader binds use separate base-mode inline layers, so they do not fir
 `lanes/server.ts` extends native `subagent` with a reusable `lane` name, and `lanes/pick.ts` resolves each launch's model.
 Inputs are `agent`, `description`, `prompt`, and optional `model`, `fallback`, `sessionID`, `lane`, and `step`.
 Models use `provider/model#variant`; without `#variant`, the model's default applies.
-A new child prefers the explicit `model`, else the `step` card's model, and fails if the model or variant is not listed.
-A new launch with neither fails and points to `ROUTING.md`, which guides the choice; the plugin does not read it.
-A resume ignores the card and defaults to the session's actual model, else its latest reply's, else a launch model outside the `claude` pool.
+For a workflow step, use the approved agent and lane and omit `model` and `fallback`.
+The card pins provider, model and effort on launch and every resume, including a follow-up by lane or session ID alone.
+A cap or mismatch stops dispatch. Changing seats needs a revised [workflow](#workflow) and fresh approval.
+The `claude` provider names the Anthropic account pool; account selection within it keeps the approved model and effort.
+
+Outside workflows, a new child needs an explicit listed `model` and variant if specified.
+With neither a model nor a step, the error points to `ROUTING.md`, which guides the choice; the plugin does not read it.
+An unlinked resume defaults to the session's actual model, else its latest reply's, else a launch model outside the `claude` pool.
 With none, the resume fails.
 
 For a new session or child, OpenAI and Claude rank eligible accounts with fresh weekly readings by **weekly pace**.
@@ -47,14 +52,14 @@ The `claude` pool picks an Anthropic account from usage caches and live cap mark
 A usage-cap 429 marks an account capped until its reset, and a stale or unusable cache never caps one.
 It treats Trend's 5-hour window as full at 90%, so headroom notes count to 90%; request failover keeps 100%.
 An idle resume keeps the current account while open.
-On a cap, routine lanes try another listed Claude account, then the same model on Cursor, keeping the variant if available.
+On a cap, unrestricted lanes try another listed Claude account, then the same model on Cursor, keeping the variant if available.
 Next they try the [quota recovery](#quota-recovery) queue.
 The tool reports a substitution or returns an error when no permitted pick remains.
 For an unrestricted new launch, that error lists other pools with headroom.
 A running child takes steering input without a model override.
 
 `fallback` restricts the queue by model ID, without changing its order.
-Pass `[]` for user picks and councils to block lane switches, including Cursor.
+Pass `[]` for user picks and councils to block lane switches, including Cursor. Linked steps always use `[]`.
 A direct `anthropic*` account also locks the lane route; the [HTTP account hook](anthropic/README.md#usage-caps-and-failover) still handles request failover separately.
 The wrapper stores allowed IDs in `laneFallback` in child metadata before the first prompt.
 Resumes can narrow this list. A temporary session pin suspends fallback without changing the list.
@@ -157,7 +162,7 @@ See [Byline](#byline) for transcript boxes and [Hyprd](#hyprd) for desktop notic
 
 Use `questions` for ordinary decisions under [Asking](../COLLAB.md#asking).
 For push, deploy or post approval, call [`publish`](#publish) alone with the exact target and content, then end the turn.
-Neither `question` nor `questions` can substitute for it, [Done](#done), [Approve](#approve), [Terminal](#terminal) or [Park](#parking).
+Neither `question` nor `questions` can substitute for it, [Workflow](#workflow) consent, [Done](#done), [Approve](#approve), [Terminal](#terminal) or [Park](#parking).
 
 `ask` returns IDs immediately for up to six independent cards per call.
 Give each a `header`, question `text` and enough `context` to answer without the surrounding conversation.
@@ -1739,13 +1744,28 @@ A log that takes over 5 seconds to draw stays open without the jump, and a missi
 
 ## Workflow
 
-`workflow/server.ts` stores one workflow per root session in plugin KV `flow/<root>`: fence source, revision, step marks, checklist ticks, repair rounds, child links, and the revision diff.
-The `workflow` tool reads status with `{}` and adopts a fence with `start`; see the [workflow skill](../skills/prose/diagrams/workflow/SKILL.md) for fence rules.
-Start and status show root context, headroom to the model's `ladder(model).target` compact scale, and unfinished steps × 18K as a rough cost; an estimate above headroom warns without imposing a step cap.
+`workflow({ propose: true })` offers the latest complete fence in the root assistant's reply.
+Use it alone and end the turn. See the [workflow skill](../skills/prose/diagrams/workflow/SKILL.md) for fence rules.
+Every new or revised workflow needs **Run this version**, even under Drive or for read-only work.
+The tool refuses incomplete or clipped cards, more than 40 steps, cards over 32 KiB and unavailable agents or models.
+
+At idle, the native Workflow form opens with **Not now** highlighted.
+The TUI shows a wrapping review with the exact provider, model, effort and dependencies above the form.
+Scroll with PgUp/PgDn or the mouse. Toggle between review and chat with `<leader>w`.
+Use the custom answer for changes. Edits and context send a revision request to the root, which must propose the full replacement for another Run.
+Not now and dismissal leave the stored workflow alone without waking the session.
+
+`workflow/consent.ts` keeps the offer in memory and verifies the completed local tool call, the native form and the recorded answer.
+The tool and form carry the same `workflow` object: form ID, base revision (0 if absent), proposal card and exact delegated seats.
+Only a matching Run for the current offer applies its captured source under the root edit lock.
+New input, a change to the stored workflow or a restart invalidates the offer.
+
+`workflow/server.ts` stores one workflow per root session in plugin KV `flow/<root>`: fence source, revision, approval ID, step marks, checklist ticks, repair rounds, child links, and the revision diff.
+The approval notice and `workflow({})` show root context, headroom to the model's `ladder(model).target` compact scale, and unfinished steps × 18K as a rough cost.
 A new revision matches steps by owner and headline, carries unchanged results, and reports added, renumbered, changed, and dropped steps.
 A gate's result carries only when the steps it judges, through its `after` dependencies and repair loop, are unchanged.
-Changed checklists reset ticks and unlink the child; `end: true` deletes the workflow, so the next start begins at revision 1.
-While a workflow is active, `start` refuses a fence with a different short title, the heading's text before any `: `, so a new task cannot silently replace it.
+Changed checklists or seats reset ticks and unlink the child; `end: true` deletes the workflow, so the next approved workflow begins at revision 1.
+While a workflow is active, the tool refuses a fence with a different short title, the heading's text before any `: `, so a new task cannot silently replace it.
 To revise it, keep the short title; to switch tasks, end it in a separate call first or pause it with `workflow({ pause: true })`.
 
 `subagent({ …, step: n })` links a child and appends the step's checklist to its brief.
@@ -1753,11 +1773,10 @@ The child can tick only its own items with `workflow({ check: [n…] })`; Collab
 Status distinguishes running and returned children; `Ready:` excludes both.
 After compaction, recovery reads `workflow` status; the store remains the source of step state.
 
-Starting a revision in parallel with `subagent({ …, step: n })` can link a child to the new revision with the old checklist, so its ticks land on the new step.
-Start a revision and launch its children in separate turns.
+The link checks the revision and approval ID again before the host prompts the child.
 
 `workflow({ pause: true })` pauses the stored workflow so `subagent({ …, step: n })` waits until a new revision starts, and returns `"No workflow is stored."` when none exists.
-It is root-only, idempotent while paused, and cannot combine with `start` or `end`.
+It is root-only, idempotent while paused, and cannot combine with `propose` or `end`.
 The [regroup skill](../skills/orchestration/regroup/SKILL.md) owns `/regroup`: pausing the workflow, reviewing lanes, compacting, and starting the next revision that unpauses dispatch.
 
 The sidebar shows the heading's short title and progress count, groups done steps into a `✓ 1, 2, 3` row, and lists remaining steps with agent icons and colors.
@@ -1771,7 +1790,7 @@ A headline's main idea, before any `: `, takes the owner's color, bold for lanes
 Delegated rows show the model family flush right in the role color, bold for lanes and italic for one-shots.
 Delegated rows whose model has a `#variant` show a brain glyph and the variant left of the model.
 Gate checklist items get a distinct watching-for glyph; `if:` steps show an `only if` row.
-Only the summary wraps; other rows clip, and bad specs show red error lines.
+In transcript cards only the summary wraps; other rows clip, and bad specs show red error lines.
 From `config/opencode`, run `bun plugins/workflow/preview.ts [file] --width N` to print the card with ANSI color.
 
 Files under `workflow/` divide the work by role:

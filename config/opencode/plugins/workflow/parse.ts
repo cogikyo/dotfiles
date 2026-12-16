@@ -177,7 +177,9 @@ function seat(owner: Lane, words: readonly string[]) {
   owner.lane = lane;
   if (!token) return "delegated step needs a model";
   if (!token.includes("/")) return `model \`${token}\` must be provider/model`;
-  const [model, variant] = token.split("#", 2);
+  const [model, variant, extra] = token.split("#");
+  if (extra !== undefined || variant === "" || variant === "default")
+    return "use one #variant or omit it for default effort";
   owner.model = model;
   owner.variant = variant || undefined;
 }

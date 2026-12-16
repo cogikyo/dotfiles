@@ -20,14 +20,16 @@ Stop and report when two scopes turn out to need the same design change.
 
 ## Execute
 
-1. After approval, call **`workflow({ start: true })`** to store the fence; the `workflow` skill owns fence rules.
-   A card that opens with read-only steps ahead of a `you` step starts at once, and that step is the approval for the writes after it.
-2. Reconcile the tree and Git state, then launch ready children with **`subagent({ …, step: n })`**.
+1. Write the full `workflow` fence, call **`workflow({ propose: true })`** alone and end the turn.
+   Only the user's **Run this version** starts a revision, even for read-only steps.
+   For edits or context, show the revised fence and propose again.
+2. After the approval notice, check `workflow({})`, reconcile the tree and Git state, then launch ready children with **`subagent({ …, step: n })`**.
 3. Judge results at gates and record accepted, skipped, or failed steps with **`workflow`**.
 4. Continue, repair through the gate, or return within the approved plan.
 
-The approval covers the internal steps, so continue between them without asking again.
-Keep owners, checks, models, and repair passes within the approval.
+Continue within the approved version without asking again between internal steps.
+Keep separate approvals at `you` steps and stop on a seat mismatch or cap.
+Changing an agent, lane, model or effort needs a fresh workflow proposal and Run.
 Return to the user when a condition has no approved next step, a repair limit runs out, or evidence breaks a design assumption.
 For driven runs, use the stop rules in **Driven runs** below.
 
@@ -39,7 +41,7 @@ The user's narrower words still bind while it is on, such as "ask me first" or "
 Whenever drive is off, ordinary approval rules apply to the remaining work; earlier driven approvals and `verify/decide` packets stop standing in immediately.
 
 - **What a `verify/decide` packet settles while drive is on:** its Answered for you section stands in for approval boundaries and settles whether to build an asked-about proposal.
-  - Never for new top-level sessions, session closure, passwords, sudo, credentials, truly irreversible decisions, live-check Ready calls and verdicts, action on weekly `test-review` findings, or sensitive-repository pushes and PRs.
+  - Never for workflow consent, new top-level sessions, session closure, passwords, sudo, credentials, truly irreversible decisions, live-check Ready calls and verdicts, action on weekly `test-review` findings, or sensitive-repository pushes and PRs.
   - Drive changes who answers, never the goal: the active `/goal` objective, or else the user's own words for the task.
 
 **The goal**
@@ -50,7 +52,7 @@ Whenever drive is off, ordinary approval rules apply to the remaining work; earl
 
 **Starting**
 
-- For work the user asked for, present the workflow card in the reply and start it without asking for routine approval.
+- Follow **Execute** for every new or revised workflow. Drive cannot start one.
 - A request for an explanation, comparison, or design still approves no edits, under COLLAB.md's mutation boundary.
   - When the answer leaves you holding a proposal, launch `verify/decide` to settle whether to build it; do not end on a question.
 
@@ -66,6 +68,7 @@ Whenever drive is off, ordinary approval rules apply to the remaining work; earl
 
 - For each new top-level session, seek approval through `questions` unless the user explicitly requested or approved it in this conversation.
 - For session closure, follow **Finishing** in `COLLAB.md` and ask the user directly through `done`.
+- For workflow consent, use `workflow` alone. `question`, `questions` and `verify/decide` cannot grant Run.
 - At other approval boundaries, for work that grows past the goal, or when a repair limit runs out, launch `verify/decide` instead of asking.
 - Ask under `COLLAB.md`'s **Asking** only for a packet's Needs you, for the stops listed above under Driven runs, and where the user's narrower words say to ask.
   - Live-check Ready calls and verdicts count among those stops.

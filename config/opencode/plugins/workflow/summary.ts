@@ -66,6 +66,31 @@ export function cards(text: string) {
   return found;
 }
 
+function check(value: string | undefined, limit: number, label: string) {
+  if (value !== undefined && (!value || clean(value) !== value || Array.from(value).length > limit))
+    throw new Error(`${label} needs 1–${limit} characters without control characters.`);
+}
+
+export function proposal(workflow: Workflow): Card {
+  const { title, summary, steps, errors } = workflow;
+  if (!title || errors.length || !steps.length || steps.length > caps.steps)
+    throw new Error("A proposal needs a title and 1–40 valid steps.");
+  check(title, caps.title, "Workflow title");
+  check(summary, caps.card.summary, "Summary");
+  for (const { n, owner, headline, details, after, repair } of steps) {
+    check(headline, caps.headline, `Step ${n} headline`);
+    if (details.length > caps.card.details || after.length > caps.after || (repair && repair.to.length > caps.after))
+      throw new Error(`Step ${n} exceeds the card limits for details or dependencies.`);
+    for (const { text } of details) check(text, caps.card.detail, `Step ${n} detail`);
+    if (owner.kind !== "lane") continue;
+    check(owner.scope, caps.card.seat, `Step ${n} scope`);
+    check(owner.lane, caps.card.seat, `Step ${n} lane`);
+    check(owner.model && family(owner.model), caps.card.seat, `Step ${n} model family`);
+    check(owner.variant, caps.card.effort, `Step ${n} effort`);
+  }
+  return Schema.decodeUnknownSync(Card)(draw(workflow, false));
+}
+
 export function detail(flow: Flow, lanes: Readonly<Record<string, Child>>): Detail | undefined {
   const workflow = parse(flow.source);
   const phased = phases(flow, workflow.steps, ready(flow, workflow.steps), (id) => lanes[id]?.lane);

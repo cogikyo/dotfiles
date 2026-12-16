@@ -19,6 +19,7 @@ export type Diff = typeof Diff.Type;
 
 export const Flow = Schema.Struct({
   rev: Schema.Int,
+  approval: Schema.optionalKey(Schema.String),
   source: Schema.String,
   status: Schema.Literals(["active", "paused"]),
   marks: Schema.Record(Schema.String, Mark),
@@ -100,7 +101,7 @@ function running(prior: Flow, title: string) {
     [
       `Workflow rev ${prior.rev} "${current.title}" is still running (${count}/${current.steps.length} steps settled).`,
       `If this revises it, keep the heading's short title "${short}".`,
-      "If it is a different task, finish this one first with workflow({ end: true }) in its own call, then start the new one.",
+      "If it is a different task, finish this one first with workflow({ end: true }) in its own call, then propose the new one.",
     ].join("\n"),
   );
 }
@@ -278,6 +279,7 @@ function match(old: readonly Step[], next: readonly Step[]) {
     const from = found.get(to);
     const keep =
       !!from &&
+      sameSeat(from, to) &&
       similar(from, to) &&
       JSON.stringify(from.details) === JSON.stringify(to.details) &&
       (to.owner.kind !== "gate" || same(from, to));
@@ -293,9 +295,19 @@ function match(old: readonly Step[], next: readonly Step[]) {
     const from = found.get(to);
     if (!from) return [];
     const keep = kept(to);
-    const linked = similar(from, to) && JSON.stringify(items(from)) === JSON.stringify(items(to));
+    const linked = sameSeat(from, to) && similar(from, to) && JSON.stringify(items(from)) === JSON.stringify(items(to));
     return [{ from, to, keep, linked, changed: !keep || from.headline !== to.headline }];
   });
+}
+
+function sameSeat(from: Step, to: Step) {
+  return (
+    from.owner.kind !== "lane" ||
+    (to.owner.kind === "lane" &&
+      from.owner.lane === to.owner.lane &&
+      from.owner.model === to.owner.model &&
+      from.owner.variant === to.owner.variant)
+  );
 }
 
 function judged({ n, after, repair }: Step, upstream: ReadonlyMap<number, ReadonlySet<number>>) {

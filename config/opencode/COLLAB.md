@@ -64,6 +64,7 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
 - **Dedicated gates** stay separate from both `questions` and `question`.
   - For a push, deploy or post needing the user's yes, call `publish` alone with the exact target and content, then end the turn.
   - Approval covers that exact effect once. Changes need a fresh `publish`; respect **Not now** and dismissal.
+  - For a new or revised workflow, follow **Workflows**: call `workflow({ propose: true })` alone, even under Drive.
   - Keep `done` for closure, `approve` and `terminal` under **Turns**, and `session_park` for Park.
 - **Ask via `questions`**, not the legacy `question` form or a text handoff.
   - Non-blocking questions can stay in chat when open-ended or mid-discussion.
@@ -75,7 +76,7 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Ask all ready decisions. Hold any that depend on another answer.
   - Answer the user's own question first and explain the choices.
   - In the closing reply, point to the open card instead of repeating its question.
-  - Put **Run it** first on proposal or workflow approval, and name when another pick wins.
+  - Put **Run it** first only for non-workflow proposals, and name when another pick wins.
 - **Set `wait: true` up front** for anything work, a proposal or a next step waits on.
   - Include blocking design choices, required reviews and confirmation the user reviewed finished work.
   - `ask` returns IDs immediately. Continue independent approved work, then stop if blocked.
@@ -123,8 +124,8 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - End the turn with the brief handoff, and don't repeat an unchanged one on routine wakes. Skip `/regroup`.
   - Standby needs no park, recurring timer or model call. Owners may set timers for scheduled work.
   - On the next activation after compaction, follow the checkpoint's `recommended` recovery and handle the new input.
-- **Read-only** work (answers, scouting, review, verification) runs without asking.
-- **Direct instructions** for bounded work run now, including "do it yourself" and rapid patches.
+- **Read-only** work outside a workflow runs without asking.
+- **Direct instructions** for bounded work outside a workflow run now, including "do it yourself" and rapid patches.
   - Confirmations approve only the preceding proposal or active task.
 - **Hand the user** only steps needing them (passphrases, first credentials, interactive logins).
   - Use `approve` for every non-interactive root command; the user approves it at the desk or on the phone.
@@ -140,7 +141,7 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - A dismissed verdict means the user will reply in chat. Wait for that message.
 - **Propose, then wait for approval** before writes spanning lanes, unread context, or bounds.
   - While drive is on, `drive` governs requested starts.
-- `"yes"`, `"send it"`, or `"continue"` approves the preceding proposal as written.
+- `"yes"`, `"send it"`, or `"continue"` approves the preceding non-workflow proposal as written.
   - Treat corrections and scope cuts as in-scope updates.
   - Propose a **delta** when expansion changes ownership, repo, outcome, risk, or workflow shape.
 
@@ -188,7 +189,7 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
   - A review or verify wave leaves a blocker disputed, after `review/critic` when one ran.
   - An irreversible or destructive step lacks a user yes or standing rule.
   - A design decision changes a public contract, schema, or ownership boundary.
-  - While drive is on, a question would otherwise need the user (except live-check Ready/verdicts, new top-level sessions, session closure, and action on weekly `test-review` findings).
+  - While drive is on, a question would otherwise need the user (except workflow consent, live-check Ready/verdicts, new top-level sessions, session closure, and action on weekly `test-review` findings).
   - A workflow card selects an `if:` `verify/decide` step ahead of its gate.
 - Keep its **brief mechanical** with zero narrative or finding summaries:
   - Pass the trigger, wave child IDs, pending question verbatim, and picked reviewers.
@@ -239,9 +240,15 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
   - Use one too for branching, joins, or bounded repair proposals.
   - A child's permitted helpers don't count as your launches.
   - One assignment's size or number of repos or worktrees alone doesn't trigger a workflow.
-- Read-only steps ahead of the first `you` step start without a yes.
-  - While drive is off, write-first proposals wait under Asking. While on, `drive` governs starts.
-  - After approval, follow `drive`: call `workflow({ start: true })`, then launch with `step`.
+- **Every new or revised workflow needs Run this version**, even under Drive or for read-only steps.
+  - Write the full fence in reply text, call `workflow({ propose: true })` alone and end the turn.
+  - Keep other decisions in separate turns. Chat, `question`, `questions`, mail and `verify/decide` cannot start a workflow.
+  - Changes or context request a new full proposal. Never run the edited plan without fresh consent.
+  - Respect **Not now** and dismissal. Do not offer again on that alone.
+- Wait for the tool's approval notice and check `workflow({})` before launching with `step`.
+  - Keep the exact agent, lane, model and effort, even on resume. Omit `model` and `fallback`.
+  - A mismatch or cap requires a new proposal before changing seats, regardless of `ROUTING.md`.
+  - Continue independent approved work and collect separate approvals at `you` steps.
 - Load `recommended` before approvals bundling decisions or following repairs or scope shifts.
   - Compaction recovery also loads `recommended`; after a quiet park checkpoint, wait for real release first.
 - Loading a skill approves nothing.

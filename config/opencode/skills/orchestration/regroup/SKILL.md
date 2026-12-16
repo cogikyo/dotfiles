@@ -5,7 +5,7 @@ description: Use when the user invokes /regroup, asks to regroup or refocus, or 
 
 # Regroup
 
-Regroup resets a long session around the user's thesis: compact, audit the session against the user's words, restate with independent questions, and start a fresh workflow.
+Regroup resets a long session around the user's thesis: compact, audit the session against the user's words, settle open choices with independent questions, then propose a fresh workflow.
 Each phase defers to the skill or tool that owns it, so their rules apply here unchanged.
 `/regroup` approves the lane cleanup, the compaction, and the read-only audit; spin-offs, scope changes, and the new workflow wait for the user's answers.
 A focus argument narrows Findings and Open as it does for `recommended`.
@@ -19,7 +19,7 @@ Run the phases in order, with the first turn ending at compaction and the wake r
 - **Flip the order** when the user asks to review or answer questions first, such as "review first" or "questions first".
   - Run Phase 1 without the standing-file write and compaction, then Phases 2 and 3.
   - After the user answers, write the marker with `phase: apply`, then compact.
-  - On wake, go straight to Phase 4 without auditing or asking again.
+  - On wake, go straight to Phase 4 without repeating the audit or its questions.
 
 ## Marker
 
@@ -27,7 +27,7 @@ The standing file's `## Regroup` section tells a post-compaction wake where to r
 
 - **`phase: audit`:** the audit is pending; resume at Phase 2.
 - **`phase: apply`:** the answers are in; resume at Phase 4.
-  - Record the approved fence body with steering and spin-offs applied.
+  - Record the draft fence with steering and spin-offs applied. It still needs Run.
   - When it is too long, record the proposed fence's message ID and the user's answers.
   - On wake, read that message with `sessions` and apply the answers to rebuild the fence.
 - Record the originating request, focus, and order overrides in either phase.
@@ -73,23 +73,21 @@ This audit covers its regroup handoff and background checkpoint scout, so skip b
   - Reconcile running children before replacing or closing them, and give fresh children full briefs.
 - Raise spin-off candidates under **Open** and on separate cards only when the audit found a side concern.
   - Offer spin off, keep here, or drop or park; ask nothing about spin-offs when none exist.
-- End with the next `workflow` fence, using `you` gates for decisions and `if:` steps for spin-offs or branches.
+- Use `questions` for unresolved choices only. Leave workflow consent to Phase 4.
 
 Even with drive on, use `questions` with `approval: true` and `wait: true` for any spin-off or change to thesis or scope.
 Follow `drive` for routine in-scope execution.
 
 ## Phase 4: Act on answers
 
-On a `phase: apply` wake, first check the checkpoint's latest user words and **Mail** for holds or steering sent during compaction; when nothing changed, skip a second scout or ask.
+On a `phase: apply` wake, first check the checkpoint's latest user words and **Mail** for holds or steering sent during compaction; when nothing changed, skip a second audit and its questions.
 
 1. Load `spinoff` for each approved spin-off and remove that concern from this session's scope and workflow.
    - On a resumed `phase: apply`, first check recent sessions with `sessions` and reuse any spin-off this regroup already created.
 2. Close lanes with a **close** verdict through `lanes_close`.
-3. Adopt the approved plan; `start` unpauses dispatch.
-   - Pass the exact approved fence body as `workflow({ start: "<fence>" })`, or write the final fence in the reply and call `start: true`.
-   - Use `start: true` alone only when the unmodified proposed fence is still in this context's assistant text.
-   - Steering answers, a spin-off, or compaction since the proposal each rule that out.
+3. Show the full revised `workflow` fence in reply text, call `workflow({ propose: true })` alone and end the turn.
+   - Only **Run this version** unpauses dispatch. Edits or context need a fresh fence and proposal.
    - When nothing remains and a workflow is stored, call `workflow({ end: true })`; with none stored, make no workflow call.
-4. After that call succeeds, or when none was needed, remove the marker from the standing file.
+4. After the approval notice, or when nothing remains, remove the marker from the standing file.
    - The write moves the checkpoint's **Mail since** cutoff, so also record any promises or holds made since the audit.
 5. Continue the work.
