@@ -8,7 +8,8 @@ import { envelope, mailable } from "../mail/mail.ts";
 import { api } from "../mail/rpc.ts";
 import { colors, roles } from "../statusline/palette.ts";
 import { mix } from "../statusline/working.tsx";
-import { formKind, strongest, type pending, type Kind as RequestKind } from "./pending.ts";
+import { summary, type Detail } from "./park-detail.ts";
+import { formKind, strongest, type Attention, type pending, type Kind as RequestKind } from "./pending.ts";
 import { roleColors } from "./role.tsx";
 import { icon, roles as kinds } from "./roles.ts";
 import { api as sessions, limit, type Limit } from "./rpc.ts";
@@ -41,6 +42,8 @@ export type Option<Value> = Omit<DialogSelectOption<Value>, "footer"> & {
 export type Footer = {
   readonly footer: string;
   readonly prefix?: readonly string[];
+  readonly expanded?: string;
+  readonly detail?: Detail;
   readonly waiting?: boolean;
   readonly footerColor?: RGBA;
   readonly searchText?: string;
@@ -53,8 +56,7 @@ export type Near = (session: Session) => boolean | undefined;
 
 const FADE = 0.3;
 
-type Attention = RequestKind | false;
-type Needs = (sessionID: string) => Attention;
+type Needs = (sessionID: string) => Attention | undefined;
 
 type Live = {
   readonly active?: () => string[];
@@ -79,16 +81,18 @@ function members(context: Context, sessionID: string) {
   return family.includes(sessionID) ? family : [sessionID, ...family];
 }
 
-export function attention(context: Context, sessionID: string): Attention {
+function requests(context: Context, sessionID: string) {
   const ids = members(context, sessionID);
   const { permission, form } = context.data.session;
-  let kind: RequestKind | undefined;
+  let found: Attention | undefined;
   for (const id of ids) {
-    if (permission.list(id)?.length) return "permission";
-    for (const item of form.list(id) ?? []) kind = strongest(kind, formKind(item));
+    if (permission.list(id)?.length) found = strongest(found, "permission");
+    for (const item of form.list(id) ?? []) found = strongest(found, formKind(item));
   }
-  return kind ?? false;
+  return found;
 }
+
+export const attention = (context: Context, sessionID: string) => requests(context, sessionID)?.kind ?? false;
 
 export type Mailed = (sessionID: string) => boolean;
 
@@ -211,7 +215,7 @@ export function watch(context: Context, known: () => Session[], recovered?: Retu
   });
   return (id) => {
     const roots = recovered?.();
-    return roots ? (roots.get(id) ?? false) : attention(context, id);
+    return roots ? roots.get(id) : requests(context, id);
   };
 }
 
@@ -226,6 +230,7 @@ export const requestMarks: Record<RequestKind, MarkStyle> = {
   permission: { glyph: "!", color: colors.orange },
   question: { glyph: "?", color: colors.magenta },
   done: { glyph: "\uf11e", color: colors.green },
+  park: { glyph: "\uf28b", color: colors.brightBlue },
 };
 
 function Mark(props: {
@@ -237,7 +242,7 @@ function Mark(props: {
   color: RGBA;
   step: boolean;
 }) {
-  const state = () => props.needs(props.sessionID);
+  const state = () => props.needs(props.sessionID)?.kind;
   const busy = () => !state() && running(props.context, props.sessionID);
   const mark = ({ glyph, color }: MarkStyle) => (
     <text fg={props.active ? props.color : color} attributes={TextAttributes.BOLD}>
@@ -259,18 +264,27 @@ function Mark(props: {
 
 type Aside = ReturnType<typeof aside>;
 
-function fit(
-  text: string,
-  note: Footer & Aside,
-  width: number,
-  marks: { open: boolean; role?: string; mail: boolean; capped: boolean },
-) {
+const lineWidth = (width: number) => Math.min(LINE_WIDTH, width - 11);
+
+type Marks = { open: boolean; role?: ReturnType<typeof icon>; mail: boolean; capped: boolean; width: number };
+
+function inset(note: Footer & Aside, marks: Marks) {
+  return (
+    (marks.mail ? 2 : 0) +
+    (note.tag ? 2 : 0) +
+    (marks.capped ? LIMITED.length + 1 : 0) +
+    (marks.role && !note.side ? 2 : 0) +
+    (note.detail ? 2 : 0)
+  );
+}
+
+function fit(text: string, note: Footer & Aside, marks: Marks) {
   const measured = marks.open || marks.role || note.waiting;
-  const line = measured ? Math.min(LINE_WIDTH, width - 11) : LINE_WIDTH;
+  const line = measured ? lineWidth(marks.width) : LINE_WIDTH;
   const footer = measured ? Bun.stringWidth(note.footer) : note.footer.length;
   const available = measured || marks.capped ? Math.min(TITLE_WIDTH, line - footer) : TITLE_WIDTH;
-  const room = available - (marks.mail ? 2 : 0) - (note.tag ? 2 : 0) - (marks.capped ? LIMITED.length + 1 : 0);
-  if (measured) return Bun.sliceAnsi(text, 0, Math.max(1, room - (marks.role && !note.side ? 2 : 0)), "…");
+  const room = available - inset(note, marks);
+  if (measured) return Bun.sliceAnsi(text, 0, Math.max(1, room), "…");
   return text.length > room ? `${text.slice(0, room - 1)}…` : text;
 }
 
@@ -292,6 +306,22 @@ function aside({ footer, prefix = [] }: Footer, open: boolean, role?: ReturnType
   return { ...parts, footer: `${parts.lead}${parts.side ?? ""}${parts.time}` };
 }
 
+function tailFor(note: Footer, text: string, marks: Marks) {
+  const { open, role, width } = marks;
+  if (note.expanded) {
+    const full = aside({ ...note, footer: note.expanded }, open, role);
+    const used = Bun.stringWidth(text) + Bun.stringWidth(full.footer) + inset({ ...note, ...full }, marks);
+    if (used + 2 <= lineWidth(width)) return full;
+  }
+  const tail = aside(note, open, role);
+  if (!note.detail) return tail;
+  const room = lineWidth(width) - Bun.stringWidth(tail.footer) - inset({ ...note, ...tail }, marks) - 3;
+  const span = room - Math.min(Bun.stringWidth(text), Math.floor(room * 0.45));
+  if (span < 10) return tail;
+  const label = summary(note.detail, span, open ? "  " : " · ");
+  return aside({ ...note, footer: `${label} · ${note.footer}` }, open, role);
+}
+
 function Tail(props: Aside & { style: { bold: boolean; fg?: RGBA }; lit: boolean }) {
   return (
     <span style={props.style}>
@@ -304,6 +334,7 @@ function Tail(props: Aside & { style: { bold: boolean; fg?: RGBA }; lit: boolean
 
 type Markers = {
   kind: Kind;
+  width: () => number;
   needs: Needs;
   mailed: Mailed;
   near?: Near;
@@ -311,13 +342,16 @@ type Markers = {
   lit: (sessionID: string) => void;
 };
 
-export const rows = ({ kind, needs, mailed, near, limits, lit }: Markers) =>
+export const rows = ({ kind, width, needs, mailed, near, limits, lit }: Markers) =>
   function row(context: Context, session: Session, current: boolean, note: Footer): Option<string> {
     const theme = () => dialog(context);
     const text = title(session);
     const role = icon(session);
     const open = kind === "open";
-    const tail = aside(note, open, role);
+    const mail = () => mailable(session) && mailed(session.id);
+    const capped = () => limits(session.id);
+    const marks = () => ({ open, role, mail: mail(), capped: capped(), width: width() });
+    const tail = note.detail || note.expanded ? tailFor(note, text, marks()) : aside(note, open, role);
     const ahead = open && role === kinds.owner.icon;
     // The host hands `fg` to the gutter only on the selected row; a fresh copy makes `color === focused` mean selected, where an equal theme color would not.
     const focused = RGBA.clone(theme().text.action.primary.focused);
@@ -340,8 +374,6 @@ export const rows = ({ kind, needs, mailed, near, limits, lit }: Markers) =>
       );
     };
     const state = tag(session.title)?.state;
-    const mail = () => mailable(session) && mailed(session.id);
-    const capped = () => limits(session.id);
     const style = (color: RGBA) => {
       const here = near?.(session);
       const fg = here === false ? mix(color, theme().background.base, FADE) : color;
@@ -370,7 +402,7 @@ export const rows = ({ kind, needs, mailed, near, limits, lit }: Markers) =>
           {ahead && (
             <span style={{ fg: selected() ? undefined : roleColors[kinds.owner.icon] }}>{`${kinds.owner.icon} `}</span>
           )}
-          {fit(text, { ...note, ...tail }, context.renderer.width, { open, role, mail: mail(), capped: capped() })}
+          {fit(text, { ...note, ...tail }, marks())}
           {!tail.side && !ahead && role && (
             <span style={{ fg: selected() ? undefined : roleColors[role] }}>{` ${role}`}</span>
           )}

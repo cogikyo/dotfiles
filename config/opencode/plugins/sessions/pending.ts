@@ -2,8 +2,9 @@ import { Effect } from "effect";
 import { createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { Context } from "./source.ts";
 
-const familyPriority = { permission: 0, question: 1, done: 2 };
+const familyPriority = { permission: 0, question: 1, done: 2, park: 3 };
 export type Kind = keyof typeof familyPriority;
+export type Attention = { kind: Kind; park: boolean };
 type Channel = "form" | "permission";
 type Owner = { sessionID: string; kind: Kind; directory?: string };
 type Requests = Map<string, Owner>;
@@ -18,11 +19,13 @@ type Scan = {
 const key = (channel: Channel, { sessionID, id }: Ref) => `${channel}\0${sessionID}\0${id}`;
 
 export function formKind(form: Ref) {
-  return form.metadata?.kind === "done" ? "done" : "question";
+  const kind = form.metadata?.kind;
+  return kind === "done" || kind === "park" ? kind : "question";
 }
 
-export function strongest(current: Kind | undefined, next: Kind) {
-  return !current || familyPriority[next] < familyPriority[current] ? next : current;
+export function strongest(current: Attention | undefined, next: Kind): Attention {
+  const kind = !current || familyPriority[next] < familyPriority[current.kind] ? next : current.kind;
+  return { kind, park: next === "park" || !!current?.park };
 }
 
 function classify(channel: Channel, ref: Ref, directory?: string): Owner {
@@ -160,7 +163,7 @@ export function pending({ client, data }: Context, loading: Promise<void>) {
   return createMemo(() => {
     const known = requests();
     if (!known) return known;
-    const roots = new Map<string, Kind>();
+    const roots = new Map<string, Attention>();
     for (const { sessionID, kind } of known.values()) {
       const root = data.session.root(sessionID);
       roots.set(root, strongest(roots.get(root), kind));

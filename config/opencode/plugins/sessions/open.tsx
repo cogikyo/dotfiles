@@ -5,7 +5,8 @@ import { desks, show, type Desks } from "../hyprd/open.ts";
 import { colors, pressure } from "../statusline/palette.ts";
 import { flows } from "./flows.ts";
 import { browse, links } from "./links.ts";
-import { glyph, label, parked, tone, waitLabel, type Park } from "./park.ts";
+import { detail } from "./park-detail.ts";
+import { glyph, parked, tone } from "./park.ts";
 import { pending } from "./pending.ts";
 import {
   inbox,
@@ -115,7 +116,7 @@ function place(context: Context, session: Session, count: number) {
       ? `${label.slice(0, 29)}…`
       : label;
   return {
-    searchText: `${session.id} ${directory}`,
+    searchText: `${session.id} ${directory} ${label}`,
     footer: `${shown ? `${shown} · ` : ""}${timeAgo(session.time.updated)}`,
     prefix: waiting ? [waiting] : [],
   };
@@ -225,15 +226,12 @@ export async function open(picker: Picker, kind: Kind) {
     void context.data.project.sync().catch(() => undefined);
     const list = createMemo(() => all().filter(scoped));
     const live = createMemo(() => list().filter((session) => !tag(session.title)?.state));
-    const linked = here ? undefined : links(context, () => live(), source.load);
-    const count = (id: string) => linked?.()?.counts.get(id) ?? 0;
-    const search = (id: string, { wake, why }: Park) => {
-      if (wake.kind !== "blocked") return `${label(wake)} ${why}`;
-      const data = linked?.();
-      const peer = here ? find(wake.on) : data?.on.get(id) === wake.on && data.roots.get(wake.on);
-      if (!here && !peer) return "blocked";
-      return `${label(wake, peer ? title(peer) : undefined)} ${why}`;
-    };
+    const linked = links(context, here ? all : live, source.load);
+    const count = (id: string) => (here ? 0 : (linked()?.counts.get(id) ?? 0));
+    const [width, setWidth] = createSignal(context.renderer.width);
+    const resize = () => setWidth(context.renderer.width);
+    context.renderer.on("resize", resize);
+    onCleanup(() => context.renderer.off("resize", resize));
     const seated = here
       ? undefined
       : seats(context, fallback, loading, () => live().map((session) => session.location.directory));
@@ -243,6 +241,7 @@ export async function open(picker: Picker, kind: Kind) {
     let lit: string | undefined;
     const row = rows({
       kind,
+      width,
       needs,
       mailed,
       near: seated?.near,
@@ -254,25 +253,30 @@ export async function open(picker: Picker, kind: Kind) {
     const option = (
       category: string,
       session: Session,
-      more: Partial<Pick<Footer, "footerColor" | "step" | "tag">> & {
+      more: Partial<Pick<Footer, "footerColor" | "step" | "tag" | "detail">> & {
         mark?: string;
-        search?: string;
-        wait?: string;
+        review?: boolean;
       } = {},
     ): Option<string> => {
       const note: Footer = here ? local(context, session) : place(context, session, count(session.id));
+      const compact = more.detail || more.review;
+      const mark = more.review ? "Review park" : more.mark;
+      const prefix = [mark, ...(note.prefix ?? [])].filter((part) => part !== undefined);
       return {
         ...row(context, session, session.id === current, {
-          footer: more.wait ?? note.footer,
-          prefix: more.wait ? [] : [more.mark, ...(note.prefix ?? [])].filter((part) => part !== undefined),
-          waiting: !!more.wait,
+          footer: compact ? timeAgo(session.time.updated) : note.footer,
+          expanded: more.review ? note.footer : undefined,
+          prefix,
+          waiting: !!compact,
+          detail: more.detail,
           footerColor: more.footerColor,
           step: more.step,
           tag: more.tag,
           searchText: [
             category,
-            more.search,
-            ...(more.wait ? [...(note.prefix ?? []), note.footer] : []),
+            more.detail?.search,
+            ...(compact ? [...(note.prefix ?? []), note.footer] : []),
+            more.review && mark,
             note.searchText,
           ]
             .filter(Boolean)
@@ -282,7 +286,7 @@ export async function open(picker: Picker, kind: Kind) {
       };
     };
     const weight = (session: Session) => {
-      const request = needs(session.id);
+      const request = needs(session.id)?.kind;
       if (!here && request === "done") return -1;
       return request === "permission" ? 0 : request ? 1 : 2;
     };
@@ -302,12 +306,11 @@ export async function open(picker: Picker, kind: Kind) {
         if (park && (group === "Parked" || (group === "Waiting" && !needs(session.id)))) {
           return {
             tag: { text: glyph(park.wake), color: colors[tone[park.wake.kind]] },
-            wait: park.wake.kind === "wait" ? waitLabel(park.why, park.wake.at, context.renderer.width) : undefined,
-            search: search(session.id, park),
+            detail: detail(session.id, park, linked()),
           };
         }
         const flow = marker(session.id);
-        if (group === "Waiting") return { step: !!flow?.you };
+        if (group === "Waiting") return { step: !!flow?.you, review: needs(session.id)?.park };
         if (group !== "Idle") return {};
         return {
           mark: flow && `workflow ${flow.done}/${flow.total}`,
@@ -351,7 +354,7 @@ export async function open(picker: Picker, kind: Kind) {
       },
       actions: here ? edits(picker, find) : undefined,
     };
-    const selected = linked ? browse(picker, menu, linked) : context.ui.dialog.select(menu);
+    const selected = here ? context.ui.dialog.select(menu) : browse(picker, menu, linked);
     if (here) context.ui.dialog.set({ size: "large" });
     return [selected, dispose, find] as const;
   });

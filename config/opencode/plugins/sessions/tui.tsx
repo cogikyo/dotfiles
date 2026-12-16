@@ -1,9 +1,12 @@
 import { Plugin } from "@opencode/plugin/tui";
 import { TextNodeRenderable, type BaseRenderable, type TextRenderable } from "@opentui/core";
-import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
 import { title as sidebarTitle } from "../retitle/title.ts";
+import { links } from "./links.ts";
 import { open } from "./open.tsx";
+import { detail } from "./park-detail.ts";
 import { park } from "./park-menu.tsx";
+import { when } from "./park.ts";
 import { role, roleColors } from "./role.tsx";
 import { icon } from "./roles.ts";
 import type { Kind, Picker } from "./rows.tsx";
@@ -89,6 +92,19 @@ function tagging(context: Context) {
 function SessionTitle(props: { context: Context; sessionID: string }) {
   const [node, setNode] = createSignal<TextRenderable>();
   const session = () => props.context.data.session.get(props.sessionID);
+  const held = createMemo(() => active(session()));
+  const blocked = createMemo(() => {
+    const wake = held()?.wake;
+    return wake?.kind === "blocked" ? wake.on : undefined;
+  });
+  const linked = createMemo(() => {
+    const initialPeer = blocked();
+    if (!initialPeer) return;
+    const data = props.context.data.session;
+    const sync = () => data.sync(initialPeer).catch(() => undefined);
+    void sync();
+    return links(props.context, () => data.list(), sync);
+  });
   const roleIcon = createMemo(() => {
     const current = session();
     return current && icon(current);
@@ -110,7 +126,7 @@ function SessionTitle(props: { context: Context; sessionID: string }) {
 
   createEffect(() => {
     const base = props.context.theme.text.base;
-    paint.apply(node(), active(session()), base, suffix());
+    paint.apply(node(), held(), base, suffix());
   });
 
   onCleanup(() => {
@@ -118,7 +134,35 @@ function SessionTitle(props: { context: Context; sessionID: string }) {
     paint.clear(node(), props.context.theme.text.base);
   });
 
-  return <box position="absolute" width={0} height={0} ref={attach} />;
+  return (
+    <>
+      <box position="absolute" width={0} height={0} ref={attach} />
+      <Show when={held()} keyed>
+        {(record) => {
+          const info = createMemo(() => detail(props.sessionID, record, linked()?.()));
+          const muted = () => props.context.theme.text.muted;
+          return (
+            <box flexShrink={0}>
+              <text fg={muted()}>Parked since {when(record.at)}</text>
+              <Show when={info().why}>{(why) => <text fg={props.context.theme.text.base}>{why()}</text>}</Show>
+              <text fg={props.context.theme.text.base}>
+                <span style={{ fg: muted() }}>{info().prefix ?? "Wake"}: </span>
+                {info().wake}
+              </text>
+              <Show when={info().next}>
+                {(next) => (
+                  <text fg={props.context.theme.text.base}>
+                    <span style={{ fg: muted() }}>Next: </span>
+                    {next()}
+                  </text>
+                )}
+              </Show>
+            </box>
+          );
+        }}
+      </Show>
+    </>
+  );
 }
 
 export default Plugin.define({
