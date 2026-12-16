@@ -6,7 +6,7 @@ import { realpathSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { opened } from "../mail/store.ts";
-import { content } from "../sessions/query.ts";
+import { activity, content } from "../sessions/query.ts";
 import { tag } from "../sessions/tags.ts";
 import { choice, form, Input } from "./offer.ts";
 
@@ -106,6 +106,8 @@ export function confirmed(
   if (isDeepStrictEqual(info, expected)) return { formID: note.formID, flags: input.flags };
 }
 
+const is = activity("s");
+
 const family = `
   WITH RECURSIVE tree(id) AS (
     SELECT ?1 UNION SELECT child.id FROM session_v2 child JOIN tree ON child.parent_id = tree.id
@@ -113,11 +115,10 @@ const family = `
   SELECT s.id, s.parent_id AS parent, s.directory, s.idle_outcome AS outcome, s.time_busy AS busy,
     json_extract(s.metadata, '$.lane') AS lane, json_extract(s.metadata, '$.closed') IS NOT NULL AS closed,
     json_extract(s.metadata, '$."$opencode_experimental_cwd".absolute') AS cwd,
-    ((s.id != ?1 OR ?2 IS NULL OR s.time_busy IS NOT ?2) AND
-      (s.time_suspended IS NOT NULL OR coalesce(s.time_busy, -1) > coalesce(s.time_idle, -1)))
-      OR s.time_compacting IS NOT NULL
-      OR EXISTS (SELECT 1 FROM session_inbox WHERE session_id = s.id)
-      OR EXISTS (SELECT 1 FROM job WHERE session_id = s.id AND status = 'running') AS active
+    ((s.id != ?1 OR ?2 IS NULL OR s.time_busy IS NOT ?2) AND (${is.suspended} OR ${is.busy}))
+      OR ${is.compacting}
+      OR EXISTS (SELECT 1 FROM ${is.inbox})
+      OR EXISTS (SELECT 1 FROM ${is.jobs}) AS active
   FROM tree JOIN session_v2 s ON s.id = tree.id`;
 
 type Member = {

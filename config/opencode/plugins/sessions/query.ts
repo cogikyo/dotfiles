@@ -25,6 +25,18 @@ export const content = (message: string) => `(
     SELECT 1, key, value FROM json_each(${message}.data, '$.content') WHERE json_type(${message}.data, '$.content') = 'array'
   ) AS item)`;
 
+export const activity = (session: string, schema = "main") => ({
+  busy: `coalesce(${session}.time_busy, -1) > coalesce(${session}.time_idle, -1)`,
+  suspended: `${session}.time_suspended IS NOT NULL`,
+  compacting: `${session}.time_compacting IS NOT NULL`,
+  inbox: `${schema}.session_inbox WHERE session_id = ${session}.id`,
+  jobs: `${schema}.job WHERE session_id = ${session}.id AND status = 'running'`,
+});
+
+const kinds = (label: string, column: string, known: string[], from: string) =>
+  `(SELECT group_concat(DISTINCT reason ORDER BY reason) FROM (SELECT '${label} ' ||
+    iif(${column} IN (${list(known)}), ${column}, 'other') AS reason FROM ${from}))`;
+
 type Row = Record<string, unknown>;
 type Op = { opcode: string; p1: number; p2: number; p3: number; p4: unknown };
 type Cursor = { table: string; keyed: boolean };
@@ -99,9 +111,32 @@ const queries: Record<Query["query"], (db: Database, args: Query) => Row[]> = {
       throw new Error(`assistant messages hold ${items} content items; address one as <message ID>#<index>`);
     return [{ id: address, ...head, ...detail(JSON.parse(item), index === undefined, args.from ?? 0) }];
   },
+  activity: live,
   sql: (db, args) =>
     select(db, required(args.sql, "sql"), [...(args.params ?? [])], { limit: args.limit, offset: args.offset ?? 0 }),
 };
+
+function live(db: Database, args: Query) {
+  const id = required(args.session, "session");
+  if (!db.query("SELECT 1 FROM session_v2 WHERE id = ?1").get(id)) throw new Error(`no session ${id}`);
+  const is = activity("s", store);
+  return db
+    .query<{ id: string; reasons: string }, SQLQueryBindings[]>(
+      `WITH RECURSIVE tree(id) AS (
+         SELECT ?1 UNION SELECT child.id FROM session_v2 AS child JOIN tree ON child.parent_id = tree.id
+       )
+       SELECT s.id, concat_ws(',', iif(${is.busy}, 'busy'), iif(${is.suspended}, 'suspended'),
+         iif(${is.compacting}, 'compacting'),
+         ${kinds("queued", "type", ["user", "synthetic", "compaction", "move"], is.inbox)},
+         ${kinds("job", "kind", ["shell", "subagent", "image", "video", "codemode"], is.jobs)}) AS reasons
+       FROM tree JOIN session_v2 AS s ON s.id = tree.id
+       WHERE reasons != ''
+       ORDER BY s.id != ?1, s.time_created, s.id
+       LIMIT ?2 OFFSET ?3`,
+    )
+    .all(id, args.limit, args.offset ?? 0)
+    .map((row) => ({ id: row.id, reasons: row.reasons.split(",") }));
+}
 
 function excerpts(db: Database, args: Query) {
   return db

@@ -989,7 +989,15 @@ Queries default to 12 rows for `list` and 20 otherwise, accept `limit` up to 100
 Code Mode strings stop at 50,000 characters with `…`; `text` and `part` rows include `length`, and `part` pages output with `from`.
 The direct tool keeps 800-character excerpts.
 Host-visible tool output stops at 2,000 lines or 50 KiB; return counts, IDs, and short excerpts rather than raw rows from scripts.
-Use `list`, `text`, `reasoning`, `tools`, or `part` before raw `sql`.
+Use `list`, `text`, `reasoning`, `tools`, `part`, or `activity` before raw `sql`.
+`activity` takes a `session` and lists it and its visible descendants that have activity [Done](#done) waits on, root first.
+Closed descendants count, and the caller's own running turn is not excused.
+Each row holds only `id` and `reasons`: `busy`, `suspended`, `compacting`, `queued <type>` for inbox items, and `job <kind>` for running jobs.
+Inbox types and job kinds outside the host's fixed sets read as `other`; titles, payloads, commands and job output never appear.
+An empty first page means only that the visible tree is quiet, and an unknown session ID is an error.
+It does not mean Done is eligible: Done has its own checks and still waits on hidden `REFUSALS` descendants.
+`sessions/query.ts` owns these conditions, and Done's member check reuses them.
+Only this fixed query reads the host's `session_inbox` and `job` tables; raw `sql` still cannot.
 Assistant item addresses are `<message ID>#<index>`; bare message IDs read non-assistant text.
 The index follows the host's order: `session_part` rows by `ordinal`, then any inline `data.content[]` items.
 Raw queries accept one bound `SELECT` or `WITH` over `session_v2`, `session_message`, `session_part`, `project`, and `sqlite_schema`, with `json_each` and `json_tree` allowed.

@@ -71,8 +71,8 @@ const count = (description: string, maximum = Number.MAX_SAFE_INTEGER) =>
   Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum })).annotate({ description }));
 
 const Input = Schema.Struct({
-  query: Schema.Literals(["list", "text", "reasoning", "tools", "part", "sql"]),
-  session: text("Session ID; required for text, reasoning, and tools."),
+  query: Schema.Literals(["list", "text", "reasoning", "tools", "part", "activity", "sql"]),
+  session: text("Session ID; required for text, reasoning, tools, and activity."),
   part: text(
     "Part address `<message ID>#<content index>`, or a bare message ID for non-assistant text; required for part.",
   ),
@@ -126,6 +126,7 @@ const description = [
   "- text, reasoning: one session, oldest first. Rows: id, role, type, created, length (full text length), text.",
   "- tools: calls without outputs. Rows: id, created, tool, status, input (JSON text).",
   "- part: input/output/error and full output `length`; page output with `from`. Assistant addresses: `<message ID>#<index>`; bare IDs read non-assistant text.",
+  "- activity: the session and its visible descendants with activity Done waits on. Rows: id, reasons (busy, suspended, compacting, `queued <type>`, `job <kind>`). An empty first page means only that the visible tree is quiet, not that Done is eligible; an unknown ID is an error.",
   "- sql: one SELECT/WITH over session_v2, session_message (session_id, type, seq, data JSON), session_part (session_id, message_id, ordinal, type, data JSON), project, sqlite_schema; json_each/json_tree allowed. Bind values through `params`; `offset` skips rows.",
   "  Filter session_message and session_part by session_id (`m.session_id = ?`) or join parts on `p.message_id = m.id`; scans are rejected.",
   "  Assistant content is session_part rows by ordinal, then any data.content[] items. Items use `type`; tool items use `name` (not `tool`) and `state.status/input/error`.",
