@@ -1,0 +1,167 @@
+import { Form } from "@opencode/schema/form";
+import { Option, Schema } from "effect";
+import { opened } from "../mail/store.ts";
+import { type Park, when } from "./park.ts";
+
+const prompt = `
+  WITH latest AS (
+    SELECT seq, id, type, data, time_created FROM session_message
+    WHERE session_id = ?1 AND (type IN ('user','idle','location-switched','compaction')
+      OR (type = 'synthetic' AND (json_type(data, '$.metadata.source') IS NOT NULL
+        OR json_type(data, '$.metadata.instruction.paths') IS NOT 'array')))
+    ORDER BY seq DESC LIMIT 1
+  )
+  SELECT data ->> '$.text' AS text, data ->> '$.metadata.origin' AS origin
+  FROM latest WHERE type = 'user' AND id NOT GLOB 'msg_aut_*'
+    AND json_type(data, '$.metadata.automation') IS NULL AND json_type(data, '$.metadata.source') IS NULL
+    AND json_type(data, '$.metadata.replay') IS NULL
+    AND (SELECT id FROM session_message WHERE session_id = ?1 AND type = 'assistant'
+      AND seq > latest.seq ORDER BY seq DESC LIMIT 1) = ?2
+    AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1)
+    AND EXISTS (SELECT 1 FROM session_v2 WHERE id = ?1 AND time_busy > coalesce(time_idle, -1) AND latest.time_created >= time_busy
+      AND (coalesce(json_extract(metadata, '$.origin'), '') NOT GLOB 'ses_*' OR EXISTS (
+        SELECT 1 FROM session_message WHERE session_id = ?1 AND type = 'idle')))`;
+
+const picker = "Load the `park` skill and follow it. Park this session using these choices:\n";
+const pick = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ kind: Schema.String })));
+const change =
+  "Load the `park` skill. Review my edit. This does not confirm the original proposal. Use ask:true for revised terms unless I explicitly request a different park.\n";
+const changed = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ proposal: Schema.String, wake: Schema.String, edit: Schema.String })),
+);
+type Root = { id: string; title?: string };
+
+export function requested(
+  file: string,
+  { sessionID, messageID }: { sessionID: string; messageID: string },
+  target: Root,
+  wake: Park["wake"],
+) {
+  if (!messageID) return false;
+  const row = opened(file, (db) =>
+    db.query<{ text: string | null; origin: string | null }, [string, string]>(prompt).get(sessionID, messageID),
+  );
+  if (!row?.text || (row.origin && !["lab", "park"].includes(row.origin))) return false;
+  const text = row.text.trim();
+  const self = sessionID === target.id;
+  if (row.origin === "park") {
+    if (!self || !text.startsWith(change)) return false;
+    const update = Option.getOrUndefined(changed(text.slice(change.length)));
+    return !!update && update.wake !== terms(wake) && direct(update.edit.trim(), self, target, wake);
+  }
+  if (text.startsWith(picker)) {
+    const choice = Option.getOrUndefined(pick(text.slice(picker.length)));
+    const kind = wake.kind === "qa" ? `qa-${wake.on}` : wake.kind;
+    return (
+      self &&
+      (choice?.kind === kind || choice?.kind === "custom" || (choice?.kind === "check" && wake.kind === "dependency"))
+    );
+  }
+  return direct(text, self, target, wake);
+}
+
+function direct(text: string, self: boolean, target: Root, wake: Park["wake"]) {
+  const request = /^(?:(?:can|could|would) you )?(?:please )?park\b\s*(.*)$/iu.exec(text)?.[1];
+  if (request === undefined) return false;
+  const name = self
+    ? (/^(?:this(?: session| one)?|it|us|me)\b/iu.exec(request)?.[0] ?? "")
+    : [target.id, target.title].find((n) => n && request.toLowerCase().startsWith(n.toLowerCase()));
+  if (name === undefined) return false;
+  const detail = request.slice(name.length).trim();
+  if (!detail || /^[.!?]$/u.test(detail)) return wake.kind === "manual";
+  if (wake.kind === "qa" && !detail.toLowerCase().includes(wake.on)) return false;
+  if (/^manually\b/iu.test(detail)) return wake.kind === "manual";
+  return /^(?:for|until|on|as|with|to|back|in)\b/iu.test(detail);
+}
+
+function terms(wake: Park["wake"]) {
+  if (wake.kind === "qa") return `qa-${wake.on}`;
+  if (wake.kind === "soak" || wake.kind === "time") return `${wake.kind} until ${new Date(wake.at).toISOString()}`;
+  return wake.kind;
+}
+
+export function edit(info: Form.Info, wake: Park["wake"], text: string) {
+  return change + JSON.stringify({ proposal: info.fields[0].description, wake: terms(wake), edit: text });
+}
+
+const unsafe = /[\\/`$|;&<>]|\b(?:ses|frm|aut|msg)_[\w-]+|\p{Cc}/u;
+
+function wakeText(park: Park, peer?: string) {
+  const { wake } = park;
+  switch (wake.kind) {
+    case "time":
+      return `Until ${when(wake.at, park.at)}`;
+    case "soak": {
+      const minutes = Math.ceil((wake.at - park.at) / 60000);
+      const hours = Math.floor(minutes / 60);
+      const length = [hours && `${hours}h`, minutes % 60 && `${minutes % 60}m`].filter(Boolean).join(" ");
+      return `Soak for ${length}, until ${when(wake.at, park.at)}`;
+    }
+    case "qa":
+      return `QA when you’re ${wake.on === "desk" ? "at your desk" : "on your phone"}`;
+    case "blocked":
+      return `Blocked until ${peer && !unsafe.test(peer) ? peer : "the other session"} confirms: ${wake.condition}`;
+    case "dependency":
+      return `Dependency until you confirm: ${wake.on}`;
+    case "manual":
+      return "Manual hold until you bring this back";
+    case "work":
+      return "Until you say you’re back on paid work";
+    case "personal":
+      return "Until you say you’re on personal time";
+    case "usage":
+      return "Until weekly capacity is available";
+    case "council":
+      return "Until all council seats have capacity";
+    case "backburner":
+      return "Backburner until related work comes up";
+    case "check":
+      return "Until PM verifies the read-only check";
+    case "wait":
+      throw new Error("session_park: a work wait needs no offer");
+  }
+}
+
+export function form(sessionID: string, park: Park, peer?: string, id = Form.ID.create()) {
+  const { wake } = park;
+  if (wake.kind === "dependency" && (!wake.human || wake.automation !== undefined))
+    throw new Error(
+      "session_park: do not register a script before approval. Ask about a peer or a human signal instead.",
+    );
+  if ((wake.kind === "soak" || wake.kind === "time") && wake.at <= Date.now())
+    throw new Error("session_park: propose a future wake time");
+  const lines = [
+    park.why,
+    wakeText(park, peer),
+    `${park.resume ? "Resume" : "Ask before starting"}: ${park.next}`,
+    "Type a change. In the terminal, “park” confirms and “decline” skips it.",
+  ];
+  const description = lines.join("\n");
+  if (
+    Buffer.byteLength(description) > 4000 ||
+    lines.some((line) => unsafe.test(line)) ||
+    (wake.kind === "check" && description.includes(wake.command))
+  )
+    throw new Error(
+      "session_park: describe the hold and next step in short, plain words without commands, paths or IDs",
+    );
+  return {
+    id,
+    sessionID,
+    title: "Park",
+    metadata: { kind: "park" },
+    fields: [
+      {
+        key: "q0",
+        title: "Park",
+        type: "string",
+        description,
+        custom: true,
+        options: [
+          { value: "park", label: "Confirm" },
+          { value: "decline", label: "Don't park" },
+        ],
+      },
+    ],
+  } satisfies Form.Info;
+}

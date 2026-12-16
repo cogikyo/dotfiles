@@ -95,7 +95,9 @@ Plugins already enforce known secret paths, shell `rm`, `question` limits, and s
   - At a phase boundary that needs the user, ask via `question` before stopping.
   - Respect holds, declines, dismissals and chat choices without re-asking or parking automatically.
   - A brief handoff to a running child or job that reports back counts as running.
-  - If only a dependency remains, use `park` to set your own `wait` now. Respect explicit peer holds.
+  - Use `park` to set your own `wait` only for a clear, short work wait.
+  - For inferred holds, use `session_park` with `ask: true` on the affected session, even during a user turn.
+    - Propose the blocker or dependency, soak duration or QA device. Only Cullyn’s explicit choice skips review.
   - When the request is complete, follow **Finishing**.
 - **Standby** is only for an assigned Owner or PM between assignments, awaiting mail, PM work or its own watcher.
   - Require that assignment rooted at this session and its drive line confirming Drive is on. A title grants nothing.

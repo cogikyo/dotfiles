@@ -22,7 +22,7 @@ type Ask = {
   readonly resume?: boolean;
 };
 
-export async function build({ why, next, note, wake, resume }: Ask, by: string, models: () => Promise<Catalog>) {
+export function draft({ why, next, note, wake, resume }: Ask) {
   const reason = why?.trim();
   const step = next?.trim();
   if (!reason || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(reason) || Array.from(reason).length > 120)
@@ -32,6 +32,18 @@ export async function build({ why, next, note, wake, resume }: Ask, by: string, 
   if (!step || !wake) throw new Error("session_park: pass why, next, and wake, or clear: true");
   if (note && Array.from(note).length > 500) throw new Error("session_park: limit note to 500 Unicode characters");
   const settled = settle(wake);
+  return {
+    why: reason,
+    next: step,
+    ...(note ? { note } : {}),
+    wake: settled,
+    resume: settled.kind === "wait" || (resume ?? (settled.kind === "usage" || settled.kind === "council")),
+  };
+}
+
+export async function build(input: Ask, by: string, models: () => Promise<Catalog>) {
+  const park = draft(input);
+  const settled = park.wake;
   if (settled.kind === "usage") {
     const provider = (await readUsageStatus()).providers.find(({ id }) => id === settled.provider);
     if (!provider?.windows.some((window) => window.period === WEEK_MS))
@@ -44,15 +56,7 @@ export async function build({ why, next, note, wake, resume }: Ask, by: string, 
       if (problem) throw new Error(`session_park: council seat "${seat}" is unusable: ${problem}`);
     }
   }
-  return {
-    why: reason,
-    next: step,
-    ...(note ? { note } : {}),
-    wake: settled,
-    resume: settled.kind === "wait" || (resume ?? (settled.kind === "usage" || settled.kind === "council")),
-    at: Date.now(),
-    by,
-  };
+  return { ...park, at: Date.now(), by };
 }
 
 function settle(wake: typeof Asked.Type): Exclude<Wake, { kind: "wait" }> | { kind: "wait"; at: number } {

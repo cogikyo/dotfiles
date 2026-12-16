@@ -7,9 +7,12 @@ import { api as drive, RootID } from "../drive/rpc.ts";
 import { checkpoint } from "../compact/park.ts";
 import { cancel, nextSweep } from "../mail/backstop.ts";
 import { located, opened } from "../mail/store.ts";
+import { events, proposals } from "./ask.ts";
 import { measure } from "./context.ts";
 import { readDashboard } from "./dashboard.ts";
+import { requested } from "./decision.ts";
 import { applyDefault, modelChanged, newRole } from "./defaults.ts";
+import { opener } from "./handoff.ts";
 import { waits } from "./inventory.ts";
 import { Resolution, Resolve, resolve } from "./issues.ts";
 import { catalog, models, select, setModel } from "./model.ts";
@@ -38,6 +41,7 @@ import { serial } from "./writes.ts";
 
 const cap = 1000;
 const timeout = 30_000;
+const offerEvent = Schema.is(Schema.Struct({ type: Schema.Literals(events) }));
 
 const capped = `
   WITH RECURSIVE tree(id, root, waiting, outcome) AS (
@@ -244,6 +248,11 @@ function proposal({ sessionID, role, term, scope }: typeof RoleInput.Type) {
 }
 
 const ParkInput = Schema.Struct({
+  ask: Schema.optional(
+    Schema.Literal(true).annotate({
+      description: "Propose a hold for confirmation in the target's Waiting list. Required for any inferred park.",
+    }),
+  ),
   sessionID: Schema.optional(
     Schema.String.annotate({ description: "Top-level session to park or unpark; omit for this session." }),
   ),
@@ -276,7 +285,8 @@ const parkDescription = [
   "Park a top-level session with a reason, the exact next step, and a wake condition, or unpark it with `clear: true`.",
   "Collab may set its own `wait` for a result when no approved work can proceed. Set `wake.at` if known and relay the receipt. It schedules its own alarm; do not schedule another. After three deadlines, ask via `question` only if still blocked.",
   "A wait cannot replace a deliberate park. For explicit peer-control holds use `blocked`, `dependency` or the requested deliberate park, not `wait`.",
-  "Set other parks only when Cullyn or PM asks. They replace any earlier park and checkpoint quietly. Load park for wake registration. Cullyn's next message there clears it.",
+  "Load park. Use ask:true for any inferred hold, even during a user turn or a PM sweep. Propose the blocker or dependency, soak duration or QA device. Use plain words without paths, IDs or commands. Never register a script for a proposal.",
+  "Omit ask only for Collab’s own short work wait, Cullyn's explicit park request in this turn, or a verified clear. A proposal neither parks nor arms a wake. Do not repeat a pending or dismissed offer.",
   "Only top-level sessions can call it; refuses closed, archived, research, and other REFUSALS sessions.",
 ].join(" ");
 
@@ -320,6 +330,7 @@ export default Plugin.define({
         }),
       );
     const parking = timers(ctx, store, fail);
+    const asks = proposals(ctx, store, parking, fail);
     const chatModels = () => ctx.model.list({ types: ["chat"] }).then(({ data }) => data);
     const controller = new AbortController();
     const save = async (change: Change): Promise<Saved> => {
@@ -503,9 +514,11 @@ export default Plugin.define({
         options: { namespace: "opencode", codemode: true, pinned: true },
         execute: (input, context) => {
           const sessionID = input.sessionID ?? context.sessionID;
+          const open = input.ask && opener(ctx.location);
           return serial(sessionID, async () => {
             const caller = await ctx.session.get({ sessionID: context.sessionID });
             if (caller.parentID) throw new Error("session_park: only top-level sessions can park sessions");
+            if (input.clear && input.ask) throw new Error("session_park: ask proposes a park, not a release");
             const draft = input.clear ? undefined : await build(input, caller.id, chatModels);
             if (
               draft?.wake.kind === "wait" &&
@@ -542,6 +555,20 @@ export default Plugin.define({
               const receipt = `Unparked session ${sessionID}`;
               return { output: { sessionID, receipt }, content: receipt };
             }
+            if (input.ask) {
+              if (draft.wake.kind === "wait") throw new Error("session_park: a work wait needs no offer");
+              if (
+                !eligible(caller) ||
+                caller.id.startsWith("ses_aut_") ||
+                tag(caller.title)?.flags.includes("refusals")
+              )
+                throw new Error("session_park: only open roots may propose a park");
+              return asks.offer(session, { ...draft, wake: draft.wake }, open);
+            }
+            if (draft.wake.kind !== "wait" && !requested(store, context, session, draft.wake))
+              throw new Error(
+                "session_park: no explicit park request for this session in the current user turn. Load park and use ask:true for an inferred hold.",
+              );
             const park = await parking.set(session, draft);
             const receipt = line(park);
             if (park.wake.kind === "wait") return { output: { sessionID, park, receipt }, content: receipt };
@@ -593,7 +620,7 @@ export default Plugin.define({
     await ctx.session.hook("context", async (event) => {
       const apply = () =>
         serial(event.sessionID, async () => {
-          const session = await ctx.session.get({ sessionID: event.sessionID });
+          const session = await asks.begin(await ctx.session.get({ sessionID: event.sessionID }));
           const notice = !session.parentID && (await parking.context(session));
           if (notice === settling) return false;
           const role = !isCollab(event.agent) && active(session);
@@ -619,6 +646,7 @@ export default Plugin.define({
     void (async () => {
       for await (const event of ctx.event.subscribe({
         types: [
+          ...events,
           "session.inbox.enqueued",
           "session.model.selected",
           "session.forked",
@@ -629,6 +657,8 @@ export default Plugin.define({
         ],
         signal: controller.signal,
       })) {
+        asks.receive(event);
+        if (offerEvent(event)) continue;
         if (
           event.location &&
           (event.location.directory !== ctx.location.directory ||
@@ -672,6 +702,10 @@ export default Plugin.define({
         }).catch(fail);
       }
     })().catch(fail);
-    return () => controller.abort();
+    asks.start();
+    return () => {
+      controller.abort();
+      asks.close();
+    };
   },
 });

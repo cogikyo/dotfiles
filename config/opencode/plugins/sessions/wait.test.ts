@@ -35,10 +35,15 @@ function fixture() {
   const dir = mkdtempSync(path.join(tmpdir(), "session-wait-"));
   const file = path.join(dir, "db");
   const db = new Database(file);
-  db.run("CREATE TABLE session_message (session_id TEXT, id TEXT PRIMARY KEY, seq INTEGER, type TEXT, data TEXT)");
-  db.run("CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, metadata TEXT)");
+  db.run(
+    "CREATE TABLE session_message (session_id TEXT, id TEXT PRIMARY KEY, seq INTEGER, type TEXT, data TEXT, time_created INTEGER)",
+  );
+  db.run("CREATE TABLE session_inbox (session_id TEXT, id TEXT)");
+  db.run(
+    "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, metadata TEXT, time_busy INTEGER, time_idle INTEGER)",
+  );
   const add = (id: string, metadata: object, parentID?: string) =>
-    db.run("INSERT INTO session_v2 VALUES (?1, ?2, ?3, 'Release Work', ?4)", [
+    db.run("INSERT INTO session_v2 VALUES (?1, ?2, ?3, 'Release Work', ?4, NULL, NULL)", [
       id,
       parentID ?? null,
       directory,
@@ -65,14 +70,15 @@ function fixture() {
     };
   };
   let seq = 0;
-  const deliver = (type: string, metadata: object, id?: string) => {
+  const deliver = (type: string, metadata: object, id?: string, text?: string) => {
     seq++;
-    db.run("INSERT INTO session_message VALUES (?1, ?2, ?3, ?4, ?5)", [
+    db.run("INSERT INTO session_message VALUES (?1, ?2, ?3, ?4, ?5, ?6)", [
       root,
       id ?? `msg_${seq}`,
       seq,
       type,
-      JSON.stringify({ metadata }),
+      JSON.stringify({ metadata, text }),
+      Date.now(),
     ]);
   };
   deliver("user", {});
@@ -128,6 +134,12 @@ function fixture() {
     automation,
     add,
     deliver,
+    request: () => {
+      db.run("UPDATE session_v2 SET time_busy = ? WHERE id = ?", [Date.now(), root]);
+      deliver("user", {}, "msg_request", "Park this session manually.");
+      deliver("assistant", {}, "msg_call");
+      return { messageID: "msg_call" };
+    },
     fire,
     get,
     metadata: () => get().metadata,
@@ -366,7 +378,7 @@ test("replacement and explicit clearing cancel only the superseded alarm", async
   expect(h.metadata()).toEqual(saved);
   await h.run({ clear: true });
   expect(h.calls.at(-1)).toBe("delete aut_2");
-  await h.run(manual);
+  await h.run(manual, h.request());
   h.fire(2);
   const notice = await h.context();
   expect(notice).toContain("stale");
@@ -387,7 +399,7 @@ test("failed creation or replacement leaves the previous wait and timer intact",
   expect(h.calls).toEqual(["create aut_1", "write ses_root", "create aut_2", "write ses_root", "delete aut_2"]);
   expect(h.metadata()).toEqual(saved);
   h.errors.write = false;
-  await h.run(manual);
+  await h.run(manual, h.request());
   expect(h.calls.at(-1)).toBe("delete aut_1");
 });
 
@@ -464,7 +476,7 @@ test("staging undo cancels only the wait and blocks even a selected timer before
   await rejects(h.prepare({ automation }), /cancelled before prompt/);
   expect(h.state.revert).toEqual(revert);
   await rejects(h.run(wait), /staged undo/);
-  await h.run(manual);
+  await h.run(manual, h.request());
   await h.emit({ type: "session.revert.staged", data: { sessionID: root, revert }, location });
   expect(h.park()?.wake.kind).toBe("manual");
   await h.prepare({});
@@ -487,7 +499,7 @@ test("external close or native archive cancels waits without touching other park
   for (const type of ["session.renamed", "session.archived"]) {
     for (const input of [manual, wait]) {
       await using h = await harness();
-      await h.run(input);
+      await h.run(input, input === manual ? h.request() : {});
       const title = "[RESEARCH] Review";
       if (type === "session.renamed") h.db.run("UPDATE session_v2 SET title = ?1 WHERE id = ?2", [title, root]);
       else h.state.archived = Date.now();

@@ -1,0 +1,70 @@
+import type { SessionApi } from "@opencode/client/effect/api";
+import type { Plugin } from "@opencode/plugin/effect";
+import type { Form } from "@opencode/schema/form";
+import { Session } from "@opencode/schema/session";
+import { Effect, Fiber } from "effect";
+
+type Location = { directory: string; workspaceID?: string | null };
+type Desk = {
+  create: SessionApi<unknown>["form"]["create"];
+  waiting: (sessionID: string) => Promise<boolean>;
+};
+
+declare global {
+  var parkDesks: Map<string, Desk> | undefined;
+  var parkReady: EventTarget | undefined;
+}
+
+const desks = (globalThis.parkDesks ??= new Map());
+const ready = (globalThis.parkReady ??= new EventTarget());
+const key = (location: Location) => JSON.stringify([location.directory, location.workspaceID]);
+
+function forms(
+  session: Plugin.Context["session"],
+): session is Plugin.Context["session"] & Pick<SessionApi<unknown>, "form"> {
+  return "form" in session;
+}
+
+export const handoff = (ctx: Plugin.Context) =>
+  Effect.gen(function* () {
+    if (!forms(ctx.session)) return;
+    const id = key(ctx.location);
+    const run = Effect.runPromiseWith(yield* Effect.context());
+    const desk: Desk = {
+      create: ctx.session.form.create,
+      waiting: async (sessionID) =>
+        (await run(ctx.permission.list({ sessionID: Session.ID.make(sessionID) }))).length > 0,
+    };
+    desks.set(id, desk);
+    ready.dispatchEvent(new Event(id));
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        if (desks.get(id) === desk) desks.delete(id);
+      }),
+    );
+  });
+
+export function opener(location: Location) {
+  const fiber = Fiber.getCurrent();
+  const desk = desks.get(key(location));
+  if (!desk || !fiber) return;
+  const run = Effect.runPromiseWith(fiber.context);
+  return (info: Form.Info) => run(desk.create(info));
+}
+
+export async function waiting(location: Location, sessionID: string) {
+  const id = key(location);
+  if (!desks.has(id))
+    await new Promise<void>((resolve) => {
+      const loaded = () => {
+        clearTimeout(timeout);
+        ready.removeEventListener(id, loaded);
+        resolve();
+      };
+      const timeout = setTimeout(loaded, 5000);
+      ready.addEventListener(id, loaded);
+    });
+  const desk = desks.get(id);
+  if (!desk) throw new Error("session_park: could not check permissions in the target session");
+  return desk.waiting(sessionID);
+}

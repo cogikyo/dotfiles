@@ -1,4 +1,4 @@
-import { Predicate } from "effect";
+import { Predicate, Schema } from "effect";
 import { parked, waitAlarm, waitInput } from "../sessions/park.ts";
 import { tag } from "../sessions/tags.ts";
 import { parse } from "../workflow/parse.ts";
@@ -110,15 +110,22 @@ function choice(part: Part) {
 
 const handedOff = (message: Message) => (message.content ?? []).some((part) => choice(part) === "manual");
 
-const done = (message: Message) =>
+const parkOffer = Schema.is(
+  Schema.Struct({
+    tool: Schema.Literal("opencode.session_park"),
+    status: Schema.Literal("completed"),
+    metadata: Schema.Struct({ handoff: Schema.Literal("park") }),
+  }),
+);
+
+const offered = (message: Message) =>
   message.type === "assistant" &&
-  message.content?.some(
-    (part) =>
-      part.type === "tool" &&
-      (part.name === "done" || part.name === "mcp_opencode_done") &&
-      part.state?.status === "completed" &&
-      part.state.metadata?.handoff === "done",
-  );
+  message.content?.some((part) => {
+    if (part.type !== "tool" || part.state?.status !== "completed") return false;
+    const metadata = part.state.metadata;
+    if (part.name === "done" || part.name === "mcp_opencode_done") return metadata?.handoff === "done";
+    return part.name === "execute" && Array.isArray(metadata?.toolCalls) && metadata.toolCalls.some(parkOffer);
+  });
 
 const outcome = (message: Message | undefined) =>
   message?.type === "synthetic" && message.metadata?.source === marker.source ? message.metadata.state : undefined;
@@ -212,7 +219,7 @@ function current({ messages, session }: Turn) {
   const turn = period.slice(Math.max(0, period.findLastIndex(fromUser)));
   const response = turn.slice(turn.findLastIndex(input) + 1);
   const reply = response.findLast((message) => message.type === "assistant");
-  if (!reply || reply.agent !== COLLAB || response.some(done)) return;
+  if (!reply || reply.agent !== COLLAB || response.some(offered)) return;
   const history = messages.slice(Math.max(0, messages.findLastIndex(fromUser)));
   const held = history.findLastIndex(hold);
   if (held >= 0 && !history.slice(held + 1).some((message) => input(message) && !checked(message))) return;

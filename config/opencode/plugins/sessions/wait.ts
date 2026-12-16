@@ -36,6 +36,7 @@ const inputs = `
       AND json_type(data, '$.metadata.instruction.paths') IS 'array')
     AND NOT (type = 'synthetic' AND json_extract(data, '$.metadata.source') IS 'question'
       AND json_extract(data, '$.metadata.state') IS 'check')
+    AND NOT (type = 'synthetic' AND json_extract(data, '$.metadata.source') IS 'park')
   ORDER BY seq DESC LIMIT iif(EXISTS (SELECT 1 FROM anchor), -1, 1)`;
 
 type Input = { id: string; timer: string | null; human: number; completion: string | null };
@@ -108,7 +109,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
   };
 
   const set = async (session: Session, draft: Draft): Promise<Park> => {
-    const { park: old, lapsed, waitInput: anchor, parkReturn, ...rest } = session.metadata ?? {};
+    const { park: old, parkAsk, lapsed, waitInput: anchor, parkReturn, ...rest } = session.metadata ?? {};
     const { wake } = draft;
     if (wake.kind !== "wait") {
       if (!eligible(session)) throw new Error("session_park: cannot park a closed session");

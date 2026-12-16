@@ -1,5 +1,5 @@
 import type { Plugin } from "@opencode/plugin";
-import { confirms, read } from "../mail/mail.ts";
+import { confirms, mailable, read } from "../mail/mail.ts";
 import { send } from "../mail/server.ts";
 import { ledger, opened } from "../mail/store.ts";
 import { handoff, proofName, type Park, type Wake } from "./park.ts";
@@ -36,6 +36,14 @@ function lookup(file: string, id: string, wake: Dependency) {
   );
 }
 
+export async function blocker(ctx: Plugin.Context, id: string, on: string) {
+  if (!on.startsWith("ses_") || on === id) throw new Error("session_park: blocked.on must be another session ID");
+  const peer = await ctx.session.get({ sessionID: on });
+  if (!eligible(peer) || !mailable(peer) || peer.revert || peer.id.startsWith("ses_aut_"))
+    throw new Error("session_park: blocked needs an open peer without a staged undo");
+  return peer;
+}
+
 export async function register(
   ctx: Plugin.Context,
   file: string,
@@ -45,10 +53,7 @@ export async function register(
 ): Promise<Wake> {
   if (wake.kind === "blocked") {
     if (!wake.condition) throw new Error("session_park: blocked needs a completion condition");
-    if (!wake.on.startsWith("ses_")) throw new Error("session_park: blocked.on must be a session ID");
-    const peer = await ctx.session.get({ sessionID: wake.on });
-    if (!eligible(peer) || peer.revert || peer.id.startsWith("ses_aut_"))
-      throw new Error("session_park: blocked needs an open peer without a staged undo");
+    const peer = await blocker(ctx, id, wake.on);
     if (retry && ledger(peer.id, file).received.some(({ mail }) => mail.id === retry && mail.from === id))
       return { ...wake, request: retry };
     const request = await send(ctx, file, id, {

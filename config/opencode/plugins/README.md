@@ -1134,7 +1134,7 @@ type Wake =
 `sessions/park.ts` owns the record and wake schemas, wake glyphs and tones, list labels, and context line; `sessions/wake.ts` builds records and judges wakes.
 Each metadata update replaces the whole map, so writers spread it (`{ ...metadata, park }`), as `lanes/server.ts` does.
 
-`tools.opencode.session_park` takes `{ sessionID?, why?, next?, note?, wake?, resume?, clear?: true, expectedAt?, evidence? }` and returns `{ sessionID, park?, receipt? }`; `sessionID` defaults to the caller.
+`tools.opencode.session_park` takes `{ sessionID?, why?, next?, note?, wake?, resume?, ask?: true, clear?: true, expectedAt?, evidence? }` and returns `{ sessionID, park?, receipt? }`; `sessionID` defaults to the caller.
 A set needs `why`, `next`, and `wake`; only `clear: true` can omit them.
 `why` fits one line of 120 Unicode code points and `note` holds up to 500.
 Clearing another session requires the current `park.at` as `expectedAt`.
@@ -1146,7 +1146,35 @@ The tool accepts `at` as an ISO string or epoch ms and stores it as ms.
 It rejects an unknown usage provider ID or one with no weekly window, a council seat that is not an available chat `provider/model` ref, a blank `dependency.on`, and a `blocked.on` that is not another existing top-level session or is flagged `REFUSALS`.
 Only top-level sessions can call it or be parked; it refuses closed, archived, and research sessions, and other sessions flagged `REFUSALS`.
 
-Only Collab can set a `wait` on its own session, and it cannot replace a deliberate park.
+Use `ask: true` for any inferred hold, including a PM suggestion, named dependency, soak duration or QA device.
+Without `ask`, a deliberate park needs an explicit request in the caller’s current turn.
+`sessions/decision.ts` checks the latest input against the calling assistant message, the target and the request.
+It accepts direct instructions, Park menu choices and Park edits, and rejects automation, old prompts, mail and child results.
+The agent must still verify that Cullyn chose the exact terms.
+The [quota recovery](#quota-recovery) path checks its own evidence separately.
+
+`sessions/ask.ts` stores `{ form, park, by, at }` in the target’s `metadata.parkAsk`.
+The draft starts no alarm, proof, peer request or checkpoint.
+The server checks for existing decisions, permissions, dismissals and deliberate parks before offering and again at settlement.
+Another root and its children must be quiet. A self-offer opens after the turn succeeds.
+The Question plugin supplies the location-aware form API and checks permissions in the target’s location.
+
+The target Location handles the answer even if the caller’s Location unloads.
+On startup, the Sessions plugin loads Locations with pending offers and checks each `parkAsk` again.
+After a reload, eviction or restart, it reuses the matching form or restores a missing one with the same ID, terms and deadline.
+Unloading a Location does not count as a dismissal.
+
+The **Park** form has `metadata.kind: "park"` and one custom single-select field.
+The server checks the stored answer against the exact form, root and draft before applying it once.
+**Confirm** uses the normal park writer and leaves a receipt without waking the session.
+**Don’t park** and dismissal record the choice without parking.
+The terminal treats typed `park` as **Confirm** and `decline` as **Don’t park** because the host sends the same value as the button.
+Lab rejects those words as edits.
+Other nonblank text sends a user prompt with the proposal and `metadata.origin: "park"` to that root.
+An edit does not confirm the proposal.
+New input, a new turn, a move or closure withdraws the offer without recording a refusal.
+
+Only Collab can set a short work `wait` on its own session, and it cannot replace a deliberate park.
 Explicit peer holds keep their requested wake condition, such as `blocked` or `dependency`.
 `sessions/wait.ts` schedules one native alarm at the requested time (at least one minute ahead) or in 30 minutes by default.
 The `Waiting` receipt and context line give the reason, recheck time and next step.
