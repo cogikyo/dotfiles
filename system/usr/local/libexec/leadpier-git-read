@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
-root=/home/cullyn/LeadPier
+prefix=/home/cullyn/LeadPier
+root=/home/cullyn/trend/leadpier
 
 deny() {
   echo "leadpier-git-read: $1" >&2
@@ -15,9 +16,15 @@ esac
 path=${cmd#*upload-pack \'}
 path=${path%\'}
 case $path in
-  *"'"* | *\\* | *$'\n'*) deny "unsupported path" ;;
+  *"'"* | *\\* | *$'\n'* | */../* | */..) deny "unsupported path" ;;
+  "$prefix"/*) path=$root/${path#"$prefix"/} ;;
+  *) deny "only repositories under $prefix are served" ;;
 esac
 [[ -e $path || $path != *.git ]] || path=${path%.git}
-real=$(realpath -e -- "$path" 2>/dev/null) || deny "no such repository"
-[[ $real == "$root"/* ]] || deny "only repositories under $root are served"
-exec git-upload-pack --timeout=600 -- "$real"
+real=$(/usr/bin/realpath -e -- "$path" 2>/dev/null) || deny "no such repository"
+[[ $real == "$root"/* && -d $real ]] || deny "only repositories under $prefix are served"
+if [[ -e $real/.git ]]; then
+  [[ -d $real/.git && ! -L $real/.git ]] || deny "unsupported Git directory"
+  real+=/.git
+fi
+exec /usr/bin/git-upload-pack --strict --timeout=600 -- "$real"
