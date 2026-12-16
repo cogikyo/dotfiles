@@ -4,7 +4,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Tool } from "@opencode/schema/tool";
+import { Goal } from "@opencode/schema/goal";
 import { DateTime, Effect, Exit, Logger, Scope } from "effect";
+import { api as drive } from "../drive/rpc.ts";
+import { propose } from "../sessions/roles.ts";
+import { link, start, type Flow } from "../workflow/state.ts";
 import { asked } from "./asked.ts";
 import { marker, type Turn } from "./check.ts";
 import plugin from "./server.ts";
@@ -91,7 +95,7 @@ function database(name: string, tables = true) {
     db.run(
       "CREATE TABLE session_inbox (id INTEGER PRIMARY KEY, session_id TEXT, type TEXT, payload TEXT, time_created INTEGER, enqueued_seq INTEGER)",
     );
-    db.run("INSERT INTO session_v2 (id, title) VALUES (?1, 'WORK')", [sessionID]);
+    db.run("INSERT INTO session_v2 (id, title) VALUES (?1, 'Release Work')", [sessionID]);
   }
   return { file, db };
 }
@@ -105,6 +109,12 @@ function host(name: string, tables = true) {
     logs: [] as { readonly level: string; readonly message: unknown }[],
     broken: false,
     archived: false,
+    title: "Release Work",
+    metadata: {} as Record<string, unknown>,
+    drive: { root: sessionID, on: false } as { root: string; on: boolean } | undefined,
+    reads: [] as string[],
+    goal: null as { status: string; updatedAt: number } | null,
+    flow: undefined as Flow | undefined,
     ask: (_input: unknown, _context: unknown): Effect.Effect<{ content: unknown; metadata?: unknown }, unknown> =>
       Effect.succeed({ content: "User answered: yes", metadata: { answers: [["yes"]] } }),
     enqueue(payload: object) {
@@ -136,7 +146,20 @@ async function load(world: World, module: { readonly default: typeof plugin } = 
   const logger = Logger.layer([Logger.make(({ logLevel, message }) => world.logs.push({ level: logLevel, message }))]);
   const ctx = {
     app: { channel: "test" },
-    rpc: Object.assign(() => ({ state: () => Effect.succeed({}) }), { register: () => Effect.void }),
+    rpc: Object.assign(
+      (definition: { id: string }) => {
+        if (definition.id === Goal.Definition.id) return { get: () => Effect.succeed(world.goal) };
+        if (definition.id === drive.id)
+          return {
+            state: ({ sessionID }: { sessionID: string }) => {
+              world.reads.push(sessionID);
+              return world.drive ? Effect.succeed(world.drive) : Effect.fail(new Error("Drive unavailable"));
+            },
+          };
+        return { state: () => Effect.succeed({ flow: world.flow }) };
+      },
+      { register: () => Effect.void },
+    ),
     tool: {
       hook: (name: string, fn: Hook) => Effect.sync(() => hooks.set(name, fn)),
       transform: (fn: (editor: unknown) => void) =>
@@ -154,12 +177,15 @@ async function load(world: World, module: { readonly default: typeof plugin } = 
         ),
     },
     session: {
-      get: () =>
+      get: ({ sessionID: target }: { sessionID: string }) =>
         Effect.sync(() => ({
-          id: sessionID,
-          title: "WORK",
+          id: target,
+          title: world.title,
+          metadata: world.metadata,
+          ...(target !== sessionID && { outcome: "succeeded" }),
           time: {
             busy: DateTime.makeUnsafe(Date.now() - 1_000),
+            ...(target !== sessionID && { idle: DateTime.makeUnsafe(Date.now()) }),
             ...(world.archived && { archived: DateTime.makeUnsafe(Date.now()) }),
           },
         })),
@@ -274,12 +300,96 @@ describe("idle hook", () => {
     expect(world.logs.filter((log) => log.level === "Warn")).toEqual([]);
   });
 
-  test("a clean ending adds nothing", async () => {
-    const world = host("clean");
+  test("only the assigned root Owner with Drive confirmed on may stand by", async () => {
+    const owner = propose(sessionID, "owner", "Release");
+    const on = { root: sessionID, on: true };
+    const cases = [
+      ["caps", undefined, { ...on, on: false }, false, false],
+      ["drive-alone", undefined, on, false, false],
+      ["coordinator", propose(sessionID, "coordinator", "Release"), on, false, false],
+      ["ongoing", propose(sessionID, "ongoing", "Release"), on, false, false],
+      ["fork", { ...owner, root: "ses_parent" }, on, false, false],
+      ["owner-off", owner, { ...on, on: false }, true, false],
+      ["owner-wrong-root", owner, { ...on, root: "ses_other" }, true, false],
+      ["owner-unavailable", owner, undefined, true, false],
+      ["owner-on", owner, on, true, true],
+    ] as const;
+    for (const [name, role, state, readsDrive, standby] of cases) {
+      const world = host(name);
+      world.title = name === "owner-on" ? "Release Work" : "WORK";
+      world.metadata = { sessionRole: role };
+      world.drive = state;
+      const instance = await load(world);
+      world.messages.push(user(), reply("Standing by for PM."));
+      await instance.idle();
+      expect(world.reads).toEqual(readsDrive ? [sessionID] : []);
+      expect(checks(world)).toHaveLength(standby ? 0 : 1);
+    }
+  });
+
+  test("the Drive Owner still gets a check for actionable work beside a background job", async () => {
+    const world = host("owner-active");
+    world.metadata = { sessionRole: propose(sessionID, "owner", "Release") };
+    world.drive = { root: sessionID, on: true };
+    world.flow = link(
+      start(undefined, "Release\n1 build/general openai/model: Build\n2 self: Check readiness\n  after: none"),
+      "ses_build",
+      1,
+    );
+    const instance = await load(world);
+    world.messages.push(user(), reply("Standing by."));
+    await instance.idle([{ sessionID, kind: "subagent", childSessionID: "ses_build", agent: "build/general" }]);
+    expect(checks(world)[0]?.text).toContain("Ready unstarted steps: 2.");
+  });
+
+  test("nudges a local-only finish with actual step phases, then warns without retry", async () => {
+    const world = host("local-only");
+    world.flow = link(
+      start(
+        undefined,
+        `Release
+1 build/general openai/model: Check
+2 self: Commit
+  after: none
+3 you: Approve rollout
+  after: none`,
+      ),
+      "ses_returned",
+      1,
+    );
+    const instance = await load(world);
+    world.messages.push(user(), reply("Done locally. Nothing was pushed or deployed."));
+    await instance.idle([{ sessionID, kind: "shell" }]);
+    expect(checks(world)).toHaveLength(1);
+    expect(checks(world)[0]?.text).toContain("Ready unstarted steps: 2.");
+    expect(checks(world)[0]?.text).toContain("Returned results to check: 1.");
+    expect(checks(world)[0]?.text).toContain("Ready `you` steps: 3.");
+    expect(checks(world)[0]?.text).toContain("authorize nothing");
+    expect(checks(world)[0]?.text).toContain("Set `wake.at` if known");
+    expect(checks(world)[0]?.text).toContain("Relay the receipt");
+    expect(checks(world)[0]?.text).toContain("second alarm");
+    expect(checks(world)[0]?.text).toContain("report back here need no extra alarm");
+    expect(checks(world)[0]?.text).toContain("only if still blocked");
+    world.deliver();
+    world.messages.push(reply(DONE));
+    await instance.idle();
+    expect(checks(world)).toHaveLength(1);
+    expect(JSON.stringify(world.logs)).toContain("Idle failure");
+  });
+
+  test("leaves active goals and their terminal transitions to the native stop hook", async () => {
+    const world = host("goal");
     const instance = await load(world);
     world.messages.push(user(), reply(DONE));
-    await instance.idle();
+    for (const status of ["active", "complete", "paused"]) {
+      world.goal = { status, updatedAt: Date.now() };
+      await instance.idle();
+    }
     expect(world.notes).toEqual([]);
+    world.goal = { status: "complete", updatedAt: 1 };
+    world.messages.push(user(), reply(DONE));
+    await instance.idle();
+    expect(checks(world)).toHaveLength(1);
   });
 
   test("newer admitted input wins over the check", async () => {

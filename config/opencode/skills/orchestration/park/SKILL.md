@@ -1,6 +1,6 @@
 ---
 name: park
-description: Use when Cullyn or SESSION PM asks to park a session, set it aside until a condition, or unpark it.
+description: Use when approved work must wait for a dependency or Cullyn or SESSION PM asks to park or unpark a session.
 ---
 
 # Park
@@ -9,16 +9,39 @@ A parked session is set aside on purpose, with a reason and a wake condition.
 Open (`Ctrl+O`) normally lists parked sessions under Parked.
 It shows desk QA under Waiting without clearing the park.
 
-> [!IMPORTANT] Park only when Cullyn or SESSION PM asks.
+> [!IMPORTANT] Only Collab can set its own work wait.
 >
-> Parking is not finishing; never park to make a session look done.
+> Set any other park only when Cullyn or SESSION PM asks.
+> Never park to make a session look done.
 
-A parked session leaves the Idle group, so self-parking hides unfinished work from Cullyn.
+## Work wait
 
-## Park
+Between assignments, an Owner assigned to this root with Drive confirmed on may await mail or PM work without parking.
+Owners can set timers for scheduled work. Never infer a role from a title.
+
+Continue independent approved work first.
+For a brief handoff, rely on the running child or job's completion notice.
+Use `question` for a user decision and respect holds without asking again or scheduling a wake.
+If only a work dependency remains, call `tools.opencode.session_park` inside `execute` for your own session now.
+
+- **why:** name the dependency on one short line, at most 120 Unicode code points.
+- **next:** give the exact approved recheck. A wait always sets `resume: true`.
+- **wake:** use `{ kind: "wait", at }` with the expected time at least one minute ahead (ISO string or epoch ms).
+  - Omit `at` for a 30-minute alarm.
+
+Relay the returned receipt with the reason, due time and next step.
+The park sets a one-shot alarm. Do not poll or add a second timer.
+Reassess on the matching alarm or earlier input, including a failed result.
+Ignore stale alarms. A wake grants no approval to restart a job or expand scope.
+If still blocked after the third consecutive alarm, ask via `question` instead of parking again.
+
+## Requested park
 
 Call `tools.opencode.session_park` inside `execute`; omit `sessionID` to park the caller.
-Only top-level, open, non-`REFUSALS` sessions can be parked, and a new park replaces an earlier one.
+Only top-level, open, non-`REFUSALS` sessions can be parked.
+A requested park replaces an earlier park, but a `wait` cannot replace a requested park.
+Keep explicit peer holds under the requested control, such as `blocked` or `dependency`.
+Standby and self-waits give no authority to park another session or override a hold.
 
 ```js
 await tools.opencode.session_park({ why, next, wake, resume });
@@ -64,7 +87,7 @@ For `check`, give a read-only command, such as one that proves a running build c
 While parked, the session's system context carries a Parked line.
 Handle incoming mail without resuming the parked work.
 
-## Unpark
+## Unpark a requested hold
 
 - Cullyn's own message, including `/regroup`, clears only that session's park.
 - Mail from the `blocked` session clears it; other mail does not.
@@ -76,6 +99,7 @@ Handle incoming mail without resuming the parked work.
 
 `tools.opencode.parked` lists parked sessions with `{ kind?, due? }` filters.
 It returns `{ rows }`; each row carries the `park` record, whether it is `due`, and a short `because` to relay.
+PM skips `wait` rows entirely; their own alarms handle them.
 `check` rows are never due there; PM runs the command itself.
 
 `manual`, `dependency`, `work`, `personal`, and `backburner` rows are never due there.

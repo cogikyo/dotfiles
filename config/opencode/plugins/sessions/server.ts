@@ -9,12 +9,13 @@ import { measure } from "./context.ts";
 import { readDashboard } from "./dashboard.ts";
 import { waits } from "./inventory.ts";
 import { catalog, models, select, setModel } from "./model.ts";
-import { Asked, kinds, line, Park, parked } from "./park.ts";
+import { Asked, kinds, line, Park, parked, waitAlarm } from "./park.ts";
 import { recovery, terminal } from "./recovery.ts";
 import { appointment, eligible, naming, note, recover, sameRole, unchanged } from "./roles.ts";
 import { api, limits, type Limit, type RoleResult } from "./rpc.ts";
 import { readProviderStats } from "./stats.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
+import { timers } from "./wait.ts";
 import { build, parks } from "./wake.ts";
 
 const cap = 1000;
@@ -186,27 +187,33 @@ const ParkInput = Schema.Struct({
     Schema.String.annotate({ description: "Top-level session to park or unpark; omit for this session." }),
   ),
   why: text(
-    "Short reason shown to PM and matched by search, at most about 60 characters; use Cullyn's words when he gave them.",
+    "Short reason shown to PM and matched by search, about 60 characters; use Cullyn's words when he gave them. For wait, one line of at most 120 Unicode characters.",
   ),
   next: text("The exact next step when the session comes back."),
   wake: Schema.optional(
     Asked.annotate({
       description:
-        "When it comes back: manual (rare: ready work Cullyn deferred), time (`at` as ISO string or ms epoch), soak (`at` like time, for data to build up), usage (`provider` usage ID), council (`seats` as `provider/model`), blocked (`on` session ID), qa (`on` desk or phone), check (`command`, optional `cwd`; exit 0 means ready), dependency (`on` a named prerequisite, not a session ID), or backburner (low priority, pair with related work). Use work or personal when waiting for Cullyn to say he's back on paid work or on personal time. Put narrower scope in `why`.",
+        "When it comes back: wait (any result or optional `at` like time, at least one minute out, default 30 minutes), manual (rare: ready work Cullyn deferred), time (`at` as ISO string or ms epoch), soak (`at` like time, for data to build up), usage (`provider` usage ID), council (`seats` as `provider/model`), blocked (`on` session ID), qa (`on` desk or phone), check (`command`, optional `cwd`; exit 0 means ready), dependency (`on` a named prerequisite, not a session ID), or backburner (low priority, pair with related work). Use work or personal when waiting for Cullyn to say he's back on paid work or on personal time. Put narrower scope in `why`.",
     }),
   ),
   resume: flag(
-    "true: `next` is already-approved work; false: bring `next` back to Cullyn. Defaults to true for usage and council, false otherwise.",
+    "true: `next` is already-approved work; false: bring `next` back to Cullyn. Always true for wait, defaults to true for usage and council, false otherwise.",
   ),
   clear: Schema.optional(Schema.Literal(true).annotate({ description: "Remove the park instead of setting one." })),
 });
 
-const ParkOutput = Schema.Struct({ sessionID: Schema.String, park: Schema.optional(Park) });
+const ParkOutput = Schema.Struct({
+  sessionID: Schema.String,
+  park: Schema.optional(Park),
+  receipt: Schema.optional(Schema.String),
+});
 
 const parkDescription = [
   "Park a top-level session with a reason, the exact next step, and a wake condition, or unpark it with `clear: true`.",
-  "Setting replaces any earlier park. Cullyn's next message there, or mail from the session a blocked park waits on, clears it.",
-  "Park only when Cullyn or PM asks. Only top-level sessions can call it; refuses closed, archived, research, and REFUSALS sessions.",
+  "Collab may set its own `wait` for a result when no approved work can proceed. Set `wake.at` if known and relay the receipt. It schedules its own alarm; do not schedule another. After three deadlines, ask via `question` only if still blocked.",
+  "A wait cannot replace a deliberate park. For explicit peer-control holds use `blocked`, `dependency` or the requested deliberate park, not `wait`.",
+  "Set other parks only when Cullyn or PM asks. They replace any earlier park. Cullyn's next message there, or mail from the session a blocked park waits on, clears it.",
+  "Only top-level sessions can call it; refuses closed, archived, research, and other REFUSALS sessions.",
 ].join(" ");
 
 const ParkedInput = Schema.Struct({
@@ -230,12 +237,16 @@ const ParkedOutput = Schema.Struct({
 const parkedDescription = [
   "List parked top-level sessions with whether each wake is due and one line saying why.",
   "Due: time and soak once `at` passes; usage when the provider's weekly windows are all spare or overclock is on; council when no seat is capped; blocked when the blocker closed or is gone; qa desk while the desktop is unlocked.",
-  "Manual, dependency, work, personal, backburner, qa phone, and check parks are never due here; run a check park's command yourself.",
+  "Wait parks have their own alarm; never wake them here. Manual, dependency, work, personal, backburner, qa phone, and check parks are never due here; run a check park's command yourself.",
   "For work or personal, require Cullyn's explicit signal matching the kind and any scope in `why`. Review matches together per the park skill.",
   "Reconsider manual parks at review, wait for confirmation of a dependency, and raise backburner work only when worth pairing with active work.",
 ].join(" ");
 
-const queues = new Map<string, Promise<unknown>>();
+declare global {
+  var sessionWrites: Map<string, Promise<unknown>> | undefined;
+}
+
+const queues = (globalThis.sessionWrites ??= new Map());
 
 function serial<T>(sessionID: string, work: () => Promise<T>) {
   const run = (queues.get(sessionID) ?? Promise.resolve()).then(work, work);
@@ -254,6 +265,13 @@ export default Plugin.define({
     if (!fiber) throw new Error("sessions: setup started outside the plugin fiber");
     const log = Effect.runForkWith(fiber.context);
     const store = located(ctx.app.channel);
+    const fail = (error: unknown) =>
+      log(
+        Effect.logError("sessions: lifecycle hook failed", {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    const parking = timers(ctx, store, fail);
     const chatModels = () => ctx.model.list({ types: ["chat"] }).then(({ data }) => data);
     const controller = new AbortController();
     await ctx.rpc.register(api, {
@@ -336,7 +354,9 @@ export default Plugin.define({
             const next = retag(shown, wanted);
             if (!same(tag(next), wanted))
               throw new Error(`session_tag: ${sessionID}'s title starts with another tag; rename it before retagging`);
-            await ctx.session.update({ sessionID, title: next });
+            if (wanted.state && parked(session.metadata)?.wake.kind === "wait")
+              await parking.clear(session, { title: next });
+            else await ctx.session.update({ sessionID, title: next });
             return { output: { sessionID, title: next }, content: `Tagged session ${sessionID}: ${next}` };
           });
         },
@@ -376,9 +396,14 @@ export default Plugin.define({
           return serial(sessionID, async () => {
             const caller = await ctx.session.get({ sessionID: context.sessionID });
             if (caller.parentID) throw new Error("session_park: only top-level sessions can park sessions");
-            const park = input.clear ? undefined : await build(input, caller.id, chatModels);
-            if (park?.wake.kind === "blocked") {
-              const { on } = park.wake;
+            const draft = input.clear ? undefined : await build(input, caller.id, chatModels);
+            if (
+              draft?.wake.kind === "wait" &&
+              (sessionID !== caller.id || context.agent !== "collab" || ("automation" in context && context.automation))
+            )
+              throw new Error("session_park: only Collab can set its own wait");
+            if (draft?.wake.kind === "blocked") {
+              const { on } = draft.wake;
               const peer = await ctx.session.get({ sessionID: on }).catch(() => undefined);
               if (!peer || peer.id === sessionID || peer.parentID || tag(peer.title)?.flags.includes("refusals"))
                 throw new Error(`session_park: blocked.on "${on}" is not another mailable top-level session`);
@@ -390,14 +415,16 @@ export default Plugin.define({
             if (current?.flags.includes("refusals") && session.id !== caller.id)
               throw new Error(`session_park: ${sessionID} is hidden from agents by the refusals flag`);
             if (current?.state) throw new Error(`session_park: ${sessionID} is ${current.state}`);
-            const { park: old, ...rest } = session.metadata ?? {};
-            if (!park) {
-              if (old === undefined) return { output: { sessionID }, content: `Session ${sessionID} is not parked` };
-              await ctx.session.update({ sessionID, metadata: rest });
+            if (!draft) {
+              if (session.metadata?.park === undefined)
+                return { output: { sessionID }, content: `Session ${sessionID} is not parked` };
+              await parking.clear(session);
               return { output: { sessionID }, content: `Unparked session ${sessionID}` };
             }
-            await ctx.session.update({ sessionID, metadata: { ...rest, park } });
-            return { output: { sessionID, park }, content: `Parked session ${sessionID}. ${line(park)}` };
+            const park = await parking.set(session, draft);
+            const receipt = line(park);
+            if (park.wake.kind === "wait") return { output: { sessionID, park, receipt }, content: receipt };
+            return { output: { sessionID, park }, content: `Parked session ${sessionID}. ${receipt}` };
           });
         },
       });
@@ -414,37 +441,62 @@ export default Plugin.define({
         },
       });
     });
-    const fail = (error: unknown) =>
-      log(
-        Effect.logError("sessions: lifecycle hook failed", {
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      );
     const quota = await recovery(ctx, store, fail);
-    await ctx.session.hook("context", async (event) => {
-      const session = await ctx.session.get({ sessionID: event.sessionID });
-      const role = recover(session);
-      if (role) event.system.push({ type: "text", text: note(role) });
-      const park = session.parentID ? undefined : parked(session.metadata);
-      if (park) event.system.push({ type: "text", text: line(park) });
-      else await quota.notify(session, event);
+    await ctx.session.hook("prompt", ({ sessionID, metadata }) => {
+      if (!waitAlarm(metadata?.automation)) return;
+      return serial(sessionID, async () => {
+        if (await parking.stop(await ctx.session.get({ sessionID })))
+          throw new Error("Wait alarm cancelled before prompt admission: session closed, archived or undo staged");
+      });
     });
-    const unpark = (sessionID: string, from?: string) =>
+    await ctx.session.hook("context", (event) =>
+      serial(event.sessionID, async () => {
+        const session = await ctx.session.get({ sessionID: event.sessionID });
+        const role = recover(session);
+        if (role) event.system.push({ type: "text", text: note(role) });
+        const notice = !session.parentID && (await parking.context(session));
+        if (notice) event.system.push({ type: "text", text: notice });
+        else await quota.notify(session, event);
+      }),
+    );
+    const unpark = (sessionID: string, reason: "stop" | { fork?: boolean; user?: string; from?: string }) =>
       serial(sessionID, async () => {
         const session = await ctx.session.get({ sessionID });
-        const { park, ...rest } = session.metadata ?? {};
-        if (park === undefined) return;
+        if (session.location.directory !== ctx.location.directory) return;
+        if (reason === "stop") return parking.stop(session);
         const wake = parked(session.metadata)?.wake;
-        if (from !== undefined && !(wake?.kind === "blocked" && wake.on === from)) return;
-        await ctx.session.update({ sessionID, metadata: rest });
+        if (reason.from !== undefined && !(wake?.kind === "blocked" && wake.on === reason.from)) return;
+        await parking.clear(session, reason);
       }).catch(fail);
     void (async () => {
       for await (const event of ctx.event.subscribe({
-        types: ["session.inbox.enqueued", "session.forked", ...terminal],
+        types: [
+          "session.inbox.enqueued",
+          "session.forked",
+          "session.revert.staged",
+          "session.archived",
+          "session.renamed",
+          ...terminal,
+        ],
         signal: controller.signal,
       })) {
+        if (
+          event.location &&
+          (event.location.directory !== ctx.location.directory ||
+            event.location.workspaceID !== ctx.location.workspaceID)
+        )
+          continue;
         if (event.type === "session.forked") {
-          void unpark(event.data.sessionID);
+          void unpark(event.data.sessionID, { fork: true });
+          continue;
+        }
+        if (
+          event.type === "session.revert.staged" ||
+          event.type === "session.archived" ||
+          event.type === "session.renamed"
+        ) {
+          if (event.type !== "session.renamed" || tag(event.data.title)?.state)
+            void unpark(event.data.sessionID, "stop");
           continue;
         }
         if (event.type !== "session.inbox.enqueued") {
@@ -453,9 +505,10 @@ export default Plugin.define({
           continue;
         }
         const { sessionID, item } = event.data;
-        if (item.type === "user" && !item.payload.metadata?.automation) void unpark(sessionID);
+        if (item.type === "user" && !item.payload.metadata?.automation)
+          void unpark(sessionID, { user: event.data.inboxID });
         const mail = item.type === "synthetic" ? read(item.payload.metadata) : undefined;
-        if (mail) void unpark(sessionID, mail.from);
+        if (mail) void unpark(sessionID, { from: mail.from });
       }
     })().catch(fail);
     return () => controller.abort();

@@ -1,6 +1,7 @@
-import { parked } from "../sessions/park.ts";
+import { parked, waitAlarm, waitInput } from "../sessions/park.ts";
 import { tag } from "../sessions/tags.ts";
-import { parse, type Step } from "../workflow/parse.ts";
+import { parse } from "../workflow/parse.ts";
+import { phases, type Lane } from "../workflow/progress.ts";
 import { ready, type Flow } from "../workflow/state.ts";
 
 export const marker = { source: "question", state: "check" } as const;
@@ -29,7 +30,12 @@ type Message = {
   readonly content?: readonly Part[];
 };
 
-type Background = { readonly kind: string; readonly sessionID: string; readonly agent?: string };
+type Background = {
+  readonly kind: string;
+  readonly sessionID: string;
+  readonly agent?: string;
+  readonly childSessionID?: string;
+};
 
 export type Turn = {
   readonly sessionID: string;
@@ -40,18 +46,27 @@ export type Turn = {
     readonly time?: { readonly archived?: unknown };
   };
   readonly flow?: Flow;
+  readonly standby?: boolean;
+  readonly lanes?: Readonly<Record<string, Lane>>;
   readonly messages: readonly Message[];
   readonly background: readonly Background[];
 };
 
 export type Verdict =
   | { readonly action: "skip" }
-  | { readonly action: "nudge"; readonly messageID: string; readonly steps?: readonly number[] }
+  | {
+      readonly action: "nudge";
+      readonly messageID: string;
+      readonly steps?: readonly number[];
+      readonly ready?: readonly number[];
+      readonly returned?: readonly number[];
+    }
   | { readonly action: "warn"; readonly messageID: string };
 
 const skip: Verdict = { action: "skip" };
 
-const handoff = /\bstill open\b[^.?!:]*:|\bwaiting on your?\b|\byour (?:yes|go|call)\b|\btell me\b|\bsay (?:if|so)\b/iu;
+const handoff =
+  /\bstill open\b[^.?!:]*:|\bwaiting on your?\b|\byour (?:yes|go|call|approval)\b|\brequires (?:separate )?approval\b|\btell me\b|\bsay (?:if|so)\b/iu;
 const relay = /^(?:i\s+)?(?:mailed|asked|sent|forwarded|relayed)\b(?!\s+you\b)/iu;
 
 function prose(text: string): string[] {
@@ -94,68 +109,126 @@ function choice(part: Part) {
 
 const handedOff = (message: Message) => (message.content ?? []).some((part) => choice(part) === "manual");
 
+const done = (message: Message) =>
+  message.type === "assistant" &&
+  message.content?.some(
+    (part) =>
+      part.type === "tool" &&
+      (part.name === "done" || part.name === "mcp_opencode_done") &&
+      part.state?.status === "completed" &&
+      part.state.metadata?.handoff === "done",
+  );
+
 const outcome = (message: Message | undefined) =>
   message?.type === "synthetic" && message.metadata?.source === marker.source ? message.metadata.state : undefined;
 
 const fromUser = (message: Message) =>
-  (message.type === "user" && !message.metadata?.automation) || outcome(message) === "answered";
+  (message.type === "user" && !message.metadata?.automation) ||
+  outcome(message) === "answered" ||
+  (message.type === "synthetic" && message.metadata?.source === "done" && message.metadata.state === "recheck");
 
-const includes = (list: unknown, n: number) => Array.isArray(list) && list.includes(n);
+const checked = (message: Message | undefined) => outcome(message) === marker.state;
+const input = (message: Message) => message.type === "user" || message.type === "synthetic";
 
-function released(part: Part, step: Step, diff: Flow["diff"]) {
-  if (part.name !== "workflow" && part.name !== "mcp_opencode_workflow") return false;
-  if (part.state?.status !== "completed") return false;
-  const { input } = part.state;
-  if (typeof input !== "object" || input === null) return false;
-  if ("start" in input && (!diff || diff.added.includes(step.n) || diff.changed.some(({ n }) => n === step.n)))
-    return true;
-  if ("repair" in input && includes(input.repair, step.n)) return true;
-  return step.after.some(
-    (n) => ("done" in input && includes(input.done, n)) || ("skip" in input && includes(input.skip, n)),
+function hold(message: Message) {
+  if (handedOff(message) || outcome(message) === "dismissed") return true;
+  const answers = message.metadata?.answers;
+  if (outcome(message) !== "answered") return false;
+  return (
+    Array.isArray(answers) &&
+    answers.some(
+      (group) =>
+        Array.isArray(group) &&
+        group.some(
+          (answer) => typeof answer === "string" && /^keep open(?:\s+\(recommended\))?$/iu.test(answer.trim()),
+        ),
+    )
   );
 }
 
-function outstanding(flow: Flow | undefined, turn: readonly Message[]) {
-  if (flow?.status !== "active") return [];
-  const { steps } = parse(flow.source);
-  const open = new Set(ready(flow, steps));
-  const decisions = steps.filter((step) => step.owner.kind === "you" && open.has(step.n));
-  if (!decisions.length) return [];
-  const hold = turn.findLastIndex((message) => handedOff(message) || outcome(message) === "dismissed");
-  if (hold < 0 && fromUser(turn[0])) return decisions.map(({ n }) => n);
-  const work = turn.slice(hold + 1).flatMap((message) => message.content ?? []);
-  return decisions.filter((step) => work.some((part) => released(part, step, flow.diff))).map(({ n }) => n);
+function alarm(period: readonly Message[], session: Turn["session"]) {
+  const anchor = session.metadata?.waitInput;
+  const inputs = period.filter(input);
+  if (!inputs.length) return;
+  if (
+    waitInput(anchor) &&
+    inputs.some((message) => message.id === anchor.id && waitAlarm(message.metadata?.automation))
+  )
+    return session.metadata?.lapsed ? "deadline" : undefined;
+  if (inputs.every((message) => waitAlarm(message.metadata?.automation))) return "stale";
 }
 
-const checked = (message: Message | undefined) => outcome(message) === marker.state;
+function work({ flow, lanes }: Turn, jobs: readonly Background[], wait: boolean) {
+  if (flow?.status !== "active") return { unstarted: [], returned: [], decisions: [], running: false };
+  const { steps } = parse(flow.source);
+  const active = new Set(jobs.map((job) => job.childSessionID));
+  const state = phases(flow, steps, ready(flow, steps), (id) => (active.has(id) ? "running" : lanes?.[id]));
+  const open = steps.filter(({ n }) => state[n] === "ready");
+  const running = Object.values(state).includes("running");
+  const returned = steps.filter(({ n }) => state[n] === "returned").map(({ n }) => n);
+  const blocked =
+    open.length === 1 &&
+    (open[0].owner.kind === "self" || open[0].owner.kind === "gate") &&
+    !running &&
+    !returned.length &&
+    (wait || jobs.some((job) => job.kind !== "subagent"));
+  return {
+    unstarted: blocked ? [] : open.filter(({ owner }) => owner.kind !== "you").map(({ n }) => n),
+    decisions: open.filter(({ owner }) => owner.kind === "you").map(({ n }) => n),
+    returned,
+    running,
+  };
+}
 
 export function exempt(session: Turn["session"]) {
-  const state = tag(session.title)?.state;
+  const park = parked(session.metadata);
   return (
     !!session.parentID ||
     session.time?.archived !== undefined ||
-    !!parked(session.metadata) ||
-    state === "closed" ||
-    state === "archived"
+    session.metadata?.closed !== undefined ||
+    !!tag(session.title)?.state ||
+    (!!park && park.wake.kind !== "wait")
   );
 }
 
-export function review({ sessionID, session, messages, background, flow }: Turn): Verdict {
-  if (exempt(session)) return skip;
-  if (background.some((job) => job.kind === "subagent" && job.sessionID === sessionID && job.agent === DECIDER))
-    return skip;
-
+function current({ messages, session }: Turn) {
   const start = messages.findLastIndex((message) => message.type === "idle");
-  if (start < 0 && messages.some((message) => message.type === "compaction")) return skip;
   const period = messages.slice(start + 1);
+  const wake = alarm(period, session);
+  if (wake === "stale") return;
+  if (!wake && start < 0 && period.some((message) => message.type === "compaction") && !period.some(fromUser)) return;
   const turn = period.slice(Math.max(0, period.findLastIndex(fromUser)));
-  const input = turn.findLastIndex((message) => message.type === "user" || message.type === "synthetic");
-  const response = turn.slice(input + 1);
+  const response = turn.slice(turn.findLastIndex(input) + 1);
   const reply = response.findLast((message) => message.type === "assistant");
-  if (!reply || reply.agent !== COLLAB) return skip;
-  if (outcome(turn[input]) === "dismissed" || response.some(handedOff)) return skip;
-  const steps = outstanding(flow, turn);
-  if (!steps.length && !waiting(closing(reply))) return skip;
-  if (!turn.some(checked)) return { action: "nudge", messageID: reply.id, ...(steps.length && { steps }) };
-  return checked(turn[input]) ? { action: "warn", messageID: reply.id } : skip;
+  if (!reply || reply.agent !== COLLAB || response.some(done)) return;
+  const history = messages.slice(Math.max(0, messages.findLastIndex(fromUser)));
+  const held = history.findLastIndex(hold);
+  if (held >= 0 && !history.slice(held + 1).some((message) => input(message) && !checked(message))) return;
+  return { turn, reply, held: held >= 0, deadline: wake === "deadline" };
+}
+
+export function review(info: Turn): Verdict {
+  const { sessionID, session, background } = info;
+  if (exempt(session)) return skip;
+  const response = current(info);
+  if (!response) return skip;
+  const { turn, reply, held, deadline } = response;
+  const jobs = background.filter((job) => job.sessionID === sessionID);
+  const deciding = jobs.some((job) => job.kind === "subagent" && job.agent === DECIDER);
+  const wait = parked(session.metadata)?.wake.kind === "wait";
+  const { unstarted, returned, decisions, running } = work(info, jobs, wait);
+  const steps = held ? [] : decisions;
+  const decision = !held && !deciding && (steps.length || waiting(closing(reply)));
+  if (!unstarted.length && !returned.length && !decision) {
+    if (jobs.length || running || wait) return skip;
+    if (!deadline && (held || info.standby)) return skip;
+  }
+  if (turn.some(checked)) return { action: "warn", messageID: reply.id };
+  return {
+    action: "nudge",
+    messageID: reply.id,
+    ...(steps.length && { steps }),
+    ...(unstarted.length && { ready: unstarted }),
+    ...(returned.length && { returned }),
+  };
 }

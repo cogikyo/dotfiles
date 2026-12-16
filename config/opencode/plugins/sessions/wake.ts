@@ -20,13 +20,13 @@ type Ask = {
   readonly resume?: boolean;
 };
 
-export async function build(
-  { why, next, wake, resume }: Ask,
-  by: string,
-  models: () => Promise<Catalog>,
-): Promise<Park> {
+export async function build({ why, next, wake, resume }: Ask, by: string, models: () => Promise<Catalog>) {
   const reason = why?.trim();
   const step = next?.trim();
+  if (wake?.kind === "wait" && (!reason || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(reason) || Array.from(reason).length > 120))
+    throw new Error(
+      "session_park: give wait a short, nonblank `why` on one line (at most 120 Unicode characters). Put the next action in `next`.",
+    );
   if (!reason || !step || !wake) throw new Error("session_park: pass why, next, and wake, or clear: true");
   const settled = settle(wake);
   if (settled.kind === "usage") {
@@ -45,13 +45,13 @@ export async function build(
     why: reason,
     next: step,
     wake: settled,
-    resume: resume ?? (settled.kind === "usage" || settled.kind === "council"),
+    resume: settled.kind === "wait" || (resume ?? (settled.kind === "usage" || settled.kind === "council")),
     at: Date.now(),
     by,
   };
 }
 
-function settle(wake: typeof Asked.Type): Wake {
+function settle(wake: typeof Asked.Type): Exclude<Wake, { kind: "wait" }> | { kind: "wait"; at: number } {
   if (wake.kind === "usage" && !usageProvider(wake.provider))
     throw new Error(`session_park: no usage provider "${wake.provider}"`);
   if (wake.kind === "council") {
@@ -61,11 +61,16 @@ function settle(wake: typeof Asked.Type): Wake {
   if (wake.kind === "dependency") {
     const on = wake.on.trim();
     if (!on) throw new Error("session_park: a dependency wake needs `on`, the condition it waits for");
-    return { kind: "dependency", on };
+    return { kind: wake.kind, on };
   }
-  if (wake.kind !== "time" && wake.kind !== "soak") return wake;
-  const at = typeof wake.at === "number" ? wake.at : Date.parse(wake.at);
-  if (!Number.isFinite(at)) throw new Error(`session_park: wake.at "${wake.at}" is not an ISO time or ms epoch`);
+  if (wake.kind !== "time" && wake.kind !== "soak" && wake.kind !== "wait") return wake;
+  const now = Date.now();
+  const value = wake.at ?? now + 30 * 60_000;
+  const at = typeof value === "number" ? value : Date.parse(value);
+  if (!Number.isFinite(at) || (wake.kind === "wait" && !Number.isFinite(new Date(at).getTime())))
+    throw new Error(`session_park: wake.at "${value}" is not an ISO time or ms epoch`);
+  if (wake.kind === "wait" && at < now + 60_000)
+    throw new Error("session_park: set `wake.at` at least one minute from now or omit it for a 30-minute wait");
   return { kind: wake.kind, at };
 }
 
@@ -119,6 +124,8 @@ async function judge(
   switch (wake.kind) {
     case "manual":
       return { due: false, because: "manual: ready to revisit" };
+    case "wait":
+      return { due: false, because: label(wake) };
     case "dependency":
       return { due: false, because: `waiting for confirmation: ${wake.on}` };
     case "work":

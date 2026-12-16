@@ -152,13 +152,19 @@ A call with more than 2 questions fails with `Ask at most 2 questions per turn` 
 A refused call leaves the queued set, so it never opens a form.
 Wrap built-in tools that open forms through the Effect API to keep the calling fiber's location; promise-API `editor.update` drops `form.created`'s location, so the popup never appears.
 
-Without a queued form, the idle hook checks Collab's closing text and the active workflow's ready `you` steps independently.
-Even a plain status update can trigger an `Ask check` for an outstanding review.
+Without a queued form, the idle hook checks ordinary Collab tasks for an unexplained stop, even after a commit or workflow end.
+A running job, active lane or [work wait](#parking) does not excuse independent work, returned results or an outstanding ask.
+A wait or non-subagent job can account for a lone ready `self` or `gate` step when no lane is running or has returned.
+The `Ask check` lists unstarted steps, returned results and ready `you` steps separately.
+
+Only an assigned Owner can stand by between assignments awaiting mail or PM work.
+`sessions/roles.ts` validates the assignment against the session ID, and the Drive RPC must confirm Drive is on for that same root.
+The title does not count. Standby alone cannot excuse ready work, returned results, an elapsed wait or a request for user input.
+
 The hook admits one internal correction with `resume: false`: the runner reads it before going idle, without a separate wake.
-A new user message or form answer allows another check, even within the same execution.
+A new user message or form answer allows another check, even within the same execution; an automation prompt does not.
 An answer does not settle a workflow step.
-On background wakes, only newly released decisions trigger a workflow check.
-Collab must ask a specific question, continue approved work, or finish.
+Dismissals and `Keep open` protect the held decision without parking the session or suppressing later checks for independent work or a matching deadline.
 If the handoff still looks unresolved after the correction, the plugin logs a warning instead of retrying.
 
 `question/tui.ts` reports keypresses and pastes in a focused question form through `question.typed` RPC, at most once a second per session.
@@ -923,6 +929,7 @@ type Park = {
 
 type Wake =
   | { kind: "manual" }
+  | { kind: "wait"; at: number; timer: string; lapses: number }
   | { kind: "time"; at: number } // ms epoch
   | { kind: "soak"; at: number } // ms epoch
   | { kind: "usage"; provider: string }
@@ -939,18 +946,27 @@ type Wake =
 `sessions/park.ts` owns the record and wake schemas, wake glyphs and tones, list labels, and context line; `sessions/wake.ts` builds records and judges wakes.
 Each metadata update replaces the whole map, so writers spread it (`{ ...metadata, park }`), as `lanes/server.ts` does.
 
-`tools.opencode.session_park` takes `{ sessionID?, why?, next?, wake?, resume?, clear?: true }` and returns `{ sessionID, park? }`; `sessionID` defaults to the caller.
-A set needs `why`, `next`, and `wake` and replaces any earlier park; they are optional only because `clear: true` shares the input.
+`tools.opencode.session_park` takes `{ sessionID?, why?, next?, wake?, resume?, clear?: true }` and returns `{ sessionID, park?, receipt? }`; `sessionID` defaults to the caller.
+A set needs `why`, `next`, and `wake`; only `clear: true` can omit them.
 Clearing an unparked session writes nothing.
-The tool accepts `time.at` and `soak.at` as ISO strings or ms and stores them as ms.
-`resume` defaults to true for `usage` and `council`, false otherwise.
+The tool accepts `at` as an ISO string or epoch ms and stores it as ms.
+`resume` is always true for `wait` and defaults to true for `usage` and `council`, false otherwise.
 It rejects an unknown usage provider ID or one with no weekly window, a council seat that is not an available chat `provider/model` ref, a blank `dependency.on`, and a `blocked.on` that is not another existing top-level session or is flagged `REFUSALS`.
 Only top-level sessions can call it or be parked; it refuses closed, archived, and research sessions, and other sessions flagged `REFUSALS`.
+
+Only Collab can set a `wait` on its own session, and it cannot replace a deliberate park.
+Explicit peer holds keep their requested wake condition, such as `blocked` or `dependency`.
+`sessions/wait.ts` schedules one native alarm at the requested time (at least one minute ahead) or in 30 minutes by default.
+The `Waiting` receipt and context line give the reason, recheck time and next step.
+Earlier input, including a failed job or mail, clears the wait for reassessment and takes priority over a simultaneous alarm.
+Collab ignores stale alarms. An internal `Ask check` does not reset the count.
+After three consecutive alarms the tool refuses another wait and directs Collab to `question` if still blocked.
 
 `tools.opencode.parked` takes `{ kind?, due? }` and returns `{ rows }`, each `{ id, title, directory, park, due, because }`, where `because` is one line PM can relay.
 It skips sessions with a tag state or the `REFUSALS` flag.
 Due rules by kind:
 
+- **wait:** never due here; PM skips these.
 - **manual**, **dependency**, and **backburner:** never due; PM follows the [park skill](../skills/orchestration/park/SKILL.md#pm) to decide when to bring them back.
 - **work** and **personal:** never due; PM waits for Cullyn to say he's back on paid work or on personal time, matching any narrower scope in `why`.
 - **time** and **soak:** due once `wake.at` has passed; soak marks a wait for data to build up before a measurement.
@@ -964,12 +980,12 @@ Due rules by kind:
 - **check:** never due here; `because` says PM must run the command.
 
 A user message without `metadata.automation`, including `/regroup`, clears only that session's park.
-Mail clears it only from the `wake.on` session of a `blocked` park.
+Mail clears a deliberate park only if its kind is `blocked` and the sender matches `wake.on`.
 A fork drops `park` from the new session.
 PM clears the park with `session_park` when it wakes a session, then mails it to do `next` with `resume`, or to raise `next` to Cullyn as a question form without it.
 PM wakes matching focus holds only with `resume: true` and an approved `next`.
 It leaves the rest parked and brings them to Cullyn once as a group.
-While `park` is set, the session's system context carries one Parked line with `why`, a short phrase for the wake, such as "Cullyn's word" or "openai headroom", and `next`.
+For parks other than `wait`, the session's system context carries one Parked line with `why`, a short phrase for the wake, such as "Cullyn's word" or "openai headroom", and `next`.
 The line tells the session to stay parked and handle mail without resuming the work.
 
 Open and Recent sort sessions without a tag state into groups; the first match wins:
@@ -978,7 +994,8 @@ Open and Recent sort sessions without a tag state into groups; the first match w
 - **Running:** mid-turn, or with a child mid-turn.
 - **Waiting:** in Open only, a session parked for desktop QA (`qa · desk`) keeps its monitor icon and park search terms.
 - **Parked:** all other parks, including desktop QA in Recent. The wake icon and its color indicate the kind, and search matches `why`.
-  - Search also matches the kind label: manual, until <date>, soak · until <date>, usage · <provider>, council, blocked · <peer title>, qa · <device>, check, dependency · <on>, work, personal, or backburner.
+  - Work waits show a shortened reason and local recheck time, with a weekday or date for later days.
+  - Search also matches the kind label: manual, rechecks <time> or on any result, until <date>, soak · until <date>, usage · <provider>, council, blocked · <peer title>, qa · <device>, check, dependency · <on>, work, personal, or backburner.
 - **Waiting:** a ready `you` step in an active workflow, marked `◆` in the gutter where a form shows `?` or `!`.
 - **Idle:** updated within 7 days; footers lead with "workflow 3/7" for an unfinished stored workflow.
 - **Stale:** updated more than 7 days ago; PM re-evaluates or respawns these by hand.

@@ -5,7 +5,7 @@ import { desks, show, type Desks } from "../hyprd/open.ts";
 import { colors, pressure } from "../statusline/palette.ts";
 import { flows } from "./flows.ts";
 import { browse, links } from "./links.ts";
-import { glyph, label, parked, tone, type Park } from "./park.ts";
+import { glyph, label, parked, tone, waitLabel, type Park } from "./park.ts";
 import { pending } from "./pending.ts";
 import {
   inbox,
@@ -253,17 +253,21 @@ export async function open(picker: Picker, kind: Kind) {
     const option = (
       category: string,
       session: Session,
-      more: Partial<Pick<Footer, "footerColor" | "step" | "tag">> & { mark?: string; search?: string } = {},
+      more: Partial<Pick<Footer, "footerColor" | "step" | "tag">> & {
+        mark?: string;
+        search?: string;
+        wait?: string;
+      } = {},
     ): Option<string> => {
       const note: Footer = here ? local(context, session) : place(context, session, count(session.id));
       return {
         ...row(context, session, session.id === current, {
-          footer: more.mark ? `${more.mark} · ${note.footer}` : note.footer,
-          waiting: note.waiting,
+          footer: more.wait ?? (more.mark ? `${more.mark} · ${note.footer}` : note.footer),
+          waiting: !!more.wait || note.waiting,
           footerColor: more.footerColor,
           step: more.step,
           tag: more.tag,
-          searchText: [category, more.search, note.searchText].filter(Boolean).join(" "),
+          searchText: [category, more.search, more.wait && note.footer, note.searchText].filter(Boolean).join(" "),
         }),
         category,
       };
@@ -284,6 +288,7 @@ export async function open(picker: Picker, kind: Kind) {
         if (park && (group === "Parked" || (group === "Waiting" && !needs(session.id)))) {
           return {
             tag: { text: glyph(park.wake), color: colors[tone[park.wake.kind]] },
+            wait: park.wake.kind === "wait" ? waitLabel(park.why, park.wake.at, context.renderer.width) : undefined,
             search: search(session.id, park),
           };
         }

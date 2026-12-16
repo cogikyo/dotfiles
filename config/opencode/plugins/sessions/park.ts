@@ -1,6 +1,12 @@
 import { Schema } from "effect";
 
 const Manual = Schema.Struct({ kind: Schema.Literal("manual") });
+const Wait = Schema.Struct({
+  kind: Schema.Literal("wait"),
+  at: Schema.Finite,
+  timer: Schema.String,
+  lapses: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
 const Time = Schema.Struct({ kind: Schema.Literal("time"), at: Schema.Finite });
 const Soak = Schema.Struct({ kind: Schema.Literal("soak"), at: Schema.Finite });
 const Usage = Schema.Struct({ kind: Schema.Literal("usage"), provider: Schema.String });
@@ -19,6 +25,7 @@ const Backburner = Schema.Struct({ kind: Schema.Literal("backburner") });
 
 export const kinds = [
   "manual",
+  "wait",
   "time",
   "soak",
   "usage",
@@ -34,6 +41,7 @@ export const kinds = [
 
 export const Wake = Schema.Union([
   Manual,
+  Wait,
   Time,
   Soak,
   Usage,
@@ -50,6 +58,7 @@ export type Wake = typeof Wake.Type;
 
 export const tone = {
   manual: "brightBlue",
+  wait: "sky",
   time: "yellow",
   soak: "blue",
   usage: "green",
@@ -65,6 +74,7 @@ export const tone = {
 
 const glyphs: Record<Wake["kind"], string> = {
   manual: "\u{f03e6}",
+  wait: "\u{f051b}",
   time: "\u{f0150}",
   soak: "\u{f051f}",
   usage: "\u{f029a}",
@@ -84,6 +94,7 @@ const At = Schema.Union([Schema.Finite, Schema.String]);
 
 export const Asked = Schema.Union([
   Manual,
+  Schema.Struct({ kind: Schema.Literal("wait"), at: Schema.optional(At) }),
   Schema.Struct({ kind: Schema.Literal("time"), at: At }),
   Schema.Struct({ kind: Schema.Literal("soak"), at: At }),
   Usage,
@@ -114,6 +125,10 @@ export function parked(metadata?: Readonly<Record<string, unknown>> | null): Par
   return valid(park) ? park : undefined;
 }
 
+export const waitName = "Collab wait recheck";
+export const waitAlarm = Schema.is(Schema.Struct({ name: Schema.Literal(waitName), id: Schema.String }));
+export const waitInput = Schema.is(Schema.Struct({ id: Schema.String, notice: Schema.optional(Schema.String) }));
+
 const DAY = 24 * 60 * 60_000;
 
 export function when(at: number, now = Date.now()) {
@@ -126,10 +141,24 @@ export function when(at: number, now = Date.now()) {
   });
 }
 
+function clock(at: number) {
+  const date = new Date(at);
+  const now = new Date();
+  return date.toDateString() === now.toDateString() ? date.toTimeString().slice(0, 5) : when(at, now.getTime());
+}
+
+export function waitLabel(why: string, at: number, width: number) {
+  const suffix = ` · ${clock(at)}`;
+  const room = Math.max(1, Math.min(30, Math.floor(width / 2) - 4 - Bun.stringWidth(suffix)));
+  return Bun.sliceAnsi(why, 0, room, "…") + suffix;
+}
+
 export function label(wake: Wake, peer?: string) {
   switch (wake.kind) {
     case "manual":
       return "manual";
+    case "wait":
+      return `rechecks ${clock(wake.at)} or on any result`;
     case "time":
       return `until ${when(wake.at)}`;
     case "soak":
@@ -153,7 +182,7 @@ export function label(wake: Wake, peer?: string) {
   }
 }
 
-function wakes(wake: Wake) {
+function wakes(wake: Exclude<Wake, { kind: "wait" }>) {
   switch (wake.kind) {
     case "manual":
       return "Cullyn's word";
@@ -183,4 +212,6 @@ function wakes(wake: Wake) {
 }
 
 export const line = (park: Park) =>
-  `Parked: ${park.why} · wakes on ${wakes(park.wake)} · next: ${park.next}. Stay parked; handle mail without resuming the work.`;
+  park.wake.kind === "wait"
+    ? `Waiting: ${park.why} · ${label(park.wake)} · next: ${park.next}`
+    : `Parked: ${park.why} · wakes on ${wakes(park.wake)} · next: ${park.next}. Stay parked; handle mail without resuming the work.`;

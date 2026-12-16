@@ -1,10 +1,15 @@
 import { Plugin } from "@opencode/plugin/effect";
-import type { Session } from "@opencode/schema/session";
+import { Goal } from "@opencode/schema/goal";
+import { Session } from "@opencode/schema/session";
 import type { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Effect, Exit, Option, Predicate, Schema, Scope } from "effect";
+import { api as drive } from "../drive/rpc.ts";
 import * as store from "../mail/store.ts";
+import { recover } from "../sessions/roles.ts";
+import { fact, type Lane } from "../workflow/progress.ts";
 import { api as workflow } from "../workflow/rpc.ts";
+import type { Flow } from "../workflow/state.ts";
 import { asked } from "./asked.ts";
 import { exempt, marker, review, type Turn } from "./check.ts";
 import { api } from "./rpc.ts";
@@ -21,13 +26,16 @@ const DISMISSED =
   "The user closed the form without answering; no answer was recorded, and none is promised in chat. Do not re-ask on this alone. If they return to the decision or later work still waits on it, ask or decide as usual, unless they declined, deferred, or chose to answer in chat. A dismissed live-check verdict still waits for their chat reply.";
 
 const CHECK = [
-  "Ask check: before going idle, check your last reply and any ready `you` steps in the active workflow. A status or workflow marker cannot replace a question.",
-  "- Handle newer input first. Honor answers, dismissals, declines, deferrals, chat choices, and manual handoffs without asking again. A dismissed live-check verdict waits for chat.",
+  "Ask check: a status update, commit or ended workflow is not a handoff. Resolve the next step now.",
+  "- Handle newer input first. Honor answers, dismissals, declines, deferrals, chat choices, manual handoffs and /goal holds. A new result or deadline does not reopen a held decision. Never repeat an offer or request. A dismissed live-check verdict waits for chat.",
   "- Check what still needs an answer. A form answer settles only what it covers. Ready for a live check is not its verdict.",
-  "- If nothing needs the user, continue approved work or finish without asking. Update the workflow to match.",
+  "- Continue already-approved work now, including independent steps and post-commit work. Check returned results before updating the workflow. Do not relaunch jobs.",
+  '- Short running jobs that report back here need no extra alarm. For a longer or external wait, call `session_park` with `why`, `next` and `wake: {kind: "wait"}`. Set `wake.at` if known; otherwise it rechecks in 30 minutes or on any result. Relay the receipt. Do not poll or schedule a second alarm. After the third timeout ask via `question` only if still blocked.',
+  "- An explicit peer-control hold needs `blocked`, `dependency` or the requested deliberate park, not a wait alarm. Only an assigned Owner with Drive on may stand by indefinitely for future mail or PM work.",
+  "- If finished, run `done` under the Finishing rules. Do not reopen a settled decision or offer closure during a hold.",
   "- Otherwise, if the decision meets a `verify/decide` trigger and a packet would help, launch the decider; your drive line and approval limits still apply.",
   "- Otherwise, call `question` now, including for review of finished work or confirmation they reviewed it. Make the question answerable days later: name what to review, where to find it, and what the answer decides. Use `terminal` for a step that needs their keyboard.",
-  "This internal check approves nothing. Do not ask for permission just to continue approved work.",
+  "This internal check and automation wakes authorize nothing. Do not ask for permission just to continue approved work.",
 ].join("\n");
 
 const inbox = "SELECT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1) AS pending";
@@ -141,10 +149,37 @@ const hasRecommended = (messages: readonly SessionMessage.Info[]) =>
 
 const queued = new Map<string, Queued>();
 
+const progress = (ctx: Plugin.Context, flow?: Flow) =>
+  Effect.gen(function* () {
+    const lanes: Record<string, Lane> = {};
+    if (flow?.status !== "active") return lanes;
+    for (const [sessionID, n] of Object.entries(flow.links)) {
+      if (flow.marks[n]) continue;
+      const child = yield* ctx.session.get({ sessionID: Session.ID.make(sessionID) }).pipe(Effect.option);
+      if (Option.isNone(child)) continue;
+      const { time, outcome } = child.value;
+      const state = fact({
+        time: {
+          busy: time.busy && DateTime.toEpochMillis(time.busy),
+          idle: time.idle && DateTime.toEpochMillis(time.idle),
+        },
+        outcome,
+      });
+      if (state) lanes[sessionID] = state.lane;
+    }
+    return lanes;
+  });
+
 const check = (ctx: Plugin.Context, file: string, session: Session.Info, background: Turn["background"]) =>
   Effect.gen(function* () {
     if (exempt(session)) return;
     const sessionID = session.id;
+    const goal = yield* ctx.rpc(Goal.Definition).get({ sessionID });
+    if (
+      goal &&
+      (goal.status === "active" || !session.time.busy || goal.updatedAt >= DateTime.toEpochMillis(session.time.busy))
+    )
+      return;
     const messages = yield* ctx.session.context({ sessionID }).pipe(Effect.orDie);
     const state = yield* Effect.suspend(() => ctx.rpc(workflow).state({ sessionID })).pipe(
       Effect.catchCause((cause) =>
@@ -153,15 +188,32 @@ const check = (ctx: Plugin.Context, file: string, session: Session.Info, backgro
           : Effect.logError("question: workflow state failed", cause).pipe(Effect.as(undefined)),
       ),
     );
-    const verdict = review({ sessionID, session, messages, background, flow: state?.flow });
-    if (verdict.action === "skip") return;
+    const lanes = yield* progress(ctx, state?.flow);
+    const standby =
+      recover(session)?.role === "owner" &&
+      (yield* Effect.suspend(() => ctx.rpc(drive).state({ sessionID })).pipe(
+        Effect.map((status) => status.root === sessionID && status.on),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("question: Drive unavailable; no Owner standby", cause).pipe(Effect.as(false)),
+        ),
+      ));
+    const verdict = review({ sessionID, session, messages, background, flow: state?.flow, lanes, standby });
+    if (verdict.action === "skip" || (yield* pending(file, sessionID))) return;
     const { messageID } = verdict;
     if (verdict.action === "warn")
-      return yield* Effect.logWarning("question: unresolved handoff after its check", { sessionID, messageID });
-    if (yield* pending(file, sessionID)) return;
+      return yield* Effect.logWarning("question: Idle failure after handoff check", { sessionID, messageID });
     yield* ctx.session.synthetic({
       sessionID,
-      text: verdict.steps ? `Ready \`you\` steps: ${verdict.steps.join(", ")}.\n${CHECK}` : CHECK,
+      text: [
+        verdict.ready && `Ready unstarted steps: ${verdict.ready.join(", ")}.`,
+        verdict.returned && `Returned results to check: ${verdict.returned.join(", ")}.`,
+        verdict.steps && `Ready \`you\` steps: ${verdict.steps.join(", ")}.`,
+        CHECK,
+      ]
+        .filter(Boolean)
+        .join("\n"),
       description: "Ask check",
       metadata: { ...marker, messageID },
       resume: false,

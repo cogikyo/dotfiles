@@ -80,6 +80,7 @@ describe("sessions/park glyph and tone", () => {
   test("every wake kind has a glyph and valid palette color, with phone variant for qa", () => {
     const samples: Record<Wake["kind"], Wake> = {
       manual: { kind: "manual" },
+      wait: { kind: "wait", at: 1, timer: "aut_1", lapses: 0 },
       time: { kind: "time", at: 1 },
       soak: { kind: "soak", at: 1 },
       usage: { kind: "usage", provider: "openai" },

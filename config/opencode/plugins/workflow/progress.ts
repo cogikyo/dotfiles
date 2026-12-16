@@ -61,7 +61,13 @@ export function occupant(
 // A shutdown writes no idle marker, so a busy mark from before this process started is stale.
 const boot = performance.timeOrigin;
 
-export function fact({ time, outcome, metadata }: Info): Child | undefined {
+export function fact({
+  time,
+  outcome,
+  metadata,
+}: Pick<Info, "outcome" | "metadata"> & {
+  time: Pick<Info["time"], "busy" | "idle">;
+}): Child | undefined {
   const name = typeof metadata?.lane === "string" ? metadata.lane : undefined;
   if (time.busy !== undefined && time.busy >= boot && time.busy > (time.idle ?? -1)) return { lane: "running", name };
   if (outcome) return { lane: "idle", name };

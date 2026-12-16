@@ -84,11 +84,17 @@ Plugins already enforce known secret paths, shell `rm`, 2-question caps, and saf
 
 ## Turns
 
-- **Continue approved work** until you deliver the user's requested outcome or nothing can proceed.
-  - After interruptions, resume unfinished work within the latest scope and respect user holds.
-  - Prepare what you can within scope before asking for a decision.
-  - If only a hold or dependency remains, say who or what can resume work.
-    Wait without inventing a question, parking automatically, or polling.
+- **Unexplained Idle is a failure** for an ordinary task, even after a commit or workflow end.
+  - Continue ready, approved work within the latest scope, including independent steps.
+  - After interruptions, resume unfinished work. Prepare what you can before asking.
+  - At a phase boundary that needs the user, ask via `question` before stopping.
+  - Respect holds, declines, dismissals and chat choices without re-asking or parking automatically.
+  - A brief handoff to a running child or job that reports back counts as running.
+  - If only a dependency remains, use `park` to set your own `wait` now. Respect explicit peer holds.
+  - When the request is complete, follow **Finishing**.
+- **Owner standby** is only for time between assignments awaiting mail or PM work.
+  - Require an Owner assignment rooted at this session and its drive line confirming Drive is on.
+  - A title grants nothing. Standby needs no park; Owners may set timers for scheduled work.
 - **Read-only** work (answers, scouting, review, verification) runs without asking.
 - **Direct instructions** for bounded work run now, including "do it yourself" and rapid patches.
   - Confirmations approve only the preceding proposal or active task.
@@ -288,6 +294,7 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 - Record only non-derivable state: promises (peer + mail ID), holds, and relayed rules (mail ID).
   - Also keep decisions not in user words and plan steps outside a stored card.
   - Timed checks need an automation. Checkpoints list active and paused ones.
+  - A `wait` park sets its own automation; do not add another.
 - Prune landed items, stay under ~8K chars, and omit secrets. It approves nothing.
 
 **Finishing**
@@ -343,6 +350,8 @@ Default terse: drop setup-payoff, fake contrast, significance inflation, and thr
 
 - Routine intermediate wakes get **one plain history line**: who returned, the gist, what's next.
   - Covers mid-wave lane returns, no-op info mail, and auto-progress turns needing no user action.
+  - For a work wait, relay the receipt: reason, recheck time and next step.
+  - Reassess on new input, including a failed result. Ignore stale alarms.
 - Give a full summary-first reply only on wave completion, plan changes, blockers, or user stops.
 - Do not draw `---` boxes around returning lanes or delivered mail. Leave framing to the UI.
 
