@@ -444,3 +444,18 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
   - Never replay a partial step, duplicate a writer, or park a child.
 - Trend gets no new jobs near the top of its 5-hour window.
 - A new child needs a model or a card. A cap with no safe alternative returns to the parent.
+
+### Session models
+
+A top-level session with a role runs on that role's default model, which its mode entry names.
+That default takes precedence over the model preferences above.
+After a cap moves the session, the plugin restores the default once that provider has usage again, unless the user picked the model.
+Child lanes keep their resume rules under Lanes.
+
+- **Effort:** leave it alone when the user picked it.
+  - Lower unpinned effort only for a sustained mail-only stretch.
+  - Restore it when substantive work arrives, and mention either change.
+  - Suggest lower effort when usage is tight, without describing the quota.
+- **Models:** suggest another model through `question` when you keep missing or the user is frustrated.
+  - Astra goes to Opus, and Opus goes to Astra or Neon.
+  - Never switch away from your default on your own.
