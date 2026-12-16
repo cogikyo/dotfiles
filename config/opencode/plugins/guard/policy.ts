@@ -1036,11 +1036,6 @@ function exempt(words: string[], at: number) {
   );
 }
 
-// The sessions plugin's role RPC compares the current title and assignment before it writes.
-function setsRole([api, method, route]: string[]) {
-  return api === "api" && method?.toLowerCase() === "post" && /^\/api\/rpc\/sessions\/setRole(\?|$)/u.test(route ?? "");
-}
-
 export function inspect(source: string, agent: string | undefined, workdir: string) {
   const owner = owners.has(agent ?? "");
   const launched = launches(source, workdir, {}, !owner);
@@ -1079,13 +1074,9 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
       "Go's build and module caches are already set and writable, so leave `GOCACHE` and `GOMODCACHE` as they are and don't move them through `XDG_CACHE_HOME`; a per-task cache makes every build start cold",
     );
   }
-  if (
-    commands.some(
-      ([name, ...args]) => (name === "opencode" || name === "opencode-v2") && args.includes("api") && !setsRole(args),
-    )
-  ) {
+  if (commands.some(([name, ...args]) => (name === "opencode" || name === "opencode-v2") && args.includes("api"))) {
     found.add(
-      "agents must not call the OpenCode server API; `opencode api` is disabled in the shell except `post /api/rpc/sessions/setRole`; to create a session the user asked for, call `tools.opencode.session_create` through `execute`",
+      "agents must not call the OpenCode server API; `opencode api` is disabled in the shell; to create a session the user asked for, call `tools.opencode.session_create` through `execute`, and to assign, change, or clear a session role, call `tools.opencode.session_role`",
     );
   }
   const args = commands.flatMap(([, ...rest]) => rest);

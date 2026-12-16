@@ -628,7 +628,7 @@ Shell matching is text-only, after decoding `%XX` escapes and dropping quotes an
 The read routes, `oauth/usage` and `rate-limit-reset-credits` without `/consume`, stay allowed.
 For every agent, it denies shell assignments of `GOCACHE` or `GOMODCACHE`, or of `XDG_CACHE_HOME` on a `go` command, since a per-task Go cache starts every build cold.
 For every agent and tool, it rejects inputs naming nonexistent default XDG user dirs relocated by `user-dirs.dirs`, except fields used to find or fix stale references and `subagent` prompts, and lists the configured dirs in the denial.
-Use `x` for X search, `tools.opencode.sessions` inside `execute` for history, and `session_create` for new sessions.
+Use `x` for X search, `tools.opencode.sessions` inside `execute` for history, `session_create` for new sessions, and `session_role` for session roles.
 Prefer `workdir`; V2 resolves each remaining `cd` argument against it, so chained relative changes can cause false external-directory prompts.
 The `context`, `compaction`, and `generate` hooks describe parallel calls and the single zsh shell environment, including temporary files under `/tmp/opencode/` and deletion through `trash -- <path>`.
 
@@ -909,6 +909,15 @@ A newer event invalidates the retry, even if the title looks unchanged.
 `sessions/server.ts` also exposes `tools.opencode.session_model` to switch a top-level session's stored model to a `provider/model#variant` ref.
 It validates the ref against available models and starts no turn; send mail to wake the session.
 Only top-level sessions can call it; it refuses child sessions and other sessions flagged `REFUSALS`.
+
+PMs and Owners use `tools.opencode.session_role` to assign, change, or clear the role of a top-level session, including their own.
+It takes `{ sessionID, role, term?, scope? }`, where `role` is `owner`, `coordinator`, `contributor`, or `null` to clear.
+`contributor` requires `term` (`task` or `ongoing`) and other roles reject it; `scope` is required unless clearing.
+It returns `{ sessionID, role, term?, scope?, title, renamed }`.
+Like `/role`, it checks the title and role again right before saving and fails as stale if either changed.
+A title that doesn't match the role's naming is renamed, and `renamed` reports it; clearing keeps the title.
+It never changes Drive.
+Only top-level sessions outside automation runs can call it; it refuses child, closed, archived, and research sessions, and other sessions flagged `REFUSALS`.
 
 The `sessions` RPC's `models` method returns the `picks` from `sessions/picks.ts` with default `variant` and `variants` from the model list, leaving out a pick whose default is unlisted or that has more than eight variants.
 Each pick's `label` is its short label from `picks`.

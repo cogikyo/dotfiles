@@ -1,26 +1,37 @@
 import { expect, test } from "bun:test";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
+import { gemini } from "../agy/schema.ts";
 import { active, icon, propose, recover, roles } from "./roles.ts";
 import type { api, RoleResult } from "./rpc.ts";
 import plugin from "./server.ts";
 
 type Change = StandardSchemaV1.InferOutput<typeof api.methods.setRole.input>;
 type Save = (change: Change) => Promise<RoleResult>;
+type Session = {
+  id: string;
+  title?: string;
+  time: { archived?: number };
+  parentID?: string;
+  metadata: Record<string, unknown>;
+};
+type Tool = {
+  name: string;
+  input: Schema.Decoder<object>;
+  output: Schema.Top;
+  execute: (input: object, context: object) => Promise<{ content: string; output: Record<string, unknown> }>;
+};
 const sessionID = "ses_here";
 const title = "Plain Notes";
 const owner = propose(sessionID, "owner", title);
 const coordinator = propose(sessionID, "coordinator", title);
 const change: Change = { sessionID, title, current: null, next: owner, enableDrive: true };
 
-async function harness() {
-  const session = {
-    id: sessionID,
-    title,
-    time: {} as { archived?: number },
-    parentID: undefined as string | undefined,
-    metadata: { other: true } as Record<string, unknown>,
-  };
+async function harness(...others: Session[]) {
+  const session: Session = { id: sessionID, title, time: {}, metadata: { other: true } };
+  const sessions = new Map([session, ...others].map((entry) => [entry.id, entry]));
+  const stored = (id: string) => sessions.get(id) ?? session;
+  const tools = new Map<string, Tool>();
   const calls: string[] = [];
   const failure = { update: false, drive: false };
   let save!: Save;
@@ -42,22 +53,41 @@ async function harness() {
       },
     ),
     session: {
-      get: async () => session,
-      update: async (input: { title?: string; metadata: Record<string, unknown> }) => {
+      get: async ({ sessionID: id }: { sessionID: string }) => {
+        const found = stored(id);
+        return { ...found, time: { ...found.time }, metadata: { ...found.metadata } };
+      },
+      update: async (input: { sessionID: string; title?: string; metadata: Record<string, unknown> }) => {
         calls.push("update");
-        if (input.title !== undefined) session.title = input.title;
+        const found = stored(input.sessionID);
+        if (input.title !== undefined) found.title = input.title;
         if (failure.update) throw new Error("Metadata write failed");
-        session.metadata = input.metadata;
+        found.metadata = input.metadata;
       },
       hook: async () => {},
     },
-    tool: { transform: async () => {} },
+    tool: {
+      transform: async (fn: (editor: { add: (def: Tool) => void }) => void) =>
+        fn({ add: (def) => tools.set(def.name, def) }),
+    },
     event: { async *subscribe() {} },
   };
   const close = await Effect.runPromise(Effect.promise(() => Promise.resolve(plugin.setup(ctx as never))));
+  const tool = tools.get("session_role")!;
   return {
     save,
+    tool,
+    role: async (input: object, caller = sessionID, context: object = {}) => {
+      const result = await tool.execute(Schema.decodeUnknownSync(tool.input)(input), {
+        sessionID: caller,
+        agent: "collab",
+        ...context,
+      });
+      expect(Schema.is(tool.output)(result.output)).toBe(true);
+      return result;
+    },
     session,
+    stored,
     calls,
     failure,
     [Symbol.asyncDispose]: async () => {
@@ -144,4 +174,117 @@ test("a partial title update stops before Drive, a lost Drive reply leaves the r
   expect(await h.save({ ...change, title: h.session.title })).toBe("uncertain");
   expect(recover(h.session)).toEqual(owner);
   expect(h.calls).toEqual(["update", "update", "drive"]);
+});
+
+const peer = (id: string, label: string, extra: Partial<Session> = {}): Session => ({
+  id,
+  title: label,
+  time: {},
+  metadata: {},
+  ...extra,
+});
+
+const clear = (target: string) => ({ sessionID: target, role: null });
+
+async function refusal(work: Promise<unknown>) {
+  try {
+    await work;
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+test("session_role assigns, changes the term and clears another root without touching Drive", async () => {
+  await using h = await harness(peer("ses_peer", "Release Work"));
+  const task = await h.role({ sessionID: "ses_peer", role: "contributor", term: "task", scope: "Release Work" });
+  expect(task.output).toEqual({
+    sessionID: "ses_peer",
+    role: "contributor",
+    term: "task",
+    scope: "Release Work",
+    title: "Release Work",
+    renamed: false,
+  });
+  expect(recover(h.stored("ses_peer"))).toEqual(propose("ses_peer", "task", "Release Work"));
+  const ongoing = await h.role({ sessionID: "ses_peer", role: "contributor", term: "ongoing", scope: "Release Work" });
+  expect(ongoing.output).toMatchObject({ term: "ongoing", title: "RELEASE WORK", renamed: true });
+  expect(h.stored("ses_peer").title).toBe("RELEASE WORK");
+  const cleared = await h.role({ sessionID: "ses_peer", role: null });
+  expect(cleared.output).toEqual({ sessionID: "ses_peer", role: null, title: "RELEASE WORK", renamed: false });
+  expect(cleared.content).toStartWith("Cleared the role");
+  expect(h.stored("ses_peer").metadata).toEqual({});
+  expect(h.calls).toEqual(["update", "update", "update"]);
+});
+
+test("session_role renames a mismatched title by the naming rule, repeats write nothing and Drive stays off", async () => {
+  await using h = await harness();
+  const first = await h.role({ sessionID, role: "owner", scope: title });
+  expect(first.output).toEqual({ sessionID, role: "owner", scope: title, title: "PLAINNOTES", renamed: true });
+  expect(first.content).toContain("renamed to: PLAINNOTES");
+  const repeat = await h.role({ sessionID, role: "owner", scope: title });
+  expect(repeat.output).toMatchObject({ title: "PLAINNOTES", renamed: false });
+  expect(h.calls).toEqual(["update"]);
+  const pm = await h.role({ sessionID, role: "coordinator", scope: "Release PM" });
+  expect(pm.output).toMatchObject({ role: "coordinator", scope: "Release", title: "RELEASE PM", renamed: true });
+  expect(h.session.metadata).toEqual({ other: true, sessionRole: propose(sessionID, "coordinator", "Release") });
+  expect(h.calls).toEqual(["update", "update"]);
+});
+
+test("session_role compares and sets, so a change between its read and write is stale", async () => {
+  await using h = await harness();
+  const [won, lost] = await Promise.allSettled([
+    h.role({ sessionID, role: "owner", scope: title }),
+    h.role({ sessionID, role: "coordinator", scope: title }),
+  ]);
+  expect(won.status).toBe("fulfilled");
+  expect(lost.status === "rejected" && String(lost.reason)).toMatch(/is stale/);
+  expect(recover(h.session)).toEqual(owner);
+  expect(h.calls).toEqual(["update"]);
+  h.failure.update = true;
+  expect(await refusal(h.role({ sessionID, role: null }))).toMatch(/couldn't confirm/);
+});
+
+test("session_role refuses child and automation callers and closed, archived, child or hidden targets", async () => {
+  await using h = await harness(
+    peer("ses_child", "Child", { parentID: sessionID }),
+    peer("ses_aut_run_1", "Run"),
+    peer("ses_closed", "[CLOSED] Old"),
+    peer("ses_research", "[RESEARCH] Survey"),
+    peer("ses_archived", "Archived", { time: { archived: 1 } }),
+    peer("ses_hidden", "[REFUSALS] Private"),
+  );
+  const callers = await Promise.all([
+    refusal(h.role(clear(sessionID), "ses_child")),
+    refusal(h.role(clear(sessionID), "ses_aut_run_1")),
+    refusal(h.role(clear(sessionID), sessionID, { automation: { id: "aut_code" } })),
+  ]);
+  for (const reason of callers) expect(reason).toMatch(/only top-level sessions/);
+  expect(await refusal(h.role(clear("ses_child")))).toMatch(/is a child session/);
+  expect(await refusal(h.role(clear("ses_closed")))).toMatch(/ses_closed is closed$/);
+  expect(await refusal(h.role(clear("ses_research")))).toMatch(/ses_research is research$/);
+  expect(await refusal(h.role(clear("ses_archived")))).toMatch(/closed or archived/);
+  expect(await refusal(h.role(clear("ses_hidden")))).toMatch(/refusals flag/);
+  expect(await refusal(h.role({ sessionID: "ses_hidden", role: "owner", scope: "Private" }, "ses_hidden"))).toBe(
+    undefined,
+  );
+  expect(h.calls).toEqual(["update"]);
+});
+
+test("session_role takes term only for contributor, needs a scope unless clearing and checks the naming rule", async () => {
+  await using h = await harness();
+  expect(gemini(h.tool.input)?.type).toBe("object");
+  const decode = Schema.decodeUnknownSync(h.tool.input);
+  for (const input of [{ sessionID, role: "manager" }, { sessionID: "not a session", role: null }, { sessionID }])
+    expect(() => decode(input)).toThrow();
+  const cases = [
+    [{ sessionID, role: "owner", term: "task", scope: title }, /`term` applies only to contributor/],
+    [{ sessionID, role: null, term: "ongoing" }, /`term` applies only to contributor/],
+    [{ sessionID, role: "contributor", scope: title }, /needs `term`/],
+    [{ sessionID, role: "owner" }, /`scope` is required/],
+    [{ sessionID, role: "owner", scope: "123" }, /uppercase and lowercase/],
+    [{ sessionID, role: "coordinator", scope: "PM" }, /milestone before PM/],
+  ] as const;
+  await Promise.all(cases.map(async ([input, reason]) => expect(await refusal(h.role(input))).toMatch(reason)));
+  expect(h.calls).toEqual([]);
 });

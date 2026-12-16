@@ -121,22 +121,25 @@ export const Dashboard = Schema.Struct({
 });
 export type Dashboard = typeof Dashboard.Type;
 
-const RoleResult = Schema.Union([Schema.Literals(["saved", "stale", "unconfirmed"]), EnableResult]);
+const Change = Schema.Struct({
+  sessionID: RootID,
+  title: Schema.optional(Schema.String),
+  current: Schema.NullOr(Assignment),
+  next: Schema.NullOr(Assignment),
+});
+export type Change = typeof Change.Type;
+
+const Saved = Schema.Literals(["saved", "stale", "unconfirmed"]);
+export type Saved = typeof Saved.Type;
+
+const RoleResult = Schema.Union([Saved, EnableResult]);
 export type RoleResult = typeof RoleResult.Type;
 
 export const api = Rpc.define({
   id: "sessions",
   methods: {
     setRole: {
-      input: Schema.toStandardSchemaV1(
-        Schema.Struct({
-          sessionID: RootID,
-          title: Schema.optional(Schema.String),
-          current: Schema.NullOr(Assignment),
-          next: Schema.NullOr(Assignment),
-          enableDrive: Schema.Boolean,
-        }),
-      ),
+      input: Schema.toStandardSchemaV1(Schema.Struct({ ...Change.fields, enableDrive: Schema.Boolean })),
       output: Schema.toStandardSchemaV1(RoleResult),
     },
     limited: {

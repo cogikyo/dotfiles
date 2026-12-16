@@ -3,7 +3,7 @@ import { Model } from "@opencode/schema/model";
 import { Effect, Fiber, Option, Schema } from "effect";
 import { fileURLToPath } from "node:url";
 import { isCollab } from "../collab/rules.ts";
-import { api as drive } from "../drive/rpc.ts";
+import { api as drive, RootID } from "../drive/rpc.ts";
 import { read } from "../mail/mail.ts";
 import { located, opened } from "../mail/store.ts";
 import { measure } from "./context.ts";
@@ -13,8 +13,20 @@ import { Resolution, Resolve, resolve } from "./issues.ts";
 import { catalog, models, select, setModel } from "./model.ts";
 import { Asked, kinds, line, Park, parked, waitAlarm } from "./park.ts";
 import { recovery, terminal } from "./recovery.ts";
-import { active, appointment, eligible, naming, note, sameRole, unchanged } from "./roles.ts";
-import { api, limits, type Limit, type RoleResult } from "./rpc.ts";
+import {
+  active,
+  appointment,
+  eligible,
+  kind,
+  naming,
+  note,
+  propose,
+  recover,
+  roles,
+  sameRole,
+  unchanged,
+} from "./roles.ts";
+import { api, limits, type Change, type Limit, type RoleResult, type Saved } from "./rpc.ts";
 import { readProviderStats } from "./stats.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
 import { timers } from "./wait.ts";
@@ -184,6 +196,48 @@ const modelDescription = [
   "Only top-level sessions can call it.",
 ].join(" ");
 
+const Named = Schema.Literals(["owner", "coordinator", "contributor"]);
+const Term = Schema.Literals(["task", "ongoing"]);
+
+const RoleInput = Schema.Struct({
+  sessionID: RootID.annotate({ description: "Top-level session to assign; may be this session." }),
+  role: Schema.NullOr(Named).annotate({ description: "Role to assign, or null to clear the role." }),
+  term: Schema.optional(
+    Term.annotate({
+      description: "Required for contributor: `task` ends with its result, `ongoing` lasts until retired.",
+    }),
+  ),
+  scope: text(
+    "Required unless clearing: the work the role covers, shown in the title; a coordinator's milestone without `PM`.",
+  ),
+});
+
+const RoleOutput = Schema.Struct({
+  sessionID: Schema.String,
+  role: Schema.NullOr(Named),
+  term: Schema.optional(Term),
+  scope: Schema.optional(Schema.String),
+  title: Schema.String,
+  renamed: Schema.Boolean.annotate({ description: "Whether the naming rule changed the title." }),
+});
+
+const roleDescription = [
+  "Assign, change, or clear (`role: null`) a top-level session's role; PMs and Owners use it to manage roles on any session, including their own.",
+  "`contributor` needs `term`, which other roles reject; `scope` is required unless clearing.",
+  "A title that doesn't match the role's naming rule is renamed (Owner `ONEWORD`, PM `NAME PM`, task `Title Case`, ongoing `ALL CAPS`); clearing keeps the title.",
+  "It never changes Drive. It checks the title and role again right before saving and fails as stale if either changed; read it again before retrying.",
+  "Only top-level sessions can call it; refuses closed, archived, research, and other REFUSALS sessions.",
+].join(" ");
+
+function proposal({ sessionID, role, term, scope }: typeof RoleInput.Type) {
+  if (term !== undefined && role !== "contributor") throw new Error("session_role: `term` applies only to contributor");
+  if (role === null) return null;
+  const choice = role === "contributor" ? term : role;
+  if (!choice) throw new Error("session_role: contributor needs `term`: `task` or `ongoing`");
+  if (scope === undefined) throw new Error("session_role: `scope` is required unless clearing");
+  return propose(sessionID, choice, scope);
+}
+
 const ParkInput = Schema.Struct({
   sessionID: Schema.optional(
     Schema.String.annotate({ description: "Top-level session to park or unpark; omit for this session." }),
@@ -276,33 +330,37 @@ export default Plugin.define({
     const parking = timers(ctx, store, fail);
     const chatModels = () => ctx.model.list({ types: ["chat"] }).then(({ data }) => data);
     const controller = new AbortController();
+    const save = async (change: Change): Promise<Saved> => {
+      const { sessionID, current, next } = change;
+      const session = await ctx.session.get({ sessionID });
+      if (!eligible(session) || !unchanged(session, change)) return "stale";
+      const { sessionRole, ...metadata } = session.metadata ?? {};
+      try {
+        if (!next) {
+          if (current) await ctx.session.update({ sessionID, metadata });
+          return "saved";
+        }
+        const name = naming(next, session.title ?? "");
+        if (next.root !== sessionID || !name.proposed) return "stale";
+        if (!name.matches || !sameRole(current, next))
+          await ctx.session.update({
+            sessionID,
+            title: name.matches ? undefined : name.proposed,
+            metadata: { ...metadata, sessionRole: next },
+          });
+        return "saved";
+      } catch {
+        return "unconfirmed";
+      }
+    };
     await ctx.rpc.register(api, {
-      setRole: (input) =>
-        serial<RoleResult>(input.sessionID, async () => {
-          const { sessionID, current, next, enableDrive } = input;
-          const session = await ctx.session.get({ sessionID });
-          if (!eligible(session) || !unchanged(session, input) || (enableDrive && !appointment(current, next)))
-            return "stale";
-          const { sessionRole, ...metadata } = session.metadata ?? {};
+      setRole: ({ enableDrive, ...change }) =>
+        serial<RoleResult>(change.sessionID, async () => {
+          if (enableDrive && !appointment(change.current, change.next)) return "stale";
+          const saved = await save(change);
+          if (saved !== "saved" || !enableDrive) return saved;
           try {
-            if (!next) {
-              if (current) await ctx.session.update({ sessionID, metadata });
-              return "saved";
-            }
-            const name = naming(next, session.title ?? "");
-            if (next.root !== sessionID || !name.proposed) return "stale";
-            if (!name.matches || !sameRole(current, next))
-              await ctx.session.update({
-                sessionID,
-                title: name.matches ? undefined : name.proposed,
-                metadata: { ...metadata, sessionRole: next },
-              });
-          } catch {
-            return "unconfirmed";
-          }
-          if (!enableDrive) return "saved";
-          try {
-            return await ctx.rpc(drive).enableIfUnset({ sessionID });
+            return await ctx.rpc(drive).enableIfUnset({ sessionID: change.sessionID });
           } catch {
             return "uncertain";
           }
@@ -397,6 +455,49 @@ export default Plugin.define({
           return {
             output: { sessionID: session.id, model },
             content: `Switched session ${session.id} "${session.title ?? ""}" to ${model}`,
+          };
+        },
+      });
+      editor.add({
+        name: "session_role",
+        description: roleDescription,
+        input: RoleInput,
+        output: RoleOutput,
+        options: { namespace: "opencode", codemode: true, pinned: true },
+        execute: async (input, context) => {
+          const { sessionID } = input;
+          const caller = await ctx.session.get({ sessionID: context.sessionID });
+          if (caller.parentID || caller.id.startsWith("ses_aut_") || ("automation" in context && context.automation))
+            throw new Error("session_role: only top-level sessions can change roles");
+          const next = proposal(input);
+          const session = sessionID === caller.id ? caller : await ctx.session.get({ sessionID });
+          if (session.parentID)
+            throw new Error(`session_role: ${sessionID} is a child session; only top-level sessions take roles`);
+          if (tag(session.title)?.flags.includes("refusals") && session.id !== caller.id)
+            throw new Error(`session_role: ${sessionID} is hidden from agents by the refusals flag`);
+          if (!eligible(session))
+            throw new Error(`session_role: ${sessionID} is ${tag(session.title)?.state ?? "closed or archived"}`);
+          const current = recover(session) ?? null;
+          const name = next && naming(next, session.title ?? "");
+          if (name?.issue) throw new Error(`session_role: ${name.issue}`);
+          const saved = await serial(sessionID, () => save({ sessionID, title: session.title, current, next }));
+          if (saved === "stale")
+            throw new Error(`session_role: ${sessionID} is stale; its title or role changed, so read it again`);
+          if (saved === "unconfirmed")
+            throw new Error(
+              `session_role: couldn't confirm the role or title on ${sessionID}; read it before retrying`,
+            );
+          const shown = name?.proposed ?? title(session);
+          const renamed = name?.matches === false;
+          if (!next)
+            return {
+              output: { sessionID, role: null, title: shown, renamed },
+              content: `${current ? "Cleared the role on" : "No role to clear on"} session ${sessionID}; kept title: ${shown}`,
+            };
+          const { root, ...assigned } = next;
+          return {
+            output: { sessionID, ...assigned, title: shown, renamed },
+            content: `Set session ${sessionID} to ${roles[kind(next)].label} (${next.scope}); ${renamed ? "renamed to" : "kept title"}: ${shown}`,
           };
         },
       });

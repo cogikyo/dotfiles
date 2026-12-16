@@ -274,3 +274,21 @@ describe("git push policy", () => {
     expect(both.problems).toContain("push one repository per command");
   });
 });
+
+describe("opencode api policy", () => {
+  test("denies every server API call, including the role RPC, and points at the session tools", () => {
+    for (const command of [
+      "opencode api get /api/info",
+      "opencode api post /api/rpc/sessions/setRole --data '{}'",
+      "opencode-v2 api POST /api/rpc/sessions/setRole?x=1",
+    ]) {
+      for (const agent of ["collab", "build/general"]) {
+        const denial = inspect(command, agent, repo).problems.find((problem) =>
+          problem.includes("OpenCode server API"),
+        );
+        expect(denial, `${agent}: ${command}`).toContain("tools.opencode.session_role");
+        expect(denial, `${agent}: ${command}`).toContain("tools.opencode.session_create");
+      }
+    }
+  });
+});
