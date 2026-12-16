@@ -72,7 +72,7 @@ sessions:
   # ├─ workspace 2 ──────────────────────────────────────────────────────────────┤
   2: # alternate main workspace
     leadpier-alt:
-      project: LeadPier
+      project: trend/leadpier
       body:
         - editor
         - agents
@@ -116,7 +116,7 @@ sessions:
   3: # work
     leadpier:
       init: true
-      project: LeadPier
+      project: trend/leadpier
       body:
         - editor
         - browser
@@ -222,7 +222,7 @@ tabs:
     tabs:
       - name: leadpier
         title: "« 󰠳  »"
-        cwd: "~/LeadPier"
+        cwd: "~/trend/leadpier"
         command: nvim
         executables: [nvim]
         actions:
@@ -231,24 +231,24 @@ tabs:
         title: "«   »"
         command: nvim
         executables: [nvim]
-        cwd: "~/LeadPier/frontend"
+        cwd: "~/trend/leadpier/frontend"
         actions:
           nvim: {}
       - name: services
         title: "«   »"
         command: nvim
         executables: [nvim]
-        cwd: "~/LeadPier/backend/services"
+        cwd: "~/trend/leadpier/backend/services"
         actions:
           nvim: {}
       - name: frontend-term
         title: "«   »"
-        cwd: "~/LeadPier/frontend"
+        cwd: "~/trend/leadpier/frontend"
         actions:
           term: {}
       - name: backend-term
         title: "«   »"
-        cwd: "~/LeadPier"
+        cwd: "~/trend/leadpier"
         actions:
           term: {}
 

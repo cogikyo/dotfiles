@@ -119,8 +119,9 @@ function claude-auth() {
         command claude auth status --text
     )
 }
+leadpier_root=$HOME/trend/leadpier
 alias zz='cd ~'
-alias l='z ~/LeadPier'
+alias l='z "$leadpier_root"'
 alias s='cd "$(xplr --print-pwd-as-result)"'
 alias rh='git reset --soft HEAD~1'
 alias d='cd ~/dotfiles'
@@ -130,19 +131,19 @@ alias r='cd ~/media/recordings'
 alias p='pier'
 alias pps='pier profile use shared'
 alias ppm='pier profile use minimal'
-alias P='cd ~/LeadPier/pier'
+alias P='cd "$leadpier_root/pier"'
 alias pv='pier view admin'
 alias pr='pier run'
 alias pu='pier update'
 alias neu='ssh cullyn@neumann'
 alias abb='ssh cullyn@abbott'
 alias cst='ssh cullyn@costello'
-alias zf='cd ~/LeadPier/frontend'
-alias zb='cd ~/LeadPier/backend'
-alias zp='cd ~/LeadPier/backend/services/partner'
-alias zms='cd ~/LeadPier/backend/common/microservices'
-alias zs='cd ~/LeadPier/backend/common/shared'
-alias zu='cd ~/LeadPier/backend/common/utility'
+alias zf='cd "$leadpier_root/frontend"'
+alias zb='cd "$leadpier_root/backend"'
+alias zp='cd "$leadpier_root/backend/services/partner"'
+alias zms='cd "$leadpier_root/backend/common/microservices"'
+alias zs='cd "$leadpier_root/backend/common/shared"'
+alias zu='cd "$leadpier_root/backend/common/utility"'
 function lazygit() {
     local invocation_cwd=$PWD
     local handoff_file new_dir
