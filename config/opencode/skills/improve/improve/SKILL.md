@@ -33,6 +33,12 @@ Report the sampled top-level count and oldest-to-newest `time_updated` span once
 Read through `tools.opencode.sessions` inside `execute`; report its store-wide `hidden` count as a coverage gap, not a count for the selected window or project.
 Do not try to reach `REFUSALS`-hidden sessions another way.
 
+Include state-tagged roots with `ISSUES` or `REVIEWME`, including those closed before the Done tool.
+Before triage, read `session_v2.metadata.issueResolutions` via `sql` for sampled roots.
+Count only entries whose `root` equals that session's ID. Forks can inherit another root's history.
+Skip resolved issues, not whole sessions: keep new failures and unrelated friction.
+Use the Done summary when available; older sessions may have only a flag and transcript.
+
 ### Triage
 
 Load `papercuts` and `epistemology` and use their relevant methods with this skill's scope defaults.
@@ -45,7 +51,8 @@ When evidence is spread thin across many sessions, such as one small correction 
 
 ### Fan out
 
-Keep state-tagged sessions eligible; prioritize visible sessions flagged `REVIEWME` or `ISSUES`.
+Prioritize unresolved `ISSUES` and `REVIEWME`.
+Give leaves the exclusions before past-mode retro. Do not rescan resolved findings.
 Run background `scout/session` leaves in parallel, at most 8 per sweep.
 Count each selected session's compactions with `sql` over its `session_message` rows of type `compaction`.
 Give a session with fewer than 4 compactions one leaf.
@@ -72,11 +79,12 @@ After tagging, take confirmed problems straight into Solve unless the user asked
 
 ### Tag
 
-Invoking `/improve` approves only adding flags to sampled sessions that already have a state.
-Leave open sessions unchanged, including untagged and flags-only samples of any age.
+Before Apply, `/improve` authorizes only additive tags on idle, state-tagged samples.
+Never change active or open sessions, including flags-only samples of any age.
 Read **Tags** in `../../orchestration/done/SKILL.md` and add only flags the evidence supports.
+Reserve `issues` for unresolved process findings.
 Call `tools.opencode.session_tag` through `execute` with only `sessionID` and `add` (lowercase flag names).
-Report every tag written. Other writes need separate approval.
+Report every tag written.
 
 ## Solve
 
@@ -91,6 +99,26 @@ Unless the run is report-only, use `question` to seek approval to implement acti
 Apply only proposals the user specifically approves.
 Global-config edits land in the dotfiles checkout; say when that is a separate repository from the current project before approval.
 Keep edits inside approved targets and inspect the resulting changes.
+
+### Resolve verified fixes
+
+Approval to apply a fix includes recording it only after verification on the affected behavior.
+For each affected idle, state-tagged `ISSUES` root, recheck its history and outstanding findings.
+Unless the tool is already visible, run `search('session_resolve')` in Code Mode first.
+Call `tools.opencode.session_resolve` through `execute` once per verified issue:
+
+- `sessionID`: the affected root, never the current session or a child.
+- `issue`: a stable, single-line name (up to 120 characters).
+- `evidence`: what changed and the passing check (one line, up to 240 characters).
+  Omit secrets and transcripts.
+- `remaining`: use `true` for other candidates or incomplete coverage.
+  Only `false` on the last verified fix removes `ISSUES`.
+
+The final entry's optional `clearSeq` is the expected session event sequence after saving evidence, not proof that `ISSUES` cleared.
+Retry an interrupted final write with identical input only if the root is still idle and eligible.
+The tool can finish the title change only while that entry is last and the sequence still matches.
+Leave newer activity visible. Report recorded fixes, remaining flags and gaps.
+Never bulk-clear `ISSUES` or record proposals as fixes.
 
 ## Report
 

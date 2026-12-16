@@ -9,6 +9,7 @@ import { located, opened } from "../mail/store.ts";
 import { measure } from "./context.ts";
 import { readDashboard } from "./dashboard.ts";
 import { waits } from "./inventory.ts";
+import { Resolution, Resolve, resolve } from "./issues.ts";
 import { catalog, models, select, setModel } from "./model.ts";
 import { Asked, kinds, line, Park, parked, waitAlarm } from "./park.ts";
 import { recovery, terminal } from "./recovery.ts";
@@ -361,6 +362,19 @@ export default Plugin.define({
             return { output: { sessionID, title: next }, content: `Tagged session ${sessionID}: ${next}` };
           });
         },
+      });
+      editor.add({
+        name: "session_resolve",
+        description:
+          "/improve: record one verified fix on another state-tagged ISSUES root. Give a stable issue name (120 chars) and evidence (240), one line each, no secrets or transcripts. Set remaining false only for the last candidate. Retry an interrupted final write with identical input.",
+        input: Resolve,
+        output: Resolution,
+        options: { namespace: "opencode", codemode: true },
+        execute: (input, context) =>
+          serial(input.sessionID, async () => {
+            const output = await resolve(ctx, store, context.sessionID, input);
+            return { output, content: JSON.stringify(output) };
+          }),
       });
       editor.add({
         name: "session_model",

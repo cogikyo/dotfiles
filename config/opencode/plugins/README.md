@@ -869,6 +869,13 @@ It refuses a `todo` flag on a session without a state, so it never writes an ope
 It refuses another session flagged `REFUSALS` without echoing its title, and asks for a rename when the retagged title would parse as a different tag, such as a second bracketed prefix left in front.
 Only top-level sessions can call it or be tagged; `sessionID` defaults to the caller, and a missing title becomes `New session - <ISO time>`.
 
+For `/improve`, `tools.opencode.session_resolve` records one verified fix on another idle, state-tagged `ISSUES` root.
+`sessions/issues.ts` appends `{ root, issue, evidence, at, clearSeq? }` to `metadata.issueResolutions`.
+It deduplicates issue names case-insensitively within a root, ignoring inherited entries for other roots.
+With `remaining: false`, `clearSeq` records the session event sequence expected after the history write.
+If the title write fails, identical input can retry removing only `ISSUES` while that entry is last and the sequence still matches.
+A newer event invalidates the retry, even if the title looks unchanged.
+
 `sessions/server.ts` also exposes `tools.opencode.session_model` to switch a top-level session's stored model to a `provider/model#variant` ref.
 It validates the ref against available models and starts no turn; send mail to wake the session.
 Only top-level sessions can call it; it refuses child sessions and other sessions flagged `REFUSALS`.
