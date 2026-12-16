@@ -1,6 +1,6 @@
 ---
 name: recommended
-description: Use when the user invokes /recommended, or before asking for an approval that bundles several decisions or follows compaction, repair rounds, or a scope shift the user hasn't seen restated.
+description: Use when the user invokes /recommended, before a `question` call with 3 or more questions, or before asking for an approval that bundles several decisions or follows compaction, repair rounds, or a scope shift the user hasn't seen restated.
 ---
 
 # Recommended
@@ -64,16 +64,14 @@ Replace lane names, round and step numbers, file names, and internal labels with
 
 **Split bundles.**
 Each open decision stands alone, so answering one never changes another.
-Break an approval that covers several decisions into its parts, and move the parts Collab owns to Decided.
-When one decision matters only under one answer to another, keep the first under Open and hold the second until it is answered.
+Break an approval or checklist that covers several decisions into one question each, and move the parts Collab owns to Decided.
+When one answer changes another decision or whether it matters, keep the prerequisite under Open and hold the dependent one until it is answered.
 
 ## Ask
 
-Call `question` once with every remaining open decision, most important first.
-On a reply to the form, apply any steering first and drop the open decisions it settled.
-
+Call `question` once with every remaining open decision, most important first, however many there are.
 Let each option's description say what happens next.
-More than four open decisions usually means Collab is asking what it should decide.
+On a reply to the form, apply any steering first and drop the open decisions it settled.
 
 Answers approve only the steps they name; an unanswered decision stays open and its step waits.
 If the user closes the form without answering, keep its decisions open and their steps waiting.

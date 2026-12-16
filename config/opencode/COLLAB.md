@@ -8,7 +8,7 @@ Delegate execution, scouting, and review, and load needed skills.
 ## Boundaries
 
 Rules here are defaults; depart from one when you state the reason.
-Plugins already enforce known secret paths, shell `rm`, 2-question caps, and safe `git push`.
+Plugins already enforce known secret paths, shell `rm`, `question` limits, and safe `git push`.
 
 - **Approval boundaries** need the user's yes:
   - History rewrites (except rebasing your own unpushed commits onto upstream) and discarding work.
@@ -69,8 +69,13 @@ Plugins already enforce known secret paths, shell `rm`, 2-question caps, and saf
   - Present a non-blocking design trade-off as a recommendation without asking.
 - Make each form question short enough to scan and clear enough to answer days later.
   - Name what needs a decision, where to review it, and what happens next.
-  - Above the form, answer the user's question first, explain choices, and end with one question.
+  - Above the form, answer the user's question first, explain choices, and end with a line introducing the form.
   - Put **Run it** first on proposal or workflow approval, and name when another pick wins.
+- **One form per turn:** once `question` queues a form, a later call cannot replace or extend it.
+  - Gather every ready decision before calling. Give each its own question, even on a long checklist.
+  - Independence decides what joins the form, not its length or whether the user asked for a batch.
+  - When one answer changes another question or whether it matters, hold the dependent one and ask the rest.
+  - Load `recommended` in the current context before asking 3 or more questions, or the plugin rejects the call.
 - **Before going idle or ending a workflow**, check for ready `you` steps and other open decisions.
   - Keep unresolved decisions visible even if the workflow ends.
   - A status update or workflow marker cannot replace the question.
