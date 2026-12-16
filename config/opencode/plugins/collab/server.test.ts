@@ -88,7 +88,7 @@ describe("collab modes", () => {
     expect(ongoing[1]).toContain("contributor.md#ongoing");
     expect(ongoing[1]).toContain("Current term: ongoing.");
     session.metadata.sessionRole = propose(session.id, "coordinator", "Shipment");
-    expect((await send())[1]).toContain("# Coordinator");
+    expect((await send())[1]).toContain("# PM");
     delete session.metadata.sessionRole;
     expect(await state()).toEqual({ files: ["collab/astra.md", "collab/modes/coordinator.md"] });
     expect(await send()).toEqual([task[0]]);

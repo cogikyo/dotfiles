@@ -267,7 +267,7 @@ describe("sent model files", () => {
     const next = freeze(request, { ...turn("prompt"), account: "anthropic-cullyn" }, NOW + 2);
     expect(shared).toEqual([["collab/opus.md"]]);
     expect(texts(next.draft)).not.toContain(rules("old"));
-    expect(prefix(next.draft)).toContain("# Coordinator");
+    expect(prefix(next.draft)).toContain("# PM");
     next.commit(NOW + 2);
     expect(shared).toEqual([["collab/opus.md"], ["collab/modes/coordinator.md"]]);
   });

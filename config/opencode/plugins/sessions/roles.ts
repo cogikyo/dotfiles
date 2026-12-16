@@ -25,7 +25,7 @@ export const roles = {
     behavior: "Keep domain context across compactions.",
   },
   coordinator: {
-    label: "Coordinator",
+    label: "PM",
     icon: "\u{f04aa}",
     lifetime: "milestone",
     behavior: "Checkpoint at pauses and hand off at completion.",

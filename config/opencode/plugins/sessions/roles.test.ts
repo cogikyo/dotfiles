@@ -142,7 +142,7 @@ test.each([
   propose(sessionID, "task", "New task"),
   propose(sessionID, "ongoing", "Desk"),
   propose(sessionID, "owner", "Other"),
-])("only a new Owner or Coordinator can request Drive: %j", async (next) => {
+])("only a new Owner or PM can request Drive: %j", async (next) => {
   await using h = await harness();
   h.session.metadata.sessionRole = owner;
   const edit = { ...change, current: owner, next };

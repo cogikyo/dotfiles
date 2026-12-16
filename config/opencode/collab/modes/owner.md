@@ -16,4 +16,6 @@ Keep its decisions, unfinished work and obligations across compactions.
   - Establish who owns the result and who needs the handoff.
   - Track coupled work until the result is verified.
   - Follow up on missing handoffs, not routine progress.
+- Manage your contributors' roles with `session_role`.
+- When a series of issues would force frequent compaction here, propose a short-lived PM to run it and report back to you.
 - A completed assignment does not retire the Owner.

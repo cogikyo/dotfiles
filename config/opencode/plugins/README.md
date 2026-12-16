@@ -857,7 +857,7 @@ There is no tool, key, or TUI slot.
 
 Use `/role` in an open top-level session to preview the scope and title before assigning a role.
 Roles grant no permissions. A fork does not inherit the original session's role.
-When you switch to Owner or Coordinator and the session has no Drive record, choose:
+When you switch to Owner or PM and the session has no Drive record, choose:
 
 - **Save and enable Drive** (default) saves the role first, then tries to turn on Drive.
 - **Save with Drive off** saves only the role. Switching to another eligible role can offer Drive again.
@@ -1148,7 +1148,7 @@ Another ticket, PR or unrelated URL makes the match ambiguous.
 If the canonical LeadPier name already opens a different destination, the plugin skips the reminder.
 The agent still checks ownership before attaching.
 
-Coordinators, legacy all-caps `… PM` sessions and `LEADPIER ISSUES` get no reminders.
+PMs, legacy all-caps `… PM` sessions and `LEADPIER ISSUES` get no reminders.
 Neither do children, archived or closed sessions, sessions with a [title tag](#sessions) state, or `REFUSALS` sessions.
 Later mentions, tool activity, workflows and regroups never trigger a reminder or suggest a switch.
 
