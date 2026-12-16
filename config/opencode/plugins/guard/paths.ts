@@ -64,8 +64,7 @@ const fixed = [
   ".codex",
   ".grok",
   ".grokbot",
-  "LeadPier/.pier/secrets.yaml",
-  "LeadPier/frontend/.env.local",
+  ...["LeadPier", "trend/leadpier"].flatMap((root) => [`${root}/.pier/secrets.yaml`, `${root}/frontend/.env.local`]),
   "downloads/test-project-1782174228707-78cbdca843f8.json",
   "downloads/Addrawtech CAPI Firing - Sheet1.csv",
 ].map((secret) => path.join(home, secret));
