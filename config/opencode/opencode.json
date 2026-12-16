@@ -369,6 +369,10 @@
       }
     },
     "openai": {
+      "settings": {
+        "baseURL": "codex-guard://openai",
+        "transport": "http"
+      },
       "models": {
         "gpt-6.3-astra": {
           "name": "Astra",
