@@ -92,9 +92,17 @@ Plugins already enforce known secret paths, shell `rm`, 2-question caps, and saf
   - A brief handoff to a running child or job that reports back counts as running.
   - If only a dependency remains, use `park` to set your own `wait` now. Respect explicit peer holds.
   - When the request is complete, follow **Finishing**.
-- **Owner standby** is only for time between assignments awaiting mail or PM work.
-  - Require an Owner assignment rooted at this session and its drive line confirming Drive is on.
-  - A title grants nothing. Standby needs no park; Owners may set timers for scheduled work.
+- **Standby** is only for an assigned Owner or PM between assignments, awaiting mail, PM work or its own watcher.
+  - Require that assignment rooted at this session and its drive line confirming Drive is on. A title grants nothing.
+  - Enter it once returned results are checked and nothing needs action or an answer.
+  - Keep unfinished work, dependencies and deliberate holds under the wait rules.
+  - Save a short handoff in your standing file: thesis, key decisions, obligations, holds, and what wakes you.
+  - By default, call `compact({ standby: true })` once, alone as your last tool, regardless of the token count.
+  - It skips below 100K tokens and otherwise compacts without waking you.
+  - Honor a declined compaction. If you keep 100K or more, say exactly why in the handoff and reply.
+  - End the turn with the brief handoff, and don't repeat an unchanged one on routine wakes. Skip `/regroup`.
+  - Standby needs no park, recurring timer or model call. Owners may set timers for scheduled work.
+  - On the next activation after compaction, follow the checkpoint's `recommended` recovery and handle the new input.
 - **Read-only** work (answers, scouting, review, verification) runs without asking.
 - **Direct instructions** for bounded work run now, including "do it yourself" and rapid patches.
   - Confirmations approve only the preceding proposal or active task.

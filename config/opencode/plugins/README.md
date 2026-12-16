@@ -162,10 +162,11 @@ A running job, active lane or [work wait](#parking) does not excuse independent 
 A wait or non-subagent job can account for a lone ready `self` or `gate` step when no lane is running or has returned.
 The `Ask check` lists unstarted steps, returned results and ready `you` steps separately.
 
-Only an assigned Owner can stand by between assignments awaiting mail or PM work.
+Only an assigned Owner or PM can stand by between assignments awaiting mail, PM work or its own watcher.
 `sessions/roles.ts` validates the assignment against the session ID, and the Drive RPC must confirm Drive is on for that same root.
+As for [quiet compaction](#compact), the workflow RPC must answer with no stored workflow, and any goal must be complete.
 The title does not count. Standby alone cannot excuse ready work, returned results, an elapsed wait or a request for user input.
-At that boundary the [Owner](../collab/modes/owner.md) saves a short handoff and requests [quiet compaction](#compact).
+At that boundary the session follows **Standby** in [COLLAB.md](../COLLAB.md#turns): it saves a short handoff and requests [quiet compaction](#compact).
 
 The hook admits one internal correction with `resume: false`: the runner reads it before going idle, without a separate wake.
 A new user message or form answer allows another check, even within the same execution; an automation prompt does not.
@@ -248,9 +249,9 @@ Without `requested: true`, root sessions refuse while any unclosed child session
 They also refuse when the session title is tagged closed, archived, or research, since those sessions finish through `done`; the same tags skip the turn-end admission and workflow-end auto-compaction below.
 The `question` guard ignores forms that already have a settled (`answered`, `dismissed`, `withdrawn`, or `failed`) synthetic response matching their `callID`.
 
-`compact({ standby: true })` is for an assigned root Owner entering standby with Drive on.
-The Owner saves the thesis, key decisions, obligations, holds and wake conditions in the standing file and gives the user the short handoff once.
-Standby skips below 100K tokens. An Owner keeping that much context must say why.
+`compact({ standby: true })` is for an assigned root Owner or PM entering standby with Drive on.
+The session saves the thesis, key decisions, obligations, holds and wake conditions in the standing file and gives the user the short handoff once.
+Standby skips below 100K tokens. A session keeping that much context must say why.
 The plugin checks the assignment, Drive, standing file and work guards at the call and again at `experimental.idle`.
 At idle, it skips compaction if Question's `Ask check` flags an unresolved request or elapsed wait, regardless of hook order.
 A stored workflow, unfinished goal, park, active job or pending input blocks standby.

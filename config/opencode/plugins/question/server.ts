@@ -6,7 +6,7 @@ import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Effect, Exit, Option, Predicate, Schema, Scope } from "effect";
 import { api as drive } from "../drive/rpc.ts";
 import * as store from "../mail/store.ts";
-import { recover } from "../sessions/roles.ts";
+import { recover, standsBy } from "../sessions/roles.ts";
 import { fact, type Lane } from "../workflow/progress.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import type { Flow } from "../workflow/state.ts";
@@ -31,7 +31,7 @@ const CHECK = [
   "- Check what still needs an answer. A form answer settles only what it covers. Ready for a live check is not its verdict.",
   "- Continue already-approved work now, including independent steps and post-commit work. Check returned results before updating the workflow. Do not relaunch jobs.",
   '- Short running jobs that report back here need no extra alarm. For a longer or external wait, call `session_park` with `why`, `next` and `wake: {kind: "wait"}`. Set `wake.at` if known; otherwise it rechecks in 30 minutes or on any result. Relay the receipt. Do not poll or schedule a second alarm. After the third timeout ask via `question` only if still blocked.',
-  "- An explicit peer-control hold needs `blocked`, `dependency` or the requested deliberate park, not a wait alarm. Only an assigned Owner with Drive on may stand by indefinitely for future mail or PM work.",
+  "- An explicit peer-control hold needs `blocked`, `dependency` or the requested deliberate park, not a wait alarm. Only an assigned Owner or PM with Drive on may stand by between assignments for mail, PM work or its own watcher.",
   "- If finished, run `done` under the Finishing rules. Do not reopen a settled decision or offer closure during a hold.",
   "- Otherwise, if the decision meets a `verify/decide` trigger and a packet would help, launch the decider; your drive line and approval limits still apply.",
   "- Otherwise, call `question` now, including for review of finished work or confirmation they reviewed it. Make the question answerable days later: name what to review, where to find it, and what the answer decides. Use `terminal` for a step that needs their keyboard.",
@@ -190,13 +190,16 @@ const check = (ctx: Plugin.Context, file: string, session: Session.Info, backgro
     );
     const lanes = yield* progress(ctx, state?.flow);
     const standby =
-      recover(session)?.role === "owner" &&
+      standsBy(recover(session)) &&
+      state !== undefined &&
+      !state.flow &&
+      (!goal || goal.status === "complete") &&
       (yield* Effect.suspend(() => ctx.rpc(drive).state({ sessionID })).pipe(
         Effect.map((status) => status.root === sessionID && status.on),
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.interrupt
-            : Effect.logWarning("question: Drive unavailable; no Owner standby", cause).pipe(Effect.as(false)),
+            : Effect.logWarning("question: Drive unavailable; no standby", cause).pipe(Effect.as(false)),
         ),
       ));
     const verdict = review({ sessionID, session, messages, background, flow: state?.flow, lanes, standby });

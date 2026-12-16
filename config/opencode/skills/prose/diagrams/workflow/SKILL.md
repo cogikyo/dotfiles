@@ -52,7 +52,7 @@ Honor dismissals, declines, deferrals, chat choices, and manual handoffs without
 Continue independent approved steps even while another lane runs.
 Check returned results before marking steps done.
 If only a work dependency remains, use the `park` skill now and preserve explicit peer holds.
-Owner standby applies only between assignments, never to a blocked step.
+Owner or PM standby applies only between assignments, never to a blocked step.
 When the request is complete and nothing needs Cullyn, end the workflow and follow Collab's **Finishing** rules.
 
 Keep ordinary workflows small; add design, review, or verification steps only when they change the result.

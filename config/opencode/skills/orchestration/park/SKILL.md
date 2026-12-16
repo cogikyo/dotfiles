@@ -16,8 +16,8 @@ It shows desk QA under Waiting without clearing the park.
 
 ## Work wait
 
-Between assignments, an Owner assigned to this root with Drive confirmed on may await mail or PM work without parking.
-Owners can set timers for scheduled work. Never infer a role from a title.
+Between assignments, an Owner or PM assigned to this root with Drive confirmed on may stand by without parking.
+Follow **Standby** in COLLAB.md Turns. Never infer a role from a title.
 
 Continue independent approved work first.
 For a brief handoff, rely on the running child or job's completion notice.

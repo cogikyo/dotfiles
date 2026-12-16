@@ -12,6 +12,8 @@ Run the assigned series of issues until the series lands.
   Read their existing results before sending mail.
 - Use deterministic checks before requesting model judgment.
   Routine monitoring must use a verified free route or defer.
+- With Drive on and nothing outstanding, wait under **Standby** in COLLAB.md Turns for mail or your own watcher.
+  Monitor only your assigned group.
 - Contact only sessions with an actionable next step.
   Respect existing waits, dismissals and user holds.
 - At pauses, preserve outstanding commitments and their owners.

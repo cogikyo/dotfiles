@@ -10,7 +10,7 @@ import { api as drive } from "../drive/rpc.ts";
 import { located } from "../mail/store.ts";
 import { review } from "../question/check.ts";
 import { parked } from "../sessions/park.ts";
-import { active } from "../sessions/roles.ts";
+import { active, standsBy } from "../sessions/roles.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { Ends, recovery } from "./checkpoint.ts";
 import { checkCompact, checkStandby, shouldConclude, type ConcludeMode } from "./guard.ts";
@@ -36,7 +36,7 @@ const CompactInput = Schema.Struct({
   ),
   standby: Schema.optionalKey(
     Schema.Boolean.annotate({
-      description: "Assigned Owner with Drive on only: compact quietly between assignments at 100K+ tokens.",
+      description: "Assigned Owner or PM with Drive on only: compact quietly between assignments at 100K+ tokens.",
     }),
   ),
 });
@@ -175,7 +175,7 @@ async function conclude(state: State, sessionID: string, mode: ConcludeMode) {
 async function standby(state: State, sessionID: string, messageID: string) {
   const { ctx, file } = state;
   const session = await ctx.session.get({ sessionID });
-  if (active(session)?.role !== "owner") return "Standby needs an assigned Owner at this root.";
+  if (!standsBy(active(session))) return "Standby needs an assigned Owner or PM at this root.";
   if (state.compacting.has(sessionID)) return "Compaction is already running.";
   const [status, { flow }, goal, children, messages, notes] = await Promise.all([
     ctx.rpc(drive).state({ sessionID }),
