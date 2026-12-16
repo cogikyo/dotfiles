@@ -33,14 +33,14 @@ export function codexAccount(credential: Credential | undefined): Login | undefi
 
 export const codexProvider = (label: string) => (label === openaiTrend.label ? openaiTrend : openai);
 
-export function complete(spec: Spec, windows: UsageWindow[]) {
+export function complete(spec: Spec, windows: UsageWindow[], primary: boolean) {
   const labels = new Set<string>();
   for (const { label, period } of windows) {
     if (period !== undefined && (typeof period !== "number" || labelFromDuration(period / 1000) !== label))
       return false;
     labels.add(label);
   }
-  return spec.required.every((label) => labels.has(label));
+  return (primary || !spec.protected) && spec.required.every((label) => labels.has(label));
 }
 
 export function protectedLogin(spec: Spec, { credits, seatBlocked }: Billing) {
@@ -199,13 +199,14 @@ function reading(spec: Spec, payload: Json, reachedHeader: boolean) {
   const extra = metered(payload.additional_rate_limits ?? []);
   const codex: Codex = { ...billing(payload), extra: extra.windows };
   const { windows, valid } = limits(primary);
-  const usable = valid && extra.valid && complete(spec, windows);
+  const slot = primary.primary_window != null;
+  const usable = valid && extra.valid && complete(spec, windows, slot);
   if (usable) {
     codex.credits ??= "none";
     codex.seatBlocked ??= false;
   }
   codex.blocked = reachedHeader || reached(payload) || reached(primary) || extra.stopped;
-  return { windows, codex, usable };
+  return { windows, codex, usable, primary: slot };
 }
 
 function metered(additional: unknown) {

@@ -32,6 +32,7 @@ export type State = {
   balanceAt: number;
   seatAt: number;
   checked: number;
+  primary: boolean;
   failed: { at: number; next: number };
   invalidated: number;
   now: number;
@@ -59,6 +60,7 @@ function stateFor(account: string, spec: Spec) {
       balanceAt: 0,
       seatAt: 0,
       checked: 0,
+      primary: false,
       failed: { at: 0, next: 0 },
       invalidated: 0,
       now: 0,
@@ -136,7 +138,10 @@ function expire(state: State, now: number) {
   state.now = now;
   for (const [label, window] of state.windows) {
     if (window.expires > now) continue;
-    if (window.expires > state.checked) invalidate(state);
+    if (window.expires > state.checked) {
+      invalidate(state);
+      state.primary = false;
+    }
     state.windows.delete(label);
   }
   if (state.limit && state.limit.until <= now) {
@@ -156,7 +161,7 @@ export function capacity(state: State, staleAfter?: number) {
   expire(state, now);
   const windows = [...state.windows.values()].toSorted((a, b) => b.usedPercent - a.usedPercent);
   const guarded = protectedLogin(state.spec, state.billing);
-  const known = fresh(state, guarded, now, staleAfter) && complete(state.spec, windows);
+  const known = fresh(state, guarded, now, staleAfter) && complete(state.spec, windows, state.primary);
   const closed = windows.filter(({ usedPercent }) => usedPercent >= 100);
   const limit = guarded || state.limit?.trigger === "usage limit" ? state.limit : undefined;
   const reset = closed.length ? Math.max(...closed.map((window) => window.reset ?? Infinity)) : limit?.until;
@@ -307,7 +312,7 @@ function sides(state: State, windows: UsageWindow[]) {
   }
 }
 
-type Sample = { windows: UsageWindow[]; codex?: Codex; usable?: boolean; fetchedAt?: number };
+type Sample = { windows: UsageWindow[]; codex?: Codex; usable?: boolean; primary: boolean; fetchedAt?: number };
 
 function snapshot(state: State, data: Sample) {
   const now = Date.now();
@@ -316,10 +321,11 @@ function snapshot(state: State, data: Sample) {
   const at = sampledAt ?? data.fetchedAt ?? sampleTime();
   if (Math.floor(at) > now) return false;
   const windows = [...data.windows, ...extra];
-  const usable = data.usable !== false && complete(state.spec, data.windows) && valid(windows, now);
+  const usable = data.usable !== false && complete(state.spec, data.windows, data.primary) && valid(windows, now);
   if (usable && at >= state.checked) {
     sides(state, windows);
     state.checked = at;
+    state.primary = data.primary;
     if (state.invalidated <= at) state.invalidated = 0;
   }
   const live = data.fetchedAt === undefined;
@@ -394,9 +400,9 @@ export function report(spec: Spec, login: Account, data: Limits) {
   else failure(state, data.sampledAt);
 }
 
-function cached(state: State, view: ProviderCacheView) {
+function cached(state: State, view: ProviderCacheView, spec: Spec) {
   const at = view.codex?.sampledAt ?? view.fetchedAt ?? 0;
-  if (at > state.checked && !snapshot(state, view)) failure(state, at);
+  if (at > state.checked && !snapshot(state, { ...view, primary: spec.protected })) failure(state, at);
   const { failedAt } = view;
   if (!failedAt || failedAt < state.checked || failedAt > Date.now()) return;
   if (failedAt > state.failed.at) state.failed = { at: failedAt, next: 0 };
@@ -406,7 +412,7 @@ function cached(state: State, view: ProviderCacheView) {
 export async function inspect(spec: Spec, login: Account) {
   const view = await inspectProviderCache(spec.id, spec.staleAfterMS);
   const state = stateFor(login.account, spec);
-  if (view.account === login.account) cached(state, view);
+  if (view.account === login.account) cached(state, view, spec);
   const room = capacity(state);
   if (room.guarded && state.failed.at >= state.checked && Date.now() < state.failed.next) return state;
   const needsRead = state.limit ? sampleTime() - state.limit.at >= interval(state) : !room.tightest;
@@ -429,7 +435,7 @@ export async function survey() {
       );
       const state = live ?? (view.account && stateFor(view.account, spec));
       if (!state) return { label: spec.label, open: !spec.protected, left: 0, tightest: undefined, reset: undefined };
-      if (!live) cached(state, view);
+      if (!live) cached(state, view, spec);
       return Object.assign({ label: spec.label }, capacity(state, spec.staleAfterMS));
     }),
   );

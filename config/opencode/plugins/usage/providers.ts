@@ -22,7 +22,7 @@ export const usageProviders = {
     id: "openai-trend",
     label: "OpenAI [Trend]",
     staleAfterMS: 2 * 60_000,
-    required: ["H", "W"],
+    required: ["W"],
     protected: true,
     overclock: false,
   },

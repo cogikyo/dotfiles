@@ -405,7 +405,10 @@ OpenAI and OpenCode Go use V2 integration credentials, Anthropic uses the fixed 
 OpenAI stores Cogikyo in `openai.json` and the connection labeled `OpenAI [Trend]` in `openai-trend.json`.
 Each cache ties the windows, extra metered limits, credit status, shared balance, seat spend and limit signals from `wham/usage` to one ChatGPT account.
 The usage poller passes readings straight to the [OpenAI guard](#openai-guard) so it can interrupt active requests before the next cache read.
-Cogikyo reports a weekly `W` window only, while Trend needs both a 5-hour `H` window and a weekly `W` window.
+Cogikyo reports a weekly `W` window only, and Trend needs a weekly `W` window: a Business Premium seat reports only `W`, while a Standard seat adds a 5-hour `H` window.
+Trend's reading must also include its primary window, so a reading with only a secondary window shows `missing window` and the guard treats its usage as unknown.
+For an account the guard knows as Trend, a live reading under either label counts only if it included the primary window, and the Cogikyo cache never counts, since its stored windows do not show which one was primary.
+A reset of any window in Trend's last complete reading makes its usage unknown until the next complete reading.
 Only exact 5-hour and weekly durations count as `H` and `W`; a window of any other length shows as `S<seconds>` and still counts toward the guard's cut.
 The sidebar shows readings above 100% as 100%.
 The guard checks the account identity before using the cache.
