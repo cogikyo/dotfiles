@@ -20,11 +20,24 @@ export type HeldReset = { kind: ResetKind; count: number; expiresAt?: string };
 
 export type Resets = { held: HeldReset[]; fetchedAt?: number; note?: string };
 
+export type Billing = {
+  balance?: number;
+  spent?: number;
+  credits?: "unlimited" | "available" | "none";
+  seatBlocked?: boolean;
+};
+
+export type Codex = Billing & {
+  sampledAt?: number;
+  blocked?: boolean;
+  extra: UsageWindow[];
+};
+
 export type ProviderUsage = {
   id: string;
   label: string;
   windows: UsageWindow[];
-  codex?: { balance?: number; blockedUntil?: number; extra: UsageWindow[] };
+  codex?: Codex;
   resets?: Resets;
   note?: string;
   noteKind?: NoteKind;

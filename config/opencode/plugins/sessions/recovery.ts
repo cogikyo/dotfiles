@@ -6,6 +6,7 @@ import { Fiber, Schema } from "effect";
 import { all, limited, quotaDelay } from "../anthropic/pool.ts";
 import { alternatives, format, nextChild, policy, restrict, type Ref } from "../lanes/pick.ts";
 import { opened } from "../mail/store.ts";
+import { interrupted } from "../openai/pool.ts";
 import { recordRecovery } from "./defaults.ts";
 import { content } from "./query.ts";
 import { limit } from "./rpc.ts";
@@ -84,7 +85,13 @@ const safety = `${lineage}, input AS (
   SELECT input.id, EXISTS (
     SELECT 1 FROM session_message m
     WHERE m.session_id = ?1 AND m.seq > input.seq AND m.type = 'assistant'
-      AND (?2 IS NOT NULL OR json_extract(m.data, '$.time.completed') IS NULL OR json_extract(m.data, '$.error') IS NOT NULL)
+      AND (?2 IS NOT NULL OR json_extract(m.data, '$.time.completed') IS NULL OR (
+        json_extract(m.data, '$.error') IS NOT NULL AND NOT (
+          json_extract(m.data, '$.model.providerID') IS 'openai'
+          AND json_extract(m.data, '$.error.type') IS 'provider.transport'
+          AND instr(coalesce(json_extract(m.data, '$.error.message'), ''), ?3) > 0
+        )
+      ))
       AND EXISTS (SELECT 1 FROM json_each(${content("m")}) WHERE json_extract(value, '$.type') != 'reasoning')
   ) AS partial
   FROM input JOIN session_v2 s ON s.id = ?1
@@ -97,7 +104,9 @@ const safety = `${lineage}, input AS (
 
 const inspect = (store: string, id: string, failed?: number) =>
   opened(store, (db) =>
-    db.query<{ id: string; partial: number }, [string, number | null]>(safety).get(id, failed ?? null),
+    db
+      .query<{ id: string; partial: number }, [string, number | null, string]>(safety)
+      .get(id, failed ?? null, interrupted),
   );
 
 const report = `${lineage}

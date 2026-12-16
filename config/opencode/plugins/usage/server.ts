@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin";
 import type { RpcHandlers } from "@opencode/plugin/promise/rpc";
+import { report } from "../openai/pool.ts";
 import { anthropicCullynUsage, anthropicPersonalUsage, anthropicUsage } from "./anthropic.ts";
 import { readProviderCache } from "./cache.ts";
 import { cursorUsage } from "./cursor.ts";
@@ -121,7 +122,7 @@ export default Plugin.define({
       return ctx.integration.connection.resolve(connection);
     };
     const sources: Source[] = [
-      () => openaiUsage(ctx.integration),
+      () => openaiUsage(ctx.integration, report),
       anthropicUsage,
       anthropicPersonalUsage,
       anthropicCullynUsage,

@@ -1,11 +1,11 @@
 import { type Credential, Integration, Model, Plugin, Provider } from "@opencode/plugin/effect";
 import type { SessionHttpRequest } from "@opencode/plugin/effect/session";
 import { Session } from "@opencode/schema/session";
-import { Effect, Fiber, Semaphore } from "effect";
+import { Effect, Semaphore } from "effect";
 import { codexAccount, codexProvider } from "../usage/openai.ts";
 import { usageProviders } from "../usage/providers.ts";
-import { capacity, inspect, invalidate, type State } from "./pool.ts";
-import { watch } from "./response.ts";
+import { capacity, inspect, invalidate, track, type State } from "./pool.ts";
+import { failed, watch } from "./response.ts";
 import { api } from "./rpc.ts";
 
 const providerID = Provider.ID.make(usageProviders.openai.id);
@@ -13,11 +13,8 @@ const integrationID = Integration.ID.make(providerID);
 const guarded = "codex-guard://openai";
 const upstream = "https://chatgpt.com/backend-api/codex";
 const target = "ChatGPT-Account-Id";
-type Flight = { state: State; label: string; finish: () => void; detach: () => void };
-const key = Symbol.for("opencode.openai.pending");
 const switching = Symbol.for("opencode.openai.switching");
-const host = globalThis as typeof globalThis & { [key]?: WeakMap<Request, Flight>; [switching]?: Semaphore.Semaphore };
-const pending = (host[key] ??= new WeakMap());
+const host = globalThis as typeof globalThis & { [switching]?: Semaphore.Semaphore };
 const lock = (host[switching] ??= Semaphore.makeUnsafe(1));
 
 function limit() {
@@ -26,7 +23,7 @@ function limit() {
       error: {
         type: "usage_limit_reached",
         code: "insufficient_quota",
-        message: "OpenAI usage limit reached. No login has confirmed included usage left.",
+        message: "OpenAI usage limit reached. No login is open.",
       },
     },
     { status: 429 },
@@ -52,7 +49,14 @@ const logins = Effect.fnUntraced(function* (ctx: Plugin.Context) {
       }),
     { concurrency: "unbounded" },
   );
-  return list.filter((item) => item !== undefined);
+  const accounts = list.filter((item) => item !== undefined);
+  const protectedAccounts = new Map(
+    accounts.filter((item) => item.spec.protected).map((item) => [item.login?.account, item.spec]),
+  );
+  for (const item of accounts) {
+    if (item.login) item.spec = protectedAccounts.get(item.login.account) ?? item.spec;
+  }
+  return accounts;
 });
 
 function signed(request: Request, account: string, access: string) {
@@ -60,9 +64,7 @@ function signed(request: Request, account: string, access: string) {
   for (const name of ["x-api-key", "api-key", "openai-organization", "openai-project"]) headers.delete(name);
   headers.set("authorization", `Bearer ${access}`);
   headers.set(target, account);
-  const url = request.url.replace(`${guarded}/`, `${upstream}/`);
-  if (!url.startsWith(`${upstream}/`)) return;
-  return new Request(url, { method: request.method, headers, body: request.body, signal: request.signal });
+  return headers;
 }
 
 function usage(label: string, state?: State) {
@@ -79,12 +81,20 @@ const activate = (ctx: Plugin.Context, credentialID: Credential.ID) =>
     }),
   );
 
-const route = Effect.fnUntraced(function* (ctx: Plugin.Context, request: Request) {
+const route = Effect.fnUntraced(function* (
+  ctx: Plugin.Context,
+  event: SessionHttpRequest,
+  log: (effect: Effect.Effect<void>) => void,
+) {
+  const { request, kind } = event;
+  if (!request.url.startsWith(`${guarded}/`)) return limit();
+  const url = request.url.replace(`${guarded}/`, `${upstream}/`);
   const accounts = yield* logins(ctx).pipe(Effect.orElseSucceed(() => []));
   if (!accounts.length) {
     yield* Effect.logWarning("openai: guard blocked", usage("OpenAI [unknown]"));
-    return;
+    return limit();
   }
+  const body = request.body ? yield* Effect.promise(() => request.arrayBuffer()) : undefined;
   const header = request.headers.get(target);
   const own = accounts.find((item) => (header ? item.login?.account === header : item.active));
   const order = own
@@ -97,20 +107,45 @@ const route = Effect.fnUntraced(function* (ctx: Plugin.Context, request: Request
       yield* Effect.logWarning("openai: guard blocked", usage(spec.label, state));
       continue;
     }
-    const switched = item !== own;
-    const activated = !switched || item.active || (yield* activate(ctx, item.id));
-    if (!activated || !capacity(state).open) {
-      yield* Effect.logWarning("openai: guard blocked", usage(spec.label, state));
-      continue;
+    const label = spec.label;
+    if (item !== own) {
+      if (!item.active && !(yield* activate(ctx, item.id))) {
+        yield* Effect.logWarning("openai: guard blocked", usage(label, state));
+        continue;
+      }
+      yield* Effect.logInfo("openai: account switched", usage(label, state));
     }
-    const sent = signed(request, login.account, login.access);
-    if (!sent) {
-      yield* Effect.logWarning("openai: guard blocked", usage(spec.label, state));
-      return;
-    }
-    state.inFlight++;
-    return { request: sent, state, label: spec.label, switched };
+    const response = yield* Effect.promise(async (signal) => {
+      if (!capacity(state).open) return;
+      const flight = track(state, {
+        login,
+        log: (trigger, interrupted) => log(Effect.logWarning("openai: protected cut", { label, trigger, interrupted })),
+      });
+      try {
+        const result = await fetch(url, {
+          method: request.method,
+          headers: signed(request, login.account, login.access),
+          body,
+          redirect: "error",
+          signal: AbortSignal.any([signal, request.signal, flight.signal]),
+          timeout: false,
+        });
+        return await watch(state, result, {
+          signal: flight.signal,
+          finish(changes) {
+            flight.finish();
+            if (kind === "primary" && changes.length) log(Effect.logInfo("openai: usage changed", { label, changes }));
+          },
+        });
+      } catch (error) {
+        flight.finish();
+        if (!flight.signal.aborted) invalidate(state);
+        return failed(flight.signal.reason ?? error);
+      }
+    });
+    if (response) return response;
   }
+  return limit();
 });
 
 export default Plugin.define({
@@ -128,43 +163,8 @@ export default Plugin.define({
       "http.request",
       Effect.fnUntraced(function* (event: SessionHttpRequest & { response?: Response }) {
         if (event.response) return;
-        const result = yield* route(ctx, event.request);
-        if (!result) {
-          event.response = limit();
-          return;
-        }
-        const { request, state, label, switched } = result;
-        const finish = () => {
-          if (!pending.delete(request)) return;
-          state.inFlight--;
-          request.signal.removeEventListener("abort", finish);
-        };
-        const detach = Fiber.getCurrent()!.addObserver(() => {
-          invalidate(state);
-          finish();
-        });
-        pending.set(request, { state, label, finish, detach });
-        request.signal.addEventListener("abort", finish, { once: true });
-        if (switched) yield* Effect.logInfo("openai: account switched", usage(label, state));
-        event.request = request;
+        event.response = yield* route(ctx, event, log);
       }),
-      { providerID },
-    );
-
-    yield* ctx.session.hook(
-      "http.response",
-      (event) =>
-        Effect.promise(async () => {
-          const flight = pending.get(event.request);
-          if (!flight) return;
-          const { state, label, finish, detach } = flight;
-          event.response = await watch(state, event.response, (changes) => {
-            finish();
-            if (event.kind === "primary" && changes.length)
-              log(Effect.logInfo("openai: usage changed", { label, changes }));
-          });
-          detach();
-        }),
       { providerID },
     );
 

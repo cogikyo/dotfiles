@@ -7,17 +7,23 @@ export type UsageProviderSpec = {
   host?: string;
   overclock?: false;
   placeholders?: readonly string[];
+  required?: readonly string[];
+  protected?: boolean;
 };
 export const usageProviders = {
   openai: {
     id: "openai",
     label: "OpenAI [Cogikyo]",
     staleAfterMS: 2 * 60_000,
+    required: ["W"],
+    protected: false,
   },
   openaiTrend: {
     id: "openai-trend",
     label: "OpenAI [Trend]",
     staleAfterMS: 2 * 60_000,
+    required: ["H", "W"],
+    protected: true,
     overclock: false,
   },
   anthropic: {

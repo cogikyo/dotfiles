@@ -23,6 +23,7 @@ export type CachedUsageWindow = UsageWindow & {
 export type ProviderCacheView = {
   fetchedAt?: number;
   failedAt?: number;
+  error?: string;
   ageMS?: number;
   account?: string | null;
   codex?: ProviderUsage["codex"];
@@ -53,7 +54,11 @@ const Cache = Schema.Struct({
       codex: Schema.optional(
         Schema.Struct({
           balance: Schema.optional(Schema.Finite),
-          blockedUntil: Schema.optional(Schema.Finite),
+          spent: Schema.optional(Schema.Finite),
+          credits: Schema.optional(Schema.Literals(["unlimited", "available", "none"])),
+          seatBlocked: Schema.optional(Schema.Boolean),
+          sampledAt: Schema.optional(Schema.Finite),
+          blocked: Schema.optional(Schema.Boolean),
           extra: fields.windows,
         }),
       ),
@@ -107,6 +112,7 @@ export async function inspectProviderCache(
   const view = {
     fetchedAt,
     failedAt: cache.failedAt,
+    error,
     ageMS: cacheAgeMS(fetchedAt, now),
     account,
     codex,

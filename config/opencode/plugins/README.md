@@ -28,8 +28,11 @@ A resume ignores the card and defaults to the session's actual model, else its l
 With none, the resume fails.
 
 Before a launch or idle resume, `lanes/pick.ts` checks the usage cache for Claude accounts, Cursor, Gemini, xAI, OpenAI, and OpenCode Go.
-OpenAI needs at least one login with fresh, usable headroom below [the 95% cut](#openai-guard).
-The picker checks Cogikyo and Trend, including live readings newer than the cache, and reports the most room left after reservations for requests in flight.
+OpenAI stays open if the [guard](#openai-guard) finds room on either Cogikyo or Trend, including live readings newer than the cache.
+For a protected login, the picker accepts a reading less than two minutes old with every window below 100% and no stop signal.
+The request guard checks usage again before sending if its shorter interval has elapsed.
+An unprotected login with unknown usage counts as open.
+The picker reports the best known headroom, or notes when it relies on unknown usage.
 For other providers, a fresh window at 100% caps the pool until reset; missing, stale, or unusable usage counts as open and adds a note.
 Cursor's `composer-*`, `grok-*`, `auto`, and `default` use its `C` window, and other models use `O`.
 Gemini checks its 5-hour `H` and weekly `W` windows, and xAI checks its credit window `W` and monthly window `M`.
@@ -399,11 +402,12 @@ It writes only if the key is still absent.
 `usage/tui.tsx` prepends root-session usage rows to `sidebar.content`; left-click a provider heading to refresh it.
 OpenAI and OpenCode Go use V2 integration credentials, Anthropic uses the fixed Claude directories, and xAI uses Grok CLI auth.
 OpenAI stores Cogikyo in `openai.json` and the connection labeled `OpenAI [Trend]` in `openai-trend.json`.
-Each cache ties the windows, extra metered limits, credit balance and limit signals from `wham/usage` to one ChatGPT account.
+Each cache ties the windows, extra metered limits, credit status, shared balance, seat spend and limit signals from `wham/usage` to one ChatGPT account.
+The usage poller passes readings straight to the [OpenAI guard](#openai-guard) so it can interrupt active requests before the next cache read.
 Cogikyo reports a weekly `W` window only, while Trend needs both a 5-hour `H` window and a weekly `W` window.
 Only exact 5-hour and weekly durations count as `H` and `W`; a window of any other length shows as `S<seconds>` and still counts toward the guard's cut.
 The sidebar shows readings above 100% as 100%.
-The [OpenAI guard](#openai-guard) checks that identity before using the cache.
+The guard checks the account identity before using the cache.
 xAI's `G` row is the X Grok Bot window's weekly usage, read through `grok-bot/bot.ts --pool x pools --json`.
 `G` shows `--` while that window is down or unresponsive, and appears only when the Grok CLI billing reads.
 Gemini's `C` row is the Colab provider, drawn under Gemini: it reads `skills/domains/colab/job.sh colab usage` and fills as units are spent against the 1,000-unit monthly grant, showing remaining units and rate in place of a reset time.
@@ -487,28 +491,52 @@ While any provider is overclocked, each session request gets one system line nam
 
 `openai/index.ts` checks every `openai` session request, including children, compaction, titles and transient generation.
 `providers.openai.settings` in `opencode.json` forces HTTP because WebSockets skip the guard, and sets `baseURL` to `codex-guard://openai`.
-Only the request hook replaces this address with the Codex endpoint, so a missing guard leaves requests without a network route.
+Only the request hook sends to the Codex endpoint, so a missing guard leaves requests without a network route.
+It owns the HTTP fetch because the host drops the web request's abort signal before sending.
 The guard restores zstd compression, which the host otherwise skips for configured URLs.
 Stateless generation bypasses session hooks, so `image_generate` and `classify` fail closed on `openai`.
 `revive` uses the guard's `probe` RPC to check the incident model without session history.
 
+**Trend is protected** in `usage/providers.ts`.
+Any other login is protected while its latest reading shows unlimited credits or available credits that the seat can spend.
+Protected logins can use the full included allowance, even with many requests in flight.
+At 100% in any window, a limit signal or a rise in the seat's own spend, the guard aborts every request on that login.
+Limit signals include `limit_reached`, `allowed: false`, `x-codex-rate-limit-reached-type` and `spend_control.reached`.
+The guard compares seat spend with the highest reading from this process in the last two polling intervals.
+The next steady or lower reading clears a seat-spend cut.
+Another workspace member can lower the shared balance, so a drop alone never closes the login.
+A drop in response headers prompts at most one extra check per login per polling interval.
+A full usage reading that shows a drop already counts as that check.
+
 The guard checks `ChatGPT-Account-Id`, or the active connection when the header is absent.
-It rechecks missing, incomplete, mismatched, stale, errored or reset usage with a GET to `wham/usage` and a 3-second timeout.
-When another response invalidates the login during that read, waiting requests share one retry.
-An unknown result, or a retry that is also invalidated, closes the login.
-Any window at 95%, a quota error or a spend restriction also closes it.
-A falling credit balance blocks the login until reset, even when a colleague spent the credits on a shared workspace.
+Before sending on a protected login, it rechecks missing, incomplete, mismatched, stale or reset usage with a GET to `wham/usage`.
+Requests on the same login share the read.
+While requests are in flight, one timer per protected login checks usage every 10 seconds, or every 5 seconds from 99%.
+The interval starts when the last complete read began, so new requests cannot postpone the check.
+
+Each guard read has a 3-second timeout.
+After a timeout, network error or 5xx, the guard retries once after 200 ms if time permits.
+If the check fails, the guard blocks the protected login and interrupts its requests within about 15 seconds of the last complete reading.
+If the retry fails, the guard routes new requests elsewhere until the next check is due or a fresh reading arrives.
+A usage endpoint 429 closes the protected login immediately and pauses guard reads for 60 seconds, independent of the sidebar's 10-minute pause.
+
+An unprotected login sends without waiting for the usage check.
+An unprotected login runs until OpenAI stops it: a known full window or a usage-limit 429 routes requests elsewhere without interrupting its other streams.
 An ordinary 429 or 402 without a quota signal requires a new usage read instead.
-Holding purchased credits or banked resets does not give a login more room.
 The guard activates a replacement only when leaving a closed login and sets both the bearer token and account header from the same login.
 With no usable login, it returns a local quota error for [recovery](#quota-recovery).
 
-Server locations share the highest readings seen for each account until reset, including Codex response headers and `codex.rate_limits` events.
-A reset time that moves forward by more than a minute starts a new window, so a banked reset can lower usage immediately.
-Each in-flight request reserves one percentage point until its response stream ends.
-The margin is an estimate: a large request already running, delayed usage reports or other clients can still push usage into paid credits.
+Server locations share the highest reading for each window until reset.
+A reset time that moves forward by at least 10 minutes starts a new window, so a banked reset can lower usage immediately.
+A later clean reading below 100% clears a limit signal or quota 429.
+
+The guard checks response headers at the start of each response.
+Codex reads `codex.rate_limits` events over WebSocket, so HTTP streams rely on the poll for updates between responses.
+After 10 minutes without a byte, the guard cancels a stalled response and releases its tracking.
+**Crossing 100% can bill whatever runs until the interrupt lands**, including time before OpenAI reports the crossing.
 Overclock does not bypass the guard.
-Look for `openai: guard blocked` and `openai: account switched` in the server log.
+The server logs `openai: protected cut` with the login label, trigger and interrupted request count.
+Look for `openai: guard blocked` and `openai: account switched` for routing decisions.
 `openai: usage changed` reports the window, used percentage and change in points for a primary response.
 
 ## Anthropic
@@ -1028,7 +1056,13 @@ Recovery retries the same step on the first available `xhigh` pick in `sessions/
 Root recovery excludes Anthropic Trend.
 Children use [lane restrictions](#lanes) and stay in the same session and workflow step.
 It preserves pinned sessions and user changes to the model or variant.
-It stops the retry if the failed step already produced text or called a tool.
+It stops the model switch if the failed step already produced text or called a tool.
+
+An [OpenAI guard](#openai-guard) interrupt first reaches the host as a transport read failure.
+The host retries on the same model, so Astra stays on Astra when another login has room.
+After partial output, the host records the failed reply and starts a new one.
+The retry keeps the history through the last local tool that ran and drops any trailing partial output.
+That settled interrupt does not prevent a model switch if the retry finds every login closed.
 
 When recovery moves a role session or the default is capped at the first check, the plugin records the current model and effort.
 The next input with room on the role's default provider switches it back, unless the model or effort changed in the meantime.

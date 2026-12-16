@@ -1,8 +1,8 @@
 import type { Plugin } from "@opencode/plugin";
-import { usageProviders, type UsageProviderSpec } from "./providers.ts";
+import { usageProviders } from "./providers.ts";
 import { isPeriod } from "./rpc.ts";
 import { expiryMS, heldCount, num, record, str, tally, type Json } from "./types.ts";
-import type { Credential, HeldReset, ProviderAdapter, ProviderUsage, Resets, UsageWindow } from "./types.ts";
+import type { Billing, Codex, Credential, HeldReset, ProviderAdapter, Resets, UsageWindow } from "./types.ts";
 
 const { openai, openaiTrend } = usageProviders;
 const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
@@ -17,7 +17,9 @@ type Group = {
   unresolved: boolean;
 };
 export type Account = { account: string; access: string };
+export type Spec = typeof openai | typeof openaiTrend;
 type Login = Account | { account?: null; note: string };
+type Report = (spec: Spec, login: Account, data: Awaited<ReturnType<typeof readLimits>>) => void;
 
 export function codexAccount(credential: Credential | undefined): Login | undefined {
   if (!credential) return { note: "account unknown" };
@@ -31,14 +33,18 @@ export function codexAccount(credential: Credential | undefined): Login | undefi
 
 export const codexProvider = (label: string) => (label === openaiTrend.label ? openaiTrend : openai);
 
-export function complete(id: string, windows: UsageWindow[]) {
+export function complete(spec: Spec, windows: UsageWindow[]) {
   const labels = new Set<string>();
   for (const { label, period } of windows) {
     if (period !== undefined && (typeof period !== "number" || labelFromDuration(period / 1000) !== label))
       return false;
     labels.add(label);
   }
-  return labels.has("W") && (id !== openaiTrend.id || labels.has("H"));
+  return spec.required.every((label) => labels.has(label));
+}
+
+export function protectedLogin(spec: Spec, { credits, seatBlocked }: Billing) {
+  return spec.protected || credits === "unlimited" || (credits === "available" && !seatBlocked);
 }
 
 export function meteredLabel(label: string, feature: unknown) {
@@ -46,7 +52,10 @@ export function meteredLabel(label: string, feature: unknown) {
   return id && id !== "codex" ? `${id}:${label}` : label;
 }
 
-export async function openaiUsage(integration: Plugin.Context["integration"]): Promise<ProviderAdapter[]> {
+export async function openaiUsage(
+  integration: Plugin.Context["integration"],
+  report?: Report,
+): Promise<ProviderAdapter[]> {
   const listedAt = Date.now();
   const response = await integration.get({ integrationID: openai.id }).catch(() => undefined);
   if (!response) return [openai, openaiTrend].map((spec) => adapter(spec, { note: "account unknown" }, listedAt));
@@ -69,20 +78,24 @@ export async function openaiUsage(integration: Plugin.Context["integration"]): P
       if (group.accounts.size === 0) group.unresolved = true;
     } else if (!group.accounts.has(login.account)) group.accounts.set(login.account, login.access);
   }
-  return [adapter(openai, select(cogikyo), listedAt), adapter(openaiTrend, select(trend, cogikyo), listedAt)];
+  return [
+    adapter(openai, select(cogikyo), listedAt, report),
+    adapter(openaiTrend, select(trend, cogikyo), listedAt, report),
+  ];
 }
 
 function select(group: Group, cogikyo?: Group): Login {
   if (group.accounts.size > 1) return { note: "ambiguous accounts" };
   if (group.unresolved) return { note: "account unknown" };
   const entry = group.accounts.entries().next().value;
-  if (!entry) return { account: cogikyo ? null : undefined, note: "needs login" };
+  if (!entry) return { account: null, note: "needs login" };
   const [account, access] = entry;
   if (cogikyo?.accounts.has(account)) return { note: "same account as Cogikyo" };
   return { account, access };
 }
 
-function adapter({ id, label, staleAfterMS }: UsageProviderSpec, login: Login, listedAt: number): ProviderAdapter {
+function adapter(spec: Spec, login: Login, listedAt: number, report?: Report): ProviderAdapter {
+  const { id, label, staleAfterMS } = spec;
   return {
     id,
     label,
@@ -96,9 +109,11 @@ function adapter({ id, label, staleAfterMS }: UsageProviderSpec, login: Login, l
     },
     async load(previous) {
       if ("note" in login) return { id, label, windows: [], note: login.note, noteKind: "warn" };
-      const data = await readLimits(id, login, FETCH_TIMEOUT_MS, previous?.codex);
+      const data = await readLimits(spec, login, FETCH_TIMEOUT_MS, previous?.codex);
+      report?.(spec, login, data);
       if ("note" in data) return { id, label, windows: [], note: data.note };
       const { windows, codex, count, headers } = data;
+      if (!data.usable) return { id, label, windows: [], note: "missing window" };
       for (const window of windows) {
         if (window.usedPercent !== undefined && window.usedPercent > 100) window.usedPercent = 100;
       }
@@ -107,12 +122,30 @@ function adapter({ id, label, staleAfterMS }: UsageProviderSpec, login: Login, l
   };
 }
 
-export async function readLimits(
-  id: string,
-  { access, account }: Account,
-  timeout: number,
-  previous?: ProviderUsage["codex"],
-) {
+const clock = Symbol.for("opencode.openai.sample");
+const host = globalThis as typeof globalThis & { [clock]?: number };
+
+export function sampleTime(after = 0) {
+  const now = Date.now();
+  const previous = host[clock] ?? 0;
+  const last = Math.floor(previous) === now ? Math.max(previous, after) : after;
+  return (host[clock] = Math.floor(last) === now ? Math.min(last + 0.001, now + 0.999) : now);
+}
+
+export async function readLimits(spec: Spec, login: Account, timeout: number, previous?: Codex) {
+  const sampledAt = sampleTime();
+  const signal = AbortSignal.timeout(timeout);
+  const expired = new Promise<never>((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+  const data = await Promise.race([fetchLimits(spec, login, signal), expired]).catch(() => ({ note: "unavailable" }));
+  if (!("windows" in data)) return { note: data.note, sampledAt };
+  data.codex.sampledAt = sampledAt;
+  if (previous?.balance !== undefined) data.codex.balance ??= previous.balance;
+  return { ...data, sampledAt };
+}
+
+async function fetchLimits(spec: Spec, { access, account }: Account, signal: AbortSignal) {
   const headers = new Headers({
     Authorization: `Bearer ${access}`,
     "ChatGPT-Account-Id": account,
@@ -124,55 +157,93 @@ export async function readLimits(
     method: "GET",
     headers,
     redirect: "error",
-    signal: AbortSignal.timeout(timeout),
+    signal,
   });
-  if (!response.ok) return { note: `${response.status}` };
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => undefined);
+    return { note: `${response.status}` };
+  }
 
   const payload = record(await response.json());
-  const rateLimit = record(payload?.rate_limit);
-  if (!payload || !rateLimit) return { note: "no windows" };
-  const windows = limits(rateLimit);
-  if (!complete(id, windows)) return { note: "missing window" };
-  const codex = billing(payload, rateLimit, windows, previous);
+  if (!payload) return { note: "no windows" };
+  const data = reading(spec, payload, response.headers.has("x-codex-rate-limit-reached-type"));
   const count = num(record(payload.rate_limit_reset_credits)?.available_count);
-  return { windows, codex, count, headers };
+  return { ...data, count, headers };
 }
 
-function billing(payload: Json, rateLimit: Json, windows: UsageWindow[], previous?: ProviderUsage["codex"]) {
-  const { balance: prior, blockedUntil: held } = previous ?? {};
-  const additional = payload.additional_rate_limits ?? [];
-  if (!Array.isArray(additional)) throw new Error("unknown Codex limits");
-  const extra: UsageWindow[] = [];
-  const balance = numeric(record(payload.credits)?.balance);
-  let stopped = reached(payload) || reached(rateLimit) || falling(prior, balance);
+export function billing(data: Json): Billing {
+  const credits = record(data.credits);
+  const control = record(data.spend_control);
+  const result = control ? seatUsage(control) : {};
+  const balance = numeric(credits?.balance);
+  if (balance !== undefined) result.balance = balance;
+  if (credits?.unlimited === true) result.credits = "unlimited";
+  else if (credits?.has_credits === true) result.credits = "available";
+  else if (credits?.has_credits === false) result.credits = "none";
+  return result;
+}
+
+function seatUsage(control: Json): Billing {
+  const seat = record(control.individual_limit);
+  const spent = numeric(seat?.used);
+  const limit = numeric(seat?.limit);
+  const seatBlocked =
+    control.reached === true ||
+    (numeric(seat?.remaining) ?? Infinity) <= 0 ||
+    (limit !== undefined && (spent ?? 0) >= limit);
+  return spent === undefined ? { seatBlocked } : { spent, seatBlocked };
+}
+
+function reading(spec: Spec, payload: Json, reachedHeader: boolean) {
+  const primary = record(payload.rate_limit) ?? {};
+  const extra = metered(payload.additional_rate_limits ?? []);
+  const codex: Codex = { ...billing(payload), extra: extra.windows };
+  const { windows, valid } = limits(primary);
+  const usable = valid && extra.valid && complete(spec, windows);
+  if (usable) {
+    codex.credits ??= "none";
+    codex.seatBlocked ??= false;
+  }
+  codex.blocked = reachedHeader || reached(payload) || reached(primary) || extra.stopped;
+  return { windows, codex, usable };
+}
+
+function metered(additional: unknown) {
+  const windows: UsageWindow[] = [];
+  let stopped = false;
+  let valid = true;
+  if (!Array.isArray(additional)) return { windows, stopped, valid: false };
   for (const [index, item] of additional.entries()) {
     const details = record(item) ?? {};
     const limit = record(details.rate_limit);
     if (!limit) continue;
     stopped ||= reached(limit);
     const feature = details.metered_feature ?? `A${index + 1}`;
-    for (const window of limits(limit)) extra.push({ ...window, label: meteredLabel(window.label, feature) });
+    const extra = limits(limit);
+    valid &&= extra.valid;
+    for (const window of extra.windows) windows.push({ ...window, label: meteredLabel(window.label, feature) });
   }
-  const blockedUntil = stopped ? nextReset([...windows, ...extra]) : held;
-  return { balance: balance ?? prior, blockedUntil, extra };
+  return { windows, stopped, valid };
 }
 
 function limits(limit: Json) {
-  return [limit.primary_window, limit.secondary_window]
-    .filter((window) => window != null)
-    .map((window) => {
-      const result = usageWindow(record(window), limit);
-      if (result?.usedPercent === undefined) throw new Error("unknown Codex window");
-      return result;
-    });
+  const windows: UsageWindow[] = [];
+  let valid = true;
+  for (const item of [limit.primary_window, limit.secondary_window]) {
+    if (item == null) continue;
+    const window = usageWindow(record(item), limit);
+    if (window?.usedPercent === undefined) valid = false;
+    else windows.push(window);
+  }
+  return { windows, valid };
 }
 
 export function numeric(value: unknown) {
   return num(typeof value === "string" && value.trim() ? Number(value) : value);
 }
 
-export function falling(previous?: number, balance?: number) {
-  return previous !== undefined && balance !== undefined && balance < previous;
+export function falling(previous?: number, current?: number) {
+  return previous !== undefined && current !== undefined && current < previous;
 }
 
 export function reached(data: Json) {
@@ -182,11 +253,6 @@ export function reached(data: Json) {
     !!data.rate_limit_reached_type ||
     record(data.spend_control)?.reached === true
   );
-}
-
-function nextReset(windows: UsageWindow[], now = Date.now()) {
-  const times = windows.map((item) => Date.parse(item.resetAt ?? "")).filter((time) => time > now);
-  return times.length ? Math.min(...times) : now + openai.staleAfterMS;
 }
 
 async function resets(count: number | undefined, previous: Resets | undefined, headers: Headers, now = Date.now()) {

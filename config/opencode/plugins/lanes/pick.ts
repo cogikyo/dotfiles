@@ -177,9 +177,10 @@ async function openai(ref: Ref): Promise<Reading> {
   const [best] = list.filter((account) => account.open).toSorted((a, b) => b.left - a.left);
   if (!best) {
     const reset = earliest(list);
-    return { ref, spent: `no OpenAI login has confirmed headroom${resetting(reset)}`, reset, notes: [] };
+    return { ref, spent: `no OpenAI login is open${resetting(reset)}`, reset, notes: [] };
   }
   const { label, left, tightest } = best;
+  if (!tightest) return { ref, notes: [`lanes: ${label} usage is unknown; treating it as open.`] };
   return { ref, room: { label: `${label} ${tightest.label}`, left, reset: tightest.reset }, notes: [] };
 }
 

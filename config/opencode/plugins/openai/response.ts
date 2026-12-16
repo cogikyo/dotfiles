@@ -1,6 +1,6 @@
-import { labelFromDuration, meteredLabel, numeric, reached } from "../usage/openai.ts";
+import { billing, labelFromDuration, meteredLabel, numeric, reached } from "../usage/openai.ts";
 import { num, record, type Json, type UsageWindow } from "../usage/types.ts";
-import { invalidate, observe, type Signal, type State } from "./pool.ts";
+import { capacity, invalidate, observe, type Changes, type Signal, type State } from "./pool.ts";
 
 const quota = new Set<unknown>([
   "usage_limit_reached",
@@ -45,9 +45,20 @@ function fromHeaders(state: State, headers: Headers): Signal {
   }
   return {
     windows,
-    balance: numeric(headers.get("x-codex-credits-balance")),
-    blocked: !!headers.get("x-codex-rate-limit-reached-type"),
+    billing: billing({
+      credits: {
+        has_credits: flag(headers.get("x-codex-credits-has-credits")),
+        unlimited: flag(headers.get("x-codex-credits-unlimited")),
+        balance: headers.get("x-codex-credits-balance"),
+      },
+    }),
+    blocked: headers.has("x-codex-rate-limit-reached-type"),
   };
+}
+
+function flag(value: string | null) {
+  if (value === "true") return true;
+  if (value === "false") return false;
 }
 
 function event(state: State, data: Json): Signal {
@@ -66,7 +77,7 @@ function event(state: State, data: Json): Signal {
   }
   return {
     windows,
-    balance: numeric(record(data.credits)?.balance),
+    billing: billing(data),
     blocked: reached(data) || (limits && reached(limits)),
   };
 }
@@ -76,40 +87,74 @@ function signal(state: State, line: string) {
   const data = record(JSON.parse(line.slice(5)));
   if (data?.type === "codex.rate_limits") return event(state, data);
   if (data?.type !== "response.failed" && data?.type !== "error") return;
-  if (quotaError(data)) return { windows: [], blocked: true };
+  if (quotaError(data)) return { windows: [], quota: true };
 }
 
-export async function watch(state: State, response: Response, finish: (changes: ReturnType<typeof observe>) => void) {
+export function failed(error: unknown) {
+  return new Response(new ReadableStream({ start: (controller) => controller.error(error) }));
+}
+
+type Flight = { signal: AbortSignal; finish: (changes: Changes) => void };
+
+export async function watch(state: State, response: Response, flight: Flight) {
   const sample = fromHeaders(state, response.headers);
-  const changes = observe(state, sample);
+  const changes: Changes = [];
+  observe(state, sample, changes);
+  if (flight.signal.aborted) {
+    flight.finish(changes);
+    void response.body?.cancel().catch(() => undefined);
+    return failed(flight.signal.reason);
+  }
   if (!response.ok) {
-    invalidate(state);
-    if (!sample.blocked && (response.status === 429 || response.status === 402)) {
+    let limited = false;
+    if (response.status === 429 || response.status === 402) {
       const data = record(
         await response
           .clone()
           .json()
           .catch(() => undefined),
       );
-      if (data && quotaError(data)) observe(state, { windows: [], blocked: true });
+      limited = sample.blocked || capacity(state).trigger === "100%" || !!(data && quotaError(data));
+      if (limited) observe(state, { windows: [], quota: true }, changes);
     }
-    finish(changes);
+    if (!limited) invalidate(state);
+    flight.finish(changes);
+    if (flight.signal.aborted) return failed(flight.signal.reason);
+    if (limited) {
+      await response.body?.cancel();
+      return;
+    }
     return response;
   }
+  if (!response.body) {
+    flight.finish(changes);
+    return response;
+  }
+  return stream(state, response, flight, changes);
+}
+
+function stream(state: State, response: Response, flight: Flight, changes: Changes) {
+  const reader = response.body!.getReader();
   let finished = false;
+  let controller: ReadableStreamDefaultController<Uint8Array>;
+  const idle = setTimeout(() => stop(new Error("OpenAI response idle")), 10 * 60_000);
+  idle.unref();
+  const abort = () => stop(flight.signal.reason);
+  const stop = (reason: unknown) => {
+    done();
+    controller.error(reason);
+    void reader.cancel().catch(() => undefined);
+  };
   const done = () => {
     if (finished) return;
     finished = true;
-    finish(changes);
+    clearTimeout(idle);
+    flight.signal.removeEventListener("abort", abort);
+    flight.finish(changes);
   };
-  if (!response.body) {
-    done();
-    return response;
-  }
-  const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let partial = "";
-  const stream = response.headers.get("content-type")?.includes("text/event-stream");
+  const sse = response.headers.get("content-type")?.includes("text/event-stream");
   const scan = (chunk: Uint8Array) => {
     const lines = (partial + decoder.decode(chunk, { stream: true })).split("\n");
     partial = lines.pop() ?? "";
@@ -117,15 +162,21 @@ export async function watch(state: State, response: Response, finish: (changes: 
       try {
         const update = signal(state, line);
         if (!update) continue;
-        changes.push(...observe(state, update));
+        observe(state, update, changes);
+        if (finished) return;
+        if (update.quota) return stop(new Error("OpenAI usage limit"));
       } catch {
         invalidate(state);
       }
     }
   };
   return new Response(
-    new ReadableStream({
-      async pull(controller) {
+    new ReadableStream<Uint8Array>({
+      start(output) {
+        controller = output;
+        flight.signal.addEventListener("abort", abort, { once: true });
+      },
+      async pull() {
         try {
           const result = await reader.read();
           if (finished) return;
@@ -134,8 +185,9 @@ export async function watch(state: State, response: Response, finish: (changes: 
             controller.close();
             return;
           }
-          if (stream) scan(result.value);
-          controller.enqueue(result.value);
+          if (result.value.byteLength) idle.refresh();
+          if (sse) scan(result.value);
+          if (!finished) controller.enqueue(result.value);
         } catch (error) {
           if (finished) return;
           invalidate(state);
