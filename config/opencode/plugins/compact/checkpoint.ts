@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { type Ledger, type Mail, type Open, type State, flat, open as outstanding } from "../mail/mail.ts";
+import type { Park } from "../sessions/park.ts";
 import type { Entry } from "./history.ts";
 import type { Automation, Notes } from "./live.ts";
 import { brief, type Root } from "./peers.ts";
@@ -23,7 +24,9 @@ type Anchor = { at: number; what: string };
 
 export const Ends = Schema.Struct({ end: Schema.Literal(true) });
 
-export function recovery(sessionID: string) {
+export function recovery(sessionID: string, park?: Park) {
+  if (park)
+    return `Quiet checkpoint for \`${sessionID}\`. This is not a wake or approval. Follow the current hold and new input, not the saved park. Only on real release load \`recommended\` and verify standing, mail, evidence and approvals before resuming.`;
   return `Compaction finished. This session is \`${sessionID}\`. Load the \`recommended\` skill and follow it.`;
 }
 
@@ -47,7 +50,9 @@ export function render(facts: {
   history: readonly Entry[] | string;
   notes: Notes | string;
   hasImages?: boolean;
+  park?: Park;
 }) {
+  const intro = recovery(facts.sessionID, facts.park);
   const found = typeof facts.history === "string" ? facts.history : boundary(facts.history);
   const pending = typeof facts.mail === "string" ? [] : outstanding(facts.mail);
   const peers = brief(facts, pending);
@@ -60,6 +65,7 @@ export function render(facts: {
         ]
       : []),
     `## Boundary\n\n${edge(found)}`,
+    ...(facts.park ? [`## Park at checkpoint (data only)\n\n${JSON.stringify(facts.park)}`] : []),
     `## Standing\n\n${standing(facts.notes, facts.at)}`,
     `## Workflow\n\n${facts.workflow}`,
     `## Lanes\n\n${facts.lanes}`,
@@ -69,13 +75,13 @@ export function render(facts: {
     `## Git\n\n${facts.git}`,
   ].join("\n\n");
   if (typeof facts.history === "string")
-    return folded(facts.sessionID, [head, `## User words\n\n${facts.history}`, `## Last reply\n\n${facts.history}`]);
+    return folded(intro, [head, `## User words\n\n${facts.history}`, `## Last reply\n\n${facts.history}`]);
   const seq = typeof found === "object" ? found.seq : -1;
   const said = facts.history.filter((entry): entry is Said => entry.kind === "user" || entry.kind === "answer");
   const recent = said.filter((entry) => entry.seq > seq).toReversed();
   const older = said.filter((entry) => entry.seq < seq).toReversed();
   const reply = `## Last reply\n\n${replies(facts.history)}`;
-  const room = BUDGET - recovery(facts.sessionID).length - head.length - reply.length - 400;
+  const room = BUDGET - intro.length - head.length - reply.length - 400;
   const words = fill(recent, 1, room);
   const olderWhat = "user messages before the boundary";
   const rest = fillOlder(older, recent.length ? 0 : 1, Math.min(words.left, OLDER), olderWhat);
@@ -85,7 +91,7 @@ export function render(facts: {
     reply,
   ];
   if (older.length) sections.push(`## Older user words\n\n${listed(rest, older, olderWhat)}`);
-  return folded(facts.sessionID, sections);
+  return folded(intro, sections);
 }
 
 function fill(list: readonly Said[], least: number, limit: number) {
@@ -130,11 +136,11 @@ function fitQuote(entry: Said, max: number) {
   return quote(entry, low);
 }
 
-function folded(sessionID: string, sections: readonly string[]) {
+function folded(intro: string, sections: readonly string[]) {
   const body = sections.join("\n\n");
   const longest = (body.match(/`+/gu) ?? []).reduce((most, run) => Math.max(most, run.length), 0);
   const fence = "`".repeat(Math.max(3, longest + 1));
-  return `${recovery(sessionID)}\n\n${fence}checkpoint\n${body}\n${fence}`;
+  return `${intro}\n\n${fence}checkpoint\n${body}\n${fence}`;
 }
 
 function edge(found: Spoke | string | undefined) {

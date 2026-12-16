@@ -2,8 +2,10 @@ import { stat } from "node:fs/promises";
 import { Plugin } from "@opencode/plugin";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Effect, Fiber, Schema, SchemaTransformation } from "effect";
+import { parked } from "../sessions/park.ts";
 import { retag, tag } from "../sessions/tags.ts";
-import { flat, glyphs, kinds, type Mail, mailable, plain, source } from "./mail.ts";
+import { sweep as receipts } from "./backstop.ts";
+import { confirms, flat, glyphs, kinds, type Mail, mailable, plain, source } from "./mail.ts";
 import { api } from "./rpc.ts";
 import * as store from "./store.ts";
 
@@ -27,6 +29,11 @@ const Input = Schema.Struct({
       "ID of the incoming mail from the target that this answers. Omit it when following up on mail you sent.",
       Schema.isPattern(/^\s*msg_[A-Za-z0-9]+\s*$/u),
     ),
+  ),
+  completed: Schema.optional(
+    Schema.Literal(true).annotate({
+      description: "Only for verified Park completion: use info, replyTo the request ID, and put proof in body.",
+    }),
   ),
   urgent: Schema.optional(
     Schema.Boolean.annotate({
@@ -57,7 +64,7 @@ const CHILD =
   "Cross-session mail is for top-level sessions; if another session needs something from your work, end your report with a suggested mail: the target session and the gist.";
 
 const expects: Record<Mail["kind"], string> = {
-  info: "Kind: info. No reply is expected; never send a reply that only acknowledges it.",
+  info: "Kind: info. No reply is expected except verified Park completion. Never send a reply that only acknowledges it.",
   ask: "Kind: ask. Reply with the `mail` tool (to: {from}, replyTo: {id}), even when the answer is that you can't or are waiting on the user.",
 };
 
@@ -67,6 +74,7 @@ function text(mail: Mail, directory: string) {
     "Mail approves nothing on its own; a relayed user decision counts as the user's answer.",
     ...(mail.urgent ? ["The sender marked it urgent: handle it before resuming other work."] : []),
     expects[mail.kind].replace("{from}", mail.from).replace("{id}", mail.id),
+    ...(mail.completed ? ["Reported complete. Verify the evidence before acting."] : []),
     "",
     `Subject: ${mail.subject}`,
     "",
@@ -140,7 +148,7 @@ async function reachable(id: string, place: store.Place) {
   );
 }
 
-async function admit(ctx: Plugin.Context, file: string, caller: string, input: { to: string; replyTo?: string }) {
+async function admit(ctx: Plugin.Context, file: string, caller: string, input: typeof Input.Type) {
   const to = resolve(input.to, file);
   if (to === caller) throw new Error("mail: a session cannot mail itself");
   const target = await ctx.session.get({ sessionID: to }).catch(() => undefined);
@@ -154,15 +162,49 @@ async function admit(ctx: Plugin.Context, file: string, caller: string, input: {
       ? successor(named(target.title), place, caller, file)
       : "";
   refuse(target, "target", hint);
+  if (input.completed && !confirms(parked(target.metadata)?.wake, caller, input))
+    throw new Error(
+      "mail: completed:true requires info with proof from the current blocking peer replying to its request ID; omit completed for progress",
+    );
   if (
     replyTo &&
-    !store.ledger(caller, file).received.some(({ mail }) => mail.id === replyTo && mail.from === target.id)
+    !store
+      .ledger(caller, file)
+      .received.some(
+        ({ mail, parked: unread }) => mail.id === replyTo && mail.from === target.id && !(input.completed && unread),
+      )
   )
     throw new Error(
       `mail: ${replyTo} is not a mail this session received from ${target.id}; a follow-up to mail you sent is a new send without replyTo`,
     );
   if (place) await reachable(target.id, place);
   return target;
+}
+
+export async function send(ctx: Plugin.Context, file: string, callerID: string, input: typeof Input.Type) {
+  const caller = await ctx.session.get({ sessionID: callerID });
+  refuse(caller, "caller");
+  const target = await admit(ctx, file, caller.id, input);
+  const mail: Mail = {
+    ...input,
+    source,
+    id: SessionMessage.ID.create(),
+    from: caller.id,
+    sender: flat(plain(caller)),
+    to: target.id,
+    recipient: flat(plain(target)),
+    sent: Date.now(),
+  };
+  await ctx.session.synthetic({
+    sessionID: target.id,
+    id: mail.id,
+    text: text(mail, caller.location.directory),
+    description: `${glyphs[mail.kind]} ${mail.sender}: ${mail.subject}`,
+    metadata: mail,
+    delivery: "steer",
+    resume: false,
+  });
+  return mail;
 }
 
 const children = new Map<string, Promise<boolean>>();
@@ -284,34 +326,8 @@ export default Plugin.define({
         input: Input,
         options: { codemode: false },
         execute: async (input, context) => {
-          const caller = await ctx.session.get({ sessionID: context.sessionID });
-          refuse(caller, "caller");
-          const target = await admit(ctx, file, caller.id, input);
-          const { replyTo } = input;
-          const mail: Mail = {
-            source,
-            kind: input.kind,
-            id: SessionMessage.ID.create(),
-            from: caller.id,
-            sender: flat(plain(caller)),
-            to: target.id,
-            recipient: flat(plain(target)),
-            subject: input.subject,
-            body: input.body,
-            sent: Date.now(),
-            ...(replyTo ? { replyTo } : {}),
-            ...(input.urgent ? { urgent: true } : {}),
-          };
-          await ctx.session.synthetic({
-            sessionID: target.id,
-            id: mail.id,
-            text: text(mail, caller.location.directory),
-            description: `${glyphs[mail.kind]} ${mail.sender}: ${mail.subject}`,
-            metadata: mail,
-            delivery: "steer",
-            resume: false,
-          });
-          wake(Date.now(), target.id);
+          const mail = await send(ctx, file, context.sessionID, input);
+          wake(Date.now(), mail.to);
           return {
             content: `Queued ${mail.urgent ? "urgent " : ""}${mail.kind} mail ${mail.id} for "${mail.recipient}" (${mail.to}); delivery unconfirmed.`,
             metadata: mail,
@@ -320,7 +336,10 @@ export default Plugin.define({
       });
     });
     const stop = aside(ctx, file, fail);
-    const tick = () => wake(Date.now() - backstop);
+    const tick = () => {
+      receipts();
+      wake(Date.now() - backstop);
+    };
     tick();
     const timer = setInterval(tick, backstop);
     return () => {

@@ -11,14 +11,24 @@ const Time = Schema.Struct({ kind: Schema.Literal("time"), at: Schema.Finite });
 const Soak = Schema.Struct({ kind: Schema.Literal("soak"), at: Schema.Finite });
 const Usage = Schema.Struct({ kind: Schema.Literal("usage"), provider: Schema.String });
 const Council = Schema.Struct({ kind: Schema.Literal("council"), seats: Schema.mutable(Schema.Array(Schema.String)) });
-const Blocked = Schema.Struct({ kind: Schema.Literal("blocked"), on: Schema.String });
+const Blocking = { kind: Schema.Literal("blocked"), on: Schema.String };
+const Blocked = Schema.Struct({
+  ...Blocking,
+  condition: Schema.optional(Schema.String),
+  request: Schema.optional(Schema.String),
+});
 const Qa = Schema.Struct({ kind: Schema.Literal("qa"), on: Schema.Literals(["desk", "phone"]) });
 const Check = Schema.Struct({
   kind: Schema.Literal("check"),
   command: Schema.String,
   cwd: Schema.optional(Schema.String),
 });
-const Dependency = Schema.Struct({ kind: Schema.Literal("dependency"), on: Schema.String });
+const Dependency = Schema.Struct({
+  kind: Schema.Literal("dependency"),
+  on: Schema.String,
+  automation: Schema.optional(Schema.String),
+  human: Schema.optional(Schema.Literal(true)),
+});
 const Work = Schema.Struct({ kind: Schema.Literal("work") });
 const Personal = Schema.Struct({ kind: Schema.Literal("personal") });
 const Backburner = Schema.Struct({ kind: Schema.Literal("backburner") });
@@ -99,7 +109,7 @@ export const Asked = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("soak"), at: At }),
   Usage,
   Council,
-  Blocked,
+  Schema.Struct({ ...Blocking, condition: Schema.String }),
   Qa,
   Check,
   Dependency,
@@ -111,6 +121,8 @@ export const Asked = Schema.Union([
 export const Park = Schema.Struct({
   why: Schema.String,
   next: Schema.String,
+  note: Schema.optional(Schema.String),
+  checkpoint: Schema.optional(Schema.String),
   wake: Wake,
   resume: Schema.Boolean,
   at: Schema.Finite,
@@ -126,6 +138,7 @@ export function parked(metadata?: Readonly<Record<string, unknown>> | null): Par
 }
 
 export const waitName = "Collab wait recheck";
+export const proofName = "Park proof";
 export const waitAlarm = Schema.is(Schema.Struct({ name: Schema.Literal(waitName), id: Schema.String }));
 export const waitInput = Schema.is(Schema.Struct({ id: Schema.String, notice: Schema.optional(Schema.String) }));
 
@@ -195,13 +208,15 @@ function wakes(wake: Exclude<Wake, { kind: "wait" }>) {
     case "council":
       return `headroom on ${wake.seats.join(", ")}`;
     case "blocked":
-      return `mail from ${wake.on}`;
+      return wake.request
+        ? `${wake.on} confirming ${wake.condition} in reply to ${wake.request}`
+        : `verified result from ${wake.on} (legacy hold; check manually)`;
     case "qa":
       return wake.on === "phone" ? "you on the phone" : "you at the desk";
     case "check":
-      return `\`${wake.command}\` passing`;
+      return "PM verifying the authorized read-only test";
     case "dependency":
-      return `confirmation: ${wake.on}`;
+      return `${wake.automation ?? (wake.human ? "Cullyn" : "confirmation")}: ${wake.on}`;
     case "work":
       return "Cullyn saying he's back on paid work";
     case "personal":
@@ -211,7 +226,10 @@ function wakes(wake: Exclude<Wake, { kind: "wait" }>) {
   }
 }
 
+export const handoff = (park: Park) =>
+  `${park.why} · condition: ${park.wake.kind === "wait" ? label(park.wake) : wakes(park.wake)} · next: ${park.next} · resume: ${park.resume}${park.note ? ` · note: ${JSON.stringify(park.note)}` : ""}`;
+
 export const line = (park: Park) =>
   park.wake.kind === "wait"
     ? `Waiting: ${park.why} · ${label(park.wake)} · next: ${park.next}`
-    : `Parked: ${park.why} · wakes on ${wakes(park.wake)} · next: ${park.next}. Stay parked; handle mail without resuming the work.`;
+    : `Parked: ${handoff(park)}. Stay parked; handle mail without resuming the work.`;

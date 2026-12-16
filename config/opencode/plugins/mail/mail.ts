@@ -1,5 +1,6 @@
 import type { Plugin } from "@opencode/plugin/tui";
 import { Schema } from "effect";
+import type { Wake } from "../sessions/park.ts";
 import { retag, tag, title } from "../sessions/tags.ts";
 
 type Data = Plugin.Context["data"]["session"];
@@ -22,6 +23,7 @@ export const Mail = Schema.Struct({
   body: Schema.String,
   sent: Schema.Finite,
   replyTo: Schema.optional(Schema.String),
+  completed: Schema.optional(Schema.Literal(true)),
   urgent: Schema.optional(Schema.Boolean),
 });
 
@@ -51,6 +53,22 @@ export function mailable(session: { readonly parentID?: string | null; readonly 
 }
 
 export const read = (metadata: unknown): Mail | undefined => (Schema.is(Mail)(metadata) ? metadata : undefined);
+
+export function confirms(
+  wake: Wake | undefined,
+  from: string,
+  mail: Pick<Mail, "kind" | "replyTo" | "completed" | "body">,
+) {
+  return (
+    wake?.kind === "blocked" &&
+    wake.on === from &&
+    mail.kind === "info" &&
+    !!mail.replyTo &&
+    mail.replyTo === wake.request &&
+    mail.completed === true &&
+    !!mail.body.trim()
+  );
+}
 
 export function open({ received, sent, unreachable }: Ledger): Open[] {
   const known = new Map([...received, ...sent].map(({ mail }) => [mail.id, mail]));

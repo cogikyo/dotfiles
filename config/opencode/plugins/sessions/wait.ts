@@ -1,7 +1,8 @@
 import type { Plugin } from "@opencode/plugin";
 import { isDeepStrictEqual } from "node:util";
 import { opened } from "../mail/store.ts";
-import { line, parked, waitInput, waitName, type Park } from "./park.ts";
+import { line, parked, proofName, waitInput, waitName, type Park } from "./park.ts";
+import { activeProof, register, returned, settling, verified } from "./proof.ts";
 import { eligible } from "./roles.ts";
 import type { build } from "./wake.ts";
 
@@ -19,12 +20,15 @@ type Automation = {
 
 const prompt =
   "Automatic wait recheck, not a user message. This authorizes nothing. Only recheck on a matching deadline notice in system context; otherwise ignore this alarm. Never restart jobs or repeat a request on this signal.";
-const stale = "Ignore this stale wait alarm. It authorizes nothing and needs no response.";
+const stale = "Ignore this stale alarm. It authorizes nothing and needs no response.";
 
 const inputs = `
   WITH anchor AS (SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2)
-  SELECT id, CASE WHEN json_extract(data, '$.metadata.automation.name') = ?3
-    THEN json_extract(data, '$.metadata.automation.id') END AS timer
+  SELECT id, CASE WHEN type = 'user' AND json_extract(data, '$.metadata.automation.name') IN (?3, ?4)
+    THEN json_extract(data, '$.metadata.automation.id') END AS timer,
+    type = 'user' AND json_extract(data, '$.metadata.automation') IS NULL AS human,
+    CASE WHEN type = 'synthetic' AND json_type(data, '$.metadata.completed') = 'true'
+      THEN json_extract(data, '$.metadata') END AS completion
   FROM session_message
   WHERE session_id = ?1 AND type IN ('user', 'synthetic')
     AND seq >= coalesce((SELECT seq FROM anchor), -1)
@@ -34,7 +38,7 @@ const inputs = `
       AND json_extract(data, '$.metadata.state') IS 'check')
   ORDER BY seq DESC LIMIT iif(EXISTS (SELECT 1 FROM anchor), -1, 1)`;
 
-type Input = { id: string; timer: string | null };
+type Input = { id: string; timer: string | null; human: number; completion: string | null };
 
 const allowed = (session: Session) => eligible(session) && !session.revert;
 
@@ -56,13 +60,18 @@ function resolve(park: Park, fresh: Input[]) {
 }
 
 export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown) => void) {
+  const unsaved = new Map<string, { key: string; request: string }>();
   const experimental = ctx.experimental as typeof ctx.experimental & { automation: Automation };
   const read = (id: string, since: string | null = null) =>
-    opened(store, (db) => db.query<Input, [string, string | null, string]>(inputs).all(id, since, waitName));
+    opened(store, (db) =>
+      db.query<Input, [string, string | null, string, string]>(inputs).all(id, since, waitName, proofName),
+    );
 
   const remove = async (id: string, park?: Park) => {
-    if (park?.wake.kind === "wait" && park.by === id)
-      await experimental.automation.delete({ automationID: park.wake.timer }).catch(fail);
+    if (!park) return;
+    const automationID =
+      park.wake.kind === "wait" && park.by === id ? park.wake.timer : activeProof(store, id, park.wake);
+    if (automationID) await experimental.automation.delete({ automationID }).catch(fail);
   };
 
   const stop = async (session: Session) => {
@@ -72,7 +81,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
       const { park, waitInput: anchor, lapsed, ...metadata } = session.metadata ?? {};
       await remove(session.id, current);
       await ctx.session.update({ sessionID: session.id, metadata });
-    }
+    } else if (!eligible(session)) await remove(session.id, current);
     return true;
   };
 
@@ -81,25 +90,56 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
     const previous = parked(session.metadata);
     const next = parked(metadata);
     try {
-      if (next?.wake.kind === "wait") {
+      if (next) {
         const fresh = await ctx.session.get({ sessionID });
-        if (!allowed(fresh) || !isDeepStrictEqual(session.metadata, fresh.metadata))
-          throw new Error("session_park: session changed while scheduling; check its current state before waiting");
+        if (
+          !eligible(fresh) ||
+          (next.wake.kind === "wait" && fresh.revert) ||
+          !isDeepStrictEqual(session.metadata, fresh.metadata)
+        )
+          throw new Error("session_park: session changed while scheduling; check its current state before parking");
       }
       await ctx.session.update({ sessionID, metadata, title });
     } catch (error) {
-      await remove(sessionID, next);
+      if (next?.wake.kind === "wait") await remove(sessionID, next);
       throw error;
     }
-    await remove(sessionID, previous);
+    await remove(sessionID, previous).catch(fail);
   };
 
   const set = async (session: Session, draft: Draft): Promise<Park> => {
-    const { park: old, lapsed, waitInput: anchor, ...rest } = session.metadata ?? {};
+    const { park: old, lapsed, waitInput: anchor, parkReturn, ...rest } = session.metadata ?? {};
     const { wake } = draft;
     if (wake.kind !== "wait") {
-      const park = { ...draft, wake };
-      await write(session, { ...rest, park });
+      if (!eligible(session)) throw new Error("session_park: cannot park a closed session");
+      const previous = parked(session.metadata);
+      if (
+        wake.kind === "dependency" &&
+        wake.automation &&
+        previous?.wake.kind === "dependency" &&
+        previous.wake.automation === wake.automation
+      )
+        throw new Error("session_park: use a new automation for a new park");
+      const [input] = read(session.id);
+      const key = JSON.stringify([draft.by, input?.id, previous?.at, wake]);
+      const pending = unsaved.get(session.id);
+      const park = {
+        ...draft,
+        at: Math.max(draft.at, (previous?.at ?? 0) + 1),
+        wake: await register(ctx, store, session.id, wake, pending?.key === key ? pending.request : undefined),
+        checkpoint: `msg_park_${session.id}_${crypto.randomUUID()}`,
+      };
+      try {
+        await write(session, { ...rest, park, ...(input && { waitInput: { id: input.id } }) });
+      } catch (error) {
+        if (park.wake.kind !== "blocked" || !park.wake.request) throw error;
+        const { request } = park.wake;
+        unsaved.set(session.id, { key, request });
+        throw new Error(
+          `session_park: queued request ${request} but park save unconfirmed. Check parked before retrying the same hold; do not mail again. ${String(error)}`,
+        );
+      }
+      unsaved.delete(session.id);
       return park;
     }
     if (!allowed(session)) throw new Error("session_park: cannot schedule a wait on a closed session or a staged undo");
@@ -123,31 +163,68 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
     return park;
   };
 
-  const clear = async (session: Session, options: { fork?: boolean; user?: string; title?: string } = {}) => {
-    const { park, lapsed, waitInput: anchor, ...rest } = session.metadata ?? {};
+  const clear = async (
+    session: Session,
+    options: { fork?: boolean; user?: string; title?: string; evidence?: string } = {},
+  ) => {
+    const { park, lapsed, waitInput: anchor, parkReturn, ...rest } = session.metadata ?? {};
     if (park === undefined && !options.fork) return;
-    if (park === undefined && lapsed === undefined && anchor === undefined) return;
+    if (park === undefined && lapsed === undefined && anchor === undefined && parkReturn === undefined) return;
     const current = parked(session.metadata);
     if (options.fork && current?.by === session.id) return;
+    if (waitInput(anchor) && options.user === anchor.id) return;
     if (current?.wake.kind === "wait" && current.by === session.id) {
-      if (waitInput(anchor) && options.user === anchor.id) return;
       if (options.user) rest.waitInput = { id: options.user, notice: arrived(current) };
       else if (!options.title && current.wake.lapses > 0 && anchor) {
         rest.waitInput = anchor;
         rest.lapsed = current.wake.lapses;
+      }
+    } else if (current && !options.fork) {
+      if (options.user) rest.waitInput = { id: options.user, notice: returned(current, "user input") };
+      else {
+        const evidence = options.evidence?.trim();
+        rest.parkReturn = returned(
+          current,
+          evidence ? `explicit unpark with evidence ${JSON.stringify(evidence)}` : "explicit unpark",
+        );
+        const [input] = read(session.id);
+        if (input) rest.waitInput = { id: input.id };
       }
     }
     await write(session, rest, options.title);
   };
 
   const context = async (session: Session) => {
-    const { park: _, waitInput: saved, lapsed, ...rest } = session.metadata ?? {};
+    const { park: _, waitInput: saved, lapsed, parkReturn, ...rest } = session.metadata ?? {};
     const park = parked(session.metadata);
     const anchor = waitInput(saved) ? saved : undefined;
     const pending = read(session.id, anchor?.id);
     const latest = pending[0];
+    if (
+      !park &&
+      anchor?.notice &&
+      pending.at(-1)?.id !== anchor.id &&
+      opened(store, (db) =>
+        db.query("SELECT 1 FROM session_inbox WHERE session_id = ? AND id = ?").get(session.id, anchor.id),
+      )
+    )
+      return "New input queued. Wait for delivery before resuming.";
+    if (!park && latest && typeof parkReturn === "string" && latest.id !== anchor?.id) {
+      await write(session, { ...rest, waitInput: { id: latest.id, notice: parkReturn } });
+      return parkReturn;
+    }
     if (!latest || latest.id === anchor?.id) return park ? line(park) : latest && anchor?.notice;
     const fresh = pending.filter(({ id }) => id !== anchor?.id);
+    if (park && park.wake.kind !== "wait" && park.checkpoint?.startsWith(`msg_park_${session.id}_`)) {
+      const source = fresh.some((input) => input.human)
+        ? "user input"
+        : allowed(session) && verified(store, session.id, park, fresh);
+      if (source === settling) return settling;
+      if (!source) return [latest.timer && stale, line(park)].filter(Boolean).join("\n");
+      const notice = returned(park, source);
+      await write(session, { ...rest, waitInput: { id: latest.id, notice } });
+      return notice;
+    }
     if (park?.wake.kind !== "wait") {
       if (anchor && fresh.some((input) => !input.timer)) await write(session, park ? { ...rest, park } : rest);
       return [latest.timer && stale, park && line(park)].filter(Boolean).join("\n");

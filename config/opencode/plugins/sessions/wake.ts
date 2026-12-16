@@ -9,6 +9,7 @@ import { readUsageStatus } from "../usage/status.ts";
 import { WEEK_MS } from "../usage/types.ts";
 import type { missing } from "./model.ts";
 import { label, Park, when, type Asked, type Wake } from "./park.ts";
+import { problem } from "./proof.ts";
 import { tag } from "./tags.ts";
 
 type Catalog = Parameters<typeof missing>[0];
@@ -16,18 +17,20 @@ type Catalog = Parameters<typeof missing>[0];
 type Ask = {
   readonly why?: string;
   readonly next?: string;
+  readonly note?: string;
   readonly wake?: typeof Asked.Type;
   readonly resume?: boolean;
 };
 
-export async function build({ why, next, wake, resume }: Ask, by: string, models: () => Promise<Catalog>) {
+export async function build({ why, next, note, wake, resume }: Ask, by: string, models: () => Promise<Catalog>) {
   const reason = why?.trim();
   const step = next?.trim();
-  if (wake?.kind === "wait" && (!reason || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(reason) || Array.from(reason).length > 120))
+  if (!reason || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(reason) || Array.from(reason).length > 120)
     throw new Error(
-      "session_park: give wait a short, nonblank `why` on one line (at most 120 Unicode characters). Put the next action in `next`.",
+      "session_park: give a short, nonblank `why` on one line (at most 120 Unicode characters). Put the next action in `next`.",
     );
-  if (!reason || !step || !wake) throw new Error("session_park: pass why, next, and wake, or clear: true");
+  if (!step || !wake) throw new Error("session_park: pass why, next, and wake, or clear: true");
+  if (note && Array.from(note).length > 500) throw new Error("session_park: limit note to 500 Unicode characters");
   const settled = settle(wake);
   if (settled.kind === "usage") {
     const provider = (await readUsageStatus()).providers.find(({ id }) => id === settled.provider);
@@ -44,6 +47,7 @@ export async function build({ why, next, wake, resume }: Ask, by: string, models
   return {
     why: reason,
     next: step,
+    ...(note ? { note } : {}),
     wake: settled,
     resume: settled.kind === "wait" || (resume ?? (settled.kind === "usage" || settled.kind === "council")),
     at: Date.now(),
@@ -61,13 +65,21 @@ function settle(wake: typeof Asked.Type): Exclude<Wake, { kind: "wait" }> | { ki
   if (wake.kind === "dependency") {
     const on = wake.on.trim();
     if (!on) throw new Error("session_park: a dependency wake needs `on`, the condition it waits for");
-    return { kind: wake.kind, on };
+    return { ...wake, on };
   }
+  if (wake.kind === "blocked") {
+    const condition = wake.condition.trim();
+    if (!condition || condition.length > 3000)
+      throw new Error("session_park: blocked needs the exact completion condition (1–3000 characters)");
+    return { ...wake, condition };
+  }
+  if (wake.kind === "check" && !wake.command.trim())
+    throw new Error("session_park: check needs an authorized read-only test");
   if (wake.kind !== "time" && wake.kind !== "soak" && wake.kind !== "wait") return wake;
   const now = Date.now();
   const value = wake.at ?? now + 30 * 60_000;
   const at = typeof value === "number" ? value : Date.parse(value);
-  if (!Number.isFinite(at) || (wake.kind === "wait" && !Number.isFinite(new Date(at).getTime())))
+  if (!Number.isFinite(new Date(at).getTime()))
     throw new Error(`session_park: wake.at "${value}" is not an ISO time or ms epoch`);
   if (wake.kind === "wait" && at < now + 60_000)
     throw new Error("session_park: set `wake.at` at least one minute from now or omit it for a 30-minute wait");
@@ -104,12 +116,19 @@ export async function parks(store: string, models: () => Promise<Catalog>, kind?
       const park = Option.getOrUndefined(decode(row.park));
       if (!park || marked?.state || marked?.flags.includes("refusals")) return [];
       if (kind && park.wake.kind !== kind) return [];
-      return judge(park.wake, { id: row.blocker, title: row.peer }, usage, catalog).then((verdict) => ({
+      const issue = problem(store, row.id, park);
+      const verdict = issue
+        ? Promise.resolve({
+            due: true,
+            because: `REPAIR ONLY: Park proof ${issue}. Keep parked. Inspect the registered check and its delivery; do not clear or resume.`,
+          })
+        : judge(park.wake, { id: row.blocker, title: row.peer }, usage, catalog);
+      return verdict.then((result) => ({
         id: row.id,
         title: row.title ?? "",
         directory: row.directory,
         park,
-        ...verdict,
+        ...result,
       }));
     }),
   );
@@ -135,7 +154,7 @@ async function judge(
     case "backburner":
       return { due: false, because: "backburner: pair with related work" };
     case "check":
-      return { due: false, because: `PM must run \`${wake.command}\`` };
+      return { due: false, because: "PM must verify the authorized test through the guarded shell" };
     case "qa": {
       if (wake.on === "phone") return { due: false, because: "shows on the phone's Parked list" };
       const state = await locked();
@@ -148,6 +167,8 @@ async function judge(
         ? { due: true, because: `${when(wake.at)} passed` }
         : { due: false, because: label(wake) };
     case "blocked":
+      if (wake.request && (!peer.id || tag(peer.title ?? undefined)?.state))
+        return { due: true, because: `blocker closed or gone; verify before clearing: ${wake.condition}` };
       if (!peer.id) return { due: true, because: "blocker gone" };
       const marked = tag(peer.title ?? undefined);
       if (marked?.state) return { due: true, because: "blocker closed" };

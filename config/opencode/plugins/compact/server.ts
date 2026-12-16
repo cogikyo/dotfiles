@@ -9,6 +9,7 @@ import { members } from "../done/state.ts";
 import { api as drive } from "../drive/rpc.ts";
 import { located } from "../mail/store.ts";
 import { review } from "../question/check.ts";
+import { parked } from "../sessions/park.ts";
 import { active } from "../sessions/roles.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { Ends, recovery } from "./checkpoint.ts";
@@ -125,13 +126,19 @@ async function reconcile(ctx: Context) {
 async function resume(state: State, sessionID: string, request: Request, since: number) {
   const { ctx, primary, requests } = state;
   try {
-    if (!(await primary(sessionID))) return;
+    if (request.id.startsWith("msg_park_") || !(await primary(sessionID))) return;
     await ctx.session.wait({ sessionID });
     const session = await ctx.session.get({ sessionID });
-    if (request.halted || session.outcome !== "succeeded" || (session.time.idle ?? 0) < since) return;
+    if (
+      request.halted ||
+      parked(session.metadata) ||
+      session.outcome !== "succeeded" ||
+      (session.time.idle ?? 0) < since
+    )
+      return;
     const [marker, ...after] = await ctx.session.context({ sessionID });
     const continued = after.some((message) => message.type === "user" || message.type === "assistant");
-    if (marker?.id !== request.id || request.steered || continued) return;
+    if (marker?.id !== request.id || request.steered || continued || requests.get(sessionID) !== request) return;
     await ctx.session.synthetic({ sessionID, text: WAKE, delivery: "queue" });
   } finally {
     if (requests.get(sessionID) === request) requests.delete(sessionID);
@@ -147,6 +154,7 @@ async function conclude(state: State, sessionID: string, mode: ConcludeMode) {
     ctx.session.context({ sessionID }),
   ]);
   const { total, model } = measureFrom(sessionID, session, messages);
+  if (parked(session.metadata)) return false;
   if (
     !shouldConclude({
       root: true,
@@ -489,10 +497,14 @@ export default Plugin.define({
       const root = await state.guard("compaction session lookup", state.primary(event.sessionID));
       if (root) {
         const images = hasImages(event.messages);
-        const summary = await live.build(ctx, event.sessionID, state.file, fail, images).catch((error: unknown) => {
-          fail("checkpoint", error);
-          return `${recovery(event.sessionID)}\n\nThe checkpoint could not be built: ${explain(error)}`;
-        });
+        const session = await state.guard("checkpoint hold", ctx.session.get({ sessionID: event.sessionID }));
+        const park = parked(session?.metadata);
+        const summary = await live
+          .build(ctx, event.sessionID, state.file, fail, images, park)
+          .catch((error: unknown) => {
+            fail("checkpoint", error);
+            return `${recovery(event.sessionID, park)}\n\nThe checkpoint could not be built: ${explain(error)}`;
+          });
         event.result = { summary, metadata: { keepID: null } };
         return;
       }

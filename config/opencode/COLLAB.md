@@ -214,7 +214,7 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
   - While drive is off, write-first proposals wait under Asking. While on, `drive` governs starts.
   - After approval, follow `drive`: call `workflow({ start: true })`, then launch with `step`.
 - Load `recommended` before approvals bundling decisions or following repairs or scope shifts.
-  - Compaction recovery also loads `recommended`.
+  - Compaction recovery also loads `recommended`; after a quiet park checkpoint, wait for real release first.
 - Loading a skill approves nothing.
 
 ## Checks

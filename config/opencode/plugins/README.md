@@ -87,7 +87,7 @@ Their one-shots also need `model`.
 
 ## Mail
 
-`mail/server.ts` exposes `mail` with `to`, required `kind` (`info` or `ask`), `subject`, `body`, and optional `replyTo` and `urgent` for cross-session handoffs, including across directories.
+`mail/server.ts` exposes `mail` with `to`, required `kind` (`info` or `ask`), `subject`, `body`, and optional `replyTo`, `completed` and `urgent` for cross-session handoffs, including across directories.
 `to` accepts a top-level session ID or an exact title with its tag stripped; missing or ambiguous title matches fail and list up to eight close matches when available.
 `replyTo` must name a mail message this session received from the target; a follow-up to the caller's own sent mail is a new send without `replyTo`.
 Subjects are single lines of at most 80 characters, and bodies are plain text of at most 4000 characters.
@@ -95,7 +95,7 @@ Callers and targets must be open, non-`REFUSALS`, top-level sessions, as defined
 Title matching uses the same rule; self and missing targets are refused.
 Mail comes from the sending session's agent and carries no approval on its own; a relayed user decision counts as the user's answer.
 This trust is a prompt rule; the plugin checks no authority.
-`info` expects no reply, and acknowledgment-only replies are forbidden.
+`info` expects no reply except a verified [Park completion](#parking), and acknowledgment-only replies are forbidden.
 `ask` expects a `mail` reply with `replyTo`, even when the answer is that the agent can't act or is waiting on the user.
 `urgent` is independent of `kind`.
 The tool description also asks senders to check what the target already knows or has pending, to send no receipt-only mail, and to settle a shared instruction before fanning it out.
@@ -302,8 +302,8 @@ The statusline gauge and footer percentage, `workflow` headroom, `sessions` cont
 After a model switch, the token count stays the last reply's until the new model answers.
 
 Every root compaction stores a script-built checkpoint with no model call or kept tail.
-This applies to `compact`, workflow end, the user's `/compact`, and native auto-compaction.
-Its first line names the session ID and directs Collab to the [`recommended` skill](../skills/orchestration/recommended/SKILL.md), which owns recovery.
+This applies to `compact`, workflow end, deliberate [parking](#parking), the user's `/compact`, and native auto-compaction.
+Its first line names the session ID and directs Collab to the [`recommended` skill](../skills/orchestration/recommended/SKILL.md), which owns recovery, only after release if parked.
 Child sessions keep model summaries and delegate-scope instructions.
 
 The checkpoint uses the latest successfully ended workflow as its boundary, or session start if none has ended.
@@ -336,8 +336,15 @@ Open-mail subjects shorten before open rows drop; Mail since rows fill the remai
 
 For standby, the plugin skips the wake only for its own admitted compaction ID.
 The next real activation recovers from the checkpoint through `recommended`.
-After other root compactions, the plugin waits for a successful idle session and queues a wake-up follow-up.
+After ordinary root compaction, the plugin waits for a successful idle session and queues a wake-up follow-up.
 The follow-up is suppressed by user input, including queued input, an assistant reply after compaction, a superseding compaction, or a failure or non-shutdown interruption between the compaction request and idle.
+It also skips parked roots and all dedicated `msg_park_` requests, even if the hold clears during compaction.
+
+`compact/park.ts` requests a quiet checkpoint at successful idle for a deliberate park, including one set by PM.
+It bypasses size thresholds but skips a staged undo, open forms or permissions, pending inbox items, active descendants and background jobs.
+It checks again at the next quiet model idle while the hold stands, using one compaction ID per park.
+The checkpoint saves the park alongside standing notes, mail and workflow state, without pausing dispatch or closing lanes.
+Work waits and automatic quota recovery do not request checkpoints.
 
 `limits.ts` treats a missing configuration location as no configured buffer and caches that result without a toast; other config errors still show one.
 
@@ -1045,13 +1052,17 @@ Recovery never parks or replaces a child.
 
 A parked session is set aside with a reason and a wake condition; the [park skill](../skills/orchestration/park/SKILL.md) says when agents park.
 This is unrelated to parked mail in [Mail](#mail), which is mail waiting in an inbox.
-The record lives only in top-level session metadata under `park`, and the Open list, `parked`, SESSION PM, and later the phone bridge read it.
+The Open list, `parked`, SESSION PM and the Lab bridge read `park` in top-level session metadata.
+The TUI and Lab menus queue a user prompt for the park skill with `{ kind, detail?, note? }`.
+The skill resolves the choices in context. Neither menu executes a command or writes metadata.
 Parking adds no title tag and leaves the states and flags in `sessions/tags.ts` unchanged.
 
 ```ts
 type Park = {
   why: string; // short reason shown in lists
   next: string; // exact next step on return
+  note?: string;
+  checkpoint?: string;
   wake: Wake;
   resume: boolean; // true: next is already-approved work
   at: number; // ms epoch when parked
@@ -1065,10 +1076,10 @@ type Wake =
   | { kind: "soak"; at: number } // ms epoch
   | { kind: "usage"; provider: string }
   | { kind: "council"; seats: string[] } // provider/model
-  | { kind: "blocked"; on: string } // session ID
+  | { kind: "blocked"; on: string; condition?: string; request?: string }
   | { kind: "qa"; on: "desk" | "phone" }
   | { kind: "check"; command: string; cwd?: string }
-  | { kind: "dependency"; on: string } // nonblank named condition
+  | { kind: "dependency"; on: string; automation?: string; human?: true }
   | { kind: "work" }
   | { kind: "personal" }
   | { kind: "backburner" };
@@ -1077,9 +1088,13 @@ type Wake =
 `sessions/park.ts` owns the record and wake schemas, wake glyphs and tones, list labels, and context line; `sessions/wake.ts` builds records and judges wakes.
 Each metadata update replaces the whole map, so writers spread it (`{ ...metadata, park }`), as `lanes/server.ts` does.
 
-`tools.opencode.session_park` takes `{ sessionID?, why?, next?, wake?, resume?, clear?: true }` and returns `{ sessionID, park?, receipt? }`; `sessionID` defaults to the caller.
+`tools.opencode.session_park` takes `{ sessionID?, why?, next?, note?, wake?, resume?, clear?: true, expectedAt?, evidence? }` and returns `{ sessionID, park?, receipt? }`; `sessionID` defaults to the caller.
 A set needs `why`, `next`, and `wake`; only `clear: true` can omit them.
-Clearing an unparked session writes nothing.
+`why` fits one line of 120 Unicode code points and `note` holds up to 500.
+Clearing another session requires the current `park.at` as `expectedAt`.
+Only the owning session can clear a script-backed dependency with the tool.
+Clearing `blocked`, `dependency` or `check` by tool also requires evidence.
+Clearing an unparked session writes nothing and returns no receipt.
 The tool accepts `at` as an ISO string or epoch ms and stores it as ms.
 `resume` is always true for `wait` and defaults to true for `usage` and `council`, false otherwise.
 It rejects an unknown usage provider ID or one with no weekly window, a council seat that is not an available chat `provider/model` ref, a blank `dependency.on`, and a `blocked.on` that is not another existing top-level session or is flagged `REFUSALS`.
@@ -1093,12 +1108,36 @@ Earlier input, including a failed job or mail, clears the wait for reassessment 
 Collab ignores stale alarms. An internal `Ask check` does not reset the count.
 After three consecutive alarms the tool refuses another wait and directs Collab to `question` if still blocked.
 
+`sessions/proof.ts` registers one route before saving a dependency:
+
+- **Blocked:** `on` is the peer's session ID and `condition` names the exact result.
+  - The server queues an `info` request through mail admission and stores its ID as `request`.
+  - The mail sweep wakes an idle peer. The request ID lives in the park rather than a sent tool row.
+  - If saving the park fails, the error names the queued request.
+  - A retry in the same plugin instance with the same input, prior hold and wake reuses that request while the peer still has it.
+  - Only delivered `info` from that peer with matching `replyTo`, `completed: true` and evidence in `body` releases it.
+  - Progress, acknowledgments and replies to older requests do not qualify. Legacy holds without a request need manual verification.
+- **Dependency:** set `human: true` for Cullyn's signal or register a fresh self-owned `Park proof` code automation.
+  - The [park skill](../skills/orchestration/park/SKILL.md#observable-conditions) specifies the authorized check and result contract.
+  - Admission checks the owner, condition, recurring schedule and unused active ID in the host `automation` table.
+  - Release requires a matching delivered run, a successful terminal receipt with that message ID, and nonblank `state.proof`.
+  - The host can wake the session before committing the receipt.
+  - In that case the same context waits outside the session write queue and rechecks on the existing mail sweep, without another prompt.
+  - The script stops with `done: true`. Early release or replacement cancels the matching unfinished check.
+
+The server matches identities and receipts. Agents verify the substantive evidence before proceeding.
+No plugin runs commands or code from park data.
+
 `tools.opencode.parked` takes `{ kind?, due? }` and returns `{ rows }`, each `{ id, title, directory, park, due, because }`, where `because` is one line PM can relay.
 It skips sessions with a tag state or the `REFUSALS` flag.
 Due rules by kind:
 
 - **wait:** never due here; PM skips these.
-- **manual**, **dependency**, and **backburner:** never due; PM follows the [park skill](../skills/orchestration/park/SKILL.md#pm) to decide when to bring them back.
+- **manual** and **backburner:** never due; PM follows the [park skill](../skills/orchestration/park/SKILL.md#pm) to decide when to bring them back.
+- **dependency:** due only for PM repair when a registered check is unhealthy or stopped without a handoff.
+  - A scheduled check's first counted failure and an in-flight proof do not trigger the alert.
+  - A failed or interrupted delivery still needs repair, even if the proof remains queued.
+  - The alert is not proof. Keep the hold until verified delivery or explicit release.
 - **work** and **personal:** never due; PM waits for Cullyn to say he's back on paid work or on personal time, matching any narrower scope in `why`.
 - **time** and **soak:** due once `wake.at` has passed; soak marks a wait for data to build up before a measurement.
 - **usage:** due on overclock, or when every current weekly window of the provider is `spare`.
@@ -1106,18 +1145,18 @@ Due rules by kind:
   - Each Anthropic account is its own usage provider, so the record names one account's ID.
 - **council:** due when every seat is an available chat model and every tracked seat has current usage and is uncapped, by `lanes/pick.ts`'s `spent`.
   - Untracked providers count as open.
-- **blocked:** due when the blocker is closed or no longer exists.
+- **blocked:** due for PM verification when the blocker closes or disappears. Closure does not prove completion.
 - **qa:** `desk` is due while the Hyprland desktop is unlocked; `phone` is never due here and shows on the phone's Parked list.
-- **check:** never due here; `because` says PM must run the command.
+- **check:** never due here; PM reviews the authorized read-only test and runs it through the guarded shell.
 
 A user message without `metadata.automation`, including `/regroup`, clears only that session's park.
-Mail clears a deliberate park only if its kind is `blocked` and the sender matches `wake.on`.
 A fork drops `park` from the new session.
-PM clears the park with `session_park` when it wakes a session, then mails it to do `next` with `resume`, or to raise `next` to Cullyn as a question form without it.
+PM mails only after a successful clear receipt, with the evidence and next step.
 PM wakes matching focus holds only with `resume: true` and an approved `next`.
 It leaves the rest parked and brings them to Cullyn once as a group.
-For parks other than `wait`, the session's system context carries one Parked line with `why`, a short phrase for the wake, such as "Cullyn's word" or "openai headroom", and `next`.
-The line tells the session to stay parked and handle mail without resuming the work.
+For parks other than `wait`, system context carries the reason, condition, next step, resume policy and optional note.
+It tells the session to handle mail without resuming until release, then carries the handoff and any explicit clear evidence onto the waking input.
+`resume: false` brings the decision to Cullyn. A wake grants no approval.
 
 Open and Recent sort sessions without a tag state into groups; the first match wins:
 

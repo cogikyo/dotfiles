@@ -9,6 +9,7 @@ import { type Ledger, flat } from "../mail/mail.ts";
 import { ledger as readLedger, opened } from "../mail/store.ts";
 import { MAX_CHARS } from "../retitle/case.ts";
 import { inventory } from "../sessions/inventory.ts";
+import type { Park } from "../sessions/park.ts";
 import { split } from "../sessions/tags.ts";
 import { children, fact } from "../workflow/progress.ts";
 import { api as workflow } from "../workflow/rpc.ts";
@@ -147,6 +148,7 @@ export async function build(
   file: string,
   fail: (what: string, error: unknown) => void,
   hasImages = false,
+  park?: Park,
 ) {
   const section = <T>(what: string, work: () => Promise<T>): Promise<T | string> =>
     within(5000, work()).catch((error: unknown) => {
@@ -176,6 +178,7 @@ export async function build(
     history: entries,
     notes: standingNotes,
     hasImages,
+    park,
   });
 }
 
