@@ -3,6 +3,7 @@ import { TextNodeRenderable, type BaseRenderable, type TextRenderable } from "@o
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { title as sidebarTitle } from "../retitle/title.ts";
 import { open } from "./open.tsx";
+import { park } from "./park-menu.tsx";
 import { role, roleColors } from "./role.tsx";
 import { icon } from "./roles.ts";
 import type { Kind, Picker } from "./rows.tsx";
@@ -186,6 +187,7 @@ export default Plugin.define({
           },
         },
         role(context),
+        park(context),
         ...tagging(context),
       ],
     }));
