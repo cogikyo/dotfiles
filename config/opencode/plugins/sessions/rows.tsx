@@ -9,6 +9,7 @@ import { api } from "../mail/rpc.ts";
 import { colors, roles } from "../statusline/palette.ts";
 import { mix } from "../statusline/working.tsx";
 import { formKind, strongest, type pending, type Kind as RequestKind } from "./pending.ts";
+import { roleColors } from "./role.tsx";
 import { icon } from "./roles.ts";
 import { api as sessions, limit, type Limit } from "./rpc.ts";
 import type { Context, Session, Source } from "./source.ts";
@@ -279,13 +280,13 @@ export const rows = ({ needs, mailed, near, limits, lit }: Markers) =>
     const text = title(session);
     const role = icon(session);
     // The host hands `fg` to the gutter only on the selected row; a fresh copy makes `color === focused` mean selected, where an equal theme color would not.
-    const { r, g, b, a } = theme().text.action.primary.focused;
-    const focused = RGBA.fromValues(r, g, b, a);
-    const [plain, setPlain] = createSignal(true);
+    const focused = RGBA.clone(theme().text.action.primary.focused);
+    const [selected, setSelected] = createSignal(false);
+    const plain = () => !selected() && !current;
     const gutter = (color: RGBA) => {
       const active = color === focused;
       if (active) lit(session.id);
-      setPlain(!active && !current);
+      setSelected(active);
       return (
         <Mark
           context={context}
@@ -327,7 +328,7 @@ export const rows = ({ needs, mailed, near, limits, lit }: Markers) =>
             ""
           )}
           {fit(text, note, context.renderer.width, { role, mail: mail(), capped: capped() })}
-          {role ? ` ${role}` : ""}
+          {role ? <span style={{ fg: selected() ? undefined : roleColors[role] }}>{` ${role}`}</span> : ""}
           {mail() ? (
             plain() ? (
               <span style={{ fg: colors.pink }}>{` ${envelope.closed}`}</span>

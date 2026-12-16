@@ -33,7 +33,7 @@ export const roles = {
   task: { label: "Contributor", icon: "\u{f05b7}", lifetime: "task", behavior: "Report the result, then finish." },
   ongoing: {
     label: "Ongoing contributor",
-    icon: "\u{f0456}",
+    icon: "\u{f06e4}",
     lifetime: "until retired",
     behavior: "Report each handoff and retain context.",
   },

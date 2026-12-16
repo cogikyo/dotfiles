@@ -1,9 +1,9 @@
 import { Plugin } from "@opencode/plugin/tui";
-import type { BaseRenderable, TextRenderable } from "@opentui/core";
-import { createEffect, createSignal, onCleanup } from "solid-js";
+import { TextNodeRenderable, type BaseRenderable, type TextRenderable } from "@opentui/core";
+import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { title as sidebarTitle } from "../retitle/title.ts";
 import { open } from "./open.tsx";
-import { role } from "./role.tsx";
+import { role, roleColors } from "./role.tsx";
 import { icon } from "./roles.ts";
 import type { Kind, Picker } from "./rows.tsx";
 import { source, type Context } from "./source.ts";
@@ -87,6 +87,15 @@ function tagging(context: Context) {
 
 function SessionTitle(props: { context: Context; sessionID: string }) {
   const [node, setNode] = createSignal<TextRenderable>();
+  const session = () => props.context.data.session.get(props.sessionID);
+  const roleIcon = createMemo(() => {
+    const current = session();
+    return current && icon(current);
+  });
+  const suffix = createMemo(() => {
+    const glyph = roleIcon();
+    return glyph && TextNodeRenderable.fromString(` ${glyph}`, { fg: roleColors[glyph] });
+  });
   const paint = styler();
   let gone = false;
 
@@ -100,8 +109,7 @@ function SessionTitle(props: { context: Context; sessionID: string }) {
 
   createEffect(() => {
     const base = props.context.theme.text.base;
-    const session = props.context.data.session.get(props.sessionID);
-    paint.apply(node(), active(session), base, session && icon(session));
+    paint.apply(node(), active(session()), base, suffix());
   });
 
   onCleanup(() => {

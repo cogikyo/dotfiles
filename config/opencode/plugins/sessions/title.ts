@@ -11,8 +11,8 @@ export type TitleSession = {
 
 export type TitleTextNode<Child = TextNodeRenderable> = {
   children: (string | Child)[];
-  add(obj: string, index?: number): number;
-  replace(obj: string, index: number): void;
+  add(obj: string | Child, index?: number): number;
+  replace(obj: string | Child, index: number): void;
 };
 
 export type TitleNode<Child = TextNodeRenderable> = {
@@ -26,7 +26,12 @@ export function active(session?: TitleSession): Park | undefined {
   return parked(session.metadata);
 }
 
-function put<Child>(textNode: TitleTextNode<Child>, prev: string | undefined, next: string | undefined, end = false) {
+function put<Child>(
+  textNode: TitleTextNode<Child>,
+  prev: string | Child | undefined,
+  next: string | Child | undefined,
+  end = false,
+) {
   const children = textNode.children;
   const index = prev ? children.indexOf(prev) : -1;
   if (index >= 0 && next && index === (end ? children.length - 1 : 0)) {
@@ -39,17 +44,16 @@ function put<Child>(textNode: TitleTextNode<Child>, prev: string | undefined, ne
 
 export function styler<Child = TextNodeRenderable>() {
   let prefix: string | undefined;
-  let suffix: string | undefined;
+  let suffix: Child | undefined;
 
-  const apply = (node: TitleNode<Child> | undefined, park: Park | undefined, base: RGBA, icon?: string) => {
+  const apply = (node: TitleNode<Child> | undefined, park: Park | undefined, base: RGBA, icon?: Child) => {
     if (!node || node.isDestroyed) return;
     const start = park && `${glyph(park.wake)} `;
-    const end = icon && ` ${icon}`;
     put(node.textNode, prefix, start);
-    put(node.textNode, suffix, end, true);
+    put(node.textNode, suffix, icon, true);
     if (park || prefix) node.fg = park ? colors[tone[park.wake.kind]] : base;
     prefix = start;
-    suffix = end;
+    suffix = icon;
   };
 
   return { apply, clear: (node: TitleNode<Child> | undefined, base: RGBA) => apply(node, undefined, base) };

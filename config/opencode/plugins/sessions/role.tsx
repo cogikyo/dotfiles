@@ -1,7 +1,9 @@
+import { RGBA } from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/solid";
 import { createSignal, For } from "solid-js";
 import { api as drive, type DriveState } from "../drive/rpc.ts";
 import { pinned } from "../retitle/rpc.ts";
+import { colors } from "../statusline/palette.ts";
 import {
   appointment,
   eligible,
@@ -17,6 +19,13 @@ import {
 import { api } from "./rpc.ts";
 import { message, type Context, type Session } from "./source.ts";
 import { split } from "./tags.ts";
+
+export const roleColors = {
+  [roles.owner.icon]: colors.orange,
+  [roles.coordinator.icon]: colors.sky,
+  [roles.task.icon]: colors.blue,
+  [roles.ongoing.icon]: colors.brightBlue,
+};
 
 const choices = [
   ["owner", "Permanent · ONEWORD"],
@@ -53,16 +62,32 @@ async function scope(
 
 function pick(context: Context, current: Assignment | null) {
   const selected = current && kind(current);
+  const focused = RGBA.clone(context.theme.surface("dialog").text.action.primary.focused);
   return context.ui.dialog.select<Role | "clear">({
     title: `Session role · ${selected ? roles[selected].label : "Unassigned"}`,
     placeholder: "Filter roles…",
     current: selected ?? undefined,
     options: [
-      ...choices.map(([value, footer]) => ({
-        value,
-        title: `${roles[value].icon} ${roles[value].label}`,
-        footer,
-      })),
+      ...choices.map(([value, footer]) => {
+        const { icon, label } = roles[value];
+        const [active, setActive] = createSignal(false);
+        return {
+          value,
+          title: `${icon} ${label}`,
+          footer,
+          fg: focused,
+          gutter: (color: RGBA) => {
+            setActive(color === focused);
+            return <text fg={color}>{value === selected ? "▪" : " "}</text>;
+          },
+          titleView: () => (
+            <span>
+              <span style={{ fg: active() ? undefined : roleColors[icon] }}>{icon}</span>
+              {` ${label}`}
+            </span>
+          ),
+        };
+      }),
       ...(current ? [{ value: "clear" as const, title: "Clear role", footer: "Keep title" }] : []),
     ],
   });
