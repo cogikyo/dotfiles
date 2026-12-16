@@ -86,7 +86,7 @@ function clean(raw: string) {
       .map((value) => value.trim())
       .find(Boolean) ?? "";
   const title = line
-    .replace(/^#+\s*/u, "")
+    .replace(/^#+\s+/u, "")
     .replace(/^title:\s*/iu, "")
     .replace(/[*`]/gu, "")
     .replace(/^["'“”‘’]+|["'“”‘’.]+$/gu, "")
