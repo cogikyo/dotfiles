@@ -242,6 +242,7 @@ export async function open(picker: Picker, kind: Kind) {
     const marker = flows(context, () => live().map((session) => session.id));
     let lit: string | undefined;
     const row = rows({
+      kind,
       needs,
       mailed,
       near: seated?.near,

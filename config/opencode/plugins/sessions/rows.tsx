@@ -256,17 +256,43 @@ function Mark(props: {
   );
 }
 
-function fit(text: string, note: Footer, width: number, marks: { role?: string; mail: boolean; capped: boolean }) {
+type Aside = ReturnType<typeof aside>;
+
+function fit(
+  text: string,
+  note: Footer & Aside,
+  width: number,
+  marks: { role?: string; mail: boolean; capped: boolean },
+) {
   const measured = marks.role || note.waiting;
   const line = measured ? Math.min(LINE_WIDTH, width - 11) : LINE_WIDTH;
   const footer = measured ? Bun.stringWidth(note.footer) : note.footer.length;
   const available = measured || marks.capped ? Math.min(TITLE_WIDTH, line - footer) : TITLE_WIDTH;
   const room = available - (marks.mail ? 2 : 0) - (note.tag ? 2 : 0) - (marks.capped ? LIMITED.length + 1 : 0);
-  if (measured) return Bun.sliceAnsi(text, 0, Math.max(1, room - (marks.role ? 2 : 0)), "…");
+  if (measured) return Bun.sliceAnsi(text, 0, Math.max(1, room - (marks.role && !note.side ? 2 : 0)), "…");
   return text.length > room ? `${text.slice(0, room - 1)}…` : text;
 }
 
+function aside(footer: string, side?: ReturnType<typeof icon>) {
+  if (!side) return { lead: footer, time: "", footer };
+  const at = footer.lastIndexOf(" · ");
+  const lead = footer.slice(0, at < 0 ? 0 : at + 3);
+  const time = ` ${footer.slice(lead.length).padStart(3)}`;
+  return { side, lead, time, footer: `${lead}${side}${time}` };
+}
+
+function Tail(props: Aside & { style: { bold: boolean; fg?: RGBA }; lit: boolean }) {
+  return (
+    <span style={props.style}>
+      {props.lead}
+      {props.side ? <span style={{ fg: props.lit ? undefined : roleColors[props.side] }}>{props.side}</span> : ""}
+      {props.time}
+    </span>
+  );
+}
+
 type Markers = {
+  kind: Kind;
   needs: Needs;
   mailed: Mailed;
   near?: Near;
@@ -274,11 +300,12 @@ type Markers = {
   lit: (sessionID: string) => void;
 };
 
-export const rows = ({ needs, mailed, near, limits, lit }: Markers) =>
+export const rows = ({ kind, needs, mailed, near, limits, lit }: Markers) =>
   function row(context: Context, session: Session, current: boolean, note: Footer): Option<string> {
     const theme = () => dialog(context);
     const text = title(session);
     const role = icon(session);
+    const tail = aside(note.footer, kind === "open" ? role : undefined);
     // The host hands `fg` to the gutter only on the selected row; a fresh copy makes `color === focused` mean selected, where an equal theme color would not.
     const focused = RGBA.clone(theme().text.action.primary.focused);
     const [selected, setSelected] = createSignal(false);
@@ -314,8 +341,8 @@ export const rows = ({ needs, mailed, near, limits, lit }: Markers) =>
       value: session.id,
       fg: focused,
       gutter,
-      footerText: note.footer,
-      footer: () => <span style={style(note.footerColor ?? theme().text.muted)}>{note.footer}</span>,
+      footerText: tail.footer,
+      footer: () => <Tail {...tail} style={style(note.footerColor ?? theme().text.muted)} lit={selected()} />,
       titleView: () => (
         <span style={style(state ? faded(context, state) : theme().text.base)}>
           {note.tag ? (
@@ -327,8 +354,8 @@ export const rows = ({ needs, mailed, near, limits, lit }: Markers) =>
           ) : (
             ""
           )}
-          {fit(text, note, context.renderer.width, { role, mail: mail(), capped: capped() })}
-          {role ? <span style={{ fg: selected() ? undefined : roleColors[role] }}>{` ${role}`}</span> : ""}
+          {fit(text, { ...note, ...tail }, context.renderer.width, { role, mail: mail(), capped: capped() })}
+          {!tail.side && role && <span style={{ fg: selected() ? undefined : roleColors[role] }}>{` ${role}`}</span>}
           {mail() ? (
             plain() ? (
               <span style={{ fg: colors.pink }}>{` ${envelope.closed}`}</span>
