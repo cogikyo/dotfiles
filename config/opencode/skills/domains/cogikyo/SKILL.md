@@ -1,6 +1,6 @@
 ---
 name: cogikyo
-description: Use when work or decisions touch Cullyn's homelab, home network, Cloudflare zones, NAS, hosts (costello, edge, neumann, abbott, apps, analytics), deploys on his apps host or how it runs LeadPier previews, cogictl, kiln, porter, vagariOS, hgmx.dev, cullyn.dev, alrodriguez.studio, cogikyo.com, or his apartment audio and voice project.
+description: Use when work or decisions touch Cullyn's homelab, home network, Cloudflare zones, NAS, hosts (costello, edge, neumann, abbott, apps, analytics), deploys on his apps host or how it runs LeadPier previews, cogictl, kiln, porter, vagariOS, hgmx.dev, cullyn.dev, alrodriguez.studio, cogikyo.com, his apartment audio and voice project, or OpenCode Sessions features in the TUI or Lab client.
 ---
 
 # Cogikyo
@@ -21,6 +21,26 @@ Build an artifact for cogikyo inside an hgmx app under `~/apps`, either a new ap
   - `AGENTS.md` defines its source tags and which page owns each fact.
   - `sessions.md` names the session that owns each concern.
 - `rg` the docs for a term and read the matching section; read a whole file only when the task needs all of it.
+
+## OpenCode Sessions
+
+These terms name the surfaces of OpenCode Sessions work:
+
+- **Server** is the OpenCode backend, and the **TUI** is its terminal UI.
+- **Lab** is the site lab.cogikyo.com, and the **Lab client** is its web UI for OpenCode sessions.
+  - Mobile and desktop are the Lab client's layouts, not separate clients, and they can differ.
+  - "Lab client" alone covers both layouts.
+- The **Bridge** carries data and actions between OpenCode and Lab.
+
+A Sessions change usually affects both the TUI and the Lab client, so check its impact on each and address the affected surfaces; neither UI has to copy the other.
+The repo you start in does not settle scope.
+From either side, read the relevant sections of `~/cogikyo/docs/bridge-contract.md`, then inspect the matching paths on the other side:
+
+- **TUI and Server plugins:** `~/dotfiles/config/opencode/plugins/README.md`, then the relevant plugin, such as `sessions/`.
+- **Lab client:** `~/apps/lab.cogikyo.com/AGENTS.md` for owners and the file map, then Sessions source such as `views/pages/sessions/` and `routes/sessions.go`.
+- The contract's `dot:`, `lab:`, and `cog:` locators name the paths on each side.
+
+Edit each repo only as its own `AGENTS.md` allows; reading the other side grants no edit rights there.
 
 ## Mail
 

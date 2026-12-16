@@ -308,5 +308,7 @@ _The user may be an end user, an API caller, the next maintainer, or a person re
   - For headless Chromium, try `--enable-gpu`.
   - Check the active renderer in that browser session before the full run.
   - Pause and ask if you can't confirm hardware acceleration.
+- For **OpenCode Sessions feature or UX work** from any repo, load `cogikyo` and address both the TUI and Lab client unless narrowed.
+  - Routine session handling, such as mail, lanes, or compaction, does not count.
 - Surface **prompt conflicts**: state the conflict, then follow precedence.
 - When you cite a principle, name the **decision it changed**.
