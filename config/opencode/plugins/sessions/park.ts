@@ -227,7 +227,7 @@ function wakes(wake: Exclude<Wake, { kind: "wait" }>) {
 }
 
 export const handoff = (park: Park) =>
-  `${park.why} · condition: ${park.wake.kind === "wait" ? label(park.wake) : wakes(park.wake)} · next: ${park.next} · resume: ${park.resume}${park.note ? ` · note: ${JSON.stringify(park.note)}` : ""}`;
+  `${park.why} · wakes on ${park.wake.kind === "wait" ? label(park.wake) : wakes(park.wake)} · next: ${park.next} · resume: ${park.resume}${park.note ? ` · note: ${JSON.stringify(park.note)}` : ""}`;
 
 export const line = (park: Park) =>
   park.wake.kind === "wait"
