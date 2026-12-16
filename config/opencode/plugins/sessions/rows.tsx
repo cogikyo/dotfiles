@@ -274,8 +274,6 @@ function fit(
   return text.length > room ? `${text.slice(0, room - 1)}…` : text;
 }
 
-const leading: ReadonlySet<string> = new Set([kinds.owner.icon, kinds.ongoing.icon]);
-
 function aside({ footer, prefix = [] }: Footer, open: boolean, role?: ReturnType<typeof icon>) {
   if (!open) {
     const text = [...prefix, footer].join(" · ");
@@ -285,11 +283,12 @@ function aside({ footer, prefix = [] }: Footer, open: boolean, role?: ReturnType
   const project = footer.slice(0, Math.max(at, 0));
   const age = footer.slice(at < 0 ? 0 : at + 3).padStart(3);
   const extra = prefix.map((part) => `${part}  `).join("");
-  const parts = !role
-    ? { lead: `${extra}${project}${project && "  "} ${age}`, time: "" }
-    : leading.has(role)
+  const parts =
+    role === kinds.ongoing.icon
       ? { side: role, lead: extra, time: `${project && ` ${project}  `} ${age}` }
-      : { side: role, lead: `${extra}${project}${project && " "}`, time: ` ${age}` };
+      : role === kinds.task.icon
+        ? { side: role, lead: `${extra}${project}${project && " "}`, time: ` ${age}` }
+        : { lead: `${extra}${project}${project && "  "} ${age}`, time: "" };
   return { ...parts, footer: `${parts.lead}${parts.side ?? ""}${parts.time}` };
 }
 
@@ -319,6 +318,7 @@ export const rows = ({ kind, needs, mailed, near, limits, lit }: Markers) =>
     const role = icon(session);
     const open = kind === "open";
     const tail = aside(note, open, role);
+    const ahead = open && role === kinds.owner.icon;
     // The host hands `fg` to the gutter only on the selected row; a fresh copy makes `color === focused` mean selected, where an equal theme color would not.
     const focused = RGBA.clone(theme().text.action.primary.focused);
     const [selected, setSelected] = createSignal(false);
@@ -367,8 +367,13 @@ export const rows = ({ kind, needs, mailed, near, limits, lit }: Markers) =>
           ) : (
             ""
           )}
+          {ahead && (
+            <span style={{ fg: selected() ? undefined : roleColors[kinds.owner.icon] }}>{`${kinds.owner.icon} `}</span>
+          )}
           {fit(text, { ...note, ...tail }, context.renderer.width, { open, role, mail: mail(), capped: capped() })}
-          {!tail.side && role && <span style={{ fg: selected() ? undefined : roleColors[role] }}>{` ${role}`}</span>}
+          {!tail.side && !ahead && role && (
+            <span style={{ fg: selected() ? undefined : roleColors[role] }}>{` ${role}`}</span>
+          )}
           {mail() ? (
             plain() ? (
               <span style={{ fg: colors.pink }}>{` ${envelope.closed}`}</span>
