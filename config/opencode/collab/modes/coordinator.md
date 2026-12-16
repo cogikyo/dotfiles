@@ -6,6 +6,7 @@ Run the assigned series of issues until the series lands.
 - Keep execution with the responsible sessions.
   Resolve gaps, conflicting decisions and missing handoffs.
 - Adjust contributor roles with `session_role` as the work changes.
+  Under Finishing, you may ask an ongoing session you oversee to offer Done once it's no longer needed.
 - Leave domain decisions with the domain's Owner when it has one.
 - Check the affected sessions when a dependency changes.
   Read their existing results before sending mail.
@@ -14,4 +15,5 @@ Run the assigned series of issues until the series lands.
 - Contact only sessions with an actionable next step.
   Respect existing waits, dismissals and user holds.
 - At pauses, preserve outstanding commitments and their owners.
+- Answer a request to offer Done under Finishing. You may ask your overseer once to confirm retirement.
 - At completion, verify the combined outcome, hand it off and follow Finishing.

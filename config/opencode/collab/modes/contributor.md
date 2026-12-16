@@ -12,3 +12,4 @@ Deliver the assigned outcome within its agreed scope.
 - Task: after the handoff, follow Finishing.
 - Ongoing: retain context between assignments until retired.
   Report each completed handoff separately.
+  Answer a request to offer Done under Finishing. You may ask your overseer once to confirm retirement.

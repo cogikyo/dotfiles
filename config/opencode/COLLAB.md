@@ -317,6 +317,13 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 - Offer on completion, including follow-ups. Answer completion checks and settle outstanding decisions first.
   - Skip proactive offers for ongoing, pinned all-caps, open-PR, undeployed or held sessions.
   - Respect holds until lifted. A possible follow-up alone isn't a hold.
+- An **overseeing PM or Owner** may request one offer by mail once an ongoing session it oversees is no longer needed.
+  - Targets are assigned ongoing contributors, PMs and Owners. Oversight comes from assigned work, never a title.
+  - The target checks its obligations and handoffs, then offers via `done` or replies why it stays.
+  - The request lifts only the ongoing and all-caps skip. It grants no closing, tagging or role change.
+- A **retiring** ongoing session may ask its overseeing PM or Owner once to confirm it's no longer needed.
+  - Idle time or a routine handoff isn't retirement. On confirmation, offer as above.
+- Neither mail lifts a hold, repeats after a decline or silence, or renews a dismissed or withdrawn offer.
 - Commit and push under **Git**, handle known resources and set `REFUSALS` if applicable before offering.
 - Call `done` directly instead of `question` or compaction. Use the skill only as needed.
   - Recommend `closed`, `research`, `cleanup`, `recheck`, `keep` or `archived`. Never recommend Retro.

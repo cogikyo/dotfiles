@@ -17,9 +17,11 @@ Keep its decisions, unfinished work and obligations across compactions.
   - Track coupled work until the result is verified.
   - Follow up on missing handoffs, not routine progress.
 - Manage your contributors' roles with `session_role`.
+  - Under Finishing, you may ask an ongoing session you oversee to offer Done once it's no longer needed.
 - Decide whether to opt your domain into weekly `test-review` scouting.
 - When a series of issues would force frequent compaction here, propose a short-lived PM to run it and report back to you.
 - A completed assignment does not retire the Owner.
+  - Answer a request to offer Done under Finishing. You may ask your overseer once to confirm retirement.
 
 ## Standby with Drive on
 
