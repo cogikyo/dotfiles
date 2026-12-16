@@ -106,18 +106,18 @@ function place(context: Context, session: Session, count: number) {
   const base = path.basename(directory);
   const label =
     name && directory !== project?.canonical && name.toLowerCase() !== base.toLowerCase()
-      ? `${name} · ${base}`
+      ? `${name} ${base}`
       : name || base;
-  const waiting = count ? `${count} waiting · ` : "";
+  const waiting = count ? `${count} waiting` : "";
   const shown = waiting
-    ? Bun.sliceAnsi(label, 0, 30 - waiting.length, "…")
+    ? Bun.sliceAnsi(label, 0, 27 - waiting.length, "…")
     : label.length > 30
       ? `${label.slice(0, 29)}…`
       : label;
   return {
     searchText: `${session.id} ${directory}`,
-    footer: `${waiting}${shown ? `${shown} · ` : ""}${timeAgo(session.time.updated)}`,
-    waiting: !!count,
+    footer: `${shown ? `${shown} · ` : ""}${timeAgo(session.time.updated)}`,
+    prefix: waiting ? [waiting] : [],
   };
 }
 
@@ -263,12 +263,20 @@ export async function open(picker: Picker, kind: Kind) {
       const note: Footer = here ? local(context, session) : place(context, session, count(session.id));
       return {
         ...row(context, session, session.id === current, {
-          footer: more.wait ?? (more.mark ? `${more.mark} · ${note.footer}` : note.footer),
-          waiting: !!more.wait || note.waiting,
+          footer: more.wait ?? note.footer,
+          prefix: more.wait ? [] : [more.mark, ...(note.prefix ?? [])].filter((part) => part !== undefined),
+          waiting: !!more.wait,
           footerColor: more.footerColor,
           step: more.step,
           tag: more.tag,
-          searchText: [category, more.search, more.wait && note.footer, note.searchText].filter(Boolean).join(" "),
+          searchText: [
+            category,
+            more.search,
+            ...(more.wait ? [...(note.prefix ?? []), note.footer] : []),
+            note.searchText,
+          ]
+            .filter(Boolean)
+            .join(" "),
         }),
         category,
       };

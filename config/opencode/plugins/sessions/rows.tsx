@@ -10,7 +10,7 @@ import { colors, roles } from "../statusline/palette.ts";
 import { mix } from "../statusline/working.tsx";
 import { formKind, strongest, type pending, type Kind as RequestKind } from "./pending.ts";
 import { roleColors } from "./role.tsx";
-import { icon } from "./roles.ts";
+import { icon, roles as kinds } from "./roles.ts";
 import { api as sessions, limit, type Limit } from "./rpc.ts";
 import type { Context, Session, Source } from "./source.ts";
 import { tag, title, type State } from "./tags.ts";
@@ -40,6 +40,7 @@ export type Option<Value> = Omit<DialogSelectOption<Value>, "footer"> & {
 
 export type Footer = {
   readonly footer: string;
+  readonly prefix?: readonly string[];
   readonly waiting?: boolean;
   readonly footerColor?: RGBA;
   readonly searchText?: string;
@@ -262,9 +263,9 @@ function fit(
   text: string,
   note: Footer & Aside,
   width: number,
-  marks: { role?: string; mail: boolean; capped: boolean },
+  marks: { open: boolean; role?: string; mail: boolean; capped: boolean },
 ) {
-  const measured = marks.role || note.waiting;
+  const measured = marks.open || marks.role || note.waiting;
   const line = measured ? Math.min(LINE_WIDTH, width - 11) : LINE_WIDTH;
   const footer = measured ? Bun.stringWidth(note.footer) : note.footer.length;
   const available = measured || marks.capped ? Math.min(TITLE_WIDTH, line - footer) : TITLE_WIDTH;
@@ -273,12 +274,23 @@ function fit(
   return text.length > room ? `${text.slice(0, room - 1)}…` : text;
 }
 
-function aside(footer: string, side?: ReturnType<typeof icon>) {
-  if (!side) return { lead: footer, time: "", footer };
+const leading: ReadonlySet<string> = new Set([kinds.owner.icon, kinds.ongoing.icon]);
+
+function aside({ footer, prefix = [] }: Footer, open: boolean, role?: ReturnType<typeof icon>) {
+  if (!open) {
+    const text = [...prefix, footer].join(" · ");
+    return { lead: text, time: "", footer: text };
+  }
   const at = footer.lastIndexOf(" · ");
-  const lead = footer.slice(0, at < 0 ? 0 : at + 3);
-  const time = ` ${footer.slice(lead.length).padStart(3)}`;
-  return { side, lead, time, footer: `${lead}${side}${time}` };
+  const project = footer.slice(0, Math.max(at, 0));
+  const age = footer.slice(at < 0 ? 0 : at + 3).padStart(3);
+  const extra = prefix.map((part) => `${part}  `).join("");
+  const parts = !role
+    ? { lead: `${extra}${project}${project && "  "} ${age}`, time: "" }
+    : leading.has(role)
+      ? { side: role, lead: extra, time: `${project && ` ${project}  `} ${age}` }
+      : { side: role, lead: `${extra}${project}${project && " "}`, time: ` ${age}` };
+  return { ...parts, footer: `${parts.lead}${parts.side ?? ""}${parts.time}` };
 }
 
 function Tail(props: Aside & { style: { bold: boolean; fg?: RGBA }; lit: boolean }) {
@@ -305,7 +317,8 @@ export const rows = ({ kind, needs, mailed, near, limits, lit }: Markers) =>
     const theme = () => dialog(context);
     const text = title(session);
     const role = icon(session);
-    const tail = aside(note.footer, kind === "open" ? role : undefined);
+    const open = kind === "open";
+    const tail = aside(note, open, role);
     // The host hands `fg` to the gutter only on the selected row; a fresh copy makes `color === focused` mean selected, where an equal theme color would not.
     const focused = RGBA.clone(theme().text.action.primary.focused);
     const [selected, setSelected] = createSignal(false);
@@ -354,7 +367,7 @@ export const rows = ({ kind, needs, mailed, near, limits, lit }: Markers) =>
           ) : (
             ""
           )}
-          {fit(text, { ...note, ...tail }, context.renderer.width, { role, mail: mail(), capped: capped() })}
+          {fit(text, { ...note, ...tail }, context.renderer.width, { open, role, mail: mail(), capped: capped() })}
           {!tail.side && role && <span style={{ fg: selected() ? undefined : roleColors[role] }}>{` ${role}`}</span>}
           {mail() ? (
             plain() ? (
