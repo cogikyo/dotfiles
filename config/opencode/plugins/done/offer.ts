@@ -1,22 +1,24 @@
 import { Form } from "@opencode/schema/form";
-import type { Tool } from "@opencode/schema/tool";
 import { Schema } from "effect";
-import type { State } from "../sessions/tags.ts";
+import { states } from "../sessions/tags.ts";
 
-const choices = ["closed", "research", "archived", "recheck", "keep"] as const;
+const choices = ["closed", "research", "cleanup", "recheck", "retro", "keep", "archived"] as const;
 const Choice = Schema.Literals(choices);
 export type Choice = typeof Choice.Type;
+export const closes = Schema.is(Schema.Literals(states));
 
 const labels = {
   closed: "Done",
   research: "Research",
-  archived: "Archive",
+  cleanup: "Cleanup",
   recheck: "Double-check",
+  retro: "Retro",
   keep: "Not done",
-} satisfies Record<State | "recheck" | "keep", string>;
+  archived: "Archive",
+} satisfies Record<Choice, string>;
 
 export const Input = Schema.Struct({
-  recommend: Choice,
+  recommend: Schema.Literals(choices.filter((value) => value !== "retro")),
   flags: Schema.Array(Schema.Literals(["fix", "issues", "reviewme", "todo"])).check(Schema.isUnique()),
   summary: Schema.String.check(
     Schema.isMinLength(1),
@@ -27,7 +29,11 @@ export const Input = Schema.Struct({
 });
 export type Input = typeof Input.Type;
 
-export function form({ sessionID, messageID, id }: Tool.Context, { recommend, summary }: Input): Form.Info {
+export function form(
+  { sessionID, messageID, id }: { sessionID: string; messageID: string; id: string },
+  { recommend, summary }: Input,
+  formID = Form.ID.create(),
+): Form.Info {
   const title = "Finished";
   const options = choices.map((value) => ({
     value,
@@ -35,7 +41,7 @@ export function form({ sessionID, messageID, id }: Tool.Context, { recommend, su
   }));
   return {
     sessionID,
-    id: Form.ID.create(),
+    id: formID,
     title,
     metadata: { kind: "done", tool: { messageID, id } },
     fields: [{ key: "q0", type: "string", title, description: summary, custom: false, default: recommend, options }],

@@ -187,32 +187,55 @@ After host updates, recheck wrapped forms publishing a location so the popup app
 ## Done
 
 Collab calls `done` after preparing the work under **Finishing** in `COLLAB.md`.
-The tool queues a native **Finished** form for top-level Collab and returns cleanup notes for the final reply.
+The tool tells top-level Collab whether it queued a native **Finished** form or a close after Cleanup.
+It returns cleanup notes for the final reply.
 Active jobs, running lanes or pending input in the session tree block the offer.
 At idle, `done/server.ts` rechecks eligibility and the completed call's `handoff: "done"` before opening the form below the reply.
 The form carries `metadata.kind: "done"` and the tool reference so the phone bridge can verify the offer before marking it for Lab.
-The TUI preselects the recommendation without submitting it. Enter confirms the selection.
-Lab marks the recommendation and requires an explicit button choice.
-The order stays fixed:
+
+The TUI highlights the recommendation.
+Use the numbered choices, Enter to confirm the highlight or Esc to dismiss.
+Lab marks the recommendation and puts Done and Research above the three work actions.
+Long summaries scroll without moving Not done, which dismisses directly.
+Lab clears stale errors on the next Finished submission.
+Hold Done or use **Show Archive** to reveal Archive, then select it to close.
+
+The bridge checks this order. Collab can recommend any choice except Retro:
 
 1. **Done** (`closed`) closes completed work.
 2. **Research** (`research`) closes with findings.
-3. **Archive** (`archived`) shelves the session.
-4. **Double-check** (`recheck`) alone resumes the model to scout for unfinished work.
-5. **Not done** (`keep`) or Esc leaves the session open without cleanup or a retry.
+3. **Cleanup** (`cleanup`) asks Collab to remove this session's leftovers and close.
+4. **Double-check** (`recheck`) asks Collab to scout for unfinished work and offer again if ready.
+5. **Retro** (`retro`) requests a live retro and another offer afterward.
+6. **Not done** (`keep`) leaves the session open.
+7. **Archive** (`archived`) shelves the session.
 
-A reload withdraws an unconfirmed offer. It takes a new request to open another.
+Not done, Esc and cancellation dismiss silently.
+After dismissal, Collab can offer again on request or when materially updated work finishes.
+New input or a reload can withdraw an unconfirmed offer without a Done note or an extra turn.
+Withdrawal requires a new request.
 The reply event and stored answer must agree, and `done/settle.ts` checks that the offer still belongs to the same successful turn.
 New input or a newer execution can invalidate the offer or stop remaining steps.
+
+Cleanup, Double-check and Retro each send one note with `resume: true`.
+Only Cleanup lets Collab skip the next form by calling `done` with `recommend: "closed"` in the turn it starts.
+The server verifies the note against the original call and answered form at queue time and again at successful idle.
+The host retains settled forms for 10 minutes.
+The server skips automatic closure if proof expires or input, mail, compaction or idle intervenes.
+At tagging, a verified automatic close combines flags from both calls and removes duplicates.
+An eligible call without proof queues an ordinary offer and inherits no flags from the original call.
+
+Done, Research and Archive close immediately without a new model turn.
 Done rechecks the session and active work before tagging, preserves existing flags, then turns off Drive and closes eligible successful direct lanes.
 The close has a 15-second timeout. Failure or interruption can leave the tag or part of the cleanup in place.
-Close and dismissal receipts use `resume: false` and can stay in the inbox. Check actual state before retrying.
+Close receipts use `resume: false` and can stay in the inbox. Check actual state before retrying.
 
 `done/resources.ts` tracks observed paths by root. A path alone never proves ownership.
 Automatic removal needs a witnessed worktree creation and commit chain, a clean exclusive checkout and a landed tip.
 `done/worktree.ts` checks the main checkout against its upstream when a remote exists and runs `landed.sh` before removal.
 It uses non-forced removal and deletes only the associated local branch.
-Done leaves scratch and its processes alone and detaches an unchanged artifact binding without deleting the artifact.
+The plugin detaches an unchanged artifact binding without deleting the artifact.
+It leaves scratch and its processes to Collab under the [Cleanup rules](../skills/orchestration/done/SKILL.md#scratch).
 
 ## Compact
 
@@ -1073,7 +1096,7 @@ The line tells the session to stay parked and handle mail without resuming the w
 
 Open and Recent sort sessions without a tag state into groups; the first match wins:
 
-- **Waiting:** a pending Done form (`✓`), question (`?`) or permission prompt (`!`).
+- **Waiting:** a pending Done form (green checkered flag), question (`?`) or permission prompt (`!`).
 - **Running:** mid-turn, or with a child mid-turn.
 - **Waiting:** in Open only, a session parked for desktop QA (`qa · desk`) keeps its monitor icon and park search terms.
 - **Parked:** all other parks, including desktop QA in Recent. The wake icon and its color indicate the kind, and search matches `why`.

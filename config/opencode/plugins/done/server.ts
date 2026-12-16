@@ -2,20 +2,32 @@ import type { SessionApi } from "@opencode/client/effect/api";
 import { Plugin } from "@opencode/plugin/effect";
 import type { Form } from "@opencode/schema/form";
 import { Tool } from "@opencode/schema/tool";
-import { Cause, DateTime, Deferred, Effect, Schedule, Scope, Stream } from "effect";
+import { Cause, DateTime, Deferred, Effect, Option, Schedule, Scope, Stream } from "effect";
+import { isDeepStrictEqual } from "node:util";
 import { located } from "../mail/store.ts";
-import { choice, type Choice, form, Input } from "./offer.ts";
+import { choice, type Choice, closes, form, Input } from "./offer.ts";
 import { resources, track } from "./resources.ts";
 import { binding, type Offer, settle } from "./settle.ts";
-import { ineligible, members, valid } from "./state.ts";
+import { cleanupNote, confirmed, ineligible, members, valid } from "./state.ts";
 
 type Forms = SessionApi<unknown>["form"];
-type Entry = Offer & { open?: { formID: Form.ID; signal: Deferred.Deferred<Choice> } };
+type Entry = Offer & {
+  cleanup: ReturnType<typeof confirmed>;
+  open?: { formID: Form.ID; signal: Deferred.Deferred<Choice> };
+};
 type Pending = Map<string, Entry>;
 
 function forms(session: Plugin.Context["session"]): session is Plugin.Context["session"] & { form: Forms } {
   return "form" in session;
 }
+
+const consent = Effect.fn("done.consent")(function* (api: Forms, file: string, context: Tool.Context) {
+  const note = cleanupNote(file, context);
+  if (!note) return;
+  const { sessionID } = context;
+  const detail = yield* api.get({ sessionID, formID: note.formID }).pipe(Effect.option);
+  if (Option.isSome(detail)) return confirmed(file, sessionID, note, detail.value);
+});
 
 const queue = (ctx: Plugin.Context, file: string, pending: Pending) =>
   Effect.fn("done.queue")(function* (input: Input, context: Tool.Context) {
@@ -39,9 +51,14 @@ const queue = (ctx: Plugin.Context, file: string, pending: Pending) =>
         message: "Done must wait. Finish active jobs and lanes and handle pending input first.",
       });
     const { candidates, notes } = yield* resources(ctx, sessionID, tree);
+    const cleanup =
+      input.recommend === "closed" && forms(ctx.session) ? yield* consent(ctx.session.form, file, context) : undefined;
     if (pending.has(sessionID)) return yield* new Tool.Error({ message: "Done is already pending." });
-    pending.set(sessionID, { context, input, busy, binding: attached, tree, candidates });
-    const content = ["Queued. Write your final reply and end the turn.", ...notes].join("\n");
+    pending.set(sessionID, { context, input, busy, binding: attached, tree, candidates, cleanup });
+    const action = cleanup
+      ? "Cleanup confirmed. Queued to close at idle without another offer."
+      : "Queued a Finished form.";
+    const content = [`${action} Write your final reply and end the turn.`, ...notes].join("\n");
     return { content, metadata: { handoff: "done" } };
   });
 
@@ -81,7 +98,7 @@ const open = Effect.fn("done.open")(function* (
 ) {
   const { sessionID } = entry.context;
   const current = () => pending.get(sessionID) === entry;
-  if (!forms(ctx.session) || !current() || entry.open || !valid(file, entry.context, entry.busy, false)) return;
+  if (!forms(ctx.session) || !current() || entry.open || !valid(file, entry, false)) return;
   const api = ctx.session.form;
   const info = form(entry.context, entry.input);
   const ref = { sessionID, formID: info.id };
@@ -90,7 +107,7 @@ const open = Effect.fn("done.open")(function* (
   const stopped = (text: string) =>
     Effect.gen(function* () {
       yield* ctx.session.wait({ sessionID });
-      if (!current() || !valid(file, entry.context, entry.busy, true)) return;
+      if (!current() || !valid(file, entry, true)) return;
       yield* ctx.session.synthetic({
         sessionID,
         text,
@@ -104,6 +121,17 @@ const open = Effect.fn("done.open")(function* (
   const session = yield* ctx.session.get({ sessionID });
   if (!current()) return;
   if (ineligible(session)) return yield* stopped("Done withheld: session status changed.");
+  const run = { ctx, file, offer: entry, current };
+  if (entry.cleanup) {
+    yield* ctx.session.wait({ sessionID });
+    if (!current() || !valid(file, entry, true)) return;
+    const proof = yield* consent(api, file, entry.context);
+    if (!current() || !valid(file, entry, true)) return;
+    if (isDeepStrictEqual(proof, entry.cleanup)) {
+      const { formID, flags } = entry.cleanup;
+      return yield* Effect.uninterruptible(settle({ ...run, cleanupFlags: flags }, formID, "closed"));
+    }
+  }
   let settled = false;
   yield* Effect.acquireUseRelease(
     api
@@ -117,19 +145,20 @@ const open = Effect.fn("done.open")(function* (
         if (!current()) return;
         yield* ctx.session.wait({ sessionID });
         if (!current()) return;
-        const { state } = yield* api.get(ref).pipe(
+        const { state, ...stored } = yield* api.get(ref).pipe(
           Effect.repeat({
             while: (detail) => detail.state.status === "pending",
             times: 3,
             schedule: Schedule.spaced("10 millis"),
           }),
         );
-        if (state.status === "pending")
-          return yield* stopped("Done could not confirm the answer. The session stays open.");
-        settled = true;
-        const confirmed = state.status === "answered" && choice(state.answer) === selected;
-        const result = settle({ ctx, file, offer: entry, current }, info.id, confirmed ? selected : "keep");
-        yield* confirmed && selected !== "keep" && selected !== "recheck" ? Effect.uninterruptible(result) : result;
+        settled = state.status !== "pending";
+        if (selected === "keep") return;
+        if (!settled) return yield* stopped("Done could not confirm the answer. The session stays open.");
+        if (state.status !== "answered" || choice(state.answer) !== selected || !isDeepStrictEqual(info, stored))
+          return yield* Effect.logWarning("done: reply disagrees with stored form", ref);
+        const result = settle(run, info.id, selected);
+        yield* closes(selected) ? Effect.uninterruptible(result) : result;
       }),
     () => (settled ? Effect.void : api.cancel(ref).pipe(Effect.ignore)),
   );
@@ -150,7 +179,7 @@ export default Plugin.define({
         editor.add({
           name: "done",
           description:
-            "Offer Finished after reviewing commits, worktrees and scratch. Only Double-check wakes the model.",
+            "Offer Finished after reviewing commits, worktrees and scratch. Cleanup, Double-check and Retro resume work. Use issues to suggest a retro. After Cleanup, recommend closed in the same turn to close without another offer.",
           input: Input,
           options: { codemode: false, permission: "question" },
           execute: queue(ctx, file, pending),

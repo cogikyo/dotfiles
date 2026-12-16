@@ -126,7 +126,11 @@ const outcome = (message: Message | undefined) =>
 const fromUser = (message: Message) =>
   (message.type === "user" && !message.metadata?.automation) ||
   outcome(message) === "answered" ||
-  (message.type === "synthetic" && message.metadata?.source === "done" && message.metadata.state === "recheck");
+  (message.type === "synthetic" &&
+    message.metadata?.source === "done" &&
+    (message.metadata.state === "recheck" ||
+      message.metadata.state === "cleanup" ||
+      message.metadata.state === "retro"));
 
 const checked = (message: Message | undefined) => outcome(message) === marker.state;
 

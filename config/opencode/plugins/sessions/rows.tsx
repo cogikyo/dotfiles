@@ -223,7 +223,7 @@ type MarkStyle = { glyph: string; color: RGBA };
 export const requestMarks: Record<RequestKind, MarkStyle> = {
   permission: { glyph: "!", color: colors.orange },
   question: { glyph: "?", color: colors.magenta },
-  done: { glyph: "✓", color: colors.green },
+  done: { glyph: "\uf11e", color: colors.green },
 };
 
 function Mark(props: {

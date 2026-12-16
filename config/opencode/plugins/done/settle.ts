@@ -7,7 +7,7 @@ import { api as drive } from "../drive/rpc.ts";
 import { api as lanes } from "../lanes/rpc.ts";
 import type { State } from "../sessions/tags.ts";
 import { api as workflow } from "../workflow/rpc.ts";
-import type { Choice, Input } from "./offer.ts";
+import { type Choice, closes, type Input } from "./offer.ts";
 import { cleanup } from "./resources.ts";
 import { ineligible, members, valid } from "./state.ts";
 import type { Checkout } from "./worktree.ts";
@@ -31,6 +31,7 @@ type Run = {
   ctx: Plugin.Context;
   file: string;
   offer: Offer;
+  cleanupFlags?: Input["flags"];
   current: () => boolean;
 };
 
@@ -68,7 +69,8 @@ const close = Effect.fn("done.close")(function* (run: Run, state: State, report:
   const tree = members(file, sessionID);
   if (tree.some((member) => member.active)) return report.push("Not closed: work or input is pending.");
   if (!current()) return;
-  yield* retag.execute({ state, add: input.flags }, context);
+  const add = run.cleanupFlags ? [...new Set([...run.cleanupFlags, ...input.flags])] : input.flags;
+  yield* retag.execute({ state, add }, context);
   report.push(`Tagged ${state}.`);
   if (!current()) return;
   yield* ctx.rpc(drive).set({ sessionID, on: false });
@@ -87,15 +89,20 @@ const close = Effect.fn("done.close")(function* (run: Run, state: State, report:
   report.push("Detached this session; the artifact stays.");
 });
 
-export const settle = Effect.fn("done.settle")(function* (run: Run, formID: Form.ID, state: Choice) {
+const followup = {
+  cleanup:
+    "remove this session's own leftovers under the done skill, then call done with recommend closed before this turn ends; it closes without another offer.",
+  recheck: "Double-check the original ask. Scout for unfinished work, then offer Done again if ready.",
+  retro: "run a live retro under `retro`, then offer Done again.",
+};
+
+export const settle = Effect.fn("done.settle")(function* (run: Run, formID: Form.ID, state: Exclude<Choice, "keep">) {
   const { ctx, file, offer } = run;
   const { sessionID, id: callID } = offer.context;
-  const current = () => run.current() && valid(file, offer.context, offer.busy, true);
+  const current = () => run.current() && valid(file, offer, true);
   if (!current()) return;
   const report: string[] = [];
-  if (state === "keep") report.push("Kept open.");
-  else if (state === "recheck")
-    report.push("Double-check the original ask. Scout for unfinished work, then offer Done again if ready.");
+  if (!closes(state)) report.push(followup[state]);
   else {
     yield* close({ ...run, current }, state, report).pipe(
       Effect.interruptible,
@@ -113,6 +120,6 @@ export const settle = Effect.fn("done.settle")(function* (run: Run, formID: Form
     description: report[0],
     text: report.filter(Boolean).join(" "),
     metadata: { source: "done", state, formID, callID },
-    resume: state === "recheck",
+    resume: !closes(state),
   });
 });

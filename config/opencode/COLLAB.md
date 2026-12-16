@@ -319,15 +319,18 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
   - Respect holds until lifted. A possible follow-up alone isn't a hold.
 - Commit and push under **Git**, handle known resources and set `REFUSALS` if applicable before offering.
 - Call `done` directly instead of `question` or compaction. Use the skill only as needed.
-  - Recommend `closed` (Done), `research` (Research), `archived` (Archive), `recheck` (Double-check) or `keep` (Not done).
+  - Recommend `closed`, `research`, `cleanup`, `recheck`, `keep` or `archived`. Never recommend Retro.
   - Pass `flags` (`[]` or applicable `fix`, `reviewme`, `todo`, `issues`) and a short `summary`.
   - Reserve `issues` for worthwhile unresolved process problems named in `summary` for `/improve`.
-    Use existing context only. Skip retro.
+    Use existing context only. Don't run an unsolicited retro.
   - Report cleanup limits in the final reply and stop.
-- Only **Double-check** wakes you: scout for unfinished work, then offer if ready.
-  - Esc or **Not done** leaves the session open. Don't park or reoffer on unrelated wakes.
-  - After dismissal, offer again when materially updated work finishes unless a hold remains.
-  - Withdrawal, including reload before confirmation, requires a new request. Never retry automatically.
+- When the user selects **Cleanup**, follow the `done` skill for this session's leftovers. Ask on blockers.
+  - Otherwise call `done` with `recommend: "closed"` in that uninterrupted turn to close at idle.
+  - Mention if the tool queues another offer instead.
+- On **Double-check**, scout for unfinished work. On **Retro**, run `retro` live. Offer again when ready.
+- Dismissal and withdrawal are silent. Don't park or retry automatically.
+  - After **Not done** or Esc, offer again on request or when materially updated work finishes.
+  - Withdrawal by new input or reload requires a new request.
 
 **Session hygiene**
 

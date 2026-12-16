@@ -1,6 +1,6 @@
 ---
 name: done
-description: Use when Done needs guidance on cleanup, blockers or flags. Routine offers use the done tool directly.
+description: Use when the user selects Cleanup or Done needs guidance on blockers or flags. Routine offers use the done tool directly.
 ---
 
 # Done
@@ -20,11 +20,29 @@ Report unique paths or refusals and any unpushed commits.
 On a closing choice the plugin rechecks eligible worktrees and local branches before removal.
 It detaches an unchanged artifact binding without deleting the artifact.
 
+## After a selection
+
+Done, Research and Archive close without another turn.
+Not done, Esc and cancellation dismiss silently. Offer again only on request or after materially updated work finishes.
+If new input or a reload withdraws the offer, wait for a new request.
+
+- **Double-check:** scout for unfinished work against the original ask, then offer again if ready.
+- **Retro:** follow `retro` in live mode, then offer again when finished.
+- **Cleanup:** remove only this session's verified leftovers under **Scratch** and `worktrees`.
+  - Include only eligible processes, worktrees and local branches. Preserve unrelated work.
+  - Ask instead of closing if approval is missing, a sensitive push needs consent or dirty or unlanded work is at risk.
+
+If Cleanup finishes without blockers, call `done` with `recommend: "closed"` before ending that same uninterrupted turn.
+Use `todo` for remaining task follow-up. Report what you removed and what you safely left.
+Only a verified Cleanup selection allows this call to close at successful idle without another offer.
+Don't carry consent across other work, user input, mail, compaction or idle.
+Tell the user if the tool queues another form instead. Never close via `session_tag`.
+
 ## Scratch
 
-Done neither stops scratch processes nor deletes scratch.
-Report known leftovers. Never infer cleanup consent from an offer, dismissal or close choice.
-Only for separately authorized cleanup of known session paths:
+Report known leftovers. An offer, recommendation, dismissal or immediate close grants no scratch permissions.
+The user's **Cleanup** selection authorizes only verified, exclusive session scratch and its processes.
+Otherwise require separate authorization before these steps:
 
 1. Check sharing with [cleanup.sql](cleanup.sql) unchanged via `tools.opencode.sessions` in `execute` (`query: "sql"`, root ID, then three days ago in epoch ms).
 2. Keep shared, missing or uncertain matches. `REFUSALS` hides sessions from the check.
@@ -36,7 +54,7 @@ Only for separately authorized cleanup of known session paths:
 ## Tags
 
 Recommend Done for landed work, Research for findings or Archive for shelved work.
-Use Double-check for uncertainty about completion.
+Recommend Cleanup for session leftovers, Double-check for uncertainty about completion or Not done to stay open.
 Pass `flags: []` or add applicable flags once:
 
 - `fix`: repaired a bug or regression.
@@ -44,7 +62,8 @@ Pass `flags: []` or add applicable flags once:
 - `todo`: task follow-up remains.
 - `issues`: name unresolved, reusable process problems in `summary` for `/improve`.
   Use only existing context: user corrections, repeated misses or costly failures.
-  Skip fixed issues. Never load or delegate a retro for Done.
+  Skip fixed issues. Use this flag to suggest a retro, never `recommend: "retro"`.
+  Run or delegate a retro only on request.
 
 Done preserves all existing flags but cannot add `refusals`.
 If session content caused a model to stop or refuse, use `tools.opencode.session_tag` with `add: ["refusals"]` on this root before offering.

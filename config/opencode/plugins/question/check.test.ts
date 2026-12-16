@@ -197,17 +197,20 @@ describe("ordinary handoffs", () => {
     }
   });
 
-  test("a done notice ends its response; recheck starts a fresh decision, not a permanent exemption", () => {
+  test("a done notice ends its response; follow-up choices start a fresh decision, not a permanent exemption", () => {
     const done = tool("done", { status: "completed", metadata: { handoff: "done" } });
     const dismissed = { ...note("done"), metadata: { source: "done", state: "dismissed" } };
-    const recheck = { ...note("done"), metadata: { source: "done", state: "recheck" } };
     const checked = [user(), reply(ASK), check(), done, reply(DONE)];
     expect(action([...checked, dismissed])).toBe("skip");
-    expect(action([...checked, recheck])).toBe("skip");
     expect(action([...checked, dismissed, idle(), note("mail"), reply(DONE)])).toBe("nudge");
     expect(action([...checked, dismissed, user(), reply(DONE)])).toBe("nudge");
-    expect(action([...checked, recheck, reply(DONE)])).toBe("nudge");
-    expect(action([...checked, recheck, reply(DONE), check(), reply(DONE)])).toBe("warn");
+    for (const state of ["recheck", "cleanup", "retro"]) {
+      const choice = { ...note("done"), metadata: { source: "done", state } };
+      expect(action([...checked, choice])).toBe("skip");
+      expect(action([...checked, choice, reply(DONE)])).toBe("nudge");
+      expect(action([...checked, choice, reply(DONE), check(), reply(DONE)])).toBe("warn");
+      expect(action([...checked, choice, done, reply(DONE)])).toBe("skip");
+    }
   });
 
   test("injected instructions neither split a response nor release a handoff", () => {
