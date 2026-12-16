@@ -69,11 +69,14 @@ Each model's first line sets its default effort; Effort and Agents say when to l
    - **Default:** `xhigh`; avoid `medium`.
    - **Strengths:** speed on context maps, dirty-tree reads, and bounded jobs.
 
-8. **DeepSeek**, `opencode-go/deepseek-v4.1-flash`
+8. **DeepSeek Flash**, `opencode/deepseek-v4.1-flash-free`
    - **Default:** `max`, its top level, since it has no `xhigh`.
-   - **Strengths:** very cheap, and its web research finds facts other scouts miss.
-   - It can run alone on bounded `scout/code` or `scout/web` jobs when speed isn't critical.
+   - **Zen:** use only the free ID above while it is available (200K context, 32K output).
+     - Never use pay-per-use Zen, even as a fallback.
+   - **Go:** use `opencode-go/deepseek-v4.1-flash` for larger jobs or if the free offer ends.
+   - On either route, Flash can run alone only on bounded, nonurgent `scout/code` or `scout/web` jobs.
      - Otherwise, run it beside another seat.
+   - Its web research finds facts other scouts miss.
    - It can miss caveats or mistake a partial listing for a complete one.
      - Check consequential claims at the source.
 
@@ -177,6 +180,7 @@ It's a fast, cheap lead, not the source of truth, so read what it points at befo
 > [!INFO] Defaults
 >
 > - **Default:** Hydrogen, even under Anthropic overclock, or Sonnet if Gemini caps.
+>   - For bounded, nonurgent code and web scouts, prefer free Flash when available.
 > - **Main source:** each scout starts from its own source and adds others when they help.
 > - **Parallel scouts** on one problem start from different sources.
 > - **One-shot, always:** a fresh scout per question, never resumed with feedback.
@@ -377,8 +381,9 @@ One seat is the default: it can cover several concerns with one read and one rep
   - In the synthesis, name the seat behind each finding and say whether it held.
   - Keep material dissent, and pass the seats to the decider as picks on a critical call.
 - **Cheap extra seats:** GLM 5.4 on code or DeepSeek on web can widen a critical scout or review.
-  - Add one while the OpenCode Go pool has spare, in place of a full council.
-  - They never run alone, so treat their findings as leads to check.
+  - Add one in place of a full council. Prefer free Flash when it fits.
+  - Use Go seats only when the Go pool has spare.
+  - On a critical scout or review, always pair these seats and check their findings.
 
 ## Refusals
 
@@ -414,7 +419,7 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
   - Capped windows and windows shorter than a day carry no projection.
 - **Pairs on par:** Neon and Opus, and Hydrogen and Sonnet, do about equally well.
   - Lean on Gemini (`agy/`) to save Anthropic headroom when it's tight.
-  - Under Anthropic overclock, favor Opus for builds and scoped reviews. Keep scouts on Hydrogen.
+  - Under Anthropic overclock, favor Opus for builds and scoped reviews. Keep the scout defaults.
 - **Gemini:** hold back the last 10% of its weekly `W` window while that row reads `verdict=out`.
   - Past 90% used, route Neon and Hydrogen work to another seat.
   - Automatic routing checks the cap, not the reserve.

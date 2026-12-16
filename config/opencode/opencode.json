@@ -514,6 +514,7 @@
       { "action": "provider.use", "resource": "anthropic-cullyn", "effect": "allow" },
       { "action": "provider.use", "resource": "openai", "effect": "allow" },
       { "action": "provider.use", "resource": "xai", "effect": "allow" },
+      { "action": "provider.use", "resource": "opencode", "effect": "allow" },
       { "action": "provider.use", "resource": "opencode-go", "effect": "allow" },
       { "action": "provider.use", "resource": "cursor", "effect": "allow" },
       { "action": "provider.use", "resource": "neumann", "effect": "allow" },

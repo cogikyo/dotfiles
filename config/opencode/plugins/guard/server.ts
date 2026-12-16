@@ -175,6 +175,21 @@ export default Plugin.define({
           });
         });
 
+      yield* ctx.model.transform((editor) => {
+        for (const { id, modelID, cost } of editor.list("opencode")) {
+          if (
+            id === "deepseek-v4.1-flash-free" &&
+            modelID === id &&
+            cost.some(({ tier }) => !tier) &&
+            cost.every(
+              ({ input, output, cache }) => input === 0 && output === 0 && cache.read === 0 && cache.write === 0,
+            )
+          )
+            continue;
+          editor.remove("opencode", id);
+        }
+      });
+
       yield* ctx.tool.transform((editor) => {
         editor.update("webfetch", (tool) => {
           const execute = tool.execute;
