@@ -28,6 +28,8 @@ const inputs = `
   FROM session_message
   WHERE session_id = ?1 AND type IN ('user', 'synthetic')
     AND seq >= coalesce((SELECT seq FROM anchor), -1)
+    AND NOT (type = 'synthetic' AND json_type(data, '$.metadata.source') IS NULL
+      AND json_type(data, '$.metadata.instruction.paths') IS 'array')
     AND NOT (type = 'synthetic' AND json_extract(data, '$.metadata.source') IS 'question'
       AND json_extract(data, '$.metadata.state') IS 'check')
   ORDER BY seq DESC LIMIT iif(EXISTS (SELECT 1 FROM anchor), -1, 1)`;

@@ -1,3 +1,4 @@
+import { Predicate } from "effect";
 import { parked, waitAlarm, waitInput } from "../sessions/park.ts";
 import { tag } from "../sessions/tags.ts";
 import { parse } from "../workflow/parse.ts";
@@ -128,7 +129,13 @@ const fromUser = (message: Message) =>
   (message.type === "synthetic" && message.metadata?.source === "done" && message.metadata.state === "recheck");
 
 const checked = (message: Message | undefined) => outcome(message) === marker.state;
-const input = (message: Message) => message.type === "user" || message.type === "synthetic";
+
+function input({ type, metadata }: Message) {
+  if (type !== "synthetic") return type === "user";
+  if (metadata?.source !== undefined) return true;
+  const instruction = metadata?.instruction;
+  return !(Predicate.isObject(instruction) && Array.isArray(instruction.paths));
+}
 
 function hold(message: Message) {
   if (handedOff(message) || outcome(message) === "dismissed") return true;
@@ -162,10 +169,11 @@ function work({ flow, lanes }: Turn, jobs: readonly Background[], wait: boolean)
   if (flow?.status !== "active") return { unstarted: [], returned: [], decisions: [], running: false };
   const { steps } = parse(flow.source);
   const active = new Set(jobs.map((job) => job.childSessionID));
-  const state = phases(flow, steps, ready(flow, steps), (id) => (active.has(id) ? "running" : lanes?.[id]));
+  const available = ready(flow, steps);
+  const state = phases(flow, steps, available, (id) => (active.has(id) ? "running" : lanes?.[id]));
   const open = steps.filter(({ n }) => state[n] === "ready");
   const running = Object.values(state).includes("running");
-  const returned = steps.filter(({ n }) => state[n] === "returned").map(({ n }) => n);
+  const returned = available.filter((n) => state[n] === "returned");
   const blocked =
     open.length === 1 &&
     (open[0].owner.kind === "self" || open[0].owner.kind === "gate") &&

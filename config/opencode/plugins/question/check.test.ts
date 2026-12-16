@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { waitName } from "../sessions/park.ts";
-import { link, start, update } from "../workflow/state.ts";
+import { link, ready, start, update } from "../workflow/state.ts";
 import { marker, review, waiting, type Turn } from "./check.ts";
 import { anchors, clean } from "./fixtures.ts";
 
@@ -14,6 +14,11 @@ const idle = (): Message => ({ id: id(), type: "idle" });
 const compaction = (): Message => ({ id: id(), type: "compaction" });
 const check = (): Message => ({ id: id(), type: "synthetic", metadata: { ...marker, messageID: "msg_0" } });
 const note = (source: string): Message => ({ id: id(), type: "synthetic", metadata: { source } });
+const instructions = (): Message => ({
+  id: id(),
+  type: "synthetic",
+  metadata: { instruction: { paths: ["/project/AGENTS.md"] } },
+});
 const reply = (text: string, agent = "collab"): Message => ({
   id: id(),
   type: "assistant",
@@ -205,6 +210,19 @@ describe("ordinary handoffs", () => {
     expect(action([...checked, recheck, reply(DONE), check(), reply(DONE)])).toBe("warn");
   });
 
+  test("injected instructions neither split a response nor release a handoff", () => {
+    expect(action([user(), reply(ASK), instructions()])).toBe("nudge");
+    for (const handoff of [
+      tool("done", { status: "completed", metadata: { handoff: "done" } }),
+      tool("terminal", { status: "completed", metadata: { choice: "manual" } }),
+      answer("dismissed"),
+    ]) {
+      const messages = [user(), handoff, instructions(), reply(DONE)];
+      expect(action(messages, { flow })).toBe("skip");
+      expect(action([...messages, note("subagent"), instructions(), reply(DONE)], { flow })).toBe("nudge");
+    }
+  });
+
   test("work released beside an active lane or active wait still needs a handoff", () => {
     for (const state of [{ background: [job] }, { ...wait, lanes: { ses_lane: "running" as const } }]) {
       const reviewWith = (extra: Partial<Turn>) => review(turn([user(), reply(DONE)], { ...state, ...extra }));
@@ -286,6 +304,34 @@ describe("ordinary handoffs", () => {
     expect(verdict).toEqual({ action: "nudge", ready: [2], messageID: expect.any(String) });
   });
 
+  test("repair ignores the old dependent review while the build runs, not current or independent work", () => {
+    const plan = start(
+      undefined,
+      `Release
+1 build/general openai/model: Build
+2 review/general openai/model: Review
+3 gate: Verify
+  repair: 1 max 2`,
+    );
+    const previous = link(link(plan, "ses_lane", 1), "ses_review", 2);
+    const repaired = update(update(previous, { done: [1, 2], fail: [3] }), { repair: [1] });
+    const lanes = { ses_lane: "idle", ses_review: "idle" } as const;
+    const running = { flow: repaired, lanes, background: [job] };
+    expect(ready(repaired)).toEqual([1]);
+    expect(action([user(), reply("Waiting for the build.")], running)).toBe("skip");
+    expect(review(turn([note("subagent"), reply(DONE)], { flow: repaired, lanes }))).toEqual({
+      action: "nudge",
+      messageID: expect.any(String),
+      returned: [1],
+    });
+    const parallel = start(repaired, `${repaired.source}\n4 self: Check notes\n  after: none`);
+    expect(review(turn([user(), reply(DONE)], { ...running, flow: parallel }))).toEqual({
+      action: "nudge",
+      messageID: expect.any(String),
+      ready: [4],
+    });
+  });
+
   test("answers and user messages refresh the budget but automated prompts never do", () => {
     const checked = [user(), reply(ASK), check(), reply(DONE)];
     const automated = { ...user(), metadata: { automation: { name: "Colab result" } } };
@@ -305,12 +351,15 @@ describe("ordinary handoffs", () => {
 
   test("a stale alarm alone cannot provoke a new check", () => {
     const alarm = { ...user(), metadata: { automation: { name: waitName, id: "aut_1" } } };
-    expect(action([idle(), alarm, reply(DONE)])).toBe("skip");
-    expect(action([idle(), alarm, reply(DONE)], { ...wait, flow })).toBe("skip");
-    expect(action([idle(), note("shell"), alarm, reply(DONE)])).toBe("nudge");
-    expect(
-      action([idle(), alarm, reply(DONE)], { session: { metadata: { waitInput: { id: alarm.id }, lapsed: 1 } } }),
-    ).toBe("nudge");
+    const deadline = { session: { metadata: { waitInput: { id: alarm.id }, lapsed: 1 } } };
+    for (const injected of [[], [instructions()]]) {
+      const messages = [alarm, ...injected, reply(DONE)];
+      expect(action([idle(), ...messages])).toBe("skip");
+      expect(action([idle(), ...messages], { ...wait, flow })).toBe("skip");
+      expect(action([idle(), note("shell"), ...messages])).toBe("nudge");
+      expect(action([idle(), ...messages], deadline)).toBe("nudge");
+      expect(action([idle(), ...messages], { ...deadline, standby: true })).toBe("nudge");
+    }
   });
 
   test("standby never hides ready work or an actual decision, and a title grants nothing", () => {

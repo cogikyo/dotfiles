@@ -14,6 +14,7 @@ const directory = "/project/checkout";
 const location = { directory, project: { id: "project" } };
 const wait = { why: "Colab evaluation", next: "Read the scores", wake: { kind: "wait" }, resume: false };
 const manual = { ...wait, wake: { kind: "manual" } } as const;
+const instructions = { instruction: { paths: ["/project/AGENTS.md"] } };
 
 type Request = {
   name: string;
@@ -300,6 +301,30 @@ test("co-delivered results beat a deadline in either order", async () => {
   }
 });
 
+test.each([
+  { type: "user", metadata: {} },
+  { type: "synthetic", metadata: {} },
+  { type: "synthetic", metadata: { source: "mail" } },
+  { type: "synthetic", metadata: { source: "subagent", childID: "ses_child", state: "completed" } },
+  { type: "synthetic", metadata: { source: "question", state: "answered" } },
+  { type: "synthetic", metadata: { source: "terminal" } },
+  { type: "synthetic", metadata: { source: "shell", state: "error" } },
+])("injected instructions cannot consume a wait or displace input: %j", async ({ type, metadata }) => {
+  await using h = await harness();
+  h.deliver("synthetic", instructions);
+  const { content } = await h.run(wait);
+  expect(h.metadata().waitInput).toEqual({ id: "msg_1" });
+  h.deliver("synthetic", instructions);
+  expect(await h.context()).toBe(content);
+  expect(h.calls).toEqual(["create aut_1", "write ses_root"]);
+  h.deliver(type, metadata, "msg_result");
+  h.deliver("synthetic", instructions);
+  expect(await h.context()).toContain("Wait result arrived");
+  expect(h.metadata().waitInput).toMatchObject({ id: "msg_result" });
+  expect(h.park()).toBeUndefined();
+  expect(h.calls.at(-1)).toBe("delete aut_1");
+});
+
 test("late deadlines survive a restart, rechecks and corrections cannot erase three lapses", async () => {
   await using h = await harness();
   let active: Awaited<ReturnType<typeof load>> = h;
@@ -313,8 +338,10 @@ test("late deadlines survive a restart, rechecks and corrections cannot erase th
     const notice = await active.context();
     expect(notice).toContain(`Wait deadline reached (${n}/3): Colab evaluation · next: Read the scores`);
     expect(h.park()).toBeUndefined();
+    h.deliver("synthetic", instructions);
     h.deliver("synthetic", { source: "question", state: "check" });
     expect(await active.context()).toBe(notice);
+    expect(h.metadata().waitInput).toEqual({ id: `msg_aut_${n}_1`, notice });
     expect(h.metadata().lapsed).toBe(n);
   }
   await rejects(active.run(wait), /question/);
