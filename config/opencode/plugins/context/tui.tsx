@@ -6,7 +6,7 @@ import path from "node:path";
 import { Schema } from "effect";
 import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import { api as collab } from "../collab/rpc.ts";
-import { file as ruleFile } from "../collab/rules.ts";
+import { file as ruleFile, sentMode } from "../collab/rules.ts";
 import { cyan, edit, fail, glyph as shortcuts, hover, Section } from "./section.tsx";
 import {
   configRoot,
@@ -145,7 +145,13 @@ function Sidebar(props: { context: Context; sessionID: string; prompts: Prompts 
   return (
     <Show when={list().length > 0}>
       <box ref={setBox}>
-        <Section context={props.context} title="Markdown Context" detail={`${list().length} read`} open={fits()}>
+        <Section
+          context={props.context}
+          title="Markdown Context"
+          detail={`${list().length} read`}
+          open={fits()}
+          collapsedIcon={sent()?.map(sentMode).find(Boolean)?.icon}
+        >
           <For each={list()}>{(entry) => <Row context={props.context} entry={entry} />}</For>
         </Section>
       </box>
@@ -178,10 +184,10 @@ function sentFiles(props: { context: Context; sessionID: string }) {
     ({ sessionID: id, directory: dir }) =>
       rpc()
         .state({ sessionID: id }, dir ? { location: { directory: dir } } : undefined)
-        .then((state) => state.files)
+        .then((state) => ({ sessionID: id, files: state.files }))
         .catch(() => undefined),
   );
-  return () => files.latest;
+  return () => (files.latest?.sessionID === props.sessionID ? files.latest.files : undefined);
 }
 
 function scrollbox(node: Renderable) {
@@ -209,6 +215,23 @@ function Row(props: { context: Context; entry: Item }) {
   );
 }
 
+function ruleItem(entry: string, sent: boolean): Item | undefined {
+  const file = ruleFile(entry);
+  if (!file) return;
+  const stem = path.basename(file, ".md");
+  const model = models.get(stem.toLowerCase());
+  const display = sentMode(entry) ?? model;
+  return {
+    path: file,
+    label: display?.label ?? stem,
+    icon: display?.icon ?? glyph.collab,
+    color: sent ? (model?.color ?? colors.cyan) : colors.muted,
+    time: 0,
+    compacted: false,
+    skill: false,
+  };
+}
+
 function items(
   props: { context: Context; prompts: Prompts },
   session: Session,
@@ -227,22 +250,10 @@ function items(
     return isTemporary(file, key) || footer.has(key) || pinned.has(key) ? undefined : key;
   };
   const messages = context.data.session.message.list(session.id);
-  const rules = sent
-    ? sent.map((entry) => ruleFile(entry))
-    : preview(session, agents, messages).map((rule) => rule.path);
-  for (const file of rules) {
-    if (!file) continue;
-    const stem = path.basename(file, ".md");
-    const model = models.get(stem.toLowerCase()) ?? { label: stem, icon: glyph.collab, color: colors.cyan };
-    pinned.set(identity(file), {
-      path: file,
-      label: model.label,
-      icon: model.icon,
-      color: sent ? model.color : colors.muted,
-      time: 0,
-      compacted: false,
-      skill: false,
-    });
+  const rules = sent ?? preview(session, agents, messages).map((rule) => rule.label);
+  for (const entry of rules) {
+    const row = ruleItem(entry, !!sent);
+    if (row) pinned.set(identity(row.path), row);
   }
   if (agent) {
     for (const file of props.prompts[agent] ?? [path.join(configRoot, "agents", `${agent}.md`)]) {

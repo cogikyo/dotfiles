@@ -49,7 +49,9 @@ type Session = {
   readonly metadata?: Readonly<Record<string, unknown>> | null;
 };
 
-export const eligible = (session: Session & { time: { archived?: number } }) =>
+type LiveSession = Session & { time: { archived?: number } };
+
+export const eligible = (session: LiveSession) =>
   !session.parentID &&
   session.time.archived === undefined &&
   session.metadata?.closed === undefined &&
@@ -62,6 +64,10 @@ export function recover(session: Session) {
   if (session.parentID || !saved) return undefined;
   const assignment = Option.getOrUndefined(decode(saved));
   return assignment?.root === session.id ? assignment : undefined;
+}
+
+export function active(session: LiveSession) {
+  return eligible(session) && !session.id.startsWith("ses_aut_") ? recover(session) : undefined;
 }
 
 export const sameRole = Schema.toEquivalence(Schema.NullOr(Assignment));
@@ -84,7 +90,11 @@ export function icon(session: Session) {
 
 export function note(assignment: Assignment) {
   const { label, lifetime, behavior } = roles[kind(assignment)];
-  return `User-assigned session role: ${label} (${lifetime}). ${behavior} No additional permissions. Scope (label only): ${JSON.stringify(assignment.scope)}.`;
+  return `User-assigned session role: ${label} (${lifetime}). ${behavior} ${scopeNote(assignment)}`;
+}
+
+export function scopeNote(assignment: Assignment) {
+  return `No additional permissions. Scope (label only): ${JSON.stringify(assignment.scope)}.`;
 }
 
 const milestone = (label: string) =>

@@ -1,12 +1,14 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { Schema } from "effect";
-import { isLabel } from "./rules.ts";
+import { isLabel, sentMode } from "./rules.ts";
 
 const Label = Schema.String.check(
-  Schema.makeFilter(isLabel, { message: "A label is collab/<file>.md naming one file directly in collab/." }),
+  Schema.makeFilter(isLabel, { message: "Expected a direct collab/<file>.md or a known Collab mode label." }),
 );
 
-export const Files = Schema.Array(Label);
+export const Files = Schema.Array(Label).check(
+  Schema.makeFilter((files) => files.filter(sentMode).length <= 1, { message: "Expected at most one Collab mode." }),
+);
 
 const session = { sessionID: Schema.String };
 

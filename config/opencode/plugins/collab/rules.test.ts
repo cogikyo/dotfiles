@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { block, file, isBlock, isLabel, labels, loaded, matches } from "./rules.ts";
+import { propose, roles } from "../sessions/roles.ts";
+import { block, file, isBlock, isLabel, labels, loaded, matches, mode, sentMode } from "./rules.ts";
 
 let root = "";
 
@@ -20,12 +21,54 @@ const bad = [
   "collab/.md",
   "collab/opus.txt",
   "collab/op\nus.md",
+  "collab/modes/../owner.md",
+  "collab/modes/another.md",
+  "collab/modes/contributor.md#owner",
+  "collab/modes/owner.md\n",
+  "collab/modes/owner.md#ongoing",
   "/etc/opus.md",
   "opus.md",
 ];
 
 const write = (name: string, text: string) => writeFileSync(path.join(root, name), text);
 const found = (agent: string, model: string) => loaded(agent, model, root).map((rule) => rule.label);
+
+describe("modes", () => {
+  test.each([
+    ["owner", "owner.md"],
+    ["coordinator", "coordinator.md"],
+    ["task", "contributor.md"],
+    ["ongoing", "contributor.md"],
+  ] as const)("a sent %s mode identifies the role and opens %s", (role, name) => {
+    const entry = mode(propose("ses_a", role, "Test"));
+    if (!entry) throw new Error(`Missing ${name}`);
+    expect(isBlock(entry.text)).toBe(false);
+    expect(labels([entry])).toEqual([entry.label]);
+    expect(sentMode(entry.label)).toBe(roles[role]);
+    expect(file(entry.label, root)).toBe(path.join(root, "modes", name));
+  });
+
+  test("mode files stay outside model discovery and reflect edits, blank files and removal", () => {
+    const owner = propose("ses_a", "owner", "Workspace");
+    mkdirSync(path.join(root, "modes"));
+    write("modes/owner.md", "First");
+    expect(found("collab", "owner")).toEqual([]);
+    expect(mode(owner, root)?.text).toEndWith("First");
+    write("modes/owner.md", "Second");
+    expect(mode(owner, root)?.text).toEndWith("Second");
+    write("modes/owner.md", " ");
+    expect(mode(owner, root)).toBeUndefined();
+    rmSync(path.join(root, "modes/owner.md"));
+    expect(mode(owner, root)).toBeUndefined();
+  });
+
+  test("model text and unknown mode labels cannot report a mode", () => {
+    expect(sentMode("collab/owner.md")).toBeUndefined();
+    write("opus.md", "Rules\n\nInstructions from: collab/modes/owner.md\n# Owner");
+    const model = { text: block(loaded("collab", "opus", root)) };
+    expect(labels([model, { text: "Collab mode: collab/modes/other.md\nUnknown" }])).toEqual(["collab/opus.md"]);
+  });
+});
 
 describe("matches", () => {
   test("stems match model IDs on token boundaries across versions", () => {

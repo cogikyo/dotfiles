@@ -1,8 +1,9 @@
 import { Plugin } from "@opencode/plugin";
 import { Effect, Fiber, Schema } from "effect";
 import { claudeAccounts } from "../anthropic/accounts.ts";
+import { active } from "../sessions/roles.ts";
 import { api, Files } from "./rpc.ts";
-import { block, isCollab, loaded, slot } from "./rules.ts";
+import { block, isCollab, loaded, mode, slot } from "./rules.ts";
 
 const SENT = "sent/";
 const valid = Schema.is(Files);
@@ -43,12 +44,20 @@ export default Plugin.define({
       const relayed = claude.has(event.model.providerID);
       const text = block(rules) ?? (relayed && isCollab(event.agent) ? slot : undefined);
       if (text) event.system.push({ type: "text", text });
+      const files = rules.map((rule) => rule.label);
+      if (isCollab(event.agent)) {
+        const session = await ctx.session.get({ sessionID: event.sessionID });
+        const assignment = active(session);
+        const entry = assignment && mode(assignment);
+        if (entry) {
+          event.system.push({ type: "text", text: entry.text });
+          files.push(entry.label);
+        }
+      }
       if (relayed) return;
-      await record(
-        event.sessionID,
-        event.agent,
-        rules.map((rule) => rule.label),
-      ).catch((error: unknown) => log(Effect.logWarning("collab: record failed", { error: String(error) })));
+      await record(event.sessionID, event.agent, files).catch((error: unknown) =>
+        log(Effect.logWarning("collab: record failed", { error: String(error) })),
+      );
     });
   },
 });

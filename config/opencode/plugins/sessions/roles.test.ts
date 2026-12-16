@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { Effect } from "effect";
-import { propose, recover } from "./roles.ts";
+import { active, icon, propose, recover, roles } from "./roles.ts";
 import type { api, RoleResult } from "./rpc.ts";
 import plugin from "./server.ts";
 
@@ -65,6 +65,15 @@ async function harness() {
     },
   };
 }
+
+test("a closed root keeps its historical role icon without activating the mode", () => {
+  const session = { id: sessionID, title, time: {}, metadata: { sessionRole: owner } };
+  expect(active(session)).toEqual(owner);
+  expect(icon(session)).toBe(roles.owner.icon);
+  session.title = "[CLOSED] Old";
+  expect(active(session)).toBeUndefined();
+  expect(icon(session)).toBe(roles.owner.icon);
+});
 
 test("stale identity, title, role, closed and child sessions cannot save or enable", async () => {
   await using h = await harness();

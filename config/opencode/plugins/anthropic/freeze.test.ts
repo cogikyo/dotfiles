@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Logger } from "effect";
-import { block, slot } from "../collab/rules.ts";
+import { block, mode, slot } from "../collab/rules.ts";
+import { propose, type Role } from "../sessions/roles.ts";
 import { SYSTEM_IDENTITY, transformBody } from "./claude-auth/transforms.js";
 import { type Draft, freezing, type Turn } from "./freeze.ts";
 
@@ -226,6 +227,51 @@ describe("collab model rules", () => {
 });
 
 describe("sent model files", () => {
+  test("a warm request freezes only the model, never the assignment, term or scope", () => {
+    const { shared, freeze } = watched();
+    const stage = (role: Role, scope: string, at: number) => {
+      const request = ruled(at === NOW ? rules("original") : slot);
+      const entry = mode(propose("ses_a", role, scope));
+      if (!entry) throw new Error(`Missing ${role} mode`);
+      request.system.push({ type: "text", text: entry.text });
+      const result = freeze(request, turn("prompt"), at);
+      expect(texts(result.draft)).toContain(rules("original"));
+      expect(prefix(result.draft)).toContain(scope);
+      expect(prefix(result.draft)).toContain(entry.label);
+      result.commit(at);
+      expect(shared.at(-1)).toEqual(["collab/opus.md", entry.label]);
+      return result.draft;
+    };
+    stage("owner", "Original domain", NOW);
+    const task = stage("task", "First task", NOW + 1);
+    expect(prefix(task)).not.toContain("Original domain");
+    const ongoing = stage("ongoing", "First task", NOW + 2);
+    expect(prefix(ongoing)).not.toContain("contributor.md#task");
+    const updated = stage("ongoing", "Other work", NOW + 3);
+    expect(prefix(updated)).not.toContain("First task");
+    const cleared = freeze(ruled(slot), turn("prompt"), NOW + 4);
+    expect(prefix(cleared.draft)).not.toContain("Collab mode:");
+    cleared.commit(NOW + 4);
+    expect(shared.at(-1)).toEqual(["collab/opus.md"]);
+  });
+
+  test("only the winning attempt reports its mode, including a cold failover without model rules", () => {
+    const { shared, freeze } = watched();
+    freeze(ruled(rules("old")), turn("prompt"), NOW).commit(NOW);
+    const request = ruled(slot);
+    const entry = mode(propose("ses_a", "coordinator", "Delivery"));
+    if (!entry) throw new Error("Missing coordinator mode");
+    request.system.push({ type: "text", text: entry.text });
+    const first = freeze(request, turn("prompt"), NOW + 1);
+    expect(texts(first.draft)).toContain(rules("old"));
+    const next = freeze(request, { ...turn("prompt"), account: "anthropic-cullyn" }, NOW + 2);
+    expect(shared).toEqual([["collab/opus.md"]]);
+    expect(texts(next.draft)).not.toContain(rules("old"));
+    expect(prefix(next.draft)).toContain("# Coordinator");
+    next.commit(NOW + 2);
+    expect(shared).toEqual([["collab/opus.md"], ["collab/modes/coordinator.md"]]);
+  });
+
   test("only the attempt that commits reports its files, even when empty", () => {
     const { shared, freeze } = watched();
     freeze(ruled(rules("old")), turn("prompt"), NOW).commit(NOW);

@@ -45,6 +45,7 @@ export function Section(props: {
   title: string;
   detail: string;
   open?: boolean;
+  collapsedIcon?: string;
   children: JSX.Element;
 }) {
   const [pinned, setPinned] = createSignal<boolean>();
@@ -61,6 +62,9 @@ export function Section(props: {
           <b>{props.title}</b>
         </text>
         <text fg={theme().muted} wrapMode="none">{` ${props.detail}`}</text>
+        <Show when={!open() && props.collapsedIcon}>
+          {(icon) => <text fg={cyan} wrapMode="none" flexShrink={0}>{` ${icon()}`}</text>}
+        </Show>
       </box>
       <Show when={open()}>{props.children}</Show>
     </box>

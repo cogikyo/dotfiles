@@ -2,6 +2,7 @@ import { Plugin } from "@opencode/plugin";
 import { Model } from "@opencode/schema/model";
 import { Effect, Fiber, Option, Schema } from "effect";
 import { fileURLToPath } from "node:url";
+import { isCollab } from "../collab/rules.ts";
 import { api as drive } from "../drive/rpc.ts";
 import { read } from "../mail/mail.ts";
 import { located, opened } from "../mail/store.ts";
@@ -11,7 +12,7 @@ import { waits } from "./inventory.ts";
 import { catalog, models, select, setModel } from "./model.ts";
 import { Asked, kinds, line, Park, parked, waitAlarm } from "./park.ts";
 import { recovery, terminal } from "./recovery.ts";
-import { appointment, eligible, naming, note, recover, sameRole, unchanged } from "./roles.ts";
+import { active, appointment, eligible, naming, note, sameRole, unchanged } from "./roles.ts";
 import { api, limits, type Limit, type RoleResult } from "./rpc.ts";
 import { readProviderStats } from "./stats.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
@@ -452,7 +453,7 @@ export default Plugin.define({
     await ctx.session.hook("context", (event) =>
       serial(event.sessionID, async () => {
         const session = await ctx.session.get({ sessionID: event.sessionID });
-        const role = recover(session);
+        const role = !isCollab(event.agent) && active(session);
         if (role) event.system.push({ type: "text", text: note(role) });
         const notice = !session.parentID && (await parking.context(session));
         if (notice) event.system.push({ type: "text", text: notice });

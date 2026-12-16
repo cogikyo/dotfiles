@@ -1455,23 +1455,40 @@ The directory is read on each request, so adding, editing, or removing a file ne
 `collab/rules.ts` owns matching, discovery, and the block tag, shared by this plugin, [Markdown context](#markdown-context), and Anthropic's freeze and fingerprint.
 Anthropic sessions see these edits only after their next cold point; see [Anthropic](#anthropic).
 
-The plugin also records which files each session last sent, as plugin KV `sent/<sessionID>` holding a list of `collab/<family>.md` labels.
+On each Collab `context` request, the hook also checks the root's [assigned role](#sessions).
+An open root with a valid assignment gets one separate system entry from `collab/modes/owner.md`, `collab/modes/contributor.md`, or `collab/modes/coordinator.md`.
+The hook omits the entry if the mode file is missing or blank.
+Both contributor terms use the same file.
+The entry names the mode file, includes the term for contributors, and quotes the scope as a label only.
+It grants no permissions.
+An automation wake keeps the assigned root's mode.
+Children, `ses_aut_` sessions, inherited fork assignments, and closed, archived, or research sessions get none.
+Titles do not assign modes.
+Reassignment, clearing the role, and edits to the mode file take effect on the next request, even while Claude keeps the model block warm.
+
+The plugin records the files each session last sent as a list of labels in plugin KV `sent/<sessionID>`.
+Model labels are `collab/<family>.md`. The optional mode label is its file path, with `#task` or `#ongoing` appended for contributors.
 For Claude accounts, only the `sent` RPC in `collab/rpc.ts` writes it; `anthropic/index.ts` calls it when `anthropic/freeze.ts` commits the winning attempt after a successful response, so a failed attempt on another account never leaves its list behind.
-For other providers, the `context` hook writes its matches.
+For other providers, the `context` hook records the model and mode labels directly.
 A Collab session's first turn stores a list even when it is empty, so a turn that sent no file differs from no turn yet; other agents get a key only to clear an earlier list.
 A write happens only when the list changes, and each change emits `changed` with the session ID.
-The RPC rejects any label that is not a direct `collab/` file, and the server reads a stored list holding one as no record.
+The RPC rejects unknown paths and multiple modes, and the server treats an invalid stored list as no record.
 If the `collab` RPC is missing, Anthropic logs `anthropic: collab model files not shared` once per process and sends the request unchanged.
 
 ## Markdown context
 
 `context/tui.tsx` places Markdown Context after `sidebar.content`.
 Collab's [model files](#collab-model-files) come first, with distinct icons for Astra, Neon, Opus, and Fable.
+The next row shows the last sent mode's icon and label even after reassignment.
+When the list collapses, the icon moves to the heading.
+For both contributor terms, the row opens the shared `contributor.md`.
 Other agents keep their prompt row.
 Skills follow, then nested instructions and other Markdown reads, newest first within each group.
 The list and count exclude temporary files and footer shortcuts.
 Colored icons mark files the last request sent; the sidebar reads that list through the `collab` RPC and refreshes it 300 ms after a `changed` event.
-A recorded empty list shows no model rows; a session with no recorded list shows a muted preview from disk instead, using the model the host would pick: the session's model, else the agent's configured model, else its latest reply's model.
+A recorded empty list shows no model or mode rows.
+Without a recorded list, the sidebar previews only model files in muted colors.
+It uses the model the host would pick: the session's model, else the agent's configured model, else its latest reply's model.
 A root session without an agent uses the location's default agent, the first in the host's agent list, for prompt links and the preview; child sessions never do.
 The list opens by default and collapses only when expanding it would make the sidebar scroll, re-checking on sidebar resize and as other sections grow.
 Rows before the latest completed compaction use a compacted marker; the list is a view of recorded loads rather than proof that every body remains in active context.
