@@ -2,7 +2,7 @@ import type { RGBA } from "@opentui/core";
 import { Plugin } from "@opencode/plugin/tui";
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { hover, Section, spinner } from "../context/section.tsx";
-import { attention, timeAgo } from "../sessions/rows.tsx";
+import { attention, requestMarks, timeAgo } from "../sessions/rows.tsx";
 import { tag } from "../sessions/tags.ts";
 import { colors } from "../statusline/palette.ts";
 import { envelope, glyphs, type Ledger, open, type Open, plain, read } from "./mail.ts";
@@ -93,7 +93,7 @@ function Group(props: { context: Context; peer: Peer; frame: string }) {
   const running = () => props.context.data.session.status(props.peer.id) === "running";
   const icon = () => {
     const kind = state();
-    if (kind) return kind === "permission" ? "!" : "?";
+    if (kind) return requestMarks[kind].glyph;
     return running() ? props.frame : idle;
   };
   const tone = () => {

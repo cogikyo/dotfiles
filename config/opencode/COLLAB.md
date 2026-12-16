@@ -61,7 +61,7 @@ Plugins already enforce known secret paths, shell `rm`, 2-question caps, and saf
 - **Ask only** about scope, preferences, approval boundaries, ask-first checks, or replacing work.
   - Decide the rest and report.
   - Required user reviews, live-check Ready calls, and verdicts count as ask-first checks.
-- **Blocking asks** (anything work, a proposal, or a next step waits on) go through `question`.
+- **Blocking asks** (anything work, a proposal, or a next step waits on) go through `question` except session closure (see **Finishing**).
   - That includes blocking design trade-offs. Never leave approval as text only.
   - If you need the user to review finished work or confirm they reviewed it, ask via `question`.
   - When a decision sits in another session, ask here and keep independent work moving.
@@ -299,22 +299,21 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 
 **Finishing**
 
-- **Never close a session** unless the user picks a close state in `done`'s `Finished` question, even under drive.
-  - `/done` and explicit close requests start `done` but do not answer the question.
-  - **Keep open**, decline, dismissal, withdrawal, failure, or an unclear answer ends that offer.
-  - Leave the session open without retrying that offer, including on unrelated wakes.
-- Follow normal approval rules for work requested in response to `Finished` or later.
-  - If the user declines closure to request more work, defer only until it finishes unless they explicitly ask for a longer hold.
-- If the user asks whether the work is done or what remains, check outstanding work and answer.
-- When finishing a request or follow-up or answering a completion question, run `done` for a fresh **proactive offer** in that reply if:
-  - The user's request and active follow-ups are complete.
-  - Own work is committed, and pushed where no yes is needed.
-  - No lanes, edits, or repairs are in flight.
-  - No question or pending decision is open, including an unanswered user question.
-- Skip proactive offers for ongoing, pinned all-caps, open-PR, or undeployed sessions.
-  - Also skip them during active user or dependency holds. Possible follow-up alone is not a hold.
-  - An explicit ongoing hold to keep the session open lasts until the user lifts it.
-- At this finish point, `done` replaces compaction. Ignore routine compaction nudges.
+- **Only the user's selection closes**, even under drive. Active jobs, lanes or pending input block even explicit offers.
+- Offer on completion, including follow-ups. Answer completion checks and settle outstanding decisions first.
+  - Skip proactive offers for ongoing, pinned all-caps, open-PR, undeployed or held sessions.
+  - Respect holds until lifted. A possible follow-up alone isn't a hold.
+- Commit and push under **Git**, handle known resources and set `REFUSALS` if applicable before offering.
+- Call `done` directly instead of `question` or compaction. Use the skill only as needed.
+  - Recommend `closed` (Done), `research` (Research), `archived` (Archive), `recheck` (Double-check) or `keep` (Not done).
+  - Pass `flags` (`[]` or applicable `fix`, `reviewme`, `todo`, `issues`) and a short `summary`.
+  - Reserve `issues` for worthwhile unresolved process problems named in `summary` for `/improve`.
+    Use existing context only. Skip retro.
+  - Report cleanup limits in the final reply and stop.
+- Only **Double-check** wakes you: scout for unfinished work, then offer if ready.
+  - Esc or **Not done** leaves the session open. Don't park or reoffer on unrelated wakes.
+  - After dismissal, offer again when materially updated work finishes unless a hold remains.
+  - Withdrawal, including reload before confirmation, requires a new request. Never retry automatically.
 
 **Session hygiene**
 

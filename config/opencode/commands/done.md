@@ -1,7 +1,7 @@
 ---
-description: Finish comments and commits, then offer to close the session, keep it open, or run a retro first.
+description: Offer Done, Research, Archive, Double-check or Not done.
 ---
 
-Load the `done` skill and follow it.
+Follow **Finishing** in `COLLAB.md`. Call `done` for the user's choice.
 
 Arguments: $ARGUMENTS

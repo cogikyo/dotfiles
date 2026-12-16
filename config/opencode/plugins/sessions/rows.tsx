@@ -8,7 +8,7 @@ import { envelope, mailable } from "../mail/mail.ts";
 import { api } from "../mail/rpc.ts";
 import { colors, roles } from "../statusline/palette.ts";
 import { mix } from "../statusline/working.tsx";
-import type { pending, Kind as RequestKind } from "./pending.ts";
+import { formKind, strongest, type pending, type Kind as RequestKind } from "./pending.ts";
 import { icon } from "./roles.ts";
 import { api as sessions, limit, type Limit } from "./rpc.ts";
 import type { Context, Session, Source } from "./source.ts";
@@ -80,9 +80,12 @@ function members(context: Context, sessionID: string) {
 export function attention(context: Context, sessionID: string): Attention {
   const ids = members(context, sessionID);
   const { permission, form } = context.data.session;
-  if (ids.some((id) => (permission.list(id)?.length ?? 0) > 0)) return "permission";
-  if (ids.some((id) => (form.list(id)?.length ?? 0) > 0)) return "question";
-  return false;
+  let kind: RequestKind | undefined;
+  for (const id of ids) {
+    if (permission.list(id)?.length) return "permission";
+    for (const item of form.list(id) ?? []) kind = strongest(kind, formKind(item));
+  }
+  return kind ?? false;
 }
 
 export type Mailed = (sessionID: string) => boolean;
@@ -215,6 +218,14 @@ function Spin(props: { color: RGBA }) {
   return <text fg={props.color}>{frame()}</text>;
 }
 
+type MarkStyle = { glyph: string; color: RGBA };
+
+export const requestMarks: Record<RequestKind, MarkStyle> = {
+  permission: { glyph: "!", color: colors.orange },
+  question: { glyph: "?", color: colors.magenta },
+  done: { glyph: "✓", color: colors.green },
+};
+
 function Mark(props: {
   context: Context;
   needs: Needs;
@@ -226,17 +237,17 @@ function Mark(props: {
 }) {
   const state = () => props.needs(props.sessionID);
   const busy = () => !state() && running(props.context, props.sessionID);
-  const warn = (glyph: string, fg: RGBA) => (
-    <text fg={props.active ? props.color : fg} attributes={TextAttributes.BOLD}>
+  const mark = ({ glyph, color }: MarkStyle) => (
+    <text fg={props.active ? props.color : color} attributes={TextAttributes.BOLD}>
       {glyph}
     </text>
   );
   return (
     <Switch fallback={<text fg={props.color}>{props.current ? "●" : " "}</text>}>
-      <Match when={state()}>
-        {(kind) => (kind() === "permission" ? warn("!", colors.orange) : warn("?", colors.magenta))}
+      <Match when={state()} keyed>
+        {(kind) => mark(requestMarks[kind])}
       </Match>
-      <Match when={props.step && !busy()}>{warn("◆", colors.blue)}</Match>
+      <Match when={props.step && !busy()}>{mark({ glyph: "◆", color: colors.blue })}</Match>
       <Match when={busy()}>
         <Spin color={props.color} />
       </Match>

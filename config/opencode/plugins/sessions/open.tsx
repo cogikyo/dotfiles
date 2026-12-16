@@ -272,6 +272,11 @@ export async function open(picker: Picker, kind: Kind) {
         category,
       };
     };
+    const weight = (session: Session) => {
+      const request = needs(session.id);
+      if (!here && request === "done") return -1;
+      return request === "permission" ? 0 : request ? 1 : 2;
+    };
     const options = stable(() => {
       const now = Date.now();
       const by = rank();
@@ -299,10 +304,6 @@ export async function open(picker: Picker, kind: Kind) {
           mark: flow && `workflow ${flow.done}/${flow.total}`,
           footerColor: pressure(now - session.time.updated, ages),
         };
-      };
-      const weight = (session: Session) => {
-        const request = needs(session.id);
-        return request === "permission" ? 0 : request ? 1 : 2;
       };
       const sorted = Map.groupBy(live(), sort);
       const closed = list().filter((session) => tag(session.title)?.state);

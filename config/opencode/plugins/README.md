@@ -182,6 +182,36 @@ See [Byline](#byline) for outcome boxes and colors.
 
 After host updates, recheck wrapped forms publishing a location so the popup appears without a reconnect.
 
+## Done
+
+Collab calls `done` after preparing the work under **Finishing** in `COLLAB.md`.
+The tool queues a native **Finished** form for top-level Collab and returns cleanup notes for the final reply.
+Active jobs, running lanes or pending input in the session tree block the offer.
+At idle, `done/server.ts` rechecks eligibility and the completed call's `handoff: "done"` before opening the form below the reply.
+The form carries `metadata.kind: "done"` and the tool reference so the phone bridge can verify the offer before marking it for Lab.
+The TUI preselects the recommendation without submitting it. Enter confirms the selection.
+Lab marks the recommendation and requires an explicit button choice.
+The order stays fixed:
+
+1. **Done** (`closed`) closes completed work.
+2. **Research** (`research`) closes with findings.
+3. **Archive** (`archived`) shelves the session.
+4. **Double-check** (`recheck`) alone resumes the model to scout for unfinished work.
+5. **Not done** (`keep`) or Esc leaves the session open without cleanup or a retry.
+
+A reload withdraws an unconfirmed offer. It takes a new request to open another.
+The reply event and stored answer must agree, and `done/settle.ts` checks that the offer still belongs to the same successful turn.
+New input or a newer execution can invalidate the offer or stop remaining steps.
+Done rechecks the session and active work before tagging, preserves existing flags, then turns off Drive and closes eligible successful direct lanes.
+The close has a 15-second timeout. Failure or interruption can leave the tag or part of the cleanup in place.
+Close and dismissal receipts use `resume: false` and can stay in the inbox. Check actual state before retrying.
+
+`done/resources.ts` tracks observed paths by root. A path alone never proves ownership.
+Automatic removal needs a witnessed worktree creation and commit chain, a clean exclusive checkout and a landed tip.
+`done/worktree.ts` checks the main checkout against its upstream when a remote exists and runs `landed.sh` before removal.
+It uses non-forced removal and deletes only the associated local branch.
+Done leaves scratch and its processes alone and detaches an unchanged artifact binding without deleting the artifact.
+
 ## Compact
 
 `compact/server.ts` exposes `compact` with optional `requested?: boolean`, queuing compaction after the current turn.
@@ -997,17 +1027,19 @@ The line tells the session to stay parked and handle mail without resuming the w
 
 Open and Recent sort sessions without a tag state into groups; the first match wins:
 
-- **Waiting:** a pending question form or permission prompt.
+- **Waiting:** a pending Done form (`✓`), question (`?`) or permission prompt (`!`).
 - **Running:** mid-turn, or with a child mid-turn.
 - **Waiting:** in Open only, a session parked for desktop QA (`qa · desk`) keeps its monitor icon and park search terms.
 - **Parked:** all other parks, including desktop QA in Recent. The wake icon and its color indicate the kind, and search matches `why`.
   - Work waits show a shortened reason and local recheck time, with a weekday or date for later days.
   - Search also matches the kind label: manual, rechecks <time> or on any result, until <date>, soak · until <date>, usage · <provider>, council, blocked · <peer title>, qa · <device>, check, dependency · <on>, work, personal, or backburner.
-- **Waiting:** a ready `you` step in an active workflow, marked `◆` in the gutter where a form shows `?` or `!`.
+- **Waiting:** a ready `you` step in an active workflow, marked `◆` in the gutter.
 - **Idle:** updated within 7 days; footers lead with "workflow 3/7" for an unfinished stored workflow.
 - **Stale:** updated more than 7 days ago; PM re-evaluates or respawns these by hand.
 
-Waiting lists permissions first, then questions, then the remaining Waiting sessions.
+Open puts Done first in Waiting, then permissions, questions and the remaining sessions.
+Recent groups Done with questions after permissions.
+Within a single session tree a permission takes precedence over a question, and either takes precedence over Done.
 Search matches the group name and the detail line, so "parked usage" or "stale" filters.
 
 While a top-level session without a tag state is parked, `sessions/tui.tsx` prefixes its sidebar title with the wake glyph and tints it in that wake's palette color, keeping the tint across theme reloads.
@@ -1025,8 +1057,8 @@ The plugin omits native pins, quick-switch hints, and direct opening by pasted `
 Open lists only top-level sessions across all projects, excluding closed sessions even from search results.
 Recent lists only the current directory's sessions, including closed ones.
 Both pickers group open sessions as [Parking](#parking) describes.
-With hyprd, Open sorts each group by the caller's workspace first, then workspace number, then newest update; rows on the caller's workspace are bold.
-Recent and Open without hyprd put sessions needing permission or question input and non-`REFUSALS` sessions with parked mail first within each group, newest first within each rank.
+Within those priorities, Open with hyprd favors the caller's workspace, then workspace number, then newest update; rows on the caller's workspace are bold.
+Recent and Open without hyprd favor pending input and non-`REFUSALS` sessions with parked mail, newest first within each rank.
 Idle footers use the statusline's context-pressure colors by time since last update, from blue under 15 minutes to pink at three days or more.
 Recent adds a Closed group last, newest first.
 Closed titles are muted, with `RESEARCH` titles in a faint scout blue, unless selected or current; rows retain pending-input and running markers.

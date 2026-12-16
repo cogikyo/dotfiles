@@ -2,10 +2,12 @@ import { Effect } from "effect";
 import { createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { Context } from "./source.ts";
 
-export type Kind = "question" | "permission";
+const familyPriority = { permission: 0, question: 1, done: 2 };
+export type Kind = keyof typeof familyPriority;
+type Channel = "form" | "permission";
 type Owner = { sessionID: string; kind: Kind; directory?: string };
 type Requests = Map<string, Owner>;
-type Ref = { readonly id: string; readonly sessionID: string };
+type Ref = { readonly id: string; readonly sessionID: string; readonly metadata?: Readonly<Record<string, unknown>> };
 type Scan = {
   controller: AbortController;
   changes: Map<string, Owner | undefined>;
@@ -13,7 +15,19 @@ type Scan = {
   recheck?: boolean;
 };
 
-const key = (kind: Kind, { sessionID, id }: Ref) => `${kind}\0${sessionID}\0${id}`;
+const key = (channel: Channel, { sessionID, id }: Ref) => `${channel}\0${sessionID}\0${id}`;
+
+export function formKind(form: Ref) {
+  return form.metadata?.kind === "done" ? "done" : "question";
+}
+
+export function strongest(current: Kind | undefined, next: Kind) {
+  return !current || familyPriority[next] < familyPriority[current] ? next : current;
+}
+
+function classify(channel: Channel, ref: Ref, directory?: string): Owner {
+  return { sessionID: ref.sessionID, kind: channel === "form" ? formKind(ref) : channel, directory };
+}
 
 function apply(requests: Requests, id: string, owner?: Owner) {
   if (owner) requests.set(id, owner);
@@ -23,14 +37,13 @@ function apply(requests: Requests, id: string, owner?: Owner) {
 async function snapshot(client: Context["client"], signal: AbortSignal) {
   const locations = await client.debug.location.list({ signal });
   const directories = new Set(locations.map(({ directory }) => directory));
-  const failed = { permission: new Set(directories), question: new Set(directories) };
+  const failed = { permission: new Set(directories), form: new Set(directories) };
   const found: Requests = new Map();
-  const add = (directory: string, kind: Kind, requests: readonly Ref[]) => {
+  const add = (directory: string, channel: Channel, requests: readonly Ref[]) => {
     if (signal.aborted) return;
-    failed[kind].delete(directory);
+    failed[channel].delete(directory);
     for (const request of requests) {
-      if (request.sessionID !== "global")
-        found.set(key(kind, request), { sessionID: request.sessionID, kind, directory });
+      if (request.sessionID !== "global") found.set(key(channel, request), classify(channel, request, directory));
     }
   };
   await Effect.runPromise(
@@ -41,7 +54,7 @@ async function snapshot(client: Context["client"], signal: AbortSignal) {
           const input = { location: { directory } };
           await Promise.allSettled([
             client.permission.request.list(input, { signal }).then(({ data }) => add(directory, "permission", data)),
-            client.form.list(input, { signal }).then(({ data }) => add(directory, "question", data)),
+            client.form.list(input, { signal }).then(({ data }) => add(directory, "form", data)),
           ]);
         }),
       { concurrency: 4, discard: true },
@@ -50,7 +63,7 @@ async function snapshot(client: Context["client"], signal: AbortSignal) {
   ).catch((error) => {
     if (!signal.aborted) throw error;
   });
-  if (directories.size && failed.permission.size + failed.question.size === 2 * directories.size) return;
+  if (directories.size && failed.permission.size + failed.form.size === 2 * directories.size) return;
   return { found, failed };
 }
 
@@ -60,7 +73,8 @@ function reconcile(
   scan: Scan,
 ) {
   for (const [id, owner] of known ?? []) {
-    if (owner.directory && failed[owner.kind].has(owner.directory)) found.set(id, owner);
+    const channel = owner.kind === "permission" ? "permission" : "form";
+    if (owner.directory && failed[channel].has(owner.directory)) found.set(id, owner);
   }
   for (const [id, owner] of found) {
     if (!scan.settled.has(owner.sessionID) || owner.kind !== "permission") continue;
@@ -104,10 +118,10 @@ export function pending({ client, data }: Context, loading: Promise<void>) {
       if (scan === current) scan = undefined;
     }
   };
-  const change = (kind: Kind, ref: Ref, added: boolean, directory?: string) => {
+  const change = (channel: Channel, ref: Ref, added: boolean, directory?: string) => {
     if (ref.sessionID === "global") return;
-    const id = key(kind, ref);
-    const owner = added ? { kind, sessionID: ref.sessionID, directory } : undefined;
+    const id = key(channel, ref);
+    const owner = added ? classify(channel, ref, directory) : undefined;
     scan?.changes.set(id, owner);
     setRequests((known) => {
       if (!known) return known;
@@ -126,9 +140,9 @@ export function pending({ client, data }: Context, loading: Promise<void>) {
   };
   const offs = [
     data.on("server.connected", () => void load()),
-    data.on("form.created", (event) => change("question", event.data.form, true, event.location?.directory)),
-    data.on("form.replied", (event) => change("question", event.data, false)),
-    data.on("form.cancelled", (event) => change("question", event.data, false)),
+    data.on("form.created", (event) => change("form", event.data.form, true, event.location?.directory)),
+    data.on("form.replied", (event) => change("form", event.data, false)),
+    data.on("form.cancelled", (event) => change("form", event.data, false)),
     data.on("permission.asked", (event) => change("permission", event.data, true, event.location?.directory)),
     data.on("permission.replied", ({ data: event }) =>
       change("permission", { sessionID: event.sessionID, id: event.requestID }, false),
@@ -149,7 +163,7 @@ export function pending({ client, data }: Context, loading: Promise<void>) {
     const roots = new Map<string, Kind>();
     for (const { sessionID, kind } of known.values()) {
       const root = data.session.root(sessionID);
-      if (kind === "permission" || !roots.has(root)) roots.set(root, kind);
+      roots.set(root, strongest(roots.get(root), kind));
     }
     return roots;
   });
