@@ -3,7 +3,7 @@ import { Effect, Fiber, Schema } from "effect";
 import { claudeAccounts } from "../anthropic/accounts.ts";
 import { active } from "../sessions/roles.ts";
 import { api, Files } from "./rpc.ts";
-import { block, isCollab, loaded, mode, slot } from "./rules.ts";
+import { block, dir, isCollab, loaded, mode, slot } from "./rules.ts";
 
 const SENT = "sent/";
 const valid = Schema.is(Files);
@@ -48,7 +48,7 @@ export default Plugin.define({
       if (isCollab(event.agent)) {
         const session = await ctx.session.get({ sessionID: event.sessionID });
         const assignment = active(session);
-        const entry = assignment && mode(assignment);
+        const entry = assignment && mode(assignment, dir, event.model);
         if (entry) {
           event.system.push({ type: "text", text: entry.text });
           files.push(entry.label);

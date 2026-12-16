@@ -37,6 +37,7 @@ async function harness(...others: Session[]) {
   let save!: Save;
   const ctx = {
     app: { channel: "dev" },
+    model: { list: async () => ({ data: [] }) },
     rpc: Object.assign(
       () => ({
         enableIfUnset: async (input: unknown) => {
@@ -58,7 +59,7 @@ async function harness(...others: Session[]) {
         return { ...found, time: { ...found.time }, metadata: { ...found.metadata } };
       },
       update: async (input: { sessionID: string; title?: string; metadata: Record<string, unknown> }) => {
-        calls.push("update");
+        calls.push(input.metadata.roleModel === null ? "pending" : "update");
         const found = stored(input.sessionID);
         if (input.title !== undefined) found.title = input.title;
         if (failure.update) throw new Error("Metadata write failed");
@@ -134,7 +135,7 @@ test("fork metadata cannot authorize a change on behalf of the original root", a
   expect(await h.save({ ...change, current: inherited })).toBe("stale");
   expect(await h.save(change)).toBe("enabled");
   expect(recover(h.session)).toEqual(owner);
-  expect(h.calls).toEqual(["update", "drive"]);
+  expect(h.calls).toEqual(["update", "pending", "drive"]);
 });
 
 test.each([
@@ -149,18 +150,19 @@ test.each([
   expect(await h.save(edit)).toBe("stale");
   expect(h.calls).toEqual([]);
   expect(await h.save({ ...edit, enableDrive: false })).toBe("saved");
-  expect(h.calls).toEqual(["update"]);
-  expect(h.session.metadata).toEqual(next ? { other: true, sessionRole: next } : { other: true });
+  expect(h.calls).toEqual(next?.role === "contributor" ? ["update", "pending"] : ["update"]);
+  const placement = next?.role === "contributor" ? { roleModel: null } : {};
+  expect(h.session.metadata).toEqual(next ? { other: true, sessionRole: next, ...placement } : { other: true });
   if (!next) expect(h.session.title).toBe(title);
 });
 
 test("declining Drive leaves it alone and a different appointment can opt in", async () => {
   await using h = await harness();
   expect(await h.save({ ...change, enableDrive: false })).toBe("saved");
-  expect(h.calls).toEqual(["update"]);
+  expect(h.calls).toEqual(["update", "pending"]);
   const edit = { ...change, current: owner, next: coordinator, title: h.session.title };
   expect(await Promise.all([h.save(edit), h.save(edit)])).toEqual(["enabled", "stale"]);
-  expect(h.calls).toEqual(["update", "update", "drive"]);
+  expect(h.calls).toEqual(["update", "pending", "update", "pending", "drive"]);
 });
 
 test("a partial title update stops before Drive, a lost Drive reply leaves the role saved", async () => {
@@ -173,7 +175,7 @@ test("a partial title update stops before Drive, a lost Drive reply leaves the r
   h.failure.drive = true;
   expect(await h.save({ ...change, title: h.session.title })).toBe("uncertain");
   expect(recover(h.session)).toEqual(owner);
-  expect(h.calls).toEqual(["update", "update", "drive"]);
+  expect(h.calls).toEqual(["update", "update", "pending", "drive"]);
 });
 
 const peer = (id: string, label: string, extra: Partial<Session> = {}): Session => ({
@@ -214,7 +216,7 @@ test("session_role assigns, changes the term and clears another root without tou
   expect(cleared.output).toEqual({ sessionID: "ses_peer", role: null, title: "RELEASE WORK", renamed: false });
   expect(cleared.content).toStartWith("Cleared the role");
   expect(h.stored("ses_peer").metadata).toEqual({});
-  expect(h.calls).toEqual(["update", "update", "update"]);
+  expect(h.calls).toEqual(["update", "pending", "update", "pending", "update"]);
 });
 
 test("session_role renames a mismatched title by the naming rule, repeats write nothing and Drive stays off", async () => {
@@ -224,11 +226,15 @@ test("session_role renames a mismatched title by the naming rule, repeats write 
   expect(first.content).toContain("renamed to: PLAINNOTES");
   const repeat = await h.role({ sessionID, role: "owner", scope: title });
   expect(repeat.output).toMatchObject({ title: "PLAINNOTES", renamed: false });
-  expect(h.calls).toEqual(["update"]);
+  expect(h.calls).toEqual(["update", "pending"]);
   const pm = await h.role({ sessionID, role: "coordinator", scope: "Release PM" });
   expect(pm.output).toMatchObject({ role: "coordinator", scope: "Release", title: "RELEASE PM", renamed: true });
-  expect(h.session.metadata).toEqual({ other: true, sessionRole: propose(sessionID, "coordinator", "Release") });
-  expect(h.calls).toEqual(["update", "update"]);
+  expect(h.session.metadata).toEqual({
+    other: true,
+    sessionRole: propose(sessionID, "coordinator", "Release"),
+    roleModel: null,
+  });
+  expect(h.calls).toEqual(["update", "pending", "update", "pending"]);
 });
 
 test("session_role compares and sets, so a change between its read and write is stale", async () => {
@@ -240,7 +246,7 @@ test("session_role compares and sets, so a change between its read and write is 
   expect(won.status).toBe("fulfilled");
   expect(lost.status === "rejected" && String(lost.reason)).toMatch(/is stale/);
   expect(recover(h.session)).toEqual(owner);
-  expect(h.calls).toEqual(["update"]);
+  expect(h.calls).toEqual(["update", "pending"]);
   h.failure.update = true;
   expect(await refusal(h.role({ sessionID, role: null }))).toMatch(/couldn't confirm/);
 });
@@ -268,7 +274,7 @@ test("session_role refuses child and automation callers and closed, archived, ch
   expect(await refusal(h.role({ sessionID: "ses_hidden", role: "owner", scope: "Private" }, "ses_hidden"))).toBe(
     undefined,
   );
-  expect(h.calls).toEqual(["update"]);
+  expect(h.calls).toEqual(["update", "pending"]);
 });
 
 test("session_role takes term only for contributor, needs a scope unless clearing and checks the naming rule", async () => {

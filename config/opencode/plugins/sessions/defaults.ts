@@ -1,0 +1,56 @@
+import type { Plugin } from "@opencode/plugin";
+import { candidate, format, type Ref } from "../lanes/pick.ts";
+import { active, type Assignment, kind, onDefault, provider, roles } from "./roles.ts";
+
+type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
+
+const key = (model: Ref) => format({ ...model, providerID: provider(model.providerID) });
+const selected = (session: Session) => (session.model ? key(session.model) : null);
+
+function record(ctx: Plugin.Context, session: Session, roleModel: true | string | null) {
+  if (session.metadata?.roleModel === roleModel) return;
+  return ctx.session.update({ sessionID: session.id, metadata: { ...session.metadata, roleModel } });
+}
+
+export function recordRecovery(ctx: Plugin.Context, session: Session, model: Ref) {
+  const assignment = active(session);
+  if (!assignment) return;
+  return record(ctx, session, onDefault(kind(assignment), model) ? true : key(model));
+}
+
+export function modelChanged(ctx: Plugin.Context, session: Session) {
+  if (pending(session) && selected(session) !== session.metadata?.roleModel) return record(ctx, session, true);
+}
+
+export function newRole(session: Session, previous: Assignment | null) {
+  const role = active(session);
+  return role && (!previous || kind(previous) !== kind(role));
+}
+
+function pending(session: Session) {
+  const assignment = active(session);
+  if (!assignment || session.metadata?.pinned === true || session.metadata?.roleModel === true) return;
+  return kind(assignment);
+}
+
+export async function applyDefault(ctx: Plugin.Context, session: Session) {
+  const role = pending(session);
+  if (!role) return;
+  const fallback = session.metadata?.roleModel;
+  const current = selected(session);
+  if (onDefault(role, session.model) || (fallback !== undefined && fallback !== current))
+    return record(ctx, session, true);
+
+  const { data } = await ctx.model.list({ types: ["chat"] });
+  const { open } = await candidate(data, roles[role].model, "root");
+  if (!open && fallback !== undefined) return;
+
+  const sessionID = session.id;
+  const fresh = await ctx.session.get({ sessionID });
+  if (fresh.time.busy !== session.time.busy || pending(fresh) !== role || fresh.metadata?.roleModel !== fallback)
+    return;
+  if (selected(fresh) !== current) return record(ctx, fresh, true);
+  if (!open) return record(ctx, fresh, current);
+  await ctx.session.switchModel({ sessionID, model: open });
+  await record(ctx, fresh, true);
+}

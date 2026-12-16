@@ -217,31 +217,33 @@ function earliest(choices: readonly { reset?: number }[]) {
   return resets.length ? Math.min(...resets) : undefined;
 }
 
-export async function alternatives(models: readonly Listed[], tried: ReadonlySet<string>, target: "root" | "child") {
+type Candidate = Pick<(typeof picks)[number], "providerID" | "modelID"> & { variant: string };
+
+export async function candidate(models: readonly Listed[], choice: Candidate, target: "root" | "child") {
+  const { providerID, modelID: id, variant } = choice;
+  const ref = { providerID, id, variant };
   const listed = models.filter((info) => info.status !== "deprecated");
-  const choices = await Promise.all(
-    picks.map(async ({ providerID, modelID: id, variant }) => {
-      const ref = { providerID, id, variant };
-      if (unavailable(listed, ref)) return {};
-      if (providerID !== pool) {
-        const reading = await readers[providerID]!(ref);
-        return { open: reading.spent ? undefined : ref, reset: reading.reset };
-      }
-      if (target === "child") {
-        const reading = await claude(ref, listed);
-        return { open: reading.spent ? undefined : reading.ref };
-      }
-      const eligible = (await survey(id)).filter(
-        (account) =>
-          mains.some((main) => main.id === account.id) && !missing(listed, { ...ref, providerID: account.id }),
-      );
-      const [account] = ranked(eligible);
-      return {
-        open: account && { ...ref, providerID: account.id },
-        reset: earliest(eligible),
-      };
-    }),
+  if (unavailable(listed, ref)) return {};
+  if (ref.providerID !== pool) {
+    const reading = await readers[ref.providerID]!(ref);
+    return { open: reading.spent ? undefined : ref, reset: reading.reset };
+  }
+  if (target === "child") {
+    const reading = await claude(ref, listed);
+    return { open: reading.spent ? undefined : reading.ref };
+  }
+  const eligible = (await survey(ref.id)).filter(
+    (account) => mains.some((main) => main.id === account.id) && !missing(listed, { ...ref, providerID: account.id }),
   );
+  const [account] = ranked(eligible);
+  return {
+    open: account && { ...ref, providerID: account.id },
+    reset: earliest(eligible),
+  };
+}
+
+export async function alternatives(models: readonly Listed[], tried: ReadonlySet<string>, target: "root" | "child") {
+  const choices = await Promise.all(picks.map((choice) => candidate(models, choice, target)));
   return {
     open: choices.flatMap(({ open }) => (open && !tried.has(open.id) ? [open] : [])),
     reset: earliest(choices),

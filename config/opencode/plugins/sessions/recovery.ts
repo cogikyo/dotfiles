@@ -6,10 +6,12 @@ import { Fiber, Schema } from "effect";
 import { all, limited, quotaDelay } from "../anthropic/pool.ts";
 import { alternatives, format, nextChild, policy, restrict, type Ref } from "../lanes/pick.ts";
 import { opened } from "../mail/store.ts";
+import { recordRecovery } from "./defaults.ts";
 import { content } from "./query.ts";
 import { limit } from "./rpc.ts";
 import { tag } from "./tags.ts";
 import { build } from "./wake.ts";
+import { serial } from "./writes.ts";
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
 type Failure = Pick<SessionRetry["error"], "type" | "message" | "status" | "retryAfterMs">;
@@ -230,23 +232,26 @@ export async function recovery(ctx: Plugin.Context, store: string, fail: (error:
     const { open, reset } = input.partial
       ? { open: [], reset: undefined }
       : await alternatives(await list(), run.tried, "root");
-    const session = await ctx.session.get({ sessionID });
-    const busy = session.time.busy;
-    if (
-      busy === undefined ||
-      !current(session, model) ||
-      fiber.pollUnsafe() ||
-      inspect(store, sessionID)?.id !== input.id
-    )
-      return;
-    const [next] = open;
-    if (next) {
-      await ctx.session.switchModel({ sessionID, model: next });
-      event.decision = { retry: true, delay: 0 };
-      return;
-    }
-    event.decision = { retry: false };
-    if (reset !== undefined) blocked.set(sessionID, { input: input.id, busy, model, reset, error });
+    await serial(sessionID, async () => {
+      const session = await ctx.session.get({ sessionID });
+      const busy = session.time.busy;
+      if (
+        busy === undefined ||
+        !current(session, model) ||
+        fiber.pollUnsafe() ||
+        inspect(store, sessionID)?.id !== input.id
+      )
+        return;
+      const [next] = open;
+      if (next) {
+        await ctx.session.switchModel({ sessionID, model: next });
+        event.decision = { retry: true, delay: 0 };
+        await recordRecovery(ctx, session, next);
+        return;
+      }
+      event.decision = { retry: false };
+      if (reset !== undefined) blocked.set(sessionID, { input: input.id, busy, model, reset, error });
+    });
   };
   await ctx.session.hook("retry", (event) => retry(event).catch(fail));
 

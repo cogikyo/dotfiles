@@ -1,7 +1,10 @@
 import { Option, Schema } from "effect";
+import { claudeAccounts } from "../anthropic/accounts.ts";
 import { RootID } from "../drive/rpc.ts";
+import type { Ref } from "../lanes/pick.ts";
 import { MAX_CHARS, MAX_WORDS, titleCase, tokens } from "../retitle/case.ts";
 import { pinned } from "../retitle/rpc.ts";
+import { astra, opus, pool } from "./picks.ts";
 import { split, tag } from "./tags.ts";
 
 const Scope = Schema.String.check(
@@ -20,19 +23,28 @@ export type Assignment = typeof Assignment.Type;
 export const roles = {
   owner: {
     label: "Owner",
+    model: opus,
     icon: "\u{f01a5}",
     lifetime: "indefinite",
     behavior: "Keep domain context across compactions.",
   },
   coordinator: {
     label: "PM",
+    model: { ...opus, variant: "high" },
     icon: "\u{f04aa}",
     lifetime: "milestone",
     behavior: "Checkpoint at pauses and hand off at completion.",
   },
-  task: { label: "Contributor", icon: "\u{f05b7}", lifetime: "task", behavior: "Report the result, then finish." },
+  task: {
+    label: "Contributor",
+    model: astra,
+    icon: "\u{f05b7}",
+    lifetime: "task",
+    behavior: "Report the result, then finish.",
+  },
   ongoing: {
     label: "Ongoing contributor",
+    model: astra,
     icon: "\u{f06e4}",
     lifetime: "until retired",
     behavior: "Report each handoff and retain context.",
@@ -41,6 +53,15 @@ export const roles = {
 
 export type Role = keyof typeof roles;
 export const kind = (assignment: Assignment) => (assignment.role === "contributor" ? assignment.term : assignment.role);
+
+export function provider(id: string) {
+  return Object.values(claudeAccounts).some((account) => account.main && account.id === id) ? pool : id;
+}
+
+export function onDefault(role: Role, model?: Ref) {
+  const { providerID, modelID, variant } = roles[role].model;
+  return model?.id === modelID && model.variant === variant && provider(model.providerID) === providerID;
+}
 
 type Session = {
   readonly id: string;

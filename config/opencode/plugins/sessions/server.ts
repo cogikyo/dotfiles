@@ -8,6 +8,7 @@ import { read } from "../mail/mail.ts";
 import { located, opened } from "../mail/store.ts";
 import { measure } from "./context.ts";
 import { readDashboard } from "./dashboard.ts";
+import { applyDefault, modelChanged, newRole } from "./defaults.ts";
 import { waits } from "./inventory.ts";
 import { Resolution, Resolve, resolve } from "./issues.ts";
 import { catalog, models, select, setModel } from "./model.ts";
@@ -31,6 +32,7 @@ import { readProviderStats } from "./stats.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
 import { timers } from "./wait.ts";
 import { build, parks } from "./wake.ts";
+import { serial } from "./writes.ts";
 
 const cap = 1000;
 const timeout = 30_000;
@@ -298,22 +300,6 @@ const parkedDescription = [
   "Reconsider manual parks at review, wait for confirmation of a dependency, and raise backburner work only when worth pairing with active work.",
 ].join(" ");
 
-declare global {
-  var sessionWrites: Map<string, Promise<unknown>> | undefined;
-}
-
-const queues = (globalThis.sessionWrites ??= new Map());
-
-function serial<T>(sessionID: string, work: () => Promise<T>) {
-  const run = (queues.get(sessionID) ?? Promise.resolve()).then(work, work);
-  const tail = run.catch(() => undefined);
-  queues.set(sessionID, tail);
-  void tail.then(() => {
-    if (queues.get(sessionID) === tail) queues.delete(sessionID);
-  });
-  return run;
-}
-
 export default Plugin.define({
   id: "sessions",
   async setup(ctx) {
@@ -337,17 +323,19 @@ export default Plugin.define({
       const { sessionRole, ...metadata } = session.metadata ?? {};
       try {
         if (!next) {
+          delete metadata.roleModel;
           if (current) await ctx.session.update({ sessionID, metadata });
           return "saved";
         }
         const name = naming(next, session.title ?? "");
         if (next.root !== sessionID || !name.proposed) return "stale";
-        if (!name.matches || !sameRole(current, next))
-          await ctx.session.update({
-            sessionID,
-            title: name.matches ? undefined : name.proposed,
-            metadata: { ...metadata, sessionRole: next },
-          });
+        if (name.matches && sameRole(current, next)) return "saved";
+        metadata.sessionRole = next;
+        const assigned = { ...session, metadata };
+        const changed = newRole(assigned, current);
+        if (changed) delete metadata.roleModel;
+        await ctx.session.update({ sessionID, title: name.matches ? undefined : name.proposed, metadata });
+        if (changed) await applyDefault(ctx, assigned).catch(fail);
         return "saved";
       } catch {
         return "unconfirmed";
@@ -558,13 +546,14 @@ export default Plugin.define({
       });
     });
     const quota = await recovery(ctx, store, fail);
-    await ctx.session.hook("prompt", ({ sessionID, metadata }) => {
-      if (!waitAlarm(metadata?.automation)) return;
-      return serial(sessionID, async () => {
-        if (await parking.stop(await ctx.session.get({ sessionID })))
+    await ctx.session.hook("prompt", ({ sessionID, metadata }) =>
+      serial(sessionID, async () => {
+        const session = await ctx.session.get({ sessionID });
+        if (waitAlarm(metadata?.automation) && (await parking.stop(session)))
           throw new Error("Wait alarm cancelled before prompt admission: session closed, archived or undo staged");
-      });
-    });
+        await applyDefault(ctx, session).catch(fail);
+      }),
+    );
     await ctx.session.hook("context", (event) =>
       serial(event.sessionID, async () => {
         const session = await ctx.session.get({ sessionID: event.sessionID });
@@ -588,6 +577,7 @@ export default Plugin.define({
       for await (const event of ctx.event.subscribe({
         types: [
           "session.inbox.enqueued",
+          "session.model.selected",
           "session.forked",
           "session.revert.staged",
           "session.archived",
@@ -602,6 +592,11 @@ export default Plugin.define({
             event.location.workspaceID !== ctx.location.workspaceID)
         )
           continue;
+        if (event.type === "session.model.selected") {
+          const { sessionID } = event.data;
+          void serial(sessionID, async () => modelChanged(ctx, await ctx.session.get({ sessionID }))).catch(fail);
+          continue;
+        }
         if (event.type === "session.forked") {
           void unpark(event.data.sessionID, { fork: true });
           continue;
@@ -623,7 +618,15 @@ export default Plugin.define({
         const { sessionID, item } = event.data;
         if (item.type === "user" && !item.payload.metadata?.automation)
           void unpark(sessionID, { user: event.data.inboxID });
-        const mail = item.type === "synthetic" ? read(item.payload.metadata) : undefined;
+        if (item.type !== "synthetic") continue;
+        void serial(sessionID, async () => {
+          const session = await ctx.session.get({ sessionID });
+          const { busy, idle } = session.time;
+          if (session.location.directory !== ctx.location.directory || (busy !== undefined && busy > (idle ?? -1)))
+            return;
+          await applyDefault(ctx, session);
+        }).catch(fail);
+        const mail = read(item.payload.metadata);
         if (mail) void unpark(sessionID, { from: mail.from });
       }
     })().catch(fail);

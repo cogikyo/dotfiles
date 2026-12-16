@@ -942,6 +942,11 @@ Editing only the scope, assigning a contributor, or clearing a role never change
 Clearing a role keeps the title.
 If Drive cannot be confirmed after the role saves, check its state before toggling it.
 
+Changing the role or contributor term with `/role` or `session_role` sets the model and effort: Opus 5.5 `xhigh` for Owners, Opus 5.5 `high` for PMs, and Astra `xhigh` for both contributor terms.
+Existing role sessions get their first check at the next prompt or idle inbox input.
+The plugin skips pinned sessions (`metadata.pinned: true`) and waits for a capped default to reopen.
+Scope edits leave the model alone, and later model or effort changes from Ctrl+M, Lab, or `session_model` stick.
+
 `sessions/server.ts` exposes read-only history queries over `${XDG_DATA_HOME:-~/.local/share}/opencode/opencode.db` as `tools.opencode.sessions` inside `execute`, returning `{ rows, hidden }`.
 Agents denied `execute`, such as `verify/browser`, get the direct `opencode_sessions` tool with rendered text instead.
 Queries default to 12 rows for `list` and 20 otherwise, accept `limit` up to 1000, and keep a 30-second subprocess deadline.
@@ -1017,6 +1022,11 @@ Root recovery excludes Anthropic Trend.
 Children use [lane restrictions](#lanes) and stay in the same session and workflow step.
 It preserves pinned sessions and user changes to the model or variant.
 It stops the retry if the failed step already produced text or called a tool.
+
+When recovery moves a role session or the default is capped at the first check, the plugin records the current model and effort.
+The next input with room on the role's default provider switches it back, unless the model or effort changed in the meantime.
+The plugin checks user prompts before admission.
+Synthetic input such as mail only triggers a check while the session is idle.
 
 Native usage and quota errors qualify directly.
 The OpenAI guard's local 429 carries `insufficient_quota`, which the host reports as `provider.quota` even without a retry delay.
@@ -1583,6 +1593,7 @@ An open root with a valid assignment gets one separate system entry from `collab
 The hook omits the entry if the mode file is missing or blank.
 Both contributor terms use the same file.
 The entry names the mode file, includes the term for contributors, and quotes the scope as a label only.
+It shows the role's default model and effort and whether the request uses them.
 It grants no permissions.
 An automation wake keeps the assigned root's mode.
 Children, `ses_aut_` sessions, inherited fork assignments, and closed, archived, or research sessions get none.
