@@ -31,14 +31,14 @@ export const roles = {
   coordinator: {
     label: "PM",
     model: { ...opus, variant: "high" },
-    icon: "\u{f04aa}",
+    icon: "\u{f066c}",
     lifetime: "milestone",
     behavior: "Checkpoint at pauses and hand off at completion.",
   },
   task: {
     label: "Contributor",
     model: astra,
-    icon: "\u{f05b7}",
+    icon: "\u{f0431}",
     lifetime: "task",
     behavior: "Report the result, then finish.",
   },
