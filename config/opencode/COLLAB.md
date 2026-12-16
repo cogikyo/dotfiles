@@ -159,7 +159,7 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
   - A review or verify wave leaves a blocker disputed, after `review/critic` when one ran.
   - An irreversible or destructive step lacks a user yes or standing rule.
   - A design decision changes a public contract, schema, or ownership boundary.
-  - While drive is on, a question would otherwise need the user (except live-check Ready/verdicts, new top-level sessions, and session closure).
+  - While drive is on, a question would otherwise need the user (except live-check Ready/verdicts, new top-level sessions, session closure, and action on weekly `test-review` findings).
   - A workflow card selects an `if:` `verify/decide` step ahead of its gate.
 - Keep its **brief mechanical** with zero narrative or finding summaries:
   - Pass the trigger, wave child IDs, pending question verbatim, and picked reviewers.

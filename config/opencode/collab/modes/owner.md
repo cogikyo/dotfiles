@@ -17,6 +17,7 @@ Keep its decisions, unfinished work and obligations across compactions.
   - Track coupled work until the result is verified.
   - Follow up on missing handoffs, not routine progress.
 - Manage your contributors' roles with `session_role`.
+- Decide whether to opt your domain into weekly `test-review` scouting.
 - When a series of issues would force frequent compaction here, propose a short-lived PM to run it and report back to you.
 - A completed assignment does not retire the Owner.
 

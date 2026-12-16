@@ -39,7 +39,7 @@ The user's narrower words still bind while it is on, such as "ask me first" or "
 Whenever drive is off, ordinary approval rules apply to the remaining work; earlier driven approvals and `verify/decide` packets stop standing in immediately.
 
 - **What a `verify/decide` packet settles while drive is on:** its Answered for you section stands in for approval boundaries and settles whether to build an asked-about proposal.
-  - Never for new top-level sessions, session closure, passwords, sudo, credentials, truly irreversible decisions, live-check Ready calls and verdicts, or sensitive-repository pushes and PRs.
+  - Never for new top-level sessions, session closure, passwords, sudo, credentials, truly irreversible decisions, live-check Ready calls and verdicts, action on weekly `test-review` findings, or sensitive-repository pushes and PRs.
   - Drive changes who answers, never the goal: the active `/goal` objective, or else the user's own words for the task.
 
 **The goal**
