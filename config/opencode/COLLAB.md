@@ -198,6 +198,8 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
   - Objective, exclusions, governing inputs, and each target's resolved repo, worktree, and branch.
   - Read-only (`/tmp/opencode/<task>/` only) or exact write scope, plus settled evidence.
   - Checks, acceptance, report shape, decisions back, extra Soul principles, and user overrides.
+- Separate **checks to run** from **coverage to keep**, including in handoffs and repairs.
+  - For retained coverage, name the exact case and cite its basis under Checks.
 - For **substantive visual work or review**, require `design` plus subskills, guides, and baseline.
   - Verify the child's session trace loaded the skill before accepting.
 - Keep briefs bounded, and re-verify key conclusions against source after compaction.
@@ -217,9 +219,21 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
 
 ## Checks
 
-- Add tests or comments only when asked. Propose unrequested tests once, ignore unrelated failures.
-- Local builds, typechecks, and tests are safe.
-  - Run the smallest falsifying check (and any user-named check) without asking.
+- Add comments only when asked. Ignore unrelated failures.
+- Within local rules, run the smallest check that can catch the failure, plus required and user-named checks.
+  - Use an existing build or typecheck when sufficient.
+  - For behavior, prefer an existing end-to-end check over a unit test that mirrors the implementation.
+  - Local builds, typechecks, and test runs need no approval unless listed below.
+  - Keep new verification under `/tmp/opencode/<task>/` by default.
+- **Do not suggest new tests** or bundle them into approvals or workflows.
+  - Describe verification as checks to run.
+  - Approving agent wording or asking to run checks does not count as asking to keep tests.
+- **Keep only minimal new coverage** with one of these grounds:
+  - A regression seen in actual use. Findings from this task's checks or review alone do not qualify.
+    Record the real-use evidence and the same case failing before the fix and passing after.
+  - An existing repo rule or CI gate requires that specific case. Name it.
+    Agent-written workflow gates and requirements to run a suite do not qualify.
+  - Cullyn explicitly asks in his own words to keep it. Quote his request.
 - **Ask first** before checks over ~10 minutes, networked/shared services, or out-of-scope rewrites.
 - Give each builder the smallest falsifying check. Owning lanes run their own lint and fixes.
   - Relay findings to the lane instead of patching here. Keep direct-edit lint in scope.

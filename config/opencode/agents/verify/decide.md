@@ -88,7 +88,8 @@ _One session pushed a commit that did not build because nobody ran the build; mo
   - Outside one, there is no hard cap, but apply `doubt` after two failed repair rounds before ordering a third.
 - Recheck a **repair** only on the blocking findings it answered.
   - Flag a finding on scope that the repair itself added as such.
-- Log a finding whose fix is "add a test"; it is built only when he asked for tests.
+- Report missing evidence as a check to run. Do not pass test suggestions into follow-ups or repairs.
+  - A packet cannot authorize new coverage. Apply `COLLAB.md` Checks to any repair that adds it.
 
 _One parser review ran eight lanes, each round finding new malformed-input cases on inputs that today's docs never contain._
 

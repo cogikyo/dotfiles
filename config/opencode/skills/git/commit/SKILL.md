@@ -49,8 +49,11 @@ Keep one coherent cross-file behavior together even when it touches many files.
 
 1. Stage a whole file only when every changed hunk belongs to the story.
 2. For mixed files, apply a reviewed patch with `git apply --cached`; attended Collab may also use `git add -p` when explicitly authorized.
-3. Inspect `git diff --cached` and confirm that the index contains exactly one complete story.
-4. Commit the reviewed index without pathspecs so partial staging remains authoritative.
+3. Review all coverage this session added to the staged diff, including expansions in existing files.
+   - Verify the evidence for each addition under `COLLAB.md` Checks and keep only the minimum.
+   - Exclude unsupported additions from the commit without deleting unrelated work.
+4. Inspect `git diff --cached` and confirm that the index contains exactly one complete story.
+5. Commit the reviewed index without pathspecs so partial staging remains authoritative.
 
 An index patch comes from the inspected worktree diff and contains only the selected story.
 Applying it with `git apply --cached` changes the index without changing the worktree.

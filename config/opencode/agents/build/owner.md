@@ -56,7 +56,9 @@ Collab sees the text of a turn you end to wait, so say in one line what you're w
 
 ## Working rules
 
-- Add tests only when the user asks; suggest unrequested tests once, in one sentence, only if they seem valuable.
+- Keep new checks in scratch by default. Do not suggest permanent tests.
+  - Keep only the minimal case the brief justifies with evidence under `COLLAB.md` Checks.
+  - For a user request, require Cullyn's own words asking to keep the case.
 - Add no comments, since `build/scribe` owns them; fix or delete any comment your change makes wrong in the same edit.
 - Load `prose` and the subskills it names before editing docs.
 - Load `design` and its subskills before building or redesigning a screen, view, or component; small UI fixes skip them.

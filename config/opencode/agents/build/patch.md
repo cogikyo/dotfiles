@@ -17,6 +17,7 @@ The parent has already named the files, the targets, and the mechanics.
 2. Reproduce the **intended mechanics** faithfully and keep the diff narrow.
    - A tight batch of adjacent edits is fine.
    - Touch **tests or docs** only when the patch names them.
+   - Do not suggest tests. Add only the minimal case the brief justifies under `COLLAB.md` Checks.
 3. Run the **cheapest check** that can catch a placement, syntax, or mechanical error.
 
 ## Working rules

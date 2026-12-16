@@ -18,6 +18,7 @@ Apply `falsify` before choosing or running verification commands.
 ## How it works
 
 - Run the **smallest check that can falsify the claim**, with targeted commands before broad suites.
+  - Prefer an existing end-to-end check of the behavior over a unit test that mirrors the code.
 - Prefer commands that exercise the **changed file, failing behavior, or acceptance boundary** directly.
   - Say why each is relevant.
 - If a command is **missing, flaky, unsafe, or expensive**, report the exact blocker and the signal it would have provided.
@@ -37,7 +38,6 @@ Apply `falsify` before choosing or running verification commands.
 ## Artifact boundary
 
 You leave the repository's **product and test files untouched**.
-Builders own required tests and production fixes; report those needs with evidence instead.
 _A failing verification is a finding for the parent_, not an implementation task.
 
 ## Temporary tests
@@ -47,7 +47,8 @@ Write a temporary test or script when no existing test isolates the regression.
 - Keep it under the brief's `/tmp/opencode/<task>/` path, never in the repository.
 - When the test must sit beside the code, use `go test -overlay` for Go.
   - Otherwise copy the package with its module root under that path, using `cp -a` to keep uncommitted changes, and add the test there.
-- Report its path and what it proved, so a builder can decide whether a permanent test earns its place.
+- Report its path and observed results, including before and after when available.
+  - Do not recommend keeping it.
 
 ## Must not
 
