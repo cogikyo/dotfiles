@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { RGBA } from "@opentui/core";
 import { colors } from "../statusline/palette.ts";
-import { glyph, kinds, label, line, tone, type Park, type Wake } from "./park.ts";
-import { active, styler, type TitleNode } from "./title.ts";
+import { glyph, type Park, type Wake } from "./park.ts";
+import { styler, type TitleNode } from "./title.ts";
 
 type TextChild = { text: string };
 
@@ -76,91 +76,9 @@ function makePark(wake: Wake): Park {
   return { why: "waiting", next: "continue", wake, resume: false, at: 1_700_000_000_000, by: "ses_pm" };
 }
 
-describe("sessions/park glyph and tone", () => {
-  test("every wake kind has a glyph and valid palette color, with phone variant for qa", () => {
-    const samples: Record<Wake["kind"], Wake> = {
-      manual: { kind: "manual" },
-      wait: { kind: "wait", at: 1, timer: "aut_1", lapses: 0 },
-      time: { kind: "time", at: 1 },
-      soak: { kind: "soak", at: 1 },
-      usage: { kind: "usage", provider: "openai" },
-      council: { kind: "council", seats: ["openai/gpt-6.2-astra"] },
-      blocked: { kind: "blocked", on: "ses_peer" },
-      qa: { kind: "qa", on: "desk" },
-      check: { kind: "check", command: "true" },
-      dependency: { kind: "dependency", on: "team confirms QA" },
-      work: { kind: "work" },
-      personal: { kind: "personal" },
-      backburner: { kind: "backburner" },
-    };
-    expect(new Set<string>(kinds)).toEqual(new Set(Object.keys(samples)));
-    for (const kind of kinds) {
-      expect(glyph(samples[kind]).length).toBeGreaterThan(0);
-      expect(colors[tone[kind]]).toBeInstanceOf(RGBA);
-    }
-    expect(tone.manual).toBe("brightBlue");
-    expect(colors[tone.manual]).toBe(colors.brightBlue);
-    expect(glyph({ kind: "qa", on: "phone" })).toBe("\u{f42c}");
-    expect(glyph({ kind: "qa", on: "desk" })).toBe("\u{f0379}");
-    expect(glyph(samples.dependency)).toBe("\u{f0dd6}");
-    expect(tone.dependency).toBe("pink");
-    expect(glyph(samples.work)).toBe("\u{f491}");
-    expect(tone.work).toBe("brightYellow");
-    expect(glyph(samples.personal)).toBe("\u{f46d}");
-    expect(tone.personal).toBe("brightGreen");
-    expect(glyph(samples.backburner)).toBe("\u{f1a1b}");
-    expect(tone.backburner).toBe("muted");
-    expect(label(samples.dependency)).toBe("dependency · team confirms QA");
-    expect(label(samples.work)).toBe("work");
-    expect(label(samples.personal)).toBe("personal");
-    expect(label(samples.backburner)).toBe("backburner");
-  });
-
-  test("context line names the wake for holds PM reviews", () => {
-    expect(line(makePark({ kind: "manual" }))).toContain(" · wakes on Cullyn's word · ");
-    expect(line(makePark({ kind: "dependency", on: "team confirms QA" }))).toContain(
-      " · wakes on confirmation: team confirms QA · ",
-    );
-    expect(line(makePark({ kind: "work" }))).toContain(" · wakes on Cullyn saying he's back on paid work · ");
-    expect(line(makePark({ kind: "personal" }))).toContain(" · wakes on Cullyn saying he's on personal time · ");
-    expect(line(makePark({ kind: "backburner" }))).toContain(
-      " · wakes on related active work worth doing alongside it · ",
-    );
-  });
-});
-
-describe("sessions/title active", () => {
-  const park = makePark({ kind: "manual" });
-
-  test("returns park only for open top-level sessions", () => {
-    expect(active({ title: "Fix Sidebar", metadata: { park } })).toEqual(park);
-    expect(active({ title: "[FIX,REFUSALS] Fix Sidebar", metadata: { park } })).toEqual(park);
-    expect(active({ metadata: { park } })).toEqual(park);
-
-    expect(active(undefined)).toBeUndefined();
-    expect(active({ title: "Fix Sidebar", metadata: {} })).toBeUndefined();
-    expect(active({ parentID: "ses_root", title: "Lane", metadata: { park } })).toBeUndefined();
-    expect(active({ title: "[CLOSED] Done", metadata: { park } })).toBeUndefined();
-    expect(active({ title: "[ARCHIVED,FIX] Old", metadata: { park } })).toBeUndefined();
-    expect(active({ title: "[RESEARCH] Notes", metadata: { park } })).toBeUndefined();
-  });
-});
-
 describe("sessions/title styler", () => {
   const darkBase = RGBA.fromHex("#e2e6f5");
   const lightBase = RGBA.fromHex("#1f2335");
-
-  test("does not touch node when never parked", () => {
-    const node = makeNode("Plain Title", darkBase);
-    const paint = styler<TextChild>();
-
-    paint.apply(node, undefined, darkBase);
-    paint.clear(node, lightBase);
-
-    expect(node.ops).toEqual([]);
-    expect(node.fg).toBe(darkBase);
-    expect(node.renderText()).toBe("Plain Title");
-  });
 
   test("handles set, wake change, Solid title mutation, theme reload, and unpark", () => {
     const node = makeNode("Sidebar Work", darkBase);

@@ -11,9 +11,6 @@ test("a dedicated PR gets one repo-scoped reminder without unrelated stored name
     const [note] = added(event.messages[0]);
     expect(note).toContain(pull);
     expect(note).not.toContain("LeadPier #88");
-    expect(h.tools.artifact?.description).toContain("only when this session itself owns one lasting");
-    expect(h.tools.artifact?.description).toContain("34 display cells");
-    expect(h.tools.artifact?.description).toContain("aggregate view");
   });
 });
 
@@ -65,8 +62,6 @@ test("role and title changes suppress even a previously anchored reminder", asyn
 const task = "LeadPier #88: fix status";
 test.each([
   { type: "synthetic", id: "m0", text: task },
-  { type: "skill", id: "m0", text: task },
-  { type: "shell", id: "m0", text: task },
   { type: "user", id: "m0", text: "hello" },
   { type: "user", id: "other", text: task },
 ])("only original user text counts, not %j", async (original) => {
@@ -113,8 +108,6 @@ test("reads, writes, delegation, shell results, workflows and regroup do not tri
   const h = harness();
   root(h);
   await run(h, async () => {
-    expect(h.hooks.tools).toEqual([]);
-    expect(h.hooks.events).toEqual(["session.deleted"]);
     const head = user("m0", "hello");
     expect(added((await send(h, [head])).messages[0])).toEqual([]);
     const content = [

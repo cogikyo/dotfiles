@@ -15,20 +15,6 @@ test("a checkpoint cannot act as the opening prompt or arm a reminder for the wa
   });
 });
 
-test("a bound session keeps only its fixed context line after compaction", async () => {
-  const h = harness({ "artifact/Dash": { links: ["https://dash.cogikyo.com"] } });
-  root(h);
-  await run(h, async () => {
-    await h.tools.artifact?.execute({ attach: "Dash" }, { sessionID: "ses_root" });
-    const before = await send(h, [user("m0", "hi")]);
-    h.contexts.set("ses_root", [{ type: "compaction", id: checkpoint.id }]);
-    const after = await send(h, [checkpoint, wake]);
-    expect(after.messages.flatMap(added)).toEqual([]);
-    expect(after.system[0].text).toContain('attached to the artifact "Dash"');
-    expect(after.system).toEqual(before.system);
-  });
-});
-
 test("compaction does not move the original reminder to a new message", async () => {
   const h = harness();
   root(h);

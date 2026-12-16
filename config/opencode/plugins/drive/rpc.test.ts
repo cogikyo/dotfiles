@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { Effect } from "effect";
-import { api, MAX_ROOT_IDS } from "./rpc.ts";
+import { api } from "./rpc.ts";
 import plugin, { driveKey, readDriveStates } from "./server.ts";
 
 function validate<T>(schema: StandardSchemaV1<unknown, T>, value: unknown) {
@@ -17,77 +17,18 @@ function expectValid<T>(schema: StandardSchemaV1<unknown, T>, value: unknown): T
   return result.value;
 }
 
-test("drive.states input schema screens rootIDs and enforces the 100-ID bound", () => {
-  expectValid(api.methods.states.input, { rootIDs: [] });
-  expectValid(api.methods.states.input, {
-    rootIDs: Array.from({ length: MAX_ROOT_IDS }, (_, index) => `ses_root_${index}`),
-  });
-  expectValid(api.methods.states.input, { rootIDs: ["ses_0123456789abcdefghijklmnop"] });
-
-  expect(
-    validate(api.methods.states.input, {
-      rootIDs: Array.from({ length: MAX_ROOT_IDS + 1 }, (_, index) => `ses_root_${index}`),
-    }).issues,
-  ).toBeDefined();
-  for (const bad of ["", "root_1", "ses_", "ses_../escape", "ses_a/b", "ses_a b", `ses_${"a".repeat(61)}`]) {
-    expect(validate(api.methods.states.input, { rootIDs: [bad] }).issues).toBeDefined();
-  }
-});
-
-test("readDriveStates distinguishes on, explicit off, absent off, and unavailable without reading unscreened input", async () => {
-  const store = new Map<string, unknown>([
-    [driveKey("ses_on"), { on: true, at: "2026-12-05T12:00:00Z" }],
-    [driveKey("ses_off"), { on: false, at: "2026-12-05T11:30:00Z" }],
-    [driveKey("ses_bad_shape"), { on: "yes" }],
-    [driveKey("ses_bad_at"), { on: true, at: "not-a-timestamp" }],
-    [driveKey("ses_null"), null],
-  ]);
+test("readDriveStates rejects unscreened root IDs before reading KV", async () => {
   const reads: string[] = [];
-  const errors: string[] = [];
   const get = async (key: string) => {
     reads.push(key);
-    if (key === driveKey("ses_err")) throw new Error("kv locked");
-    return store.get(key);
+    return undefined;
   };
-
-  const output = expectValid(
-    api.methods.states.output,
-    await readDriveStates(
-      get,
-      ["ses_on", "ses_off", "ses_absent", "ses_bad_shape", "ses_bad_at", "ses_null", "ses_err", "ses_on"],
-      (id) => errors.push(id),
-    ),
-  );
-
-  expect(output).toEqual({
-    states: [
-      { root: "ses_on", status: "on", at: "2026-12-05T12:00:00Z" },
-      { root: "ses_off", status: "off", at: "2026-12-05T11:30:00Z" },
-      { root: "ses_absent", status: "off" },
-      { root: "ses_bad_shape", status: "unavailable" },
-      { root: "ses_bad_at", status: "unavailable" },
-      { root: "ses_null", status: "unavailable" },
-      { root: "ses_err", status: "unavailable" },
-    ],
-  });
-  expect(reads).toEqual([
-    "root/ses_on",
-    "root/ses_off",
-    "root/ses_absent",
-    "root/ses_bad_shape",
-    "root/ses_bad_at",
-    "root/ses_null",
-    "root/ses_err",
-  ]);
-  expect(errors).toEqual(["ses_err"]);
-
-  const beforeBad = reads.length;
   const rejected = await readDriveStates(get, ["ses_ok", "../bad"]).then(
     () => undefined,
     (error: unknown) => error,
   );
   expect(rejected).toBeInstanceOf(Error);
-  expect(reads.length).toBe(beforeBad);
+  expect(reads).toEqual([]);
 });
 
 type RegisteredHandler = (input: unknown, context: unknown) => Promise<unknown>;

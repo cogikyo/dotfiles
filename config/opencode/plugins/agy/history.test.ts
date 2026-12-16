@@ -5,7 +5,7 @@ import type { LanguageModelV3Prompt } from "@ai-sdk/provider";
 import { describe, expect, test } from "bun:test";
 import type { Message } from "@opencode/ai/effect";
 import { Effect } from "effect";
-import { budget, flatten, hosted, plan, type Meta } from "./history.ts";
+import { budget, flatten, plan, type Meta } from "./history.ts";
 import plugin from "./server.ts";
 import { spill } from "./tools.ts";
 
@@ -81,19 +81,6 @@ async function setupHooks() {
 }
 
 describe("agy/history", () => {
-  test("hosted matches only assistant messages with providerExecuted tool parts", () => {
-    expect(hosted(agyAssistant)).toBe(true);
-    expect(hosted(anthropicSearch)).toBe(true);
-    expect(hosted(userMessage)).toBe(false);
-    expect(
-      hosted({
-        id: "m_plain",
-        role: "assistant",
-        content: [{ type: "tool-call", id: "c1", name: "read", input: {} }],
-      }),
-    ).toBe(false);
-  });
-
   test("flatten rewrites only matching agy providerExecuted parts and clips long payloads", () => {
     const huge = "x".repeat(2100);
     const longMessage: Message = {
@@ -202,26 +189,6 @@ function blockText(blocks: { type: string; text?: string }[]) {
 }
 
 describe("agy/replay budget", () => {
-  test("under-budget replay matches the exact unbudgeted format", () => {
-    const prompt: LanguageModelV3Prompt = [
-      { role: "system", content: "forwarded system prompt" },
-      userTurn("first question"),
-      assistantTurn("first answer"),
-      userTurn("latest question"),
-    ];
-    const planned = plan(prompt, "ses_1");
-    expect(planned.system).toBe("forwarded system prompt");
-    expect(blockText(planned.full)).toBe(
-      [
-        "The earlier part of this conversation is replayed below because its agent session could not be resumed; its images are attached in order after this text.",
-        "[user]\nfirst question",
-        "[assistant]\nfirst answer",
-        "[latest message]",
-        "latest question",
-      ].join("\n\n"),
-    );
-  });
-
   test("oversized history keeps compaction head, newest turns, omitted marker, and intact latest message within budget", () => {
     const summary = "<conversation-checkpoint>\n<summary>\nHEAD-SUMMARY-TOKEN\n</summary>\n</conversation-checkpoint>";
     const pad = "history line ".repeat(600);

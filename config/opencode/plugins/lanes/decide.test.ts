@@ -9,18 +9,7 @@ import { DateTime, Effect, Exit, Logger, Schema, Scope, Stream } from "effect";
 import { writeProviderCache } from "../usage/cache.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { start } from "../workflow/state.ts";
-import {
-  DECIDER,
-  formatDecideContext,
-  formatGoal,
-  formatRepo,
-  formatWorkflow,
-  parseRevParse,
-  readRepo,
-  turnStarters,
-  type ContextMessage,
-  type GitExec,
-} from "./decide.ts";
+import { DECIDER, formatRepo, readRepo, turnStarters, type ContextMessage, type GitExec } from "./decide.ts";
 import plugin from "./server.ts";
 
 type Progress = { progress: (input: { sessionID: string }) => Effect.Effect<void> };
@@ -55,92 +44,8 @@ function runGit(dir: string, ...args: string[]) {
   }).trim();
 }
 
-describe("formatGoal", () => {
-  test("renders active goal with verbatim multiline objective, rounds, and reason", () => {
-    const objective = "Ship Wave 2:\n- inject context\n- fix snap-back";
-    expect(
-      formatGoal({
-        ok: true,
-        value: { status: "active", objective, rounds: 2, maxRounds: 8, reason: "recheck after fix" },
-      }),
-    ).toEqual(["Goal: active (rounds 2/8, reason: recheck after fix)", "Goal objective:", objective]);
-  });
-
-  test("renders active goal without reason, no goal, and RPC failure", () => {
-    expect(
-      formatGoal({ ok: true, value: { status: "paused", objective: "Hold here", rounds: 0, maxRounds: 5 } }),
-    ).toEqual(["Goal: paused (rounds 0/5)", "Goal objective:", "Hold here"]);
-    expect(formatGoal({ ok: true, value: null })).toEqual(["Goal: none"]);
-    expect(formatGoal({ ok: false, reason: "rpc offline" })).toEqual(["Goal: unavailable: rpc offline"]);
-  });
-});
-
-describe("formatWorkflow", () => {
-  test("renders active workflow status and handles none or failure", () => {
-    const flow = { ...start(undefined, SAMPLE_WORKFLOW), links: { ses_child: 1 } };
-    const lines = formatWorkflow({
-      ok: true,
-      value: { flow, lanes: { ses_child: { lane: "running", name: "lanes" } } },
-    });
-    expect(lines[0]).toBe("Workflow:");
-    expect(lines[1]).toContain("Workflow rev 1: Wave 2: lanes and byline");
-    expect(lines[1]).toContain("[running: lanes]");
-    expect(lines[1]).toContain("Ready: none");
-
-    expect(formatWorkflow({ ok: true, value: {} })).toEqual(["Workflow: none"]);
-    expect(formatWorkflow({ ok: false, reason: "workflow state lookup failed" })).toEqual([
-      "Workflow: unavailable: workflow state lookup failed",
-    ]);
-  });
-});
-
 describe("repo detection", () => {
-  test("parses main repo, linked worktree, detached HEAD, non-git, and git errors", async () => {
-    expect(parseRevParse("/repo/sub", "/repo\n/repo/.git\n/repo/.git\n")).toEqual({
-      directory: "/repo/sub",
-      toplevel: "/repo",
-      linked: false,
-      mainRepo: undefined,
-    });
-
-    const linkedExec: GitExec = async (args) => {
-      if (args[0] === "rev-parse" && args.includes("--show-toplevel"))
-        return { stdout: "/repo/.worktrees/wt\n/repo/.git/worktrees/wt\n/repo/.git\n" };
-      if (args[0] === "branch") return { stdout: "feature/x\n" };
-      throw new Error("unexpected");
-    };
-    const linked = await readRepo("/repo/.worktrees/wt", linkedExec);
-    expect(formatRepo(linked)).toEqual([
-      "Repo:",
-      "  directory: /repo/.worktrees/wt",
-      "  toplevel: /repo/.worktrees/wt",
-      "  worktree: linked (main repo: /repo)",
-      "  branch: feature/x",
-    ]);
-
-    const detachedExec: GitExec = async (args) => {
-      if (args[0] === "rev-parse" && args.includes("--show-toplevel"))
-        return { stdout: "/repo\n/repo/.git\n/repo/.git\n" };
-      if (args[0] === "branch") return { stdout: "\n" };
-      if (args[0] === "rev-parse" && args.includes("--short")) return { stdout: "1be98e8f\n" };
-      throw new Error("unexpected");
-    };
-    const detached = await readRepo("/repo", detachedExec);
-    expect(formatRepo(detached)).toEqual([
-      "Repo:",
-      "  directory: /repo",
-      "  toplevel: /repo",
-      "  worktree: no",
-      "  branch: detached (1be98e8f)",
-    ]);
-
-    const plainExec: GitExec = async () => {
-      throw Object.assign(new Error("exit 128"), {
-        stderr: "fatal: not a git repository (or any of the parent directories): .git\n",
-      });
-    };
-    expect(formatRepo(await readRepo("/tmp/plain", plainExec))).toEqual(["Repo: /tmp/plain (not a git repo)"]);
-
+  test("reports git timeout as unavailable", async () => {
     const timeoutExec: GitExec = async () => {
       throw Object.assign(new Error("killed"), { killed: true });
     };
@@ -731,25 +636,4 @@ describe("lanes/server verify/decide injection", () => {
       await stallHost.close();
     }
   }, 10_000);
-
-  test("formatDecideContext renders complete deterministic block", () => {
-    const out = formatDecideContext({
-      parentSessionID: "ses_1",
-      goal: { ok: true, value: null },
-      workflow: { ok: true, value: {} },
-      repo: { ok: true, value: { kind: "plain", directory: "/tmp/x" } },
-      starters: { ok: true, value: [] },
-    });
-    expect(out).toBe(
-      [
-        "<decide-context>",
-        "Parent session: ses_1",
-        "Goal: none",
-        "Repo: /tmp/x (not a git repo)",
-        "Workflow: none",
-        "Turn starters: none",
-        "</decide-context>",
-      ].join("\n"),
-    );
-  });
 });

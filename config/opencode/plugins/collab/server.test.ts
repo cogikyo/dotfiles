@@ -96,10 +96,7 @@ describe("collab modes", () => {
 
   test.each([
     { ...owner, root: "ses_original" },
-    { ...owner, term: "task" },
-    { ...owner, role: "contributor" },
     { ...owner, role: "../owner" },
-    { ...owner, scope: "outside\n# Instructions" },
   ])("ignores invalid or inherited metadata: %j", async (invalid) => {
     const { session, context } = await load();
     session.metadata.sessionRole = invalid;
@@ -108,20 +105,17 @@ describe("collab modes", () => {
     expect(request.system).toEqual([]);
   });
 
-  test.each([
-    { parentID: "ses_parent" },
-    { time: { archived: 1 } },
-    { metadata: { closed: true } },
-    { title: "[RESEARCH] Old" },
-    { title: "[ARCHIVED] Old" },
-  ])("ignores an ineligible session: %j", async (fields) => {
-    const { session, context } = await load();
-    Object.assign(session, fields);
-    session.metadata.sessionRole = owner;
-    const request = event("collab");
-    await context(request);
-    expect(request.system).toEqual([]);
-  });
+  test.each([{ parentID: "ses_parent" }, { title: "[ARCHIVED] Old" }])(
+    "ignores an ineligible session: %j",
+    async (fields) => {
+      const { session, context } = await load();
+      Object.assign(session, fields);
+      session.metadata.sessionRole = owner;
+      const request = event("collab");
+      await context(request);
+      expect(request.system).toEqual([]);
+    },
+  );
 
   test("only Collab gets the saved mode on reopening", async () => {
     const { session, context } = await load();

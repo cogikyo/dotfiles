@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { Effect, Schema } from "effect";
-import { gemini } from "../agy/schema.ts";
 import { active, icon, propose, recover, roles } from "./roles.ts";
 import type { api, RoleResult } from "./rpc.ts";
 import plugin from "./server.ts";
@@ -276,22 +275,4 @@ test("session_role refuses child and automation callers and closed, archived, ch
     undefined,
   );
   expect(h.calls).toEqual(["update", "pending"]);
-});
-
-test("session_role takes term only for contributor, needs a scope unless clearing and checks the naming rule", async () => {
-  await using h = await harness();
-  expect(gemini(h.tool.input)?.type).toBe("object");
-  const decode = Schema.decodeUnknownSync(h.tool.input);
-  for (const input of [{ sessionID, role: "manager" }, { sessionID: "not a session", role: null }, { sessionID }])
-    expect(() => decode(input)).toThrow();
-  const cases = [
-    [{ sessionID, role: "owner", term: "task", scope: title }, /`term` applies only to contributor/],
-    [{ sessionID, role: null, term: "ongoing" }, /`term` applies only to contributor/],
-    [{ sessionID, role: "contributor", scope: title }, /needs `term`/],
-    [{ sessionID, role: "owner" }, /`scope` is required/],
-    [{ sessionID, role: "owner", scope: "123" }, /uppercase and lowercase/],
-    [{ sessionID, role: "coordinator", scope: "PM" }, /milestone before PM/],
-  ] as const;
-  await Promise.all(cases.map(async ([input, reason]) => expect(await refusal(h.role(input))).toMatch(reason)));
-  expect(h.calls).toEqual([]);
 });

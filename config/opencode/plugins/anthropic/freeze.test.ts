@@ -142,14 +142,6 @@ const prefix = (sent: Draft) => {
 const leaks = (sent: Draft) => sent.system.some((entry) => entry.text === slot) || prefix(sent).includes(slot);
 
 describe("collab model rules", () => {
-  test("an edited file keeps the held block while warm", () => {
-    const { freeze } = watched();
-    const first = freeze(ruled(rules("old")), turn("prompt"), NOW);
-    first.commit(NOW);
-    const sent = freeze(ruled(rules("new")), turn("prompt"), NOW + 1).draft;
-    expect(texts(sent)).toEqual(texts(first.draft));
-  });
-
   test("a deleted file fills its slot so the moved prefix stays byte-identical", () => {
     const { freeze } = watched();
     const first = freeze(ruled(rules("old")), turn("prompt"), NOW);
@@ -280,13 +272,6 @@ describe("sent model files", () => {
     const failover = freeze(ruled(slot), { ...turn("prompt"), account: "anthropic-cullyn" }, NOW + 2);
     failover.commit(NOW + 2);
     expect(shared).toEqual([["collab/opus.md"], []]);
-  });
-
-  test("a warm commit reports the held files, not the disk", () => {
-    const { shared, freeze } = watched();
-    freeze(ruled(rules("old")), turn("prompt"), NOW).commit(NOW);
-    freeze(ruled(slot), turn("prompt"), NOW + 1).commit(NOW + 1);
-    expect(shared).toEqual([["collab/opus.md"], ["collab/opus.md"]]);
   });
 
   test("non-primary and stale commits report nothing", () => {

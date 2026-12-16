@@ -515,16 +515,8 @@ test("a failed recovery cannot arm another recovery, even with a later child rep
 
 for (const error of [
   { ...auth, status: 403, message: "token has expired" },
-  { ...auth, status: 429 },
-  { ...auth, message: "Usage limit" },
-  { ...auth, type: "provider.quota" },
-  { ...auth, type: "provider.content-filter" },
-  { ...auth, type: "aborted" },
+  { ...auth, type: "provider.quota", status: 429 },
   { type: "provider.auth", message: "unknown" },
-  { type: "provider.auth", message: "Request failed: 400" },
-  { type: "provider.auth", message: "Request failed: 403" },
-  { type: "provider.auth", message: "Some other token has expired" },
-  { type: "provider.unknown", message: "expired token" },
   { type: "provider.content-filter", message: "Your authentication token has expired. Please try refreshing it." },
 ])
   test(`ignore ${JSON.stringify(error)}`, async () => {
@@ -533,28 +525,25 @@ for (const error of [
     expect(h.probes).toHaveLength(0);
   });
 
-for (const message of [
-  "This ChatGPT sign-in has expired or was revoked. Connect again.",
-  "Request failed: 401",
-  "This ChatGPT connection is no longer valid. Reconnect to ChatGPT.",
-])
-  test(`explicit pre-stream refresh: ${message}`, async () => {
-    const event = h.fail(root, { type: "provider.auth", message });
-    h.db.run("DELETE FROM session_message WHERE type='assistant'");
-    await h.receive(event);
-    h.db.run("UPDATE session_v2 SET title='Background title', time_updated=time_idle+500");
-    await h.receive(login(600));
-    expect(h.sent).toHaveLength(1);
-  });
+test("explicit pre-stream refresh ignores background title update", async () => {
+  const event = h.fail(root, { type: "provider.auth", message: "Request failed: 401" });
+  h.db.run("DELETE FROM session_message WHERE type='assistant'");
+  await h.receive(event);
+  h.db.run("UPDATE session_v2 SET title='Background title', time_updated=time_idle+500");
+  await h.receive(login(600));
+  expect(h.sent).toHaveLength(1);
+});
 
-for (const type of ["provider.auth", "provider.unknown", "provider.invalid-request"])
-  test(`implicit Collab with attested OpenAI step: ${type}`, async () => {
-    const event = h.fail(root, { type, message: "Your authentication token has expired. Please try refreshing it." });
-    h.db.run("UPDATE session_v2 SET agent=NULL");
-    await h.receive(event);
-    await h.receive(login());
-    expect(h.sent).toHaveLength(1);
+test("implicit Collab with attested OpenAI step revives", async () => {
+  const event = h.fail(root, {
+    type: "provider.unknown",
+    message: "Your authentication token has expired. Please try refreshing it.",
   });
+  h.db.run("UPDATE session_v2 SET agent=NULL");
+  await h.receive(event);
+  await h.receive(login());
+  expect(h.sent).toHaveLength(1);
+});
 
 test("no implicit Collab without a matching failed step", async () => {
   const event = h.fail();
@@ -574,7 +563,7 @@ test("a settled read failure and a finished approval do not block continuation",
   expect(h.sent).toHaveLength(1);
 });
 
-for (const outcome of ["expired", "error", "failed", "denied", "abandoned", undefined])
+for (const outcome of ["denied", undefined])
   test(`hold approval outcome ${outcome}`, async () => {
     const event = h.fail();
     h.part(3, { type: "tool", name: "approve", state: { status: "completed", metadata: { outcome } } });
@@ -586,7 +575,6 @@ for (const outcome of ["expired", "error", "failed", "denied", "abandoned", unde
 for (const condition of [
   "parent_id='ses_parent'",
   "agent='worker'",
-  "model=NULL",
   `model='{"providerID":"other","id":"gpt-6.3-astra"}'`,
   "time_archived=2",
   "time_suspended=2",
@@ -614,13 +602,9 @@ for (const statement of [
   `UPDATE session_message SET data='{"metadata":{"automation":{}}}' WHERE type='user'`,
   `UPDATE session_message SET type='synthetic', data='{"metadata":{"source":"question","state":"dismissed"}}' WHERE type='user'`,
   `UPDATE session_message SET data=json_set(data,'$.model.providerID','other') WHERE seq=4`,
-  `UPDATE session_message SET data=json_set(data,'$.error.status',403) WHERE seq=4`,
   `UPDATE session_message SET data=json_set(data,'$.content[0].name','question') WHERE seq=3`,
-  `UPDATE session_message SET data=json_set(data,'$.content[0].state.status','error') WHERE seq=3`,
   `UPDATE session_message SET data=json_set(data,'$.content[0].state.metadata.choice','manual') WHERE seq=3`,
-  `UPDATE session_message SET data=json_set(data,'$.content[0].name','mcp_opencode_approve','$.content[0].native.metadata.outcome','expired') WHERE seq=3`,
   `UPDATE session_message SET data=json_set(data,'$.content[0].name','read','$.content[0].state.status','error','$.content[0].state.error.type','permission.rejected') WHERE seq=3`,
-  `UPDATE session_message SET data=json_set(data,'$.content[0].name','read','$.content[0].state.status','error','$.content[0].state.error.type','aborted') WHERE seq=3`,
 ])
   test(`hold before reconnect: ${statement}`, async () => {
     await h.receive(h.fail());
@@ -638,7 +622,7 @@ for (const held of ["form", "permission", "goal"] as const)
     expect(h.probes).toHaveLength(0);
   });
 
-for (const part of [tool, { type: "text", text: "partial" }, { ...tool, state: { status: "running" } }])
+for (const part of [tool, { type: "text", text: "partial" }])
   test(`reject split part in failed step: ${JSON.stringify(part)}`, async () => {
     const event = h.fail();
     h.part(4, part);

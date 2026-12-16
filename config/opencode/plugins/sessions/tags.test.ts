@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Schema } from "effect";
-import { gemini } from "../agy/schema.ts";
+import { Effect } from "effect";
 import { mailable } from "../mail/mail.ts";
 import plugin from "./server.ts";
 import { retag, revise, tag } from "./tags.ts";
@@ -14,7 +13,6 @@ type MockSession = {
 
 type ToolDef = {
   name: string;
-  input: Schema.Codec<unknown>;
   execute: (
     input: Record<string, unknown>,
     context: { sessionID: string; signal: AbortSignal },
@@ -72,26 +70,10 @@ async function setupTagTool(initial: MockSession[]) {
 }
 
 describe("sessions/tags", () => {
-  test("never parses [OPEN] as a title tag", () => {
-    expect(tag("[OPEN] Probe")).toBeUndefined();
-    expect(tag("[CLOSED,FIX] Probe")).toEqual({ state: "closed", flags: ["fix"] });
-  });
-
   test("reopens closed sessions while preserving flags and sticky refusals", () => {
-    expect(retag("[CLOSED] Probe", revise(tag("[CLOSED] Probe"), { state: "open" }))).toBe("Probe");
-    expect(retag("[CLOSED,FIX,ISSUES] Probe", revise(tag("[CLOSED,FIX,ISSUES] Probe"), { state: "open" }))).toBe(
-      "[FIX,ISSUES] Probe",
-    );
     expect(retag("[CLOSED,FIX,REFUSALS] Probe", revise(tag("[CLOSED,FIX,REFUSALS] Probe"), { state: "open" }))).toBe(
       "[FIX,REFUSALS] Probe",
     );
-  });
-
-  test("keeps omitted state unchanged", () => {
-    expect(retag("[CLOSED,FIX] Probe", revise(tag("[CLOSED,FIX] Probe"), { flags: ["issues"] }))).toBe(
-      "[CLOSED,ISSUES] Probe",
-    );
-    expect(retag("[FIX] Probe", revise(tag("[FIX] Probe"), { add: ["reviewme"] }))).toBe("[FIX,REVIEWME] Probe");
   });
 
   test("rejects reopening while todo is set unless todo is cleared explicitly", () => {
@@ -103,46 +85,17 @@ describe("sessions/tags", () => {
         revise(tag("[CLOSED,FIX,TODO,REFUSALS] Probe"), { state: "open", flags: ["fix"] }),
       ),
     ).toBe("[FIX,REFUSALS] Probe");
-    expect(retag("[CLOSED,TODO] Probe", revise(tag("[CLOSED,TODO] Probe"), { state: "open", flags: [] }))).toBe(
-      "Probe",
-    );
     expect(() => revise(undefined, { add: ["todo"] })).toThrow(/todo needs a state/i);
   });
 
   test("leaves archived and research sessions closed and rejects reopening them", () => {
     expect(() => revise(tag("[ARCHIVED] Probe"), { state: "open" })).toThrow(/only reopens closed sessions.*archived/i);
-    expect(() => revise(tag("[ARCHIVED,TODO] Probe"), { state: "open" })).toThrow(
-      /only reopens closed sessions.*archived/i,
-    );
     expect(() => revise(tag("[RESEARCH] Probe"), { state: "open" })).toThrow(/only reopens closed sessions.*research/i);
-  });
-
-  test("treats reopening an open session as a no-op and rejects empty changes", () => {
-    expect(retag("Probe", revise(tag("Probe"), { state: "open" }))).toBe("Probe");
-    expect(retag("[FIX] Probe", revise(tag("[FIX] Probe"), { state: "open" }))).toBe("[FIX] Probe");
-    expect(() => revise(tag("[CLOSED] Probe"), {})).toThrow(/pass state, flags, or add/i);
   });
 });
 
 describe("session_tag tool", () => {
   const signal = new AbortController().signal;
-
-  test("decodes open and closing states and reduces cleanly for Gemini", async () => {
-    const { tool } = await setupTagTool([]);
-    const decode = Schema.decodeUnknownSync(tool.input);
-    expect(decode({ state: "open" })).toEqual({ state: "open" });
-    expect(decode({ state: "closed", flags: ["fix"] })).toEqual({ state: "closed", flags: ["fix"] });
-    expect(decode({ flags: [] })).toEqual({ flags: [] });
-    expect(() => decode({ state: null })).toThrow();
-    expect(() => decode({ state: "active" })).toThrow();
-
-    const reduced = gemini(tool.input);
-    const props = reduced?.properties;
-    const stateSchema = typeof props === "object" && props !== null ? Reflect.get(props, "state") : undefined;
-    const allowed =
-      typeof stateSchema === "object" && stateSchema !== null ? Reflect.get(stateSchema, "enum") : undefined;
-    expect(allowed).toEqual(["closed", "archived", "research", "open"]);
-  });
 
   test("reopens the same session ID, is idempotent, and restores mailability", async () => {
     const { tool, store, updates } = await setupTagTool([

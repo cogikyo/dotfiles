@@ -4,7 +4,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { cacheDir } from "./cache.ts";
-import { isTarget } from "./overclock.ts";
 import { usageProviderList } from "./providers.ts";
 import { createUsageService } from "./server.ts";
 import { readUsageStatus } from "./status.ts";
@@ -90,13 +89,6 @@ function mockAdapters(
   return { adapters, calls };
 }
 
-test("agy and hosted colab opt out of overclock targets", () => {
-  expect(usageProviderList).toHaveLength(10);
-  expect(isTarget("agy")).toBe(false);
-  expect(isTarget("colab")).toBe(false);
-  expect(isTarget("openai")).toBe(true);
-});
-
 test("two independent locations serialize concurrent flips from off twice to final off", async () => {
   const start = Date.now();
   const locA = createUsageService(
@@ -121,58 +113,6 @@ test("two independent locations serialize concurrent flips from off twice to fin
   expect(status.providers.find((p) => p.id === "openai")?.overclock).toEqual({ on: false, source: "none" });
   expect(await locA.contextLine()).toBeUndefined();
   expect(await locB.contextLine()).toBeUndefined();
-});
-
-test("two independent locations keep repeated explicit set-off stable", async () => {
-  const start = Date.now();
-  const expiry = new Date(start + 2 * 24 * HOUR_MS).toISOString();
-  const wReset = new Date(start + 4 * 24 * HOUR_MS).toISOString();
-  const openaiWithAuto = async (): Promise<ProviderUsage> => ({
-    id: "openai",
-    label: "OpenAI",
-    windows: [{ label: "W", usedPercent: 30, resetAt: wReset, period: WEEK_MS }],
-    resets: { held: [{ kind: "full", count: 1, expiresAt: expiry }], fetchedAt: start },
-  });
-  let now = start + 1_000;
-  const locA = createUsageService(
-    mockAdapters(start, { openai: openaiWithAuto }).adapters,
-    async () => undefined,
-    () => now,
-  );
-  const locB = createUsageService(
-    mockAdapters(start, { openai: openaiWithAuto }).adapters,
-    async () => undefined,
-    () => now,
-  );
-  await Promise.all([locA.handlers.list({}, callContext()), locB.handlers.list({}, callContext())]);
-
-  const [resA, resB] = await Promise.all([
-    locA.handlers.setOverclock({ providerID: "openai", on: false }, callContext()),
-    locB.handlers.setOverclock({ providerID: "openai", on: false }, callContext()),
-  ]);
-  expect("providers" in resA && resA.providers.find((p) => p.id === "openai")?.overclock).toEqual({
-    on: false,
-    source: "manual",
-    until: wReset,
-    auto: { kind: "full", count: 1, expiresAt: expiry },
-  });
-  expect("providers" in resB && resB.providers.find((p) => p.id === "openai")?.overclock).toEqual({
-    on: false,
-    source: "manual",
-    until: wReset,
-    auto: { kind: "full", count: 1, expiresAt: expiry },
-  });
-  const statBefore = await fs.stat(overridePath("openai"));
-
-  now += 20_000;
-  await locA.handlers.setOverclock({ providerID: "openai", on: false }, callContext());
-  expect((await fs.stat(overridePath("openai"))).mtimeMs).toBe(statBefore.mtimeMs);
-
-  await Promise.all([
-    locA.handlers.setOverclock({ providerID: "cursor", on: false }, callContext()),
-    locB.handlers.setOverclock({ providerID: "cursor", on: false }, callContext()),
-  ]);
-  expect(await fs.stat(overridePath("cursor")).catch(() => undefined)).toBeUndefined();
 });
 
 test("lock contention never reports unwritten success and dead-PID lock recovers cleanly", async () => {

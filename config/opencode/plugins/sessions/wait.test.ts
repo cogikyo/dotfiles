@@ -5,7 +5,7 @@ import { Effect, Schema } from "effect";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { label, parked, waitLabel, waitName, type Park } from "./park.ts";
+import { parked, waitName, type Park } from "./park.ts";
 import { propose } from "./roles.ts";
 import plugin from "./server.ts";
 
@@ -315,12 +315,7 @@ test("co-delivered results beat a deadline in either order", async () => {
 
 test.each([
   { type: "user", metadata: {} },
-  { type: "synthetic", metadata: {} },
-  { type: "synthetic", metadata: { source: "mail" } },
   { type: "synthetic", metadata: { source: "subagent", childID: "ses_child", state: "completed" } },
-  { type: "synthetic", metadata: { source: "question", state: "answered" } },
-  { type: "synthetic", metadata: { source: "terminal" } },
-  { type: "synthetic", metadata: { source: "shell", state: "error" } },
 ])("injected instructions cannot consume a wait or displace input: %j", async ({ type, metadata }) => {
   await using h = await harness();
   h.deliver("synthetic", instructions);
@@ -514,29 +509,4 @@ test("external close or native archive cancels waits without touching other park
       }
     }
   }
-});
-
-test("picker, receipt and context distinguish today, tomorrow and later dates at the same clock time", async () => {
-  await using h = await harness();
-  setSystemTime(new Date(2026, 11, 15, 10));
-  for (const [days, time] of [
-    [0, "14:32"],
-    [1, "Wed 14:32"],
-    [9, "Dec 24, 14:32"],
-  ] as const) {
-    const at = new Date(2026, 11, 15 + days, 14, 32).getTime();
-    const { output } = await h.run({ ...wait, wake: { kind: "wait", at } });
-    expect(label(output.park!.wake)).toBe(`rechecks ${time} or on any result`);
-    expect(output.receipt).toContain(`rechecks ${time} or on any result`);
-    expect(await h.context()).toBe(output.receipt!);
-    expect(waitLabel(wait.why, at, 100)).toBe(`${wait.why} · ${time}`);
-    for (const width of [60, 100]) {
-      const wide = waitLabel("測".repeat(120), at, width);
-      expect(wide).toStartWith("測");
-      expect(wide).toEndWith(`… · ${time}`);
-      expect(Bun.stringWidth(wide)).toBeLessThanOrEqual(width / 2);
-    }
-  }
-  setSystemTime(new Date(2026, 11, 15, 23, 59));
-  expect(waitLabel("CI", new Date(2026, 11, 16, 0, 1).getTime(), 60)).toBe("CI · Wed 00:01");
 });

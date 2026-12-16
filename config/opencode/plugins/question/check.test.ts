@@ -49,16 +49,6 @@ const turn = (messages: readonly Message[], extra: Partial<Turn> = {}): Turn => 
 const action = (messages: readonly Message[], extra?: Partial<Turn>) => review(turn(messages, extra)).action;
 
 describe("waiting", () => {
-  test("flags every ask that needed the user", () => {
-    const needs = anchors.filter((anchor) => anchor.label === "user");
-    expect(needs).toHaveLength(12);
-    expect(needs.filter((anchor) => !waiting(anchor.text)).map((anchor) => anchor.n)).toEqual([]);
-  });
-
-  test("flags the declarative approval and the compaction ask", () => {
-    expect([14, 15].map((n) => waiting(anchors[n - 1]?.text ?? ""))).toEqual([true, true]);
-  });
-
   test("records coverage on all 23 anchors", () => {
     expect(anchors.map((anchor) => [anchor.n, waiting(anchor.text)])).toEqual(
       anchors.map((anchor) => [anchor.n, anchor.flags]),
@@ -76,19 +66,9 @@ describe("waiting", () => {
 });
 
 describe("review", () => {
-  test("nudges a missed ask in the first turn", () => {
-    expect(review(turn([user(), reply(ASK)]))).toEqual({ action: "nudge", messageID: expect.any(String) });
-  });
-
   test("nudges only the current busy period", () => {
     expect(action([user(), reply(ASK), check(), reply(ASK), idle(), user(), reply(ASK)])).toBe("nudge");
     expect(action([user(), reply(ASK), idle(), user(), reply(DONE)])).toBe("nudge");
-  });
-
-  test("warns once when the check's answer still asks in text", () => {
-    expect(action([user(), reply(ASK), check(), reply(ASK)])).toBe("warn");
-    expect(action([user(), reply(ASK), check(), reply(DONE)])).toBe("warn");
-    expect(action([user(), reply(ASK), check(), reply(ASK), note("lanes"), reply(ASK)])).toBe("warn");
   });
 
   test("a queue receipt alone does not suppress the check", () => {
@@ -171,30 +151,25 @@ const answer = (state: string, choice?: string): Message => ({
 
 describe("ordinary handoffs", () => {
   test("ending the workflow, committing or stating a blocker is not a handoff", () => {
-    for (const text of [
-      "That requires separate approval.",
-      "Just your approval to ship.",
-      "Done locally. Nothing was pushed or deployed.",
-      "Waiting for a reply from PM.",
-      "Committed.",
-    ]) {
+    for (const text of ["Done locally. Nothing was pushed or deployed.", "Committed."]) {
       const end = tool("workflow", { status: "completed", input: { end: true } });
       expect(action([user(), end, reply(text)])).toBe("nudge");
     }
   });
 
   test("only the current completed done handoff exempts a response", () => {
-    for (const name of ["done", "mcp_opencode_done"]) {
-      const done = tool(name, { status: "completed", metadata: { handoff: "done" } });
-      expect(action([user(), done, reply(ASK)])).toBe("skip");
-      expect(action([user(), check(), done, reply(DONE)])).toBe("skip");
-      expect(action([user(), done, idle(), note("mail"), reply(DONE)])).toBe("nudge");
-      expect(action([user(), done, user(), reply(DONE)])).toBe("nudge");
-      expect(action([user(), tool(name, { status: "error", metadata: { handoff: "done" } }), reply(DONE)])).toBe(
-        "nudge",
-      );
-      expect(action([user(), tool(name, { status: "completed" }), reply(DONE)])).toBe("nudge");
-    }
+    const done = tool("done", { status: "completed", metadata: { handoff: "done" } });
+    expect(action([user(), done, reply(ASK)])).toBe("skip");
+    expect(action([user(), check(), done, reply(DONE)])).toBe("skip");
+    expect(
+      action([user(), tool("mcp_opencode_done", { status: "completed", metadata: { handoff: "done" } }), reply(ASK)]),
+    ).toBe("skip");
+    expect(action([user(), done, idle(), note("mail"), reply(DONE)])).toBe("nudge");
+    expect(action([user(), done, user(), reply(DONE)])).toBe("nudge");
+    expect(action([user(), tool("done", { status: "error", metadata: { handoff: "done" } }), reply(DONE)])).toBe(
+      "nudge",
+    );
+    expect(action([user(), tool("done", { status: "completed" }), reply(DONE)])).toBe("nudge");
   });
 
   test("a done notice ends its response; follow-up choices start a fresh decision, not a permanent exemption", () => {

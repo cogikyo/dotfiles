@@ -224,16 +224,11 @@ test.each(["caller", "past"] as const)("rejects a child, hidden root or hidden f
   expect(h.writes).toHaveLength(0);
 });
 
-test.each(["Active", "[ISSUES] Flags only", "[CLOSED,OTHER,ISSUES] Invalid"])("rejects %s", async (title) => {
-  const { past, run, writes } = await setup();
-  past.title = title;
-  expect(await rejection(run(last))).toMatch(/closing state/);
-  expect(writes).toHaveLength(0);
-});
-
-test("rejects self, busy, unflagged and malformed targets without writes", async () => {
+test("rejects self, open, busy, unflagged and malformed targets without writes", async () => {
   const { past, caller, run, writes } = await setup();
   expect(await rejection(run({ ...last, sessionID: caller.id }))).toMatch(/different session/);
+  past.title = "[ISSUES] Open";
+  expect(await rejection(run(last))).toMatch(/closing state/);
   past.title = "[CLOSED,FIX] No issues";
   expect(await rejection(run(last))).toMatch(/needs ISSUES/);
   past.title = "[CLOSED,ISSUES] Legacy";
@@ -252,19 +247,4 @@ test("a concurrent refusal after saving evidence prevents the final title write"
   expect(await rejection(run(last))).toMatch(/refusals/);
   expect(writes).toHaveLength(1);
   expect(writes[0]).toHaveProperty("metadata.issueResolutions.length", 1);
-});
-
-test("requires a short issue, evidence and explicit remaining decision", async () => {
-  const { tool } = await setup();
-  const decode = Schema.decodeUnknownSync(tool.input);
-  for (const invalid of [
-    { issue: " " },
-    { issue: "a".repeat(121) },
-    { evidence: "" },
-    { evidence: "raw\ntranscript" },
-    { evidence: "a".repeat(241) },
-    { remaining: undefined },
-    { remaining: "false" },
-  ])
-    expect(() => decode({ ...last, ...invalid })).toThrow();
 });

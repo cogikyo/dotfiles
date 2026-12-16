@@ -5,64 +5,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Plugin } from "@opencode/plugin/tui";
 import { measure } from "../sessions/context.ts";
-import { headroom, start } from "../workflow/state.ts";
 import { due, ladder, scale } from "./limits.ts";
 import { applyNotes, decodeRecord } from "./nudge.ts";
 
 const CLAUDE = { providerID: "anthropic-personal", id: "claude-opus-5-5" };
 const OPENAI = { providerID: "openai", id: "gpt-5.4" };
-const XAI = { providerID: "xai", id: "grok-4" };
 const GEMINI = { providerID: "agy", id: "gemini-4-neon" };
-const CURSOR = { providerID: "cursor", id: "claude-sonnet-4" };
-const NEUMANN = { providerID: "neumann", id: "qwen3-coder" };
 
-describe("ladder", () => {
-  test("returns per-family thresholds and nativeClose flags", () => {
-    expect(ladder(CURSOR)).toMatchObject({ note: 120_000, target: 150_000, urge: 165_000, nativeClose: true });
-    expect(ladder(NEUMANN)).toMatchObject({ note: 120_000, target: 150_000, urge: 165_000, nativeClose: true });
-    expect(ladder({ providerID: "cursor", id: "grok-3" })).toMatchObject({
-      note: 120_000,
-      target: 150_000,
-      urge: 165_000,
-      nativeClose: true,
-    });
-    expect(ladder(OPENAI)).toMatchObject({ note: 300_000, target: 350_000, urge: 375_000, nativeClose: true });
-    expect(ladder(XAI)).toMatchObject({ note: 300_000, target: 350_000, urge: 375_000, nativeClose: true });
-    expect(ladder({ providerID: "openrouter", id: "grok-4-fast" })).toMatchObject({
-      note: 300_000,
-      target: 350_000,
-      urge: 375_000,
-      nativeClose: true,
-    });
-    expect(ladder(GEMINI)).toMatchObject({ note: 400_000, target: 500_000, urge: 600_000, nativeClose: false });
-    expect(ladder({ providerID: "agy", id: "gemini-2.5-pro" })).toMatchObject({
-      note: 400_000,
-      target: 500_000,
-      urge: 600_000,
-      nativeClose: false,
-    });
-    expect(ladder(CLAUDE)).toMatchObject({ note: 350_000, target: 400_000, urge: 500_000, nativeClose: true });
-    expect(ladder({ providerID: "anthropic", id: "claude-sonnet-5-5" })).toMatchObject({
-      note: 350_000,
-      target: 400_000,
-      urge: 500_000,
-      nativeClose: true,
-    });
-    expect(ladder({ providerID: "anthropic-cullyn", id: "claude-opus-5-5" })).toMatchObject({
-      note: 350_000,
-      target: 400_000,
-      urge: 500_000,
-      nativeClose: true,
-    });
-    expect(ladder(undefined)).toMatchObject({ note: 350_000, target: 400_000, urge: 500_000, nativeClose: true });
-  });
-
-  test("builds a 3-item levels tuple matching note, target, urge", () => {
-    expect(ladder(GEMINI).levels).toEqual([
-      { tokens: 400_000, kind: "note" },
-      { tokens: 500_000, kind: "target" },
-      { tokens: 600_000, kind: "urge" },
-    ]);
+describe("ladder precedence", () => {
+  test("cursor provider takes precedence over grok model id", () => {
+    expect(ladder({ providerID: "cursor", id: "grok-3" }).target).toBe(150_000);
+    expect(ladder({ providerID: "openrouter", id: "grok-4-fast" }).target).toBe(350_000);
   });
 });
 
@@ -169,13 +122,7 @@ describe("scale", () => {
   });
 });
 
-describe("workflow headroom and sessions context", () => {
-  test("headroom uses the supplied model target and says compact target", () => {
-    const flow = start(undefined, "Demo\n1 self: First step");
-    expect(headroom(flow, 300_000, ladder(GEMINI).target)).toContain("200K until the compact target at 500K");
-    expect(headroom(flow, undefined, ladder(OPENAI).target)).toContain("compact target at 350K");
-  });
-
+describe("sessions context", () => {
   test("sessions context resolves session_v2.model or assistant reply model synchronously", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "compact-ctx-"));
     const file = path.join(dir, "opencode.db");

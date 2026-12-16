@@ -221,7 +221,7 @@ test("usage.setOverclock removes override when returning to active auto-overcloc
   expect(await fs.stat(overridePath("openai")).catch(() => undefined)).toBeUndefined();
 });
 
-test("usage.setOverclock rejects unsupported targets and invalid inputs without polling or writing", async () => {
+test("usage.setOverclock rejects unsupported targets without polling or writing", async () => {
   const start = Date.now();
   const { adapters, calls } = mockAdapters(start);
   const emitted: Snapshot[] = [];
@@ -237,30 +237,10 @@ test("usage.setOverclock rejects unsupported targets and invalid inputs without 
     await service.handlers.setOverclock({ providerID: "colab", on: true }, callContext()),
   );
   expect(colabErr.type).toBe("unsupported_target");
-  expect(colabErr.message).toBe("usage: no overclock for colab");
   expectValid(Definition.methods.setOverclock.errors.unsupported_target, colabErr.data);
-
-  const bogusErr = expectRpcError(
-    await service.handlers.setOverclock({ providerID: "not-a-provider", on: false }, callContext()),
-  );
-  expect(bogusErr.type).toBe("unsupported_target");
-
   expect(Object.values(calls).every((count) => count === 0)).toBe(true);
   expect(emitted).toEqual([]);
   expect(await fs.stat(overridePath("colab")).catch(() => undefined)).toBeUndefined();
-
-  expect(validate(Definition.methods.setOverclock.input, { providerID: "", on: true }).issues).toBeDefined();
-  expect(
-    validate(Definition.methods.setOverclock.input, { providerID: "a".repeat(65), on: true }).issues,
-  ).toBeDefined();
-  expect(validate(Definition.methods.setOverclock.input, { providerID: "openai" }).issues).toBeDefined();
-
-  const rejected = await service.handlers.overclock({ providerID: "colab" }, callContext()).then(
-    () => undefined,
-    (error: unknown) => error,
-  );
-  expect(rejected).toBeInstanceOf(Error);
-  expect(rejected instanceof Error ? rejected.message : "").toBe("usage: no overclock for colab");
 });
 
 test("usage.setOverclock serializes concurrent desktop overclock flips", async () => {

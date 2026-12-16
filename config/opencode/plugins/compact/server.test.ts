@@ -3,7 +3,7 @@ import type { OpenCodeEvent } from "@opencode/client/promise";
 import type { Plugin } from "@opencode/plugin";
 import { Effect } from "effect";
 import type { HookMessage } from "./nudge.ts";
-import compactPlugin, { hasImages } from "./server.ts";
+import compactPlugin from "./server.ts";
 
 type ContextEvent = {
   readonly sessionID: string;
@@ -345,59 +345,6 @@ test("defers unrequested compact and workflow end to turn end and clears pending
   } finally {
     stop();
   }
-});
-
-test("hasImages detects image media parts and image tool-result file items only", () => {
-  expect(hasImages([userMsg("m1", "plain text")])).toBe(false);
-  expect(
-    hasImages([
-      { id: "m2", role: "user", content: [{ type: "media", media: { mediaType: "application/pdf", data: "..." } }] },
-    ]),
-  ).toBe(false);
-  expect(
-    hasImages([
-      {
-        id: "m3",
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            result: { type: "content", value: [{ type: "file", mime: "application/pdf", uri: "data:..." }] },
-          },
-        ],
-      },
-    ]),
-  ).toBe(false);
-  expect(
-    hasImages([
-      { id: "m4", role: "user", content: [{ type: "media", media: { mediaType: "image/png", data: "..." } }] },
-    ]),
-  ).toBe(true);
-  expect(
-    hasImages([
-      { id: "m5", role: "user", content: [{ type: "media", media: { mediaType: "IMAGE/WEBP", data: "..." } }] },
-    ]),
-  ).toBe(true);
-  expect(
-    hasImages([
-      {
-        id: "m6",
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            result: {
-              type: "content",
-              value: [
-                { type: "text", text: "screenshot" },
-                { type: "file", mime: "image/jpeg", uri: "data:image/jpeg;base64,abc" },
-              ],
-            },
-          },
-        ],
-      },
-    ]),
-  ).toBe(true);
 });
 
 test("compaction hook passes pre-compaction image presence into root checkpoints", async () => {

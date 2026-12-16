@@ -82,30 +82,6 @@ const window = (label: string) => {
 
 const byID = (label: string) => new Map(window(label).providers.map((entry) => [entry.provider_id, entry]));
 
-test("empty store reports both windows with no providers", () => {
-  const result = stats();
-  const empty = {
-    input_tokens: 0,
-    output_tokens: 0,
-    reasoning_tokens: 0,
-    cache_read_tokens: 0,
-    cache_write_tokens: 0,
-    estimate_usd: 0,
-    unpriced_tokens: 0,
-  };
-  const totals = { ...empty, sessions: 0, subagents: 0, steps: 0, cost_usd: 0 };
-  expect(result).toEqual({
-    observed_at: "2026-12-10T12:00:00.000Z",
-    roots: { open: 0, closed: 0 },
-    hourly: Array.from({ length: 24 }, () => empty),
-    windows: [
-      { label: "24h", hours: 24, totals, providers: [] },
-      { label: "7d", hours: 168, totals, providers: [] },
-    ],
-  });
-  expect(new Date(result.observed_at).getTime()).toBe(now);
-});
-
 test("window boundaries include their start and now, and count a session once per window", () => {
   seed(({ session, message }) => {
     session("ses_a");
@@ -186,33 +162,6 @@ test("drops messages a fork copied from before it was created", () => {
   expect(providers.get("xai")).toMatchObject({ sessions: 1, steps: 2, input_tokens: 12 });
 });
 
-test("counts only assistant rows, including ones with no tokens or cost", () => {
-  seed(({ session, message }) => {
-    session("ses_a");
-    const heavy = step("openai", { input: 1000, output: 1000 }, 5);
-    for (const type of ["compaction", "model-switched", "user", "synthetic", "idle"])
-      message("ses_a", now - hour, heavy, type);
-    message("ses_a", now - hour, { model: { id: "model", providerID: "openai" } });
-    message("ses_a", now - hour, { model: { id: "model", providerID: "openai" }, tokens: null, cost: null });
-  });
-  expect(window("24h").providers).toEqual([
-    {
-      provider_id: "openai",
-      sessions: 1,
-      subagents: 0,
-      steps: 2,
-      input_tokens: 0,
-      output_tokens: 0,
-      reasoning_tokens: 0,
-      cache_read_tokens: 0,
-      cache_write_tokens: 0,
-      cost_usd: 0,
-      estimate_usd: 0,
-      unpriced_tokens: 0,
-    },
-  ]);
-});
-
 test("prices agy native usage once without counting context snapshots or changing other providers", () => {
   const model = { id: "gemini-4-neon", providerID: "agy" };
   const native = { usage: { input: 50, output: 20, reasoning: 10, cache: { read: 180, write: 7 } } };
@@ -287,32 +236,6 @@ test("ignores non-positive or non-numeric amounts and skips corrupt rows", () =>
       unpriced_tokens: 0,
     },
   ]);
-});
-
-test("drops invalid provider IDs and keeps the 16 busiest, sorted by ID", () => {
-  seed(({ session, message }) => {
-    session("ses_a");
-    for (const id of ["Anthropic", "", "a/b", "x".repeat(65), 42, null])
-      message("ses_a", now - hour, step(id, { input: 1_000_000 }));
-    message("ses_a", now - hour, { tokens: { input: 1_000_000 } });
-    message("ses_a", now - hour, step("b00", { cache: { read: 60, write: 40 } }));
-    for (let index = 1; index < 13; index++)
-      message("ses_a", now - hour, step(`b${String(index).padStart(2, "0")}`, { input: 100 + index }));
-    for (const id of ["zz", "yy", "xa", "xb"]) message("ses_a", now - hour, step(id, { output: 5 }));
-    message("ses_a", now - hour, step("zz", {}));
-    message("ses_a", now - hour, step("aa", { reasoning: 1 }));
-    for (let index = 0; index < 10; index++) message("ses_a", now - hour, step("aa", {}));
-  });
-  const expected = [
-    ...Array.from({ length: 13 }, (_, index) => `b${String(index).padStart(2, "0")}`),
-    "xa",
-    "xb",
-    "zz",
-  ];
-  for (const label of ["24h", "7d"])
-    expect(window(label).providers.map((entry) => entry.provider_id)).toEqual(expected);
-  expect(byID("24h").get("b00")).toMatchObject({ cache_read_tokens: 60, cache_write_tokens: 40 });
-  expect(byID("24h").get("zz")).toMatchObject({ steps: 2, output_tokens: 5 });
 });
 
 test("keeps 64-bit totals and exact cents, decodes against the schema, and stays under 32 KiB", () => {

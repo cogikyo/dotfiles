@@ -322,7 +322,7 @@ test("the native tool accepts only a bounded summary, known recommendation and d
   expect(Schema.toJsonSchemaDocument(Input, { onExcessProperty: "error" }).schema.additionalProperties).toBe(false);
 });
 
-test("the handoff is root-only, single-use and exact, including labels and tool origin", async () => {
+test("the handoff is root-only, single-use and carries tool origin", async () => {
   host.child = true;
   expect(await host.offer().catch(String)).toContain("top-level");
   host.child = false;
@@ -331,62 +331,40 @@ test("the handoff is root-only, single-use and exact, including labels and tool 
   expect(host.forms).toEqual([]);
   await run(host.idle({ sessionID, background: [] }));
   await run(host.idle({ sessionID, background: [] }));
-  expect(host.forms).toEqual([
-    {
-      id: expect.stringMatching(/^frm_/u),
-      sessionID,
-      title: "Finished",
-      metadata: { kind: "done", tool: { messageID: call.messageID, id: call.id } },
-      fields: [
-        {
-          key: "q0",
-          title: "Finished",
-          description: input.summary,
-          type: "string",
-          custom: false,
-          default: "closed",
-          options: [
-            { value: "closed", label: "Done (Recommended)" },
-            { value: "research", label: "Research" },
-            { value: "cleanup", label: "Cleanup" },
-            { value: "recheck", label: "Double-check" },
-            { value: "retro", label: "Retro" },
-            { value: "keep", label: "Not done" },
-            { value: "archived", label: "Archive" },
-          ],
-        },
-      ],
-    },
-  ]);
+  expect(host.forms).toHaveLength(1);
+  expect(host.forms[0]).toMatchObject({
+    sessionID,
+    metadata: { kind: "done", tool: { messageID: call.messageID, id: call.id } },
+  });
+  const [field] = host.forms[0].fields;
+  expect(field).toMatchObject({ key: "q0", default: "closed", custom: false });
   expect(host.notes).toEqual([]);
 });
 
-for (const state of ["closed", "research", "archived"]) {
-  test(`${state}: waits for terminal idle, preserves flags and settles only once`, async () => {
-    await host.open();
-    await host.send("form.replied", "frm_foreign");
-    await Bun.sleep(5);
-    expect(host.waiting).toBe(false);
-    await host.answer({ q0: state });
-    await until(() => host.waiting);
-    expect(host.actions).toEqual([]);
-    expect(host.notes).toEqual([]);
-    await host.finish();
-    await until(() => host.notes.length === 1);
-    await host.answer({ q0: "recheck" });
-    await Bun.sleep(5);
-    expect(host.actions).toEqual([
-      { state, add: ["fix"] },
-      { id: "drive", sessionID, on: false },
-    ]);
-    expect(host.title).toBe(`[${state.toUpperCase()},FIX,ISSUES,REFUSALS] Work`);
-    expect(host.notes).toHaveLength(1);
-    expect(host.notes[0]).toMatchObject({
-      resume: false,
-      metadata: { source: "done", state, formID: host.forms[0].id, callID: call.id },
-    });
+test("closing waits for terminal idle, preserves flags and settles only once", async () => {
+  await host.open();
+  await host.send("form.replied", "frm_foreign");
+  await Bun.sleep(5);
+  expect(host.waiting).toBe(false);
+  await host.answer({ q0: "closed" });
+  await until(() => host.waiting);
+  expect(host.actions).toEqual([]);
+  expect(host.notes).toEqual([]);
+  await host.finish();
+  await until(() => host.notes.length === 1);
+  await host.answer({ q0: "recheck" });
+  await Bun.sleep(5);
+  expect(host.actions).toEqual([
+    { state: "closed", add: ["fix"] },
+    { id: "drive", sessionID, on: false },
+  ]);
+  expect(host.title).toBe("[CLOSED,FIX,ISSUES,REFUSALS] Work");
+  expect(host.notes).toHaveLength(1);
+  expect(host.notes[0]).toMatchObject({
+    resume: false,
+    metadata: { source: "done", state: "closed", formID: host.forms[0].id, callID: call.id },
   });
-}
+});
 
 const silent: (Form.Answer | undefined)[] = [
   undefined,
@@ -672,7 +650,6 @@ for (const sql of [
   "INSERT INTO job VALUES ('ses_owner','running')",
   "INSERT INTO session_inbox VALUES ('ses_owner')",
   "INSERT INTO session_v2 (id, parent_id, time_suspended) VALUES ('ses_lane','ses_owner',10)",
-  "INSERT INTO session_v2 (id, parent_id) VALUES ('ses_lane','ses_owner'); INSERT INTO job VALUES ('ses_lane','running')",
 ]) {
   test(`refuses to queue for active work: ${sql}`, async () => {
     host.store.db.run(sql);

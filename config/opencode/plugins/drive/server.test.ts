@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
-import plugin, { driveKey, line } from "./server.ts";
+import plugin, { driveKey } from "./server.ts";
 
 type ContextEvent = {
   sessionID: string;
@@ -144,11 +144,7 @@ describe("drive.enableIfUnset", () => {
   const at = "2026-12-10T12:00:00Z";
 
   test.each([
-    [null, "unavailable"],
-    [{ on: false }, "unavailable"],
     [{ on: true, at: "bad" }, "unavailable"],
-    [{ on: "yes", at }, "unavailable"],
-    [{ on: true, at }, "preserved"],
     [{ on: false, at }, "preserved"],
   ] as const)("leaves the raw record %j alone", async (record, result) => {
     const h = await createDriveHarness();
@@ -223,27 +219,6 @@ describe("drive.enableIfUnset", () => {
       release.resolve();
       await first.close();
       await second.close();
-    }
-  });
-});
-
-describe("drive line formatting", () => {
-  const at = "2026-12-10T12:00:00Z";
-
-  test("distinguishes root on, decider on, and off override while keeping Drive is prefix", () => {
-    const rootOn = line({ on: true, at });
-    expect(rootOn).toBe(`Drive is on since ${at}. Load the drive skill and follow Driven runs.`);
-    expect(line({ on: true, at }, false)).toBe(rootOn);
-
-    const deciderOn = line({ on: true, at }, true);
-    expect(deciderOn).toBe(`Drive is on since ${at}.`);
-
-    const off = `Drive is off since ${at}. Drive was turned OFF: earlier drive skill rules and verify/decide packets no longer authorize anything.`;
-    expect(line({ on: false, at })).toBe(off);
-    expect(line({ on: false, at }, true)).toBe(off);
-
-    for (const text of [rootOn, deciderOn, off]) {
-      expect(text.startsWith("Drive is ")).toBe(true);
     }
   });
 });

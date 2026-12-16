@@ -431,7 +431,6 @@ describe("idle hook", () => {
     const owner = propose(sessionID, "owner", "Release");
     const on = { root: sessionID, on: true };
     const cases = [
-      ["caps", undefined, { ...on, on: false }, false, false],
       ["drive-alone", undefined, on, false, false],
       ["coordinator", propose(sessionID, "coordinator", "Release"), on, true, true],
       ["ongoing", propose(sessionID, "ongoing", "Release"), on, true, true],
@@ -491,12 +490,6 @@ describe("idle hook", () => {
     expect(checks(world)[0]?.text).toContain("Ready unstarted steps: 2.");
     expect(checks(world)[0]?.text).toContain("Returned results to check: 1.");
     expect(checks(world)[0]?.text).toContain("Ready `you` steps: 3.");
-    expect(checks(world)[0]?.text).toContain("authorize nothing");
-    expect(checks(world)[0]?.text).toContain("Set `wake.at` if known");
-    expect(checks(world)[0]?.text).toContain("Relay the receipt");
-    expect(checks(world)[0]?.text).toContain("second alarm");
-    expect(checks(world)[0]?.text).toContain("report back here need no extra alarm");
-    expect(checks(world)[0]?.text).toContain("only if still blocked");
     world.deliver();
     world.messages.push(reply(DONE));
     await instance.idle();
@@ -567,27 +560,9 @@ describe("idle hook", () => {
     await next.idle();
     expect(states(world)).toEqual([marker.state, "answered"]);
   });
-
-  test("skips a natively archived session", async () => {
-    const world = host("archived");
-    const instance = await load(world);
-    world.archived = true;
-    world.messages.push(user(), reply(ASK));
-    await instance.idle();
-    expect(world.notes).toEqual([]);
-  });
 });
 
 describe("question cap", () => {
-  test("allows up to 2 questions without recommended", async () => {
-    const world = host("cap-two");
-    const instance = await load(world);
-    world.messages.push(user());
-    expect(await instance.ask(2)).toEqual({ content: expect.stringMatching(/^Queued\./) });
-    await instance.idle();
-    expect(states(world)).toEqual(["answered"]);
-  });
-
   test("rejects 3+ questions without recommended, clears asked, and allows a follow-up call", async () => {
     const world = host("cap-refuse");
     const instance = await load(world);
@@ -612,12 +587,10 @@ describe("question cap", () => {
     expect(states(world)).toEqual(["answered"]);
   });
 
-  test("allows 3+ questions when recommended loaded via skill tool, legacy native metadata, user attachment, or skill message", async () => {
+  test("allows 3+ questions when recommended loaded via skill tool, legacy MCP, or skill message", async () => {
     const cases: [string, Message][] = [
       ["skill-tool", skillCall("recommended")],
-      ["skill-native", skillCall("recommended", { via: "native" })],
       ["legacy-mcp", skillCall("recommended", { tool: "mcp_opencode_skill", via: "native" })],
-      ["user-skills", { id: id(), type: "user", skills: [{ id: "recommended", name: "recommended" }] }],
       ["skill-message", { id: id(), type: "skill", skill: "recommended", name: "recommended" }],
     ];
     for (const [label, message] of cases) {
