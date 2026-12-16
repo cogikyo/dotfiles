@@ -2,6 +2,7 @@ import type { OpenCodeEvent, SessionExecutionFailed } from "@opencode/client/pro
 import { Plugin } from "@opencode/plugin";
 import { Effect, Fiber, Schema } from "effect";
 import { located } from "../mail/store.ts";
+import { api as openai } from "../openai/rpc.ts";
 import { Failure, forms, free, inspect, started } from "./guard.ts";
 
 const types = ["session.execution.failed", "credential.switched", "session.step.ended"] as const;
@@ -90,13 +91,10 @@ async function check({ owner, file, source }: Run, entry: Incident): Promise<Tar
   if (await free(listener.ctx, entry.sessionID)) return { listener, entry, modelID: row.modelID };
 }
 
-async function probe({ listener: { ctx, signal }, modelID }: Target) {
+async function probe({ listener: { ctx, signal }, entry, modelID }: Target) {
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
-  const result = await ctx.experimental.generate.text(
-    { model: { providerID: "openai", id: modelID }, prompt: "Reply with OK only." },
-    { signal: timeout },
-  );
-  return !timeout.aborted && /^ok[.!]?$/iu.test(result.text.trim());
+  const result = await ctx.rpc(openai).probe({ sessionID: entry.sessionID, modelID }, { signal: timeout });
+  return !timeout.aborted && /^ok[.!]?$/iu.test(result.trim());
 }
 
 async function verify(run: Run, group: Target[], switched: number, login: boolean) {

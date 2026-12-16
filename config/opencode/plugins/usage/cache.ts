@@ -7,6 +7,7 @@ import { num, record, str, type NoteKind, type ProviderUsage, type Resets, type 
 
 export type CachedProviderUsage = {
   fetchedAt?: number;
+  failedAt?: number;
   account?: string | null;
   backoffUntil?: number;
   usage?: ProviderUsage;
@@ -21,7 +22,10 @@ export type CachedUsageWindow = UsageWindow & {
 
 export type ProviderCacheView = {
   fetchedAt?: number;
+  failedAt?: number;
   ageMS?: number;
+  account?: string | null;
+  codex?: ProviderUsage["codex"];
   windows: CachedUsageWindow[];
   resets?: Resets;
   issue?: ProviderCacheIssue;
@@ -40,11 +44,19 @@ function isNoteKind(value: unknown): value is NoteKind {
 
 const Cache = Schema.Struct({
   fetchedAt: Schema.optional(Schema.Finite),
+  failedAt: Schema.optional(Schema.Finite),
   account: Schema.optional(Schema.NullOr(Schema.NonEmptyString)),
   backoffUntil: Schema.optional(Schema.Finite),
   usage: Schema.optional(
     Usage.mapFields((fields) => ({
       ...fields,
+      codex: Schema.optional(
+        Schema.Struct({
+          balance: Schema.optional(Schema.Finite),
+          blockedUntil: Schema.optional(Schema.Finite),
+          extra: fields.windows,
+        }),
+      ),
       note: Schema.optional(Schema.Unknown),
       noteKind: Schema.optional(Schema.Unknown),
     })),
@@ -82,20 +94,24 @@ export async function inspectProviderCache(
   }
   if (!cache) return unknownCache("missing");
 
-  const { fetchedAt, error } = cache;
+  const { fetchedAt, error, account } = cache;
   if (fetchedAt !== undefined && (fetchedAt < 0 || fetchedAt > now + MAX_FUTURE_SKEW_MS)) {
     return unknownCache("malformed");
   }
   if (error === "") return unknownCache("malformed");
 
-  const windows = inspectWindows(cache.usage?.windows ?? [], fetchedAt, now);
+  const { windows: raw = [], codex, resets } = cache.usage ?? {};
+  const windows = inspectWindows(raw, fetchedAt, now);
   if (!windows) return unknownCache("malformed");
 
   const view = {
     fetchedAt,
+    failedAt: cache.failedAt,
     ageMS: cacheAgeMS(fetchedAt, now),
+    account,
+    codex,
     windows,
-    resets: cache.usage?.resets,
+    resets,
   } satisfies ProviderCacheView;
   const issue = cacheIssue(view, error, staleAfterMS, now);
   return issue ? { ...view, issue } : view;
@@ -135,7 +151,7 @@ function inspectWindow(window: UsageWindow, fetchedAt: number | undefined, now: 
   if (!WINDOW_LABEL.test(label)) return undefined;
   if (usedPercent !== undefined && (usedPercent < 0 || usedPercent > 100)) return undefined;
 
-  if (window.resetAt === undefined) return { label, usedPercent, units, postReset: false };
+  if (window.resetAt === undefined) return { label, usedPercent, period: window.period, units, postReset: false };
   const resetMS = Date.parse(window.resetAt);
   if (!Number.isFinite(resetMS)) return undefined;
   const postReset = resetMS <= now && (fetchedAt === undefined || fetchedAt <= resetMS);

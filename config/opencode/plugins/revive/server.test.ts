@@ -146,6 +146,12 @@ function harness() {
       rpc: () => ({
         state: flow,
         get: async () => (state.goal ? { status: "paused" } : null),
+        probe: async (input: unknown, { signal }: { signal: AbortSignal }) => {
+          probes.push(input);
+          const text = await state.generate();
+          signal.throwIfAborted();
+          return text;
+        },
       }),
       permission: { list: async () => (state.permission || state.inspect(directory) ? [{}] : []) },
       session: {
@@ -159,16 +165,6 @@ function harness() {
           sent.push(input);
           state.deliver();
           if (state.crash) throw new Error("unknown delivery");
-        },
-      },
-      experimental: {
-        generate: {
-          text: async (input: unknown, { signal }: { signal: AbortSignal }) => {
-            probes.push(input);
-            const text = await state.generate();
-            signal.throwIfAborted();
-            return { text };
-          },
         },
       },
     } as unknown as Plugin.Context;
@@ -197,7 +193,7 @@ afterEach(async () => {
   await h.cleanup();
 });
 
-test("one stateless check, one continuation per failure across locations and duplicate events", async () => {
+test("one guarded check, one continuation per failure across locations and duplicate events", async () => {
   h.state.workflow = "Build\n1 self: Fix: implement changes";
   const other = h.connect("/other");
   const duplicate = h.connect();
@@ -211,7 +207,7 @@ test("one stateless check, one continuation per failure across locations and dup
   await h.receive(a);
   await h.receive(login(22));
   expect(h.state.errors).toBe(0);
-  expect(h.probes).toEqual([{ model: { providerID: "openai", id: model.id }, prompt: "Reply with OK only." }]);
+  expect(h.probes).toEqual([{ sessionID: root, modelID: model.id }]);
   expect(h.sent.map((item) => item.sessionID)).toEqual([root, "ses_second"]);
   expect(h.sent[0]).toMatchObject({
     id: "msg_revive_msg_ses_root_5",
@@ -377,12 +373,10 @@ test("probe the incident model, once per model, without variant", async () => {
   await h.receive(h.fail("ses_second"));
   h.state.generate = async () => "Ok!";
   await h.receive(login());
-  expect(h.probes).toEqual(
-    ["another", model.id].map((id) => ({
-      model: { providerID: "openai", id },
-      prompt: "Reply with OK only.",
-    })),
-  );
+  expect(h.probes).toEqual([
+    { sessionID: root, modelID: "another" },
+    { sessionID: "ses_second", modelID: model.id },
+  ]);
   expect(h.sent).toHaveLength(2);
 });
 

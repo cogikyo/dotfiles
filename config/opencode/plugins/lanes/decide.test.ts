@@ -502,6 +502,11 @@ describe("lanes/server verify/decide injection", () => {
     };
     const host = await mount(world);
     try {
+      await writeProviderCache("openai", {
+        account: scenario,
+        fetchedAt: Date.now(),
+        usage: { id: "openai", label: "OpenAI", windows: [{ label: "W", usedPercent: 20 }] },
+      });
       const input = { agent: child.agent, description: "build", prompt: "delta", step: 1, lane: "builder" };
       await host.call({ ...input, fallback: [neon.id] });
       expect(child.metadata).toEqual({ lane: input.lane, laneFallback: [neon.id] });
@@ -522,6 +527,7 @@ describe("lanes/server verify/decide injection", () => {
         return;
       }
       await writeProviderCache("openai", {
+        account: scenario,
         fetchedAt: Date.now(),
         usage: { id: "openai", label: "OpenAI", windows: [{ label: "W", usedPercent: 100 }] },
       });

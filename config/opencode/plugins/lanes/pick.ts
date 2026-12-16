@@ -4,6 +4,7 @@ import { mains, ranked, reopens, staleAfter, survey } from "../anthropic/pool.ts
 import { Model } from "@opencode/schema/model";
 import { Schema } from "effect";
 import { opened } from "../mail/store.ts";
+import { survey as codex } from "../openai/pool.ts";
 import { missing } from "../sessions/model.ts";
 import { picks, pool } from "../sessions/picks.ts";
 import { inspectProviderCache, type ProviderCacheView } from "../usage/cache.ts";
@@ -171,12 +172,23 @@ function cursor(ref: Ref) {
   return windowed(usageProviders.cursor, ref, [window], window);
 }
 
+async function openai(ref: Ref): Promise<Reading> {
+  const list = (await codex()).filter((account) => account !== undefined);
+  const [best] = list.filter((account) => account.open).toSorted((a, b) => b.left - a.left);
+  if (!best) {
+    const reset = earliest(list);
+    return { ref, spent: `no OpenAI login has confirmed headroom${resetting(reset)}`, reset, notes: [] };
+  }
+  const { label, left, tightest } = best;
+  return { ref, room: { label: `${label} ${tightest.label}`, left, reset: tightest.reset }, notes: [] };
+}
+
 const readers: Partial<Record<string, (ref: Ref) => Promise<Reading>>> = {
   [pool]: claude,
   [usageProviders.cursor.id]: cursor,
   [usageProviders.agy.id]: (ref) => windowed(usageProviders.agy, ref, ["H", "W"]),
   [usageProviders.xai.id]: (ref) => windowed(usageProviders.xai, ref, ["W"]),
-  [usageProviders.openai.id]: (ref) => windowed(usageProviders.openai, ref, []),
+  [usageProviders.openai.id]: openai,
   [usageProviders.opencodeGo.id]: (ref) => windowed(usageProviders.opencodeGo, ref, []),
 };
 

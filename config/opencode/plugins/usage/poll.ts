@@ -77,12 +77,14 @@ function shouldFetch(adapter: ProviderAdapter, cache: CachedProviderUsage) {
 }
 
 async function recordError(adapter: ProviderAdapter, previous: CachedProviderUsage, error: string) {
+  const now = Date.now();
   const cache = {
-    fetchedAt: previous.fetchedAt ?? (adapter.account ? Date.now() : undefined),
+    fetchedAt: previous.fetchedAt ?? (adapter.account ? now : undefined),
+    failedAt: adapter.account ? now : undefined,
     account: adapter.account,
     usage: previous.usage,
     error,
-    backoffUntil: Date.now() + (error === "429" ? adapter.poll.rateLimitBackoffMS : adapter.poll.errorBackoffMS),
+    backoffUntil: now + (error === "429" ? adapter.poll.rateLimitBackoffMS : adapter.poll.errorBackoffMS),
   } satisfies CachedProviderUsage;
 
   await writeProviderCache(adapter.id, cache).catch(() => undefined);
@@ -122,6 +124,7 @@ function cleanUsage(usage: ProviderUsage): ProviderUsage {
     id: usage.id,
     label: usage.label,
     windows: usage.windows,
+    codex: usage.codex,
     resets: usage.resets,
     note: usage.note,
     noteKind: usage.noteKind,

@@ -86,6 +86,7 @@ function insertPark(id: string, title: string, wake: object, resume = false) {
 
 async function seedOpenUsage(now: number) {
   await writeProviderCache("openai", {
+    account: "council",
     fetchedAt: now,
     usage: {
       id: "openai",

@@ -28,7 +28,9 @@ A resume ignores the card and defaults to the session's actual model, else its l
 With none, the resume fails.
 
 Before a launch or idle resume, `lanes/pick.ts` checks the usage cache for Claude accounts, Cursor, Gemini, xAI, OpenAI, and OpenCode Go.
-A pool is capped when a fresh window reads 100% and has not reset; missing, stale, or unusable usage counts as open and adds a note.
+OpenAI needs at least one login with fresh, usable headroom below [the 95% cut](#openai-guard).
+The picker checks Cogikyo and Trend, including live readings newer than the cache, and reports the most room left after reservations for requests in flight.
+For other providers, a fresh window at 100% caps the pool until reset; missing, stale, or unusable usage counts as open and adds a note.
 Cursor's `composer-*`, `grok-*`, `auto`, and `default` use its `C` window, and other models use `O`.
 Gemini checks its 5-hour `H` and weekly `W` windows, and xAI checks its credit window `W` and monthly window `M`.
 The launch note shows the tightest window's headroom and reset time.
@@ -351,6 +353,12 @@ It writes only if the key is still absent.
 `usage_status` only reads the local cache and reports capacity, freshness, reset timing, and burn projections.
 `usage/tui.tsx` prepends root-session usage rows to `sidebar.content`; left-click a provider heading to refresh it.
 OpenAI and OpenCode Go use V2 integration credentials, Anthropic uses the fixed Claude directories, and xAI uses Grok CLI auth.
+OpenAI stores Cogikyo in `openai.json` and the connection labeled `OpenAI [Trend]` in `openai-trend.json`.
+Each cache ties the windows, extra metered limits, credit balance and limit signals from `wham/usage` to one ChatGPT account.
+Cogikyo reports a weekly `W` window only, while Trend needs both a 5-hour `H` window and a weekly `W` window.
+Only exact 5-hour and weekly durations count as `H` and `W`; a window of any other length shows as `S<seconds>` and still counts toward the guard's cut.
+The sidebar shows readings above 100% as 100%.
+The [OpenAI guard](#openai-guard) checks that identity before using the cache.
 xAI's `G` row is the X Grok Bot window's weekly usage, read through `grok-bot/bot.ts --pool x pools --json`.
 `G` shows `--` while that window is down or unresponsive, and appears only when the Grok CLI billing reads.
 Gemini's `C` row is the Colab provider, drawn under Gemini: it reads `skills/domains/colab/job.sh colab usage` and fills as units are spent against the 1,000-unit monthly grant, showing remaining units and rate in place of a reset time.
@@ -429,6 +437,34 @@ An overclocked heading gets a flame glyph and its name in the theme's error colo
 Only the server writes overrides, through the `overclock` RPC method, one file per provider at `overclock/<provider>.json` in the cache directory, as `{ "on": true, "until": "<ISO time>" }`; expired files are ignored.
 While any provider is overclocked, each session request gets one system line naming them by launch name, with `claude` in place of the Anthropic accounts when all are on.
 `usage_status` reports each provider's overclock state and whether it is automatic or manual.
+
+## OpenAI guard
+
+`openai/index.ts` checks every `openai` session request, including children, compaction, titles and transient generation.
+`providers.openai.settings` in `opencode.json` forces HTTP because WebSockets skip the guard, and sets `baseURL` to `codex-guard://openai`.
+Only the request hook replaces this address with the Codex endpoint, so a missing guard leaves requests without a network route.
+The guard restores zstd compression, which the host otherwise skips for configured URLs.
+Stateless generation bypasses session hooks, so `image_generate` and `classify` fail closed on `openai`.
+`revive` uses the guard's `probe` RPC to check the incident model without session history.
+
+The guard checks `ChatGPT-Account-Id`, or the active connection when the header is absent.
+It rechecks missing, incomplete, mismatched, stale, errored or reset usage with a GET to `wham/usage` and a 3-second timeout.
+When another response invalidates the login during that read, waiting requests share one retry.
+An unknown result, or a retry that is also invalidated, closes the login.
+Any window at 95%, a quota error or a spend restriction also closes it.
+A falling credit balance blocks the login until reset, even when a colleague spent the credits on a shared workspace.
+An ordinary 429 or 402 without a quota signal requires a new usage read instead.
+Holding purchased credits or banked resets does not give a login more room.
+The guard activates a replacement only when leaving a closed login and sets both the bearer token and account header from the same login.
+With no usable login, it returns a local quota error for [recovery](#quota-recovery).
+
+Server locations share the highest readings seen for each account until reset, including Codex response headers and `codex.rate_limits` events.
+A reset time that moves forward by more than a minute starts a new window, so a banked reset can lower usage immediately.
+Each in-flight request reserves one percentage point until its response stream ends.
+The margin is an estimate: a large request already running, delayed usage reports or other clients can still push usage into paid credits.
+Overclock does not bypass the guard.
+Look for `openai: guard blocked` and `openai: account switched` in the server log.
+`openai: usage changed` reports the window, used percentage and change in points for a primary response.
 
 ## Anthropic
 
@@ -936,20 +972,21 @@ Each window keeps at most the 16 providers with the most tokens, sorted by ID.
 
 ### Quota recovery
 
-After [Claude account failover](anthropic/README.md#usage-caps-and-failover), `sessions/recovery.ts` handles confirmed rate and usage limits on primary Collab and child requests.
+After [Claude account failover](anthropic/README.md#usage-caps-and-failover) or [OpenAI login selection](#openai-guard), `sessions/recovery.ts` handles confirmed rate and usage limits on primary Collab and child requests.
 Only children try the same Claude model on Cursor before the shared queue.
 Recovery retries the same step on the first available `xhigh` pick in `sessions/picks.ts`, skipping models that failed this turn.
-Root recovery excludes Trend.
+Root recovery excludes Anthropic Trend.
 Children use [lane restrictions](#lanes) and stay in the same session and workflow step.
 It preserves pinned sessions and user changes to the model or variant.
 It stops the retry if the failed step already produced text or called a tool.
 
 Native usage and quota errors qualify directly.
+The OpenAI guard's local 429 carries `insufficient_quota`, which the host reports as `provider.quota` even without a retry delay.
 For a rate-limit error, Claude must have exhausted account failover, or another provider must have asked for a delay longer than 30 seconds.
 Short bursts keep the host's retry policy.
 For `agy`, only the explicit `RESOURCE_EXHAUSTED` notice with code 429 qualifies; a refusal does not.
 
-If no pick remains, a failed root can [park](#parking) until the first known reset from a fresh, full usage window, with `resume: true`.
+If no pick remains, a failed root can [park](#parking) until the first known reset from a fresh, capped usage window, with `resume: true`.
 A retry delay alone cannot set a wake time.
 Pending input, running children, and text or tools since the last input prevent automatic parking.
 If a child cannot switch safely, the host sends its usual error report to the parent.

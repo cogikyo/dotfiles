@@ -24,6 +24,7 @@ export type ProviderUsage = {
   id: string;
   label: string;
   windows: UsageWindow[];
+  codex?: { balance?: number; blockedUntil?: number; extra: UsageWindow[] };
   resets?: Resets;
   note?: string;
   noteKind?: NoteKind;

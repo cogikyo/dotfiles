@@ -23,6 +23,7 @@ const catalog = [astra, neon, opus, fable].map(({ providerID, id }) => ({
 }));
 const cap = (id: string) =>
   writeProviderCache(id, {
+    account: id === "openai" ? dir : undefined,
     fetchedAt: Date.now(),
     usage: { id, label: id, windows: [{ label: "W", usedPercent: 100 }] },
   });
@@ -30,10 +31,15 @@ const cap = (id: string) =>
 let dir: string;
 let db: Database;
 let cache: string | undefined;
-beforeEach(() => {
+beforeEach(async () => {
   cache = process.env.XDG_CACHE_HOME;
   dir = mkdtempSync("/tmp/opencode/child-fallback-");
   process.env.XDG_CACHE_HOME = dir;
+  await writeProviderCache("openai", {
+    account: dir,
+    fetchedAt: Date.now(),
+    usage: { id: "openai", label: "OpenAI", windows: [{ label: "W", usedPercent: 20 }] },
+  });
   db = new Database(`${dir}/db`);
   db.run(`
     CREATE TABLE session_v2(id TEXT, parent_id TEXT, fork_session_id TEXT, title TEXT, time_suspended INTEGER);
