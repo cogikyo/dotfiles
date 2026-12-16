@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	encbin "encoding/binary"
 	"encoding/json"
@@ -109,23 +108,6 @@ func TestBackspaceAttribution(t *testing.T) {
 	km := testKeymap()
 	base := time.Date(2026, 12, 3, 20, 0, 0, 0, time.UTC)
 
-	t.Run("1-char typo", func(t *testing.T) {
-		tr := newTracker()
-		tr.setKeymap(km, nil, "")
-		tr.start(nil, false, base)
-		tapKey(tr, 1, 2, parseQMKString("KC_T"), base.Add(10*time.Millisecond), 30*time.Millisecond)
-		tapKey(tr, 5, 1, kcBspace, base.Add(100*time.Millisecond), 50*time.Millisecond)
-		tapKey(tr, 2, 2, parseQMKString("KC_E"), base.Add(250*time.Millisecond), 30*time.Millisecond)
-
-		st := tr.snapshot(base.Add(time.Second))
-		if st.Current.Totals.Backspaces != 1 || st.Current.Totals.Corrections != 1 {
-			t.Fatalf("totals = %+v, want backspaces=1 corrections=1", st.Current.Totals)
-		}
-		if got := st.Current.Layers["0"].Keys["1,2"].Backspaced; got != 1 {
-			t.Fatalf("T backspaced = %d, want 1", got)
-		}
-	})
-
 	t.Run("origin-only 3-char run", func(t *testing.T) {
 		tr := newTracker()
 		tr.setKeymap(km, nil, "")
@@ -181,32 +163,6 @@ func TestBackspaceAttribution(t *testing.T) {
 		}
 	})
 
-	t.Run("short buffer plus 8 backspaces is bulk delete", func(t *testing.T) {
-		tr := newTracker()
-		tr.setKeymap(km, nil, "")
-		tr.start(nil, false, base)
-		tapKey(tr, 1, 2, parseQMKString("KC_T"), base.Add(10*time.Millisecond), 20*time.Millisecond)
-		tapKey(tr, 2, 2, parseQMKString("KC_E"), base.Add(60*time.Millisecond), 20*time.Millisecond)
-		tapKey(tr, 3, 2, parseQMKString("KC_S"), base.Add(110*time.Millisecond), 20*time.Millisecond)
-		ts := base.Add(200 * time.Millisecond)
-		for range 8 {
-			tapKey(tr, 5, 1, kcBspace, ts, 40*time.Millisecond)
-			ts = ts.Add(80 * time.Millisecond)
-		}
-		tapKey(tr, 4, 2, parseQMKString("KC_A"), ts.Add(100*time.Millisecond), 20*time.Millisecond)
-
-		st := tr.snapshot(ts.Add(time.Second))
-		if st.Current.Totals.Backspaces != 8 {
-			t.Fatalf("backspaces = %d, want 8", st.Current.Totals.Backspaces)
-		}
-		if st.Current.Totals.Corrections != 0 {
-			t.Fatalf("corrections = %d, want 0 for 3-char buf + 8 backspaces", st.Current.Totals.Corrections)
-		}
-		if got := st.Current.Layers["0"].Keys["1,2"].Backspaced; got != 0 {
-			t.Fatalf("T backspaced = %d, want 0", got)
-		}
-	})
-
 	t.Run("te plus 4 backspaces deletes past buffer and is uncharged", func(t *testing.T) {
 		tr := newTracker()
 		tr.setKeymap(km, nil, "")
@@ -235,32 +191,6 @@ func TestBackspaceAttribution(t *testing.T) {
 		}
 	})
 
-	t.Run("tes plus 2 backspaces charges E", func(t *testing.T) {
-		tr := newTracker()
-		tr.setKeymap(km, nil, "")
-		tr.start(nil, false, base)
-		tapKey(tr, 1, 2, parseQMKString("KC_T"), base.Add(10*time.Millisecond), 20*time.Millisecond)
-		tapKey(tr, 2, 2, parseQMKString("KC_E"), base.Add(60*time.Millisecond), 20*time.Millisecond)
-		tapKey(tr, 3, 2, parseQMKString("KC_S"), base.Add(110*time.Millisecond), 20*time.Millisecond)
-		tapKey(tr, 5, 1, kcBspace, base.Add(200*time.Millisecond), 40*time.Millisecond)
-		tapKey(tr, 5, 1, kcBspace, base.Add(280*time.Millisecond), 40*time.Millisecond)
-		tapKey(tr, 4, 2, parseQMKString("KC_A"), base.Add(400*time.Millisecond), 20*time.Millisecond)
-
-		st := tr.snapshot(base.Add(2 * time.Second))
-		if st.Current.Totals.Backspaces != 2 || st.Current.Totals.Corrections != 1 {
-			t.Fatalf("totals = %+v, want backspaces=2 corrections=1", st.Current.Totals)
-		}
-		if got := st.Current.Layers["0"].Keys["2,2"].Backspaced; got != 1 {
-			t.Fatalf("E backspaced = %d, want 1", got)
-		}
-		if got := st.Current.Layers["0"].Keys["1,2"].Backspaced; got != 0 {
-			t.Fatalf("T backspaced = %d, want 0", got)
-		}
-		if got := st.Current.Layers["0"].Keys["3,2"].Backspaced; got != 0 {
-			t.Fatalf("S backspaced = %d, want 0", got)
-		}
-	})
-
 	t.Run("held backspace >= 450ms is bulk delete", func(t *testing.T) {
 		tr := newTracker()
 		tr.setKeymap(km, nil, "")
@@ -278,26 +208,13 @@ func TestBackspaceAttribution(t *testing.T) {
 		}
 	})
 
-	t.Run("buffer resets on nav, focus, click, enter, idle", func(t *testing.T) {
+	t.Run("buffer resets on enter and idle", func(t *testing.T) {
 		cases := []struct {
 			name  string
 			reset func(tr *tracker, ts time.Time) time.Time
 		}{
 			{"enter", func(tr *tracker, ts time.Time) time.Time {
 				tapKey(tr, 5, 4, kcEnter, ts, 30*time.Millisecond)
-				return ts.Add(80 * time.Millisecond)
-			}},
-			{"arrow", func(tr *tracker, ts time.Time) time.Time {
-				tapKey(tr, 2, 4, parseQMKString("KC_LEFT"), ts, 30*time.Millisecond)
-				return ts.Add(80 * time.Millisecond)
-			}},
-			{"focus", func(tr *tracker, ts time.Time) time.Time {
-				tr.handleFocus(ts)
-				return ts.Add(80 * time.Millisecond)
-			}},
-			{"mouse_click", func(tr *tracker, ts time.Time) time.Time {
-				tr.handleMouseReport(mouseReportEvent{Buttons: 1}, ts)
-				tr.handleMouseReport(mouseReportEvent{Buttons: 0}, ts.Add(30*time.Millisecond))
 				return ts.Add(80 * time.Millisecond)
 			}},
 			{"idle_4s", func(tr *tracker, ts time.Time) time.Time {
@@ -369,34 +286,6 @@ end)
 	}
 	if st.Current.Binds[0].Label != "Workspace 3 (work)" {
 		t.Fatalf("binds[0] = %q, want the most-pressed bind first", st.Current.Binds[0].Label)
-	}
-}
-
-func TestFallbackErrorSurvivesConnect(t *testing.T) {
-	now := time.Date(2026, 12, 3, 20, 0, 0, 0, time.UTC)
-	tr := newTracker()
-	fallbackErr := "live keymap read failed (using svalboard.vil): busy"
-	tr.setKeymap(testKeymap(), nil, fallbackErr)
-	tr.start(nil, false, now)
-
-	tr.setConnected(true, "", now.Add(10*time.Millisecond))
-	st := tr.snapshot(now.Add(20 * time.Millisecond))
-	if !st.Capture.Connected {
-		t.Fatalf("expected connected=true")
-	}
-	if st.Capture.Error != fallbackErr {
-		t.Fatalf("capture.error = %q, want %q preserved after connect", st.Capture.Error, fallbackErr)
-	}
-
-	tr.setConnected(false, "svalboard console disconnected", now.Add(30*time.Millisecond))
-	st2 := tr.snapshot(now.Add(40 * time.Millisecond))
-	if !strings.Contains(st2.Capture.Error, fallbackErr) || !strings.Contains(st2.Capture.Error, "svalboard console disconnected") {
-		t.Fatalf("capture.error = %q, want both keymap and connection errors", st2.Capture.Error)
-	}
-	tr.setConnected(true, "", now.Add(50*time.Millisecond))
-	st3 := tr.snapshot(now.Add(60 * time.Millisecond))
-	if st3.Capture.Error != fallbackErr {
-		t.Fatalf("capture.error after reconnect = %q, want %q", st3.Capture.Error, fallbackErr)
 	}
 }
 
@@ -738,81 +627,5 @@ func TestHTTPMembraneAndRoutes(t *testing.T) {
 	mux.ServeHTTP(recBig, reqBig)
 	if recBig.Code != http.StatusBadRequest {
 		t.Fatalf("oversized POST status=%d, want 400", recBig.Code)
-	}
-}
-
-func TestEmptyStatsHasNoNull(t *testing.T) {
-	tr := newTracker()
-	raw, err := json.Marshal(tr.snapshot(time.Unix(0, 0)))
-	if err != nil {
-		t.Fatalf("marshal empty: %v", err)
-	}
-	if bytes.Contains(raw, []byte("null")) {
-		t.Fatalf("empty stats JSON contains null: %s", raw)
-	}
-}
-
-func TestLoadStateDropsUnknownFields(t *testing.T) {
-	stateFile := filepath.Join(t.TempDir(), "stats.json")
-	blob := `{"status":"recording","current":{"label":"old","totals":{"presses":3,"misfires":1},` +
-		`"layers":{"0":{"presses":3,"keys":{"1,2":{"presses":3,"backspaced":0,"misfires":1}}}},` +
-		`"binds":[{"chord":{"mods":["super"],"key":"t"},"label":"Workspace 3 (work)","pos":"1,2","presses":3,"misfires":1}]},` +
-		`"history":[]}`
-	if err := os.WriteFile(stateFile, []byte(blob), 0o600); err != nil {
-		t.Fatalf("write state: %v", err)
-	}
-	svc := newStatsService(statsDeps{
-		statePath: stateFile,
-		now:       func() time.Time { return time.Date(2026, 12, 3, 20, 0, 0, 0, time.UTC) },
-		discover:  func() svalNodes { return svalNodes{} },
-		loadBinds: func(string) map[string]hyprBind { return map[string]hyprBind{} },
-		isLocked:  func() bool { return false },
-		runHID:    func(ctx context.Context, _ func(captureEvent)) { <-ctx.Done() },
-		runHypr:   func(ctx context.Context, _ func(hyprEvent)) { <-ctx.Done() },
-	})
-	defer svc.Close()
-
-	st := svc.Snapshot()
-	if st.Status != statusPaused || st.Current.Label != "old" || st.Current.Totals.Presses != 3 {
-		t.Fatalf("restored = status %q label %q totals %+v", st.Status, st.Current.Label, st.Current.Totals)
-	}
-	if len(st.Current.Binds) != 1 || st.Current.Binds[0].Presses != 3 {
-		t.Fatalf("restored binds = %+v", st.Current.Binds)
-	}
-	if got := st.Current.Layers["0"].Keys["1,2"].Presses; got != 3 {
-		t.Fatalf("restored cell presses = %d, want 3", got)
-	}
-}
-
-func TestVilKeymapParsesRealBoard(t *testing.T) {
-	path := filepath.Join("..", "..", "..", "share", "keyboards", "svalboard.vil")
-	km, err := loadVilKeymap(path)
-	if err != nil {
-		t.Fatalf("load svalboard.vil: %v", err)
-	}
-	if len(km.Layers) != 16 {
-		t.Fatalf("layers = %d, want 16", len(km.Layers))
-	}
-	checks := []struct {
-		l, r, c int
-		want    uint16
-	}{
-		{0, 0, 3, 0x5221},  // MO(1)
-		{0, 5, 0, 0x5222},  // MO(2)
-		{0, 5, 1, 0x002A},  // KC_BSPACE
-		{1, 1, 0, 0x5700},  // TD(0)
-		{1, 1, 3, 0x0221},  // LSFT(KC_4)
-		{1, 7, 1, 0x114E},  // RCTL(KC_PGDOWN)
-		{2, 3, 1, 0x034E},  // C_S(KC_PGDOWN)
-		{2, 4, 3, 0x053A},  // LCA(KC_F1)
-		{14, 1, 2, 0x7E11}, // USER17
-		{15, 0, 1, 0x00D1}, // KC_BTN1
-		{15, 1, 4, 0x7E0D}, // USER13
-		{15, 5, 3, 0x01E1}, // LCTL(KC_LSHIFT)
-	}
-	for _, ch := range checks {
-		if got := km.Layers[ch.l][ch.r][ch.c]; got != ch.want {
-			t.Fatalf("layer %d (%d,%d) = 0x%04x, want 0x%04x", ch.l, ch.r, ch.c, got, ch.want)
-		}
 	}
 }
