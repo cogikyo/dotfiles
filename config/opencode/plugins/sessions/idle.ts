@@ -2,6 +2,8 @@ import type { Database } from "bun:sqlite";
 import { Option, Schema } from "effect";
 import { attention } from "./attention.ts";
 import { holds } from "./hold.ts";
+import { told, type Notice } from "./ledger.ts";
+import { decided, landing, noted, settlers } from "./notes.ts";
 import { parked } from "./park.ts";
 import { reasons, type Reader } from "./query.ts";
 import { eligible, recover } from "./roles.ts";
@@ -22,7 +24,7 @@ export type State =
 
 export type Episode = {
   ref: string;
-  tool: "question" | "finished" | "done" | "publish" | "workflow" | "terminal" | "park" | "ledger";
+  tool: "question" | "finished" | "done" | "publish" | "workflow" | "terminal" | "park";
   call?: string;
   seq: number;
   settled?: number;
@@ -50,6 +52,9 @@ export type Scanned = {
   finish?: Episode;
   hold?: Episode;
   members: Member[];
+  notices: Notice[];
+  spoke?: number;
+  idle?: number;
 };
 
 type Root = {
@@ -65,16 +70,16 @@ type Root = {
 
 type Call = { seq: number; message: string; position: number; item: string };
 
-type Input = {
+export type Input = {
   id: string;
   seq: number;
+  created: number;
   type: string;
   automation: number;
   source: string | null;
   state: string | null;
   call: unknown;
   message: unknown;
-  ledger: unknown;
   by: unknown;
   answers: string | null;
   decisions: string | null;
@@ -88,8 +93,7 @@ type Item = {
   native?: { metadata?: Readonly<Record<string, unknown>> };
 };
 
-type Draft = Omit<Episode, "state" | "after"> & { state?: State; message?: string; at: number; note?: number };
-type Settled = Pick<Draft, "state" | "detail">;
+export type Draft = Omit<Episode, "state" | "after"> & { state?: State; message?: string; at: number; note?: number };
 
 const tools = {
   question: "question",
@@ -118,7 +122,7 @@ const family = (raw: string) => `
   WITH RECURSIVE tree(id) AS (
     SELECT ?1 UNION SELECT child.id FROM session_v2 AS child JOIN tree ON child.parent_id = tree.id
   )
-  SELECT s.id, s.directory, s.workspace_id AS workspace, ${reasons("s", raw)} AS reasons
+  SELECT s.id, s.directory, s.workspace_id AS workspace, s.time_idle AS idle, ${reasons("s", raw)} AS reasons
   FROM tree JOIN session_v2 AS s ON s.id = tree.id`;
 
 const calls = `
@@ -135,13 +139,12 @@ const calls = `
   ORDER BY 1, 4`;
 
 const inputs = `
-  SELECT id, seq, type,
+  SELECT id, seq, time_created AS created, type,
     json_type(data, '$.metadata.automation') IS NOT NULL AS automation,
     json_extract(data, '$.metadata.source') AS source,
     json_extract(data, '$.metadata.state') AS state,
     json_extract(data, '$.metadata.callID') AS call,
     json_extract(data, '$.metadata.messageID') AS message,
-    json_extract(data, '$.metadata.id') AS ledger,
     json_extract(data, '$.metadata.by') AS by,
     json_extract(data, '$.metadata.answers') AS answers,
     json_extract(data, '$.metadata.decisions') AS decisions,
@@ -151,43 +154,10 @@ const inputs = `
   ORDER BY seq`;
 
 const settles = new Set(["question", "done", "publish", "workflow", "park"]);
-const choices = new Set(["closed", "research", "archived", "cleanup", "recheck", "retro"]);
 const statuses = new Set(["error", "running", "pending"]);
-const verdicts = new Set(["approved", "hold", "changes"]);
-const landings = new Set(["unused", "unknown"]);
-const parks: Readonly<Record<string, State>> = {
-  declined: "held",
-  dismissed: "held",
-  confirmed: "answered",
-  continued: "answered",
-  recheck: "answered",
-  change: "answered",
-};
-const reviews: Readonly<Record<string, State>> = {
-  dismissed: "held",
-  delayed: "held",
-  approved: "answered",
-  recheck: "answered",
-  revise: "answered",
-  blocked: "answered",
-  withdrawn: "withdrawn",
-  interrupted: "withdrawn",
-};
-const keep = /^(?:keep open|not done)(?:\s+\(recommended\))?$/iu;
 const identifier = /^[\w.:-]{1,128}$/u;
 
 const object = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
-const list = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.Unknown)));
-const array = (text: string | null) => (text === null ? [] : Option.getOrElse(list(text), () => []));
-const Answers = Schema.NonEmptyArray(Schema.NonEmptyArray(Schema.String));
-const answers = Schema.is(Answers);
-
-function decided(value: unknown): Settled {
-  if (!answers(value)) return { state: "ambiguous", detail: "unreadable answer" };
-  return value.some((group) => group.some((answer) => keep.test(answer.trim())))
-    ? { state: "held", detail: "keep" }
-    : { state: "answered" };
-}
 
 const meta = (item: Item, key: string) => item.state?.metadata?.[key] ?? item.native?.metadata?.[key];
 
@@ -237,38 +207,6 @@ function offer(row: Call): Draft | undefined {
     return completed && meta(item, "handoff") === tool ? { ...base, tool } : undefined;
 }
 
-function published(note: Input): Settled {
-  if (note.state === "rejected") return { state: "answered", detail: "incomplete" };
-  const decisions = array(note.decisions);
-  if (note.state !== "answered" || !decisions.length || decisions.some((value) => !verdicts.has(String(value))))
-    return { state: "unknown", detail: "unrecognized" };
-  if (decisions.includes("hold")) return { state: "held", detail: "hold" };
-  return { state: "answered", detail: decisions.includes("changes") ? "changes" : "approved" };
-}
-
-const recognized = (states: Readonly<Record<string, State>>, state: string | null): Settled =>
-  state !== null && Object.hasOwn(states, state)
-    ? { state: states[state], detail: state }
-    : { state: "unknown", detail: "unrecognized" };
-
-const settlers: Record<"question" | "done" | "publish" | "workflow", (note: Input) => Settled> = {
-  done: ({ state }) => {
-    if (state !== null && choices.has(state)) return { state: "answered", detail: state };
-    return state === "withdrawn" ? { state: "withheld" } : { state: "unknown", detail: "unrecognized" };
-  },
-  publish: published,
-  workflow: ({ state }) => recognized(reviews, state),
-  question: (note) => {
-    if (note.by !== null && note.by !== "user") return { state: "other", detail: "non-user" };
-    if (note.state === "answered")
-      return decided(note.answers === null ? undefined : Option.getOrUndefined(list(note.answers)));
-    if (note.state === "dismissed") return { state: "held", detail: "dismissed" };
-    if (note.state === "withdrawn") return { state: "withdrawn", detail: "mail" };
-    if (note.state === "failed") return { state: "ambiguous", detail: "dropped" };
-    return { state: "unknown", detail: "unrecognized" };
-  },
-};
-
 const owner = (draft: Draft) =>
   draft.tool === "done" || draft.tool === "publish" || draft.tool === "workflow" ? draft.tool : "question";
 
@@ -278,18 +216,12 @@ function kind(input: Input, own?: number) {
   if (input.type === "compaction") return "compaction";
   if (input.type === "location-switched") return "moved";
   if (input.type !== "synthetic") return;
+  if (input.source === "question") return input.state === "check" ? "check" : input.call === null ? "ledger" : "answer";
   if (input.source === "mail") return "mail";
-  if (input.source === "question" && input.state === "check") return "check";
   if (input.source !== null && settles.has(input.source)) return "answer";
   if (input.source === null && input.notice) return;
   return "note";
 }
-
-const landing = (note: Input, matched: readonly Input[]) =>
-  note.source === "publish" &&
-  note.state !== null &&
-  landings.has(note.state) &&
-  matched.some((prior) => prior.seq < note.seq && prior.state === "answered");
 
 function pair(draft: Draft, notes: readonly Input[], messages: readonly Input[], repeated: boolean) {
   if (draft.state) return;
@@ -319,13 +251,6 @@ function cleanup(draft: Draft, messages: readonly Input[]) {
   return prior?.source === "done" && prior.state === "cleanup";
 }
 
-function noted(note: Input): Draft | undefined {
-  const base = { ref: note.id, seq: note.seq, at: note.seq, note: note.seq };
-  if (note.source === "question" && note.state !== "check" && note.call === null)
-    return { ...base, tool: "ledger", state: "unknown", detail: "ledger" };
-  if (note.source === "park") return { ...base, tool: "park", ...recognized(parks, note.state) };
-}
-
 function episodes(db: Database, id: string) {
   const messages = db.query<Input, [string]>(inputs).all(id);
   const notes = messages.filter((input) => input.type === "synthetic" && input.source && settles.has(input.source));
@@ -351,7 +276,8 @@ function episodes(db: Database, id: string) {
       after,
     };
   };
-  const user = messages.findLast((input) => input.type === "user" && !input.automation)?.seq ?? -1;
+  const spoke = messages.findLast((input) => input.type === "user" && !input.automation);
+  const user = spoke?.seq ?? -1;
   const latest = (found: Draft | undefined, draft: Draft) =>
     !found || draft.at > found.at || (draft.at === found.at && draft.seq > found.seq) ? draft : found;
   const finish = drafts.findLast((draft) => draft.tool === "done" || draft.tool === "finished");
@@ -360,11 +286,8 @@ function episodes(db: Database, id: string) {
       (draft) => draft.tool !== "done" && draft.tool !== "finished" && draft.state !== "answered" && draft.at > user,
     )
     .reduce<Draft | undefined>(latest, undefined);
-  const gaps = [
-    drafts.some((draft) => draft.tool === "ledger") && "ledger not read",
-    [finish, hold].some((draft) => draft?.state === "unknown" && draft.tool !== "ledger") && "decision unreadable",
-  ].filter((gap) => typeof gap === "string");
-  return { finish: shape(finish), hold: shape(hold), gaps };
+  const gaps = [finish, hold].some((draft) => draft?.state === "unknown") ? ["decision unreadable"] : [];
+  return { finish: shape(finish), hold: shape(hold), gaps, spoke: spoke?.created };
 }
 
 function assigned(row: Root, metadata: Readonly<Record<string, unknown>> | null): Scanned["role"] | undefined {
@@ -395,18 +318,36 @@ function remarks(row: Root, metadata: Readonly<Record<string, unknown>> | null |
   ].filter((note) => typeof note === "string");
 }
 
+function flags(
+  db: Database,
+  { row, metadata }: NonNullable<ReturnType<typeof candidate>>,
+  park: string | undefined,
+  stops: ReturnType<typeof stopped>,
+) {
+  return {
+    frozen: holds(db, { id: row.id, metadata }),
+    proposal: metadata?.parkAsk !== undefined,
+    attention: !!attention({ id: row.id, title: row.title ?? undefined, metadata, time: {} }),
+    stopped: !park && !!stops(row.id),
+  };
+}
+
 function evidence(
   db: Database,
   raw: string,
-  { row, metadata, role }: NonNullable<ReturnType<typeof candidate>>,
+  found: NonNullable<ReturnType<typeof candidate>>,
   stops: ReturnType<typeof stopped>,
 ): Scanned {
+  const { row, metadata, role } = found;
   const tree = db
-    .query<Member & { reasons: string }, [string]>(family(raw))
+    .query<Member & { idle: number | null; reasons: string }, [string]>(family(raw))
     .all(row.id)
-    .map(({ reasons: active, ...member }) => ({ member, active: active ? active.split(",") : [] }));
+    .map(({ reasons: active, idle, ...member }) => ({ member, idle, active: active ? active.split(",") : [] }));
   const park = metadata?.park === undefined ? undefined : parked(metadata)?.wake.kind;
-  const { finish, hold, gaps } = episodes(db, row.id);
+  const { finish, hold, gaps, spoke } = episodes(db, row.id);
+  const members = new Set(tree.map(({ member }) => member.id));
+  const notices = told(db, row.id, members, spoke);
+  const idle = Math.max(...tree.flatMap((member) => member.idle ?? []));
   return {
     id: row.id,
     title: row.title,
@@ -415,19 +356,20 @@ function evidence(
     role,
     activity: [...new Set(tree.flatMap(({ active }) => active))],
     ...(park && { park }),
-    frozen: holds(db, { id: row.id, metadata }),
-    proposal: metadata?.parkAsk !== undefined,
-    attention: !!attention({ id: row.id, title: row.title ?? undefined, metadata, time: {} }),
-    stopped: !park && !!stops(row.id),
+    ...flags(db, found, park, stops),
     notes: remarks(row, metadata, role),
     gaps: [
       ...(metadata === undefined ? ["metadata unreadable"] : []),
       ...(metadata?.park !== undefined && !park ? ["park unreadable"] : []),
       ...gaps,
+      ...(notices.unreadable ? ["ledger notice unreadable"] : []),
     ],
     ...(finish && { finish }),
     ...(hold && { hold }),
     members: tree.map(({ member }) => member),
+    notices: notices.found,
+    ...(spoke !== undefined && { spoke }),
+    ...(Number.isFinite(idle) && { idle }),
   };
 }
 

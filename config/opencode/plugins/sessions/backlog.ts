@@ -6,16 +6,19 @@ import { api as workflow } from "../workflow/rpc.ts";
 import { ready, settled, type Flow } from "../workflow/state.ts";
 import { requests } from "./handoff.ts";
 import type { Episode, Member, Scanned } from "./idle.ts";
+import { coverage, named, pending, read, reconcile, unlisted, type Asked, type Read } from "./ledger.ts";
 
 export type Shaped = Omit<Scanned, "updated"> & { updated: string };
+
+const SCOPED = 32;
 type Ref = { sessionID: string; metadata?: Readonly<Record<string, unknown>> };
 type Live = { forms: readonly Ref[]; permissions: number } | "unloaded" | "failed";
-type Found = { live: Live[]; flow: Flow | undefined | null; outcome?: Stored | "failed" };
+type Found = { live: Live[]; flow: Flow | undefined | null; outcome?: Stored | "failed"; ledger: Read };
 
 const call = Schema.is(Schema.Struct({ messageID: Schema.String, id: Schema.String }));
 const open = (episode?: Episode) => episode?.state === "open" || episode?.state === "queued";
 const message = (episode: Episode) => episode.ref.split("#")[0];
-const unchecked = new Set(["not loaded", "ledger not read"]);
+const unchecked = new Set(["not loaded", "ledger partial"]);
 const flags = [
   ["frozen", "session hold"],
   ["proposal", "park proposal"],
@@ -79,15 +82,22 @@ function plan(flow: Found["flow"]) {
   return { reasons: you ? [...progress, "workflow you"] : progress, you, gaps: [] };
 }
 
-type Verdict = { waiting: boolean; gaps: readonly string[]; finish?: Episode; hold?: Episode };
+type Verdict = {
+  waiting: boolean;
+  gaps: readonly string[];
+  finish?: Episode;
+  hold?: Episode;
+  questions: readonly Asked[];
+};
 
-function status(row: Shaped, { waiting, gaps, finish, hold }: Verdict) {
+function status(row: Shaped, { waiting, gaps, finish, hold, questions }: Verdict) {
   if (row.activity.length) return "active";
   if (waiting) return "waiting";
   if (gaps.some((gap) => !unchecked.has(gap))) return "unknown";
   if (row.park) return "parked";
-  if (row.frozen || finish?.state === "held" || hold?.state === "held") return "held";
-  if ((finish && finish.state !== "answered") || hold) return "unresolved";
+  if (row.frozen || [finish, hold, ...questions].some((item) => item?.state === "held")) return "held";
+  if ((finish && finish.state !== "answered") || hold || questions.some(({ state }) => state !== "open"))
+    return "unresolved";
   return gaps.length ? "unknown" : "quiet";
 }
 
@@ -96,6 +106,8 @@ export function judge(row: Shaped, found: Found) {
   const finish = resolve(row.finish, row, found);
   const hold = resolve(row.hold, row, found);
   const work = plan(found.flow);
+  const ledger = reconcile(row, found.ledger);
+  const asking = ledger.questions.filter(({ state }) => state === "open");
   const forms = live.flatMap((result) => (typeof result === "object" ? result.forms : []));
   const permissions = live.reduce((sum, result) => sum + (typeof result === "object" ? result.permissions : 0), 0);
   const reasons = [
@@ -105,6 +117,7 @@ export function judge(row: Shaped, found: Found) {
     ...row.notes,
     ...new Set(forms.map((form) => `form ${label(form, row)}`)),
     ...(permissions ? ["permission"] : []),
+    ...new Set(asking.map(named)),
     ...work.reasons,
   ];
   const gaps = [
@@ -113,29 +126,39 @@ export function judge(row: Shaped, found: Found) {
     ...(live.includes("unloaded") ? ["not loaded"] : []),
     ...work.gaps,
     ...(found.outcome === "failed" ? ["outcomes unreadable"] : []),
+    ...ledger.gaps,
   ];
-  const waiting = forms.length > 0 || permissions > 0 || row.proposal || row.attention || row.stopped || work.you;
+  const waiting =
+    forms.length > 0 ||
+    permissions > 0 ||
+    row.proposal ||
+    row.attention ||
+    row.stopped ||
+    work.you ||
+    asking.some(pending);
   return {
     id: row.id,
     title: row.title,
     directory: row.directory,
     updated: row.updated,
+    ...(row.idle !== undefined && { idle: new Date(row.idle).toISOString() }),
     role: row.role,
-    status: status(row, { waiting, gaps, finish, hold }),
+    status: status(row, { waiting, gaps, finish, hold, questions: ledger.questions }),
     reasons,
     gaps,
     ...(finish && { finish }),
     ...(hold && { hold }),
+    questions: ledger.questions,
   };
 }
 
-async function gather(ctx: Plugin.Context, row: Shaped): Promise<Found> {
+async function gather(ctx: Plugin.Context, row: Shaped, all: Read, scoped: boolean): Promise<Found> {
   const { finish } = row;
   const ref =
     finish?.tool === "done" && open(finish) && finish.call
       ? { sessionID: row.id, messageID: message(finish), callID: finish.call }
       : undefined;
-  const [live, flow, outcome] = await Promise.all([
+  const [live, flow, outcome, ledger] = await Promise.all([
     Promise.all(row.members.map(look)),
     ctx
       .rpc(workflow)
@@ -145,14 +168,37 @@ async function gather(ctx: Plugin.Context, row: Shaped): Promise<Found> {
         () => null,
       ),
     ref && recorded(ctx.app.channel, ref).catch(() => "failed" as const),
+    scoped ? read(ctx, { root: row.id, since: row.spoke ?? 0 }) : all,
   ]);
-  return { live, flow, outcome };
+  return { live, flow, outcome, ledger };
 }
 
 export const survey = (ctx: Plugin.Context, rows: readonly Shaped[], signal: AbortSignal) =>
   Effect.runPromise(
-    Effect.forEach(rows, (row) => Effect.promise(async () => judge(row, await gather(ctx, row))), {
-      concurrency: 8,
-    }).pipe(Effect.timeout("10 seconds")),
+    Effect.promise(() => read(ctx)).pipe(
+      Effect.flatMap((all) => {
+        const rank = (row: Shaped) => {
+          const covered = coverage(all, row.spoke);
+          if (covered === "none") return 0;
+          return covered === "partial" && unlisted(row, all) ? 1 : 2;
+        };
+        const scoped = new Set(
+          all === "failed"
+            ? []
+            : rows
+                .map((row) => ({ id: row.id, rank: rank(row) }))
+                .filter((row) => row.rank < 2)
+                .toSorted((a, b) => a.rank - b.rank)
+                .slice(0, SCOPED)
+                .map((row) => row.id),
+        );
+        return Effect.forEach(
+          rows,
+          (row) => Effect.promise(async () => judge(row, await gather(ctx, row, all, scoped.has(row.id)))),
+          { concurrency: 8 },
+        );
+      }),
+      Effect.timeout("10 seconds"),
+    ),
     { signal },
   );
