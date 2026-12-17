@@ -8,6 +8,7 @@ import { survey as codex } from "../openai/pool.ts";
 import { missing } from "../sessions/model.ts";
 import { picks, pool } from "../sessions/picks.ts";
 import { inspectProviderCache, type ProviderCacheView } from "../usage/cache.ts";
+import { deepseek, freeBlock, readFree } from "../usage/free.ts";
 import { usageProviders, type UsageProviderSpec } from "../usage/providers.ts";
 import { Time } from "../usage/rpc.ts";
 import { formatProximity } from "../usage/status.ts";
@@ -50,7 +51,9 @@ export const format = (ref: Ref) => `${ref.providerID}/${ref.id}${ref.variant ? 
 
 const accounts = new Set<string>(Object.values(claudeAccounts).map(({ id }) => id));
 
-const pinned = (ref?: Ref) => ref && accounts.has(ref.providerID);
+const free = (ref?: Ref) => ref && `${ref.providerID}/${ref.id}` === deepseek;
+
+const pinned = (ref?: Ref) => ref && (accounts.has(ref.providerID) || free(ref));
 
 const pooled = (providerID: string) => (accounts.has(providerID) ? pool : providerID);
 
@@ -203,6 +206,7 @@ export async function spent(seat: string, models: Parameters<typeof missing>[0])
   const ref = Model.Ref.parse(seat);
   const why = unavailable(models, ref);
   if (why) return why;
+  if (free(ref)) return freeBlock(await readFree());
   const providerID = pooled(ref.providerID);
   const reading = await readers[providerID]?.({ ...ref, providerID });
   return reading?.spent ?? reading?.unsure;
@@ -268,7 +272,7 @@ export async function nextChild(
   tried: ReadonlySet<string>,
   fallback: Policy,
 ): Promise<Ref | undefined> {
-  if (!fallback.length) return;
+  if (!fallback.length || free(ref)) return;
   const spare = backup(
     ref,
     models.filter((info) => info.status !== "deprecated"),
@@ -284,6 +288,7 @@ async function options(models: readonly Listed[], skip: readonly Ref[]) {
   const families = new Set<string>();
   for (const { providerID, id, family } of models.toSorted((a, b) => b.time.released - a.time.released)) {
     const ref = { providerID: pooled(providerID), id };
+    if (free(ref)) continue;
     const kin = family && `${ref.providerID}/${family}`;
     if (kin && families.has(kin) && !refs.has(format(ref))) continue;
     if (kin) families.add(kin);
@@ -315,6 +320,12 @@ async function choose(
   models: readonly Listed[],
   fallback: Policy,
 ): Promise<Pick<Resolved, "model" | "note"> | { error: string }> {
+  if (free(ref)) {
+    const block = freeBlock(await readFree());
+    return block
+      ? { error: `lanes: ${format(ref)} not dispatched: ${block}. Skip only if optional. No paid fallback.` }
+      : { model: format(ref) };
+  }
   const first = pooled(ref.providerID) === pool ? await claude(ref, models) : await readers[ref.providerID]?.(ref);
   if (!first) return { model: format(ref) };
   if (!first.spent) return chosen(first);
@@ -363,19 +374,31 @@ function preference({ model, card, resume }: Launch, models: readonly Listed[]):
   return ref;
 }
 
-export async function pick(launch: Launch, models: readonly Listed[]): Promise<Resolved | { error: string }> {
-  const listed = models.filter((info) => info.status !== "deprecated");
+function request(launch: Launch, listed: readonly Listed[]) {
   const anchor = preference(launch, listed);
   if (anchor && "error" in anchor) return anchor;
   const { resume } = launch;
-  const fallback = pinned(anchor) || pinned(resume?.stored) ? [] : (launch.fallback ?? ids);
+  const fallback = pinned(anchor) || pinned(resume?.stored) || free(resume?.current) ? [] : (launch.fallback ?? ids);
   const effective = resume?.pinned ? [] : fallback;
   const ref = resume ? resumed(resume, anchor, effective) : anchor;
   if (!ref) return { error: `lanes: pass \`model\` as \`provider/model#variant\`; ${pointer}.` };
   if ("error" in ref) return ref;
-  if (resume?.running) return { model: format(ref), fallback };
-  const why = resume && unavailable(listed, ref);
-  if (why) return { error: `lanes: cannot resume ${format(ref)}: ${why}.` };
+  return { anchor, ref, fallback, effective };
+}
+
+export async function pick(launch: Launch, models: readonly Listed[]): Promise<Resolved | { error: string }> {
+  const listed = models.filter((info) => info.status !== "deprecated");
+  const seat = request(launch, listed);
+  if ("error" in seat) return seat;
+  const { anchor, ref, fallback, effective } = seat;
+  const { resume } = launch;
+  if (resume) {
+    if (resume.running) return { model: format(ref), fallback };
+    if (free(resume.stored) && !free(ref))
+      return { error: `lanes: cannot resume a DeepSeek Free lane on ${format(ref)}.` };
+    const why = unavailable(listed, ref);
+    if (why) return { error: `lanes: cannot resume ${format(ref)}: ${why}.` };
+  }
   const picked = await choose(ref, listed, effective);
   if (!("error" in picked)) return { ...picked, fallback, ...(!resume && { anchor }) };
   if (resume || launch.fallback || pinned(anchor)) return picked;

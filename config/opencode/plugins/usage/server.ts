@@ -4,6 +4,7 @@ import { report } from "../openai/pool.ts";
 import { anthropicCullynUsage, anthropicPersonalUsage, anthropicUsage } from "./anthropic.ts";
 import { readProviderCache } from "./cache.ts";
 import { cursorUsage } from "./cursor.ts";
+import { readFree, seedFree, watchFree } from "./free.ts";
 import { opencodeGoUsage } from "./opencode-go.ts";
 import { openaiUsage } from "./openai.ts";
 import { agyUsage } from "./agy.ts";
@@ -11,7 +12,7 @@ import { colabUsage } from "./colab.ts";
 import { end, isTarget, line, overclocked, readClocks, setOverclock, toggle } from "./overclock.ts";
 import { refresh } from "./poll.ts";
 import { usageProvider } from "./providers.ts";
-import { Schema } from "effect";
+import { Effect, Fiber, Schema } from "effect";
 import { Definition, Snapshot } from "./rpc.ts";
 import { readUsageStatus, renderUsageStatus } from "./status.ts";
 import type { Credentials, ProviderAdapter } from "./types.ts";
@@ -57,7 +58,8 @@ export function createUsageService(
     enqueuePublish(async () => {
       const providers = rows ?? latest?.providers ?? [];
       const overclock = overclocked(await readClocks(now()), now());
-      latest = Schema.decodeUnknownSync(Snapshot)(JSON.parse(JSON.stringify({ providers, overclock })));
+      const free = await readFree(now());
+      latest = Schema.decodeUnknownSync(Snapshot)(JSON.parse(JSON.stringify({ providers, overclock, free })));
       await emit(latest);
       return latest;
     });
@@ -87,8 +89,9 @@ export function createUsageService(
     return (await readProviderCache(providerID)).usage ?? findProvider(fresh, providerID);
   };
 
+  const list = async () => (latest ? { ...latest, free: await readFree(now()) } : poll());
   const handlers: RpcHandlers<typeof Definition> = {
-    list: async () => latest ?? poll(),
+    list,
     refresh: async ({ providerID }) => poll(providerID),
     overclock: async ({ providerID }) => {
       if (!isTarget(providerID)) throw new Error(`usage: no overclock for ${providerID}`);
@@ -108,6 +111,10 @@ export function createUsageService(
 
   return {
     poll,
+    freeChanged: () =>
+      enqueuePublish(async () => {
+        if (latest) await emit(await list());
+      }),
     contextLine: async () => line(overclocked(await readClocks(now()), now())),
     handlers,
   };
@@ -116,6 +123,10 @@ export function createUsageService(
 export default Plugin.define({
   id: "usage",
   async setup(ctx) {
+    const fiber = Fiber.getCurrent();
+    if (!fiber) throw new Error("usage: setup started outside the plugin fiber");
+    const log = Effect.runForkWith(fiber.context);
+    const fail = (error: unknown) => log(Effect.logError("usage: free history failed", { error: String(error) }));
     const credentials: Credentials = async (integrationID) => {
       const connection = await ctx.integration.connection.active(integrationID);
       if (!connection) return undefined;
@@ -133,6 +144,8 @@ export default Plugin.define({
       opencodeGoUsage(credentials),
     ];
 
+    await seedFree(ctx.app.channel).catch(fail);
+
     let emit: ((snapshot: Snapshot) => Promise<void>) | undefined;
     const service = createUsageService(sources, async (snapshot) => emit?.(snapshot));
     const rpc = await ctx.rpc.register(Definition, service.handlers);
@@ -147,16 +160,23 @@ export default Plugin.define({
       editor.add({
         name: "usage_status",
         description:
-          "Read the local usage-sidebar cache and report per-provider remaining headroom, freshness, reset timing, burn-rate projection to reset, and overclock state. Fast cache read; stale or unknown values are never presented as current capacity.",
+          "Read the local usage-sidebar cache and report per-provider remaining headroom, freshness, reset timing, burn-rate projection to reset, overclock state, and the observed DeepSeek Free cooldown before launch. Stale or unknown values are never presented as current capacity.",
         input: { type: "object", properties: {}, additionalProperties: false },
         execute: async () => ({ content: await renderUsageStatus() }),
       }),
     );
 
     const background = () => void service.poll().catch(() => undefined);
+    const controller = new AbortController();
+    void watchFree(ctx, controller.signal, service.freeChanged, fail).catch((error: unknown) => {
+      if (!controller.signal.aborted) fail(error);
+    });
     background();
     const timer = setInterval(background, POLL_MS);
-    return () => clearInterval(timer);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
   },
 });
 

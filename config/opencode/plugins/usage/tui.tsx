@@ -1,3 +1,4 @@
+import type { ModelInfo } from "@opencode/client/promise";
 import { MouseButton, RGBA, type MouseEvent } from "@opentui/core";
 import { Plugin } from "@opencode/plugin/tui";
 import { Option, Schema } from "effect";
@@ -8,7 +9,7 @@ import { mix } from "../statusline/working.tsx";
 import { daily, formatDaily, MIN_ELAPSED, windowStart } from "./burn.ts";
 import { isTarget } from "./overclock.ts";
 import { usageProvider, usageProviderList } from "./providers.ts";
-import { Definition, Snapshot } from "./rpc.ts";
+import { Definition, type FreeOutcome, Snapshot } from "./rpc.ts";
 import { BAR_WIDTH, type Cell, DASH, DURATION_WIDTH, formatReset, Held, heldRow, PERCENT_WIDTH, Row } from "./row.tsx";
 import { HOUR_MS } from "./types.ts";
 import { displayRows, type UsageView } from "./view.ts";
@@ -37,22 +38,20 @@ const PRESSURE = [
   "#ea76c0",
 ] as const;
 const decode = Schema.decodeUnknownOption(Snapshot);
-const refusal = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      error: Schema.Struct({ type: Schema.Literals(["FreeLimitGoActiveError", "FreeUsageLimitError"]) }),
-    }),
-  ),
-);
 
-const FREE = new Map([
-  ["opencode", "OpenCode Free"],
-  ["opencode-go", "OpenCode Go Free"],
+const ROUTES = new Map([
+  ["opencode", "Zen"],
+  ["opencode-go", "Go"],
 ]);
+const PINNED = [
+  { providerID: "opencode", modelID: "deepseek-v4.1-flash-free", label: "DeepSeek Flash" },
+  { providerID: "opencode-go", modelID: "subq-savant-1.4-free", label: "SubQ Savant" },
+];
+const RECENT_MS = 12 * HOUR_MS;
 
 type Usage = UsageView;
 type Route = { providerID: string; modelID: string };
-type Limit = Route & { resetAt: number };
+type FreeRow = { label: string; route: string; status: string; retry: boolean };
 
 export default Plugin.define({
   id: "usage",
@@ -67,21 +66,8 @@ export default Plugin.define({
         if (draft[providerID]) delete draft[providerID];
         else draft[providerID] = true;
       });
-    const [limits, setLimits] = context.storage.store<Record<string, Limit>>("limits", { initial: {} });
-    const steps = new Map<string, Route & { messageID: string }>();
-    const finish = (sessionID: string, messageID: string) => {
-      const step = steps.get(sessionID);
-      if (step?.messageID !== messageID) return undefined;
-      steps.delete(sessionID);
-      return { providerID: step.providerID, modelID: step.modelID };
-    };
-    const live = () =>
-      Object.values(limits)
-        .filter((limit) => limit.resetAt > now())
-        .toSorted((a, b) => a.resetAt - b.resetAt);
-
     const unavailable = () =>
-      setSnapshot({
+      setSnapshot((current) => ({
         providers: usageProviderList.map(({ id, label, placeholders }) => ({
           id,
           label,
@@ -91,11 +77,15 @@ export default Plugin.define({
           noteKind: "error" as const,
         })),
         overclock: [],
-      });
+        free: current.free,
+      }));
     const show = (data: unknown) => {
       const decoded = decode(data);
-      if (Option.isSome(decoded)) setSnapshot(decoded.value);
-      else unavailable();
+      if (Option.isNone(decoded)) unavailable();
+      else {
+        setNow(Date.now());
+        setSnapshot(decoded.value);
+      }
     };
     const mark = (providerID: string, active: boolean) =>
       setRefreshing((current) => {
@@ -137,34 +127,6 @@ export default Plugin.define({
     const disposers = [
       rpc.events.on("updated", (event) => show(event.data)),
       context.data.on("session.execution.succeeded", schedule),
-      context.data.on("session.step.started", ({ data }) => {
-        if (!FREE.has(data.model.providerID)) return;
-        steps.set(data.sessionID, {
-          messageID: data.assistantMessageID,
-          providerID: data.model.providerID,
-          modelID: data.model.id,
-        });
-      }),
-      context.data.on("session.step.ended", ({ data }) => {
-        const route = finish(data.sessionID, data.assistantMessageID);
-        if (!route || data.finish === "error") return;
-        const key = routeKey(route);
-        if (key in limits)
-          void setLimits((draft) => {
-            delete draft[key];
-          });
-      }),
-      context.data.on("session.step.failed", ({ created, data }) => {
-        const route = finish(data.sessionID, data.assistantMessageID);
-        const wait = data.error.retryAfterMs ?? 0;
-        const resetAt = created + wait;
-        if (!route || wait <= 0 || Number.isNaN(new Date(resetAt).getTime()) || !freeLimit(data.error)) return;
-        setNow(Date.now());
-        void setLimits((draft) => {
-          for (const [key, limit] of Object.entries(draft)) if (limit.resetAt <= created) delete draft[key];
-          draft[routeKey(route)] = { ...route, resetAt };
-        });
-      }),
       context.ui.slot({
         prepend: "sidebar.content",
         render: (input) => (
@@ -173,7 +135,11 @@ export default Plugin.define({
               context={context}
               providers={snapshot().providers}
               overclock={snapshot().overclock}
-              limits={live()}
+              free={freeRows(
+                snapshot().free ?? {},
+                context.data.location.model.list(context.data.session.get(input.sessionID)?.location),
+                now(),
+              )}
               activeID={context.data.session.get(input.sessionID)?.model?.providerID ?? ""}
               refreshing={refreshing()}
               now={now()}
@@ -199,7 +165,7 @@ function Dashboard(props: {
   context: Plugin.Context;
   providers: readonly Usage[];
   overclock: readonly string[];
-  limits: readonly Limit[];
+  free: readonly FreeRow[];
   activeID: string;
   refreshing: ReadonlySet<string>;
   now: number;
@@ -271,46 +237,92 @@ function Dashboard(props: {
           </box>
         )}
       </For>
-      <Limits context={props.context} limits={props.limits} now={props.now} />
+      <Free context={props.context} rows={props.free} />
     </box>
   );
 }
 
-function Limits(props: { context: Plugin.Context; limits: readonly Limit[]; now: number }) {
+function Free(props: { context: Plugin.Context; rows: readonly FreeRow[] }) {
   const theme = () => props.context.theme;
   return (
-    <For each={Object.entries(Object.groupBy(props.limits, (limit) => limit.providerID))}>
-      {([providerID, limits]) => (
-        <box flexDirection="column" gap={0}>
-          <text selectable={false} fg={theme().text.base}>
-            <b>{FREE.get(providerID)}</b>
-            <span style={{ fg: theme().text.muted }}> · retry in</span>
-          </text>
-          <For each={limits}>
-            {(limit) => (
-              <box flexDirection="row" gap={0}>
-                <text selectable={false} fg={theme().text.base} wrapMode="none" truncate>
-                  {limit.modelID}
-                </text>
-                <box flexGrow={1} minWidth={1} />
-                <text selectable={false} fg={theme().text.muted} flexShrink={0}>
-                  {formatReset(new Date(limit.resetAt).toISOString(), props.now).duration}
-                </text>
-              </box>
-            )}
-          </For>
-        </box>
-      )}
-    </For>
+    <Show when={props.rows.length > 0}>
+      <box flexDirection="column" gap={0}>
+        <text selectable={false} fg={theme().text.base}>
+          <b>Free models</b>
+        </text>
+        <For each={props.rows}>
+          {(row) => (
+            <box flexDirection="row" gap={0}>
+              <text selectable={false} fg={theme().text.base} wrapMode="none" truncate>
+                {row.label}
+                <span style={{ fg: theme().text.muted }}>{` ${row.route}`}</span>
+              </text>
+              <box flexGrow={1} minWidth={1} />
+              <text selectable={false} fg={row.retry ? theme().text.base : theme().text.muted} flexShrink={0}>
+                {row.status}
+              </text>
+            </box>
+          )}
+        </For>
+      </box>
+    </Show>
   );
+}
+
+function freeRows(
+  outcomes: Readonly<Record<string, FreeOutcome>>,
+  models: readonly ModelInfo[] | undefined,
+  now: number,
+) {
+  const limited = Object.values(outcomes)
+    .filter((outcome) => outcome.resetAt !== undefined && fresh(outcome, now))
+    .toSorted((a, b) => (a.resetAt ?? 0) - (b.resetAt ?? 0));
+  const routes = new Map([...PINNED.filter((route) => listed(route, models)), ...limited].map((r) => [routeKey(r), r]));
+  return Array.from(routes.values(), (route): FreeRow => {
+    const outcome = outcomes[routeKey(route)];
+    const seen = outcome && fresh(outcome, now) ? outcome : undefined;
+    const model = models?.find((entry) => same(entry, route));
+    return {
+      label: pinned(route)?.label ?? model?.name ?? route.modelID,
+      route: ROUTES.get(route.providerID) ?? route.providerID,
+      status: seen?.resetAt
+        ? `retry ${formatReset(new Date(seen.resetAt).toISOString(), now).duration}`
+        : seen
+          ? `worked ${formatAge(now - seen.at)}`
+          : "Listed",
+      retry: seen?.resetAt !== undefined,
+    };
+  });
+}
+
+function fresh(outcome: FreeOutcome, now: number) {
+  return outcome.resetAt === undefined ? now - outcome.at < RECENT_MS : outcome.resetAt > now;
+}
+
+function listed(route: Route, models: readonly ModelInfo[] | undefined) {
+  const model = models?.find((entry) => same(entry, route));
+  return (
+    model?.enabled === true &&
+    model.cost.length > 0 &&
+    model.cost.every(({ input, output, cache }) => input === 0 && output === 0 && cache.read === 0 && cache.write === 0)
+  );
+}
+
+function pinned(route: Route) {
+  return PINNED.find((pin) => pin.providerID === route.providerID && pin.modelID === route.modelID);
+}
+
+function same(model: ModelInfo, route: Route) {
+  return model.providerID === route.providerID && model.id === route.modelID;
 }
 
 function routeKey({ providerID, modelID }: Route) {
   return `${providerID}/${modelID}`;
 }
 
-function freeLimit(error: { type: string; response?: { body: string } }) {
-  return error.type === "provider.free-limit" || Option.isSome(refusal(error.response?.body));
+function formatAge(ms: number) {
+  const minutes = Math.max(1, Math.ceil(ms / 60_000));
+  return minutes < 60 ? `${minutes}m ago` : `${Math.floor(minutes / 60)}h ago`;
 }
 
 function Meter(props: {

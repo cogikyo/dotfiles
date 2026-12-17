@@ -1,5 +1,6 @@
 import { exempt, formatDaily, verdict } from "./burn.ts";
 import { inspectProviderCache, type ProviderCacheView } from "./cache.ts";
+import { deepseek, freeBlock, readFree } from "./free.ts";
 import { describe, isTarget, overclock, readOverrides, type Overclock } from "./overclock.ts";
 import { usageProviderList, type UsageProviderSpec } from "./providers.ts";
 import type {
@@ -134,10 +135,18 @@ function isoTime(ms: number | undefined) {
 
 export async function renderUsageStatus(now = Date.now()) {
   const providers = await inspectAll(now);
+  const free = await readFree(now);
+  const block = freeBlock(free);
 
   return [
     "Cached provider headroom (read-only; stale/error/unknown values are not current):",
     ...providers.map(({ provider, view, clock }) => renderProviderStatus(provider.label, view, now, clock)),
+    `DeepSeek Free (${deepseek}): ${block ? `${block}; skip the optional seat. No paid fallback.` : "no observed cooldown; an attempt may still fail."}`,
+    ...Object.entries(free ?? {}).flatMap(([id, outcome]) =>
+      id !== deepseek && outcome.resetAt
+        ? [`${id}: observed cooldown until ${new Date(outcome.resetAt).toISOString()}`]
+        : [],
+    ),
   ].join("\n");
 }
 

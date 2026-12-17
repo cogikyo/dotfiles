@@ -51,9 +51,21 @@ export const Usage = Schema.Struct({
   placeholders: Schema.optional(Schema.mutable(Schema.Array(Schema.String))),
 });
 
+export const FreeOutcome = Schema.Struct({
+  providerID: Schema.NonEmptyString,
+  modelID: Schema.NonEmptyString,
+  at: Time,
+  resetAt: Schema.optional(Time),
+});
+export type FreeOutcome = typeof FreeOutcome.Type;
+
+export const Free = Schema.Record(Schema.String, FreeOutcome);
+export type Free = typeof Free.Type;
+
 export const Snapshot = Schema.Struct({
   providers: Schema.Array(Usage),
   overclock: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  free: Schema.optional(Free),
 });
 export type Snapshot = typeof Snapshot.Type;
 
