@@ -110,9 +110,7 @@ async function claude(ref: Ref, models?: readonly Listed[]): Promise<Reading> {
   const stale = list
     .filter((account) => account.age !== undefined && account.age > staleAfter)
     .map((account) => `${account.id} ${age(account.age!)}`);
-  const notes = stale.length
-    ? [`lanes: Claude usage is stale (${stale.join(", ")}); picked by last known numbers.`]
-    : [];
+  const notes = stale.length ? [`lanes: Claude usage is stale (${stale.join(", ")}); skipping those readings.`] : [];
   const [account] = ranked(list);
   if (!account) {
     const first = list.toSorted((a, b) => reopens(a) - reopens(b))[0];
@@ -173,8 +171,8 @@ function cursor(ref: Ref) {
 }
 
 async function openai(ref: Ref): Promise<Reading> {
-  const list = (await codex()).filter((account) => account !== undefined);
-  const [best] = list.filter((account) => account.open).toSorted((a, b) => b.left - a.left);
+  const list = await codex();
+  const best = list.find((account) => account.open);
   if (!best) {
     const reset = earliest(list);
     return { ref, spent: `no OpenAI login is open${resetting(reset)}`, reset, notes: [] };

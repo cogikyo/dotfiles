@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin/tui";
 import { picks, pool } from "../sessions/picks.ts";
-import { pick } from "./pool.ts";
+import { all, pick } from "./pool.ts";
 
 type Ref = { providerID: string; modelID: string };
 
@@ -30,7 +30,8 @@ export default Plugin.define({
       const start = context.ui.model.current();
       const index = picks.findIndex((model) => model.modelID === start?.modelID);
       const model = picks[(index + 1) % picks.length];
-      const claude = model.providerID === pool ? await pick(model.modelID) : undefined;
+      const claude =
+        model.providerID === pool ? await pick(model.modelID, all, route === "home" ? "launch" : "manual") : undefined;
       if (where() !== route || key(context.ui.model.current()) !== key(start)) return;
       const target = { providerID: claude?.account.id ?? model.providerID, modelID: model.modelID };
       if (!reach(context, target)) {

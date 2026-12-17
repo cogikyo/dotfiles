@@ -83,9 +83,14 @@ function event(state: State, data: Json): Signal {
 }
 
 function signal(state: State, line: string) {
-  if (!line.startsWith("data:") || !/"(?:codex\.rate_limits|response\.failed|error)"/u.test(line)) return;
+  if (
+    !line.startsWith("data:") ||
+    !/"(?:codex\.rate_limits|response\.(?:failed|completed|incomplete)|error)"/u.test(line)
+  )
+    return;
   const data = record(JSON.parse(line.slice(5)));
   if (data?.type === "codex.rate_limits") return event(state, data);
+  if (data?.type === "response.completed" || data?.type === "response.incomplete") return "accepted";
   if (data?.type !== "response.failed" && data?.type !== "error") return;
   if (quotaError(data)) return { windows: [], quota: true };
 }
@@ -94,7 +99,7 @@ export function failed(error: unknown) {
   return new Response(new ReadableStream({ start: (controller) => controller.error(error) }));
 }
 
-type Flight = { signal: AbortSignal; finish: (changes: Changes) => void };
+type Flight = { signal: AbortSignal; finish: (changes: Changes) => void; accept: () => Promise<void> };
 
 export async function watch(state: State, response: Response, flight: Flight) {
   const sample = fromHeaders(state, response.headers);
@@ -128,12 +133,13 @@ export async function watch(state: State, response: Response, flight: Flight) {
   }
   if (!response.body) {
     flight.finish(changes);
+    await flight.accept();
     return response;
   }
   return stream(state, response, flight, changes);
 }
 
-function stream(state: State, response: Response, flight: Flight, changes: Changes) {
+async function stream(state: State, response: Response, flight: Flight, changes: Changes) {
   const reader = response.body!.getReader();
   let finished = false;
   let controller: ReadableStreamDefaultController<Uint8Array>;
@@ -158,10 +164,15 @@ function stream(state: State, response: Response, flight: Flight, changes: Chang
   const scan = (chunk: Uint8Array) => {
     const lines = (partial + decoder.decode(chunk, { stream: true })).split("\n");
     partial = lines.pop() ?? "";
+    let accepted = false;
     for (const line of lines) {
       try {
         const update = signal(state, line);
         if (!update) continue;
+        if (update === "accepted") {
+          accepted = true;
+          continue;
+        }
         observe(state, update, changes);
         if (finished) return;
         if (update.quota) return stop(new Error("OpenAI usage limit"));
@@ -169,8 +180,9 @@ function stream(state: State, response: Response, flight: Flight, changes: Chang
         invalidate(state);
       }
     }
+    return accepted;
   };
-  return new Response(
+  const wrapped = new Response(
     new ReadableStream<Uint8Array>({
       start(output) {
         controller = output;
@@ -186,7 +198,7 @@ function stream(state: State, response: Response, flight: Flight, changes: Chang
             return;
           }
           if (result.value.byteLength) idle.refresh();
-          if (sse) scan(result.value);
+          if (sse && scan(result.value)) await flight.accept();
           if (!finished) controller.enqueue(result.value);
         } catch (error) {
           if (finished) return;
@@ -202,4 +214,6 @@ function stream(state: State, response: Response, flight: Flight, changes: Chang
     }),
     response,
   );
+  if (!sse) await flight.accept();
+  return wrapped;
 }

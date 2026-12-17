@@ -32,12 +32,16 @@ Authentication errors do not move a request to another account.
 
 ## Usage caps and failover
 
-Lane picks, `ctrl+m`, and failover share `pool.ts`.
-`ctrl+m` falls back to Trend only when Cogikyo and Cullyn are capped; root-session failover excludes Trend.
-Among uncapped accounts, prefer fresh usage data over unknown accounts, then Trend, then the soonest weekly reset.
+`pool.ts` ranks eligible accounts for new sessions, pooled lanes and account failover.
+Among accounts with fresh usage and a weekly reset time, overclock comes first, then the largest gap between the percentage of the week elapsed and the percentage used.
+Accounts without a usable weekly reading come last.
+Root placement and failover exclude Trend.
+Pooled lanes treat Trend's 5-hour window as full at 90%, while HTTP failover uses 100%.
+
+On the home screen, `ctrl+m` ranks the main accounts by weekly pace for a new session.
+In an existing session, `ctrl+m` and the session model picker prefer fresh usage and the soonest weekly reset.
+Both controls fall back to Trend only when both main accounts are capped.
 On an idle resume, [lanes](../README.md#lanes) keeps an open account and can move a capped routine lane to another account before trying Cursor or the shared model queue.
-Trend leads because its 5-hour window limits how fast it can spend weekly usage, so it cannot be drained in a burst later.
-Cogikyo and Cullyn have no 5-hour window, so soonest-reset-first uses their weekly capacity before it expires.
 
 Usage-cap 429s trigger failover; Cogikyo and Cullyn main sessions also fail over on transient credential failures.
 A usage-cap 429 marks the account capped in server memory until its reset.

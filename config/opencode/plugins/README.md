@@ -27,12 +27,17 @@ A new launch with neither fails and points to `ROUTING.md`, which guides the cho
 A resume ignores the card and defaults to the session's actual model, else its latest reply's, else a launch model outside the `claude` pool.
 With none, the resume fails.
 
+For a new session or child, OpenAI and Claude rank eligible accounts with fresh weekly readings by **weekly pace**.
+Overclocked accounts come first, then the largest gap in percentage points: the share of the week elapsed minus the share used.
+`usage/pace.ts` needs only the weekly usage and reset time, so it works from the start of the window without a burn projection.
+Later turns, tool calls and resumes keep the account unless it needs failover.
+
 Before a launch or idle resume, `lanes/pick.ts` checks the usage cache for Claude accounts, Cursor, Gemini, xAI, OpenAI, and OpenCode Go.
 OpenAI stays open if the [guard](#openai-guard) finds room on either Cogikyo or Trend, including live readings newer than the cache.
 For a protected login, the picker requires a reading less than two minutes old with no stop signal and every window below the admission limit: 99% for Trend, 100% for Cogikyo.
 The request guard checks usage again before sending if its shorter interval has elapsed.
 An unprotected login with unknown usage counts as open.
-The picker reports the best known headroom, or notes when it relies on unknown usage.
+The picker reports headroom to the admission limit for the ranked login, or notes when it relies on unknown usage.
 For other providers, a fresh window at 100% caps the pool until reset; missing, stale, or unusable usage counts as open and adds a note.
 Cursor's `composer-*`, `grok-*`, `auto`, and `default` use its `C` window, and other models use `O`.
 Gemini checks its 5-hour `H` and weekly `W` windows, and xAI checks its credit window `W` and monthly window `M`.
@@ -483,7 +488,7 @@ Cursor's dashboard reads are Connect RPC POSTs, so only `cursor.ts` may POST.
 
 Overclock tells agents to spend a provider's usage hard.
 A provider is overclocked automatically while it holds a banked reset that expires within 7 days.
-Right-click a provider heading to flip its state until its next `W` reset, or for 7 days when no upcoming `W` reset is known; providers with `overclock: false` (Gemini and Colab) omit overclock state and ignore right-clicks.
+Right-click a provider heading to flip its state until its next `W` reset, or for 7 days when no upcoming `W` reset is known; providers with `overclock: false` (OpenAI Trend, Gemini and Colab) omit overclock state and ignore right-clicks.
 When no usage has been read or the cached `W` reset has passed, the right-click refreshes that provider first.
 A flip back to the automatic state removes the override instead of storing one.
 An overclocked heading gets a flame glyph and its name in the theme's error color, except the active account's name, which stays orange.
@@ -515,7 +520,13 @@ Another workspace member can lower the shared balance, so a drop alone never clo
 A drop in response headers prompts at most one extra check per login per polling interval.
 A full usage reading that shows a drop already counts as that check.
 
-The guard checks `ChatGPT-Account-Id`, or the active connection when the header is absent.
+On a new session's first primary request, the guard ranks connected logins by weekly pace using cached and live readings for the matching account IDs.
+Title tokens and an empty assistant message from a retry do not count as prior work.
+After an accepted primary request, the guard saves the account ID in plugin storage under `account/<sessionID>` without changing the active connection for pacing.
+For an event stream it waits for `response.completed` or `response.incomplete`, since a quota error can arrive after HTTP 200.
+Later requests use that login, primary failover updates the saved choice, and deleting the session removes it.
+Sessions with prior history and no saved choice keep using `ChatGPT-Account-Id`, or the active connection when the header is absent.
+
 Before sending on a protected login, it rechecks missing, incomplete, mismatched, stale or reset usage with a GET to `wham/usage`.
 Requests on the same login share the read.
 While requests are in flight, one timer per protected login checks usage every 10 seconds, or every 5 seconds from 99%.
@@ -555,10 +566,14 @@ See [account state and login](anthropic/README.md) before changing auth code.
 `anthropic/tui.ts` binds `ctrl+m` to cycle through the `picks` in `sessions/picks.ts`: Astra, Neon, then Opus, all at `xhigh`.
 From any other model, including a manually selected Fable, `ctrl+m` switches to Astra.
 For Opus, `pool.ts` picks Cogikyo or Cullyn from usage caches, falling back to Trend when both are capped.
+On the home screen, `ctrl+m` ranks the main accounts by weekly pace.
+Inside a session, it keeps the manual preference for fresh usage and the soonest weekly reset.
 When all three accounts are capped, it picks the one that reopens first and shows a warning toast.
 The TUI plugin API has no model setter, so it steps `model.cycle_favorite`; each step enters the recent-models list.
 Each target, on the chosen account for Claude models, must be a favorite, or an error toast names it.
-On a main session's first turn, if its model is the agent or config default on Cogikyo or Cullyn and `session_create` did not pin it, `anthropic/index.ts` moves it to the ranked Cogikyo or Cullyn pick.
+On a main session's first turn, `anthropic/index.ts` ranks Cogikyo and Cullyn for the agent's default model, the config default if the agent has none, or an unpinned model inherited through `session_create`.
+It skips a session with a recorded model switch before the first prompt.
+It keeps the model and variant and only considers accounts that list both.
 
 `anthropic/claude-auth/transforms.js` moves non-core system text to the first user message and keeps its cache breakpoint when fewer than four other breakpoints remain.
 

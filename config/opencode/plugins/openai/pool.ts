@@ -1,5 +1,6 @@
 import { inspectProviderCache, type ProviderCacheView } from "../usage/cache.ts";
 import { complete, falling, protectedLogin, readLimits, sampleTime, type Account, type Spec } from "../usage/openai.ts";
+import { byPace, pace } from "../usage/pace.ts";
 import { usageProviders } from "../usage/providers.ts";
 import type { Billing, Codex, UsageWindow } from "../usage/types.ts";
 
@@ -427,20 +428,44 @@ export async function inspect(spec: Spec, login: Account) {
   return state;
 }
 
-export async function survey() {
-  return Promise.all(
-    [openai, openaiTrend].map(async (spec) => {
+export async function survey(logins: { spec: Spec; account?: string }[] = [{ spec: openai }, { spec: openaiTrend }]) {
+  const now = Date.now();
+  const list = await Promise.all(
+    logins.map(async ({ spec, account }) => {
       const view = await inspectProviderCache(spec.id, spec.staleAfterMS);
-      if (view.account === null) return;
-      const live = [...states.values()].find(
-        (state) =>
-          state.spec.id === spec.id &&
-          (!view.account || state.checked > Math.max(view.fetchedAt ?? 0, view.failedAt ?? 0)),
-      );
-      const state = live ?? (view.account && stateFor(view.account, spec));
-      if (!state) return { label: spec.label, open: !spec.protected, left: 0, tightest: undefined, reset: undefined };
-      if (!live) cached(state, view, spec);
-      return Object.assign({ label: spec.label }, capacity(state, spec.staleAfterMS));
+      if (!account) {
+        if (view.account === null) return;
+        const live = [...states].find(
+          ([, state]) =>
+            state.spec.id === spec.id &&
+            (!view.account || state.checked > Math.max(view.fetchedAt ?? 0, view.failedAt ?? 0)),
+        );
+        account = live?.[0] ?? view.account;
+      }
+      if (!account)
+        return {
+          account,
+          label: spec.label,
+          open: !spec.protected,
+          left: 0,
+          tightest: undefined,
+          reset: undefined,
+          pace: undefined,
+        };
+      const state = stateFor(account, spec);
+      const matched = view.account === account && spec.id === state.spec.id;
+      if (matched) cached(state, view, spec);
+      const room = capacity(state, spec.staleAfterMS);
+      const weekly = room.open && room.tightest ? state.windows.get("W") : undefined;
+      return {
+        ...room,
+        account,
+        label: state.spec.label,
+        pace: await pace(state.spec.id, matched ? view.resets : undefined, weekly, now),
+      };
     }),
   );
+  return list
+    .filter((item) => item !== undefined)
+    .toSorted((a, b) => byPace(a, b) || Number(!!b.tightest) - Number(!!a.tightest));
 }

@@ -1,10 +1,11 @@
 import { type Credential, Integration, Model, Plugin, Provider } from "@opencode/plugin/effect";
 import type { SessionHttpRequest } from "@opencode/plugin/effect/session";
 import { Session } from "@opencode/schema/session";
-import { Effect, Semaphore } from "effect";
+import type { SessionMessage } from "@opencode/schema/session-message";
+import { Effect, Semaphore, Stream } from "effect";
 import { codexAccount, codexProvider } from "../usage/openai.ts";
 import { usageProviders } from "../usage/providers.ts";
-import { capacity, inspect, invalidate, track, type State } from "./pool.ts";
+import { capacity, inspect, invalidate, survey, track, type State } from "./pool.ts";
 import { failed, watch } from "./response.ts";
 import { api } from "./rpc.ts";
 
@@ -81,6 +82,54 @@ const activate = (ctx: Plugin.Context, credentialID: Credential.ID) =>
     }),
   );
 
+const accountKey = (sessionID: Session.ID) => `account/${sessionID}`;
+
+function prior(message: SessionMessage.Info) {
+  if (message.type !== "assistant") return message.type === "compaction" || message.type === "idle";
+  return message.content.length > 0 || message.time.completed !== undefined || !!message.finish || !!message.error;
+}
+
+const placement = Effect.fnUntraced(function* (
+  ctx: Plugin.Context,
+  { sessionID, kind }: SessionHttpRequest,
+  accounts: Effect.Success<ReturnType<typeof logins>>,
+) {
+  const key = accountKey(sessionID);
+  const saved = yield* ctx.storage.get(key);
+  if (typeof saved === "string") return { key, saved, account: saved };
+  if (kind !== "primary") return;
+  const session = yield* ctx.session.get({ sessionID });
+  if (session.fork || session.time.idle !== undefined) return;
+  const history = yield* ctx.session.context({ sessionID });
+  if (history.some(prior)) return;
+  const candidates = accounts.flatMap(({ spec, login }) => (login ? [{ spec, account: login.account }] : []));
+  const list = yield* Effect.promise(() => survey(candidates));
+  return { key, saved, account: list.find((item) => item.open && item.pace)?.account };
+});
+
+const order = Effect.fnUntraced(function* (ctx: Plugin.Context, event: SessionHttpRequest) {
+  const accounts = yield* logins(ctx).pipe(Effect.orElseSucceed(() => []));
+  if (!accounts.length) return;
+  const placed = yield* placement(ctx, event, accounts).pipe(
+    Effect.catchCause((cause) => Effect.logWarning("openai: account lookup failed", cause).pipe(Effect.as(undefined))),
+  );
+  const preferred = placed?.account ?? event.request.headers.get(target);
+  const own = accounts.find((item) => (preferred ? item.login?.account === preferred : item.active));
+  const choices = own
+    ? [own, ...accounts.filter((item) => item !== own)]
+    : accounts.toSorted((a, b) => Number(b.active) - Number(a.active));
+  const run = Effect.runPromiseWith(yield* Effect.context());
+  const remember = async (account: string, signal: AbortSignal) => {
+    if (!placed || event.kind !== "primary" || placed.saved === account || signal.aborted) return;
+    await run(
+      Effect.suspend(() => ctx.storage.set(placed.key, account)).pipe(
+        Effect.catchCause((cause) => Effect.logWarning("openai: account save failed", cause)),
+      ),
+    );
+  };
+  return { own, choices, remember };
+});
+
 const route = Effect.fnUntraced(function* (
   ctx: Plugin.Context,
   event: SessionHttpRequest,
@@ -89,18 +138,14 @@ const route = Effect.fnUntraced(function* (
   const { request, kind } = event;
   if (!request.url.startsWith(`${guarded}/`)) return limit();
   const url = request.url.replace(`${guarded}/`, `${upstream}/`);
-  const accounts = yield* logins(ctx).pipe(Effect.orElseSucceed(() => []));
-  if (!accounts.length) {
+  const selection = yield* order(ctx, event);
+  if (!selection) {
     yield* Effect.logWarning("openai: guard blocked", usage("OpenAI [unknown]"));
     return limit();
   }
+  const { own, choices, remember } = selection;
   const body = request.body ? yield* Effect.promise(() => request.arrayBuffer()) : undefined;
-  const header = request.headers.get(target);
-  const own = accounts.find((item) => (header ? item.login?.account === header : item.active));
-  const order = own
-    ? [own, ...accounts.filter((item) => item !== own)]
-    : accounts.toSorted((a, b) => Number(b.active) - Number(a.active));
-  for (const item of order) {
+  for (const item of choices) {
     const { spec, login } = item;
     const state = login && (yield* Effect.promise(() => inspect(spec, login)));
     if (!login || !state || !capacity(state).open) {
@@ -122,16 +167,18 @@ const route = Effect.fnUntraced(function* (
         log: (trigger, interrupted) => log(Effect.logWarning("openai: protected cut", { label, trigger, interrupted })),
       });
       try {
+        const abort = AbortSignal.any([signal, request.signal, flight.signal]);
         const result = await fetch(url, {
           method: request.method,
           headers: signed(request, login.account, login.access),
           body,
           redirect: "error",
-          signal: AbortSignal.any([signal, request.signal, flight.signal]),
+          signal: abort,
           timeout: false,
         });
         return await watch(state, result, {
           signal: flight.signal,
+          accept: () => remember(login.account, abort),
           finish(changes) {
             flight.finish();
             if (kind === "primary" && changes.length) log(Effect.logInfo("openai: usage changed", { label, changes }));
@@ -159,6 +206,13 @@ export default Plugin.define({
     });
 
     const log = Effect.runForkWith(yield* Effect.context());
+    yield* ctx.event.subscribe({ types: ["session.deleted"] }).pipe(
+      Stream.runForEach(({ data }) =>
+        ctx.storage.remove(accountKey(data.sessionID)).pipe(Effect.catchCause(Effect.logError)),
+      ),
+      Effect.tapCause(Effect.logError),
+      Effect.forkScoped({ startImmediately: true }),
+    );
     yield* ctx.session.hook(
       "http.request",
       Effect.fnUntraced(function* (event: SessionHttpRequest & { response?: Response }) {

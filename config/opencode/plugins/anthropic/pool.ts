@@ -1,4 +1,5 @@
 import { inspectProviderCache, type ProviderCacheView } from "../usage/cache.ts";
+import { byPace, pace, type Pace } from "../usage/pace.ts";
 import { claudeAccounts } from "./accounts.ts";
 
 export const staleAfter = 10 * 60_000;
@@ -12,6 +13,7 @@ export type Availability = {
   capped: number[];
   reset?: number;
   weekly: number;
+  pace?: Pace;
   headroom?: { label: string; left: number; reset: number };
 };
 
@@ -54,36 +56,44 @@ function fresh({ ageMS, windows, issue }: ProviderCacheView) {
   return !issue || (issue === "error" && ageMS !== undefined && ageMS <= staleAfter && windows.length > 0);
 }
 
-async function availability(id: string, modelID: string, now = Date.now(), hourly = 100): Promise<Availability> {
-  const view = await inspectProviderCache(id, staleAfter, now);
-  const { ageMS: age, windows: raw, issue } = view;
+function applicable(raw: ProviderCacheView["windows"], modelID: string, hourly: number) {
   const scoped = modelID
     .split("-")
     .find((part) => part !== "claude")?.[0]
     ?.toUpperCase();
-  const windows = raw
+  return raw
     .filter(({ label }) => label === "H" || label === "W" || label === scoped)
     .map((window) => ({
       label: window.label,
+      usedPercent: window.usedPercent,
       left:
         window.postReset || window.usedPercent === undefined
           ? undefined
           : (window.label === "H" ? hourly : 100) - window.usedPercent,
       reset: window.resetAt ? Date.parse(window.resetAt) : Infinity,
     }));
+}
+
+async function availability(id: string, modelID: string, now = Date.now(), hourly = 100): Promise<Availability> {
+  const view = await inspectProviderCache(id, staleAfter, now);
+  const { ageMS: age, issue } = view;
+  const windows = applicable(view.windows, modelID, hourly);
   const known = windows.filter((window) => window.left !== undefined);
   const weekly = known.find((window) => window.label === "W");
-  const [tightest] = known.toSorted((a, b) => a.left! - b.left!);
+  const current = fresh(view) ? known : [];
+  const [tightest] = current.toSorted((a, b) => a.left! - b.left!);
   const live = cappedUntil(id, now);
-  const full = fresh(view) ? known.filter((window) => window.left! <= 0).map((window) => window.reset) : [];
+  const full = current.filter((window) => window.left! <= 0).map((window) => window.reset);
   const reset = Math.max(...full);
+  const complete = !issue && windows.length > 0 && known.length === windows.length;
   return {
     id,
     age,
-    known: !issue && windows.length > 0 && known.length === windows.length,
+    known: complete,
     capped: live === undefined ? full : [...full, live],
     reset: !issue && reset >= (live ?? now) ? reset : undefined,
     weekly: weekly?.reset ?? Infinity,
+    pace: complete ? await pace(id, view.resets, weekly, now) : undefined,
     headroom: tightest && { label: tightest.label, left: Math.max(0, tightest.left!), reset: tightest.reset },
   };
 }
@@ -94,19 +104,29 @@ export function survey(modelID: string, now = Date.now(), hourly: Record<string,
 
 export const reopens = (account: Availability) => Math.max(...account.capped);
 
-export function ranked(list: Availability[]) {
-  const trend = (account: Availability) => Number(account.id === claudeAccounts.trend.id);
-  return list
-    .filter((account) => !account.capped.length)
-    .toSorted((a, b) => Number(b.known) - Number(a.known) || trend(b) - trend(a) || a.weekly - b.weekly);
+function automatic(a: Availability, b: Availability) {
+  return byPace(a, b) || Number(b.known) - Number(a.known);
 }
 
-export async function pick(modelID: string, accounts: readonly ClaudeAccount[] = all) {
+function manual(a: Availability, b: Availability) {
+  return Number(b.known) - Number(a.known) || a.weekly - b.weekly;
+}
+
+export function ranked(list: Availability[]) {
+  return list.filter((account) => !account.capped.length).toSorted(automatic);
+}
+
+export async function pick(
+  modelID: string,
+  accounts: readonly ClaudeAccount[] = all,
+  mode: "launch" | "manual" = "manual",
+) {
   const byID = new Map<string, ClaudeAccount>(accounts.map((account) => [account.id, account]));
   const list = (await survey(modelID)).filter((usage) => byID.has(usage.id));
-  const open =
-    ranked(list.filter((usage) => byID.get(usage.id)?.main))[0] ??
-    ranked(list.filter((usage) => !byID.get(usage.id)?.main))[0];
+  const compare = mode === "launch" ? automatic : manual;
+  const [open] = list
+    .filter((usage) => !usage.capped.length)
+    .toSorted((a, b) => Number(byID.get(b.id)!.main) - Number(byID.get(a.id)!.main) || compare(a, b));
   const usage = open ?? list.toSorted((a, b) => reopens(a) - reopens(b))[0];
   return { account: byID.get(usage.id)!, capped: !open };
 }

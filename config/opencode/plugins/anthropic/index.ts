@@ -4,8 +4,10 @@ import { Plugin } from "@opencode/plugin";
 import type { Agent } from "@opencode/schema/agent";
 import type { Model } from "@opencode/schema/model";
 import type { Session } from "@opencode/schema/session";
+import { TokenUsage } from "@opencode/schema/token-usage";
 import { Effect, Fiber } from "effect";
 import { api as collab } from "../collab/rpc.ts";
+import { missing } from "../sessions/model.ts";
 import { claudeAccounts } from "./accounts.ts";
 import { isLongContextError, LONG_CONTEXT_BETAS } from "./claude-auth/betas.js";
 import { config } from "./claude-auth/model-config.js";
@@ -54,6 +56,12 @@ type Signed = Built & {
 type Pending = Signed | { failure: Response };
 
 type Turn = { sessionID: Session.ID; model: Model.Ref; kind: string };
+type Info = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
+
+function newRoot(session: Info) {
+  if (session.parentID || session.fork || session.metadata?.pinned === true) return false;
+  return session.time.busy === undefined && session.time.idle === undefined && TokenUsage.total(session.tokens) === 0;
+}
 
 function apiError(status: number, type: string, message: string, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify({ type: "error", error: { type, message } }), {
@@ -272,24 +280,30 @@ export default Plugin.define({
       return { account: own, found: await own.credentials.get() };
     };
 
+    const initialModel = async ({ agent: agentID, metadata, model }: Info) => {
+      const agent = agentID ? (await ctx.agent.get({ agentID })).data : (await ctx.agent.list()).data[0];
+      const preferred =
+        agent?.model && (agentID || (agent.mode !== "subagent" && !agent.hidden))
+          ? agent.model
+          : (await ctx.model.default()).data;
+      const selected: typeof Model.Ref.Encoded | null | undefined = model ?? preferred;
+      if (!selected) return;
+      if (!metadata?.origin && (selected.providerID !== preferred?.providerID || selected.id !== preferred.id)) return;
+      return { ...selected, variant: selected.variant === "default" ? undefined : selected.variant };
+    };
+
     const start = async (sessionID: Session.ID) => {
       const session = await ctx.session.get({ sessionID });
-      if (session.parentID || session.metadata?.pinned === true) return;
-      const { input, output, cache } = session.tokens;
-      if (input + output + cache.read + cache.write > 0) return;
-      const [agent, fallback] = await Promise.all([
-        session.agent
-          ? ctx.agent.get({ agentID: session.agent }).then(({ data }) => data.model)
-          : ctx.agent
-              .list()
-              .then(({ data: [first] }) => (first?.mode === "subagent" || first?.hidden ? undefined : first?.model)),
-        ctx.model.default().then(({ data }) => data ?? undefined),
-      ]);
-      const defaults = [agent, fallback].filter((ref) => ref !== undefined);
-      const base = session.model ?? defaults[0];
+      if (!newRoot(session)) return;
+      const base = await initialModel(session);
       if (!base || !registry.get(base.providerID)?.main) return;
-      if (!defaults.some((ref) => ref.providerID === base.providerID && ref.id === base.id)) return;
-      const [next] = await open(base.id, undefined, sessionID);
+      const history = await ctx.session.context({ sessionID });
+      if (history.some((message) => message.type === "model-switched")) return;
+      const { data } = await ctx.model.list({ types: ["chat"] });
+      const listed = data.filter((model) => model.status !== "deprecated");
+      const next = (await open(base.id, undefined, sessionID)).find(
+        ({ id }) => !missing(listed, { ...base, providerID: id }),
+      );
       if (!next || next.id === base.providerID || typeof (await next.credentials.get()) === "string") return;
       await persist(sessionID, base, next.id);
       log(

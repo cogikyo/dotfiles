@@ -442,6 +442,8 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
 - This applies to launches, idle resumes, and confirmed limits before a step emits text or tools.
   - If it stops, check the lane's work before continuing only what remains.
   - Never replay a partial step, duplicate a writer, or park a child.
+- New sessions and lanes prefer eligible overclocked accounts, then the account furthest behind weekly pace.
+  - Changes in pace never move an existing session.
 - Claude Trend takes no new lanes at 90% of its 5-hour window.
 - OpenAI Trend takes no new requests at 99% in any window.
   - Requests in flight stop at 100% or an earlier billing signal.

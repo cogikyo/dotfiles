@@ -4,9 +4,7 @@ import { Option, Schema } from "effect";
 import { claudeAccounts } from "../anthropic/accounts.ts";
 import { cacheDir, readProviderCache, withExclusiveLock, writeJSON } from "./cache.ts";
 import { usageProviderList } from "./providers.ts";
-import { expiryMS, type HeldReset, type Resets, type UsageWindow } from "./types.ts";
-
-const WEEK_MS = 7 * 24 * 60 * 60_000;
+import { expiryMS, WEEK_MS, type HeldReset, type Resets, type UsageWindow } from "./types.ts";
 
 type Usage = { windows: readonly UsageWindow[]; resets?: Resets };
 type UsageInput = Usage | undefined | (() => Promise<Usage | undefined>);
@@ -92,7 +90,7 @@ function file(providerID: string) {
   return path.join(cacheDir(), "overclock", `${providerID}.json`);
 }
 
-async function readOverride(providerID: string, now: number) {
+export async function readOverride(providerID: string, now: number) {
   const text = await fs.readFile(file(providerID), "utf8").catch(() => undefined);
   const decoded = text === undefined ? Option.none() : decode(text);
   return Option.isSome(decoded) && Date.parse(decoded.value.until) > now ? decoded.value : undefined;
