@@ -71,10 +71,13 @@ Each model's first line sets its default effort; Effort and Agents say when to l
 
 8. **DeepSeek Flash**, `opencode/deepseek-v4.1-flash-free`
    - **Default:** `max`, its top level, since it has no `xhigh`.
-   - **Zen:** use only the free ID above while it is available (200K context, 32K output).
+   - **Zen:** the free ID above is an extra scout or reviewer only (200K context, 32K output).
+     - Check Free's own limit before launch. Skip it on cooldown or if you can't check.
+     - Neither the model list nor Go usage tells you whether Free is available.
+     - Pass `fallback: []`. Skip a limited extra seat rather than retrying or paying for it.
      - Never use pay-per-use Zen, even as a fallback.
    - **Go:** use `opencode-go/deepseek-v4.1-flash` for larger jobs or if the free offer ends.
-   - On either route, Flash can run alone only on bounded, nonurgent `scout/code` or `scout/web` jobs.
+     - Go Flash can work alone only on bounded, nonurgent `scout/code` or `scout/web` jobs.
      - Otherwise, run it beside another seat.
    - Its web research finds facts other scouts miss.
    - It can miss caveats or mistake a partial listing for a complete one.
@@ -180,12 +183,11 @@ It's a fast, cheap lead, not the source of truth, so read what it points at befo
 > [!INFO] Defaults
 >
 > - **Default:** Hydrogen, even under Anthropic overclock, or Sonnet if Gemini caps.
->   - For bounded, nonurgent code and web scouts, prefer free Flash when available.
 > - **Main source:** each scout starts from its own source and adds others when they help.
 > - **Parallel scouts** on one problem start from different sources.
 > - **One-shot, always:** a fresh scout per question, never resumed with feedback.
 > - **Escalate** to Neon or Opus only for a `scout/code` answer that has to be right.
-> - **Cheap extra seats** can widen a critical scout, as Seats and Councils describes.
+> - **Extra seats** can widen a critical scout, as Seats and Councils describes.
 > - **Brief:** one factual question, its bounds, required evidence, and a stopping point.
 
 - `scout/general`: the first pass when the target is unclear.
@@ -380,10 +382,12 @@ One seat is the default: it can cover several concerns with one read and one rep
     - Bring them to the council as suggestions, not requirements.
   - In the synthesis, name the seat behind each finding and say whether it held.
   - Keep material dissent, and pass the seats to the decider as picks on a critical call.
-- **Cheap extra seats:** GLM 5.4 on code or DeepSeek on web can widen a critical scout or review.
-  - Add one in place of a full council. Prefer free Flash when it fits.
-  - Use Go seats only when the Go pool has spare.
-  - On a critical scout or review, always pair these seats and check their findings.
+- **DeepSeek Free:** when available, add it alongside the usual scouts and reviewers.
+  - Include it in councils and workflow steps for those jobs, never for builds or verification.
+  - If another scout or reviewer fails, it can help diagnose the error or refusal.
+- **Go seats:** with spare Go usage, GLM 5.4 can add a code check and Flash a web perspective.
+  - Either can widen a critical scout or review in place of a full council.
+  - Pair each with another model on critical work and check its findings.
 
 ## Refusals
 
