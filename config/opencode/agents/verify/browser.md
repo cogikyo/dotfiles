@@ -4,6 +4,7 @@ mode: subagent
 color: "#5fc976"
 permissions:
   - { "action": "*", "resource": "*", "effect": "deny" }
+  - { "action": "questions", "resource": "*", "effect": "allow" }
   - { "action": "chrome-devtools_*", "resource": "*", "effect": "allow" }
   - {
       "action": "chrome-devtools_upload_file",

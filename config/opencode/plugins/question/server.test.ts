@@ -1,17 +1,21 @@
 import { Database } from "bun:sqlite";
-import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { ai, ToolDefinition } from "@opencode/ai";
+import { model as googleInteractions } from "@opencode/ai/providers/google/interactions";
+import { compileRequest } from "@opencode/ai/testing";
 import { Tool } from "@opencode/schema/tool";
 import { Goal } from "@opencode/schema/goal";
-import { DateTime, Effect, Exit, Logger, Scope } from "effect";
+import { DateTime, Cause, Effect, Exit, Logger, Schema, Scope, Stream } from "effect";
 import { api as drive } from "../drive/rpc.ts";
 import { propose } from "../sessions/roles.ts";
 import { link, start, type Flow } from "../workflow/state.ts";
 import { asked } from "./asked.ts";
 import { marker, type Turn } from "./check.ts";
 import plugin from "./server.ts";
+import { description as questionsDescription, Input as QuestionsInput } from "./tool.ts";
 
 type TestPart = NonNullable<Turn["messages"][number]["content"]>[number] & {
   readonly state?: {
@@ -31,6 +35,7 @@ type Message = Omit<Turn["messages"][number], "content"> & {
 type Note = { readonly text: string; readonly metadata?: Record<string, unknown>; readonly resume?: boolean };
 type Hook = (event: unknown) => Effect.Effect<unknown>;
 type Execute = (input: unknown, context: unknown) => Effect.Effect<{ readonly content: unknown }, unknown>;
+type RpcHandler = (input: unknown, context: unknown) => Effect.Effect<unknown, unknown>;
 
 const dir = mkdtempSync(path.join(tmpdir(), "question-"));
 const sessionID = "ses_a";
@@ -38,7 +43,18 @@ const ASK = "Built it.\n\nShould I push it?";
 const DONE = "Built and pushed.";
 const RECEIPT = "Queued. Now write your full reply.";
 
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const prevStateHome = process.env.XDG_STATE_HOME;
+const prevOpencodeDB = process.env.OPENCODE_DB;
+beforeAll(() => {
+  process.env.XDG_STATE_HOME = path.join(dir, "state");
+});
+afterAll(() => {
+  if (prevStateHome === undefined) delete process.env.XDG_STATE_HOME;
+  else process.env.XDG_STATE_HOME = prevStateHome;
+  if (prevOpencodeDB === undefined) delete process.env.OPENCODE_DB;
+  else process.env.OPENCODE_DB = prevOpencodeDB;
+  rmSync(dir, { recursive: true, force: true });
+});
 
 let seq = 0;
 const id = () => `msg_${++seq}`;
@@ -91,7 +107,9 @@ function database(name: string, tables = true) {
   const file = path.join(dir, `${name}.db`);
   const db = new Database(file, { create: true });
   if (tables) {
-    db.run("CREATE TABLE session_v2 (id TEXT, parent_id TEXT, title TEXT, time_suspended INTEGER)");
+    db.run(
+      "CREATE TABLE session_v2 (id TEXT, parent_id TEXT, title TEXT, time_suspended INTEGER, time_busy INTEGER, time_idle INTEGER)",
+    );
     db.run(
       "CREATE TABLE session_inbox (id INTEGER PRIMARY KEY, session_id TEXT, type TEXT, payload TEXT, time_created INTEGER, enqueued_seq INTEGER)",
     );
@@ -104,6 +122,7 @@ function host(name: string, tables = true) {
   const { file, db } = database(name, tables);
   const world = {
     file,
+    kv: new Map<string, unknown>(),
     messages: [] as Message[],
     notes: [] as Note[],
     logs: [] as { readonly level: string; readonly message: unknown }[],
@@ -142,10 +161,26 @@ type World = ReturnType<typeof host>;
 async function load(world: World, module: { readonly default: typeof plugin } = { default: plugin }) {
   process.env.OPENCODE_DB = world.file;
   const hooks = new Map<string, Hook>();
+  const tools = new Map<string, { readonly execute: Execute }>();
+  let handlers: Record<string, RpcHandler> = {};
   let execute: Execute | undefined;
   const logger = Logger.layer([Logger.make(({ logLevel, message }) => world.logs.push({ level: logLevel, message }))]);
   const ctx = {
     app: { channel: "test" },
+    storage: {
+      get: (key: string) => Effect.sync(() => world.kv.get(key)),
+      set: (key: string, value: unknown) => Effect.sync(() => void world.kv.set(key, value)),
+      remove: (key: string) => Effect.sync(() => void world.kv.delete(key)),
+      scan: ({ prefix }: { prefix?: string }) =>
+        Effect.sync(() => ({
+          entries: [...world.kv]
+            .filter(([key]) => !prefix || key.startsWith(prefix))
+            .map(([key, value]) => ({ key, value })),
+        })),
+    },
+    event: {
+      subscribe: () => Stream.empty,
+    },
     rpc: Object.assign(
       (definition: { id: string }) => {
         if (definition.id === Goal.Definition.id) return { get: () => Effect.succeed(world.goal) };
@@ -158,13 +193,20 @@ async function load(world: World, module: { readonly default: typeof plugin } = 
           };
         return { state: () => Effect.succeed({ flow: world.flow }) };
       },
-      { register: () => Effect.void },
+      {
+        register: (_api: unknown, found: Record<string, RpcHandler>) =>
+          Effect.sync(() => {
+            handlers = found;
+            return { events: { emit: () => Effect.void }, dispose: Effect.void };
+          }),
+      },
     ),
     tool: {
       hook: (name: string, fn: Hook) => Effect.sync(() => hooks.set(name, fn)),
       transform: (fn: (editor: unknown) => void) =>
         Effect.sync(() =>
           fn({
+            add: (tool: { name: string; execute: Execute }) => tools.set(tool.name, tool),
             update: (_name: string, edit: (tool: { description: string; execute: Execute }) => void) => {
               const tool = {
                 description: "",
@@ -223,6 +265,32 @@ async function load(world: World, module: { readonly default: typeof plugin } = 
         execute!({ questions: makeQuestions(count) }, context).pipe(Effect.provide(logger)),
       );
       return { callID, exit };
+    },
+    askLedger: (messageID: string) =>
+      run(
+        tools
+          .get("questions")!
+          .execute(
+            { ask: [{ header: "Push", text: "Push it?", context: "Built and checked." }] },
+            { sessionID, messageID, id: `call_${++seq}` },
+          ),
+      ),
+    answerLedger: (by: string, question: string, text: string) =>
+      run(
+        tools
+          .get("questions")!
+          .execute({ answer: { id: question, text } }, { sessionID: by, messageID: id(), id: `call_${++seq}` }),
+      ),
+    rpc: async (method: string, input: object) => {
+      const exit = await Effect.runPromiseExit(
+        handlers[method]!(input, {
+          error: (type: string, message: string, data: unknown) => ({ type, message, data }),
+        }).pipe(Effect.provide(logger)),
+      );
+      if (Exit.isSuccess(exit)) return exit.value;
+      const reason = exit.cause.reasons[0];
+      if (reason && Cause.isFailReason(reason)) return reason.error;
+      throw exit.cause;
     },
   };
 }
@@ -511,5 +579,64 @@ describe("question cap", () => {
     const { callID, exit } = await instance.askExit(4);
     expect(Exit.isFailure(exit)).toBe(true);
     expect(asked.has(callID)).toBe(false);
+  });
+});
+
+describe("ledger", () => {
+  test("three racing answers settle once, and both losers name the winner", async () => {
+    const world = host("race");
+    const instance = await load(world);
+    const question = /qst_\w+/.exec(String((await instance.askLedger(id())).content))?.[0] ?? "";
+    const [tui, phone, tool] = await Promise.all([
+      instance.rpc("answer", { id: question, session: sessionID, text: "from the desk", via: "tui" }),
+      instance.rpc("answer", { id: question, session: sessionID, text: "from the phone", via: "phone" }),
+      instance.answerLedger("ses_b", question, "from a session"),
+    ]);
+    const Stored = Schema.Struct({
+      settled: Schema.Struct({ by: Schema.String, via: Schema.optionalKey(Schema.String) }),
+    });
+    const LostError = Schema.Struct({
+      type: Schema.Literal("lost"),
+      data: Schema.Record(Schema.String, Schema.Unknown),
+    });
+    const { settled } = Schema.decodeUnknownSync(Stored)(world.kv.get(`q/${question}`));
+    const winner = settled.by === "user" ? `Cullyn (${settled.via === "phone" ? "phone" : "desk"})` : settled.by;
+    const won = [tui, phone].filter((result) => result && typeof result === "object" && "question" in result);
+    const lost = [tui, phone].filter(Schema.is(LostError));
+    const toolWon = String(tool.content).startsWith("Answered");
+    expect(won.length + (toolWon ? 1 : 0)).toBe(1);
+    for (const result of lost) expect(result.data).toMatchObject(settled);
+    if (!toolWon) expect(String(tool.content)).toContain(`already answered by ${winner}`);
+    expect(lost.length + (toolWon ? 0 : 1)).toBe(2);
+  });
+});
+
+describe("questions tool", () => {
+  test("its input compiles through Google Interactions for Neon without allOf", async () => {
+    const doc = Schema.toJsonSchemaDocument(QuestionsInput, { onExcessProperty: "error" });
+    const inputSchema = Object.keys(doc.definitions).length ? { ...doc.schema, $defs: doc.definitions } : doc.schema;
+    const request = ai.request({
+      model: googleInteractions("gemini-4-neon", { apiKey: "test" }),
+      messages: [{ role: "user", content: "hi" }],
+      tools: [new ToolDefinition({ name: "questions", description: questionsDescription, inputSchema })],
+    });
+    const compiled = await Effect.runPromise(compileRequest(request));
+    const Body = Schema.Struct({
+      tools: Schema.Array(
+        Schema.Struct({
+          name: Schema.String,
+          parameters: Schema.Struct({
+            type: Schema.String,
+            properties: Schema.Record(Schema.String, Schema.Unknown),
+          }),
+        }),
+      ),
+    });
+    const { tools } = Schema.decodeUnknownSync(Body)(compiled.body);
+    const parameters = tools[0]?.parameters;
+    expect(compiled.protocol).toBe("google-interactions");
+    expect(parameters?.type).toBe("object");
+    expect(Object.keys(parameters?.properties ?? {})).toEqual(["ask", "answer", "close", "list", "read"]);
+    expect(JSON.stringify(parameters)).not.toContain("allOf");
   });
 });

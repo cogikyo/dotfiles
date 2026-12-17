@@ -40,6 +40,20 @@ type Background = {
   readonly childSessionID?: string;
 };
 
+export type LedgerFlow = {
+  readonly rev: number;
+  readonly rounds?: number;
+  readonly steps: readonly number[];
+};
+
+export type LedgerQuestion = {
+  readonly id: string;
+  readonly wait: boolean;
+  readonly approval: boolean;
+  readonly check?: "ready" | "verdict";
+  readonly flow?: LedgerFlow;
+};
+
 export type Turn = {
   readonly sessionID: string;
   readonly session: {
@@ -51,6 +65,7 @@ export type Turn = {
   readonly flow?: Flow;
   readonly standby?: boolean;
   readonly lanes?: Readonly<Record<string, Lane>>;
+  readonly ledger?: readonly LedgerQuestion[];
   readonly messages: readonly Message[];
   readonly background: readonly Background[];
 };
@@ -70,9 +85,12 @@ const skip: Verdict = { action: "skip" };
 
 const handoff =
   /\bstill open\b[^.?!:]*:|\bwaiting on your?\b|\byour (?:yes|go|call|approval)\b|\brequires (?:separate )?approval\b|\btell me\b|\bsay (?:if|so)\b/iu;
+const approvalAsk = /\bapprov(?:al|e|ed|ing)\b/iu;
+const newApproval = /\b(?:requires\s+(?:separate\s+)?approval|separate\s+approval)\b/iu;
+const qid = /\bqst_[A-Za-z0-9]{8,60}\b/gu;
 const relay = /^(?:i\s+)?(?:mailed|asked|sent|forwarded|relayed)\b(?!\s+you\b)/iu;
 
-function prose(text: string): string[] {
+function prose(text: string, keep?: ReadonlySet<string>): string[] {
   let fenced = false;
   const lines = text.split("\n").filter((line) => {
     if (/^\s*(?:`{3,}|~{3,})/u.test(line)) {
@@ -83,18 +101,38 @@ function prose(text: string): string[] {
   });
   return lines
     .join("\n")
-    .replaceAll(/`[^`\n]*`|“[^”]*”|"[^"\n]*"|https?:\/\/\S+/gu, "")
+    .replaceAll(/`([^`\n]*)`|“[^”]*”|"[^"\n]*"|https?:\/\/\S+/gu, (_, code: string | undefined) =>
+      code && keep?.has(code.trim()) ? code.trim() : "",
+    )
     .split(/\n\s*\n/u)
     .filter((block) => block.trim() !== "" && !/^\s*-{3,}\s*$/u.test(block));
 }
 
-export function waiting(text: string): boolean {
-  return prose(text)
+function sentences(text: string, keep?: ReadonlySet<string>): string[] {
+  return prose(text, keep)
     .slice(-2)
     .flatMap((block) => block.split(/(?<=[.!?])\s+|\n/u))
     .map((sentence) => sentence.replace(/^\W+/u, ""))
-    .filter((sentence) => !relay.test(sentence))
-    .some((sentence) => sentence.includes("?") || handoff.test(sentence));
+    .filter((sentence) => !relay.test(sentence));
+}
+
+const cites = (sentence: string, ids: ReadonlySet<string>) =>
+  [...sentence.matchAll(qid)].some(([found]) => ids.has(found));
+
+export function waiting(text: string, optional?: ReadonlySet<string>): boolean {
+  return sentences(text, optional).some(
+    (sentence) =>
+      (sentence.includes("?") || handoff.test(sentence)) &&
+      (!optional?.size || !cites(sentence, optional) || approvalAsk.test(sentence)),
+  );
+}
+
+function approving(text: string, hasOpenApproval: boolean): boolean {
+  return sentences(text).some((sentence) => {
+    if (!approvalAsk.test(sentence)) return false;
+    if (!hasOpenApproval) return sentence.includes("?") || handoff.test(sentence);
+    return sentence.includes("?") || newApproval.test(sentence);
+  });
 }
 
 function closing(message: Message): string {
@@ -139,7 +177,7 @@ const published = (message: Message) =>
 
 const fromUser = (message: Message) =>
   (message.type === "user" && !message.metadata?.automation) ||
-  outcome(message) === "answered" ||
+  (outcome(message) === "answered" && (message.metadata?.by === undefined || message.metadata.by === "user")) ||
   Array.isArray(published(message)) ||
   (message.type === "synthetic" &&
     message.metadata?.source === "done" &&
@@ -151,6 +189,7 @@ const checked = (message: Message | undefined) => outcome(message) === marker.st
 
 function input({ type, metadata }: Message) {
   if (type !== "synthetic") return type === "user";
+  if (metadata?.source === marker.source && metadata.state === "restated") return false;
   if (metadata?.source !== undefined) return true;
   const instruction = metadata?.instruction;
   return !(Predicate.isObject(instruction) && Array.isArray(instruction.paths));
@@ -160,6 +199,7 @@ function hold(message: Message) {
   const decisions = published(message);
   if (handedOff(message) || outcome(message) === "dismissed") return true;
   if (Array.isArray(decisions)) return decisions.includes("hold");
+  if (outcome(message) === "closed" && message.metadata?.by === "user") return true;
   const answers = message.metadata?.answers;
   if (outcome(message) !== "answered") return false;
   return (
@@ -233,6 +273,64 @@ function offering({ sessionID, session }: Turn, response: readonly Message[]) {
   return false;
 }
 
+function repairCount(flow: Flow) {
+  return Object.values(flow.rounds).reduce((sum, count) => sum + count, 0);
+}
+
+export function flowSnapshot(flow: Flow | null | undefined) {
+  if (flow === undefined) return undefined;
+  if (!flow || flow.status !== "active") return { rev: 0, rounds: 0, steps: [] as number[] };
+  const { steps } = parse(flow.source);
+  const available = new Set(ready(flow, steps));
+  return {
+    rev: flow.rev,
+    rounds: repairCount(flow),
+    steps: steps.filter(({ n, owner }) => owner.kind === "you" && available.has(n)).map(({ n }) => n),
+  };
+}
+
+function matchAll(candidates: readonly number[], edges: ReadonlyMap<number, readonly number[]>): boolean {
+  const owner = new Map<number, number>();
+  const augment = (step: number, seen: Set<number>): boolean => {
+    for (const idx of edges.get(step) ?? []) {
+      if (seen.has(idx)) continue;
+      seen.add(idx);
+      const prev = owner.get(idx);
+      if (prev === undefined || augment(prev, seen)) {
+        owner.set(idx, step);
+        return true;
+      }
+    }
+    return false;
+  };
+  return candidates.every((step) => augment(step, new Set()));
+}
+
+function uncoveredDecisions(
+  flow: Flow | undefined,
+  decisions: readonly number[],
+  approvals: readonly LedgerQuestion[],
+): readonly number[] {
+  if (!decisions.length || !approvals.length) return decisions;
+  const rev = flow?.rev ?? 0;
+  const rounds = flow ? repairCount(flow) : 0;
+  const eligible = (question: LedgerQuestion, n: number) =>
+    !question.flow ||
+    (question.flow.rev === rev && (question.flow.rounds ?? 0) === rounds && question.flow.steps.includes(n));
+  const uncovered: number[] = [];
+  const candidates: number[] = [];
+  const edges = new Map<number, number[]>();
+  for (const n of decisions) {
+    const fits = approvals.flatMap((question, idx) => (eligible(question, n) ? [idx] : []));
+    if (fits.length) {
+      candidates.push(n);
+      edges.set(n, fits);
+    } else uncovered.push(n);
+  }
+  if (!candidates.length || matchAll(candidates, edges)) return uncovered;
+  return [...uncovered, ...candidates].toSorted((a, b) => a - b);
+}
+
 function current(info: Turn) {
   const { messages, session } = info;
   const start = messages.findLastIndex((message) => message.type === "idle");
@@ -253,15 +351,25 @@ function current(info: Turn) {
 export function review(info: Turn): Verdict {
   const { sessionID, session, background } = info;
   if (exempt(session)) return skip;
-  const response = current(info);
-  if (!response) return skip;
-  const { turn, reply, held, deadline } = response;
+  const found = current(info);
+  if (!found) return skip;
+  const { turn, reply, held, deadline } = found;
   const jobs = background.filter((job) => job.sessionID === sessionID);
   const deciding = jobs.some((job) => job.kind === "subagent" && job.agent === DECIDER);
-  const wait = parked(session.metadata)?.wake.kind === "wait";
+  const open = info.ledger ?? [];
+  const required = open.filter((question) => question.wait);
+  const approvals = required.filter((question) => question.approval);
+  const optionalIDs = new Set(open.filter((question) => !question.wait).map((question) => question.id));
+  const parkWait = parked(session.metadata)?.wake.kind === "wait";
+  const questionWait = required.length > 0;
+  const wait = parkWait || questionWait;
   const { unstarted, returned, decisions, running } = work(info, jobs, wait);
-  const steps = held ? [] : decisions;
-  const decision = !held && !deciding && (steps.length || waiting(closing(reply)));
+  const steps = held ? [] : uncoveredDecisions(info.flow, decisions, approvals);
+  const text = closing(reply);
+  const ask = questionWait
+    ? approving(text, approvals.length > 0)
+    : waiting(text, jobs.length || running ? optionalIDs : undefined);
+  const decision = !held && !deciding && (steps.length > 0 || ask);
   if (!unstarted.length && !returned.length && !decision) {
     if (jobs.length || running || wait) return skip;
     if (!deadline && (held || info.standby)) return skip;

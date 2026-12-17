@@ -1,0 +1,115 @@
+import type { Question } from "./ledger.ts";
+
+export type Name = (sessionID: string) => string;
+
+export type Text = { readonly text: string; readonly description: string };
+
+const quoted = (question: Question) => `${question.id} ("${question.header}")`;
+
+function speaker(question: Question, name: Name) {
+  const { settled } = question;
+  if (!settled) return "nobody";
+  if (settled.by !== "user") return name(settled.by);
+  return settled.via === "phone" ? "Cullyn (phone)" : "Cullyn (desk)";
+}
+
+function answer(question: Question) {
+  const { settled } = question;
+  const count = settled?.images?.length ?? 0;
+  return [
+    ...(settled?.choices?.length ? [`Choice: ${settled.choices.join("; ")}`] : []),
+    ...(settled?.text ? [`Answer: ${settled.text}`] : []),
+    ...(count
+      ? [`${count} ${count === 1 ? "image" : "images"} came with it; read with \`questions {read: "${question.id}"}\`.`]
+      : []),
+  ];
+}
+
+const caveat = (question: Question) =>
+  question.settled?.by === "user" ? [] : ["These are not Cullyn's words, and they approve nothing."];
+
+export function answered(question: Question, name: Name): Text {
+  const who = speaker(question, name);
+  return {
+    text: [`Question ${quoted(question)} was answered by ${who}.`, ...caveat(question), ...answer(question)].join("\n"),
+    description: `Answered by ${who}: ${question.header}`,
+  };
+}
+
+export function forwarded(question: Question, name: Name): Text {
+  const who = speaker(question, name);
+  return {
+    text: [
+      `Your child ${name(question.asker)} is idle, and its question ${quoted(question)} was ${question.state} by ${who}.`,
+      ...caveat(question),
+      ...answer(question),
+      ...(question.settled?.why ? [`Why: ${question.settled.why}`] : []),
+      "The child's own notice waits until it runs again; resume that lane with `subagent` if it waits on this.",
+    ].join("\n"),
+    description: `${question.state === "answered" ? "Answered" : "Closed"} for ${name(question.asker)}: ${question.header}`,
+  };
+}
+
+export function closed(question: Question, name: Name): Text {
+  const why = question.settled?.why;
+  if (question.settled?.by === "user")
+    return {
+      text: [
+        `Cullyn set aside question ${quoted(question)}; nothing was answered. Don't re-ask unless he raises it.`,
+        ...(why ? [`His note: ${why}`] : []),
+      ].join("\n"),
+      description: `Set aside by Cullyn: ${question.header}`,
+    };
+  const who = speaker(question, name);
+  return {
+    text: `${who} closed question ${quoted(question)}${why ? `: ${why}` : ""}. Nothing was answered, and this approves nothing.`,
+    description: `Closed by ${who}: ${question.header}`,
+  };
+}
+
+export const reopened = (question: Question): Text => ({
+  text: `Cullyn reopened question ${quoted(question)}; it is open again and waits for an answer.`,
+  description: `Reopened: ${question.header}`,
+});
+
+function flags(question: Question) {
+  const marks = [
+    ...(question.wait ? ["waits on an answer"] : []),
+    ...(question.approval ? ["Cullyn only"] : []),
+    ...(question.check ? [`live check ${question.check}`] : []),
+    ...(question.reraises ? [`re-raises ${question.reraises}`] : []),
+  ];
+  return marks.length ? ` [${marks.join(", ")}]` : "";
+}
+
+function item(question: Question, who?: string) {
+  const options = question.options.map(({ label, recommended }) => (recommended ? `${label} (recommended)` : label));
+  return [
+    `- ${question.id} "${question.header}"${who ? ` asked by ${who}` : ""}${flags(question)}: ${question.text}`,
+    ...(options.length ? [`  Options${question.multiple ? " (any)" : ""}: ${options.join("; ")}`] : []),
+    `  Context: ${question.context}`,
+  ].join("\n");
+}
+
+export function asked(questions: readonly Question[], name: Name): Text {
+  const [first] = questions;
+  const who = name(first.asker);
+  return {
+    text: [
+      `Your child ${who} asked:`,
+      ...questions.map((question) => item(question)),
+      "Answer with `questions {answer: {id, choices, text}}` if you know, or leave it for Cullyn; approval questions are his alone.",
+    ].join("\n"),
+    description: `Asked by ${who}: ${first.header}${questions.length > 1 ? ` (+${questions.length - 1})` : ""}`,
+  };
+}
+
+export function restated(questions: readonly Question[], self: string, name: Name): Text {
+  return {
+    text: [
+      "Open questions in this tree, restated after compaction; the ledger keeps them, and answers still arrive as notices:",
+      ...questions.map((question) => item(question, question.asker === self ? "you" : name(question.asker))),
+    ].join("\n"),
+    description: `${questions.length} open ${questions.length === 1 ? "question" : "questions"}`,
+  };
+}

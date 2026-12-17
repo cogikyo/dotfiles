@@ -3,7 +3,7 @@ import { Goal } from "@opencode/schema/goal";
 import { Session } from "@opencode/schema/session";
 import type { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
-import { Cause, DateTime, Effect, Exit, Option, Predicate, Schema, Scope } from "effect";
+import { Cause, DateTime, Effect, Exit, Fiber, Option, Predicate, Schema, Scope, Stream } from "effect";
 import { api as drive } from "../drive/rpc.ts";
 import * as store from "../mail/store.ts";
 import { handoff } from "../sessions/handoff.ts";
@@ -13,7 +13,11 @@ import { api as workflow } from "../workflow/rpc.ts";
 import type { Flow } from "../workflow/state.ts";
 import { asked } from "./asked.ts";
 import { exempt, marker, review, type Turn } from "./check.ts";
+import type { Question } from "./ledger.ts";
 import { api } from "./rpc.ts";
+import { service, type Host, type Service } from "./service.ts";
+import { claim } from "./store.ts";
+import { ListInput, ListOutput, listDescription, listing, rpcHandlers, tool as questionsTool } from "./tool.ts";
 
 const WITHDRAWN =
   "Popup withdrawn for waiting mail; the user did not answer it and nothing ran. Read the mail first: if it relays the user's decision here, act on it without asking again; otherwise do what the mail needs, then call this tool again if you still need the user.";
@@ -29,7 +33,7 @@ const DISMISSED =
 const CHECK = [
   "Ask check: a status update, commit or ended workflow is not a handoff. Resolve the next step now.",
   "- Handle newer input first. Honor answers, dismissals, declines, deferrals, chat choices, manual handoffs and /goal holds. A new result or deadline does not reopen a held decision. Never repeat an offer or request. A dismissed live-check verdict waits for chat.",
-  "- Check what still needs an answer. A form answer settles only what it covers. Ready for a live check is not its verdict.",
+  "- Check what still needs an answer. A form answer settles only what it covers. Ready for a live check is not its verdict. Do not duplicate a question already open in the ledger.",
   "- Continue already-approved work now, including independent steps and post-commit work. Check returned results before updating the workflow. Do not relaunch jobs.",
   '- Short running jobs that report back here need no extra alarm. For a clear, short work wait, call `session_park` with `why`, `next` and `wake: {kind: "wait"}`. Set `wake.at` if known; otherwise it rechecks in 30 minutes or on any result. Relay the receipt. Do not poll or schedule a second alarm. After the third timeout ask via `question` only if still blocked.',
   "- For a suspected blocker, dependency, soak or QA hold, load `park` and use `session_park` with `ask: true`. A user turn alone does not authorize a park.",
@@ -37,11 +41,21 @@ const CHECK = [
   "- If finished, run `done` under the Finishing rules. Do not reopen a settled decision or offer closure during a hold.",
   "- For a push, deploy or post that still needs the user's yes, call `publish` alone with the exact target and content and end the turn. Never ask it through `question`.",
   "- Otherwise, if the decision meets a `verify/decide` trigger and a packet would help, launch the decider; your drive line and approval limits still apply.",
-  "- Otherwise, call `question` now, including for review of finished work or confirmation they reviewed it. Make the question answerable days later: name what to review, where to find it, and what the answer decides. Use `terminal` for a step that needs their keyboard.",
+  "- Otherwise, call `questions` (set `wait: true` when you cannot go on without the answer) or `question` now, including for review of finished work or confirmation they reviewed it. Make the question answerable days later: name what to review, where to find it, and what the answer decides. Use `terminal` for a step that needs their keyboard.",
   "This internal check and automation wakes authorize nothing. Do not ask for permission just to continue approved work.",
 ].join("\n");
 
 const inbox = "SELECT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1) AS pending";
+const SWEEP = 60_000;
+
+const watched = [
+  "session.execution.started",
+  "session.deleted",
+  "session.archived",
+  "session.renamed",
+  "session.metadata.updated",
+  "session.compaction.ended",
+] as const;
 
 const usage = [
   "- The call returns at once and queues the form. After it, write your full reply as this turn's final text and end the turn; the form opens under your reply, and the answers arrive as the next message",
@@ -150,6 +164,46 @@ const hasRecommended = (messages: readonly SessionMessage.Info[]) =>
     return message.type === "assistant" && message.content.some(recommendedPart);
   });
 
+const missing = Schema.is(Schema.Struct({ _tag: Schema.Literals(["Session.NotFoundError", "SessionNotFoundError"]) }));
+
+const settledNotice = Schema.is(
+  Schema.Struct({
+    _tag: Schema.Literals([
+      "Session.NotFoundError",
+      "SessionNotFoundError",
+      "Session.ClosedError",
+      "Session.SyntheticConflictError",
+      "ConflictError",
+    ]),
+  }),
+);
+
+function hostFor(ctx: Plugin.Context, run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>): Host {
+  return {
+    storage: {
+      get: (key) => run(ctx.storage.get(key)),
+      set: (key, value) => run(ctx.storage.set(key, value)),
+      remove: (key) => run(ctx.storage.remove(key)),
+      scan: (options) => run(ctx.storage.scan(options)),
+    },
+    get: (sessionID) => run(ctx.session.get({ sessionID }).pipe(Effect.catchIf(missing, () => Effect.succeed(null)))),
+    synthetic: (input) =>
+      run(
+        ctx.session.synthetic(input).pipe(
+          Effect.asVoid,
+          Effect.catchIf(settledNotice, () => Effect.void),
+        ),
+      ),
+    workflow: (sessionID) =>
+      run(
+        Effect.suspend(() => ctx.rpc(workflow).state({ sessionID })).pipe(
+          Effect.map((state) => state?.flow ?? null),
+          Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))),
+        ),
+      ),
+  };
+}
+
 const queued = new Map<string, Queued>();
 
 const progress = (ctx: Plugin.Context, flow?: Flow) =>
@@ -173,8 +227,14 @@ const progress = (ctx: Plugin.Context, flow?: Flow) =>
     return lanes;
   });
 
-const check = (ctx: Plugin.Context, file: string, session: Session.Info, background: Turn["background"]) =>
+const check = (
+  ctx: Plugin.Context,
+  core: Service,
+  file: string,
+  idle: { readonly session: Session.Info; readonly background: Turn["background"] },
+) =>
   Effect.gen(function* () {
+    const { session, background } = idle;
     if (exempt(session)) return;
     const sessionID = session.id;
     const goal = yield* ctx.rpc(Goal.Definition).get({ sessionID });
@@ -184,6 +244,7 @@ const check = (ctx: Plugin.Context, file: string, session: Session.Info, backgro
     )
       return;
     const messages = yield* ctx.session.context({ sessionID }).pipe(Effect.orDie);
+    const ledger = yield* Effect.tryPromise(() => core.openFor(sessionID));
     const state = yield* Effect.suspend(() => ctx.rpc(workflow).state({ sessionID })).pipe(
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
@@ -205,7 +266,7 @@ const check = (ctx: Plugin.Context, file: string, session: Session.Info, backgro
             : Effect.logWarning("question: Drive unavailable; no standby", cause).pipe(Effect.as(false)),
         ),
       ));
-    const verdict = review({ sessionID, session, messages, background, flow: state?.flow, lanes, standby });
+    const verdict = review({ sessionID, session, messages, background, flow: state?.flow, lanes, standby, ledger });
     if (verdict.action === "skip" || (yield* pending(file, sessionID))) return;
     const { messageID } = verdict;
     if (verdict.action === "warn")
@@ -226,15 +287,59 @@ const check = (ctx: Plugin.Context, file: string, session: Session.Info, backgro
     });
   });
 
+const asToolError = (error: unknown) =>
+  new Tool.Error({ message: error instanceof Error ? error.message : String(error) });
+
+const noop = async (_question: Question) => {};
+
+function subscribe(ctx: Plugin.Context, core: Service, fail: (what: string, error: unknown) => void) {
+  return ctx.event.subscribe({ types: [...watched] }).pipe(
+    Stream.runForEach((event) =>
+      Effect.sync(() => {
+        if (!claim(`event/${event.id}`)) return;
+        const { sessionID } = event.data;
+        const handle = () => {
+          if (event.type === "session.deleted") return core.forget(sessionID);
+          if (event.type === "session.compaction.ended") return core.restate(sessionID);
+          if (event.type === "session.archived" || event.type === "session.renamed") return core.touched(sessionID);
+          if (event.type === "session.metadata.updated")
+            return event.data.metadata.closed !== undefined ? core.touched(sessionID) : Promise.resolve();
+          return core.started(sessionID);
+        };
+        void handle().catch((error: unknown) => fail(event.type, error));
+      }),
+    ),
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError("question: event stream failed", cause),
+    ),
+    Effect.forkScoped,
+  );
+}
+
 export default Plugin.define({
   id: "question",
   effect: (ctx) =>
     Effect.gen(function* () {
       const file = store.located(ctx.app.channel);
       const scope = yield* Scope.Scope;
+      const fiber = Fiber.getCurrent();
+      if (!fiber) return yield* Effect.die(new Error("question: setup started outside a fiber"));
+      const run = Effect.runPromiseWith(fiber.context);
+      const fork = Effect.runForkWith(fiber.context);
+      const fail = (what: string, error: unknown) =>
+        fork(
+          Effect.logError(`question: ${what} failed`, {
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
 
       yield* handoff(ctx);
-      yield* ctx.rpc.register(api, { typed: report }).pipe(Effect.orDie);
+
+      let emit = noop;
+      const core = service(hostFor(ctx, run), file, (question) => emit(question), fail);
+      const rpc = yield* ctx.rpc.register(api, { typed: report, ...rpcHandlers(core) }).pipe(Effect.orDie);
+      emit = (question) =>
+        run(rpc.events.emit("changed", { id: question.id, root: question.root }).pipe(Effect.asVoid));
 
       const queue = (ask: Execute, input: Queued["input"], context: Tool.Context) =>
         Effect.gen(function* () {
@@ -286,6 +391,9 @@ export default Plugin.define({
         }),
       );
 
+      const questions = questionsTool(core);
+      const read = listing(core);
+
       yield* ctx.tool.transform((editor) => {
         // Keep this on the Effect API: the promise API drops form.created's location, hiding the popup.
         editor.update("question", (tool) => {
@@ -311,6 +419,32 @@ export default Plugin.define({
                   );
             });
         });
+        editor.add({
+          name: questions.name,
+          description: questions.description,
+          input: questions.input,
+          options: questions.options,
+          execute: (input, context) =>
+            Effect.tryPromise({
+              try: () => questions.run(input, context).then((content) => ({ content })),
+              catch: asToolError,
+            }),
+        });
+        editor.add({
+          name: "question_list",
+          description: listDescription,
+          input: ListInput,
+          output: ListOutput,
+          options: { namespace: "opencode", codemode: true, pinned: true },
+          execute: (input, context) =>
+            Effect.tryPromise({
+              try: async () => {
+                const output = await read(input, context.sessionID);
+                return { output, content: JSON.stringify(output, null, 2) };
+              },
+              catch: asToolError,
+            }),
+        });
       });
 
       yield* ctx.session.hook("experimental.idle", ({ sessionID, background }) =>
@@ -321,7 +455,7 @@ export default Plugin.define({
             queued.delete(sessionID);
             const session = yield* ctx.session.get({ sessionID }).pipe(Effect.orDie);
             if (entry && current(entry, session.time)) return yield* open(entry);
-            yield* check(ctx, file, session, background);
+            yield* check(ctx, core, file, { session, background });
           }),
         ).pipe(
           Effect.catchCause((cause) =>
@@ -329,5 +463,16 @@ export default Plugin.define({
           ),
         ),
       );
+
+      yield* subscribe(ctx, core, fail);
+
+      const runSweep = () => {
+        if (claim(`sweep/${Math.floor(Date.now() / SWEEP)}`))
+          void core.sweep().catch((error: unknown) => fail("sweep", error));
+      };
+      runSweep();
+      const timer = setInterval(runSweep, SWEEP);
+      timer.unref();
+      yield* Effect.addFinalizer(() => Effect.sync(() => clearInterval(timer)));
     }),
 });

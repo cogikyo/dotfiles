@@ -8,7 +8,7 @@ const edit = {
 };
 
 // Match the wire-name rewrite in claude-auth/transforms.js; mismatches silently lose clearing protection.
-const kept = ["mcp_Question", "mcp_Subagent", "mcp_Skill"];
+const kept = ["mcp_Question", "mcp_Questions", "mcp_Subagent", "mcp_Skill"];
 
 type Block = { type?: string; name?: string };
 

@@ -11,6 +11,7 @@ permissions:
   - { "action": "subagent", "resource": "verify/decide", "effect": "deny" }
   - { "action": "opencode_session_*", "resource": "*", "effect": "deny" }
   - { "action": "opencode_worktree_*", "resource": "*", "effect": "deny" }
+  - { "action": "questions", "resource": "*", "effect": "deny" }
 ---
 
 You are verify/decide.

@@ -1,0 +1,301 @@
+import type { Rpc } from "@opencode/schema/rpc";
+import { Effect, Schema } from "effect";
+import { answer, close, order, reopen } from "./ledger.ts";
+import { api, Ask, caps, Choices, Prose, QuestionID, refusals, Row, State, Text } from "./rpc.ts";
+import { DAY, type Call, type Service, type Settled, type Viewed } from "./service.ts";
+import { BadImage, images, uploaded, type Upload } from "./store.ts";
+
+export const Input = Schema.Struct({
+  ask: Schema.optionalKey(
+    Schema.Array(Ask)
+      .check(Schema.isMinLength(1), Schema.isMaxLength(caps.asks))
+      .annotate({
+        description: `Open 1 to ${caps.asks} questions. Each needs header (≤${caps.header}), text (≤${caps.text}) and context (≤${caps.context}: what Cullyn needs to answer without scrolling). Optional: options (≤${caps.options} labels; required for \`approval\` and \`check\` questions so Cullyn can pick a choice on desk or phone), multiple, wait (you cannot go on without the answer), approval (only Cullyn may answer: approvals, Ready calls, verdicts; requires \`options\`), check (ready or verdict for a live check; implies wait and approval and requires \`options\`), reraises (the qst_ ID this one asks again).`,
+      }),
+  ),
+  answer: Schema.optionalKey(
+    Schema.Struct({
+      id: QuestionID,
+      choices: Schema.optionalKey(Choices),
+      text: Schema.optionalKey(Text(caps.answer)),
+    }).annotate({ description: "Answer another session's question as this session, by ID." }),
+  ),
+  close: Schema.optionalKey(
+    Schema.Struct({
+      id: QuestionID,
+      why: Prose(caps.why),
+    }).annotate({ description: "Close a question this session or a descendant asked, once it needs no answer." }),
+  ),
+  list: Schema.optionalKey(
+    Schema.Literals(["tree", "mine", "all"]).annotate({
+      description: "tree: this session tree (the default for {}); mine: asked by this session; all: every tree.",
+    }),
+  ),
+  read: Schema.optionalKey(QuestionID.annotate({ description: "Show one question in full, with answer images." })),
+});
+type Input = typeof Input.Type;
+
+export const description = [
+  "Ask, answer, or close questions in the question ledger, which keeps them apart from turns.",
+  "`ask` returns IDs at once and blocks nothing: keep working, and end the turn only when nothing else can proceed; a wait question then shows as blocking.",
+  "A child's ask reaches its parent too, and Cullyn may answer from the desk or his phone; the first answer wins.",
+  "Answers arrive as notices naming the question and who answered; only answers by Cullyn are his words, and a session's answer approves nothing.",
+  "You cannot answer your own question or an approval question; close a question you or a descendant asked once it needs no answer.",
+  "Approval and live-check questions must include selectable `options` (neither client submits chat text as approval); ordinary discussion questions may omit `options`.",
+  "Call with {} to list this tree's open questions and those settled in the last day; `read` shows one in full with its answer images.",
+  "Ask here instead of asking in prose.",
+].join(" ");
+
+const ago = (at: number) => {
+  const minutes = Math.round((Date.now() - at) / 60_000);
+  return minutes < 60 ? `${minutes}m ago` : `${Math.round(minutes / 60)}h ago`;
+};
+
+function who(row: Row, self: string) {
+  const { settled } = row;
+  if (!settled) return "";
+  if (settled.by === "user") return `Cullyn (${settled.via === "phone" ? "phone" : "desk"})`;
+  return settled.by === self ? "you" : settled.by;
+}
+
+function marks(row: Row) {
+  return [
+    row.blocking && "blocking",
+    row.approval && "Cullyn only",
+    row.check && `live check ${row.check}`,
+    row.reraises && `re-raises ${row.reraises}`,
+  ].filter((item): item is string => Boolean(item));
+}
+
+export function line(row: Row, self: string) {
+  const state = row.state === "open" ? "open" : `${row.state} by ${who(row, self)} ${ago(row.settled?.at ?? row.at)}`;
+  const asker = row.asker === self ? "you" : `"${row.title}" (${row.asker})`;
+  const replied = [...(row.settled?.choices ?? []), ...(row.settled?.text ? [row.settled.text] : [])].join("; ");
+  return [
+    `${row.id} · ${[state, ...marks(row)].join(", ")} · asked by ${asker} · "${row.header}": ${row.text}`,
+    ...(replied ? [`  Answer: ${replied}`] : []),
+    ...(row.settled?.why ? [`  Why: ${row.settled.why}`] : []),
+  ].join("\n");
+}
+
+const gone = (id: string) =>
+  new Error(`questions: ${id} is gone: it was never asked, or its session is closed, archived or deleted`);
+
+function outcome(result: Settled, id: string, done: string) {
+  if ("gone" in result) throw gone(id);
+  if (!("refuse" in result)) return done;
+  if (result.refuse.type !== "lost") throw new Error(`questions: ${result.refuse.message}`);
+  const { data } = result.refuse;
+  const by = data.by === "user" ? `Cullyn (${data.via === "phone" ? "phone" : "desk"})` : data.by;
+  const said = [...(data.choices ?? []), ...(data.text ? [data.text] : []), ...(data.why ? [data.why] : [])].join("; ");
+  return `${id} was already ${data.state} by ${by} ${ago(data.at)}${said ? `: ${said}` : ""}; nothing changed.`;
+}
+
+function validateAsks(asks: NonNullable<Input["ask"]>) {
+  const missingOptions = asks.filter((item) => (item.approval || item.check !== undefined) && !item.options?.length);
+  if (!missingOptions.length) return;
+  const headers = missingOptions.map((item) => `"${item.header}"`).join(", ");
+  throw new Error(
+    `questions: approval and live-check questions require at least one selectable option in \`options\` (missing on ${headers}); neither desktop nor phone submits free-text chat as approval. Add explicit choices (for example Approve / Hold) and retry.`,
+  );
+}
+
+export function tool(core: Service) {
+  const root = async (sessionID: string) => (await core.lineage(sessionID)).at(-1) ?? sessionID;
+
+  const visible = async (id: string, caller: string): Promise<Viewed> => {
+    const question = await core.book.load(id);
+    const [found] = question ? await core.view([question]) : [];
+    if (!found || (found.refusals && found.question.root !== (await root(caller)))) throw gone(id);
+    return found;
+  };
+
+  const ask = async (asks: NonNullable<Input["ask"]>, call: Call) => {
+    validateAsks(asks);
+    const made = await core.ask(asks, call);
+    const parent = made[0]?.parent;
+    return [
+      `Asked ${made.map((question) => `${question.id} ("${question.header}")`).join(", ")}.`,
+      "They block nothing: keep working, and end the turn only when nothing else can proceed. Answers arrive as notices.",
+      ...(made.some((question) => question.wait)
+        ? ["Once this session is idle, its wait questions show as blocking."]
+        : []),
+      ...(parent ? [`Your parent ${parent} sees them now.`] : []),
+    ].join(" ");
+  };
+
+  const rows = async (scope: "tree" | "mine" | "all", caller: string) => {
+    const top = await root(caller);
+    const listed = await core.listed(
+      (question) => scope === "all" || (scope === "mine" ? question.asker === caller : question.root === top),
+      Date.now() - DAY,
+    );
+    return listed.filter((item) => !item.refusals || item.question.root === top);
+  };
+
+  const read = async (id: string, caller: string) => {
+    const { question, row } = await visible(id, caller);
+    const text = [line(row, caller), `  Context: ${row.context}`];
+    if (row.options.length) text.push(`  Options: ${row.options.map(({ label }) => label).join("; ")}`);
+    const files = await images(question.id, question.settled?.images ?? []);
+    return [
+      { type: "text" as const, text: text.join("\n") },
+      ...files.map((file) => ({
+        type: "file" as const,
+        uri: `data:${file.mime};base64,${Buffer.from(file.bytes).toString("base64")}`,
+        mime: file.mime,
+      })),
+    ];
+  };
+
+  const run = async (input: Input, call: Call) => {
+    const caller = call.sessionID;
+    const ops = (["ask", "answer", "close", "list", "read"] as const).filter((key) => input[key] !== undefined);
+    if (ops.length > 1) throw new Error("questions: pass one of ask, answer, close, list or read per call");
+    if (input.ask) return ask(input.ask, call);
+    if (input.answer) {
+      const given = input.answer;
+      await visible(given.id, caller);
+      const result = await core.settle(given.id, (question) =>
+        answer(question, { by: caller, ancestor: false }, given),
+      );
+      return outcome(
+        result,
+        given.id,
+        `Answered ${given.id} as this session; the asker is told it is not Cullyn's words.`,
+      );
+    }
+    if (input.close) {
+      const { id, why } = input.close;
+      const { question } = await visible(id, caller);
+      const ancestor = (await core.lineage(question.asker)).slice(1).includes(caller);
+      const result = await core.settle(id, (current) => close(current, { by: caller, ancestor }, why));
+      return outcome(result, id, `Closed ${id}.`);
+    }
+    if (input.read) return read(input.read, caller);
+    const found = await rows(input.list ?? "tree", caller);
+    if (!found.length) return "No open questions, and none settled in the last day.";
+    return order(found.map(({ row }) => row))
+      .map((item) => line(item, caller))
+      .join("\n");
+  };
+
+  return { name: "questions", description, input: Input, options: { codemode: false }, run };
+}
+
+const Since = Schema.Union([Schema.Number, Schema.String]);
+
+export const ListInput = Schema.Struct({
+  root: Schema.optionalKey(Schema.String.annotate({ description: "Only this tree's questions." })),
+  session: Schema.optionalKey(Schema.String.annotate({ description: "Only questions this session asked." })),
+  since: Schema.optionalKey(
+    Since.annotate({ description: "Also rows settled at or after this time: epoch ms or ISO 8601." }),
+  ),
+  state: Schema.optionalKey(
+    State.annotate({ description: "Only rows in this state; answered or closed reads every kept row." }),
+  ),
+});
+
+export const ListOutput = Schema.Struct({ rows: Schema.Array(Row), omitted: Schema.Int, hidden: Schema.Int });
+
+export const listDescription = [
+  "Read the question ledger: open questions with state, wait, blocking, approval, live-check kind and re-raises, plus settled rows when `since` or `state` asks for them.",
+  "`settled.by` says who answered or closed a row: `user` (Cullyn, with `via`), the asker, or another session.",
+  "Rows in other sessions' REFUSALS trees are counted in `hidden`. Read-only.",
+].join(" ");
+
+export function listing(core: Service) {
+  return async (input: typeof ListInput.Type, caller: string) => {
+    const since =
+      typeof input.since === "string"
+        ? Date.parse(input.since)
+        : (input.since ?? (input.state && input.state !== "open" ? 0 : undefined));
+    if (Number.isNaN(since)) throw new Error("question_list: since must be epoch ms or ISO 8601");
+    if (input.root && input.session) throw new Error("question_list: pass root or session, not both");
+    const top = (await core.lineage(caller)).at(-1);
+    const listed = await core.listed(
+      (question) =>
+        input.root ? question.root === input.root : input.session ? question.asker === input.session : true,
+      since,
+    );
+    const shown = listed.filter(
+      (item) => (!item.refusals || item.question.root === top) && (!input.state || item.row.state === input.state),
+    );
+    const hidden = listed.filter((item) => item.refusals && item.question.root !== top).length;
+    return { rows: order(shown.map(({ row }) => row)), omitted: 0, hidden };
+  };
+}
+
+type Methods = typeof api.methods;
+type Handler<K extends keyof Methods> = (
+  input: Rpc.Output<Methods[K]["input"]>,
+  context: { readonly error: Rpc.ErrorFactory<Methods[K]> },
+) => Effect.Effect<Rpc.HandlerOutput<Methods[K]["output"]>, Rpc.HandlerError<Methods[K]>>;
+
+const upload = (uris: readonly string[]): Promise<Upload[] | BadImage> =>
+  uploaded(uris).catch((error: unknown) => {
+    if (error instanceof BadImage) return error;
+    throw error;
+  });
+
+export function rpcHandlers(core: Service): {
+  readonly list: Handler<"list">;
+  readonly answer: Handler<"answer">;
+  readonly close: Handler<"close">;
+  readonly reopen: Handler<"reopen">;
+} {
+  return {
+    list: (input, context) =>
+      input.root && input.session
+        ? Effect.fail(context.error("bad_scope", refusals.bad_scope, { reason: refusals.bad_scope }))
+        : Effect.promise(() => core.list(input)),
+    answer: (input, context) =>
+      Effect.gen(function* () {
+        const missing = () => context.error("gone", refusals.gone, { id: input.id });
+        const loaded = yield* Effect.promise(() => core.book.load(input.id));
+        if (!loaded || loaded.asker !== input.session) return yield* Effect.fail(missing());
+        const live = yield* Effect.promise(() => core.view([loaded]));
+        if (!live.length) return yield* Effect.fail(missing());
+        const files = yield* Effect.promise(() => upload((input.images ?? []).map(({ uri }) => uri)));
+        if (files instanceof BadImage)
+          return yield* Effect.fail(context.error("bad_image", refusals.bad_image, { reason: refusals.bad_image }));
+        const given = { choices: input.choices, text: input.text, images: files };
+        const result = yield* Effect.promise(() =>
+          core.settle(input.id, (question) => answer(question, { by: "user", via: input.via }, given, input.ref), {
+            asker: input.session,
+            images: files,
+          }),
+        );
+        if ("next" in result) return { question: result.row };
+        if ("gone" in result) return yield* Effect.fail(missing());
+        if (result.refuse.type === "lost")
+          return yield* Effect.fail(context.error("lost", refusals.lost, result.refuse.data));
+        return yield* Effect.fail(context.error("bad_answer", refusals.bad_answer, { reason: refusals.bad_answer }));
+      }),
+    close: (input, context) =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() =>
+          core.settle(input.id, (question) => close(question, { by: "user", via: input.via }, input.why, input.ref), {
+            asker: input.session,
+          }),
+        );
+        if ("next" in result) return { question: result.row };
+        if ("refuse" in result && result.refuse.type === "lost")
+          return yield* Effect.fail(context.error("lost", refusals.lost, result.refuse.data));
+        return yield* Effect.fail(context.error("gone", refusals.gone, { id: input.id }));
+      }),
+    reopen: (input, context) =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() => core.settle(input.id, reopen, { asker: input.session }));
+        if ("next" in result) return { question: result.row };
+        if ("gone" in result) return yield* Effect.fail(context.error("gone", refusals.gone, { id: input.id }));
+        const found = yield* Effect.promise(() => core.book.load(input.id));
+        return yield* Effect.fail(
+          context.error("not_reopenable", refusals.not_reopenable, {
+            state: found?.state ?? "answered",
+            by: found?.settled?.by ?? "",
+          }),
+        );
+      }),
+  };
+}

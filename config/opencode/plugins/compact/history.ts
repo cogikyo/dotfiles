@@ -48,7 +48,8 @@ const rows = `
   FROM session_message m
   WHERE m.session_id = ?1 AND (m.type IN ('user', 'assistant', 'idle') OR (m.type = 'synthetic'
     AND json_extract(m.data, '$.metadata.source') = 'question'
-    AND json_extract(m.data, '$.metadata.state') = 'answered')
+    AND json_extract(m.data, '$.metadata.state') = 'answered'
+    AND COALESCE(json_extract(m.data, '$.metadata.by'), 'user') = 'user')
     OR (m.type = 'compaction' AND json_extract(m.data, '$.status') = 'completed'))
   ORDER BY m.seq`;
 

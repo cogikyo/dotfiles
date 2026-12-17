@@ -1,0 +1,208 @@
+import { SessionMessage } from "@opencode/schema/session-message";
+import { Schema } from "effect";
+import { Check, Option, refusals, State, Terminal, Via, type Ask, type Lost, type Row } from "./rpc.ts";
+
+export const Image = Schema.Struct({ mime: Schema.String, size: Schema.Int, sha256: Schema.String });
+export type Image = typeof Image.Type;
+
+export const FlowSnapshot = Schema.Struct({
+  rev: Schema.Int,
+  rounds: Schema.Int,
+  steps: Schema.Array(Schema.Int),
+});
+export type FlowSnapshot = typeof FlowSnapshot.Type;
+
+const Notice = Schema.Struct({
+  id: Schema.String,
+  to: Schema.String,
+  text: Schema.String,
+  description: Schema.String,
+  state: Schema.Literals(["asked", "answered", "closed", "reopened"]),
+  by: Schema.String,
+  via: Schema.optionalKey(Via),
+  delivered: Schema.Boolean,
+  forwarded: Schema.optionalKey(Schema.Boolean),
+});
+export type Notice = typeof Notice.Type;
+
+const Settled = Schema.Struct({
+  by: Schema.String,
+  via: Schema.optionalKey(Via),
+  at: Schema.Number,
+  ref: Schema.optionalKey(Schema.String),
+  choices: Schema.optionalKey(Schema.Array(Schema.String)),
+  text: Schema.optionalKey(Schema.String),
+  images: Schema.optionalKey(Schema.Array(Image)),
+  why: Schema.optionalKey(Schema.String),
+});
+type Settled = typeof Settled.Type;
+
+export const Question = Schema.Struct({
+  id: Schema.String,
+  asker: Schema.String,
+  parent: Schema.optionalKey(Schema.String),
+  root: Schema.String,
+  call: Schema.Struct({
+    messageID: Schema.String,
+    callID: Schema.String,
+    flow: Schema.optionalKey(FlowSnapshot),
+  }),
+  at: Schema.Number,
+  header: Schema.String,
+  text: Schema.String,
+  context: Schema.String,
+  options: Schema.Array(Option),
+  multiple: Schema.Boolean,
+  wait: Schema.Boolean,
+  approval: Schema.Boolean,
+  check: Schema.optionalKey(Check),
+  reraises: Schema.optionalKey(Schema.String),
+  terminal: Schema.optionalKey(Terminal),
+  state: State,
+  settled: Schema.optionalKey(Settled),
+  reopened: Schema.optionalKey(Schema.Number),
+  notices: Schema.Array(Notice),
+});
+export type Question = typeof Question.Type;
+
+export type Actor =
+  | { readonly by: "user"; readonly via: typeof Via.Type }
+  | { readonly by: string; readonly ancestor: boolean };
+export type Given = {
+  readonly choices?: readonly string[];
+  readonly text?: string;
+  readonly images?: readonly Image[];
+};
+type Kind = "own_question" | "approval_only" | "not_allowed" | "bad_answer" | "not_reopenable";
+export type Refusal =
+  | { readonly type: "lost"; readonly message: string; readonly data: Lost }
+  | { readonly type: Kind; readonly message: string };
+export type Decision = { readonly next: Question; readonly changed: boolean } | { readonly refuse: Refusal };
+
+export const mint = () => `qst_${SessionMessage.ID.create().slice(4)}`;
+
+export function create(ask: Ask, asker: { id: string; parent?: string; root: string }, call: Question["call"]) {
+  const held = ask.check !== undefined;
+  const approval = held || (ask.approval ?? false);
+  const { flow, ...meta } = call;
+  return {
+    id: mint(),
+    asker: asker.id,
+    ...(asker.parent ? { parent: asker.parent } : {}),
+    root: asker.root,
+    call: approval && flow ? { ...meta, flow } : meta,
+    at: Date.now(),
+    header: ask.header,
+    text: ask.text,
+    context: ask.context,
+    options: ask.options ?? [],
+    multiple: ask.multiple ?? false,
+    wait: held || (ask.wait ?? false),
+    approval,
+    ...(ask.check ? { check: ask.check } : {}),
+    ...(ask.reraises ? { reraises: ask.reraises } : {}),
+    state: "open",
+    notices: [],
+  } satisfies Question;
+}
+
+const user = (actor: Actor): actor is Extract<Actor, { by: "user" }> => actor.by === "user";
+
+function stamp(actor: Actor, ref: string | undefined) {
+  return { by: actor.by, ...(user(actor) ? { via: actor.via } : {}), at: Date.now(), ...(ref ? { ref } : {}) };
+}
+
+export function lost(question: Question): Lost {
+  const { settled } = question;
+  return {
+    id: question.id,
+    state: question.state,
+    by: settled?.by ?? "",
+    ...(settled?.via ? { via: settled.via } : {}),
+    at: settled?.at ?? question.at,
+    ...(settled?.choices ? { choices: settled.choices } : {}),
+    ...(settled?.text ? { text: settled.text } : {}),
+    ...(settled?.why ? { why: settled.why } : {}),
+  };
+}
+
+const refuse = (type: Kind): Decision => ({ refuse: { type, message: refusals[type] } });
+
+const settledAlready = (question: Question): Decision => ({
+  refuse: { type: "lost", message: refusals.lost, data: lost(question) },
+});
+
+export function invalid(question: Question, given: Given) {
+  const choices = given.choices ?? [];
+  const labels = new Set(question.options.map(({ label }) => label));
+  if (!choices.length && !given.text?.trim() && !given.images?.length) return true;
+  if (choices.some((choice) => !labels.has(choice)) || new Set(choices).size !== choices.length) return true;
+  return !question.multiple && choices.length > 1;
+}
+
+export function answer(question: Question, actor: Actor, given: Given, ref?: string): Decision {
+  if (!user(actor) && actor.by === question.asker) return refuse("own_question");
+  if (!user(actor) && question.approval) return refuse("approval_only");
+  if (invalid(question, given)) return refuse("bad_answer");
+  if (question.state !== "open") return settledAlready(question);
+  const settled: Settled = {
+    ...stamp(actor, ref),
+    ...(given.choices?.length ? { choices: given.choices } : {}),
+    ...(given.text?.trim() ? { text: given.text } : {}),
+    ...(given.images?.length ? { images: given.images } : {}),
+  };
+  return { next: { ...question, state: "answered", settled }, changed: true };
+}
+
+export function close(question: Question, actor: Actor, why?: string, ref?: string): Decision {
+  if (!user(actor) && actor.by !== question.asker && !actor.ancestor) return refuse("not_allowed");
+  if (question.state !== "open") return settledAlready(question);
+  const settled: Settled = { ...stamp(actor, ref), ...(why?.trim() ? { why } : {}) };
+  return { next: { ...question, state: "closed", settled }, changed: true };
+}
+
+export function reopen(question: Question): Decision {
+  if (question.state === "open") return { next: question, changed: false };
+  if (question.state === "answered") return refuse("not_reopenable");
+  const { settled: _, ...rest } = question;
+  return { next: { ...rest, state: "open", reopened: Date.now() }, changed: true };
+}
+
+export function row(question: Question, title: string, blocking: boolean): Row {
+  const { call: _call, notices: _notices, settled, ...rest } = question;
+  if (!settled) return { ...rest, title, blocking };
+  const { images, ...shown } = settled;
+  return {
+    ...rest,
+    title,
+    blocking: false,
+    settled: { ...shown, ...(images?.length ? { images: images.length } : {}) },
+  };
+}
+
+export function rank(item: Row) {
+  if (item.state !== "open") return 4;
+  if (item.approval && item.blocking) return 0;
+  if (item.blocking) return 1;
+  return item.approval ? 2 : 3;
+}
+
+const when = (item: Row) => (item.state === "open" ? item.at : -(item.settled?.at ?? item.at));
+
+export function order(rows: readonly Row[]) {
+  return rows.toSorted((a, b) => rank(a) - rank(b) || when(a) - when(b));
+}
+
+const encoder = new TextEncoder();
+
+export const fits = (rows: readonly Row[], budget: number, limit: number) => {
+  const kept: Row[] = [];
+  let used = 2;
+  for (const item of rows) {
+    const size = (kept.length ? 1 : 0) + encoder.encode(JSON.stringify(item)).length;
+    if (kept.length >= limit || used + size > budget) break;
+    used += size;
+    kept.push(item);
+  }
+  return kept;
+};

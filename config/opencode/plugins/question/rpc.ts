@@ -1,13 +1,211 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { Schema } from "effect";
 
+export const caps = {
+  header: 40,
+  text: 500,
+  context: 1500,
+  command: 1500,
+  cwd: 512,
+  options: 8,
+  label: 60,
+  description: 200,
+  answer: 2000,
+  why: 200,
+  images: 4,
+  image: 8 * 1024 * 1024,
+  asks: 6,
+  asker: 12,
+  root: 40,
+  rows: 200,
+  reply: 224 * 1024,
+  title: 120,
+  ref: 128,
+} as const;
+
+export const id = /^qst_[A-Za-z0-9]{8,60}$/u;
+
+export const Text = (max: number) =>
+  Schema.String.check(Schema.isMaxCodePoints(max), Schema.isPattern(/^[^\0]*$/u, { expected: "text without NUL" }));
+
+export const Prose = (max: number) =>
+  Schema.String.check(
+    Schema.isMaxCodePoints(max),
+    Schema.isPattern(/^[^\0]*[^\s\0][^\0]*$/u, { expected: "nonblank text without NUL" }),
+  );
+
+export const Line = (max: number) =>
+  Schema.String.check(
+    Schema.isMaxCodePoints(max),
+    Schema.isPattern(/^[^\p{Cc}]*[^\s\p{Cc}][^\p{Cc}]*$/u, { expected: "nonblank text without control characters" }),
+  );
+
+export const QuestionID = Schema.String.check(Schema.isPattern(id, { expected: "a question ID such as qst_…" }));
+export const Via = Schema.Literals(["tui", "phone"]);
+export const Check = Schema.Literals(["ready", "verdict"]);
+export const State = Schema.Literals(["open", "answered", "closed"]);
+
+export const Option = Schema.Struct({
+  label: Line(caps.label),
+  description: Schema.optionalKey(Text(caps.description)),
+  recommended: Schema.optionalKey(Schema.Boolean),
+});
+export type Option = typeof Option.Type;
+
+export const Terminal = Schema.Struct({
+  command: Schema.String.check(
+    Schema.isMaxCodePoints(caps.command),
+    Schema.isPattern(/^[\n\t\P{Cc}]*[^\s\p{Cc}][\n\t\P{Cc}]*$/u, {
+      expected: "a nonblank command without control characters but newline and tab",
+    }),
+  ),
+  cwd: Schema.String.check(
+    Schema.isMaxCodePoints(caps.cwd),
+    Schema.isPattern(/^\/\P{Cc}*$/u, { expected: "an absolute path without control characters" }),
+  ),
+});
+export type Terminal = typeof Terminal.Type;
+
+export const Ask = Schema.Struct({
+  header: Line(caps.header),
+  text: Prose(caps.text),
+  context: Prose(caps.context),
+  options: Schema.optionalKey(Schema.Array(Option).check(Schema.isMaxLength(caps.options))),
+  multiple: Schema.optionalKey(Schema.Boolean),
+  wait: Schema.optionalKey(Schema.Boolean),
+  approval: Schema.optionalKey(Schema.Boolean),
+  check: Schema.optionalKey(Check),
+  reraises: Schema.optionalKey(QuestionID),
+}).check(
+  Schema.makeFilter(
+    ({ options = [] }) => new Set(options.map(({ label }) => label)).size === options.length || "option labels repeat",
+  ),
+);
+export type Ask = typeof Ask.Type;
+
+export const Settled = Schema.Struct({
+  by: Schema.String,
+  via: Schema.optionalKey(Via),
+  at: Schema.Number,
+  ref: Schema.optionalKey(Schema.String),
+  choices: Schema.optionalKey(Schema.Array(Schema.String)),
+  text: Schema.optionalKey(Schema.String),
+  images: Schema.optionalKey(Schema.Int),
+  why: Schema.optionalKey(Schema.String),
+});
+
+export const Row = Schema.Struct({
+  id: Schema.String,
+  asker: Schema.String,
+  parent: Schema.optionalKey(Schema.String),
+  root: Schema.String,
+  title: Schema.String,
+  at: Schema.Number,
+  header: Schema.String,
+  text: Schema.String,
+  context: Schema.String,
+  options: Schema.Array(Option),
+  multiple: Schema.Boolean,
+  wait: Schema.Boolean,
+  approval: Schema.Boolean,
+  check: Schema.optionalKey(Check),
+  reraises: Schema.optionalKey(Schema.String),
+  terminal: Schema.optionalKey(Terminal),
+  state: State,
+  blocking: Schema.Boolean,
+  settled: Schema.optionalKey(Settled),
+  reopened: Schema.optionalKey(Schema.Number),
+});
+export type Row = typeof Row.Type;
+
+export const Lost = Schema.Struct({
+  id: Schema.String,
+  state: State,
+  by: Schema.String,
+  via: Schema.optionalKey(Via),
+  at: Schema.Number,
+  choices: Schema.optionalKey(Schema.Array(Schema.String)),
+  text: Schema.optionalKey(Schema.String),
+  why: Schema.optionalKey(Schema.String),
+});
+export type Lost = typeof Lost.Type;
+
+export const refusals = {
+  bad_scope: "pass root or session, not both",
+  gone: "the question is gone, or its asker is not that session",
+  lost: "the question was already settled",
+  bad_answer: "an answer needs distinct listed choices, one unless the question takes several, or text or images",
+  bad_image: "an image must be a png, jpeg or webp data URI or a file under /tmp/opencode/, of 1 byte to 8 MiB",
+  not_reopenable: "an answered question stays answered",
+  own_question: "a session cannot answer its own question",
+  approval_only: "only Cullyn may answer an approval question",
+  not_allowed: "only the asker, an ancestor of it, or Cullyn may close a question",
+} as const;
+
+const Reason = Schema.Struct({ reason: Schema.String });
+
+export const Scope = Schema.Struct({
+  root: Schema.optionalKey(Schema.String),
+  session: Schema.optionalKey(Schema.String),
+  since: Schema.optionalKey(Schema.Number),
+});
+export type Scope = typeof Scope.Type;
+
+const Ref = Schema.optionalKey(
+  Schema.String.check(Schema.isPattern(new RegExp(`^[A-Za-z0-9._:-]{1,${caps.ref}}$`, "u"))),
+);
+
+export const Choices = Schema.Array(Schema.String).check(Schema.isMaxLength(caps.options), Schema.isUnique());
+
+export const Answer = Schema.Struct({
+  id: QuestionID,
+  session: Schema.String,
+  choices: Schema.optionalKey(Choices),
+  text: Schema.optionalKey(Text(caps.answer)),
+  images: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ uri: Schema.String })).check(Schema.isMaxLength(caps.images)),
+  ),
+  via: Via,
+  ref: Ref,
+});
+export type Answer = typeof Answer.Type;
+
+const Close = Schema.Struct({
+  id: QuestionID,
+  session: Schema.String,
+  why: Schema.optionalKey(Text(caps.why)),
+  via: Via,
+  ref: Ref,
+});
+const Reopen = Schema.Struct({ id: QuestionID, session: Schema.String, via: Via });
+const Listed = Schema.Struct({ questions: Schema.Array(Row), omitted: Schema.Int });
+const One = Schema.Struct({ question: Row });
+
+const portable = Schema.toStandardSchemaV1;
+const lost = portable(Lost);
+const gone = portable(Schema.Struct({ id: Schema.String }));
+
 export const api = Rpc.define({
   id: "question",
   methods: {
     typed: {
-      input: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: Schema.String })),
-      output: Schema.toStandardSchemaV1(Schema.Struct({})),
+      input: portable(Schema.Struct({ sessionID: Schema.String })),
+      output: portable(Schema.Struct({})),
+    },
+    list: { input: portable(Scope), output: portable(Listed), errors: { bad_scope: portable(Reason) } },
+    answer: {
+      input: portable(Answer),
+      output: portable(One),
+      errors: { lost, gone, bad_answer: portable(Reason), bad_image: portable(Reason) },
+    },
+    close: { input: portable(Close), output: portable(One), errors: { lost, gone } },
+    reopen: {
+      input: portable(Reopen),
+      output: portable(One),
+      errors: { gone, not_reopenable: portable(Schema.Struct({ state: State, by: Schema.String })) },
     },
   },
-  events: {},
+  events: {
+    changed: { schema: portable(Schema.Struct({ id: Schema.String, root: Schema.String })) },
+  },
 });
