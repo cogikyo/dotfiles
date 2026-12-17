@@ -70,7 +70,8 @@ function matches(entry: Entry, part: Call) {
     part.id === entry.context.id &&
     part.state?.status === "completed" &&
     isDeepStrictEqual(part.state.input, entry.input) &&
-    isDeepStrictEqual(part.state.metadata, { handoff: "publish" })
+    (isDeepStrictEqual(part.state.metadata, { handoff: "publish" }) ||
+      isDeepStrictEqual(part.state.metadata, { handoff: "publish", truncated: false }))
   );
 }
 
