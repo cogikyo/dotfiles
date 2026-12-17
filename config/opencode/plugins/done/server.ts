@@ -2,12 +2,13 @@ import type { SessionApi } from "@opencode/client/effect/api";
 import { Plugin } from "@opencode/plugin/effect";
 import type { Form } from "@opencode/schema/form";
 import { Tool } from "@opencode/schema/tool";
-import { Cause, DateTime, Deferred, Effect, Exit, Option, Schedule, Scope, Stream } from "effect";
+import { Cause, DateTime, Deferred, Effect, Exit, Option, Scope, Stream } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { atCall, follows, protect } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
 import { delivery } from "./delivery.ts";
-import { choice, type Choice, closes, form, Input } from "./offer.ts";
+import { choice, closes, form, Input } from "./offer.ts";
+import { keep, type Offer as Opened, readback, register, system, withdraw } from "./outcome.ts";
 import { track } from "./resources.ts";
 import { binding, type Offer, settle } from "./settle.ts";
 import { cleanupNote, confirmed, ineligible, valid } from "./state.ts";
@@ -19,6 +20,7 @@ type Run = {
   file: string;
   pending: Map<string, Entry>;
   scope: Scope.Scope;
+  heard: Map<Form.ID, Opened["events"]>;
 };
 type Entry = Offer & {
   owner: Run;
@@ -27,8 +29,8 @@ type Entry = Offer & {
   release: () => void;
   cleanup: ReturnType<typeof confirmed>;
   idle: Deferred.Deferred<boolean>;
-  stop: Deferred.Deferred<void>;
-  open?: { info: Form.Info; signal: Deferred.Deferred<Choice> };
+  stop: Deferred.Deferred<string>;
+  open?: { info: Form.Info; signal: Deferred.Deferred<Form.Answer | undefined>; events: Opened["events"] };
   failed?: Form.ID;
   acting?: boolean;
   detached?: ReturnType<typeof setTimeout>;
@@ -122,18 +124,25 @@ const queue = (run: Run) =>
     return { content, metadata: { handoff: "done" } };
   });
 
-const cancel = Effect.fn("done.cancel")(function* (api: Forms, info: Form.Info) {
-  const ref = { sessionID: info.sessionID, formID: info.id };
-  const { state, ...stored } = yield* api.get(ref);
-  if (state.status === "pending" && isDeepStrictEqual(info, stored)) yield* api.cancel(ref);
-});
+const close = Effect.fn("done.close")(
+  function* (run: Run, entry: Entry, { info, signal, events }: NonNullable<Entry["open"]>) {
+    const offer: Opened = { ctx: run.ctx, api: run.api, context: entry.context, info, events };
+    if (Deferred.isDoneUnsafe(signal)) return yield* keep(offer, yield* Deferred.await(signal));
+    const ref = { sessionID: info.sessionID, formID: info.id };
+    const { state, ...stored } = yield* run.api.get(ref);
+    if (state.status !== "pending" || !isDeepStrictEqual(info, stored)) return;
+    const stop = Deferred.isDoneUnsafe(entry.stop) ? yield* Deferred.await(entry.stop) : undefined;
+    yield* system(stop) ? withdraw(offer, stop) : run.api.cancel(ref);
+  },
+  (effect, run, _entry, { info }) => effect.pipe(Effect.ensuring(Effect.sync(() => run.heard.delete(info.id)))),
+);
 
 const finish = Effect.fn("done.release")(function* (run: Run, entry: Entry) {
   const { sessionID } = entry.context;
   if (entry.owner !== run || run.pending.get(sessionID) !== entry) return;
   run.pending.delete(sessionID);
-  const close = entry.open ? cancel(run.api, entry.open.info).pipe(Effect.ignore) : Effect.void;
-  yield* close.pipe(Effect.ensuring(Effect.sync(entry.release)));
+  const ended = entry.open ? close(run, entry, entry.open).pipe(Effect.ignore) : Effect.void;
+  yield* ended.pipe(Effect.ensuring(Effect.sync(entry.release)));
 }, Effect.uninterruptible);
 
 const detach = Effect.fn("done.detach")(function* (run: Run, entry: Entry) {
@@ -165,18 +174,17 @@ const watch = (run: Run) =>
     .pipe(
       Stream.runForEach((event) => {
         const { sessionID } = event.data;
+        if (event.type === "form.replied" || event.type === "form.cancelled")
+          run.heard.get(event.data.id)?.push(event.type);
         const entry = run.pending.get(sessionID);
         if (!entry || !current(run, entry)) return Effect.void;
         if (event.type === "form.replied" || event.type === "form.cancelled") {
           if (event.data.id !== entry.open?.info.id) return Effect.void;
-          return Deferred.succeed(
-            entry.open.signal,
-            event.type === "form.replied" ? choice(event.data.answer) : "keep",
-          );
+          return Deferred.succeed(entry.open.signal, event.type === "form.replied" ? event.data.answer : undefined);
         }
         if (!follows(event, entry.sequence)) return Effect.void;
         if (event.type === "session.execution.succeeded") return Deferred.succeed(entry.idle, false);
-        return Deferred.succeed(entry.stop, undefined);
+        return Deferred.succeed(entry.stop, event.type);
       }),
       Effect.forkScoped({ startImmediately: true }),
     );
@@ -220,26 +228,17 @@ const stopped = Effect.fn("done.stopped")(function* (run: Run, entry: Entry, for
 const failed = (run: Run, entry: Entry, formID: Form.ID) =>
   stopped(run, entry, formID, "Done could not open the form. The session stays open.");
 
-const detail = (api: Forms, info: Form.Info) =>
-  api.get({ sessionID: info.sessionID, formID: info.id }).pipe(
-    Effect.repeat({
-      while: ({ state }) => state.status === "pending",
-      times: 3,
-      schedule: Schedule.spaced("10 millis"),
-    }),
-  );
-
 const answer = Effect.fn("done.answer")(function* (
   run: Run,
   entry: Entry,
   { info, signal }: NonNullable<Entry["open"]>,
 ) {
   const { sessionID } = entry.context;
-  const selected = yield* Deferred.await(signal);
+  const selected = choice(yield* Deferred.await(signal));
   if (!current(run, entry)) return;
   yield* run.ctx.session.wait({ sessionID });
   if (!current(run, entry)) return;
-  const { state, ...stored } = yield* detail(run.api, info);
+  const { state, ...stored } = yield* readback(run.api, info);
   if (selected === "keep") return;
   if (state.status === "pending")
     return yield* stopped(run, entry, info.id, "Done could not confirm the answer. The session stays open.");
@@ -272,11 +271,13 @@ const open = Effect.fn("done.open")(function* (run: Run, entry: Entry) {
         return yield* Effect.uninterruptible(settle({ ...offer, cleanupFlags: flags }, formID, "closed"));
       }
     }
-    entry.open = { info, signal: Deferred.makeUnsafe() };
+    entry.open = { info, signal: Deferred.makeUnsafe(), events: [] };
+    run.heard.set(info.id, entry.open.events);
     yield* api.create(structuredClone(info)).pipe(
       Effect.uninterruptible,
       Effect.tapError(() => {
         entry.open = undefined;
+        run.heard.delete(info.id);
         entry.failed = info.id;
         return failed(run, entry, info.id);
       }),
@@ -299,11 +300,11 @@ const resume = Effect.fn("done.resume")(function* (run: Run, entry: Entry) {
   if (entry.failed) return yield* failed(run, entry, entry.failed);
   if (entry.open) {
     const { info, signal } = entry.open;
-    const cached = yield* detail(run.api, info).pipe(Effect.option);
+    const cached = yield* readback(run.api, info).pipe(Effect.option);
     if (Option.isNone(cached)) return;
     const { state, ...stored } = cached.value;
     if (!isDeepStrictEqual(info, stored) || state.status === "cancelled") return;
-    if (state.status === "answered") yield* Deferred.succeed(signal, choice(state.answer));
+    if (state.status === "answered") yield* Deferred.succeed(signal, state.answer);
   }
   yield* open(run, entry);
 });
@@ -337,12 +338,13 @@ export default Plugin.define({
       const file = located(ctx.app.channel);
       const pending: Run["pending"] = offers.get(file) ?? new Map();
       offers.set(file, pending);
-      const run: Run = { ctx, file, api: ctx.session.form, scope: yield* Scope.Scope, pending };
+      const run: Run = { ctx, file, api: ctx.session.form, scope: yield* Scope.Scope, pending, heard: new Map() };
       yield* Effect.addFinalizer(() =>
         Effect.forEach(pending.values(), (entry) => detach(run, entry), { discard: true }),
       );
       yield* watch(run);
       yield* track(ctx);
+      yield* register(ctx);
       yield* ctx.tool.transform((editor) =>
         editor.add({
           name: "done",
@@ -364,6 +366,7 @@ export default Plugin.define({
         clearTimeout(entry.detached);
         entry.detached = undefined;
         entry.owner = run;
+        if (entry.open) run.heard.set(entry.open.info.id, entry.open.events);
         yield* start(run, entry, resume(run, entry)).pipe(
           Effect.catch(() => detach(run, entry)),
           Effect.uninterruptible,
