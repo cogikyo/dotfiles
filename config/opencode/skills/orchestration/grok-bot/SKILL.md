@@ -35,7 +35,8 @@ If an app runs without its port, ask the user before quitting it, because this r
 To start a down pool manually, run `hyprd grok-bot open <pool>`; `roster`, `read`, `ask`, and `file` open `x` (or a pinned down pool) automatically without stealing focus.
 hyprd isolates `x` on the named workspace `grok-bot-x`, while `trend` stays on workspace 1; `hyprd grok-bot [x|trend]` switches to that pool's workspace.
 The `grok-bot-bin` package patches the app so bots stay awake while their window is unfocused.
-`ask` refuses a box as away only when the screen is locked, the machine is suspended, or the running window isn't the patched build (`pacman -Q grok-bot-bin` shows pkgrel 3 or later, and the window restarted after install).
+For personal (`x`) cloud bots, use normal `ask` even while the desktop is locked; it checks the chat connection and cloud work instead of waiting for the bot's computer.
+Other bots still refuse a box as away when the screen is locked, the machine is suspended, or the running window isn't the patched build (`pacman -Q grok-bot-bin` shows pkgrel 3 or later, and the window restarted after install).
 
 ## Commands
 

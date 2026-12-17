@@ -48,6 +48,12 @@ type Entry = {
 
 type Chat = { planeKey: string; loadState: string; busy: boolean; entries: Entry[] };
 type Run = { running: boolean; background: boolean };
+type CloudStatus = {
+  harness: string | null;
+  serverLink: string | null;
+  connectivity: string | null;
+  hasSubagents: boolean;
+};
 
 const PRELUDE = `
 const fiberRoot = () => {
@@ -67,10 +73,15 @@ const findProps = (test) => {
 const agents = () => (findProps((p) => Array.isArray(p.agents) && typeof p.agents[0]?.name === "string")?.agents ?? [])
   .map((a) => ({ id: a.id, name: a.name, title: a.title }));
 const editor = () => document.querySelector(".sand-prompt-field")?.editor;
-const watchRun = (key, id, leaseMs) => {
-  const client = findProps((p) => typeof p.client?.roster?.agentNow === "function")?.client;
+const SUBAGENT_STATUSES = new Set(["running", "done", "error", "aborted"]);
+const runClient = () => findProps((p) => typeof p.client?.roster?.agentNow === "function")?.client;
+const watchRun = (key, id, leaseMs, cloud = false) => {
+  const client = runClient();
   if (!client) throw new Error("the Grok Bot run store is unavailable");
-  const tasks = client.asyncTasks.snapshotsFor(id);
+  const store = cloud ? client.subagents : client.asyncTasks;
+  const label = cloud ? "subagents" : "background tasks";
+  if (typeof store?.snapshotsFor !== "function") throw new Error("the Grok Bot " + label + " store is unavailable");
+  const tasks = store.snapshotsFor(id);
   const unsubscribe = tasks.subscribe(() => {});
   const timer = setTimeout(() => globalThis[key]?.stop(), leaseMs);
   globalThis[key] = {
@@ -78,15 +89,28 @@ const watchRun = (key, id, leaseMs) => {
       const agent = client.roster.agentNow(id);
       if (typeof agent?.isRunning !== "boolean") throw new Error("the bot run status is unavailable");
       const snapshot = tasks.get();
-      if (snapshot.status === "loading") return;
-      if (snapshot.status !== "empty" && snapshot.status !== "ready") {
-        const why = [snapshot.failure?.code, snapshot.failure?.sandBoxBlockReason].filter(Boolean).join(": ");
-        throw new Error("the bot's background tasks are " + snapshot.status + (why ? " (" + why + ")" : ""));
+      if (snapshot?.status === "loading") return;
+      if (snapshot?.status !== "empty" && snapshot?.status !== "ready") {
+        const status = snapshot?.status ?? "unavailable";
+        const why = [snapshot?.failure?.code, snapshot?.failure?.sandBoxBlockReason].filter(Boolean).join(": ");
+        throw new Error("the bot's " + label + " are " + status + (why ? " (" + why + ")" : ""));
       }
-      return {
-        running: agent.isRunning || agent.isRunningTurn === true,
-        background: snapshot.status === "ready" && snapshot.value.length > 0,
-      };
+      if (cloud && snapshot.status === "ready") {
+        if (!Array.isArray(snapshot.value) || snapshot.value.some((s) => !SUBAGENT_STATUSES.has(s?.status))) {
+          throw new Error("the bot's subagents status is unavailable");
+        }
+      }
+      const running = cloud
+        ? agent.isRunning ||
+          agent.isRunningTurn === true ||
+          agent.isComposingMessage === true ||
+          (Array.isArray(agent.runningSessionIds) && agent.runningSessionIds.length > 0) ||
+          (Array.isArray(agent.workingTaskSessionIds) && agent.workingTaskSessionIds.length > 0)
+        : agent.isRunning || agent.isRunningTurn === true;
+      const background =
+        snapshot.status === "ready" &&
+        (cloud ? snapshot.value.some((s) => s.status === "running") : snapshot.value.length > 0);
+      return { running, background };
     },
     stop() {
       clearTimeout(timer);
@@ -513,6 +537,70 @@ function away({ agent }: Target) {
   );
 }
 
+function cloudStatus(page: Page, id: string) {
+  return page.eval<CloudStatus | null>(`
+    const client = runClient();
+    const agent = client?.roster.agentNow(${JSON.stringify(id)});
+    if (!agent) return null;
+    const conn = client.connection?.snapshots?.get?.();
+    return {
+      harness: typeof agent.harness === "string" ? agent.harness : null,
+      serverLink: typeof conn?.serverLink === "string" ? conn.serverLink : null,
+      connectivity: typeof conn?.connectivity === "string" ? conn.connectivity : null,
+      hasSubagents: typeof client.subagents?.snapshotsFor === "function",
+    };
+  `);
+}
+
+async function preflight(target: Target) {
+  const { pool, page, agent } = target;
+  if (pool === "x") {
+    const status = await cloudStatus(page, agent.id);
+    if (status?.harness === "temporal") {
+      if (status.connectivity === "offline") throw new Error(`pool ${pool} is offline; nothing was sent`);
+      if (status.serverLink !== "connected") {
+        throw new Error(`${agent.name}'s cloud server link is ${status.serverLink ?? "unavailable"}; nothing was sent`);
+      }
+      if (!status.hasSubagents) throw new Error("the Grok Bot subagents store is unavailable; nothing was sent");
+      return true;
+    }
+  }
+  const startBy = Date.now() + START_MS;
+  let current = await phase(page);
+  while (STARTING.has(current)) {
+    if (Date.now() >= startBy) {
+      throw new Error(`${agent.name}'s box is still ${current} after ${START_MS / 1000}s; nothing was sent`);
+    }
+    await Bun.sleep(POLL_MS);
+    current = await phase(page);
+  }
+  if (current === "away") throw away(target);
+  return false;
+}
+
+async function watchIdle({ page, agent }: Target, key: string, cloud: boolean, leaseMs: number) {
+  const run = `globalThis[${key}].read()`;
+  try {
+    await page.eval(`watchRun(${key}, ${JSON.stringify(agent.id)}, ${leaseMs}, ${cloud});`);
+    const deadline = Date.now() + CONNECT_MS;
+    for (;;) {
+      const state = await page.eval<Run | undefined>(`return ${run};`);
+      if (state) {
+        if (state.running || state.background) throw new Error(`${agent.name} is already working; nothing was sent`);
+        return run;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`${agent.name}'s ${cloud ? "subagents" : "background tasks"} did not load; nothing was sent`);
+      }
+      await Bun.sleep(250);
+    }
+  } catch (error) {
+    if (!cloud) throw error;
+    const why = message(error);
+    throw why.endsWith("; nothing was sent") ? error : new Error(`${why}; nothing was sent`);
+  }
+}
+
 function ownerSession() {
   if (process.env.OPENCODE_SESSION_ID) return process.env.OPENCODE_SESSION_ID;
   const raw = process.env.OPENCODE_AGY_OWNER;
@@ -581,32 +669,12 @@ async function ask(probes: Probe[], name: string, prompt: string, timeout = Stri
   try {
     if (target.pool === "x") await hyprd("grok-bot", "open", "x");
     const { page, agent } = target;
-    const startBy = Date.now() + START_MS;
-    let current = await phase(page);
-    while (STARTING.has(current)) {
-      if (Date.now() >= startBy) {
-        throw new Error(`${agent.name}'s box is still ${current} after ${START_MS / 1000}s; nothing was sent`);
-      }
-      await Bun.sleep(POLL_MS);
-      current = await phase(page);
-    }
-    if (current === "away") throw away(target);
+    const cloud = await preflight(target);
     const before = await open(page, agent);
     const key = JSON.stringify(`grok-bot-ask:${crypto.randomUUID()}`);
     const timeoutS = Number(timeout);
-    const run = `globalThis[${key}].read()`;
     try {
-      await page.eval(`watchRun(${key}, ${JSON.stringify(agent.id)}, ${timeoutS * 1000 + 3 * CALL_MS});`);
-      const deadline = Date.now() + CONNECT_MS;
-      for (;;) {
-        const state = await page.eval<Run | undefined>(`return ${run};`);
-        if (state) {
-          if (state.running || state.background) throw new Error(`${agent.name} is already working; nothing was sent`);
-          break;
-        }
-        if (Date.now() >= deadline) throw new Error(`${agent.name}'s background tasks did not load; nothing was sent`);
-        await Bun.sleep(250);
-      }
+      const run = await watchIdle(target, key, cloud, timeoutS * 1000 + 3 * CALL_MS);
       await compose(target, text);
       finish = trackAsk(target);
       await submit(target, before, run, timeoutS);
