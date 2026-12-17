@@ -10,7 +10,7 @@ export const Input = Schema.Struct({
     Schema.Array(Ask)
       .check(Schema.isMinLength(1), Schema.isMaxLength(caps.asks))
       .annotate({
-        description: `Open 1 to ${caps.asks} questions. Each needs header (≤${caps.header}), text (≤${caps.text}) and context (≤${caps.context}: what Cullyn needs to answer without scrolling). Optional: options (≤${caps.options} labels; required for \`approval\` and \`check\` questions so Cullyn can pick a choice on desk or phone), multiple, wait (you cannot go on without the answer), approval (only Cullyn may answer: approvals, Ready calls, verdicts; requires \`options\`), check (ready or verdict for a live check; implies wait and approval and requires \`options\`), reraises (the qst_ ID this one asks again).`,
+        description: `Open 1 to ${caps.asks} independent cards per call. Each needs header (≤${caps.header}), text (≤${caps.text}) and context (≤${caps.context}: enough to answer days later without scrolling). Optional: options (≤${caps.options} distinct labels; required for approval and check), multiple, wait (set true up front for a required answer), approval (set true for Cullyn alone to decide), check (ready or verdict for an attended live check; implies wait and approval), reraises (the qst_ ID this one asks again).`,
       }),
   ),
   answer: Schema.optionalKey(
@@ -18,7 +18,7 @@ export const Input = Schema.Struct({
       id: QuestionID,
       choices: Schema.optionalKey(Choices),
       text: Schema.optionalKey(Text(caps.answer)),
-    }).annotate({ description: "Answer another session's question as this session, by ID." }),
+    }).annotate({ description: "Answer another session's ordinary card by ID with listed choices or text." }),
   ),
   close: Schema.optionalKey(
     Schema.Struct({
@@ -36,14 +36,13 @@ export const Input = Schema.Struct({
 type Input = typeof Input.Type;
 
 export const description = [
-  "Ask, answer, or close questions in the question ledger, which keeps them apart from turns.",
-  "`ask` returns IDs at once and blocks nothing: keep working, and end the turn only when nothing else can proceed; a wait question then shows as blocking.",
-  "A child's ask reaches its parent too, and Cullyn may answer from the desk or his phone; the first answer wins.",
-  "Answers arrive as notices naming the question and who answered; only answers by Cullyn are his words, and a session's answer approves nothing.",
-  "You cannot answer your own question or an approval question; close a question you or a descendant asked once it needs no answer.",
-  "Approval and live-check questions must include selectable `options` (neither client submits chat text as approval); ordinary discussion questions may omit `options`.",
+  "Use `questions` for ordinary asks instead of the legacy `question` form. Non-blocking discussion can stay in chat.",
+  "Push, deploy or post approval belongs to `publish` alone, never `question` or `questions`. Keep `done`, `approve`, `terminal` and Park separate.",
+  "`ask` returns IDs at once. Continue independent work. A required wait permits idle immediately once blocked; Blocking appears only after 15 seconds of quiet in the asker's subtree. Answers arrive as notices; do not poll.",
+  "Set `approval: true` for Cullyn's approval or required review, including scope and permission decisions without a dedicated tool. Approvals and live checks need selectable `options`. Chat quotes and images do not automatically answer cards or grant approval.",
+  "Parents see their children's asks and may answer ordinary ones. First answer wins. Never answer your own card or an approval. A session's answer approves nothing.",
+  "Close your own or a descendant's card with a reason when it no longer needs an answer.",
   "Call with {} to list this tree's open questions and those settled in the last day; `read` shows one in full with its answer images.",
-  "Ask here instead of asking in prose.",
 ].join(" ");
 
 const ago = (at: number) => {
@@ -118,7 +117,7 @@ export function tool(core: Service) {
       `Asked ${made.map((question) => `${question.id} ("${question.header}")`).join(", ")}.`,
       "They block nothing: keep working, and end the turn only when nothing else can proceed. Answers arrive as notices.",
       ...(made.some((question) => question.wait)
-        ? ["Once this session is idle, its wait questions show as blocking."]
+        ? ["Wait questions show as blocking after 15 seconds of quiet in this session and its descendants."]
         : []),
       ...(parent ? [`Your parent ${parent} sees them now.`] : []),
     ].join(" ");

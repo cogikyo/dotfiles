@@ -22,7 +22,7 @@ Follow **Standby** in COLLAB.md Turns. Never infer a role from a title.
 
 Continue independent approved work first.
 For a brief handoff, rely on the running child or job's completion notice.
-Use `question` for a user decision and respect holds without asking again or scheduling a wake.
+Follow **Asking** in `COLLAB.md` for user decisions and respect holds without asking again or scheduling a wake.
 If only a clear, short work wait remains, call `tools.opencode.session_park` inside `execute` for your own session now.
 Use a proposal instead for a suspected blocker, a specific dependency, a soak or QA.
 
@@ -35,7 +35,7 @@ Relay the returned receipt with the reason, due time and next step.
 The park sets a one-shot alarm. Do not poll or add a second timer.
 Reassess on the matching alarm or earlier input, including a failed result.
 Ignore stale alarms. A wake grants no approval to restart a job or expand scope.
-If still blocked after the third consecutive alarm, ask via `question` instead of parking again.
+If still blocked after the third consecutive alarm, use `questions` with `wait: true` instead of parking again.
 
 ## Propose a hold
 
@@ -50,7 +50,7 @@ Skip busy sessions, open questions, permissions, pending decisions and dismissed
 Never send mail to get around a refusal.
 
 The proposal arms nothing. Do not send a peer request, register a script or schedule a wake.
-For a script that still needs approval, use `question` to settle the check first.
+For a script that still needs approval, use `questions` with `approval: true` to settle the check first.
 Do not substitute a human signal for an automatic check.
 
 Relay the proposed hold as pending. For your own session, end the turn so the form can open.
@@ -161,7 +161,7 @@ An old `blocked` record without `request` needs manual verification of the exact
 On release, check the newest input, supporting evidence, standing notes, mail and remaining holds.
 Follow checkpoint recovery only now. A park request in the checkpoint is history; do not replay it.
 Resume only an approved, still-applicable `next` with `resume: true`.
-Otherwise bring `next` to Cullyn through `question`, respecting dismissals and any new instructions.
+Otherwise bring `next` to Cullyn under **Asking** in `COLLAB.md`, respecting dismissals and any new instructions.
 A release grants no approval.
 
 ## PM

@@ -88,7 +88,7 @@ export const CHILD =
 export const WAKE =
   "Compaction finished while the session was idle; follow the recovery line in the checkpoint summary.";
 
-export const description = `Queue compaction after this turn. A follow-up resumes the session unless an assigned Owner or PM with Drive on uses \`standby: true\` between assignments (100K minimum, no follow-up). Pass \`requested: true\` only when the user explicitly asked to compact; otherwise wait for the applicable threshold (this model's context note unless entering standby) and a clear finished-work point: a commit landed or the task is done, no running children, edits, or repairs are in flight, and no question is open, including an unanswered user question. Ask through the question tool only if that point is unclear. When a turn finishes the session's original ask and is closing via \`done\`, \`done\` replaces compaction. Before calling it, a root session entering standby or owing anything past this turn updates its standing file, \`${standing("<session ID>")}\`.`;
+export const description = `Queue compaction after this turn. A follow-up resumes the session unless an assigned Owner or PM with Drive on uses \`standby: true\` between assignments (100K minimum, no follow-up). Pass \`requested: true\` only when the user explicitly asked to compact; otherwise wait for the applicable threshold (this model's context note unless entering standby) and a clear finished-work point: a commit landed or the task is done, no running children, edits, or repairs are in flight, and no question is open, including an unanswered user question. Ask via \`questions\` only if that point is unclear and the tool is available. When a turn finishes the session's original ask and is closing via \`done\`, \`done\` replaces compaction. Before calling it, a root session entering standby or owing anything past this turn updates its standing file, \`${standing("<session ID>")}\`.`;
 
 const SILENT = "Do not reply to, acknowledge, or mention this note to the user.";
 
@@ -129,12 +129,12 @@ export function nudge(sessionID: string, level: Level, bounds: Ladder, running =
   if (level.kind === "target") {
     const body = running
       ? `Model target reached (${label(bounds.target)}): a good point to compact once current work naturally reaches a clean boundary; ${after}. ${keep}`
-      : `Model target reached (${label(bounds.target)}): a good point to compact without asking once current work naturally reaches ${POINT}; ask through the question tool only if that point is unclear. ${keep}`;
+      : `Model target reached (${label(bounds.target)}): a good point to compact without asking once current work naturally reaches ${POINT}; ask via \`questions\` only if that point is unclear and the tool is available. ${keep}`;
     return `${head} ${body} ${CLOSING} ${tail}`;
   }
   const native = bounds.nativeClose ? ` ${NATIVE}` : "";
   const body = running
-    ? `High context (${label(bounds.urge)}): prefer compacting at the next eligible boundary before starting new work, letting any in-flight deploy, migration, push, or coupled wave finish first; ${after}. If the user declined compaction, ask once more through the question tool instead.${native}`
-    : `High context (${label(bounds.urge)}): prefer compacting without asking at the next ${POINT} before starting new work, letting any in-flight deploy, migration, push, or coupled wave finish first. If the user declined compaction, ask once more through the question tool instead.${native}`;
+    ? `High context (${label(bounds.urge)}): prefer compacting at the next eligible boundary before starting new work, letting any in-flight deploy, migration, push, or coupled wave finish first; ${after}. If the user declined compaction, hold and ask once more via \`questions\` when available.${native}`
+    : `High context (${label(bounds.urge)}): prefer compacting without asking at the next ${POINT} before starting new work, letting any in-flight deploy, migration, push, or coupled wave finish first. If the user declined compaction, hold and ask once more via \`questions\` when available.${native}`;
   return `${head} ${body} ${CLOSING} ${tail}`;
 }

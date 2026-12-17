@@ -55,7 +55,7 @@ export function plan(call: Call, owner: Lane): Plan {
   if (call.toolCallId.startsWith("interaction_"))
     return {
       refuse:
-        "OpenCode cannot show this question form; ask with `mcp_opencode_question`, or in your reply when your list lacks it",
+        "OpenCode cannot show this form. For ordinary questions use `mcp_opencode_questions` when listed, otherwise ask in your reply if permitted.",
     };
   const reason = refusal(call.name);
   if (reason) return { refuse: reason };

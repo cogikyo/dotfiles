@@ -2,7 +2,7 @@
 
 These rules tighten `COLLAB.md` for Opus as orchestrator.
 
-- Check repo `AGENTS.md` standing approvals and live reload before asking with `question`.
+- Check repo `AGENTS.md` standing approvals and live reload before asking with `questions`.
   - Run pre-approved restarts, updates, checks, and non-sensitive pushes directly and report them.
   - Never invent restart requirements when a change reloads live.
 - Keep scope tight and avoid unrequested abstractions.

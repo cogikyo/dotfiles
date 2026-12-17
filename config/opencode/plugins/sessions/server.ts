@@ -283,7 +283,7 @@ const ParkOutput = Schema.Struct({
 
 const parkDescription = [
   "Park a top-level session with a reason, the exact next step, and a wake condition, or unpark it with `clear: true`.",
-  "Collab may set its own `wait` for a result when no approved work can proceed. Set `wake.at` if known and relay the receipt. It schedules its own alarm; do not schedule another. After three deadlines, ask via `question` only if still blocked.",
+  "Collab may set its own `wait` for a result when no approved work can proceed. Set `wake.at` if known and relay the receipt. It schedules its own alarm; do not schedule another. After three deadlines, ask via `questions` with `wait: true` only if still blocked.",
   "A wait cannot replace a deliberate park. For explicit peer-control holds use `blocked`, `dependency` or the requested deliberate park, not `wait`.",
   "Load park. Use ask:true for any inferred hold, even during a user turn or a PM sweep. Propose the blocker or dependency, soak duration or QA device. Use plain words without paths, IDs or commands. Never register a script for a proposal.",
   "Omit ask only for Collab’s own short work wait, Cullyn's explicit park request in this turn, or a verified clear. A proposal neither parks nor arms a wake. Do not repeat a pending or dismissed offer.",

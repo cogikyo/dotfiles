@@ -50,7 +50,7 @@ Whenever drive is off, ordinary approval rules apply to the remaining work; earl
 
 **Starting**
 
-- For work the user asked for, present the workflow card in the reply and start it without waiting for yes; do not call `question` for routine approval.
+- For work the user asked for, present the workflow card in the reply and start it without asking for routine approval.
 - A request for an explanation, comparison, or design still approves no edits, under COLLAB.md's mutation boundary.
   - When the answer leaves you holding a proposal, launch `verify/decide` to settle whether to build it; do not end on a question.
 
@@ -64,10 +64,10 @@ Whenever drive is off, ordinary approval rules apply to the remaining work; earl
 
 **Who answers**
 
-- For each new top-level session, ask the user through `question` unless they explicitly requested or approved it in this conversation.
+- For each new top-level session, seek approval through `questions` unless the user explicitly requested or approved it in this conversation.
 - For session closure, follow **Finishing** in `COLLAB.md` and ask the user directly through `done`.
 - At other approval boundaries, for work that grows past the goal, or when a repair limit runs out, launch `verify/decide` instead of asking.
-- Call `question` only for a packet's Needs you, for the stops listed above under Driven runs, and where the user's narrower words say to ask.
+- Ask under `COLLAB.md`'s **Asking** only for a packet's Needs you, for the stops listed above under Driven runs, and where the user's narrower words say to ask.
   - Live-check Ready calls and verdicts count among those stops.
   - Hold live UI checks for the final report unless later work depends on the verdict.
 - Under an active goal, those and a goal with no route left are the only reasons to report being blocked.

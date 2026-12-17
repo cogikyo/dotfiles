@@ -5,7 +5,7 @@ description: Use when the user invokes /regroup, asks to regroup or refocus, or 
 
 # Regroup
 
-Regroup resets a long session around the user's thesis: compact, audit the session against the user's words, restate with one batched form, and start a fresh workflow.
+Regroup resets a long session around the user's thesis: compact, audit the session against the user's words, restate with independent questions, and start a fresh workflow.
 Each phase defers to the skill or tool that owns it, so their rules apply here unchanged.
 `/regroup` approves the lane cleanup, the compaction, and the read-only audit; spin-offs, scope changes, and the new workflow wait for the user's answers.
 A focus argument narrows Findings and Open as it does for `recommended`.
@@ -58,7 +58,7 @@ Launch one-shot `scout/session` bounded to this session ID and ask for both chec
 
 Without a checkpoint, read live `git status` yourself.
 Launch one-shot `scout/code` as well only when repo, worktree, or dirty-tree state is tangled or drifted past what the checkpoint's **Git** section or live status settles.
-Wait for these read-only scouts before loading `recommended` or calling `question`, so the user gets one grounded restatement and one form.
+Wait for these read-only scouts before loading `recommended` or calling `questions`, so the user gets one grounded restatement.
 If a launch is refused, a scout ends without a report, or `lanes` still shows it running about 15 minutes after launch, run the checks yourself with `sessions` and Git.
 
 ## Phase 3: Restate and ask
@@ -71,16 +71,16 @@ This audit covers its regroup handoff and background checkpoint scout, so skip b
 - Give each open lane a verdict of **resume**, **start fresh**, or **close**.
   - Judge from its result, remaining task, running state, and context size.
   - Reconcile running children before replacing or closing them, and give fresh children full briefs.
-- Raise spin-off candidates under **Open** and in the form only when the audit found a side concern.
+- Raise spin-off candidates under **Open** and on separate cards only when the audit found a side concern.
   - Offer spin off, keep here, or drop or park; ask nothing about spin-offs when none exist.
 - End with the next `workflow` fence, using `you` gates for decisions and `if:` steps for spin-offs or branches.
 
-While drive is on, still call `question` for any spin-off or change to thesis or scope, since `session_create` and scope stay approval boundaries.
+Even with drive on, use `questions` with `approval: true` and `wait: true` for any spin-off or change to thesis or scope.
 Follow `drive` for routine in-scope execution.
 
 ## Phase 4: Act on answers
 
-On a `phase: apply` wake, first check the checkpoint's latest user words and **Mail** for holds or steering sent during compaction; when nothing changed, skip a second scout or form.
+On a `phase: apply` wake, first check the checkpoint's latest user words and **Mail** for holds or steering sent during compaction; when nothing changed, skip a second scout or ask.
 
 1. Load `spinoff` for each approved spin-off and remove that concern from this session's scope and workflow.
    - On a resumed `phase: apply`, first check recent sessions with `sessions` and reuse any spin-off this regroup already created.

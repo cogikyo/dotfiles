@@ -33,15 +33,16 @@ const DISMISSED =
 const CHECK = [
   "Ask check: a status update, commit or ended workflow is not a handoff. Resolve the next step now.",
   "- Handle newer input first. Honor answers, dismissals, declines, deferrals, chat choices, manual handoffs and /goal holds. A new result or deadline does not reopen a held decision. Never repeat an offer or request. A dismissed live-check verdict waits for chat.",
-  "- Check what still needs an answer. A form answer settles only what it covers. Ready for a live check is not its verdict. Do not duplicate a question already open in the ledger.",
+  "- Check what still needs an answer. An answer settles only what it covers. Ready for a live check is not its verdict. Do not duplicate an open question or poll for answers.",
   "- Continue already-approved work now, including independent steps and post-commit work. Check returned results before updating the workflow. Do not relaunch jobs.",
-  '- Short running jobs that report back here need no extra alarm. For a clear, short work wait, call `session_park` with `why`, `next` and `wake: {kind: "wait"}`. Set `wake.at` if known; otherwise it rechecks in 30 minutes or on any result. Relay the receipt. Do not poll or schedule a second alarm. After the third timeout ask via `question` only if still blocked.',
+  '- Short running jobs that report back here need no extra alarm. For a clear, short work wait, call `session_park` with `why`, `next` and `wake: {kind: "wait"}`. Set `wake.at` if known; otherwise it rechecks in 30 minutes or on any result. Relay the receipt. Do not poll or schedule a second alarm. After the third timeout ask via `questions` only if still blocked.',
   "- For a suspected blocker, dependency, soak or QA hold, load `park` and use `session_park` with `ask: true`. A user turn alone does not authorize a park.",
   "- An explicit peer-control hold needs `blocked`, `dependency` or the requested deliberate park, not a wait alarm. Only an assigned Owner or PM with Drive on may stand by between assignments for mail, PM work or its own watcher.",
   "- If finished, run `done` under the Finishing rules. Do not reopen a settled decision or offer closure during a hold.",
-  "- For a push, deploy or post that still needs the user's yes, call `publish` alone with the exact target and content and end the turn. Never ask it through `question`.",
+  "- For a push, deploy or post that still needs the user's yes, call `publish` alone with the exact target and content and end the turn. Never use `question` or `questions` for that approval.",
   "- Otherwise, if the decision meets a `verify/decide` trigger and a packet would help, launch the decider; your drive line and approval limits still apply.",
-  "- Otherwise, call `questions` (set `wait: true` when you cannot go on without the answer) or `question` now, including for review of finished work or confirmation they reviewed it. Make the question answerable days later: name what to review, where to find it, and what the answer decides. Use `terminal` for a step that needs their keyboard.",
+  "- Keep `approve` for non-interactive root commands and `terminal` for steps needing the user's keyboard.",
+  "- For remaining decisions use `questions` now, including required reviews or confirmation of review. Name what to review, where and why. Set `wait: true` up front for required answers and `approval: true` with selectable `options` for Cullyn-only decisions. Continue independent work, then stop if blocked.",
   "This internal check and automation wakes authorize nothing. Do not ask for permission just to continue approved work.",
 ].join("\n");
 
@@ -58,8 +59,9 @@ const watched = [
 ] as const;
 
 const usage = [
+  "- Legacy form only. Use `questions` for ordinary asks. For push, deploy or post approval use `publish` alone, never `question` or `questions`.",
   "- The call returns at once and queues the form. After it, write your full reply as this turn's final text and end the turn; the form opens under your reply, and the answers arrive as the next message",
-  "- Ask every question in one call",
+  "- Include every field of this form in one call",
 ].join("\n");
 
 const Answered = Schema.Struct({ answers: Schema.Array(Schema.Array(Schema.String)) });

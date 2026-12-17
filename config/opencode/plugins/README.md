@@ -153,7 +153,34 @@ See [Byline](#byline) for transcript boxes and [Hyprd](#hyprd) for desktop notic
 
 ## Question
 
-`question/server.ts` wraps the built-in tool to store one queued form per session and return at once.
+### Question cards
+
+Use `questions` for ordinary decisions under [Asking](../COLLAB.md#asking).
+For push, deploy or post approval, call [`publish`](#publish) alone with the exact target and content, then end the turn.
+Neither `question` nor `questions` can substitute for it, [Done](#done), [Approve](#approve), [Terminal](#terminal) or [Park](#parking).
+
+`ask` returns IDs immediately for up to six independent cards per call.
+Give each a `header`, question `text` and enough `context` to answer without the surrounding conversation.
+Collab loads `recommended` before asking three or more.
+Set `wait: true` at creation for required answers and continue independent work.
+Once blocked, you can stop immediately without polling.
+The card shows **Blocking** only after the asking session and its descendants have been quiet for 15 seconds.
+
+Set `approval: true` for Cullyn's approval or required review, including scope and permission decisions without a dedicated tool.
+For attended checks, `check: "ready"` and `check: "verdict"` each imply both approval and wait.
+Both approvals and checks require selectable `options`.
+Ready is not a verdict. A dismissed verdict waits for chat without another ask.
+Chat quotes and images do not automatically answer a card or grant approval.
+
+Answers arrive as notices. First answer wins.
+A parent can `answer` a child's ordinary card by ID with `choices` or `text`.
+Sessions cannot answer their own cards or approvals, and a session's answer grants no approval.
+Use `close` with `id` and `why` for your own or a descendant's obsolete card.
+If Cullyn sets a card aside, don't ask again unless he raises it.
+
+### Legacy form
+
+`question/server.ts` wraps the built-in `question` tool to store one queued form per session and return at once.
 It queues only calls in the process-global set in `question/asked.ts`, which its `execute.before` hook fills for every call OpenCode runs, [agy](#agy)'s bridged calls included.
 The agent then writes its full reply as final text and ends the turn.
 An `experimental.idle` hook opens the real form below that reply, raced against the [Mail](#mail) parked-mail deadline.
@@ -161,6 +188,8 @@ Each question gives enough context to answer later; the reply above the form car
 A call with more than 2 questions fails with `Ask at most 2 questions per turn` unless the session's context since its last compaction shows `recommended` loaded, through a completed skill tool call, a skill message, or a user skill attachment.
 A refused call leaves the queued set, so it never opens a form.
 Wrap built-in tools that open forms through the Effect API to keep the calling fiber's location; promise-API `editor.update` drops `form.created`'s location, so the popup never appears.
+
+### Idle check
 
 Without a queued form, the idle hook checks ordinary Collab tasks for an unexplained stop, even after a commit or workflow end.
 A running job, active lane or [work wait](#parking) does not excuse independent work, returned results or an outstanding ask.
@@ -174,11 +203,13 @@ The title does not count. Standby alone cannot excuse ready work, returned resul
 At that boundary the session follows **Standby** in [COLLAB.md](../COLLAB.md#turns): it saves a short handoff and requests [quiet compaction](#compact).
 
 The hook admits one internal correction with `resume: false`: the runner reads it before going idle, without a separate wake.
-A new user message or form answer allows another check, even within the same execution; an automation prompt does not.
+A new user message or user answer allows another check, even within the same execution; an automation prompt does not.
 An answer does not settle a workflow step.
 Dismissals and `Keep open` protect the held decision without parking the session or suppressing later checks for independent work or a matching deadline.
 A pending [Publish](#publish) offer protects the decision the same way while its call is the response's last tool, and so does its **Not now**.
 If the handoff still looks unresolved after the correction, the plugin logs a warning instead of retrying.
+
+### Legacy form outcomes
 
 `question/tui.ts` reports keypresses and pastes in a focused question form through `question.typed` RPC, at most once a second per session.
 The server's typing hold uses `store.patience.normal`, survives hot reloads in process-global state, and clears when the form settles.
@@ -324,7 +355,7 @@ With a running workflow, the matching spot is a step boundary where the workflow
 
 | Level    | Advisory note                                                                                              |
 | -------- | ---------------------------------------------------------------------------------------------------------- |
-| `note`   | Notes `note` reached and the good-spot boundary; never mid-task, asking through `question` if unclear.     |
+| `note`   | Notes `note` reached and the good-spot boundary; never mid-task, asking through `questions` if unclear.    |
 | `target` | Notes `target` reached for wrapping up current work at the next good spot before starting new work.        |
 | `urge`   | Notes `urge` reached for the first good spot (letting a critical deploy, migration, push, or wave finish). |
 
@@ -652,7 +683,8 @@ It needs `agy` from the AUR package `antigravity-cli`, signed in on a paid Googl
 The plugin lists no models; config declares each model with its `effort` variants, and [ROUTING.md](../ROUTING.md#models) says when to use them.
 Each turn starts `agy acp` in the lane's session folder, bridging allowed OpenCode tools over MCP.
 `agy/session.ts` uses `session/resume` with `agy`'s `systemPrompt.append` to send a short note (`agy/prompt.ts`) and then the request's system messages in order, so each lane gets its own agent prompt and the `AGENTS.md` instructions OpenCode adds.
-The note maps OpenCode tool names to `agy`'s, says Code Mode tools can also be called directly, and points questions to the bridged `question` tool and delegation to the bridged `subagent` tool and its `<background-result>` reports.
+The note maps OpenCode tool names to `agy`'s and says listed Code Mode tools can also be called directly.
+When listed, `mcp_opencode_questions` handles ordinary asks and `mcp_opencode_subagent` delegates work with `<background-result>` reports.
 The append carries OpenCode's system prompt as of the turn, which sets the instruction baseline; new conversations call `session/new` first.
 `AGENTS.md` edits made mid-session reach the agent as OpenCode's update messages in the turn text, so a lossy replay can drop them.
 A turn fails when `agy` does not advertise `systemPrompt.append`, since it would otherwise run without its role's instructions.
@@ -1233,7 +1265,7 @@ Explicit peer holds keep their requested wake condition, such as `blocked` or `d
 The `Waiting` receipt and context line give the reason, recheck time and next step.
 Earlier input, including a failed job or mail, clears the wait for reassessment and takes priority over a simultaneous alarm.
 Collab ignores stale alarms. An internal `Ask check` does not reset the count.
-After three consecutive alarms the tool refuses another wait and directs Collab to `question` if still blocked.
+After three consecutive alarms the tool refuses another wait and directs Collab to `questions` with `wait: true` if still blocked.
 
 `sessions/proof.ts` registers one route before saving a dependency:
 

@@ -1,6 +1,6 @@
 ---
 name: recommended
-description: Use when the user invokes /recommended, before a `question` call with 3 or more questions, or before asking for an approval that bundles several decisions or follows compaction, repair rounds, or a scope shift the user hasn't seen restated.
+description: Use when the user invokes /recommended, before asking 3 or more questions, or before asking for an approval that bundles several decisions or follows compaction, repair rounds, or a scope shift the user hasn't seen restated.
 ---
 
 # Recommended
@@ -69,11 +69,12 @@ When one answer changes another decision or whether it matters, keep the prerequ
 
 ## Ask
 
-Call `question` once with every remaining open decision, most important first, however many there are.
+Follow **Asking** in `COLLAB.md`, including the dedicated gates.
+Send independent decisions through `questions`, most important first, up to six per call.
 Let each option's description say what happens next.
-On a reply to the form, apply any steering first and drop the open decisions it settled.
+As answers arrive, apply steering first and drop the decisions it settled.
 
-Answers approve only the steps they name; an unanswered decision stays open and its step waits.
-If the user closes the form without answering, keep its decisions open and their steps waiting.
+Cullyn's approval covers only the steps he names; an unanswered decision stays open and its step waits.
+If Cullyn sets a card aside, hold that step without asking again.
 When nothing is open, skip the call and continue with the stated decisions inside approved work.
 While drive is on under COLLAB.md's Boundaries, load `drive` first and follow its **Driven runs** rules: decide open in-scope items, record them under Decided, skip routine approval, and continue in the same turn.

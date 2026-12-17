@@ -1,5 +1,5 @@
 ---
-description: Queue independent questions, then write the restatement and recommendations as final text above the form.
+description: Restate the goal and recommendations, then ask about independent decisions with question cards.
 ---
 
 Load the `recommended` skill and follow it.

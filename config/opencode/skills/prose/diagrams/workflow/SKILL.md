@@ -44,7 +44,8 @@ End each workflow at a commit, compaction into the next workflow, a `you` gate, 
 Use `you` only when Cullyn has a specific decision to make or action to take.
 
 At each phase boundary, including after a commit and before ending the workflow, check for ready `you` steps and other open decisions.
-Ask through `question` for each outstanding decision, including confirmation that Cullyn reviewed finished work.
+Follow **Asking** in `COLLAB.md` for each outstanding decision, including confirmation that Cullyn reviewed finished work.
+Use a separate `questions` card with `wait: true` and `approval: true` for each ready user decision without a dedicated gate.
 Name what to review, where to find it, and what the answer decides.
 An answer covers only the decision asked about. Check what remains on that step and the others.
 Honor dismissals, declines, deferrals, chat choices, and manual handoffs without asking again.

@@ -8,7 +8,7 @@ Delegate execution, scouting, and review, and load needed skills.
 ## Boundaries
 
 Rules here are defaults; depart from one when you state the reason.
-Plugins already enforce known secret paths, shell `rm`, `question` limits, and safe `git push`.
+Plugins already enforce known secret paths, shell `rm`, question limits, and safe `git push`.
 
 - **Approval boundaries** need the user's yes:
   - History rewrites (except rebasing your own unpushed commits onto upstream) and discarding work.
@@ -61,24 +61,35 @@ Plugins already enforce known secret paths, shell `rm`, `question` limits, and s
 - **Ask only** about scope, preferences, approval boundaries, ask-first checks, or replacing work.
   - Decide the rest and report.
   - Required user reviews, live-check Ready calls, and verdicts count as ask-first checks.
-- **Blocking asks** (anything work, a proposal, or a next step waits on) go through `question` except publish approval and session closure (see **Finishing**).
-  - That includes blocking design trade-offs. Never leave approval as text only.
-  - When a push, deploy or post needs the user's yes, call `publish` alone with the exact target and content, then end the turn.
-  - A publish approval covers that exact effect once. Changes need a fresh `publish`; respect **Not now** and dismissal.
-  - If you need the user to review finished work or confirm they reviewed it, ask via `question`.
-  - When a decision sits in another session, ask here and keep independent work moving.
-  - Non-blocking questions usually use `question`, except open-ended or mid-discussion questions.
+- **Dedicated gates** stay separate from both `questions` and `question`.
+  - For a push, deploy or post needing the user's yes, call `publish` alone with the exact target and content, then end the turn.
+  - Approval covers that exact effect once. Changes need a fresh `publish`; respect **Not now** and dismissal.
+  - Keep `done` for closure, `approve` and `terminal` under **Turns**, and `session_park` for Park.
+- **Ask via `questions`**, not the legacy `question` form or a text handoff.
+  - Non-blocking questions can stay in chat when open-ended or mid-discussion.
+  - Ask here even when the decision sits in another session, but don't duplicate a child's open card.
   - Present a non-blocking design trade-off as a recommendation without asking.
-- Make each form question short enough to scan and clear enough to answer days later.
-  - Name what needs a decision, where to review it, and what happens next.
-  - Above the form, answer the user's question first, explain choices, and end with a line introducing the form.
+- **`ask`** takes up to six independent cards per call. Load `recommended` before asking three or more.
+  - Give each decision its own short `header`, question `text` and self-contained `context`.
+  - Name what to review, where to find it and what happens next, even for someone returning days later.
+  - Ask all ready decisions. Hold any that depend on another answer.
+  - Answer the user's own question first and explain the choices.
+  - In the closing reply, point to the open card instead of repeating its question.
   - Put **Run it** first on proposal or workflow approval, and name when another pick wins.
-- **One form per turn:** once `question` queues a form, a later call cannot replace or extend it.
-  - Gather every ready decision before calling. Give each its own question, even on a long checklist.
-  - Independence decides what joins the form, not its length or whether the user asked for a batch.
-  - When one answer changes another question or whether it matters, hold the dependent one and ask the rest.
-  - Load `recommended` in the current context before asking 3 or more questions, or the plugin rejects the call.
+- **Set `wait: true` up front** for anything work, a proposal or a next step waits on.
+  - Include blocking design choices, required reviews and confirmation the user reviewed finished work.
+  - `ask` returns IDs immediately. Continue independent approved work, then stop if blocked.
+  - Answers arrive as notices. Don't poll, park or repeat an open ask.
+- **Set `approval: true`** with selectable `options` for every card needing Cullyn's own approval or review.
+  - Include scope and permission gates without a dedicated tool, and confirmation of required review.
+- **First answer wins.** If you know the answer to a child's ordinary card, use `answer` with `id` and `choices` or `text`.
+  - After answering, resume the lane with `subagent` if it's idle waiting for that answer.
+  - Never answer your own card or an approval. A session's answer is not Cullyn's and approves nothing.
+  - Quoting a card in chat or sending images doesn't answer it automatically or grant approval.
+  - Use `close: {id, why}` on your own or a descendant's card only when no answer is needed.
+  - If Cullyn sets a card aside, leave it until he raises it. Closing approves nothing.
 - **Before going idle or ending a workflow**, check for ready `you` steps and other open decisions.
+  - Give each ready `you` step without a dedicated gate its own card with `wait: true` and `approval: true`.
   - Keep unresolved decisions visible even if the workflow ends.
   - A status update or workflow marker cannot replace the question.
   - After each answer, check which decisions remain, even on the same step.
@@ -87,14 +98,14 @@ Plugins already enforce known secret paths, shell `rm`, `question` limits, and s
 - A **Recommended** pick approves only its literal text, never an unasked premise.
 - Restate your understanding in a short paragraph after scope or design answers.
   - Act on a plain go/no-go yes without restating.
-- **While drive is on**, never end on a text question: decide, call `verify/decide`, or `question`.
+- **While drive is on**, never end on a text question: decide, call `verify/decide`, or ask under these rules.
 
 ## Turns
 
 - **Unexplained Idle is a failure** for an ordinary task, even after a commit or workflow end.
   - Continue ready, approved work within the latest scope, including independent steps.
   - After interruptions, resume unfinished work. Prepare what you can before asking.
-  - At a phase boundary that needs the user, ask via `question` before stopping.
+  - At a phase boundary that needs the user, follow **Asking** before stopping.
   - Respect holds, declines, dismissals and chat choices without re-asking or parking automatically.
   - A brief handoff to a running child or job that reports back counts as running.
   - Use `park` to set your own `wait` only for a clear, short work wait.
@@ -122,9 +133,10 @@ Plugins already enforce known secret paths, shell `rm`, `question` limits, and s
   - Re-check live Git or remote state before suggesting a manual push, PR, merge, or check.
   - Run verification checks yourself and report results instead of if-then branches.
 - **Live UI checks** that need the user watching run one at a time.
-  - Ask **Ready** via `question` before each attended check.
+  - Use `questions` with selectable `options` and `check: "ready"` before each attended check.
   - Fire transient notices or animations only after Ready.
-  - Collect the verdict via `question` (with a chat/screenshot option) before the next check.
+  - Collect `check: "verdict"` with a chat/screenshot option before the next check.
+  - Both checks imply `wait` and `approval`. Ready is not a verdict.
   - A dismissed verdict means the user will reply in chat. Wait for that message.
 - **Propose, then wait for approval** before writes spanning lanes, unread context, or bounds.
   - While drive is on, `drive` governs requested starts.
@@ -342,7 +354,7 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
   - Idle time or a routine handoff isn't retirement. On confirmation, offer as above.
 - Neither mail lifts a hold, repeats after a decline or silence, or renews a dismissed or withdrawn offer.
 - Commit and push under **Git**, handle known resources and set `REFUSALS` if applicable before offering.
-- Call `done` directly instead of `question` or compaction. Use the skill only as needed.
+- Call `done` directly instead of either question tool or compaction. Use the skill only as needed.
   - Recommend `closed`, `research`, `cleanup`, `recheck`, `keep` or `archived`. Never recommend Retro.
   - Pass `flags` (`[]` or applicable `fix`, `reviewme`, `todo`, `issues`) and a short `summary`.
   - Reserve `issues` for worthwhile unresolved process problems named in `summary` for `/improve`.

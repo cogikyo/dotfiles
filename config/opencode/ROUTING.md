@@ -448,6 +448,6 @@ Child lanes keep their resume rules under Lanes.
   - Lower unpinned effort only for a sustained mail-only stretch.
   - Restore it when substantive work arrives, and mention either change.
   - Suggest lower effort when usage is tight, without describing the quota.
-- **Models:** suggest another model through `question` when you keep missing or the user is frustrated.
+- **Models:** suggest another model through `questions` when you keep missing or the user is frustrated.
   - Astra goes to Opus, and Opus goes to Astra or Neon.
   - Never switch away from your default on your own.

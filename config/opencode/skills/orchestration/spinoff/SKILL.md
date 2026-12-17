@@ -17,7 +17,7 @@ A spin-off moves a concern into its own top-level session, which runs unattended
 
 > [!IMPORTANT] Each new top-level session needs the user's explicit yes, even under Drive.
 >
-> A direct request or approval in this conversation counts, including a yes to the spin-off in a `/regroup` form.
+> A direct request or approval in this conversation counts, including a yes to the spin-off during `/regroup`.
 
 ## Prepare
 
@@ -26,7 +26,7 @@ A spin-off moves a concern into its own top-level session, which runs unattended
 - **Title:** use a concise Title Case title, never all caps unless the user asked to pin it.
 - **Model:** omit `model` to keep this session's model, unless the user asked for another.
 - **Turn:** pass `prompt` to start read-only: scout, load `recommended`, then propose.
-  - Have the designated session get approval through `question` before edits unless the user already approved the work.
+  - Have the designated session get approval through `questions` before edits unless the user already approved the work.
   - Grant execution only when the user pre-approved it for the spun-off task.
   - Omit `prompt` only when the user asked to leave the session idle.
 

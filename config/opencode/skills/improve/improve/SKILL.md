@@ -92,7 +92,7 @@ Load `crowd` for the confirmed problems, then combine local fixes with any crowd
 Use epistemology's smallest-owner list, plus `opencode.json` permissions and plugins or tools.
 Keep papercuts' permission protections and omit secrets from evidence.
 Name the concrete changes and targets in each ranked proposal.
-Unless the run is report-only, use `question` to seek approval to implement actionable fixes before offering closure.
+Unless the run is report-only, use `questions` to seek approval to implement actionable fixes before offering closure.
 
 ## Apply
 

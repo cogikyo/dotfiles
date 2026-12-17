@@ -55,7 +55,7 @@ function resolve(park: Park, fresh: Input[]) {
   const latest = fresh[0];
   const reason = result
     ? arrived(park)
-    : `Wait deadline reached (${lapses + 1}/3): ${park.why} · next: ${park.next}. Recheck only; no new approval.${lapses >= 2 ? " If still blocked, ask via `question` now." : ""}`;
+    : `Wait deadline reached (${lapses + 1}/3): ${park.why} · next: ${park.next}. Recheck only; no new approval.${lapses >= 2 ? " If still blocked, ask via `questions` with `wait: true` now." : ""}`;
   const notice = latest.timer && latest !== trigger ? `${stale}\n${reason}` : reason;
   return { waitInput: { id: latest.id, notice }, ...(!result && { lapsed: lapses + 1 }) };
 }
@@ -149,7 +149,9 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
       throw new Error("session_park: wait cannot replace a deliberate park");
     const lapses = prior?.kind === "wait" ? prior.lapses : typeof lapsed === "number" ? lapsed : 0;
     if (lapses >= 3)
-      throw new Error("session_park: three wait deadlines passed. If still blocked, ask Cullyn via `question` now.");
+      throw new Error(
+        "session_park: three wait deadlines passed. If still blocked, ask Cullyn via `questions` with `wait: true` now.",
+      );
     const [input] = read(session.id);
     if (!input || (input.timer && !(waitInput(anchor) && anchor.id === input.id)))
       throw new Error("session_park: cannot start a wait without current input or from a stale alarm");
