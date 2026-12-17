@@ -1,6 +1,8 @@
 import { Effect } from "effect";
 import { createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { headers } from "../publish/offer.ts";
+import { createCalmTimer, nextBlockingDelay } from "../question/calm.ts";
+import { api as questionApi, type Row as QuestionRow } from "../question/rpc.ts";
 import type { Context } from "./source.ts";
 
 export const kinds = ["done", "permission", "publish", "park", "question", "review"] as const;
@@ -8,6 +10,7 @@ export type Kind = (typeof kinds)[number];
 export type Attention = { readonly counts: Partial<Record<Kind, number>>; readonly variants: readonly string[] };
 type Channel = "form" | "permission";
 type Owner = { sessionID: string; channel: Channel; kind: Kind; variants: readonly string[]; directory?: string };
+type LedgerOwner = { readonly sessionID: string; readonly root: string };
 type Requests = Map<string, Owner>;
 type Ref = {
   readonly id: string;
@@ -23,6 +26,9 @@ type Scan = {
 };
 
 const key = (channel: Channel, { sessionID, id }: Ref) => `${channel}\0${sessionID}\0${id}`;
+const needsAttention = (row: QuestionRow) =>
+  row.state === "open" && (row.blocking || row.approval || row.terminal !== undefined);
+const waitingToBlock = (row: QuestionRow) => row.state === "open" && row.wait && !row.blocking;
 
 export function formKind(form: Ref) {
   const kind = form.metadata?.kind;
@@ -119,8 +125,76 @@ function settleScan(scan: Scan, sessionID: string) {
   }
 }
 
-export function pending({ client, data }: Context, loading: Promise<void>) {
+function watchLedger({ client, data }: Context, loading: Promise<void>) {
+  const [owners, setOwners] = createSignal<readonly LedgerOwner[]>();
+  const sessionOf = (id: string) => data.session.get?.(id);
+  let controller: AbortController | undefined;
+  let waiting: QuestionRow[] = [];
+  let waitingRoots = new Set<string>();
+
+  const load = async (): Promise<void> => {
+    controller?.abort();
+    const current = new AbortController();
+    controller = current;
+    try {
+      const [result] = await Promise.all([
+        client
+          .rpc(questionApi)
+          .list({}, { signal: AbortSignal.any([current.signal, AbortSignal.timeout(5000)]) })
+          .catch(() => undefined),
+        loading,
+      ]);
+      if (current.signal.aborted || !result) return;
+      waiting = result.questions.filter(waitingToBlock);
+      waitingRoots = new Set(waiting.map((row) => row.root ?? data.session.root(row.asker)));
+      calm.arm(nextBlockingDelay(sessionOf, waiting));
+      setOwners(
+        result.questions
+          .filter(needsAttention)
+          .map((row) => ({ sessionID: row.asker, root: row.root ?? data.session.root(row.asker) })),
+      );
+    } finally {
+      if (controller === current) controller = undefined;
+    }
+  };
+
+  const calm = createCalmTimer(() => void load());
+  const onExecutionEnd = (sessionID: string) => {
+    if (!waitingRoots.has(data.session.root(sessionID))) return;
+    calm.arm(nextBlockingDelay(sessionOf, waiting), true);
+  };
+
+  return {
+    owners,
+    load,
+    onExecutionEnd,
+    stop() {
+      calm.stop();
+      controller?.abort();
+    },
+  };
+}
+
+function combineRoots(
+  known: Requests | null | undefined,
+  extra: readonly LedgerOwner[] | undefined,
+  rootOf: (sessionID: string) => string,
+) {
+  if (known === undefined) return undefined;
+  if (known === null && !extra?.length) return null;
+  const roots = new Map<string, Attention>();
+  for (const owner of known?.values() ?? []) {
+    const root = rootOf(owner.sessionID);
+    roots.set(root, tally(roots.get(root), owner.kind, owner.variants));
+  }
+  for (const { root } of extra ?? []) roots.set(root, tally(roots.get(root), "question"));
+  return roots;
+}
+
+export function pending(context: Context, loading: Promise<void>) {
+  const { client, data } = context;
   const [requests, setRequests] = createSignal<Requests | null>();
+  const ledger = watchLedger(context, loading);
   let scan: Scan | undefined;
   const load = async (): Promise<void> => {
     scan?.controller.abort();
@@ -133,10 +207,7 @@ export function pending({ client, data }: Context, loading: Promise<void>) {
         loading,
       ]);
       if (controller.signal.aborted) return;
-      if (!result) {
-        setRequests((known) => known ?? null);
-        return;
-      }
+      if (!result) return void setRequests((known) => known ?? null);
       setRequests(reconcile(result, untrack(requests), current));
       if (current.recheck) void load();
     } finally {
@@ -156,6 +227,7 @@ export function pending({ client, data }: Context, loading: Promise<void>) {
     });
   };
   const settle = ({ data: event }: { data: { sessionID: string } }) => {
+    ledger.onExecutionEnd(event.sessionID);
     const affected = (owner?: Owner) => owner?.sessionID === event.sessionID && owner.channel === "permission";
     if (scan) settleScan(scan, event.sessionID);
     const known = untrack(requests);
@@ -164,7 +236,12 @@ export function pending({ client, data }: Context, loading: Promise<void>) {
     if (!scan) void load();
   };
   const offs = [
-    data.on("server.connected", () => void load()),
+    data.on("server.connected", () => {
+      void load();
+      void ledger.load();
+    }),
+    data.on("plugin.updated", () => void ledger.load()),
+    client.rpc(questionApi).events.on("changed", () => void ledger.load()),
     data.on("form.created", (event) => change("form", event.data.form, true, event.location?.directory)),
     data.on("form.replied", (event) => change("form", event.data, false)),
     data.on("form.cancelled", (event) => change("form", event.data, false)),
@@ -178,18 +255,11 @@ export function pending({ client, data }: Context, loading: Promise<void>) {
     data.on("session.deleted", settle),
   ];
   void load();
+  void ledger.load();
   onCleanup(() => {
+    ledger.stop();
     scan?.controller.abort();
     offs.forEach((off) => off());
   });
-  return createMemo(() => {
-    const known = requests();
-    if (!known) return known;
-    const roots = new Map<string, Attention>();
-    for (const owner of known.values()) {
-      const root = data.session.root(owner.sessionID);
-      roots.set(root, tally(roots.get(root), owner.kind, owner.variants));
-    }
-    return roots;
-  });
+  return createMemo(() => combineRoots(requests(), ledger.owners(), (id) => data.session.root(id)));
 }

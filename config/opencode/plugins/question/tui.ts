@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin/tui";
 import { api } from "./rpc.ts";
+import { mount } from "./view.tsx";
 
 const THROTTLE_MS = 1_000;
 
@@ -36,9 +37,11 @@ export default Plugin.define({
       );
     };
 
+    const unmount = mount(context);
     renderer.keyInput.prependListener("keypress", input);
     renderer.keyInput.prependListener("paste", input);
     return () => {
+      unmount();
       renderer.keyInput.off("keypress", input);
       renderer.keyInput.off("paste", input);
     };
