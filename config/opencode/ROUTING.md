@@ -71,10 +71,8 @@ Each model's first line sets its default effort; Effort and Agents say when to l
 
 8. **DeepSeek Flash**, `opencode/deepseek-v4.1-flash-free`
    - **Default:** `max`, its top level, since it has no `xhigh`.
-   - **Zen:** the free ID above is an extra scout or reviewer only (200K context, 32K output).
-     - Check Free's own limit before launch. Skip it on cooldown or if you can't check.
-     - Neither the model list nor Go usage tells you whether Free is available.
-     - Pass `fallback: []`. Skip a limited extra seat rather than retrying or paying for it.
+   - **Zen:** the free route above has 200K context and 32K output.
+     - Follow the free seat rules in Seats and Councils.
      - Never use pay-per-use Zen, even as a fallback.
    - **Go:** use `opencode-go/deepseek-v4.1-flash` for larger jobs or if the free offer ends.
      - Go Flash can work alone only on bounded, nonurgent `scout/code` or `scout/web` jobs.
@@ -382,9 +380,14 @@ One seat is the default: it can cover several concerns with one read and one rep
     - Bring them to the council as suggestions, not requirements.
   - In the synthesis, name the seat behind each finding and say whether it held.
   - Keep material dissent, and pass the seats to the decider as picks on a critical call.
-- **DeepSeek Free:** when available, add it alongside the usual scouts and reviewers.
-  - Include it in councils and workflow steps for those jobs, never for builds or verification.
-  - If another scout or reviewer fails, it can help diagnose the error or refusal.
+- **Free seats:** only for non-sensitive work in non-sensitive repos, never for builds or verification.
+  - Add approved free routes to scout and review councils alongside the usual seats.
+  - Also add DeepSeek Free to scouts and reviews outside councils, including workflow steps.
+    - It can help diagnose another scout's or reviewer's failure.
+  - For each new `provider/model`, show Cullyn its training and retention terms and get his approval.
+  - Require a launcher cooldown check for that route. Check `usage_status` before launch.
+    - Skip it on cooldown or if you can't check. Neither the model list nor Go usage proves capacity.
+  - Pass `fallback: []`. Don't retry a limited seat or replace it with a paid one.
 - **Go seats:** with spare Go usage, GLM 5.4 can add a code check and Flash a web perspective.
   - Either can widen a critical scout or review in place of a full council.
   - Pair each with another model on critical work and check its findings.
