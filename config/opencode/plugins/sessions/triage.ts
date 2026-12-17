@@ -10,6 +10,7 @@ function badge(count: number) {
 
 function headline({ variants }: Attention, kind: Kind) {
   if (kind === "publish") return variants.join(", ") || requestMarks.publish.name;
+  if (kind === "workflow") return requestMarks.workflow.name;
   if (kind === "park") return "Review park";
 }
 

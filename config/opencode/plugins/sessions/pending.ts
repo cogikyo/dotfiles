@@ -5,7 +5,7 @@ import { createCalmTimer, nextBlockingDelay } from "../question/calm.ts";
 import { api as questionApi, type Row as QuestionRow } from "../question/rpc.ts";
 import type { Context } from "./source.ts";
 
-export const kinds = ["done", "permission", "publish", "park", "question", "review"] as const;
+export const kinds = ["done", "permission", "publish", "workflow", "park", "question", "review"] as const;
 export type Kind = (typeof kinds)[number];
 export type Attention = { readonly counts: Partial<Record<Kind, number>>; readonly variants: readonly string[] };
 type Channel = "form" | "permission";
@@ -33,7 +33,7 @@ const waitingToBlock = (row: QuestionRow) => row.state === "open" && row.wait &&
 export function formKind(form: Ref) {
   const kind = form.metadata?.kind;
   if (kind === "approve") return "permission";
-  return kind === "done" || kind === "park" || kind === "publish" ? kind : "question";
+  return kind === "done" || kind === "publish" || kind === "workflow" || kind === "park" ? kind : "question";
 }
 
 const labels = new Set<string>(Object.values(headers));
