@@ -220,6 +220,7 @@ export async function browse(
             next = inspect(id);
           },
         },
+        ...(open.actions ?? []),
       ],
     }),
   );

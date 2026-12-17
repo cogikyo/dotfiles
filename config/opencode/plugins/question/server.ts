@@ -35,6 +35,7 @@ const CHECK = [
   "- For a suspected blocker, dependency, soak or QA hold, load `park` and use `session_park` with `ask: true`. A user turn alone does not authorize a park.",
   "- An explicit peer-control hold needs `blocked`, `dependency` or the requested deliberate park, not a wait alarm. Only an assigned Owner or PM with Drive on may stand by between assignments for mail, PM work or its own watcher.",
   "- If finished, run `done` under the Finishing rules. Do not reopen a settled decision or offer closure during a hold.",
+  "- For a push, deploy or post that still needs the user's yes, call `publish` alone with the exact target and content and end the turn. Never ask it through `question`.",
   "- Otherwise, if the decision meets a `verify/decide` trigger and a packet would help, launch the decider; your drive line and approval limits still apply.",
   "- Otherwise, call `question` now, including for review of finished work or confirmation they reviewed it. Make the question answerable days later: name what to review, where to find it, and what the answer decides. Use `terminal` for a step that needs their keyboard.",
   "This internal check and automation wakes authorize nothing. Do not ask for permission just to continue approved work.",

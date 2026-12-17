@@ -1,19 +1,20 @@
 import path from "node:path";
 import type { DialogSelectOption, DialogSelectOptions } from "@opencode/plugin/tui/context";
-import { createEffect, createMemo, createRoot, createSignal, onCleanup } from "solid-js";
+import { createEffect, createMemo, createRoot, createSignal, onCleanup, untrack } from "solid-js";
 import { desks, show, type Desks } from "../hyprd/open.ts";
 import { colors, pressure } from "../statusline/palette.ts";
 import { flows } from "./flows.ts";
 import { browse, links } from "./links.ts";
 import { detail } from "./park-detail.ts";
 import { glyph, parked, tone } from "./park.ts";
-import { pending } from "./pending.ts";
+import { kinds, lead, pending, tally, total, type Kind as Decision } from "./pending.ts";
 import {
   inbox,
   limited,
   located,
   order,
   projectName,
+  requestMarks,
   rows,
   running,
   stable,
@@ -27,6 +28,7 @@ import {
   type Rank,
 } from "./rows.tsx";
 import { message, sessions, type Context, type Session } from "./source.ts";
+import { cycle, summary, words } from "./triage.ts";
 import { tag, title } from "./tags.ts";
 
 const MINUTE = 60_000;
@@ -238,11 +240,26 @@ export async function open(picker: Picker, kind: Kind) {
     const rank = seated?.rank ?? (() => fallback);
     const limits = limited(context, () => live().map((session) => session.id));
     const marker = flows(context, () => live().map((session) => session.id));
+    const [filter, setFilter] = createSignal<Decision>();
+    const [opened, setOpened] = createSignal<ReadonlySet<string>>(new Set());
+    const decisions = (session: Session) => {
+      const found = needs(session.id);
+      const steps = marker(session.id)?.you ?? 0;
+      return steps && !running(context, session.id) && !parked(session.metadata)
+        ? tally(found, "review", [], steps)
+        : found;
+    };
+    const keep = (session: Session) => {
+      const only = filter();
+      return !only || !!decisions(session)?.counts[only];
+    };
+    const present = createMemo(() =>
+      kinds.filter((name) => list().some((session) => decisions(session)?.counts[name])),
+    );
     let lit: string | undefined;
     const row = rows({
       kind,
       width,
-      needs,
       mailed,
       near: seated?.near,
       limits,
@@ -253,30 +270,31 @@ export async function open(picker: Picker, kind: Kind) {
     const option = (
       category: string,
       session: Session,
-      more: Partial<Pick<Footer, "footerColor" | "step" | "tag" | "detail">> & {
-        mark?: string;
-        review?: boolean;
-      } = {},
+      more: Partial<Pick<Footer, "footerColor" | "tag" | "detail">> & { mark?: string } = {},
     ): Option<string> => {
       const note: Footer = here ? local(context, session) : place(context, session, count(session.id));
-      const compact = more.detail || more.review;
-      const mark = more.review ? "Review park" : more.mark;
-      const prefix = [mark, ...(note.prefix ?? [])].filter((part) => part !== undefined);
+      const found = decisions(session);
+      const { first, label, badge, details } = summary(found, filter(), opened().has(session.id));
+      const compact = more.detail || label || badge;
+      const marks = [label, badge].filter(Boolean).join(" ");
+      const prefix = [marks || undefined, more.mark, ...(note.prefix ?? [])].filter((part) => part !== undefined);
       return {
         ...row(context, session, session.id === current, {
           footer: compact ? timeAgo(session.time.updated) : note.footer,
-          expanded: more.review ? note.footer : undefined,
+          expanded: label || badge ? note.footer : undefined,
           prefix,
           waiting: !!compact,
           detail: more.detail,
           footerColor: more.footerColor,
-          step: more.step,
+          decision: first,
+          details,
           tag: more.tag,
           searchText: [
             category,
             more.detail?.search,
             ...(compact ? [...(note.prefix ?? []), note.footer] : []),
-            more.review && mark,
+            label,
+            found && words(found),
             note.searchText,
           ]
             .filter(Boolean)
@@ -286,9 +304,10 @@ export async function open(picker: Picker, kind: Kind) {
       };
     };
     const weight = (session: Session) => {
-      const request = needs(session.id)?.kind;
-      if (!here && request === "done") return -1;
-      return request === "permission" ? 0 : request ? 1 : 2;
+      const found = decisions(session);
+      if (here) return found?.counts.permission ? 0 : needs(session.id) ? 1 : 2;
+      const first = lead(found);
+      return first ? kinds.indexOf(first) : kinds.length;
     };
     const options = stable(() => {
       const now = Date.now();
@@ -309,16 +328,15 @@ export async function open(picker: Picker, kind: Kind) {
             detail: detail(session.id, park, linked()),
           };
         }
-        const flow = marker(session.id);
-        if (group === "Waiting") return { step: !!flow?.you, review: needs(session.id)?.park };
         if (group !== "Idle") return {};
+        const flow = marker(session.id);
         return {
           mark: flow && `workflow ${flow.done}/${flow.total}`,
           footerColor: pressure(now - session.time.updated, ages),
         };
       };
-      const sorted = Map.groupBy(live(), sort);
-      const closed = list().filter((session) => tag(session.title)?.state);
+      const sorted = Map.groupBy(live().filter(keep), sort);
+      const closed = list().filter((session) => tag(session.title)?.state && keep(session));
       return [
         ...groups.flatMap((group) => {
           const ranked = order(sorted.get(group) ?? [], by);
@@ -337,12 +355,36 @@ export async function open(picker: Picker, kind: Kind) {
       if (first?.category === "Waiting") return first.value;
       return options().some(({ value }) => value === held) ? held : (first?.value ?? held);
     }, current ?? "");
+    const triage = [
+      {
+        bind: "tab",
+        title: "Filter",
+        selection: "none" as const,
+        onTrigger: () => setFilter((shown) => cycle(untrack(present), shown)),
+      },
+      {
+        bind: "ctrl+e",
+        title: "Expand",
+        onTrigger: (sessionID: string) =>
+          untrack(() => {
+            const session = find(sessionID);
+            if (!session || total(decisions(session)) < 2) return;
+            setOpened((known) => {
+              const next = new Set(known);
+              if (!next.delete(sessionID)) next.add(sessionID);
+              return next;
+            });
+          }),
+      },
+    ];
     const menu: DialogSelectOptions<string> = {
       get title() {
-        if (!here) return "Open";
+        const only = filter();
+        const shown = only ? ` · ${requestMarks[only].name}` : "";
+        if (!here) return `Open${shown}`;
         const projectID = here()?.projectID;
         const label = projectID ? projectName(context.data.project.get(projectID)) : undefined;
-        return label ? `Sessions for ${label}` : "Sessions";
+        return `${label ? `Sessions for ${label}` : "Sessions"}${shown}`;
       },
       placeholder: "Search sessions…",
       get options() {
@@ -352,7 +394,7 @@ export async function open(picker: Picker, kind: Kind) {
       get current() {
         return focus();
       },
-      actions: here ? edits(picker, find) : undefined,
+      actions: here ? [...edits(picker, find), ...triage] : triage,
     };
     const selected = here ? context.ui.dialog.select(menu) : browse(picker, menu, linked);
     if (here) context.ui.dialog.set({ size: "large" });

@@ -9,7 +9,7 @@ import { api } from "../mail/rpc.ts";
 import { colors, roles } from "../statusline/palette.ts";
 import { mix } from "../statusline/working.tsx";
 import { summary, type Detail } from "./park-detail.ts";
-import { formKind, strongest, type Attention, type pending, type Kind as RequestKind } from "./pending.ts";
+import { formKind, lead, tally, variants, type Attention, type pending, type Kind as RequestKind } from "./pending.ts";
 import { roleColors } from "./role.tsx";
 import { icon, roles as kinds } from "./roles.ts";
 import { api as sessions, limit, type Limit } from "./rpc.ts";
@@ -35,7 +35,8 @@ export type Option<Value> = Omit<DialogSelectOption<Value>, "footer"> & {
   readonly titleView?: () => JSX.Element;
   readonly icon?: string;
   readonly gutter?: (color: RGBA) => JSX.Element;
-  readonly step?: boolean;
+  readonly decision?: RequestKind;
+  readonly details?: readonly string[];
   readonly tag?: Footer["tag"];
 };
 
@@ -47,7 +48,8 @@ export type Footer = {
   readonly waiting?: boolean;
   readonly footerColor?: RGBA;
   readonly searchText?: string;
-  readonly step?: boolean;
+  readonly decision?: RequestKind;
+  readonly details?: readonly string[];
   readonly tag?: { readonly text: string; readonly color: RGBA };
 };
 
@@ -86,13 +88,13 @@ function requests(context: Context, sessionID: string) {
   const { permission, form } = context.data.session;
   let found: Attention | undefined;
   for (const id of ids) {
-    if (permission.list(id)?.length) found = strongest(found, "permission");
-    for (const item of form.list(id) ?? []) found = strongest(found, formKind(item));
+    found = (permission.list(id) ?? []).reduce((known) => tally(known, "permission"), found);
+    for (const item of form.list(id) ?? []) found = tally(found, formKind(item), variants(item));
   }
   return found;
 }
 
-export const attention = (context: Context, sessionID: string) => requests(context, sessionID)?.kind ?? false;
+export const attention = (context: Context, sessionID: string) => lead(requests(context, sessionID)) ?? false;
 
 export type Mailed = (sessionID: string) => boolean;
 
@@ -224,37 +226,41 @@ function Spin(props: { color: RGBA }) {
   return <text fg={props.color}>{frame()}</text>;
 }
 
-type MarkStyle = { glyph: string; color: RGBA };
+type Theme = ReturnType<typeof dialog>;
+type MarkStyle = { glyph: string; name: string; color: (theme: Theme) => RGBA };
+
+const fixed = (color: RGBA) => () => color;
 
 export const requestMarks: Record<RequestKind, MarkStyle> = {
-  permission: { glyph: "!", color: colors.orange },
-  question: { glyph: "?", color: colors.magenta },
-  done: { glyph: "\uf11e", color: colors.green },
-  park: { glyph: "\uf28b", color: colors.brightBlue },
+  done: { glyph: "\uf11e", name: "Done", color: fixed(colors.green) },
+  permission: { glyph: "!", name: "Permission", color: fixed(colors.orange) },
+  publish: { glyph: "\u{f011d}", name: "Publish", color: (theme) => theme.text.feedback.info.base },
+  park: { glyph: "\uf28b", name: "Park", color: fixed(colors.brightBlue) },
+  question: { glyph: "?", name: "Question", color: fixed(colors.magenta) },
+  review: { glyph: "◆", name: "Review", color: fixed(colors.blue) },
 };
 
 function Mark(props: {
   context: Context;
-  needs: Needs;
   sessionID: string;
   current: boolean;
   active: boolean;
   color: RGBA;
-  step: boolean;
+  lead?: RequestKind;
 }) {
-  const state = () => props.needs(props.sessionID)?.kind;
-  const busy = () => !state() && running(props.context, props.sessionID);
-  const mark = ({ glyph, color }: MarkStyle) => (
-    <text fg={props.active ? props.color : color} attributes={TextAttributes.BOLD}>
-      {glyph}
-    </text>
-  );
+  const busy = () => !props.lead && running(props.context, props.sessionID);
   return (
     <Switch fallback={<text fg={props.color}>{props.current ? "●" : " "}</text>}>
-      <Match when={state()} keyed>
-        {(kind) => mark(requestMarks[kind])}
+      <Match when={props.lead} keyed>
+        {(kind) => (
+          <text
+            fg={props.active ? props.color : requestMarks[kind].color(dialog(props.context))}
+            attributes={TextAttributes.BOLD}
+          >
+            {requestMarks[kind].glyph}
+          </text>
+        )}
       </Match>
-      <Match when={props.step && !busy()}>{mark({ glyph: "◆", color: colors.blue })}</Match>
       <Match when={busy()}>
         <Spin color={props.color} />
       </Match>
@@ -335,14 +341,13 @@ function Tail(props: Aside & { style: { bold: boolean; fg?: RGBA }; lit: boolean
 type Markers = {
   kind: Kind;
   width: () => number;
-  needs: Needs;
   mailed: Mailed;
   near?: Near;
   limits: Limited;
   lit: (sessionID: string) => void;
 };
 
-export const rows = ({ kind, width, needs, mailed, near, limits, lit }: Markers) =>
+export const rows = ({ kind, width, mailed, near, limits, lit }: Markers) =>
   function row(context: Context, session: Session, current: boolean, note: Footer): Option<string> {
     const theme = () => dialog(context);
     const text = title(session);
@@ -364,12 +369,11 @@ export const rows = ({ kind, width, needs, mailed, near, limits, lit }: Markers)
       return (
         <Mark
           context={context}
-          needs={needs}
           sessionID={session.id}
           current={current}
           active={active}
           color={current && !active ? theme().text.formfield.selected : color}
-          step={!!note.step}
+          lead={note.decision}
         />
       );
     };
@@ -443,7 +447,8 @@ const signature = (option: Option<unknown>) =>
     option.footerText ?? "",
     option.category ?? "",
     option.searchText ?? "",
-    option.step ? "step" : "",
+    option.decision ?? "",
+    option.details?.join("\n") ?? "",
     option.tag?.text ?? "",
     option.fg?.toInts().join(",") ?? "",
   ].join("\u0000");

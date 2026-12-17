@@ -177,6 +177,7 @@ The hook admits one internal correction with `resume: false`: the runner reads i
 A new user message or form answer allows another check, even within the same execution; an automation prompt does not.
 An answer does not settle a workflow step.
 Dismissals and `Keep open` protect the held decision without parking the session or suppressing later checks for independent work or a matching deadline.
+A pending [Publish](#publish) offer protects the decision the same way while its call is the response's last tool, and so does its **Not now**.
 If the handoff still looks unresolved after the correction, the plugin logs a warning instead of retrying.
 
 `question/tui.ts` reports keypresses and pastes in a focused question form through `question.typed` RPC, at most once a second per session.
@@ -246,6 +247,40 @@ Automatic removal needs a witnessed worktree creation and commit chain, a clean 
 It uses non-forced removal and deletes only the associated local branch.
 The plugin detaches an unchanged artifact binding without deleting the artifact.
 It leaves scratch and its processes to Collab under the [Cleanup rules](../skills/orchestration/done/SKILL.md#scratch).
+
+## Publish
+
+Collab calls `publish` when a push, deploy or post needs the user's yes under [Asking](../COLLAB.md#asking).
+`publish/server.ts` takes 1–4 `effects`, each `{ type, target, body }` with `type` `push`, `deploy` or `post`, and queues one **Publish** form per session for idle.
+Push bodies list the commits, Deploy bodies give the environment, revision and automatic consequences, and Post bodies give the exact draft.
+The target is one nonblank line of at most 200 bytes.
+The body is nonblank, allows only newlines and tabs as control characters, and fits with the target in 4000 bytes.
+Invalid input fails instead of being trimmed or clipped, and an `execute.before` hook rejects extra properties before the tool runs.
+
+Only a running top-level Collab can call it, and only one offer can wait per session.
+The form opens at idle only if the completed local call is the turn's last tool, with stored input and `{ handoff: "publish" }` metadata matching the offer.
+New input, a new execution, inbox items, a move or a deletion drop the offer and cancel an open form.
+
+The form carries `metadata: { kind: "publish", tool }` so the phone bridge can verify the offer.
+It has one required custom field per effect in input order, `q0` first, titled Push, Deploy or Post.
+Each description is the target, a blank line and the body.
+The options are `hold` (**Not now**), then the approval `<type>:<formID>`, with no default.
+The terminal opens on the first option, so Enter on a fresh form holds, and its review step refuses to submit until every effect has an answer.
+
+When a draft is taller than the terminal, `publish/tui.tsx` limits the native description to the rows left and shows `PgUp/PgDn scroll · lines a–b of n` above the form.
+PgUp and PgDn page through the description, and the options stay on screen.
+Other forms are unchanged.
+It finds the description node by its exact text and assumes the session pane's one-row bottom padding, so a host layout change can leave a long draft unscrolled.
+
+Each effect gets its own answer: only its exact approval value approves it, `hold` holds it, and other nonblank text requests changes.
+The terminal sends typed reserved values as picks; Lab rejects them.
+The server checks the stored form, the recorded answer and the offer before sending one note.
+Dismissal approves nothing and sends nothing.
+An answer that leaves an effect undecided approves nothing and leaves a note without resuming.
+The note restates each decision with its exact target and content, and resumes the session only for an approval or a change request.
+Its `metadata.decisions` lists `approved`, `hold` or `changes` per effect for the [Ask check](#question).
+The server finishes every wait before its last check of the offer, then claims it and sends the note, so input that arrives meanwhile cancels the decision.
+An approval covers that exact effect once; changes need a fresh offer, and the plugin runs no remote action.
 
 ## Compact
 
@@ -1252,7 +1287,7 @@ It tells the session to handle mail without resuming until release, then carries
 
 Open and Recent sort sessions without a tag state into groups; the first match wins:
 
-- **Waiting:** a pending Done form (green checkered flag), question (`?`) or permission prompt (`!`).
+- **Waiting:** a pending Done, Publish or Park form, question or permission prompt in the session tree.
 - **Running:** mid-turn, or with a child mid-turn.
 - **Waiting:** in Open only, a session parked for desktop QA (`qa · desk`) keeps its monitor icon and park search terms.
 - **Parked:** all other parks, including desktop QA in Recent. The wake icon and its color indicate the kind, and search matches `why`.
@@ -1262,9 +1297,27 @@ Open and Recent sort sessions without a tag state into groups; the first match w
 - **Idle:** updated within 7 days; footers lead with "workflow 3/7" for an unfinished stored workflow.
 - **Stale:** updated more than 7 days ago; PM re-evaluates or respawns these by hand.
 
-Open puts Done first in Waiting, then permissions, questions and the remaining sessions.
-Recent groups Done with questions after permissions.
-Within a single session tree a permission takes precedence over a question, and either takes precedence over Done.
+Each Waiting row shows one decision mark in the gutter, the first of these the session tree holds:
+
+| Decision   | Mark                     | Label before the project |
+| ---------- | ------------------------ | ------------------------ |
+| Done       | green checkered flag     |                          |
+| Permission | orange `!`               |                          |
+| Publish    | cyan tray arrow          | Push, Deploy or Post     |
+| Park       | bright blue pause circle | Review park              |
+| Question   | purple `?`               |                          |
+| Review     | blue `◆`                 |                          |
+
+Review is a ready `you` step in an active workflow; the others are pending requests, and Permission includes Run as root forms from [Approve](#approve).
+With two or more, the row adds a circled count after the label, or a 9+ circle above nine.
+Each form counts once, whatever its fields, and so does each permission prompt and each independent ready `you` step.
+`ctrl+e` expands the selected row to list each decision kind with its count, and again collapses it.
+`tab` filters both pickers to one present kind at a time, in the order above, then clears the filter; the title names it.
+A filtered row leads with the matching decision, even when another would lead.
+Search also matches decision words, such as publish, push or review.
+
+Open sorts Waiting in the table's order, then sessions without a decision.
+Recent puts permissions first, then other requests and the remaining sessions.
 Search matches the group name and the detail line, so "parked usage" or "stale" filters.
 
 While a top-level session without a tag state is parked, `sessions/tui.tsx` prefixes its sidebar title with the wake glyph and tints it in that wake's palette color, keeping the tint across theme reloads.

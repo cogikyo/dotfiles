@@ -4,7 +4,7 @@ import { api } from "../workflow/rpc.ts";
 import { ready, settled } from "../workflow/state.ts";
 import type { Context } from "./source.ts";
 
-type Marker = { readonly done: number; readonly total: number; readonly you: boolean };
+type Marker = { readonly done: number; readonly total: number; readonly you: number };
 
 export function flows(context: Context, roots: () => string[]) {
   const [known, setKnown] = createSignal<ReadonlyMap<string, Marker>>(new Map());
@@ -20,7 +20,8 @@ export function flows(context: Context, roots: () => string[]) {
     const finished = steps.filter(({ n }) => settled(flow, n)).length;
     if (finished === steps.length) return;
     const open = new Set(ready(flow, steps));
-    const you = flow.status === "active" && steps.some((step) => step.owner.kind === "you" && open.has(step.n));
+    const you =
+      flow.status === "active" ? steps.filter((step) => step.owner.kind === "you" && open.has(step.n)).length : 0;
     const marker = { done: finished, total: steps.length, you };
     setKnown((map) => new Map(map).set(sessionID, marker));
   };

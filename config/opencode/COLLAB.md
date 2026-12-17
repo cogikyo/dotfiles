@@ -61,8 +61,10 @@ Plugins already enforce known secret paths, shell `rm`, `question` limits, and s
 - **Ask only** about scope, preferences, approval boundaries, ask-first checks, or replacing work.
   - Decide the rest and report.
   - Required user reviews, live-check Ready calls, and verdicts count as ask-first checks.
-- **Blocking asks** (anything work, a proposal, or a next step waits on) go through `question` except session closure (see **Finishing**).
+- **Blocking asks** (anything work, a proposal, or a next step waits on) go through `question` except publish approval and session closure (see **Finishing**).
   - That includes blocking design trade-offs. Never leave approval as text only.
+  - When a push, deploy or post needs the user's yes, call `publish` alone with the exact target and content, then end the turn.
+  - A publish approval covers that exact effect once. Changes need a fresh `publish`; respect **Not now** and dismissal.
   - If you need the user to review finished work or confirm they reviewed it, ask via `question`.
   - When a decision sits in another session, ask here and keep independent work moving.
   - Non-blocking questions usually use `question`, except open-ended or mid-discussion questions.

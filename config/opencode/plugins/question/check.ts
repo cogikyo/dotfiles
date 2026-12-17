@@ -1,4 +1,5 @@
-import { Predicate, Schema } from "effect";
+import { type DateTime, Predicate, Schema } from "effect";
+import { awaiting } from "../publish/server.ts";
 import { parked, waitAlarm, waitInput } from "../sessions/park.ts";
 import { tag } from "../sessions/tags.ts";
 import { parse } from "../workflow/parse.ts";
@@ -12,6 +13,7 @@ const DECIDER = "verify/decide";
 
 type Part = {
   readonly type: string;
+  readonly id?: string;
   readonly text?: string;
   readonly name?: string;
   readonly native?: { readonly metadata?: Readonly<Record<string, unknown>> };
@@ -44,7 +46,7 @@ export type Turn = {
     readonly parentID?: string;
     readonly title?: string;
     readonly metadata?: Readonly<Record<string, unknown>>;
-    readonly time?: { readonly archived?: unknown };
+    readonly time?: { readonly archived?: unknown; readonly busy?: DateTime.Utc | number };
   };
   readonly flow?: Flow;
   readonly standby?: boolean;
@@ -130,9 +132,15 @@ const offered = (message: Message) =>
 const outcome = (message: Message | undefined) =>
   message?.type === "synthetic" && message.metadata?.source === marker.source ? message.metadata.state : undefined;
 
+const published = (message: Message) =>
+  message.type === "synthetic" && message.metadata?.source === "publish" && message.metadata.state === "answered"
+    ? message.metadata.decisions
+    : undefined;
+
 const fromUser = (message: Message) =>
   (message.type === "user" && !message.metadata?.automation) ||
   outcome(message) === "answered" ||
+  Array.isArray(published(message)) ||
   (message.type === "synthetic" &&
     message.metadata?.source === "done" &&
     (message.metadata.state === "recheck" ||
@@ -149,7 +157,9 @@ function input({ type, metadata }: Message) {
 }
 
 function hold(message: Message) {
+  const decisions = published(message);
   if (handedOff(message) || outcome(message) === "dismissed") return true;
+  if (Array.isArray(decisions)) return decisions.includes("hold");
   const answers = message.metadata?.answers;
   if (outcome(message) !== "answered") return false;
   return (
@@ -210,7 +220,21 @@ export function exempt(session: Turn["session"]) {
   );
 }
 
-function current({ messages, session }: Turn) {
+function offering({ sessionID, session }: Turn, response: readonly Message[]) {
+  for (let i = response.length - 1; i >= 0; i--) {
+    const message = response[i];
+    if (message.type !== "assistant") return false;
+    const tools = message.content?.filter((part) => part.type === "tool");
+    if (!tools?.length) continue;
+    return (
+      message.agent === COLLAB && tools.length === 1 && awaiting(sessionID, session.time?.busy, message.id, tools[0])
+    );
+  }
+  return false;
+}
+
+function current(info: Turn) {
+  const { messages, session } = info;
   const start = messages.findLastIndex((message) => message.type === "idle");
   const period = messages.slice(start + 1);
   const wake = alarm(period, session);
@@ -223,7 +247,7 @@ function current({ messages, session }: Turn) {
   const history = messages.slice(Math.max(0, messages.findLastIndex(fromUser)));
   const held = history.findLastIndex(hold);
   if (held >= 0 && !history.slice(held + 1).some((message) => input(message) && !checked(message))) return;
-  return { turn, reply, held: held >= 0, deadline: wake === "deadline" };
+  return { turn, reply, held: held >= 0 || offering(info, response), deadline: wake === "deadline" };
 }
 
 export function review(info: Turn): Verdict {

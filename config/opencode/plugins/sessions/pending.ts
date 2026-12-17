@@ -1,14 +1,20 @@
 import { Effect } from "effect";
 import { createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import { headers } from "../publish/offer.ts";
 import type { Context } from "./source.ts";
 
-const familyPriority = { permission: 0, question: 1, done: 2, park: 3 };
-export type Kind = keyof typeof familyPriority;
-export type Attention = { kind: Kind; park: boolean };
+export const kinds = ["done", "permission", "publish", "park", "question", "review"] as const;
+export type Kind = (typeof kinds)[number];
+export type Attention = { readonly counts: Partial<Record<Kind, number>>; readonly variants: readonly string[] };
 type Channel = "form" | "permission";
-type Owner = { sessionID: string; kind: Kind; directory?: string };
+type Owner = { sessionID: string; channel: Channel; kind: Kind; variants: readonly string[]; directory?: string };
 type Requests = Map<string, Owner>;
-type Ref = { readonly id: string; readonly sessionID: string; readonly metadata?: Readonly<Record<string, unknown>> };
+type Ref = {
+  readonly id: string;
+  readonly sessionID: string;
+  readonly metadata?: Readonly<Record<string, unknown>>;
+  readonly fields?: readonly { readonly title?: string }[];
+};
 type Scan = {
   controller: AbortController;
   changes: Map<string, Owner | undefined>;
@@ -20,16 +26,33 @@ const key = (channel: Channel, { sessionID, id }: Ref) => `${channel}\0${session
 
 export function formKind(form: Ref) {
   const kind = form.metadata?.kind;
-  return kind === "done" || kind === "park" ? kind : "question";
+  if (kind === "approve") return "permission";
+  return kind === "done" || kind === "park" || kind === "publish" ? kind : "question";
 }
 
-export function strongest(current: Attention | undefined, next: Kind): Attention {
-  const kind = !current || familyPriority[next] < familyPriority[current.kind] ? next : current.kind;
-  return { kind, park: next === "park" || !!current?.park };
+const labels = new Set<string>(Object.values(headers));
+
+export function variants(form: Ref) {
+  if (formKind(form) !== "publish") return [];
+  return (form.fields ?? []).flatMap(({ title }) => (title && labels.has(title) ? [title] : []));
 }
+
+export function tally(current: Attention | undefined, kind: Kind, found: readonly string[] = [], count = 1): Attention {
+  return {
+    counts: { ...current?.counts, [kind]: (current?.counts[kind] ?? 0) + count },
+    variants: [...new Set([...(current?.variants ?? []), ...found])],
+  };
+}
+
+export const lead = (attention?: Attention, filter?: Kind) =>
+  filter && attention?.counts[filter] ? filter : kinds.find((kind) => attention?.counts[kind]);
+
+export const total = (attention?: Attention) =>
+  Object.values(attention?.counts ?? {}).reduce((sum, count) => sum + count, 0);
 
 function classify(channel: Channel, ref: Ref, directory?: string): Owner {
-  return { sessionID: ref.sessionID, kind: channel === "form" ? formKind(ref) : channel, directory };
+  const kind = channel === "form" ? formKind(ref) : channel;
+  return { sessionID: ref.sessionID, channel, kind, variants: variants(ref), directory };
 }
 
 function apply(requests: Requests, id: string, owner?: Owner) {
@@ -76,11 +99,10 @@ function reconcile(
   scan: Scan,
 ) {
   for (const [id, owner] of known ?? []) {
-    const channel = owner.kind === "permission" ? "permission" : "form";
-    if (owner.directory && failed[channel].has(owner.directory)) found.set(id, owner);
+    if (owner.directory && failed[owner.channel].has(owner.directory)) found.set(id, owner);
   }
   for (const [id, owner] of found) {
-    if (!scan.settled.has(owner.sessionID) || owner.kind !== "permission") continue;
+    if (!scan.settled.has(owner.sessionID) || owner.channel !== "permission") continue;
     found.delete(id);
     scan.recheck = true;
   }
@@ -91,7 +113,7 @@ function reconcile(
 function settleScan(scan: Scan, sessionID: string) {
   scan.settled.add(sessionID);
   for (const [id, owner] of scan.changes) {
-    if (owner?.sessionID !== sessionID || owner.kind !== "permission") continue;
+    if (owner?.sessionID !== sessionID || owner.channel !== "permission") continue;
     scan.changes.delete(id);
     scan.recheck = true;
   }
@@ -134,7 +156,7 @@ export function pending({ client, data }: Context, loading: Promise<void>) {
     });
   };
   const settle = ({ data: event }: { data: { sessionID: string } }) => {
-    const affected = (owner?: Owner) => owner?.sessionID === event.sessionID && owner.kind === "permission";
+    const affected = (owner?: Owner) => owner?.sessionID === event.sessionID && owner.channel === "permission";
     if (scan) settleScan(scan, event.sessionID);
     const known = untrack(requests);
     if (!known?.values().some(affected)) return;
@@ -164,9 +186,9 @@ export function pending({ client, data }: Context, loading: Promise<void>) {
     const known = requests();
     if (!known) return known;
     const roots = new Map<string, Attention>();
-    for (const { sessionID, kind } of known.values()) {
-      const root = data.session.root(sessionID);
-      roots.set(root, strongest(roots.get(root), kind));
+    for (const owner of known.values()) {
+      const root = data.session.root(owner.sessionID);
+      roots.set(root, tally(roots.get(root), owner.kind, owner.variants));
     }
     return roots;
   });
