@@ -4,7 +4,7 @@ import { RootID } from "../drive/rpc.ts";
 import type { Ref } from "../lanes/pick.ts";
 import { MAX_CHARS, MAX_WORDS, titleCase, tokens } from "../retitle/case.ts";
 import { pinned } from "../retitle/rpc.ts";
-import { astra, opus, pool } from "./picks.ts";
+import { astra, pool } from "./picks.ts";
 import { split, tag } from "./tags.ts";
 
 const Scope = Schema.String.check(
@@ -23,14 +23,14 @@ export type Assignment = typeof Assignment.Type;
 export const roles = {
   owner: {
     label: "Owner",
-    model: opus,
+    model: astra,
     icon: "\u{f01a5}",
     lifetime: "indefinite",
     behavior: "Keep domain context across compactions.",
   },
   coordinator: {
     label: "PM",
-    model: { ...opus, variant: "high" },
+    model: { ...astra, variant: "high" },
     icon: "\u{f066c}",
     lifetime: "milestone",
     behavior: "Checkpoint at pauses and hand off at completion.",

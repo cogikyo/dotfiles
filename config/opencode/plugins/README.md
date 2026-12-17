@@ -981,7 +981,7 @@ Editing only the scope, assigning a contributor, or clearing a role never change
 Clearing a role keeps the title.
 If Drive cannot be confirmed after the role saves, check its state before toggling it.
 
-Changing the role or contributor term with `/role` or `session_role` sets the model and effort: Opus 5.5 `xhigh` for Owners, Opus 5.5 `high` for PMs, and Astra `xhigh` for both contributor terms.
+Changing the role or contributor term with `/role` or `session_role` sets the model and effort: Astra `high` for PMs and Astra `xhigh` for Owners and both contributor terms.
 Existing role sessions get their first check at the next prompt or idle inbox input.
 The plugin skips pinned sessions (`metadata.pinned: true`) and waits for a capped default to reopen.
 Scope edits leave the model alone, and later model or effort changes from Ctrl+M, Lab, or `session_model` stick.
