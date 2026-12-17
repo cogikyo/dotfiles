@@ -8,6 +8,7 @@ type Location = { directory: string; workspaceID?: string | null };
 type Desk = {
   create: SessionApi<unknown>["form"]["create"];
   waiting: (sessionID: string) => Promise<boolean>;
+  requests: (sessionID: string) => Promise<{ forms: readonly Form.Info[]; permissions: number }>;
 };
 
 declare global {
@@ -32,10 +33,21 @@ export const handoff = (ctx: Plugin.Context) =>
     if (!forms(ctx.session)) return;
     const id = key(ctx.location);
     const run = Effect.runPromiseWith(yield* Effect.context());
+    const form = ctx.session.form;
     const desk: Desk = {
-      create: ctx.session.form.create,
+      create: form.create,
       waiting: async (sessionID) =>
         (await run(ctx.permission.list({ sessionID: Session.ID.make(sessionID) }))).length > 0,
+      requests: async (sessionID) => {
+        const session = Session.ID.make(sessionID);
+        const { location } = await run(ctx.session.get({ sessionID: session }));
+        if (key(location) !== id) throw new Error(`${sessionID} is no longer in this location`);
+        const [listed, asked] = await Promise.all([
+          run(form.list({ sessionID: session })),
+          run(ctx.permission.list({ sessionID: session })),
+        ]);
+        return { forms: listed, permissions: asked.length };
+      },
     };
     desks.set(id, desk);
     ready.dispatchEvent(new Event(id));
@@ -52,6 +64,10 @@ export function opener(location: Location) {
   if (!desk || !fiber) return;
   const run = Effect.runPromiseWith(fiber.context);
   return (info: Form.Info) => run(desk.create(info));
+}
+
+export function requests(location: Location, sessionID: string) {
+  return desks.get(key(location))?.requests(sessionID);
 }
 
 export async function waiting(location: Location, sessionID: string) {

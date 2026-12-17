@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import { Schema } from "effect";
 import { opened } from "../mail/store.ts";
 import { parked, type Park } from "./park.ts";
@@ -52,10 +53,14 @@ export const hold = (park: Park, by: string, seq: number): Readonly<Record<strin
 
 export const owns = (id: string, record: unknown): record is typeof Hold.Type => recorded(record) && record.by === id;
 
-export function frozen(file: string, { id, metadata }: Root) {
-  if (freezes(parked(metadata))) return true;
+export function holds(db: Database, { id, metadata }: Root) {
   const record = metadata?.parkHold;
-  return owns(id, record) && !opened(file, (db) => db.query(released).get(id, record.seq));
+  return owns(id, record) && !db.query(released).get(id, record.seq);
+}
+
+export function frozen(file: string, root: Root) {
+  if (freezes(parked(root.metadata))) return true;
+  return owns(root.id, root.metadata?.parkHold) && opened(file, (db) => holds(db, root));
 }
 
 export function barred(file: string, root: Root): Bar | undefined {

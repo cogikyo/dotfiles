@@ -38,7 +38,7 @@ const idle = `
   SELECT seq FROM session_message
   WHERE session_id = ?1 AND id = ?2 AND type = 'idle' AND json_extract(data, '$.error.type') = ?3`;
 
-function reader(db: Database) {
+export function reader(db: Database) {
   const { roots } = screen(db);
   const info = db.query<Root, [string]>(root);
   const span = db.query<Period, [string, string, number, number]>(period);

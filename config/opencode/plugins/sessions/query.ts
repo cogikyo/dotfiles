@@ -37,7 +37,16 @@ const kinds = (label: string, column: string, known: string[], from: string) =>
   `(SELECT group_concat(DISTINCT reason ORDER BY reason) FROM (SELECT '${label} ' ||
     iif(${column} IN (${list(known)}), ${column}, 'other') AS reason FROM ${from}))`;
 
-type Row = Record<string, unknown>;
+export function reasons(session: string, schema: string) {
+  const is = activity(session, schema);
+  return `concat_ws(',', iif(${is.busy}, 'busy'), iif(${is.suspended}, 'suspended'),
+    iif(${is.compacting}, 'compacting'),
+    ${kinds("queued", "type", ["user", "synthetic", "compaction", "move"], is.inbox)},
+    ${kinds("job", "kind", ["shell", "subagent", "image", "video", "codemode"], is.jobs)})`;
+}
+
+export type Row = Record<string, unknown>;
+export type Reader = (db: Database, args: Query, raw: string) => Row[];
 type Op = { opcode: string; p1: number; p2: number; p3: number; p4: unknown };
 type Cursor = { table: string; keyed: boolean };
 
@@ -48,7 +57,7 @@ class Slice {
   ) {}
 }
 
-const queries: Record<Query["query"], (db: Database, args: Query) => Row[]> = {
+const queries: Record<Exclude<Query["query"], "idle">, Reader> = {
   list: (db, args) =>
     db
       .query<Row, SQLQueryBindings[]>(
@@ -119,16 +128,12 @@ const queries: Record<Query["query"], (db: Database, args: Query) => Row[]> = {
 function live(db: Database, args: Query) {
   const id = required(args.session, "session");
   if (!db.query("SELECT 1 FROM session_v2 WHERE id = ?1").get(id)) throw new Error(`no session ${id}`);
-  const is = activity("s", store);
   return db
     .query<{ id: string; reasons: string }, SQLQueryBindings[]>(
       `WITH RECURSIVE tree(id) AS (
          SELECT ?1 UNION SELECT child.id FROM session_v2 AS child JOIN tree ON child.parent_id = tree.id
        )
-       SELECT s.id, concat_ws(',', iif(${is.busy}, 'busy'), iif(${is.suspended}, 'suspended'),
-         iif(${is.compacting}, 'compacting'),
-         ${kinds("queued", "type", ["user", "synthetic", "compaction", "move"], is.inbox)},
-         ${kinds("job", "kind", ["shell", "subagent", "image", "video", "codemode"], is.jobs)}) AS reasons
+       SELECT s.id, ${reasons("s", store)} AS reasons
        FROM tree JOIN session_v2 AS s ON s.id = tree.id
        WHERE reasons != ''
        ORDER BY s.id != ?1, s.time_created, s.id
@@ -322,7 +327,7 @@ function time(value: string | undefined, name: string) {
   return ms;
 }
 
-function render(rows: Row[], hidden: number, size: Record<string, number> = {}) {
+export function render(rows: Row[], hidden: number, size: Record<string, number> = {}) {
   const cut = (row: Row) =>
     Object.fromEntries(Object.entries(row).map(([name, value]) => [name, clip(value, size[name] ?? excerpt)]));
   const body = rows.length === 0 ? "no rows" : rows.map((row) => JSON.stringify(cut(row))).join("\n");
@@ -408,7 +413,7 @@ function stamp(name: string, value: unknown) {
     : value;
 }
 
-export function run(path: string, args: Query) {
+export function run(path: string, args: Query, read: Reader) {
   const db = new Database(":memory:", constants.SQLITE_OPEN_READWRITE | constants.SQLITE_OPEN_URI);
   try {
     db.run("PRAGMA busy_timeout=200");
@@ -416,7 +421,7 @@ export function run(path: string, args: Query) {
     try {
       refuse(db, hidden, args);
       db.run("PRAGMA query_only=ON");
-      const rows = queries[args.query](db, args).map((row) => shape(row, redact));
+      const rows = read(db, args, store).map((row) => shape(row, redact));
       return { rows, hidden: hidden.size, content: render(rows, hidden.size, sizes[args.query]) };
     } catch (error) {
       throw new Error(redact(error instanceof Error ? error.message : String(error)), { cause: error });
@@ -430,7 +435,9 @@ if (import.meta.main) {
   try {
     const path = process.argv[2];
     if (!path) throw new Error("usage: query.ts <opencode.db> < query.json");
-    process.stdout.write(JSON.stringify(run(path, JSON.parse(await Bun.stdin.text()))));
+    const args: Query = JSON.parse(await Bun.stdin.text());
+    const read = args.query === "idle" ? (await import("./idle.ts")).scan : queries[args.query];
+    process.stdout.write(JSON.stringify(run(path, args, read)));
   } catch (error) {
     process.stdout.write(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
   }

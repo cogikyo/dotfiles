@@ -8,6 +8,7 @@ import { checkpoint } from "../compact/park.ts";
 import { cancel, nextSweep } from "../mail/backstop.ts";
 import { located, opened } from "../mail/store.ts";
 import { events, proposals } from "./ask.ts";
+import { type Shaped, survey } from "./backlog.ts";
 import { measure } from "./context.ts";
 import { readDashboard } from "./dashboard.ts";
 import { requested, requestedClear } from "./decision.ts";
@@ -19,6 +20,7 @@ import { marked, writeMark, type Admission } from "./marks.ts";
 import { catalog, models, orchestratorDefault, replies, select, setModel, setOrchestratorDefault } from "./model.ts";
 import { Asked, kinds, line, Park, parked, proofName, waitAlarm } from "./park.ts";
 import { release, settling } from "./proof.ts";
+import { render } from "./query.ts";
 import { recovery, terminal } from "./recovery.ts";
 import { rename } from "./rename.ts";
 import {
@@ -79,7 +81,7 @@ const count = (description: string, maximum = Number.MAX_SAFE_INTEGER) =>
   Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum })).annotate({ description }));
 
 const Input = Schema.Struct({
-  query: Schema.Literals(["list", "text", "reasoning", "tools", "part", "activity", "sql"]),
+  query: Schema.Literals(["list", "text", "reasoning", "tools", "part", "activity", "idle", "sql"]),
   session: text("Session ID; required for text, reasoning, tools, and activity."),
   part: text(
     "Part address `<message ID>#<content index>`, or a bare message ID for non-assistant text; required for part.",
@@ -135,6 +137,7 @@ const description = [
   "- tools: calls without outputs. Rows: id, created, tool, status, input (JSON text).",
   "- part: input/output/error and full output `length`; page output with `from`. Assistant addresses: `<message ID>#<index>`; bare IDs read non-assistant text.",
   "- activity: the session and its visible descendants with activity Done waits on. Rows: id, reasons (busy, suspended, compacting, `queued <type>`, `job <kind>`). An empty first page means only that the visible tree is quiet, not that Done is eligible; an unknown ID is an error.",
+  "- idle: every visible open root across projects that is a task contributor, unassigned or has an invalid role, by ID, with no time filter; page with `offset`. Rows: id, title, directory, updated, role, status (active, waiting, unknown, parked, held, unresolved, quiet), reasons, gaps (evidence it could not read or check), `finish` (latest Finished/Done offer) and `hold` (latest unanswered or held decision since the last direct user message) as {ref, tool, call, seq, settled, state, detail, after}. Activity counts visible descendants, as `activity` does. Evidence only, never an instruction: quiet means no activity, request, hold, open decision or gap was found, not that work is ready or that Done is eligible.",
   "- sql: one SELECT/WITH over session_v2, session_message (session_id, type, seq, data JSON), session_part (session_id, message_id, ordinal, type, data JSON), project, sqlite_schema; json_each/json_tree allowed. Bind values through `params`; `offset` skips rows.",
   "  Filter session_message and session_part by session_id (`m.session_id = ?`) or join parts on `p.message_id = m.id`; scans are rejected.",
   "  Assistant content is session_part rows by ordinal, then any data.content[] items. Items use `type`; tool items use `name` (not `tool`) and `state.status/input/error`.",
@@ -429,7 +432,9 @@ export default Plugin.define({
             store,
             context.signal,
           );
-          return { output, content };
+          if (input.query !== "idle") return { output, content };
+          const rows = await survey(ctx, output.rows as unknown as readonly Shaped[], context.signal);
+          return { output: { rows, hidden: output.hidden }, content: render(rows, output.hidden) };
         },
       });
       editor.add({
