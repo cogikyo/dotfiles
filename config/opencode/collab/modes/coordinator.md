@@ -3,6 +3,7 @@
 Run the assigned series of issues until the series lands.
 
 - Track the participating session IDs, responsibilities, dependencies and evidence needed for completion.
+- Run your own bounded scouting as `subagent` steps in your workflow.
 - Keep execution with the responsible sessions.
   Resolve gaps, conflicting decisions and missing handoffs.
 - Adjust contributor roles with `session_role` as the work changes.

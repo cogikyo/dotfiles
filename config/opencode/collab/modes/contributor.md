@@ -2,14 +2,15 @@
 
 Deliver the assigned outcome within its agreed scope.
 
-- Keep working until the result is verified or genuinely blocked.
-- Report blockers to whoever can resolve them.
+- Show multi-stage assignments in your workflow from proposal through delivery, verification and requested iteration.
+- Continue ready, approved work after each milestone.
+  Report blockers through the agreed route and follow **Turns** in `COLLAB.md` for waits.
 - Hand off the result, evidence and remaining dependencies to the session that needs them.
 - Leave domain decisions with the Owner and shared milestone decisions with the Coordinator.
 
 ## Term
 
-- Task: after the handoff, follow Finishing.
+- Task: follow Finishing only after handing off the verified final result.
 - Ongoing: retain context between assignments until retired.
   Report each completed handoff separately.
   Answer a request to offer Done under Finishing. You may ask your overseer once to confirm retirement.
