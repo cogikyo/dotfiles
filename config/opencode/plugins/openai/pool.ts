@@ -156,21 +156,25 @@ function fresh(state: State, guarded: boolean, now: number, staleAfter?: number)
   return state.checked > state.failed.at && now - Math.floor(state.checked) < age;
 }
 
+function cutoff(spec: Spec) {
+  return spec.id === openaiTrend.id ? 99 : 100;
+}
+
 export function capacity(state: State, staleAfter?: number) {
   const now = Date.now();
   expire(state, now);
   const windows = [...state.windows.values()].toSorted((a, b) => b.usedPercent - a.usedPercent);
   const guarded = protectedLogin(state.spec, state.billing);
   const known = fresh(state, guarded, now, staleAfter) && complete(state.spec, windows, state.primary);
-  const closed = windows.filter(({ usedPercent }) => usedPercent >= 100);
+  const closed = windows.filter(({ usedPercent }) => usedPercent >= cutoff(state.spec));
   const limit = guarded || state.limit?.trigger === "usage limit" ? state.limit : undefined;
   const reset = closed.length ? Math.max(...closed.map((window) => window.reset ?? Infinity)) : limit?.until;
   const tightest = known ? windows[0] : undefined;
-  const left = tightest ? 100 - tightest.usedPercent : 0;
-  const trigger: Trigger | undefined = closed.length
+  const left = tightest ? Math.max(0, cutoff(state.spec) - tightest.usedPercent) : 0;
+  const trigger: Trigger | undefined = windows.some(({ usedPercent }) => usedPercent >= 100)
     ? "100%"
     : (limit?.trigger ?? (guarded && !known ? "unknown usage" : undefined));
-  return { open: !trigger, guarded, trigger, left, tightest, reset };
+  return { open: !closed.length && !trigger, guarded, trigger, left, tightest, reset };
 }
 
 function interrupt(state: State, trigger: Trigger) {
@@ -332,7 +336,7 @@ function snapshot(state: State, data: Sample) {
   apply(
     state,
     {
-      windows: usable ? windows : windows.filter((window) => (window.usedPercent ?? 0) >= 100),
+      windows: usable ? windows : windows.filter((window) => (window.usedPercent ?? 0) >= cutoff(state.spec)),
       blocked,
       billing: live && spent !== undefined ? { ...billing, spent } : billing,
     },

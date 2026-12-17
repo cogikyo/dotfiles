@@ -29,7 +29,7 @@ With none, the resume fails.
 
 Before a launch or idle resume, `lanes/pick.ts` checks the usage cache for Claude accounts, Cursor, Gemini, xAI, OpenAI, and OpenCode Go.
 OpenAI stays open if the [guard](#openai-guard) finds room on either Cogikyo or Trend, including live readings newer than the cache.
-For a protected login, the picker accepts a reading less than two minutes old with every window below 100% and no stop signal.
+For a protected login, the picker requires a reading less than two minutes old with no stop signal and every window below the admission limit: 99% for Trend, 100% for Cogikyo.
 The request guard checks usage again before sending if its shorter interval has elapsed.
 An unprotected login with unknown usage counts as open.
 The picker reports the best known headroom, or notes when it relies on unknown usage.
@@ -503,8 +503,11 @@ Stateless generation bypasses session hooks, so `image_generate` and `classify` 
 
 **Trend is protected** in `usage/providers.ts`.
 Any other login is protected while its latest reading shows unlimited credits or available credits that the seat can spend.
-Protected logins can use the full included allowance, even with many requests in flight.
-At 100% in any window, a limit signal or a rise in the seat's own spend, the guard aborts every request on that login.
+At **99% in any Trend window**, the guard routes new requests elsewhere, including requests from existing sessions.
+If no other login is open, it blocks the request.
+Requests already in flight keep running at 99%, and Cogikyo still admits new requests up to 100%.
+
+The guard aborts every request on a protected login at 100% in any window, a limit signal or a rise in the seat's own spend.
 Limit signals include `limit_reached`, `allowed: false`, `x-codex-rate-limit-reached-type` and `spend_control.reached`.
 The guard compares seat spend with the highest reading from this process in the last two polling intervals.
 The next steady or lower reading clears a seat-spend cut.

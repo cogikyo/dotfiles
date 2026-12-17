@@ -442,7 +442,9 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
 - This applies to launches, idle resumes, and confirmed limits before a step emits text or tools.
   - If it stops, check the lane's work before continuing only what remains.
   - Never replay a partial step, duplicate a writer, or park a child.
-- Trend gets no new jobs near the top of its 5-hour window.
+- Claude Trend takes no new lanes at 90% of its 5-hour window.
+- OpenAI Trend takes no new requests at 99% in any window.
+  - Requests in flight stop at 100% or an earlier billing signal.
 - A new child needs a model or a card. A cap with no safe alternative returns to the parent.
 
 ### Session models
