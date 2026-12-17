@@ -37,8 +37,22 @@ const PRESSURE = [
   "#ea76c0",
 ] as const;
 const decode = Schema.decodeUnknownOption(Snapshot);
+const refusal = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      error: Schema.Struct({ type: Schema.Literals(["FreeLimitGoActiveError", "FreeUsageLimitError"]) }),
+    }),
+  ),
+);
+
+const FREE = new Map([
+  ["opencode", "OpenCode Free"],
+  ["opencode-go", "OpenCode Go Free"],
+]);
 
 type Usage = UsageView;
+type Route = { providerID: string; modelID: string };
+type Limit = Route & { resetAt: number };
 
 export default Plugin.define({
   id: "usage",
@@ -53,6 +67,18 @@ export default Plugin.define({
         if (draft[providerID]) delete draft[providerID];
         else draft[providerID] = true;
       });
+    const [limits, setLimits] = context.storage.store<Record<string, Limit>>("limits", { initial: {} });
+    const steps = new Map<string, Route & { messageID: string }>();
+    const finish = (sessionID: string, messageID: string) => {
+      const step = steps.get(sessionID);
+      if (step?.messageID !== messageID) return undefined;
+      steps.delete(sessionID);
+      return { providerID: step.providerID, modelID: step.modelID };
+    };
+    const live = () =>
+      Object.values(limits)
+        .filter((limit) => limit.resetAt > now())
+        .toSorted((a, b) => a.resetAt - b.resetAt);
 
     const unavailable = () =>
       setSnapshot({
@@ -111,6 +137,34 @@ export default Plugin.define({
     const disposers = [
       rpc.events.on("updated", (event) => show(event.data)),
       context.data.on("session.execution.succeeded", schedule),
+      context.data.on("session.step.started", ({ data }) => {
+        if (!FREE.has(data.model.providerID)) return;
+        steps.set(data.sessionID, {
+          messageID: data.assistantMessageID,
+          providerID: data.model.providerID,
+          modelID: data.model.id,
+        });
+      }),
+      context.data.on("session.step.ended", ({ data }) => {
+        const route = finish(data.sessionID, data.assistantMessageID);
+        if (!route || data.finish === "error") return;
+        const key = routeKey(route);
+        if (key in limits)
+          void setLimits((draft) => {
+            delete draft[key];
+          });
+      }),
+      context.data.on("session.step.failed", ({ created, data }) => {
+        const route = finish(data.sessionID, data.assistantMessageID);
+        const wait = data.error.retryAfterMs ?? 0;
+        const resetAt = created + wait;
+        if (!route || wait <= 0 || Number.isNaN(new Date(resetAt).getTime()) || !freeLimit(data.error)) return;
+        setNow(Date.now());
+        void setLimits((draft) => {
+          for (const [key, limit] of Object.entries(draft)) if (limit.resetAt <= created) delete draft[key];
+          draft[routeKey(route)] = { ...route, resetAt };
+        });
+      }),
       context.ui.slot({
         prepend: "sidebar.content",
         render: (input) => (
@@ -119,6 +173,7 @@ export default Plugin.define({
               context={context}
               providers={snapshot().providers}
               overclock={snapshot().overclock}
+              limits={live()}
               activeID={context.data.session.get(input.sessionID)?.model?.providerID ?? ""}
               refreshing={refreshing()}
               now={now()}
@@ -144,6 +199,7 @@ function Dashboard(props: {
   context: Plugin.Context;
   providers: readonly Usage[];
   overclock: readonly string[];
+  limits: readonly Limit[];
   activeID: string;
   refreshing: ReadonlySet<string>;
   now: number;
@@ -215,8 +271,46 @@ function Dashboard(props: {
           </box>
         )}
       </For>
+      <Limits context={props.context} limits={props.limits} now={props.now} />
     </box>
   );
+}
+
+function Limits(props: { context: Plugin.Context; limits: readonly Limit[]; now: number }) {
+  const theme = () => props.context.theme;
+  return (
+    <For each={Object.entries(Object.groupBy(props.limits, (limit) => limit.providerID))}>
+      {([providerID, limits]) => (
+        <box flexDirection="column" gap={0}>
+          <text selectable={false} fg={theme().text.base}>
+            <b>{FREE.get(providerID)}</b>
+            <span style={{ fg: theme().text.muted }}> · retry in</span>
+          </text>
+          <For each={limits}>
+            {(limit) => (
+              <box flexDirection="row" gap={0}>
+                <text selectable={false} fg={theme().text.base} wrapMode="none" truncate>
+                  {limit.modelID}
+                </text>
+                <box flexGrow={1} minWidth={1} />
+                <text selectable={false} fg={theme().text.muted} flexShrink={0}>
+                  {formatReset(new Date(limit.resetAt).toISOString(), props.now).duration}
+                </text>
+              </box>
+            )}
+          </For>
+        </box>
+      )}
+    </For>
+  );
+}
+
+function routeKey({ providerID, modelID }: Route) {
+  return `${providerID}/${modelID}`;
+}
+
+function freeLimit(error: { type: string; response?: { body: string } }) {
+  return error.type === "provider.free-limit" || Option.isSome(refusal(error.response?.body));
 }
 
 function Meter(props: {
