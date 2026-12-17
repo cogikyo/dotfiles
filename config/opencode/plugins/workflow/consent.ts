@@ -49,7 +49,9 @@ const completed = `
     AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = s.id)
     AND (SELECT count(*) FROM session_message i WHERE i.session_id = s.id AND i.seq > m.seq AND i.type = 'idle') = 1
     AND NOT EXISTS (SELECT 1 FROM session_message i WHERE i.session_id = s.id AND i.seq > m.seq
-      AND i.type NOT IN ('assistant', 'idle'))
+      AND i.type NOT IN ('assistant', 'idle', 'model-switched')
+      AND NOT (i.type = 'agent-switched' AND json_extract(i.data, '$.agent') IS 'collab')
+      AND NOT (i.type = 'system' AND json_extract(i.data, '$.metadata.notice') IS 'instructions'))
     AND NOT EXISTS (SELECT 1 FROM session_message i, json_each(${content("i")}) t
       WHERE i.session_id = s.id AND i.seq >= m.seq AND i.type = 'assistant'
         AND json_extract(t.value, '$.type') = 'tool' AND (i.seq > m.seq OR t.key != p.key))`;
@@ -58,27 +60,38 @@ type Call = {
   readonly type: string;
   readonly id?: string;
   readonly name?: string;
+  readonly executed?: boolean;
   readonly state?: { readonly status: string; readonly input?: unknown; readonly metadata?: unknown };
 };
 
 function matches(entry: Entry, part: Call) {
+  const metadata = { handoff: "workflow", workflow: entry.workflow };
   return (
     part.type === "tool" &&
     part.name === "workflow" &&
+    !part.executed &&
     part.id === entry.context.id &&
     part.state?.status === "completed" &&
     isDeepStrictEqual(part.state.input, { propose: true }) &&
-    isDeepStrictEqual(part.state.metadata, { handoff: "workflow", workflow: entry.workflow })
+    (isDeepStrictEqual(part.state.metadata, metadata) ||
+      isDeepStrictEqual(part.state.metadata, { ...metadata, truncated: false }))
   );
 }
 
-export function awaiting(sessionID: string, busy: DateTime.Utc | number | undefined, messageID: string, part: Call) {
+export function awaiting(
+  sessionID: string,
+  busy: DateTime.Utc | number | undefined,
+  messageID: string,
+  part: Call,
+  flow: Flow | undefined,
+) {
   const entry = pending.get(sessionID);
   return (
     !!entry &&
     !!busy &&
     entry.busy === (typeof busy === "number" ? busy : DateTime.toEpochMillis(busy)) &&
     entry.context.messageID === messageID &&
+    isDeepStrictEqual(entry.before, flow) &&
     matches(entry, part)
   );
 }
@@ -120,6 +133,7 @@ const watch = Effect.fn("workflow.watch")(function* (ctx: Plugin.Context, owned:
       types: [
         "form.replied",
         "form.cancelled",
+        "session.agent.selected",
         "session.execution.started",
         "session.execution.failed",
         "session.execution.interrupted",
@@ -133,6 +147,7 @@ const watch = Effect.fn("workflow.watch")(function* (ctx: Plugin.Context, owned:
         Effect.sync(() => {
           const entry = pending.get(event.data.sessionID);
           if (!entry || entry.owner !== owned) return;
+          if (event.type === "session.agent.selected" && event.data.agent === entry.context.agent) return;
           if (event.type !== "form.replied" && event.type !== "form.cancelled") return drop(entry);
           if (entry.open && entry.workflow.id === event.data.id)
             Deferred.doneUnsafe(

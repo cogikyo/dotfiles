@@ -41,7 +41,7 @@ type Input = typeof Input.Type;
 const description = [
   "Read or update this session tree's stored workflow, which keeps step state across compaction.",
   "Call with {} to show status.",
-  "For every new or revised workflow, even read-only or under Drive, write the full fence, call with {propose:true} alone and end the turn. Do not use question for workflow consent.",
+  "For every new or revised workflow, even read-only or under Drive, write the full fence, call with {propose:true} alone and end the turn. Only Run this version starts it. Never substitute `question`, `questions` or `verify/decide`.",
   "Progress fields apply in order: done/skip/fail, repair, check, pause, end (`pause` cannot combine with `end`).",
   "A lane linked to a step may only show status and `check` items on its own step.",
 ].join(" ");

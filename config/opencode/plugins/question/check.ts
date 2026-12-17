@@ -176,10 +176,16 @@ const published = (message: Message) =>
     ? message.metadata.decisions
     : undefined;
 
+const workflowReply = ({ type, metadata }: Message) =>
+  type === "synthetic" &&
+  metadata?.source === "workflow" &&
+  (metadata.state === "approved" || metadata.state === "revise");
+
 const fromUser = (message: Message) =>
   (message.type === "user" && !message.metadata?.automation) ||
   (outcome(message) === "answered" && (message.metadata?.by === undefined || message.metadata.by === "user")) ||
   Array.isArray(published(message)) ||
+  workflowReply(message) ||
   (message.type === "synthetic" &&
     message.metadata?.source === "done" &&
     (message.metadata.state === "recheck" ||
@@ -261,15 +267,22 @@ export function exempt(session: Turn["session"]) {
   );
 }
 
-function offering({ sessionID, session }: Turn, response: readonly Message[], awaiting: typeof publishing) {
+const workflowControl = ({ type, agent, metadata }: Message) =>
+  type === "model-switched" ||
+  (type === "agent-switched" && agent === COLLAB) ||
+  (type === "system" && metadata?.notice === "instructions");
+
+function offering({ sessionID, session, flow }: Turn, response: readonly Message[], kind: "workflow" | "publish") {
   for (let i = response.length - 1; i >= 0; i--) {
     const message = response[i];
+    if (kind === "workflow" && workflowControl(message)) continue;
     if (message.type !== "assistant") return false;
     const tools = message.content?.filter((part) => part.type === "tool");
     if (!tools?.length) continue;
-    return (
-      message.agent === COLLAB && tools.length === 1 && awaiting(sessionID, session.time?.busy, message.id, tools[0])
-    );
+    if (message.agent !== COLLAB || tools.length !== 1) return false;
+    return kind === "workflow"
+      ? proposing(sessionID, session.time?.busy, message.id, tools[0], flow)
+      : publishing(sessionID, session.time?.busy, message.id, tools[0]);
   }
   return false;
 }
@@ -346,12 +359,13 @@ function current(info: Turn) {
   const history = messages.slice(Math.max(0, messages.findLastIndex(fromUser)));
   const held = history.findLastIndex(hold);
   if (held >= 0 && !history.slice(held + 1).some((message) => input(message) && !checked(message))) return;
+  const proposal = offering(info, response, "workflow");
   return {
     turn,
     reply,
-    held: held >= 0 || offering(info, response, publishing),
+    proposal,
+    held: held >= 0 || proposal || offering(info, response, "publish"),
     deadline: wake === "deadline",
-    response,
   };
 }
 
@@ -360,7 +374,7 @@ export function review(info: Turn): Verdict {
   if (exempt(session)) return skip;
   const found = current(info);
   if (!found) return skip;
-  const { turn, reply, held, deadline, response } = found;
+  const { turn, reply, held, proposal, deadline } = found;
   const jobs = background.filter((job) => job.sessionID === sessionID);
   const deciding = jobs.some((job) => job.kind === "subagent" && job.agent === DECIDER);
   const open = info.ledger ?? [];
@@ -371,6 +385,7 @@ export function review(info: Turn): Verdict {
   const questionWait = required.length > 0;
   const wait = parkWait || questionWait;
   const { unstarted, returned, decisions, running } = work(info, jobs, wait);
+  if (proposal && !returned.length) return skip;
   const steps = held ? [] : uncoveredDecisions(info.flow, decisions, approvals);
   const text = closing(reply);
   const ask = questionWait
@@ -379,14 +394,14 @@ export function review(info: Turn): Verdict {
   const decision = !held && !deciding && (steps.length > 0 || ask);
   if (!unstarted.length && !returned.length && !decision) {
     if (jobs.length || running || wait) return skip;
-    if (!deadline && (held || info.standby || offering(info, response, proposing))) return skip;
+    if (!deadline && (held || info.standby)) return skip;
   }
   if (turn.some(checked)) return { action: "warn", messageID: reply.id };
   return {
     action: "nudge",
     messageID: reply.id,
     ...(steps.length && { steps }),
-    ...(unstarted.length && { ready: unstarted }),
+    ...(!proposal && unstarted.length && { ready: unstarted }),
     ...(returned.length && { returned }),
   };
 }
