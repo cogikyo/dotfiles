@@ -1294,8 +1294,8 @@ Open and Recent sort sessions without a tag state into groups; the first match w
   - Work waits show a shortened reason and local recheck time, with a weekday or date for later days.
   - Search also matches the kind label: manual, rechecks <time> or on any result, until <date>, soak · until <date>, usage · <provider>, council, blocked · <peer title>, qa · <device>, check, dependency · <on>, work, personal, or backburner.
 - **Waiting:** a ready `you` step in an active workflow, marked `◆` in the gutter.
-- **Idle:** updated within 7 days; footers lead with "workflow 3/7" for an unfinished stored workflow.
-- **Stale:** updated more than 7 days ago; PM re-evaluates or respawns these by hand.
+- **Idle:** updated less than 7 days ago; footers lead with "workflow 3/7" for an unfinished stored workflow.
+- **Stale:** updated 7 or more days ago; PM re-evaluates or respawns these by hand.
 
 Each Waiting row shows one decision mark in the gutter, the first of these the session tree holds:
 
@@ -1335,9 +1335,12 @@ The plugin omits native pins, quick-switch hints, and direct opening by pasted `
 Open lists only top-level sessions across all projects, excluding closed sessions even from search results.
 Recent lists only the current directory's sessions, including closed ones.
 Both pickers group open sessions as [Parking](#parking) describes.
-Within those priorities, Open with hyprd favors the caller's workspace, then workspace number, then newest update; rows on the caller's workspace are bold.
-Recent and Open without hyprd favor pending input and non-`REFUSALS` sessions with parked mail, newest first within each rank.
-Idle footers use the statusline's context-pressure colors by time since last update, from blue under 15 minutes to pink at three days or more.
+Both split Idle into Contributors, Unassigned (no valid role), Ongoing contributors, PMs and Owners, in that order.
+Within those priorities, Open with hyprd favors the caller's workspace, then workspace number; rows on the caller's workspace are bold.
+Recent and Open without hyprd favor pending input and non-`REFUSALS` sessions with parked mail.
+Within each rank, both pickers sort newest first by last update, or by when the session became idle in Idle groups.
+Idle footers show elapsed idle time in the statusline's context-pressure colors, from blue under 15 minutes to pink at three days or more.
+If the idle timestamp is missing, both pickers use the last update for ordering, age and color.
 Recent adds a Closed group last, newest first.
 Closed titles are muted, with `RESEARCH` titles in a faint scout blue, unless selected or current; rows retain pending-input and running markers.
 In both pickers, an envelope after a session title marks parked mail for open, non-`REFUSALS` sessions.

@@ -6,12 +6,12 @@ import { createEffect, createMemo, createSignal, Match, onCleanup, Switch, untra
 import { spinner } from "../context/section.tsx";
 import { envelope, mailable } from "../mail/mail.ts";
 import { api } from "../mail/rpc.ts";
-import { colors, roles } from "../statusline/palette.ts";
+import { colors, pressure, roles } from "../statusline/palette.ts";
 import { mix } from "../statusline/working.tsx";
 import { summary, type Detail } from "./park-detail.ts";
 import { formKind, lead, tally, variants, type Attention, type pending, type Kind as RequestKind } from "./pending.ts";
 import { roleColors } from "./role.tsx";
-import { icon, roles as kinds } from "./roles.ts";
+import { icon, kind as roleKind, recover, roles as kinds } from "./roles.ts";
 import { api as sessions, limit, type Limit } from "./rpc.ts";
 import type { Context, Session, Source } from "./source.ts";
 import { tag, title, type State } from "./tags.ts";
@@ -174,9 +174,28 @@ export const urgency =
   (session) =>
     needs(session.id) || (mailable(session) && mailed(session.id)) ? 0 : 1;
 
-export function order(list: Session[], rank: Rank) {
+export function order(list: Session[], rank: Rank, time = (session: Session) => session.time.updated) {
   const ranks = new Map(list.map((session) => [session.id, rank(session)]));
-  return list.toSorted((a, b) => ranks.get(a.id)! - ranks.get(b.id)! || b.time.updated - a.time.updated);
+  return list.toSorted((a, b) => ranks.get(a.id)! - ranks.get(b.id)! || time(b) - time(a));
+}
+
+const idleRoles = ["task", undefined, "ongoing", "coordinator", "owner"] as const;
+const idleSince = (session: Session) => session.time.idle ?? session.time.updated;
+const ages = [15, 30, 60, 120, 240, 1440, 2880, 4320].map((minutes) => minutes * 60_000);
+
+export function idle(list: Session[], rank: Rank, now: number) {
+  const assigned = Map.groupBy(list, (session) => {
+    const assignment = recover(session);
+    return assignment && roleKind(assignment);
+  });
+  return idleRoles.flatMap((role) => {
+    const label = role ? `${kinds[role].label}s` : "Unassigned";
+    const category = `Idle · ${label}`;
+    return order(assigned.get(role) ?? [], rank, idleSince).map((session) => {
+      const since = idleSince(session);
+      return { category, session, age: timeAgo(since, now), footerColor: pressure(now - since, ages) };
+    });
+  });
 }
 
 function sync(ids: string[], read: (id: string) => Promise<unknown>) {
@@ -464,8 +483,8 @@ export function projectName(project?: { canonical: string; name?: string }) {
   return project.name || path.basename(project.canonical);
 }
 
-export function timeAgo(timestamp: number) {
-  const minutes = Math.floor((Date.now() - timestamp) / 60_000);
+export function timeAgo(timestamp: number, now = Date.now()) {
+  const minutes = Math.floor((now - timestamp) / 60_000);
   if (minutes < 1) return "now";
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);

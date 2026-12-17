@@ -2,13 +2,14 @@ import path from "node:path";
 import type { DialogSelectOption, DialogSelectOptions } from "@opencode/plugin/tui/context";
 import { createEffect, createMemo, createRoot, createSignal, onCleanup, untrack } from "solid-js";
 import { desks, show, type Desks } from "../hyprd/open.ts";
-import { colors, pressure } from "../statusline/palette.ts";
+import { colors } from "../statusline/palette.ts";
 import { flows } from "./flows.ts";
 import { browse, links } from "./links.ts";
 import { detail } from "./park-detail.ts";
 import { glyph, parked, tone } from "./park.ts";
 import { kinds, lead, pending, tally, total, type Kind as Decision } from "./pending.ts";
 import {
+  idle,
   inbox,
   limited,
   located,
@@ -31,9 +32,7 @@ import { message, sessions, type Context, type Session } from "./source.ts";
 import { cycle, summary, words } from "./triage.ts";
 import { tag, title } from "./tags.ts";
 
-const MINUTE = 60_000;
-const ages = [15, 30, 60, 120, 240, 1440, 2880, 4320].map((minutes) => minutes * MINUTE);
-const WEEK = 7 * 1440 * MINUTE;
+const WEEK = 7 * 1440 * 60_000;
 const groups = ["Waiting", "Running", "Idle", "Parked", "Stale"] as const;
 type Group = (typeof groups)[number];
 
@@ -102,7 +101,7 @@ function seats(context: Context, fallback: Rank, loading: Promise<void>, directo
   };
 }
 
-function place(context: Context, session: Session, count: number) {
+function place(context: Context, session: Session, count: number, age: string) {
   const project = context.data.project.get(session.projectID);
   const name = projectName(project);
   const directory = session.location.directory;
@@ -119,7 +118,7 @@ function place(context: Context, session: Session, count: number) {
       : label;
   return {
     searchText: `${session.id} ${directory} ${label}`,
-    footer: `${shown ? `${shown} · ` : ""}${timeAgo(session.time.updated)}`,
+    footer: `${shown ? `${shown} · ` : ""}${age}`,
     prefix: waiting ? [waiting] : [],
   };
 }
@@ -143,9 +142,9 @@ function spot(context: Context, route: ReturnType<Context["ui"]["router"]["curre
   });
 }
 
-function local(context: Context, session: Session) {
+function local(context: Context, session: Session, age: string) {
   const label = worktree(context, session);
-  return { footer: `${label ? `${label} · ` : ""}${timeAgo(session.time.updated)}` };
+  return { footer: `${label ? `${label} · ` : ""}${age}` };
 }
 
 async function remove(picker: Picker, session: Session) {
@@ -270,9 +269,10 @@ export async function open(picker: Picker, kind: Kind) {
     const option = (
       category: string,
       session: Session,
-      more: Partial<Pick<Footer, "footerColor" | "tag" | "detail">> & { mark?: string } = {},
+      more: Partial<Pick<Footer, "footerColor" | "tag" | "detail">> & { mark?: string; age?: string } = {},
     ): Option<string> => {
-      const note: Footer = here ? local(context, session) : place(context, session, count(session.id));
+      const age = more.age ?? timeAgo(session.time.updated);
+      const note: Footer = here ? local(context, session, age) : place(context, session, count(session.id), age);
       const found = decisions(session);
       const { first, label, badge, details } = summary(found, filter(), opened().has(session.id));
       const compact = more.detail || label || badge;
@@ -280,7 +280,7 @@ export async function open(picker: Picker, kind: Kind) {
       const prefix = [marks || undefined, more.mark, ...(note.prefix ?? [])].filter((part) => part !== undefined);
       return {
         ...row(context, session, session.id === current, {
-          footer: compact ? timeAgo(session.time.updated) : note.footer,
+          footer: compact ? age : note.footer,
           expanded: label || badge ? note.footer : undefined,
           prefix,
           waiting: !!compact,
@@ -309,6 +309,16 @@ export async function open(picker: Picker, kind: Kind) {
       const first = lead(found);
       return first ? kinds.indexOf(first) : kinds.length;
     };
+    const parkNote = (group: Group, session: Session) => {
+      const park = parked(session.metadata);
+      if (park && (group === "Parked" || (group === "Waiting" && !needs(session.id)))) {
+        return {
+          tag: { text: glyph(park.wake), color: colors[tone[park.wake.kind]] },
+          detail: detail(session.id, park, linked()),
+        };
+      }
+      return {};
+    };
     const options = stable(() => {
       const now = Date.now();
       const by = rank();
@@ -320,31 +330,24 @@ export async function open(picker: Picker, kind: Kind) {
         if (marker(session.id)?.you) return "Waiting";
         return now - session.time.updated < WEEK ? "Idle" : "Stale";
       };
-      const more = (group: Group, session: Session) => {
-        const park = parked(session.metadata);
-        if (park && (group === "Parked" || (group === "Waiting" && !needs(session.id)))) {
-          return {
-            tag: { text: glyph(park.wake), color: colors[tone[park.wake.kind]] },
-            detail: detail(session.id, park, linked()),
-          };
-        }
-        if (group !== "Idle") return {};
-        const flow = marker(session.id);
-        return {
-          mark: flow && `workflow ${flow.done}/${flow.total}`,
-          footerColor: pressure(now - session.time.updated, ages),
-        };
-      };
       const sorted = Map.groupBy(live().filter(keep), sort);
       const closed = list().filter((session) => tag(session.title)?.state && keep(session));
       return [
         ...groups.flatMap((group) => {
-          const ranked = order(sorted.get(group) ?? [], by);
+          const members = sorted.get(group) ?? [];
+          if (group === "Idle") {
+            return idle(members, by, now).map(({ category, session, age, footerColor }) => {
+              const flow = marker(session.id);
+              const mark = flow && `workflow ${flow.done}/${flow.total}`;
+              return option(category, session, { age, footerColor, mark });
+            });
+          }
+          const ranked = order(members, by);
           const listed =
             group === "Waiting"
               ? ranked.toSorted((a, b) => weight(a) - weight(b) || count(b.id) - count(a.id))
               : ranked;
-          return listed.map((session) => option(group, session, more(group, session)));
+          return listed.map((session) => option(group, session, parkNote(group, session)));
         }),
         ...closed.toSorted((a, b) => b.time.updated - a.time.updated).map((session) => option("Closed", session)),
       ];
