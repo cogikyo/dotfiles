@@ -1,6 +1,8 @@
 import { Plugin } from "@opencode/plugin";
 import type { RpcHandlers } from "@opencode/plugin/promise/rpc";
+import { located } from "../mail/store.ts";
 import { report } from "../openai/pool.ts";
+import { readStats } from "../sessions/stats.ts";
 import { anthropicCullynUsage, anthropicPersonalUsage, anthropicUsage } from "./anthropic.ts";
 import { readProviderCache } from "./cache.ts";
 import { cursorUsage } from "./cursor.ts";
@@ -13,13 +15,39 @@ import { end, isTarget, line, overclocked, readClocks, setOverclock, toggle } fr
 import { refresh } from "./poll.ts";
 import { usageProvider } from "./providers.ts";
 import { Effect, Fiber, Schema } from "effect";
-import { Definition, Snapshot } from "./rpc.ts";
+import { Activity, Definition, Snapshot } from "./rpc.ts";
 import { readUsageStatus, renderUsageStatus } from "./status.ts";
 import type { Credentials, ProviderAdapter } from "./types.ts";
 import { xaiUsage } from "./xai.ts";
 
 const POLL_MS = 60_000;
+const ACTIVITY_MS = 2 * 60_000;
+const ACTIVITY_TIMEOUT_MS = 8_000;
 type Source = ProviderAdapter | (() => Promise<ProviderAdapter[]>);
+
+const decodeActivity = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Union([Activity, Schema.Struct({ error: Schema.String })])),
+);
+type Tally = { at: number; value?: Activity; read?: Promise<boolean> };
+const shared = Symbol.for("opencode.usage.activity");
+const host: typeof globalThis & { [shared]?: Tally } = globalThis;
+const tally: Tally = (host[shared] ??= { at: 0 });
+
+function refreshActivity(store: string, signal: AbortSignal, now = Date.now()) {
+  if (tally.read) return tally.read;
+  if (now - tally.at < ACTIVITY_MS) return Promise.resolve(false);
+  tally.at = now;
+  const job = { name: "free activity", url: new URL("./free.ts", import.meta.url).href, timeout: ACTIVITY_TIMEOUT_MS };
+  tally.read = readStats<Activity>(store, signal, { ...job, decode: decodeActivity })
+    .then((value) => {
+      tally.value = value;
+      return true;
+    })
+    .finally(() => {
+      tally.read = undefined;
+    });
+  return tally.read;
+}
 
 function createQueue() {
   let tail: Promise<unknown> = Promise.resolve();
@@ -49,6 +77,7 @@ export function createUsageService(
   sources: readonly Source[],
   emit: (snapshot: Snapshot) => Promise<void>,
   now = () => Date.now(),
+  activity = (): Activity | undefined => undefined,
 ) {
   let latest: Snapshot | undefined;
   let running: Promise<Snapshot> | undefined;
@@ -59,7 +88,9 @@ export function createUsageService(
       const providers = rows ?? latest?.providers ?? [];
       const overclock = overclocked(await readClocks(now()), now());
       const free = await readFree(now());
-      latest = Schema.decodeUnknownSync(Snapshot)(JSON.parse(JSON.stringify({ providers, overclock, free })));
+      latest = Schema.decodeUnknownSync(Snapshot)(
+        JSON.parse(JSON.stringify({ providers, overclock, free, activity: activity() })),
+      );
       await emit(latest);
       return latest;
     });
@@ -89,7 +120,7 @@ export function createUsageService(
     return (await readProviderCache(providerID)).usage ?? findProvider(fresh, providerID);
   };
 
-  const list = async () => (latest ? { ...latest, free: await readFree(now()) } : poll());
+  const list = async () => (latest ? { ...latest, free: await readFree(now()), activity: activity() } : poll());
   const handlers: RpcHandlers<typeof Definition> = {
     list,
     refresh: async ({ providerID }) => poll(providerID),
@@ -147,7 +178,12 @@ export default Plugin.define({
     await seedFree(ctx.app.channel).catch(fail);
 
     let emit: ((snapshot: Snapshot) => Promise<void>) | undefined;
-    const service = createUsageService(sources, async (snapshot) => emit?.(snapshot));
+    const service = createUsageService(
+      sources,
+      async (snapshot) => emit?.(snapshot),
+      undefined,
+      () => tally.value,
+    );
     const rpc = await ctx.rpc.register(Definition, service.handlers);
     emit = (snapshot) => rpc.events.emit("updated", snapshot);
 
@@ -166,8 +202,14 @@ export default Plugin.define({
       }),
     );
 
-    const background = () => void service.poll().catch(() => undefined);
+    const store = located(ctx.app.channel);
     const controller = new AbortController();
+    const background = () => {
+      void service.poll().catch(() => undefined);
+      void refreshActivity(store, controller.signal)
+        .then((fresh) => (fresh ? service.freeChanged() : undefined))
+        .catch((error: unknown) => log(Effect.logError("usage: free activity failed", { error: String(error) })));
+    };
     void watchFree(ctx, controller.signal, service.freeChanged, fail).catch((error: unknown) => {
       if (!controller.signal.aborted) fail(error);
     });

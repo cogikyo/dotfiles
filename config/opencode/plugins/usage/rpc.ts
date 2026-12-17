@@ -62,10 +62,22 @@ export type FreeOutcome = typeof FreeOutcome.Type;
 export const Free = Schema.Record(Schema.String, FreeOutcome);
 export type Free = typeof Free.Type;
 
+export const ACTIVITY_BINS = 8;
+const Tokens = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+export const Activity = Schema.Struct({
+  at: Time,
+  routes: Schema.Record(
+    Schema.String,
+    Schema.Array(Schema.NullOr(Tokens)).check(Schema.isMinLength(ACTIVITY_BINS), Schema.isMaxLength(ACTIVITY_BINS)),
+  ),
+});
+export type Activity = typeof Activity.Type;
+
 export const Snapshot = Schema.Struct({
   providers: Schema.Array(Usage),
   overclock: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   free: Schema.optional(Free),
+  activity: Schema.optional(Activity),
 });
 export type Snapshot = typeof Snapshot.Type;
 

@@ -2,14 +2,14 @@ import type { ModelInfo } from "@opencode/client/promise";
 import { MouseButton, RGBA, type MouseEvent } from "@opentui/core";
 import { Plugin } from "@opencode/plugin/tui";
 import { Option, Schema } from "effect";
-import { createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { hover, spinner } from "../context/section.tsx";
 import { colors } from "../statusline/palette.ts";
 import { mix } from "../statusline/working.tsx";
 import { daily, formatDaily, MIN_ELAPSED, windowStart } from "./burn.ts";
 import { isTarget } from "./overclock.ts";
 import { usageProvider, usageProviderList } from "./providers.ts";
-import { Definition, type FreeOutcome, Snapshot } from "./rpc.ts";
+import { ACTIVITY_BINS, type Activity, Definition, type FreeOutcome, Snapshot } from "./rpc.ts";
 import { BAR_WIDTH, type Cell, DASH, DURATION_WIDTH, formatReset, Held, heldRow, PERCENT_WIDTH, Row } from "./row.tsx";
 import { HOUR_MS } from "./types.ts";
 import { displayRows, type UsageView } from "./view.ts";
@@ -43,15 +43,31 @@ const ROUTES = new Map([
   ["opencode", "Zen"],
   ["opencode-go", "Go"],
 ]);
-const PINNED = [
-  { providerID: "opencode", modelID: "deepseek-v4.1-flash-free", label: "DeepSeek Flash" },
-  { providerID: "opencode-go", modelID: "subq-savant-1.4-free", label: "SubQ Savant" },
+const ALIASES: readonly (readonly [RegExp, string])[] = [
+  [/^deepseek-.*-flash/, "Flash"],
+  [/^subq-/, "SubQ"],
+  [/^big-pickle/, "Pickle"],
 ];
-const RECENT_MS = 12 * HOUR_MS;
+const NOISE = new Set(["free", "contributor"]);
+const ALIAS_WIDTH = 8;
+const TOKEN_WIDTH = 5;
+const SPARK = "▂▃▄▅▆▇█";
+const CLOCK = "\u{f0150}";
+const ACTIVITY_STALE_MS = 10 * 60_000;
+const IDLE: readonly number[] = Array(ACTIVITY_BINS).fill(0);
+const tokens = new Intl.NumberFormat("en", { notation: "compact", maximumSignificantDigits: 3 });
 
 type Usage = UsageView;
-type Route = { providerID: string; modelID: string };
-type FreeRow = { label: string; route: string; status: string; retry: boolean };
+type Route = Pick<FreeOutcome, "providerID" | "modelID">;
+type FreeProps = {
+  context: Plugin.Context;
+  free: Readonly<Record<string, FreeOutcome>>;
+  models: readonly ModelInfo[] | undefined;
+  activity: Activity | undefined;
+  now: number;
+};
+type Bins = readonly (number | null)[];
+type FreeRow = { providerID: string; alias: string; bins?: Bins; total?: number; resetAt?: number };
 
 export default Plugin.define({
   id: "usage",
@@ -78,6 +94,7 @@ export default Plugin.define({
         })),
         overclock: [],
         free: current.free,
+        activity: current.activity,
       }));
     const show = (data: unknown) => {
       const decoded = decode(data);
@@ -135,11 +152,9 @@ export default Plugin.define({
               context={context}
               providers={snapshot().providers}
               overclock={snapshot().overclock}
-              free={freeRows(
-                snapshot().free ?? {},
-                context.data.location.model.list(context.data.session.get(input.sessionID)?.location),
-                now(),
-              )}
+              free={snapshot().free ?? {}}
+              activity={snapshot().activity}
+              models={context.data.location.model.list(context.data.session.get(input.sessionID)?.location)}
               activeID={context.data.session.get(input.sessionID)?.model?.providerID ?? ""}
               refreshing={refreshing()}
               now={now()}
@@ -161,19 +176,18 @@ export default Plugin.define({
   },
 });
 
-function Dashboard(props: {
-  context: Plugin.Context;
-  providers: readonly Usage[];
-  overclock: readonly string[];
-  free: readonly FreeRow[];
-  activeID: string;
-  refreshing: ReadonlySet<string>;
-  now: number;
-  collapsed: Readonly<Record<string, boolean>>;
-  onRefresh: (providerID: string) => void;
-  onOverclock: (providerID: string) => void;
-  onToggle: (providerID: string) => void;
-}) {
+function Dashboard(
+  props: FreeProps & {
+    providers: readonly Usage[];
+    overclock: readonly string[];
+    activeID: string;
+    refreshing: ReadonlySet<string>;
+    collapsed: Readonly<Record<string, boolean>>;
+    onRefresh: (providerID: string) => void;
+    onOverclock: (providerID: string) => void;
+    onToggle: (providerID: string) => void;
+  },
+) {
   const theme = () => props.context.theme;
   return (
     <box flexDirection="column" gap={0} paddingLeft={1}>
@@ -237,29 +251,48 @@ function Dashboard(props: {
           </box>
         )}
       </For>
-      <Free context={props.context} rows={props.free} />
+      <Free {...props} />
     </box>
   );
 }
 
-function Free(props: { context: Plugin.Context; rows: readonly FreeRow[] }) {
+function Free(props: FreeProps) {
   const theme = () => props.context.theme;
+  const rows = createMemo(() => freeRows(props.free, props.models, props.activity, props.now));
+  const width = () => Math.max(...rows().map((row) => row.alias.length));
+  const peak = createMemo(() => Math.max(0, ...rows().flatMap(({ bins }) => bins?.map((value) => value ?? 0) ?? [])));
   return (
-    <Show when={props.rows.length > 0}>
+    <Show when={rows().length > 0}>
       <box flexDirection="column" gap={0}>
         <text selectable={false} fg={theme().text.base}>
-          <b>Free models</b>
+          <b>OpenCode</b>
+          <span style={{ fg: theme().text.muted }}> Free</span>
         </text>
-        <For each={props.rows}>
+        <For each={rows()}>
           {(row) => (
             <box flexDirection="row" gap={0}>
+              <text selectable={false} fg={colors.yellow} flexShrink={0}>
+                {row.resetAt ? `${CLOCK} ` : "  "}
+              </text>
               <text selectable={false} fg={theme().text.base} wrapMode="none" truncate>
-                {row.label}
-                <span style={{ fg: theme().text.muted }}>{` ${row.route}`}</span>
+                {row.alias.padEnd(width(), " ")}
+                <span style={{ fg: theme().text.muted }}>{` ${ROUTES.get(row.providerID) ?? row.providerID}`}</span>
               </text>
               <box flexGrow={1} minWidth={1} />
-              <text selectable={false} fg={row.retry ? theme().text.base : theme().text.muted} flexShrink={0}>
-                {row.status}
+              <Show when={row.resetAt}>
+                {(resetAt) => (
+                  <text selectable={false} fg={theme().text.muted} flexShrink={0}>
+                    {`${formatReset(new Date(resetAt()).toISOString(), props.now).duration} `}
+                  </text>
+                )}
+              </Show>
+              <text selectable={false} fg={row.total ? theme().text.base : theme().text.muted} flexShrink={0}>
+                {`${(row.total === undefined ? DASH : tokens.format(row.total)).padStart(TOKEN_WIDTH, " ")} `}
+              </text>
+              <text selectable={false} flexShrink={0}>
+                <For each={spark(props.context, row.bins, peak())}>
+                  {(cell) => <span style={{ fg: cell.fg }}>{cell.char}</span>}
+                </For>
               </text>
             </box>
           )}
@@ -272,44 +305,56 @@ function Free(props: { context: Plugin.Context; rows: readonly FreeRow[] }) {
 function freeRows(
   outcomes: Readonly<Record<string, FreeOutcome>>,
   models: readonly ModelInfo[] | undefined,
+  activity: Activity | undefined,
   now: number,
 ) {
-  const limited = Object.values(outcomes)
-    .filter((outcome) => outcome.resetAt !== undefined && fresh(outcome, now))
-    .toSorted((a, b) => (a.resetAt ?? 0) - (b.resetAt ?? 0));
-  const routes = new Map([...PINNED.filter((route) => listed(route, models)), ...limited].map((r) => [routeKey(r), r]));
-  return Array.from(routes.values(), (route): FreeRow => {
-    const outcome = outcomes[routeKey(route)];
-    const seen = outcome && fresh(outcome, now) ? outcome : undefined;
-    const model = models?.find((entry) => same(entry, route));
+  const listed = (models ?? []).filter(free).map(({ providerID, id }) => ({ providerID, modelID: id }));
+  const limited = Object.values(outcomes).filter(({ resetAt }) => resetAt !== undefined && resetAt > now);
+  const routes = new Map([...listed, ...limited].map((route) => [routeKey(route), route]));
+  const order = [...ROUTES.keys()];
+  const recent = activity && now - activity.at < ACTIVITY_STALE_MS ? activity.routes : undefined;
+  return Array.from(routes, ([key, route]): FreeRow => {
+    const resetAt = outcomes[key]?.resetAt;
+    const bins = recent && (recent[key] ?? IDLE);
     return {
-      label: pinned(route)?.label ?? model?.name ?? route.modelID,
-      route: ROUTES.get(route.providerID) ?? route.providerID,
-      status: seen?.resetAt
-        ? `retry ${formatReset(new Date(seen.resetAt).toISOString(), now).duration}`
-        : seen
-          ? `worked ${formatAge(now - seen.at)}`
-          : "Listed",
-      retry: seen?.resetAt !== undefined,
+      providerID: route.providerID,
+      alias: alias(route.modelID, models?.find((model) => same(model, route))?.name),
+      bins,
+      total: bins?.every((value) => value !== null)
+        ? bins.reduce<number>((sum, value) => sum + (value ?? 0), 0)
+        : undefined,
+      resetAt: resetAt !== undefined && resetAt > now ? resetAt : undefined,
     };
-  });
+  }).toSorted((a, b) => order.indexOf(a.providerID) - order.indexOf(b.providerID) || a.alias.localeCompare(b.alias));
 }
 
-function fresh(outcome: FreeOutcome, now: number) {
-  return outcome.resetAt === undefined ? now - outcome.at < RECENT_MS : outcome.resetAt > now;
-}
-
-function listed(route: Route, models: readonly ModelInfo[] | undefined) {
-  const model = models?.find((entry) => same(entry, route));
+function free(model: ModelInfo) {
   return (
-    model?.enabled === true &&
+    ROUTES.has(model.providerID) &&
+    model.enabled &&
+    (model.type ?? "chat") === "chat" &&
     model.cost.length > 0 &&
     model.cost.every(({ input, output, cache }) => input === 0 && output === 0 && cache.read === 0 && cache.write === 0)
   );
 }
 
-function pinned(route: Route) {
-  return PINNED.find((pin) => pin.providerID === route.providerID && pin.modelID === route.modelID);
+function alias(modelID: string, name = modelID.replaceAll("-", " ")) {
+  const known = ALIASES.find(([pattern]) => pattern.test(modelID));
+  if (known) return known[1];
+  const word = name.split(" ").find((part) => part && !/\d/.test(part) && !NOISE.has(part.toLowerCase())) ?? name;
+  const head = word.charAt(0).toUpperCase() + word.slice(1);
+  return head.length > ALIAS_WIDTH ? `${head.slice(0, ALIAS_WIDTH - 1)}…` : head;
+}
+
+function spark(context: Plugin.Context, bins: Bins | undefined, peak: number): Cell[] {
+  const faint = mix(context.theme.text.muted, context.theme.background.base, GHOST_FADE);
+  if (!bins) return Array.from({ length: ACTIVITY_BINS }, () => ({ char: "·", fg: faint }));
+  return bins.map((value) => {
+    if (value === null) return { char: "·", fg: faint };
+    if (value <= 0) return { char: "▁", fg: faint };
+    const level = Math.min(SPARK.length, Math.ceil((value / peak) * SPARK.length));
+    return { char: SPARK[level - 1], fg: RGBA.fromHex(pressureColor((level / SPARK.length) * 100)) };
+  });
 }
 
 function same(model: ModelInfo, route: Route) {
@@ -318,11 +363,6 @@ function same(model: ModelInfo, route: Route) {
 
 function routeKey({ providerID, modelID }: Route) {
   return `${providerID}/${modelID}`;
-}
-
-function formatAge(ms: number) {
-  const minutes = Math.max(1, Math.ceil(ms / 60_000));
-  return minutes < 60 ? `${minutes}m ago` : `${Math.floor(minutes / 60)}h ago`;
 }
 
 function Meter(props: {

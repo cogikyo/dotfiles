@@ -4,8 +4,9 @@ import path from "node:path";
 import type { OpenCodeEvent } from "@opencode/client/promise";
 import type { Plugin } from "@opencode/plugin";
 import { Option, Schema } from "effect";
+import { opened } from "../mail/store.ts";
 import { withExclusiveLock, writeJSON } from "./cache.ts";
-import { Free, FreeOutcome, Time } from "./rpc.ts";
+import { ACTIVITY_BINS, type Activity, Free, FreeOutcome, Time } from "./rpc.ts";
 import { HOUR_MS } from "./types.ts";
 
 export const deepseek = "opencode/deepseek-v4.1-flash-free";
@@ -37,9 +38,9 @@ const observations = Symbol.for("opencode.usage.free");
 const host: typeof globalThis & { [observations]?: Observations } = globalThis;
 const { steps, pending }: Observations = (host[observations] ??= { steps: new Map(), pending: {} });
 
+const gateways = ["opencode", "opencode-go"];
 const key = ({ providerID, modelID }: Route) => `${providerID}/${modelID}`;
-const tracked = ({ providerID, modelID }: Route) =>
-  providerID === "opencode" || (providerID === "opencode-go" && modelID.endsWith("-free"));
+const tracked = ({ providerID }: Route) => gateways.includes(providerID);
 
 function fresh(history: Free, now: number) {
   return Object.fromEntries(
@@ -180,5 +181,41 @@ export async function watchFree(
     } catch (error) {
       fail(error);
     }
+  }
+}
+
+const tokens = (field: string) => `max(0, coalesce(json_extract(m.data, '$.tokens.${field}'), 0))`;
+const tally = `
+  SELECT provider, model, bin, sum(tokens) AS tokens, max(unreported) AS unreported FROM (
+    SELECT json_extract(m.data, '$.model.providerID') AS provider, json_extract(m.data, '$.model.id') AS model,
+      (m.time_created - ?1) / ${HOUR_MS} AS bin,
+      ${tokens("input")} + ${tokens("output")} + ${tokens("reasoning")} AS tokens,
+      json_type(m.data, '$.tokens') IS NULL AND json_type(m.data, '$.error') IS NULL AS unreported
+    FROM session_message m JOIN session_v2 s ON s.id = m.session_id
+    WHERE m.time_created >= ?1 AND m.time_created < ?2 AND m.type = 'assistant'
+      AND json_type(m.data, '$.time.completed') IS NOT NULL
+      AND (s.fork_session_id IS NULL OR m.time_created >= s.time_created)
+  )
+  WHERE provider IN (${gateways.map((id) => `'${id}'`).join(", ")}) AND typeof(model) = 'text'
+  GROUP BY provider, model, bin`;
+
+type Tally = { provider: string; model: string; bin: number; tokens: number; unreported: number };
+
+export function activity(store: string, now = Date.now()): Activity {
+  const routes: Record<string, (number | null)[]> = {};
+  opened(store, (db) => {
+    for (const row of db.query<Tally, [number, number]>(tally).iterate(now - ACTIVITY_BINS * HOUR_MS, now)) {
+      const bins = (routes[key({ providerID: row.provider, modelID: row.model })] ??= Array(ACTIVITY_BINS).fill(0));
+      bins[row.bin] = row.unreported ? null : Math.round(row.tokens);
+    }
+  });
+  return { at: now, routes };
+}
+
+if (import.meta.main) {
+  try {
+    process.stdout.write(JSON.stringify(activity(process.argv[2])));
+  } catch (error) {
+    process.stdout.write(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
   }
 }
