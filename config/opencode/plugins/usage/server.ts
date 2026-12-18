@@ -140,7 +140,7 @@ export function createUsageService(
       const rows = freeRows((await readFree(at)) ?? {}, await models(), tallied, at);
       return {
         observedAt: iso(at),
-        activityAt: tallied && iso(tallied.at),
+        ...(tallied ? { activityAt: iso(tallied.at) } : {}),
         routes: rows
           .map(({ providerID, modelID, alias, eligible, resetAt, bins }) => ({
             providerID,
@@ -148,8 +148,8 @@ export function createUsageService(
             alias,
             route: ROUTES.get(providerID) ?? providerID,
             eligible,
-            resetAt: resetAt === undefined ? undefined : iso(resetAt),
-            bins,
+            ...(resetAt !== undefined ? { resetAt: iso(resetAt) } : {}),
+            ...(bins ? { bins } : {}),
           }))
           .filter(Schema.is(FreeRoute))
           .slice(0, MAX_FREE_ROUTES),
