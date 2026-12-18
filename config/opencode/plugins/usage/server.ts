@@ -1,4 +1,5 @@
 import { Plugin } from "@opencode/plugin";
+import type { ModelInfo } from "@opencode/client/promise";
 import type { RpcHandlers } from "@opencode/plugin/promise/rpc";
 import { located } from "../mail/store.ts";
 import { report } from "../openai/pool.ts";
@@ -15,7 +16,8 @@ import { end, isTarget, line, overclocked, readClocks, setOverclock, toggle } fr
 import { refresh } from "./poll.ts";
 import { usageProvider } from "./providers.ts";
 import { Effect, Fiber, Schema } from "effect";
-import { Activity, Definition, Snapshot } from "./rpc.ts";
+import { Activity, Definition, FreeRoute, MAX_FREE_ROUTES, Snapshot } from "./rpc.ts";
+import { freeRows, ROUTES } from "./routes.ts";
 import { readUsageStatus, renderUsageStatus } from "./status.ts";
 import type { Credentials, ProviderAdapter } from "./types.ts";
 import { xaiUsage } from "./xai.ts";
@@ -78,6 +80,7 @@ export function createUsageService(
   emit: (snapshot: Snapshot) => Promise<void>,
   now = () => Date.now(),
   activity = (): Activity | undefined => undefined,
+  models = async (): Promise<readonly ModelInfo[]> => [],
 ) {
   let latest: Snapshot | undefined;
   let running: Promise<Snapshot> | undefined;
@@ -130,6 +133,28 @@ export function createUsageService(
       return publish();
     },
     status: async () => readUsageStatus(now()),
+    free: async () => {
+      const at = now();
+      const tallied = activity();
+      const iso = (ms: number) => new Date(ms).toISOString();
+      const rows = freeRows((await readFree(at)) ?? {}, await models(), tallied, at);
+      return {
+        observedAt: iso(at),
+        activityAt: tallied && iso(tallied.at),
+        routes: rows
+          .map(({ providerID, modelID, alias, eligible, resetAt, bins }) => ({
+            providerID,
+            modelID,
+            alias,
+            route: ROUTES.get(providerID) ?? providerID,
+            eligible,
+            resetAt: resetAt === undefined ? undefined : iso(resetAt),
+            bins,
+          }))
+          .filter(Schema.is(FreeRoute))
+          .slice(0, MAX_FREE_ROUTES),
+      };
+    },
     setOverclock: async ({ providerID, on }, context) => {
       if (!isTarget(providerID)) {
         return context.error("unsupported_target", `usage: no overclock for ${providerID}`, { providerID });
@@ -183,6 +208,7 @@ export default Plugin.define({
       async (snapshot) => emit?.(snapshot),
       undefined,
       () => tally.value,
+      async () => (await ctx.model.list({ types: ["chat"] })).data,
     );
     const rpc = await ctx.rpc.register(Definition, service.handlers);
     emit = (snapshot) => rpc.events.emit("updated", snapshot);

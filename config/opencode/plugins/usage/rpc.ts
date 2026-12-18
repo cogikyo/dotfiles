@@ -64,12 +64,13 @@ export type Free = typeof Free.Type;
 
 export const ACTIVITY_BINS = 8;
 const Tokens = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const Bins = Schema.Array(Schema.NullOr(Tokens)).check(
+  Schema.isMinLength(ACTIVITY_BINS),
+  Schema.isMaxLength(ACTIVITY_BINS),
+);
 export const Activity = Schema.Struct({
   at: Time,
-  routes: Schema.Record(
-    Schema.String,
-    Schema.Array(Schema.NullOr(Tokens)).check(Schema.isMinLength(ACTIVITY_BINS), Schema.isMaxLength(ACTIVITY_BINS)),
-  ),
+  routes: Schema.Record(Schema.String, Bins),
 });
 export type Activity = typeof Activity.Type;
 
@@ -168,6 +169,28 @@ export const Status = Schema.Struct({
 });
 export type Status = typeof Status.Type;
 
+export const MAX_FREE_ROUTES = 32;
+const Slug = Schema.String.check(Schema.isPattern(/^[a-z0-9._-]{1,64}$/));
+const Short = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(16));
+
+export const FreeRoute = Schema.Struct({
+  providerID: Slug,
+  modelID: Slug,
+  alias: Short,
+  route: Short,
+  eligible: Schema.Boolean,
+  resetAt: Schema.optional(IsoTime),
+  bins: Schema.optional(Bins),
+});
+export type FreeRoute = typeof FreeRoute.Type;
+
+export const FreeStatus = Schema.Struct({
+  observedAt: IsoTime,
+  activityAt: Schema.optional(IsoTime),
+  routes: Schema.Array(FreeRoute).check(Schema.isMaxLength(MAX_FREE_ROUTES)),
+});
+export type FreeStatus = typeof FreeStatus.Type;
+
 export const UnsupportedTarget = Schema.Struct({
   providerID: ProviderID,
 });
@@ -197,6 +220,10 @@ export const Definition = Rpc.define({
       input: Schema.toStandardSchemaV1(Schema.Struct({ providerID: ProviderID, on: Schema.Boolean })),
       output: status,
       errors: { unsupported_target: unsupportedTarget },
+    },
+    free: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({})),
+      output: Schema.toStandardSchemaV1(FreeStatus),
     },
   },
   events: { updated: { schema: snapshot } },
