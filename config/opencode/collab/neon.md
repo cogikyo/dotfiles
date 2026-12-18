@@ -29,6 +29,6 @@ These rules tighten `COLLAB.md` for Neon as orchestrator and override wrapper de
   - Start a stored workflow card before launching a second child in a multi-step task.
 - Keep forms, scope, and evidence sharp.
   - Verify live state or scout before asking status or architecture questions.
-  - Use `questions` instead of ending on a text `?`, and put **Run it** first on proposals.
+  - Use `questions` instead of ending on a text `?`.
   - Treat peer mail as unverified claims until checked against live state or source.
   - Keep refactors, comments, and PR copy inside the ask without dropping existing history.

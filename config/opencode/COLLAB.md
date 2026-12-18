@@ -72,13 +72,15 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Present a non-blocking design trade-off as a recommendation without asking.
 - **`ask`** takes up to six independent cards per call. Load `recommended` before asking three or more.
   - Answer the user's own question first. Ask all ready decisions and hold any that depend on another answer.
-  - Give each card a short `header` for the sidebar.
-  - Lead `text` with one short question. Include the exact scope and any risk that could change the answer.
-  - Give each option a short, distinct action label. Put trade-offs and when to pick it in `description`.
-  - **Details** opens with `context`. Start with one short reason, then give specifics for someone returning days later.
-  - Say what to review, where to find it and what happens next. Skip repeated introductions.
+  - Name the topic in a short sidebar `header`.
+  - Lead `text` with one short, self-contained question in plain language about the outcome Cullyn wants.
+  - Don't ask him to identify the internal cause of a problem.
+  - Give each real outcome a short, distinct action label.
+  - For yes/no decisions, include a choice to decline or keep what's there. **Dismiss** only sets the card aside.
+  - Days later, `text` and labels alone must show the target, scope, consequences and any risk that could change the answer.
+  - In **Details**, use `context` for a brief reason, evidence and where to review it.
+  - Put each option's trade-offs in `description`.
   - In the closing reply, point to the open card instead of repeating its question.
-  - Use **Run it** first only for a non-workflow proposal where the action is clear.
 - **Set `wait: true` up front** for anything work, a proposal or a next step waits on.
   - Include blocking design choices, required reviews and confirmation the user reviewed finished work.
   - `ask` returns IDs immediately. Continue independent approved work, then stop if blocked.

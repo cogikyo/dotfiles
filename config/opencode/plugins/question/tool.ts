@@ -10,7 +10,7 @@ export const Input = Schema.Struct({
     Schema.Array(Ask)
       .check(Schema.isMinLength(1), Schema.isMaxLength(caps.asks))
       .annotate({
-        description: `Open 1 to ${caps.asks} independent cards. Use a short sidebar header (≤${caps.header}). Lead text (≤${caps.text}) with one short question, including scope and any risk that could change the answer. Details shows context (≤${caps.context}): one short reason, then specifics to answer days later. Skip repeated introductions. Use short, distinct action labels in options (≤${caps.options}; required for approval and check). Explain trade-offs in description. Optional: multiple, wait (set true up front for a required answer), approval (set true for Cullyn alone to decide), check (ready or verdict for an attended live check; implies wait and approval), reraises (the qst_ ID this one asks again).`,
+        description: `Open 1 to ${caps.asks} independent cards. Use a short sidebar header (≤${caps.header}). Lead text (≤${caps.text}) with one short, self-contained question in plain language about the desired outcome. Don't ask Cullyn to diagnose the cause. Text and labels alone must show the target, scope, consequences and material risk days later. In options (≤${caps.options}; required for approval and check), give each real outcome a short, distinct action label. For yes/no decisions, include a choice to decline or keep what's there. Dismiss only sets the card aside. Details shows context (≤${caps.context}) for a brief reason, evidence and where to review it, and description for trade-offs. Optional: multiple, wait (set true up front for a required answer), approval (set true for Cullyn alone to decide), check (ready or verdict for an attended live check; implies wait and approval), reraises (the qst_ ID this one asks again).`,
       }),
   ),
   answer: Schema.optionalKey(
@@ -95,7 +95,7 @@ function validateAsks(asks: NonNullable<Input["ask"]>) {
   if (!missingOptions.length) return;
   const headers = missingOptions.map((item) => `"${item.header}"`).join(", ");
   throw new Error(
-    `questions: approval and live-check questions require at least one selectable option in \`options\` (missing on ${headers}); neither desktop nor phone submits free-text chat as approval. Add explicit choices (for example Approve / Hold) and retry.`,
+    `questions: approval and live-check questions require at least one selectable option in \`options\` (missing on ${headers}); neither desktop nor phone submits free-text chat as approval. Label each choice with what happens next and retry.`,
   );
 }
 
