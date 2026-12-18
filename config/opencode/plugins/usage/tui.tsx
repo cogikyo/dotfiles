@@ -11,6 +11,7 @@ import { isTarget } from "./overclock.ts";
 import { usageProvider, usageProviderList } from "./providers.ts";
 import { ACTIVITY_BINS, type Activity, Definition, type FreeOutcome, Snapshot } from "./rpc.ts";
 import { BAR_WIDTH, type Cell, DASH, DURATION_WIDTH, formatReset, Held, heldRow, PERCENT_WIDTH, Row } from "./row.tsx";
+import { type Bins, freeRows, ROUTES } from "./routes.ts";
 import { HOUR_MS } from "./types.ts";
 import { displayRows, type UsageView } from "./view.ts";
 
@@ -39,26 +40,12 @@ const PRESSURE = [
 ] as const;
 const decode = Schema.decodeUnknownOption(Snapshot);
 
-const ROUTES = new Map([
-  ["opencode", "Zen"],
-  ["opencode-go", "Go"],
-]);
-const ALIASES: readonly (readonly [RegExp, string])[] = [
-  [/^deepseek-.*-flash/, "Flash"],
-  [/^subq-/, "SubQ"],
-  [/^big-pickle/, "Pickle"],
-];
-const NOISE = new Set(["free", "contributor"]);
-const ALIAS_WIDTH = 8;
 const TOKEN_WIDTH = 5;
 const SPARK = "▂▃▄▅▆▇█";
 const CLOCK = "\u{f0150}";
-const ACTIVITY_STALE_MS = 10 * 60_000;
-const IDLE: readonly number[] = Array(ACTIVITY_BINS).fill(0);
 const tokens = new Intl.NumberFormat("en", { notation: "compact", maximumSignificantDigits: 3 });
 
 type Usage = UsageView;
-type Route = Pick<FreeOutcome, "providerID" | "modelID">;
 type FreeProps = {
   context: Plugin.Context;
   free: Readonly<Record<string, FreeOutcome>>;
@@ -66,8 +53,6 @@ type FreeProps = {
   activity: Activity | undefined;
   now: number;
 };
-type Bins = readonly (number | null)[];
-type FreeRow = { providerID: string; alias: string; bins?: Bins; total?: number; resetAt?: number };
 
 export default Plugin.define({
   id: "usage",
@@ -302,50 +287,6 @@ function Free(props: FreeProps) {
   );
 }
 
-function freeRows(
-  outcomes: Readonly<Record<string, FreeOutcome>>,
-  models: readonly ModelInfo[] | undefined,
-  activity: Activity | undefined,
-  now: number,
-) {
-  const listed = (models ?? []).filter(free).map(({ providerID, id }) => ({ providerID, modelID: id }));
-  const limited = Object.values(outcomes).filter(({ resetAt }) => resetAt !== undefined && resetAt > now);
-  const routes = new Map([...listed, ...limited].map((route) => [routeKey(route), route]));
-  const order = [...ROUTES.keys()];
-  const recent = activity && now - activity.at < ACTIVITY_STALE_MS ? activity.routes : undefined;
-  return Array.from(routes, ([key, route]): FreeRow => {
-    const resetAt = outcomes[key]?.resetAt;
-    const bins = recent && (recent[key] ?? IDLE);
-    return {
-      providerID: route.providerID,
-      alias: alias(route.modelID, models?.find((model) => same(model, route))?.name),
-      bins,
-      total: bins?.every((value) => value !== null)
-        ? bins.reduce<number>((sum, value) => sum + (value ?? 0), 0)
-        : undefined,
-      resetAt: resetAt !== undefined && resetAt > now ? resetAt : undefined,
-    };
-  }).toSorted((a, b) => order.indexOf(a.providerID) - order.indexOf(b.providerID) || a.alias.localeCompare(b.alias));
-}
-
-function free(model: ModelInfo) {
-  return (
-    ROUTES.has(model.providerID) &&
-    model.enabled &&
-    (model.type ?? "chat") === "chat" &&
-    model.cost.length > 0 &&
-    model.cost.every(({ input, output, cache }) => input === 0 && output === 0 && cache.read === 0 && cache.write === 0)
-  );
-}
-
-function alias(modelID: string, name = modelID.replaceAll("-", " ")) {
-  const known = ALIASES.find(([pattern]) => pattern.test(modelID));
-  if (known) return known[1];
-  const word = name.split(" ").find((part) => part && !/\d/.test(part) && !NOISE.has(part.toLowerCase())) ?? name;
-  const head = word.charAt(0).toUpperCase() + word.slice(1);
-  return head.length > ALIAS_WIDTH ? `${head.slice(0, ALIAS_WIDTH - 1)}…` : head;
-}
-
 function spark(context: Plugin.Context, bins: Bins | undefined, peak: number): Cell[] {
   const faint = mix(context.theme.text.muted, context.theme.background.base, GHOST_FADE);
   if (!bins) return Array.from({ length: ACTIVITY_BINS }, () => ({ char: "·", fg: faint }));
@@ -355,14 +296,6 @@ function spark(context: Plugin.Context, bins: Bins | undefined, peak: number): C
     const level = Math.min(SPARK.length, Math.ceil((value / peak) * SPARK.length));
     return { char: SPARK[level - 1], fg: RGBA.fromHex(pressureColor((level / SPARK.length) * 100)) };
   });
-}
-
-function same(model: ModelInfo, route: Route) {
-  return model.providerID === route.providerID && model.id === route.modelID;
-}
-
-function routeKey({ providerID, modelID }: Route) {
-  return `${providerID}/${modelID}`;
 }
 
 function Meter(props: {
