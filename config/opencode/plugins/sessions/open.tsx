@@ -19,6 +19,7 @@ import {
   rows,
   running,
   stable,
+  stopped,
   timeAgo,
   urgency,
   watch,
@@ -239,14 +240,17 @@ export async function open(picker: Picker, kind: Kind) {
     const rank = seated?.rank ?? (() => fallback);
     const limits = limited(context, () => live().map((session) => session.id));
     const marker = flows(context, () => live().map((session) => session.id));
+    const stops = stopped(context, () => live().map((session) => session.id));
+    const halted = (session: Session) =>
+      !parked(session.metadata) && context.data.session.status(session.id) !== "running" && !!stops(session.id);
     const [filter, setFilter] = createSignal<Decision>();
     const [opened, setOpened] = createSignal<ReadonlySet<string>>(new Set());
     const decisions = (session: Session) => {
       const found = needs(session.id);
       const steps = marker(session.id)?.you ?? 0;
-      return steps && !running(context, session.id) && !parked(session.metadata)
-        ? tally(found, "review", [], steps)
-        : found;
+      const reviewed =
+        steps && !running(context, session.id) && !parked(session.metadata) ? tally(found, "review", [], steps) : found;
+      return halted(session) ? tally(reviewed, "stop") : reviewed;
     };
     const keep = (session: Session) => {
       const only = filter();
@@ -305,8 +309,8 @@ export async function open(picker: Picker, kind: Kind) {
     };
     const weight = (session: Session) => {
       const found = decisions(session);
-      if (here) return found?.counts.permission ? 0 : needs(session.id) ? 1 : 2;
       const first = lead(found);
+      if (here) return found?.counts.permission ? 0 : needs(session.id) ? 1 : first === "stop" ? 3 : 2;
       return first ? kinds.indexOf(first) : kinds.length;
     };
     const parkNote = (group: Group, session: Session) => {
@@ -323,7 +327,7 @@ export async function open(picker: Picker, kind: Kind) {
       const now = Date.now();
       const by = rank();
       const sort = (session: Session): Group => {
-        if (needs(session.id)) return "Waiting";
+        if (needs(session.id) || halted(session)) return "Waiting";
         if (running(context, session.id)) return "Running";
         const wake = parked(session.metadata)?.wake;
         if (wake) return kind === "open" && wake.kind === "qa" && wake.on === "desk" ? "Waiting" : "Parked";

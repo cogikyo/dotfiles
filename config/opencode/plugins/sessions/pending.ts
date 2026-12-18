@@ -4,7 +4,7 @@ import { headers } from "../publish/offer.ts";
 import { api as questionApi, type Row as QuestionRow } from "../question/rpc.ts";
 import type { Context } from "./source.ts";
 
-export const kinds = ["done", "permission", "publish", "workflow", "park", "question", "review"] as const;
+export const kinds = ["done", "permission", "publish", "workflow", "park", "question", "review", "stop"] as const;
 export type Kind = (typeof kinds)[number];
 export type Attention = { readonly counts: Partial<Record<Kind, number>>; readonly variants: readonly string[] };
 type Channel = "form" | "permission";

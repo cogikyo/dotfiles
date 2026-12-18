@@ -1,16 +1,18 @@
 import { Plugin } from "@opencode/plugin/tui";
-import { TextNodeRenderable, type BaseRenderable, type TextRenderable } from "@opentui/core";
+import { TextAttributes, TextNodeRenderable, type BaseRenderable, type TextRenderable } from "@opentui/core";
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
+import { Rail } from "../question/sidebar.tsx";
 import { title as sidebarTitle } from "../retitle/title.ts";
+import { colors } from "../statusline/palette.ts";
 import { links } from "./links.ts";
 import { open } from "./open.tsx";
 import { detail } from "./park-detail.ts";
 import { park } from "./park-menu.tsx";
 import { Proposal } from "./park-proposal.tsx";
-import { when } from "./park.ts";
+import { parked, when } from "./park.ts";
 import { role, roleColors } from "./role.tsx";
 import { icon } from "./roles.ts";
-import type { Kind, Picker } from "./rows.tsx";
+import { requestMarks, stopped, type Kind, type Picker } from "./rows.tsx";
 import { source, type Context } from "./source.ts";
 import { retag, tag, title, type State, type Tag } from "./tags.ts";
 import { active, styler } from "./title.ts";
@@ -166,6 +168,35 @@ function SessionTitle(props: { context: Context; sessionID: string }) {
   );
 }
 
+const lanes = (count: number) => (count ? ` · ${count} ${count === 1 ? "lane" : "lanes"} returned` : "");
+
+function notice(context: Context, sessionID: () => string) {
+  const stops = stopped(context, () => [sessionID()]);
+  const stop = createMemo(() => {
+    const id = sessionID();
+    if (parked(context.data.session.get(id)?.metadata) || context.data.session.status(id) === "running") return;
+    return stops(id);
+  });
+  return (
+    <Show when={stop()}>
+      {(found) => (
+        <box marginBottom={1} flexShrink={0}>
+          <Rail borderColor={colors.red} backgroundColor={context.theme.background.raised.base}>
+            <text fg={context.theme.text.base} attributes={TextAttributes.BOLD}>
+              <span style={{ fg: colors.red }}>{requestMarks.stop.glyph} </span>
+              {requestMarks.stop.name} · Review needed
+            </text>
+            <text fg={context.theme.text.muted}>
+              Since {when(found().since)}
+              {lanes(found().returned)}
+            </text>
+          </Rail>
+        </box>
+      )}
+    </Show>
+  );
+}
+
 export default Plugin.define({
   id: "sessions",
   setup(context) {
@@ -198,6 +229,10 @@ export default Plugin.define({
     context.ui.slot({
       prepend: "sidebar.content",
       render: (input) => <SessionTitle context={context} sessionID={input.sessionID} />,
+    });
+    context.ui.slot({
+      append: "session.composer.top",
+      render: (input) => notice(context, () => input.sessionID),
     });
 
     context.keymap.layer(() => ({

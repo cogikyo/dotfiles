@@ -12,7 +12,7 @@ import { summary, type Detail } from "./park-detail.ts";
 import { formKind, lead, tally, variants, type Attention, type pending, type Kind as RequestKind } from "./pending.ts";
 import { roleColors } from "./role.tsx";
 import { icon, kind as roleKind, recover, roles as kinds } from "./roles.ts";
-import { api as sessions, limit, type Limit } from "./rpc.ts";
+import { api as sessions, limit, type Limit, type Stop } from "./rpc.ts";
 import type { Context, Session, Source } from "./source.ts";
 import { tag, title, type State } from "./tags.ts";
 
@@ -118,11 +118,14 @@ export type Limited = (sessionID: string) => boolean;
 
 type Change = { readonly data: { readonly sessionID: string; readonly error?: { readonly type: string } } };
 
-export function limited(context: Context, parents: () => readonly string[]): Limited {
-  const [found, setFound] = createSignal<readonly Limit[]>([]);
-  const roots = createMemo(() => parents().toSorted(), [], {
+const sorted = (ids: () => readonly string[]) =>
+  createMemo(() => ids().toSorted(), [], {
     equals: (a, b) => a.length === b.length && a.every((id, at) => id === b[at]),
   });
+
+export function limited(context: Context, parents: () => readonly string[]): Limited {
+  const [found, setFound] = createSignal<readonly Limit[]>([]);
+  const roots = sorted(parents);
   let issued = 0;
   const load = (ids: readonly string[]) => {
     const mine = ++issued;
@@ -162,6 +165,99 @@ export function limited(context: Context, parents: () => readonly string[]): Lim
       ),
   );
   return (sessionID) => shown().has(sessionID);
+}
+
+type Halt = Omit<Stop, "root">;
+export type Stopped = (sessionID: string) => Halt | undefined;
+
+const RETRY = 2_000;
+
+export function stopped(context: Context, ids: () => readonly string[]): Stopped {
+  const [found, setFound] = createSignal<ReadonlyMap<string, Halt>>(new Map());
+  const roots = sorted(ids);
+  const issued = new Map<string, number>();
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  let serial = 0;
+  let done = false;
+  const owned = (list: readonly string[], mine: number) => list.filter((id) => issued.get(id) === mine);
+  const show = (list: readonly string[], value: (id: string) => Halt | undefined = () => undefined) =>
+    setFound((known) => {
+      const map = new Map(known);
+      for (const id of list) {
+        const next = value(id);
+        if (next) map.set(id, next);
+        else map.delete(id);
+      }
+      return map;
+    });
+  const read = (list: readonly string[], retry = true) => {
+    if (done || !list.length) return;
+    const mine = ++serial;
+    for (const id of list) issued.set(id, mine);
+    context.client
+      .rpc(sessions)
+      .stops({ roots: list })
+      .then(
+        (stops) => {
+          if (done) return;
+          const by = new Map(stops.map(({ root, ...stop }) => [root, stop]));
+          return show(owned(list, mine), (id) => by.get(id));
+        },
+        () => {
+          const lost = owned(list, mine);
+          if (done || !lost.length) return;
+          show(lost);
+          if (!retry) return;
+          const timer = setTimeout(() => {
+            timers.delete(timer);
+            read(owned(lost, mine), false);
+          }, RETRY);
+          timers.add(timer);
+        },
+      );
+  };
+  createEffect(() => {
+    const current = new Set(roots());
+    const gone = [...issued.keys()].filter((id) => !current.has(id));
+    gone.forEach((id) => issued.delete(id));
+    if (gone.length) show(gone);
+    read([...current].filter((id) => !issued.has(id)));
+  });
+  const all = () => read(untrack(roots));
+  const one = ({ data }: { data: { sessionID: string } }) => {
+    if (untrack(roots).includes(data.sessionID)) read([data.sessionID]);
+  };
+  const renamed = () => {
+    show(untrack(roots));
+    all();
+  };
+  const offs = [
+    context.data.on("server.connected", all),
+    context.data.on("plugin.updated", all),
+    context.data.on("session.renamed", renamed),
+    ...(
+      [
+        "session.inbox.delivered",
+        "session.execution.failed",
+        "session.execution.succeeded",
+        "session.execution.interrupted",
+        "session.agent.selected",
+        "session.metadata.updated",
+        "session.revert.staged",
+        "session.revert.committed",
+        "session.revert.cleared",
+        "session.archived",
+        "session.unarchived",
+        "session.deleted",
+      ] as const
+    ).map((type) => context.data.on(type, one)),
+  ];
+  onCleanup(() => {
+    done = true;
+    offs.forEach((off) => off());
+    timers.forEach(clearTimeout);
+  });
+  return (sessionID) => found().get(sessionID);
 }
 
 export const running = (context: Context, sessionID: string) =>
@@ -258,6 +354,7 @@ export const requestMarks: Record<RequestKind, MarkStyle> = {
   park: { glyph: "\uf28b", name: "Park", color: fixed(colors.brightBlue) },
   question: { glyph: "?", name: "Question", color: fixed(colors.magenta) },
   review: { glyph: "◆", name: "Review", color: fixed(colors.blue) },
+  stop: { glyph: "\uf28d", name: "Safety stop", color: fixed(colors.red) },
 };
 
 function Mark(props: {

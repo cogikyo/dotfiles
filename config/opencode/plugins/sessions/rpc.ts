@@ -18,6 +18,8 @@ const set: ReadonlySet<string> = new Set(limits);
 
 export const limit = (error: { readonly type: string }) => set.has(error.type);
 
+export const filtered = "provider.content-filter";
+
 export const Limit = Schema.Struct({ sessionID: Schema.String, root: Schema.String, waiting: Schema.Boolean });
 export type Limit = typeof Limit.Type;
 
@@ -58,6 +60,9 @@ export const ProviderID = Schema.String.check(Schema.isPattern(/^[a-z0-9._-]{1,6
 
 const Count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
 const USD = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+
+export const Stop = Schema.Struct({ root: Schema.String, since: Schema.Finite, returned: Count });
+export type Stop = typeof Stop.Type;
 
 const Tokens = Schema.Struct({
   input_tokens: Count,
@@ -145,6 +150,14 @@ export const api = Rpc.define({
     limited: {
       input: Schema.toStandardSchemaV1(Schema.Struct({ roots: Schema.Array(Schema.String) })),
       output: Schema.toStandardSchemaV1(Schema.Array(Limit)),
+    },
+    stops: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({ roots: Schema.Array(Schema.String) })),
+      output: Schema.toStandardSchemaV1(Schema.Array(Stop)),
+    },
+    opening: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({ root: Schema.String, idle: Schema.String })),
+      output: Schema.toStandardSchemaV1(Schema.NullOr(Schema.Boolean)),
     },
     waits: {
       input: Schema.toStandardSchemaV1(Schema.Struct({})),

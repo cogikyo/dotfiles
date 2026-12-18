@@ -34,6 +34,7 @@ import {
 } from "./roles.ts";
 import { api, limits, type Change, type Limit, type RoleResult, type Saved } from "./rpc.ts";
 import { readProviderStats } from "./stats.ts";
+import { opening, stops } from "./stops.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
 import { timers } from "./wait.ts";
 import { build, parks } from "./wake.ts";
@@ -373,6 +374,8 @@ export default Plugin.define({
           }
         }),
       limited: async ({ roots }) => limited(store, roots),
+      stops: async ({ roots }) => stops(store, roots),
+      opening: async ({ root, idle }) => opening(store, root, idle),
       waits: async () => waits(store),
       catalog: () => catalog(ctx),
       models: () => models(ctx),

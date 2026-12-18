@@ -12,6 +12,7 @@ function headline({ variants }: Attention, kind: Kind) {
   if (kind === "publish") return variants.join(", ") || requestMarks.publish.name;
   if (kind === "workflow") return requestMarks.workflow.name;
   if (kind === "park") return "Review park";
+  if (kind === "stop") return requestMarks.stop.name;
 }
 
 export function summary(found: Attention | undefined, filter?: Kind, open = false) {

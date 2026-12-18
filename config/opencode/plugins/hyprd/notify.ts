@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as mail from "../mail/mail.ts";
+import { filtered, api as sessions } from "../sessions/rpc.ts";
 import { tag } from "../sessions/tags.ts";
 import { store } from "./focus.ts";
 import { locked, request, SOCKET } from "./socket.ts";
@@ -23,6 +24,7 @@ const NEAR_MS = 250;
 const FAR_MS = 1_000;
 const CLAIMS = `${process.env.XDG_RUNTIME_DIR ?? tmpdir()}/opencode-mail`;
 const LINE_MAX = 200; // Keeps the JSON request within hyprd's single 4096-byte Read.
+const RECENT = 64;
 
 type Kind = "permission" | "question" | "complete" | "idle" | "error" | "lane" | "viewed";
 
@@ -216,6 +218,8 @@ export default Plugin.define({
     const { data, client, ui } = context;
     const seen = new Set<string>();
     const ended = new Set<string>();
+    const inflight = new Map<string, Set<object>>();
+    const opened = new Set<string>();
     const [focus, setFocus] = store(context);
     const abort = new AbortController();
 
@@ -286,16 +290,42 @@ export default Plugin.define({
         const letter = item.type === "synthetic" ? mail.read(item.payload.metadata) : undefined;
         if (letter) void post(letter, sessionID, { focused: focus.focused, open, shown }, abort.signal);
       }),
-      data.on("session.execution.started", (event) => ended.delete(event.data.sessionID)),
+      data.on("session.execution.started", (event) => {
+        ended.delete(event.data.sessionID);
+        inflight.delete(event.data.sessionID);
+      }),
       data.on("session.execution.succeeded", (event) => {
+        inflight.delete(event.data.sessionID);
         // Read before any await: later events in the host batch can change the store.
         void finish(event.data.sessionID, woke(data, event) ? "woke" : "succeeded");
       }),
+      data.on("session.execution.interrupted", (event) => inflight.delete(event.data.sessionID)),
+      data.on("session.deleted", (event) => inflight.delete(event.data.sessionID)),
       data.on("session.execution.failed", (event) => {
         const sessionID = event.data.sessionID;
         const message = event.data.error.message;
-        ui.toast.show({ sessionID, title: "Session failed", message, variant: "error" });
-        void finish(sessionID, "failed", message);
+        const alert = () => {
+          if (abort.signal.aborted) return;
+          ui.toast.show({ sessionID, title: "Session failed", message, variant: "error" });
+          void finish(sessionID, "failed", message);
+        };
+        if (event.data.error.type !== filtered || data.session.get(sessionID)?.parentID) return alert();
+        const token = {};
+        inflight.set(sessionID, (inflight.get(sessionID) ?? new Set()).add(token));
+        const settle = (first: boolean | null) => {
+          const tokens = inflight.get(sessionID);
+          if (!tokens?.delete(token)) return;
+          if (!tokens.size) inflight.delete(sessionID);
+          if (first === false || (first && opened.has(event.id))) return;
+          if (first) opened.add(event.id);
+          const [oldest] = opened;
+          if (opened.size > RECENT && oldest) opened.delete(oldest);
+          return alert();
+        };
+        client
+          .rpc(sessions)
+          .opening({ root: sessionID, idle: event.id.replace(/^evt_/, "msg_") })
+          .then(settle, () => settle(null));
       }),
     ];
 
