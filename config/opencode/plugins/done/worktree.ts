@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { Schema } from "effect";
@@ -41,6 +43,26 @@ export function committed(command: string, output: string) {
   return match && { branch: match[1], prefix: match[2] };
 }
 
+export function revision(args: string[], output: string, exit: number | null) {
+  if (args[0] === "commit") {
+    const match = /^\[([^\s\]]+|detached HEAD) (?:\(root-commit\) )?([0-9a-f]{7,40})\] /mu.exec(output);
+    if (!match) return;
+    const [, branch, prefix] = match;
+    const kind = args.includes("--amend") ? "amend" : "commit";
+    return { prefix, branch, kind } as const;
+  }
+  const next = /error: could not apply ([0-9a-f]{7,40})\.\.\./u.exec(output)?.[1];
+  const prefix = /^\[detached HEAD ([0-9a-f]{7,40})\] /mu.exec(output)?.[1];
+  if (prefix && args.includes("--continue")) {
+    if (exit === 1 && next) return { prefix, kind: "continue" as const, next };
+    if (exit === 0) {
+      const branch = /Successfully rebased and updated refs\/heads\/(\S+)\.$/mu.exec(output)?.[1];
+      return { prefix, kind: "continue" as const, branch };
+    }
+  }
+  if (exit === 1 && next) return { prefix: next, kind: "conflict" as const };
+}
+
 function requireProof(ok: unknown, reason: string): asserts ok {
   if (!ok) throw new Error(reason);
 }
@@ -65,7 +87,7 @@ function identity({ main, dir, branch }: Creation) {
     .join("/");
 }
 
-function commands(signal: AbortSignal) {
+function commands(signal: AbortSignal, extra: Record<string, string> = {}) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
   const invoke = async (cwd: string, bin: string, args: string[]) => {
     signal.throwIfAborted();
@@ -74,7 +96,14 @@ function commands(signal: AbortSignal) {
       signal,
       timeout: 30_000,
       maxBuffer: 4 * 1024 * 1024,
-      env: { ...env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1" },
+      env: {
+        ...env,
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_OPTIONAL_LOCKS: "0",
+        GIT_NO_REPLACE_OBJECTS: "1",
+        GIT_NO_LAZY_FETCH: "1",
+        ...extra,
+      },
     });
     if (result.stderr && !args.includes("fetch") && !args.includes("remove")) throw new Error("Git reported a warning");
     return result.stdout.replace(/\n$/u, "");
@@ -83,7 +112,165 @@ function commands(signal: AbortSignal) {
   return { git, invoke };
 }
 
-type Git = ReturnType<typeof commands>["git"];
+export type Git = ReturnType<typeof commands>["git"];
+
+export function inspect(signal: AbortSignal) {
+  return commands(signal).git;
+}
+
+const paths = ["--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z"];
+
+export async function readCommits(git: Git, main: string, prefixes: Set<string>) {
+  if (!prefixes.size) return [];
+  const names = await git(
+    main,
+    "log",
+    "--no-walk=unsorted",
+    "--format=%x00%H %P",
+    "--root",
+    ...paths,
+    ...prefixes,
+    "--",
+  ).catch(() => {
+    throw new Error(`Verify the recorded commits ${[...prefixes].slice(0, 4).join(", ")} still resolve in ${main}.`);
+  });
+  return names
+    .slice(1)
+    .split("\0\0")
+    .map((entry) => {
+      const [header, ...files] = entry.replace("\0\n", "\0").split("\0");
+      const [hash, ...parents] = header.split(" ");
+      return { hash, parents: parents.join(" "), files: new Set(files.filter(Boolean)) };
+    });
+}
+
+export async function checkoutFiles(git: Git, { main, base, tip }: Pick<Checkout, "main" | "base" | "tip">) {
+  return (await git(main, "diff", ...paths, base, tip, "--")).split("\0");
+}
+
+export async function destination(git: Git, dir: string) {
+  const list = (await git(dir, "worktree", "list", "--porcelain", "-z")).split("\0");
+  const main = list[0].slice("worktree ".length);
+  const branch = list[2]?.match(/^branch refs\/heads\/(.+)$/u)?.[1];
+  if (!branch || !path.isAbsolute(main)) throw new Error(`Verify the main checkout and target for ${dir}.`);
+  const ref = `refs/heads/${branch}`;
+  if (branch !== "main" && branch !== "master" && (await git(main, "branch", "--list", "main", "master")))
+    throw new Error(`Verify the integration target in ${main}; the main checkout is on ${branch}.`);
+  const upstream = await git(main, "for-each-ref", "--format=%(upstream)", ref);
+  if (upstream) return { main, branch, list, refs: [ref, upstream] };
+  const remote = await git(main, "remote");
+  if (!remote) return { main, branch, list, refs: [ref] };
+  const origin = `refs/remotes/origin/${branch}`;
+  if (!remote.split("\n").includes("origin") || !(await git(main, "for-each-ref", "--format=%(objectname)", origin)))
+    throw new Error(`Verify the integration branch and refresh ${origin} in ${main}.`);
+  return { main, branch, list, refs: [origin] };
+}
+
+type Landing = { tips: string[]; bases?: Map<string, string> };
+
+async function unchanged(git: Git, dir: string, target: string, { tip, base }: { tip: string; base?: string }) {
+  const tree = await git(dir, "rev-parse", "--verify", `${target}^{tree}`);
+  try {
+    const options = base ? [`--merge-base=${base}`] : [];
+    return (await git(dir, "merge-tree", "--write-tree", "--no-messages", ...options, target, tip)) === tree;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === 1) return false;
+    throw error;
+  }
+}
+
+async function integrated(signal: AbortSignal, dir: string, target: string, { tips: revisions, bases }: Landing) {
+  const git = inspect(signal);
+  if (!(await git(dir, "rev-list", "--max-count=1", ...revisions, `^${target}`, "--"))) return true;
+  const tips = (await git(dir, "merge-base", "--independent", ...revisions)).split("\n");
+  const objects = await git(dir, "rev-parse", "--path-format=absolute", "--git-path", "objects");
+  const format = await git(dir, "rev-parse", "--show-object-format");
+  const isolated = commands(signal, {
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_ATTR_NOSYSTEM: "1",
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(objects),
+  }).git;
+  const tmp = await mkdtemp(path.join(tmpdir(), "done-merge-"));
+  try {
+    await isolated(
+      tmp,
+      "init",
+      "--bare",
+      "--quiet",
+      "--template=",
+      "--initial-branch=done",
+      `--object-format=${format}`,
+    );
+    const merged = await Array.fromAsync(tips, async (tip) => {
+      const change = { tip, base: bases?.get(tip) };
+      if (await unchanged(isolated, tmp, target, change)) return true;
+      const log = await isolated(
+        tmp,
+        "log",
+        "--right-only",
+        "--cherry-mark",
+        "--format=%m%H",
+        `${tip}...${target}`,
+        "--",
+      );
+      const matches = log.split("\n").filter((line) => line.startsWith("="));
+      const ancestors = await Array.fromAsync(matches, (line) => unchanged(isolated, tmp, line.slice(1), change));
+      return ancestors.some(Boolean);
+    });
+    return merged.every(Boolean);
+  } finally {
+    await rm(tmp, { force: true, recursive: true });
+  }
+}
+
+export async function verifyLanding(signal: AbortSignal, dir: string, ref: string, landing: Landing) {
+  const git = inspect(signal);
+  const revisions = landing.tips;
+  const resolve = () =>
+    git(dir, "rev-parse", "--verify", `${ref}^{commit}`).catch(() => {
+      throw new Error(`Verify ${ref} exists in ${dir} and refresh the ref if necessary.`);
+    });
+  const target = await resolve();
+  const proved = await integrated(signal, dir, target, landing).catch(() => {
+    throw new Error(`Git could not compare ${revisions[0]} to ${ref} in ${dir}. Check the commit objects and history.`);
+  });
+  if (!proved)
+    throw new Error(
+      `Verify ${revisions[0]}${revisions.length > 1 ? " and the other session commits" : ""} landed on ${ref} in ${dir}. Integrate or refresh the ref before retrying.`,
+    );
+  if ((await resolve()) !== target) throw new Error(`${ref} moved in ${dir}. Recheck delivery before retrying.`);
+}
+
+export async function verifyFiles(signal: AbortSignal, dir: string, targets: string[], files: Map<string, boolean>) {
+  const git = inspect(signal);
+  const names = [...files.keys()];
+  await Array.fromAsync({ length: Math.ceil(names.length / 32) }, async (_, i) => {
+    const batch = names.slice(i * 32, (i + 1) * 32);
+    const index = await git(dir, "--literal-pathspecs", "ls-files", "-v", "-z", "--", ...batch);
+    if (index.split("\0").some((line) => line && !line.startsWith("H ")))
+      throw new Error(`Review hidden or conflicted index entries for the session's files in ${dir}.`);
+    const pending = batch.filter((file) => files.get(file));
+    if (!pending.length) return;
+    const args = ["--", ...pending];
+    const dirty = await git(
+      dir,
+      "--literal-pathspecs",
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--untracked-files=all",
+      ...args,
+    );
+    if (dirty) throw new Error(`Review and finish the changes to ${dirty.split("\0")[0].slice(3)} in ${dir}.`);
+    await Promise.all(
+      targets.map(async (ref) => {
+        const diff = await git(dir, "--literal-pathspecs", "diff", ...paths, ref, "HEAD", ...args);
+        if (diff) await verifyLanding(signal, dir, ref, { tips: ["HEAD"] });
+      }),
+    );
+  });
+}
 
 async function refs(git: Git, { main, dir, branch }: Creation) {
   const list = (await git(main, "worktree", "list", "--porcelain", "-z")).split("\0\0");
@@ -154,7 +341,7 @@ function unused(dir: string) {
   }
 }
 
-async function check(git: Git, tree: Checkout) {
+export async function verifyCheckout(git: Git, tree: Checkout) {
   const { main, dir, branch, tip, base } = tree;
   requireProof(tip !== base, "no verified session commit");
   requireProof(identity(tree) === tree.identity, "checkout replaced");
@@ -177,8 +364,13 @@ async function check(git: Git, tree: Checkout) {
     "hidden index state",
   );
   await git(main, "merge-base", "--is-ancestor", base, tip);
-  await git(main, "merge-base", "--is-ancestor", tip, current.retained);
   return current.retained;
+}
+
+export async function removable(git: Git, tree: Checkout) {
+  const retained = await verifyCheckout(git, tree);
+  await git(tree.main, "merge-base", "--is-ancestor", tree.tip, retained);
+  return retained;
 }
 
 type Guard = () => void | Promise<void>;
@@ -211,11 +403,11 @@ export async function remove(tree: Checkout, guard: Guard, signal: AbortSignal) 
   const { git, invoke } = commands(signal);
   const { main, dir, branch, tip } = tree;
   await guard();
-  const retained = await check(git, tree);
+  const retained = await removable(git, tree);
   await refresh(git, tree, retained, guard);
   await guard();
   await invoke(main, landed, [dir, retained]);
-  requireProof((await check(git, tree)) === retained, "target changed after landing check");
+  requireProof((await removable(git, tree)) === retained, "target changed after landing check");
   await clean(git, dir);
   unused(dir);
   await guard();

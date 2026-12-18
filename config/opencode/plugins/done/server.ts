@@ -5,10 +5,11 @@ import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Deferred, Effect, Option, Schedule, Scope, Stream } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { located } from "../mail/store.ts";
+import { delivery } from "./delivery.ts";
 import { choice, type Choice, closes, form, Input } from "./offer.ts";
-import { resources, track } from "./resources.ts";
+import { track } from "./resources.ts";
 import { binding, type Offer, settle } from "./settle.ts";
-import { cleanupNote, confirmed, ineligible, members, valid } from "./state.ts";
+import { cleanupNote, confirmed, ineligible, valid } from "./state.ts";
 
 type Forms = SessionApi<unknown>["form"];
 type Entry = Offer & {
@@ -45,16 +46,18 @@ const queue = (ctx: Plugin.Context, file: string, pending: Pending) =>
     const attached = yield* binding(ctx, sessionID).pipe(
       Effect.mapError(() => new Tool.Error({ message: "Could not check the session's artifact." })),
     );
-    const tree = members(file, sessionID, busy);
-    if (!tree.some((member) => member.id === sessionID && member.busy === busy) || tree.some((member) => member.active))
-      return yield* new Tool.Error({
-        message: "Done must wait. Finish active jobs and lanes and handle pending input first.",
-      });
-    const { candidates, notes } = yield* resources(ctx, sessionID, tree);
     const cleanup =
       input.recommend === "closed" && forms(ctx.session) ? yield* consent(ctx.session.form, file, context) : undefined;
+    const { tree, plan, notes } = yield* delivery({
+      ctx,
+      file,
+      session,
+      busy,
+      requestCleanup: input.recommend === "cleanup",
+      confirmed: !!cleanup,
+    });
     if (pending.has(sessionID)) return yield* new Tool.Error({ message: "Done is already pending." });
-    pending.set(sessionID, { context, input, busy, binding: attached, tree, candidates, cleanup });
+    pending.set(sessionID, { context, input, busy, binding: attached, tree, plan, cleanup });
     const action = cleanup
       ? "Cleanup confirmed. Queued to close at idle without another offer."
       : "Queued a Finished form.";
@@ -90,6 +93,28 @@ const watch = (ctx: Plugin.Context, pending: Pending) =>
       Effect.forkScoped({ startImmediately: true }),
     );
 
+const withheld = Effect.fn("done.withheld")(function* (
+  ctx: Plugin.Context,
+  file: string,
+  entry: Entry,
+  background: boolean,
+) {
+  if (background) return "Done withheld: work or input is pending. Finish it before offering again.";
+  const session = yield* ctx.session.get({ sessionID: entry.context.sessionID });
+  if (ineligible(session)) return "Done withheld: session status changed.";
+  return yield* delivery(
+    {
+      ctx,
+      file,
+      session,
+      busy: entry.busy,
+      requestCleanup: entry.input.recommend === "cleanup",
+      confirmed: !!entry.cleanup,
+    },
+    entry.plan,
+  ).pipe(Effect.match({ onFailure: (error) => error.message, onSuccess: () => undefined }));
+});
+
 const open = Effect.fn("done.open")(function* (
   ctx: Plugin.Context,
   file: string,
@@ -116,11 +141,9 @@ const open = Effect.fn("done.open")(function* (
         metadata: { source: "done", state: "withdrawn", formID: info.id, callID: entry.context.id },
       });
     });
-  if (background || members(file, sessionID, entry.busy).some((member) => member.active))
-    return yield* stopped("Done withheld: work or input is pending. Finish it before offering again.");
-  const session = yield* ctx.session.get({ sessionID });
-  if (!current()) return;
-  if (ineligible(session)) return yield* stopped("Done withheld: session status changed.");
+  const blocked = yield* withheld(ctx, file, entry, background);
+  if (!current() || !(valid(file, entry, false) || valid(file, entry, true))) return;
+  if (blocked) return yield* stopped(blocked);
   const run = { ctx, file, offer: entry, current };
   if (entry.cleanup) {
     yield* ctx.session.wait({ sessionID });
