@@ -1,7 +1,6 @@
 import { Effect } from "effect";
 import { createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { headers } from "../publish/offer.ts";
-import { createCalmTimer, nextBlockingDelay } from "../question/calm.ts";
 import { api as questionApi, type Row as QuestionRow } from "../question/rpc.ts";
 import type { Context } from "./source.ts";
 
@@ -28,7 +27,6 @@ type Scan = {
 const key = (channel: Channel, { sessionID, id }: Ref) => `${channel}\0${sessionID}\0${id}`;
 const needsAttention = (row: QuestionRow) =>
   row.state === "open" && (row.blocking || row.approval || row.terminal !== undefined);
-const waitingToBlock = (row: QuestionRow) => row.state === "open" && row.wait && !row.blocking;
 
 export function formKind(form: Ref) {
   const kind = form.metadata?.kind;
@@ -127,10 +125,7 @@ function settleScan(scan: Scan, sessionID: string) {
 
 function watchLedger({ client, data }: Context, loading: Promise<void>) {
   const [owners, setOwners] = createSignal<readonly LedgerOwner[]>();
-  const sessionOf = (id: string) => data.session.get?.(id);
   let controller: AbortController | undefined;
-  let waiting: QuestionRow[] = [];
-  let waitingRoots = new Set<string>();
 
   const load = async (): Promise<void> => {
     controller?.abort();
@@ -145,9 +140,6 @@ function watchLedger({ client, data }: Context, loading: Promise<void>) {
         loading,
       ]);
       if (current.signal.aborted || !result) return;
-      waiting = result.questions.filter(waitingToBlock);
-      waitingRoots = new Set(waiting.map((row) => row.root ?? data.session.root(row.asker)));
-      calm.arm(nextBlockingDelay(sessionOf, waiting));
       setOwners(
         result.questions
           .filter(needsAttention)
@@ -158,18 +150,10 @@ function watchLedger({ client, data }: Context, loading: Promise<void>) {
     }
   };
 
-  const calm = createCalmTimer(() => void load());
-  const onExecutionEnd = (sessionID: string) => {
-    if (!waitingRoots.has(data.session.root(sessionID))) return;
-    calm.arm(nextBlockingDelay(sessionOf, waiting), true);
-  };
-
   return {
     owners,
     load,
-    onExecutionEnd,
     stop() {
-      calm.stop();
       controller?.abort();
     },
   };
@@ -227,7 +211,6 @@ export function pending(context: Context, loading: Promise<void>) {
     });
   };
   const settle = ({ data: event }: { data: { sessionID: string } }) => {
-    ledger.onExecutionEnd(event.sessionID);
     const affected = (owner?: Owner) => owner?.sessionID === event.sessionID && owner.channel === "permission";
     if (scan) settleScan(scan, event.sessionID);
     const known = untrack(requests);

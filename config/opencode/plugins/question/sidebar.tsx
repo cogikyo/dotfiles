@@ -1,12 +1,14 @@
 import type { Plugin } from "@opencode/plugin/tui";
 import { TextAttributes, type RGBA } from "@opentui/core";
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { mix } from "../statusline/working.tsx";
 import type { Group, LiveStore } from "./live.ts";
 import type { Row } from "./rpc.ts";
 
 export type Context = Plugin.Context;
 
 export const bold = TextAttributes.BOLD;
+export const secondary = (theme: Context["theme"]) => mix(theme.text.muted, theme.text.base, 0.25);
 const underline = TextAttributes.UNDERLINE;
 const railChars = {
   vertical: "┃",
@@ -25,7 +27,7 @@ const railChars = {
 export function urgencyCue(row: Row, theme: Context["theme"]) {
   if (row.blocking) return { text: "● Blocking", fg: theme.text.feedback.warning.base };
   if (row.wait) return { text: "◐ Required", fg: theme.text.base };
-  return { text: "○ Optional", fg: theme.text.muted };
+  return { text: "○ Optional", fg: secondary(theme) };
 }
 
 export function Rail(props: { borderColor: RGBA; backgroundColor: RGBA; children: JSX.Element }) {
@@ -59,7 +61,7 @@ export function Action(props: {
   const color = () => {
     if (props.disabled) return theme().text.muted;
     if (over() || props.primary) return props.tone ?? theme().text.action.primary.selected;
-    if (props.quiet) return theme().text.muted;
+    if (props.quiet) return secondary(theme());
     return props.tone ?? theme().text.base;
   };
   const attrs = () => {
@@ -99,14 +101,15 @@ function SidebarRow(props: { context: Context; store: LiveStore; sessionID: stri
   const theme = () => props.context.theme;
   const selected = () => props.store.active(props.sessionID).row?.id === props.row.id;
   const cue = () => urgencyCue(props.row, theme());
-  const prefix = () => `${props.indent ? "  " : ""}${selected() ? "›" : " "} ${props.row.header}`;
+  const mark = () => (props.store.open(props.sessionID).length === 1 ? "?" : selected() ? "›" : " ");
 
   return (
     <box flexDirection="row" gap={1}>
       <Action
         context={props.context}
         primary={selected()}
-        label={prefix()}
+        tone={selected() ? theme().hue.accent[200] : undefined}
+        label={`${props.indent ? "  " : ""}${mark()} ${props.row.header}`}
         run={() => props.store.select(props.sessionID, props.row.id)}
       />
       <box flexGrow={1} />
@@ -128,11 +131,10 @@ function SidebarRow(props: { context: Context; store: LiveStore; sessionID: stri
 }
 
 function SidebarGroup(props: { context: Context; store: LiveStore; sessionID: string; group: Group }) {
-  const muted = () => props.context.theme.text.muted;
   return (
     <box flexDirection="column" flexShrink={0}>
       <Show when={props.group.child}>
-        <text fg={muted()} wrapMode="none">
+        <text fg={secondary(props.context.theme)} wrapMode="none">
           {`↳ ${props.group.title}`}
         </text>
       </Show>
@@ -163,20 +165,15 @@ export function Pager(props: { context: Context; store: LiveStore; sessionID: st
     if (next) props.store.select(props.sessionID, next.id);
   };
   return (
-    <box flexDirection="row" gap={1} flexShrink={0}>
-      <text fg={theme().hue.accent[200]} attributes={bold} wrapMode="none">
-        ?
-      </text>
-      <Show when={list().length > 1}>
+    <Show when={list().length > 1}>
+      <box flexDirection="row" gap={1} flexShrink={0}>
         <Action context={props.context} label="‹" run={() => move(-1)} />
-      </Show>
-      <text fg={theme().text.base} wrapMode="none">
-        {`${Math.max(1, index() + 1)} of ${Math.max(1, list().length)}`}
-      </text>
-      <Show when={list().length > 1}>
+        <text fg={theme().text.base} wrapMode="none">
+          {`${index() + 1} of ${list().length}`}
+        </text>
         <Action context={props.context} label="›" run={() => move(1)} />
-      </Show>
-    </box>
+      </box>
+    </Show>
   );
 }
 
@@ -221,14 +218,16 @@ export function SidebarQuestions(props: { context: Context; store: LiveStore; se
   return (
     <Show when={open().length}>
       <box flexDirection="column" flexShrink={0}>
-        <box flexDirection="row" gap={1}>
-          <text fg={theme().hue.accent[200]} attributes={bold} wrapMode="none">
-            ?
-          </text>
-          <text fg={theme().text.muted} wrapMode="none">
-            {String(open().length)}
-          </text>
-        </box>
+        <Show when={open().length > 1}>
+          <box flexDirection="row" gap={1}>
+            <text fg={theme().hue.accent[200]} attributes={bold} wrapMode="none">
+              ?
+            </text>
+            <text fg={secondary(theme())} wrapMode="none">
+              {String(open().length)}
+            </text>
+          </box>
+        </Show>
         <For each={groups()}>
           {(group) => (
             <SidebarGroup context={props.context} store={props.store} sessionID={props.sessionID} group={group} />

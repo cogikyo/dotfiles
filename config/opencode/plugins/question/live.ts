@@ -2,7 +2,6 @@ import type { Plugin } from "@opencode/plugin/tui";
 import { Option, Schema } from "effect";
 import { batch } from "solid-js";
 import { createStore, reconcile, type SetStoreFunction } from "solid-js/store";
-import { createCalmTimer, nextBlockingDelay } from "./calm.ts";
 import { api, Lost, type Row } from "./rpc.ts";
 
 type Context = Plugin.Context;
@@ -19,13 +18,13 @@ export type Group = {
 };
 
 export type Receipt =
-  | { readonly kind: "settled"; readonly row: Row }
+  | { readonly kind: "closed"; readonly row: Row }
   | { readonly kind: "lost"; readonly row: Row; readonly lost: Lost; readonly winner: string }
   | { readonly kind: "gone"; readonly id: string; readonly header: string };
 
 type TreeState = {
   rows: Row[];
-  selectedID?: string;
+  selection?: { id: string; manual: boolean; picked: string[] };
   receipt?: Receipt;
 };
 
@@ -43,15 +42,6 @@ export function winnerLabel(context: Context, by: string, via?: string) {
   if (!by) return "answered elsewhere";
   const session = context.data.session.get(by);
   return session?.title?.trim() || "another session";
-}
-
-export function formatOutcome(settled: NonNullable<Row["settled"]> | Lost, state: Row["state"]) {
-  if (state === "closed") return settled.why ? `Dismissed (${settled.why})` : "Dismissed";
-  const parts = [...(settled.choices ?? []), ...(settled.text ? [settled.text] : [])];
-  if ("images" in settled && settled.images) {
-    parts.push(`${settled.images} image${settled.images === 1 ? "" : "s"}`);
-  }
-  return parts.length ? `Answered: ${parts.join(", ")}` : "Answered";
 }
 
 export function groupRows(rows: readonly Row[], root: string): Group[] {
@@ -78,28 +68,48 @@ export function flatOpen(rows: readonly Row[], root: string): Row[] {
   return groupRows(rows, root).flatMap((group) => group.rows);
 }
 
-function nextReceipt(prev: TreeState | undefined, selected: Row | undefined): Receipt | undefined {
-  if (prev?.receipt?.kind === "gone") return prev.receipt;
-  if (prev?.receipt?.kind === "lost" && selected?.state !== "open") return prev.receipt;
-  if (selected && selected.state !== "open") return { kind: "settled", row: selected };
-  return undefined;
+function nextReceipt(prev: Receipt | undefined, selected: Row | undefined, incoming: Row[]): Receipt | undefined {
+  if (prev?.kind === "gone" || (prev?.kind === "lost" && selected?.state !== "open")) return prev;
+  if (selected?.state === "closed") return { kind: "closed", row: selected };
+  if (prev?.kind !== "closed" || selected?.state === "answered") return;
+  return incoming.some((row) => row.id === prev.row.id && row.state === "closed") ? prev : undefined;
 }
 
-function mergeSelection(prev: TreeState | undefined, incoming: Row[], root: string) {
-  const selected = prev?.selectedID ? incoming.find((row) => row.id === prev.selectedID) : undefined;
-  const receipt = nextReceipt(prev, selected);
-  const fallback = receipt ? prev?.selectedID : flatOpen(incoming, root)[0]?.id;
-  return { selectedID: selected?.id ?? fallback, receipt };
+function leading(rows: readonly Row[]) {
+  if (rows.some((row) => row.blocking)) return rows.filter((row) => row.blocking);
+  if (rows.some((row) => row.wait)) return rows.filter((row) => row.wait);
+  return rows;
+}
+
+function mergeSelection(prev: TreeState, incoming: Row[], root: string) {
+  const { selection } = prev;
+  const selected = incoming.find((row) => row.id === selection?.id);
+  const receipt = nextReceipt(prev.receipt, selected, incoming);
+  if (receipt?.kind === "lost" || (selected?.state === "open" && (selection?.manual || selection?.picked.length))) {
+    return { selection, receipt };
+  }
+  const candidates = leading(flatOpen(incoming, root));
+  if (candidates.some((row) => row.id === selection?.id)) return { selection, receipt };
+  const before = flatOpen(prev.rows, root);
+  const index = before.findIndex((row) => row.id === selection?.id);
+  const next = pickNextOpen(before, index, candidates);
+  return { selection: next && { id: next.id, manual: false, picked: [] }, receipt };
+}
+
+function selectRow(tree: TreeState, root: string, id?: string) {
+  const current = tree.selection;
+  if (id) return { id, manual: true, picked: current?.id === id ? current.picked : [] };
+  if (activeFromTree(tree).row) return current;
+  const first = leading(flatOpen(tree.rows, root))[0];
+  return first && { id: first.id, manual: false, picked: [] };
 }
 
 type StoreEnv = {
   readonly context: Context;
   readonly rpc: ReturnType<typeof rpcClient>;
-  readonly trees: Record<string, TreeState>;
   readonly setTrees: SetStoreFunction<Record<string, TreeState>>;
-  readonly inFlight: Set<string>;
   readonly load: (root: string) => Promise<void>;
-  readonly splice: (root: string, updated: Row) => { readonly rows: Row[]; readonly superseded: boolean };
+  readonly splice: (root: string, updated: Row) => void;
   readonly rootOf: (sessionID: string) => string;
 };
 
@@ -112,13 +122,13 @@ function reportActionError(env: StoreEnv, root: string, row: Row, error: unknown
   const shaped = Option.getOrUndefined(decodeRpcError(error));
   if (shaped?.type === "lost" && isLost(shaped.data)) {
     const winner = winnerLabel(env.context, shaped.data.by, shaped.data.via);
-    env.setTrees(root, "selectedID", row.id);
+    env.setTrees(root, "selection", { id: row.id, manual: false, picked: [] });
     env.setTrees(root, "receipt", { kind: "lost", row, lost: shaped.data, winner });
     void env.load(root);
     return;
   }
   if (shaped?.type === "gone") {
-    env.setTrees(root, "selectedID", undefined);
+    env.setTrees(root, "selection", undefined);
     env.setTrees(root, "receipt", { kind: "gone", id: row.id, header: row.header });
     void env.load(root);
     return;
@@ -139,121 +149,52 @@ function pickNextOpen(beforeOpen: readonly Row[], beforeIndex: number, remaining
 
 function createActions(env: StoreEnv) {
   let lastActionAt = 0;
+  const [busy, setBusy] = createStore<Record<string, true | undefined>>({});
 
   const guardTap = (id: string) => {
     const now = Date.now();
-    if (env.inFlight.has(id) || now - lastActionAt < TAP_GUARD_MS) return false;
+    if (busy[id] || now - lastActionAt < TAP_GUARD_MS) return false;
     lastActionAt = now;
-    env.inFlight.add(id);
+    setBusy(id, true);
     return true;
   };
 
-  const answer = async (sessionID: string, row: Row, choices: readonly string[]) => {
-    if (row.state !== "open" || !choices.length || !guardTap(row.id)) return;
+  const update = async (
+    sessionID: string,
+    row: Row,
+    action: "answer" | "close" | "reopen",
+    choices?: readonly string[],
+  ) => {
+    if (row.state !== (action === "reopen" ? "closed" : "open") || !guardTap(row.id)) return;
     const root = env.rootOf(sessionID);
-    const beforeOpen = flatOpen(env.trees[root]?.rows ?? [], root);
-    const beforeIndex = beforeOpen.findIndex((item) => item.id === row.id);
     try {
-      const { question } = await env.rpc.answer(
-        { id: row.id, session: row.asker, choices: [...choices], via: "tui" },
+      const { question } = await env.rpc[action](
+        { id: row.id, session: row.asker, via: "tui", ...(choices && { choices: [...choices] }) },
         locationOf(env.context, root),
       );
-      let superseded = false;
-      batch(() => {
-        const applied = env.splice(root, question);
-        superseded = applied.superseded;
-        const after = pickNextOpen(beforeOpen, beforeIndex, flatOpen(applied.rows, root));
-        env.setTrees(root, "selectedID", after ? after.id : question.id);
-        env.setTrees(root, "receipt", after ? undefined : { kind: "settled", row: question });
-      });
-      if (superseded) void env.load(root);
+      env.splice(root, question);
     } catch (error) {
       reportActionError(env, root, row, error);
     } finally {
-      env.inFlight.delete(row.id);
+      setBusy(row.id, undefined);
     }
   };
 
-  const dismiss = async (sessionID: string, row: Row) => {
-    if (row.state !== "open" || !guardTap(row.id)) return;
-    const root = env.rootOf(sessionID);
-    try {
-      const { question } = await env.rpc.close(
-        { id: row.id, session: row.asker, via: "tui" },
-        locationOf(env.context, root),
-      );
-      let superseded = false;
-      batch(() => {
-        superseded = env.splice(root, question).superseded;
-        env.setTrees(root, "selectedID", question.id);
-        env.setTrees(root, "receipt", { kind: "settled", row: question });
-      });
-      if (superseded) void env.load(root);
-    } catch (error) {
-      reportActionError(env, root, row, error);
-    } finally {
-      env.inFlight.delete(row.id);
-    }
+  return {
+    busy: (id: string) => !!busy[id],
+    answer: async (sessionID: string, row: Row, choices: readonly string[]) => {
+      if (choices.length) await update(sessionID, row, "answer", choices);
+    },
+    dismiss: (sessionID: string, row: Row) => update(sessionID, row, "close"),
+    reopen: (sessionID: string, row: Row) => update(sessionID, row, "reopen"),
   };
-
-  const reopen = async (sessionID: string, row: Row) => {
-    if (row.state !== "closed" || !guardTap(row.id)) return;
-    const root = env.rootOf(sessionID);
-    try {
-      const { question } = await env.rpc.reopen(
-        { id: row.id, session: row.asker, via: "tui" },
-        locationOf(env.context, root),
-      );
-      let superseded = false;
-      batch(() => {
-        superseded = env.splice(root, question).superseded;
-        env.setTrees(root, "selectedID", question.id);
-        env.setTrees(root, "receipt", undefined);
-      });
-      if (superseded) void env.load(root);
-    } catch (error) {
-      reportActionError(env, root, row, error);
-    } finally {
-      env.inFlight.delete(row.id);
-    }
-  };
-
-  return { answer, dismiss, reopen };
-}
-
-function createPoller(context: Context, onDue: (root: string) => void) {
-  const timers = new Map<string, ReturnType<typeof createCalmTimer>>();
-
-  const schedule = (root: string, rows: readonly Row[], preserveEarlier = false) => {
-    const delay = nextBlockingDelay((id) => context.data.session.get?.(id), rows);
-    if (delay === undefined) {
-      timers.get(root)?.stop();
-      timers.delete(root);
-      return;
-    }
-    let timer = timers.get(root);
-    if (!timer) {
-      timer = createCalmTimer(() => onDue(root));
-      timers.set(root, timer);
-    }
-    timer.arm(delay, preserveEarlier);
-  };
-
-  const clear = () => {
-    for (const timer of timers.values()) timer.stop();
-    timers.clear();
-  };
-
-  return { schedule, clear };
 }
 
 function watchEvents(input: {
   readonly context: Context;
   readonly rpc: ReturnType<typeof rpcClient>;
   readonly asked: ReadonlySet<string>;
-  readonly trees: Record<string, TreeState>;
   readonly load: (root: string) => Promise<void>;
-  readonly schedule: (root: string, rows: readonly Row[], preserveEarlier?: boolean) => void;
 }) {
   const stop = new AbortController();
 
@@ -276,18 +217,9 @@ function watchEvents(input: {
     for (const root of input.asked) void input.load(root);
   };
 
-  const onIdle = ({ data }: { readonly data: { readonly sessionID: string } }) => {
-    const root = input.context.data.session.root(data.sessionID);
-    const list = input.asked.has(root) ? (input.trees[root]?.rows ?? []) : [];
-    if (list.some((row) => row.state === "open" && row.wait && !row.blocking)) input.schedule(root, list, true);
-  };
-
   const offs = [
     input.context.data.on("server.connected", reloadAll),
     input.context.data.on("plugin.updated", reloadAll),
-    input.context.data.on("session.execution.succeeded", onIdle),
-    input.context.data.on("session.execution.failed", onIdle),
-    input.context.data.on("session.execution.interrupted", onIdle),
   ];
 
   void follow();
@@ -300,13 +232,11 @@ function watchEvents(input: {
   };
 }
 
-function activeFromTree(tree: TreeState | undefined, root: string): { readonly row?: Row; readonly receipt?: Receipt } {
+function activeFromTree(tree: TreeState | undefined): { readonly row?: Row; readonly receipt?: Receipt } {
   if (!tree) return {};
-  if (tree.receipt) return { receipt: tree.receipt };
-  const found = tree.selectedID ? tree.rows.find((row) => row.id === tree.selectedID) : undefined;
-  if (found) return found.state === "open" ? { row: found } : { receipt: { kind: "settled", row: found } };
-  const first = flatOpen(tree.rows, root)[0];
-  return first ? { row: first } : {};
+  if (tree.receipt && tree.receipt.kind !== "closed") return { receipt: tree.receipt };
+  const row = tree.rows.find((item) => item.id === tree.selection?.id && item.state === "open");
+  return { row, receipt: tree.receipt };
 }
 
 function reportLoadError(context: Context, failures: Set<string>, error: unknown) {
@@ -331,10 +261,11 @@ function applyLoaded(
   incoming: Row[],
 ) {
   batch(() => {
-    if (!trees[root]) setTrees(root, { rows: [] });
-    const next = mergeSelection(trees[root], incoming, root);
+    const current = trees[root] ?? { rows: [] };
+    if (!trees[root]) setTrees(root, current);
+    const next = mergeSelection(current, incoming, root);
     setTrees(root, "rows", reconcile(incoming, { key: "id" }));
-    setTrees(root, "selectedID", next.selectedID);
+    setTrees(root, "selection", next.selection);
     setTrees(root, "receipt", next.receipt);
   });
 }
@@ -345,7 +276,6 @@ export function live(context: Context) {
   const asked = new Set<string>();
   const tickets = new Map<string, number>();
   const loading = new Map<string, number>();
-  const inFlight = new Set<string>();
   const failures = new Set<string>();
 
   const nextTicket = (root: string) => {
@@ -363,7 +293,6 @@ export function live(context: Context) {
       failures.clear();
       const incoming = [...result.questions];
       applyLoaded(setTrees, trees, root, incoming);
-      poller.schedule(root, incoming);
     } catch (error) {
       if (tickets.get(root) !== ticket || watcher.signal.aborted) return;
       reportLoadError(context, failures, error);
@@ -372,10 +301,7 @@ export function live(context: Context) {
     }
   };
 
-  const poller = createPoller(context, (root) => {
-    if (asked.has(root)) void load(root);
-  });
-  const watcher = watchEvents({ context, rpc, asked, trees, load, schedule: poller.schedule });
+  const watcher = watchEvents({ context, rpc, asked, load });
 
   const rootOf = (sessionID: string) => {
     const root = context.data.session.root(sessionID);
@@ -389,36 +315,42 @@ export function live(context: Context) {
   const splice = (root: string, updated: Row) => {
     const superseded = loading.has(root);
     nextTicket(root);
-    if (!trees[root]) setTrees(root, { rows: [] });
     const next = replaceRow(trees[root]?.rows ?? [], updated);
-    setTrees(root, "rows", reconcile(next, { key: "id" }));
-    poller.schedule(root, next);
-    return { rows: next, superseded };
+    batch(() => {
+      applyLoaded(setTrees, trees, root, next);
+      if (updated.state === "open") {
+        setTrees(root, "selection", { id: updated.id, manual: true, picked: [] });
+        setTrees(root, "receipt", undefined);
+      }
+    });
+    if (superseded) void load(root);
   };
 
-  const actions = createActions({ context, rpc, trees, setTrees, inFlight, load, splice, rootOf });
+  const actions = createActions({ context, rpc, setTrees, load, splice, rootOf });
 
-  const select = (sessionID: string, id: string | undefined) => {
+  const select = (sessionID: string, id?: string) => {
     const root = rootOf(sessionID);
-    if (!trees[root]) setTrees(root, { rows: [] });
-    batch(() => {
-      setTrees(root, "selectedID", id);
-      setTrees(root, "receipt", undefined);
-    });
+    const tree = trees[root];
+    if (tree) setTrees(root, { selection: selectRow(tree, root, id), receipt: undefined });
   };
 
   return {
     rows: (sessionID: string) => trees[rootOf(sessionID)]?.rows ?? [],
     groups: (sessionID: string) => groupRows(trees[rootOf(sessionID)]?.rows ?? [], rootOf(sessionID)),
     open: (sessionID: string) => flatOpen(trees[rootOf(sessionID)]?.rows ?? [], rootOf(sessionID)),
-    active: (sessionID: string) => activeFromTree(trees[rootOf(sessionID)], rootOf(sessionID)),
+    active: (sessionID: string) => activeFromTree(trees[rootOf(sessionID)]),
+    picked: (sessionID: string) => trees[rootOf(sessionID)]?.selection?.picked ?? [],
+    togglePick: (sessionID: string, id: string, label: string) => {
+      const root = rootOf(sessionID);
+      const current = trees[root]?.selection;
+      if (current?.id !== id) return;
+      const { picked } = current;
+      const next = picked.includes(label) ? picked.filter((item) => item !== label) : [...picked, label];
+      setTrees(root, "selection", { ...current, picked: next });
+    },
     select,
     ...actions,
-    busy: (id: string) => inFlight.has(id),
-    dispose: () => {
-      watcher.stop();
-      poller.clear();
-    },
+    dispose: watcher.stop,
   };
 }
 

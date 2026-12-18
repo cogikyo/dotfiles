@@ -168,9 +168,12 @@ export function reopen(question: Question): Decision {
   return { next: { ...rest, state: "open", reopened: Date.now() }, changed: true };
 }
 
-export function row(question: Question, title: string, blocking: boolean): Row {
+export function row(question: Question, title: string, idle?: "idle" | "blocking"): Row {
   const { call: _call, notices: _notices, settled, ...rest } = question;
-  if (!settled) return { ...rest, title, blocking };
+  if (!settled) {
+    const waiting = question.state === "open" && idle !== undefined;
+    return { ...rest, title, wait: question.wait || waiting, blocking: waiting && idle === "blocking" };
+  }
   const { images, ...shown } = settled;
   return {
     ...rest,

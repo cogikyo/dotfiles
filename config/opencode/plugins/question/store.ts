@@ -73,19 +73,19 @@ const subtree = `
     UNION ALL
     SELECT child.id, tree.top FROM tree JOIN session_v2 AS child ON child.parent_id = tree.id
   )
-  SELECT tree.top AS top FROM tree JOIN session_v2 AS session ON session.id = tree.id
+  SELECT tree.top AS top, MAX(COALESCE(session.time_idle, 0)) AS since
+  FROM tree JOIN session_v2 AS session ON session.id = tree.id
   GROUP BY tree.top
-  HAVING NOT MAX(session.time_busy IS NOT NULL AND (session.time_idle IS NULL OR session.time_busy > session.time_idle))
-    AND MAX(COALESCE(session.time_idle, 0)) <= ?2`;
+  HAVING NOT MAX(session.time_busy IS NOT NULL AND (session.time_idle IS NULL OR session.time_busy > session.time_idle))`;
 
-export function quiet(file: string, askers: readonly string[], settle: number): ReadonlySet<string> {
-  if (!askers.length) return new Set();
-  return new Set(
+export function idleSince(file: string, askers: ReadonlySet<string>): ReadonlyMap<string, number> {
+  if (!askers.size) return new Map();
+  return new Map(
     opened(file, (db) =>
       db
-        .query<{ top: string }, [string, number]>(subtree)
-        .all(JSON.stringify([...new Set(askers)]), Date.now() - settle)
-        .map((row) => row.top),
+        .query<{ top: string; since: number }, [string]>(subtree)
+        .all(JSON.stringify([...askers]))
+        .map(({ top, since }) => [top, since] as const),
     ),
   );
 }

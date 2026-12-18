@@ -52,6 +52,9 @@ const SWEEP = 60_000;
 
 const watched = [
   "session.execution.started",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
   "session.deleted",
   "session.archived",
   "session.renamed",
@@ -307,7 +310,7 @@ function subscribe(ctx: Plugin.Context, core: Service, fail: (what: string, erro
           if (event.type === "session.archived" || event.type === "session.renamed") return core.touched(sessionID);
           if (event.type === "session.metadata.updated")
             return event.data.metadata.closed !== undefined ? core.touched(sessionID) : Promise.resolve();
-          return core.started(sessionID);
+          return core.execution(sessionID, event.type === "session.execution.started");
         };
         void handle().catch((error: unknown) => fail(event.type, error));
       }),
@@ -340,6 +343,7 @@ export default Plugin.define({
 
       let emit = noop;
       const core = service(hostFor(ctx, run), file, (question) => emit(question), fail);
+      yield* Effect.addFinalizer(() => Effect.sync(core.stop));
       const rpc = yield* ctx.rpc.register(api, { typed: report, ...rpcHandlers(core) }).pipe(Effect.orDie);
       emit = (question) =>
         run(rpc.events.emit("changed", { id: question.id, root: question.root }).pipe(Effect.asVoid));

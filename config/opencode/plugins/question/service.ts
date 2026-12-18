@@ -4,11 +4,12 @@ import { DateTime, Schema } from "effect";
 import { flat, plain } from "../mail/mail.ts";
 import { tag } from "../sessions/tags.ts";
 import type { Flow } from "../workflow/state.ts";
+import { deadlines } from "./calm.ts";
 import { flowSnapshot } from "./check.ts";
 import { create, fits, order, row, type Decision, type Notice, type Question, type Refusal } from "./ledger.ts";
 import * as notice from "./notice.ts";
 import { caps, type Ask, type Row, type Scope } from "./rpc.ts";
-import { drop, keep, ledger, orphans, quiet, serial, type Storage, type Upload } from "./store.ts";
+import { drop, keep, ledger, orphans, serial, type Storage, type Upload } from "./store.ts";
 
 export type Info = {
   readonly id: string;
@@ -46,7 +47,6 @@ export type Call = { readonly sessionID: string; readonly messageID: string; rea
 
 export const DAY = 24 * 60 * 60_000;
 const kept = 7 * DAY;
-const calm = 15_000;
 
 const millis = (value: DateTime.Utc | number | undefined) =>
   value === undefined ? undefined : typeof value === "number" ? value : DateTime.toEpochMillis(value);
@@ -70,9 +70,6 @@ export type Settled =
   | { readonly next: Question; readonly changed: boolean; readonly row: Row }
   | { readonly refuse: Refusal }
   | { readonly gone: true };
-
-const blocks = (question: Question, still: ReadonlySet<string>) =>
-  question.state === "open" && question.wait && still.has(question.asker);
 
 const wakes = (question: Question, item: Notice, target: Info) =>
   item.to === question.asker
@@ -104,6 +101,7 @@ const fresh = (question: Question, since?: number) =>
 
 export function service(host: Host, file: string, emit: Emit, fail: Fail) {
   const book = ledger(host.storage);
+  const quiet = deadlines(file, book, emit, fail);
   const parents = new Map<string, string | undefined>();
 
   const find = async (sessionID: string) => {
@@ -137,14 +135,13 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     const live = questions.filter(
       (question) => !closed(infos.get(question.asker)) && !closed(infos.get(question.root)),
     );
-    const waiting = live.filter((question) => question.state === "open" && question.wait).map(({ asker }) => asker);
-    const still = quiet(file, waiting, calm);
+    const idle = quiet.read(live);
     return live.map((question) => {
       const asker = infos.get(question.asker);
       const title = cleanTitle(asker ? sessionLabel(asker) : question.asker, question.asker);
       return {
         question,
-        row: row(question, title, blocks(question, still)),
+        row: row(question, title, idle.get(question.asker)),
         refusals: refusing(infos.get(question.root)),
       };
     });
@@ -286,8 +283,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
       if (!decision.changed) return { ...decision, row: found.row };
       const { next } = decision;
       if (next.state === "answered") await keep(id, images);
-      const still = next.state === "open" && next.wait ? quiet(file, [next.asker], calm) : new Set<string>();
-      const shown = row(next, found.row.title, blocks(next, still));
+      const shown = row(next, found.row.title, quiet.read([next]).get(next.asker));
       return { next: await commit(next), changed: true, row: shown };
     });
 
@@ -360,16 +356,15 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     });
   };
 
-  const started = async (sessionID: string) => {
+  const execution = async (sessionID: string, started: boolean) => {
     const chain = await lineage(sessionID);
     const all = await book.all();
-    await Promise.all(
-      all.map(async (question) => {
-        if (question.notices.some((item) => item.to === sessionID && !item.delivered)) await deliver(question.id);
-        if (question.state === "open" && question.wait && chain.includes(question.asker))
-          await emit(question).catch((error: unknown) => fail("emit changed", error));
-      }),
-    );
+    const open = all.filter((question) => question.state === "open" && chain.includes(question.asker));
+    const pending = started
+      ? all.filter((question) => question.notices.some((item) => item.to === sessionID && !item.delivered))
+      : [];
+    quiet.read(open);
+    await Promise.all([...pending.map((question) => deliver(question.id)), ...open.map(emit)]);
   };
 
   const touched = async (sessionID: string) => {
@@ -414,7 +409,8 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     deliver,
     forget,
     restate,
-    started,
+    execution,
+    stop: quiet.stop,
     touched,
     sweep,
   };

@@ -10,7 +10,7 @@ export const Input = Schema.Struct({
     Schema.Array(Ask)
       .check(Schema.isMinLength(1), Schema.isMaxLength(caps.asks))
       .annotate({
-        description: `Open 1 to ${caps.asks} independent cards per call. Each needs header (≤${caps.header}), text (≤${caps.text}) and context (≤${caps.context}: enough to answer days later without scrolling). Optional: options (≤${caps.options} distinct labels; required for approval and check), multiple, wait (set true up front for a required answer), approval (set true for Cullyn alone to decide), check (ready or verdict for an attended live check; implies wait and approval), reraises (the qst_ ID this one asks again).`,
+        description: `Open 1 to ${caps.asks} independent cards. Use a short sidebar header (≤${caps.header}). Lead text (≤${caps.text}) with one short question, including scope and any risk that could change the answer. Details shows context (≤${caps.context}): one short reason, then specifics to answer days later. Skip repeated introductions. Use short, distinct action labels in options (≤${caps.options}; required for approval and check). Explain trade-offs in description. Optional: multiple, wait (set true up front for a required answer), approval (set true for Cullyn alone to decide), check (ready or verdict for an attended live check; implies wait and approval), reraises (the qst_ ID this one asks again).`,
       }),
   ),
   answer: Schema.optionalKey(
@@ -38,7 +38,7 @@ type Input = typeof Input.Type;
 export const description = [
   "Use `questions` for ordinary asks instead of the legacy `question` form. Non-blocking discussion can stay in chat.",
   "Push, deploy or post approval belongs to `publish` alone, never `question` or `questions`. Keep `done`, `approve`, `terminal` and Park separate.",
-  "`ask` returns IDs at once. Continue independent work. A required wait permits idle immediately once blocked; Blocking appears only after 15 seconds of quiet in the asker's subtree. Answers arrive as notices; do not poll.",
+  "`ask` returns IDs at once. Continue independent work. A required wait permits idle immediately once blocked. Optional applies only during active work. All open cards show Blocking after 15 quiet seconds in the asker's subtree. Answers arrive as notices; do not poll.",
   "Set `approval: true` for Cullyn's approval or required review, including scope and permission decisions without a dedicated tool. Approvals and live checks need selectable `options`. Chat quotes and images do not automatically answer cards or grant approval.",
   "Parents see their children's asks and may answer ordinary ones. First answer wins. Never answer your own card or an approval. A session's answer approves nothing.",
   "Close your own or a descendant's card with a reason when it no longer needs an answer.",
@@ -115,10 +115,7 @@ export function tool(core: Service) {
     const parent = made[0]?.parent;
     return [
       `Asked ${made.map((question) => `${question.id} ("${question.header}")`).join(", ")}.`,
-      "They block nothing: keep working, and end the turn only when nothing else can proceed. Answers arrive as notices.",
-      ...(made.some((question) => question.wait)
-        ? ["Wait questions show as blocking after 15 seconds of quiet in this session and its descendants."]
-        : []),
+      "Continue independent work. Stop when blocked. Answers arrive as notices.",
       ...(parent ? [`Your parent ${parent} sees them now.`] : []),
     ].join(" ");
   };
@@ -198,7 +195,8 @@ export const ListInput = Schema.Struct({
 export const ListOutput = Schema.Struct({ rows: Schema.Array(Row), omitted: Schema.Int, hidden: Schema.Int });
 
 export const listDescription = [
-  "Read the question ledger: open questions with state, wait, blocking, approval, live-check kind and re-raises, plus settled rows when `since` or `state` asks for them.",
+  "Read the question ledger: open questions with state, effective wait, blocking, approval, live-check kind and re-raises, plus settled rows when `since` or `state` asks for them.",
+  "Open cards report wait when required or idle and blocking after 15 quiet seconds in the asker's subtree.",
   "`settled.by` says who answered or closed a row: `user` (Cullyn, with `via`), the asker, or another session.",
   "Rows in other sessions' REFUSALS trees are counted in `hidden`. Read-only.",
 ].join(" ");

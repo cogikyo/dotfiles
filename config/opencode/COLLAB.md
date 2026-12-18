@@ -71,15 +71,19 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Ask here even when the decision sits in another session, but don't duplicate a child's open card.
   - Present a non-blocking design trade-off as a recommendation without asking.
 - **`ask`** takes up to six independent cards per call. Load `recommended` before asking three or more.
-  - Give each decision its own short `header`, question `text` and self-contained `context`.
-  - Name what to review, where to find it and what happens next, even for someone returning days later.
-  - Ask all ready decisions. Hold any that depend on another answer.
-  - Answer the user's own question first and explain the choices.
+  - Answer the user's own question first. Ask all ready decisions and hold any that depend on another answer.
+  - Give each card a short `header` for the sidebar.
+  - Lead `text` with one short question. Include the exact scope and any risk that could change the answer.
+  - Give each option a short, distinct action label. Put trade-offs and when to pick it in `description`.
+  - **Details** opens with `context`. Start with one short reason, then give specifics for someone returning days later.
+  - Say what to review, where to find it and what happens next. Skip repeated introductions.
   - In the closing reply, point to the open card instead of repeating its question.
-  - Put **Run it** first only for non-workflow proposals, and name when another pick wins.
+  - Use **Run it** first only for a non-workflow proposal where the action is clear.
 - **Set `wait: true` up front** for anything work, a proposal or a next step waits on.
   - Include blocking design choices, required reviews and confirmation the user reviewed finished work.
   - `ask` returns IDs immediately. Continue independent approved work, then stop if blocked.
+  - Only active work in the asker's subtree can make a non-required card **Optional**.
+  - All open cards show **Blocking** after 15 quiet seconds. This does not change what you may do.
   - Answers arrive as notices. Don't poll, park or repeat an open ask.
 - **Set `approval: true`** with selectable `options` for every card needing Cullyn's own approval or review.
   - Include scope and permission gates without a dedicated tool, and confirmation of required review.

@@ -165,11 +165,24 @@ For push, deploy or post approval, call [`publish`](#publish) alone with the exa
 Neither `question` nor `questions` can substitute for it, [Workflow](#workflow) consent, [Done](#done), [Approve](#approve), [Terminal](#terminal) or [Park](#parking).
 
 `ask` returns IDs immediately for up to six independent cards per call.
-Give each a `header`, question `text` and enough `context` to answer without the surrounding conversation.
+The sidebar uses `header` to identify each card.
+The composer leads with `text` and short choices, so keep the scope and any decision-critical risk in the question.
+**Details** shows `context` (a short reason first, then specifics) and option descriptions.
+An answer advances to the next open card or clears the dock, even when it came from the phone.
+Dismissal leaves a **Reopen** action. A lost race shows who settled the card.
+
 Collab loads `recommended` before asking three or more.
 Set `wait: true` at creation for required answers and continue independent work.
 Once blocked, you can stop immediately without polling.
-The card shows **Blocking** only after the asking session and its descendants have been quiet for 15 seconds.
+The idle check uses the stored `wait` flag.
+
+`question.list` and `question_list` report the effective `wait` for each open card.
+While the asker or a descendant works, the card is **Required** if the asker set `wait`, otherwise **Optional**.
+When the whole subtree goes idle, all of the asker's open cards become **Required** (`wait: true`).
+After 15 quiet seconds they become **Blocking** (`blocking: true`).
+Resuming work restores the original wait and clears blocking.
+The server emits `question.changed` at execution start, end and the quiet deadline without waking the asker.
+Sessions counts an open card as **Waiting** only for blocking, approval or terminal requests.
 
 Set `approval: true` for Cullyn's approval or required review, including scope and permission decisions without a dedicated tool.
 For attended checks, `check: "ready"` and `check: "verdict"` each imply both approval and wait.

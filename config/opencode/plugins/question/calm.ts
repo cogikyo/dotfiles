@@ -1,63 +1,55 @@
-import type { Row } from "./rpc.ts";
+import type { Question } from "./ledger.ts";
+import { claim, idleSince, type Ledger } from "./store.ts";
 
-export const CALM_MS = 15_500;
-const MIN_DELAY_MS = 500;
+const calm = 15_000;
 
-export type SessionTime = { readonly time?: { readonly idle?: number; readonly busy?: number } };
-
-function rowDelay(sessionOf: (id: string) => SessionTime | undefined, row: Row, now: number) {
-  const time = sessionOf(row.asker)?.time;
-  const idle = time?.idle;
-  const busy = time?.busy;
-  if (idle === undefined || (busy !== undefined && busy > idle)) return CALM_MS;
-  const remaining = idle + CALM_MS - now;
-  return remaining > 0 ? Math.max(MIN_DELAY_MS, remaining) : CALM_MS;
-}
-
-export function nextBlockingDelay(
-  sessionOf: (id: string) => SessionTime | undefined,
-  rows: readonly Row[],
-  now = Date.now(),
+export function deadlines(
+  file: string,
+  book: Ledger,
+  emit: (question: Question) => Promise<void>,
+  fail: (what: string, error: unknown) => void,
 ) {
-  let soonest: number | undefined;
-  for (const row of rows) {
-    if (row.state !== "open" || !row.wait || row.blocking) continue;
-    const delay = rowDelay(sessionOf, row, now);
-    soonest = soonest === undefined ? delay : Math.min(soonest, delay);
-  }
-  return soonest;
-}
-
-export function createCalmTimer(onDue: () => void) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let dueAt: number | undefined;
+  const timers = new Map<string, { since: number; timer: ReturnType<typeof setTimeout> }>();
   let stopped = false;
 
-  const clear = () => {
-    if (timer) clearTimeout(timer);
-    timer = undefined;
-    dueAt = undefined;
+  const elapsed = async (asker: string, since: number) => {
+    const open = (await book.all()).filter((question) => question.asker === asker && question.state === "open");
+    if (stopped || !open.length || read(open).get(asker) !== "blocking") return;
+    if (claim(`blocking/${asker}/${since}`)) await Promise.all(open.map(emit));
   };
 
-  const arm = (delay: number | undefined, preserveEarlier = false) => {
-    if (stopped) return;
-    if (delay === undefined) return clear();
-    const nextDue = Date.now() + delay;
-    if (preserveEarlier && dueAt !== undefined && dueAt <= nextDue) return;
-    clear();
-    dueAt = nextDue;
-    timer = setTimeout(() => {
-      timer = undefined;
-      dueAt = undefined;
-      if (!stopped) onDue();
-    }, delay);
+  const read = (questions: readonly Question[]) => {
+    const askers = new Set(questions.filter((item) => item.state === "open").map((item) => item.asker));
+    const idle = idleSince(file, askers);
+    const states = new Map<string, "idle" | "blocking">();
+    const now = Date.now();
+    for (const asker of askers) {
+      const since = idle.get(asker);
+      const current = timers.get(asker);
+      if (current && current.since !== since) {
+        clearTimeout(current.timer);
+        timers.delete(asker);
+      }
+      if (since === undefined) continue;
+      const delay = since + calm - now;
+      states.set(asker, delay > 0 ? "idle" : "blocking");
+      if (stopped || delay <= 0 || current?.since === since) continue;
+      const timer = setTimeout(() => {
+        timers.delete(asker);
+        void elapsed(asker, since).catch((error: unknown) => fail("blocking", error));
+      }, delay);
+      timer.unref();
+      timers.set(asker, { since, timer });
+    }
+    return states;
   };
 
   return {
-    arm,
-    stop() {
+    read,
+    stop: () => {
       stopped = true;
-      clear();
+      for (const { timer } of timers.values()) clearTimeout(timer);
+      timers.clear();
     },
   };
 }
