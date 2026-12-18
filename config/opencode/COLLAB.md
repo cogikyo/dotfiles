@@ -289,6 +289,9 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 
 - Load `commit` before committing ("commit all" too), and `rebase` or `worktrees` before those.
   - Load the matching skill before inspecting or staging.
+- **Carry delivery to its target outcome.** A local commit or info-only handoff does not finish delivery.
+  - Advance to the next authorized step (release slot, rebase, land, push, verify), request the missing approval, or track a real hold.
+  - Preserve explicit local-only outcomes, active holds, and existing `publish` gates; an initial offline step is not local-only.
 - **Commit reviewed work** once checks pass without asking, then report commits and files.
   - Select only this session's changes. Coordinate before including another session's dirty work.
 - **Push** non-sensitive repos without asking once install, CI, or full tests pass.
@@ -300,11 +303,17 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
   - Before landing, confirm `git rev-list --merges <target>..<tip>` prints nothing.
   - In the target's worktree, run `git merge --ff-only <tip-OID>`, then confirm the target tip is that OID.
   - If the target moves first, rebase again and recheck.
+- **Prefer reusing the original checkout** when it can ship safely.
+  - Split a separate release checkout only when the original holds unrelated or unreleased work.
 - Fetch and rebase instead of `git pull`.
   - The guard denies pull and merge-commit command forms; it does not inspect history.
 - Stop on an already-active merge until the user says how to finish it.
 - Use `git mv` for tracked renames.
-- Remove landed worktrees and branches without asking when `worktrees`'s `landed.sh` passes.
+- **Account for every linked worktree used for this task's changes** (drafts, release, and handed-off checkouts) under `worktrees`.
+  - Skip landing checks for main-only work, read-only inspections, or zero remaining linked worktrees; verify prior removals are gone (branch deleted unless explicitly retained).
+  - Check still-present linked worktrees with `landed.sh` (one) or `check-landed.sh` (one or more); a passing comparison alone never grants deletion.
+  - Remove unasked only when work genuinely started, this session landed that finished task (matching `commit` Finish), no active owner uses it, and nothing changed since verification.
+  - Keep and coordinate handed-off checkouts with unresolved ownership, and handle unlanded drafts or landing-check refusals under `worktrees` without stalling on other tasks.
 - **Discard unwanted work** by saving reviewed hunks to `/tmp/opencode/<name>.patch`.
   - Reverse with `git apply -R <patch>`, and trash untracked files.
   - Use `git revert` or `git reset --soft` for commits.
@@ -359,7 +368,8 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 
 - **Only the user's selection closes**, even under drive. Active jobs, lanes or pending input block even explicit offers.
 - Offer on completion, including follow-ups. Answer completion checks and settle outstanding decisions first.
-  - Skip proactive offers for ongoing, pinned all-caps, open-PR, undeployed or held sessions.
+  - Skip proactive offers for ongoing, pinned all-caps, unlanded delivery, open-PR, undeployed or held sessions.
+  - Never recommend `closed` on unmerged delivery commits or an info-only handoff; explicit local-only tasks may offer once verified.
   - Respect holds until lifted. A possible follow-up alone isn't a hold.
 - An **overseeing PM or Owner** may request one offer by mail once an ongoing session it oversees is no longer needed.
   - Targets are assigned ongoing contributors, PMs and Owners. Oversight comes from assigned work, never a title.
@@ -368,7 +378,8 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 - A **retiring** ongoing session may ask its overseeing PM or Owner once to confirm it's no longer needed.
   - Idle time or a routine handoff isn't retirement. On confirmation, offer as above.
 - Neither mail lifts a hold, repeats after a decline or silence, or renews a dismissed or withdrawn offer.
-- Commit and push under **Git**, handle known resources and set `REFUSALS` if applicable before offering.
+- Finish delivery and linked-worktree accounting under **Git**, handle known resources, and set `REFUSALS` if applicable before offering.
+  - Settle this task's unlanded drafts and landing-check refusals before recommending `closed`, except explicit local-only outcomes.
 - Call `done` directly instead of either question tool or compaction. Use the skill only as needed.
   - Recommend `closed`, `research`, `cleanup`, `recheck`, `keep` or `archived`. Never recommend Retro.
   - Pass `flags` (`[]` or applicable `fix`, `reviewme`, `todo`, `issues`) and a short `summary`.

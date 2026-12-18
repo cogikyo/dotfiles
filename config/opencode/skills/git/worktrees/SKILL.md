@@ -42,6 +42,10 @@ An empty branch name means detached HEAD; verify its commit against the requeste
 
 ## Create an approved worktree
 
+Prefer reusing the task's original checkout when it can ship safely.
+Create a separate release checkout only when the original holds unrelated or unreleased changes that cannot ship from it.
+When a task uses more than one linked checkout, track all of them so delivery accounts for them together.
+
 1. Read the repository's placement and setup rules before choosing a destination.
 2. Confirm the existing branch, or the new branch name and explicit starting ref; do not assume the current HEAD is the intended base.
 3. Check that the branch is not already attached and the destination is unused, and verify the parent directory before creating any missing directories.
@@ -89,22 +93,48 @@ For creation, include the starting ref; distinguish a Git checkout that exists f
 - After an interrupted creation, reconcile the destination and Git metadata before issuing another add command.
 - Do not clear index flags, stash, reset, clean, commit, or delete files to make an operation pass without approval for that action.
 
-Remove only a worktree whose work started and whose task finished; a fresh worktree passes the check below trivially.
-Never remove one another open session is working in or whose task has not finished.
+## Verify landing and remove
+
+Apply landing checks only to still-present linked worktrees used for this task's changes (including drafts, release, and handed-off checkouts).
+Skip them for main-only work, read-only inspections, or when zero linked worktrees remain.
+For any checkout already verified and removed during integration, confirm its path is absent from `git worktree list --porcelain` and its branch is deleted unless explicitly retained.
+
 Fetch the remote first when the repository has one.
-Run `./landed.sh <worktree> [target-ref]` from this skill directory; the target defaults to the main checkout's branch, and the check also passes when that branch's upstream contains the work.
-Exit 0 prints `landed: …` when all committed and uncommitted changes match the target or that upstream; ignored files do not count.
-On exit 0, remove without asking: use `git worktree remove --force -- <path>` when dirty and `git worktree remove -- <path>` otherwise, then delete its branch under Named branch lifecycle.
-On exit 1, keep the worktree and report each `unique: <path>`; removal needs the user's yes for that named path.
-On exit 2, keep it and report the printed refusal.
-Before removing a worktree the current session lives in, move the session to the main checkout with `tools.opencode.session.move` inside `execute`.
-Use Git's worktree operations rather than deleting a live worktree directory by hand.
+
+- For one still-present linked worktree, run `./landed.sh <worktree> [target-ref]` from this skill directory.
+- For one or more named linked worktrees (such as drafts plus a release checkout), run `./check-landed.sh [--target <ref>] [--] <worktree>...` from this skill directory.
+  - `check-landed.sh` reuses `landed.sh` on each named path without sweeping the repository and refuses an empty list or missing paths (exit `2`) so typos cannot pass silently.
+  - It prints `status: landed`, `unlanded`, or `refused` with every `unique:` path and refusal, then exits `0` only when all match, `1` when any is unlanded, and `2` when any is refused or fails unexpectedly.
+- When `[target-ref]` or `--target` is omitted, `landed.sh` defaults to the main checkout's branch and also passes when that branch's upstream contains the work.
+- Ignored files do not count toward unlanded diffs.
+
+Never treat exit `0` or `status: landed` alone as permission to remove a worktree; a fresh, active, handed-off, or unrelated checkout can also pass trivially.
+
+- Remove a linked worktree without asking only when all of these hold:
+  - Work genuinely started in that checkout.
+  - This session landed that finished task's work (it need not have created the checkout), matching `commit` Finish.
+  - No active owner or open session uses it, it is not an unrelated checkout, and nothing changed in it since verification.
+  - The landing check reported `landed` (`landed.sh` exit `0`) against the current target or its upstream.
+- Account explicitly for handed-off checkouts; if ownership is unresolved, keep the checkout and coordinate instead of removing it or leaving it silently.
+- Never sweep unrelated worktrees, and keep explicit local-only checkouts intact and reported.
+- Before removing a worktree the current session lives in, move the session to the main checkout with `tools.opencode.session.move` inside `execute`.
+- Use `git worktree remove --force -- <path>` when dirty and `git worktree remove -- <path>` otherwise, then delete its branch under **Named branch lifecycle**.
+- Use Git's worktree operations rather than deleting a live worktree directory by hand.
+
+For any checkout with `status: unlanded` (exit `1`), keep it and inspect each `unique: <path>` against what landed.
+Do not merge leftover paths blindly into the release, discard them without approval, or leave stale drafts behind silently.
+
+- If the unique delta belongs to this task and still needs to ship, carry it through delivery before finishing.
+- If it is a superseded draft or rejected experiment from this task, ask the user via `questions` (`approval: true`, `wait: true`) to keep or discard that named worktree and branch, citing the checkout, branch, and unique paths; apply any approved discard only under existing discard and branch-reachability rules.
+- If it belongs to separate pending or unreleased work, keep it intact without stalling this task, name the owning feature or session (or ask whether to hand it off or discard it), and do not merge it into this release.
+
+For any checkout with `status: refused` (exit `2`), keep it, report the printed landing-check refusal, and resolve the condition or ask the user before removing anything.
 
 ## Named branch lifecycle
 
 Create a branch only with its approved name and starting OID, using `git branch -- <name> <base-OID>`; this does not switch the current checkout.
 For deletion, verify the named branch's tip and confirm it is not attached to any worktree or owned by another task.
-After `landed.sh` passes and the worktree is removed, delete its branch without asking with `git branch -d -- <name>`; use `git branch -D -- <name>` if `git branch -d` refuses.
+After `landed.sh` passes and an authorized worktree removal completes above, delete its branch without asking with `git branch -d -- <name>`; use `git branch -D -- <name>` if `git branch -d` refuses.
 For other branch deletion, require approval and prove the tip is reachable from the approved retained ref; use `git branch -d -- <name>` and stop if Git refuses.
 Do not rename branches, switch existing checkouts, or prune or repair worktree metadata under this workflow.
 After each mutation, inspect branch refs, worktree list, and status and report what changed and what remains preserved.
