@@ -1778,7 +1778,11 @@ Not now and dismissal leave the stored workflow alone without waking the session
 `workflow/consent.ts` keeps the offer in memory and verifies the completed local tool call, the native form and the recorded answer.
 The tool and form carry the same `workflow` object: form ID, base revision (0 if absent), proposal card and exact delegated seats.
 Only a matching Run for the current offer applies its captured source under the root edit lock.
-New input, a change to the stored workflow or a restart invalidates the offer.
+Routine `info` mail arrives as usual and leaves the same offer open through a text reply with no new workflow fence or tool call.
+If you select Run or request changes while that mail is in progress, the server keeps your answer until the root is idle with an empty inbox.
+It checks the form, answer and proposal again before acting.
+A new user message invalidates the offer, so the root can propose a replacement even before the turn ends.
+Other input, a change to the stored workflow, a session move or a restart also invalidates it.
 
 `workflow/server.ts` stores one workflow per root session in plugin KV `flow/<root>`: fence source, revision, approval ID, step marks, checklist ticks, repair rounds, child links, and the revision diff.
 The approval notice and `workflow({})` show root context, headroom to the model's `ladder(model).target` compact scale, and unfinished steps × 18K as a rough cost.

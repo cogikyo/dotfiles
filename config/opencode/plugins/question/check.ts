@@ -267,22 +267,19 @@ export function exempt(session: Turn["session"]) {
   );
 }
 
-const workflowControl = ({ type, agent, metadata }: Message) =>
-  type === "model-switched" ||
-  (type === "agent-switched" && agent === COLLAB) ||
-  (type === "system" && metadata?.notice === "instructions");
+function workflowOffer({ sessionID, session, messages, flow }: Turn, reply: Message) {
+  const pending = proposing(sessionID, session.time?.busy, messages, flow);
+  return pending === "proposal" || (pending === "mail" && !waiting(closing(reply)));
+}
 
-function offering({ sessionID, session, flow }: Turn, response: readonly Message[], kind: "workflow" | "publish") {
+function publishOffer({ sessionID, session }: Turn, response: readonly Message[]) {
   for (let i = response.length - 1; i >= 0; i--) {
     const message = response[i];
-    if (kind === "workflow" && workflowControl(message)) continue;
     if (message.type !== "assistant") return false;
     const tools = message.content?.filter((part) => part.type === "tool");
     if (!tools?.length) continue;
     if (message.agent !== COLLAB || tools.length !== 1) return false;
-    return kind === "workflow"
-      ? proposing(sessionID, session.time?.busy, message.id, tools[0], flow)
-      : publishing(sessionID, session.time?.busy, message.id, tools[0]);
+    return publishing(sessionID, session.time?.busy, message.id, tools[0]);
   }
   return false;
 }
@@ -359,12 +356,12 @@ function current(info: Turn) {
   const history = messages.slice(Math.max(0, messages.findLastIndex(fromUser)));
   const held = history.findLastIndex(hold);
   if (held >= 0 && !history.slice(held + 1).some((message) => input(message) && !checked(message))) return;
-  const proposal = offering(info, response, "workflow");
+  const proposal = workflowOffer(info, reply);
   return {
     turn,
     reply,
     proposal,
-    held: held >= 0 || proposal || offering(info, response, "publish"),
+    held: held >= 0 || proposal || publishOffer(info, response),
     deadline: wake === "deadline",
   };
 }

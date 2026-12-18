@@ -1,25 +1,36 @@
 import type { SessionApi } from "@opencode/client/effect/api";
 import type { Plugin } from "@opencode/plugin/effect";
 import type { Form } from "@opencode/schema/form";
+import { Session } from "@opencode/schema/session";
 import { Tool } from "@opencode/schema/tool";
-import { Cause, DateTime, Deferred, Effect, Schedule, Scope, Stream } from "effect";
+import { Cause, DateTime, Deferred, Effect, Latch, Scope, Stream } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { ineligible } from "../done/state.ts";
 import { unavailable } from "../lanes/pick.ts";
 import { located, opened } from "../mail/store.ts";
 import { content } from "../sessions/query.ts";
-import { decision, form, latest, offer } from "./offer.ts";
+import { decision, form, latest, offer, routine, trace, type Message, type Offer } from "./offer.ts";
 import type { Proposal } from "./rpc.ts";
 import type { Flow } from "./state.ts";
 
 type Forms = SessionApi<unknown>["form"];
-type Edit = (root: string, change: (before: Flow | undefined) => Flow | undefined) => Promise<unknown>;
+type Edit = (
+  root: string,
+  change: (before: Flow | undefined) => Flow | undefined | Promise<Flow | undefined>,
+) => Promise<unknown>;
 type Started = (top: string, before: Flow | undefined, after: Flow) => Promise<string>;
-type Entry = ReturnType<typeof offer> & {
-  context: Tool.Context;
+type Run = { file: string; edit: Edit; started: Started };
+type Receipt = { answer: Form.Answer; at: number };
+type Selection = {
+  choice: NonNullable<ReturnType<typeof decision>>;
+  idle: string;
+  confirm: () => Promise<boolean>;
+};
+type Entry = Offer & {
   owner: Set<Entry>;
-  busy: number;
-  signal: Deferred.Deferred<Form.Answer | undefined>;
+  directory: string;
+  signal: Deferred.Deferred<Receipt | undefined>;
+  ready: Latch.Latch;
   open: boolean;
 };
 
@@ -33,76 +44,67 @@ export function invalidate(root: string) {
   pending.delete(root);
   entry.owner.delete(entry);
   Deferred.doneUnsafe(entry.signal, Effect.succeed(undefined));
+  entry.ready.openUnsafe();
 }
 
 function forms(session: Plugin.Context["session"]): session is Plugin.Context["session"] & { form: Forms } {
   return "form" in session;
 }
 
-const completed = `
-  SELECT p.value AS part FROM session_v2 s JOIN session_message m ON m.session_id = s.id,
-    json_each(${content("m")}) p
-  WHERE s.id = ?1 AND s.parent_id IS NULL AND s.time_busy = ?2
+const history = `
+  SELECT s.time_busy AS busy, s.time_idle AS at,
+    s.time_idle >= s.time_busy AND s.time_suspended IS NULL AND s.idle_outcome = 'succeeded' AS ready,
+    EXISTS (SELECT 1 FROM session_inbox WHERE session_id = s.id) AS queued,
+    json_object('id', m.id, 'type', m.type, 'agent', m.data ->> '$.agent', 'outcome', m.data ->> '$.outcome',
+      'metadata', m.data -> '$.metadata', 'content', json(${content("m")})) AS message
+  FROM session_v2 s JOIN session_message m ON m.session_id = s.id
+  WHERE s.id = ?1 AND s.parent_id IS NULL AND s.directory = ?2 AND (s.agent IS NULL OR s.agent = 'collab')
     AND s.time_archived IS NULL AND s.revert IS NULL AND s.time_compacting IS NULL
-    AND s.idle_outcome = 'succeeded' AND s.time_idle >= s.time_busy AND s.time_suspended IS NULL
-    AND m.id = ?3 AND m.type = 'assistant' AND json_extract(p.value, '$.id') = ?4
-    AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = s.id)
-    AND (SELECT count(*) FROM session_message i WHERE i.session_id = s.id AND i.seq > m.seq AND i.type = 'idle') = 1
-    AND NOT EXISTS (SELECT 1 FROM session_message i WHERE i.session_id = s.id AND i.seq > m.seq
-      AND i.type NOT IN ('assistant', 'idle', 'model-switched')
-      AND NOT (i.type = 'agent-switched' AND json_extract(i.data, '$.agent') IS 'collab')
-      AND NOT (i.type = 'system' AND json_extract(i.data, '$.metadata.notice') IS 'instructions'))
-    AND NOT EXISTS (SELECT 1 FROM session_message i, json_each(${content("i")}) t
-      WHERE i.session_id = s.id AND i.seq >= m.seq AND i.type = 'assistant'
-        AND json_extract(t.value, '$.type') = 'tool' AND (i.seq > m.seq OR t.key != p.key))`;
-
-type Call = {
-  readonly type: string;
-  readonly id?: string;
-  readonly name?: string;
-  readonly executed?: boolean;
-  readonly state?: { readonly status: string; readonly input?: unknown; readonly metadata?: unknown };
-};
-
-function matches(entry: Entry, part: Call) {
-  const metadata = { handoff: "workflow", workflow: entry.workflow };
-  return (
-    part.type === "tool" &&
-    part.name === "workflow" &&
-    !part.executed &&
-    part.id === entry.context.id &&
-    part.state?.status === "completed" &&
-    isDeepStrictEqual(part.state.input, { propose: true }) &&
-    (isDeepStrictEqual(part.state.metadata, metadata) ||
-      isDeepStrictEqual(part.state.metadata, { ...metadata, truncated: false }))
-  );
-}
+    AND json_extract(s.metadata, '$.closed') IS NULL AND json_extract(s.metadata, '$.park') IS NULL
+    AND json_extract(s.metadata, '$.automation') IS NULL
+    AND m.seq >= (SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?3)
+  ORDER BY m.seq`;
 
 export function awaiting(
   sessionID: string,
   busy: DateTime.Utc | number | undefined,
-  messageID: string,
-  part: Call,
+  messages: readonly Message[],
   flow: Flow | undefined,
 ) {
   const entry = pending.get(sessionID);
-  return (
-    !!entry &&
-    !!busy &&
-    entry.busy === (typeof busy === "number" ? busy : DateTime.toEpochMillis(busy)) &&
-    entry.context.messageID === messageID &&
-    isDeepStrictEqual(entry.before, flow) &&
-    matches(entry, part)
-  );
+  if (!entry || !busy || !isDeepStrictEqual(entry.before, flow)) return;
+  const state = trace(entry, messages, typeof busy === "number" ? busy : DateTime.toEpochMillis(busy));
+  if (state && !state.idle) return state.mailed ? "mail" : "proposal";
 }
 
-function valid(file: string, entry: Entry) {
-  const { sessionID, messageID, id } = entry.context;
-  if (pending.get(sessionID) !== entry) return false;
-  const rows = opened(file, (db) =>
-    db.query<{ part: string }, [string, number, string, string]>(completed).all(sessionID, entry.busy, messageID, id),
-  );
-  return rows.length === 1 && matches(entry, JSON.parse(rows[0].part));
+function snapshot(file: string, entry: Entry) {
+  const { sessionID } = entry.context;
+  if (pending.get(sessionID) !== entry) return;
+  type Row = { busy: number; at: number; ready: number; queued: number; message: string };
+  return opened(file, (db) => {
+    const rows = db.query<Row, [string, string, string]>(history).all(sessionID, entry.directory, entry.fenceID);
+    if (!rows.length) return;
+    const { busy, at, ready, queued } = rows[0];
+    if (queued) {
+      type Item = { id: string; type: string; metadata: string };
+      const inbox = db
+        .query<Item, [string]>(
+          "SELECT id, type, payload -> '$.metadata' AS metadata FROM session_inbox WHERE session_id = ?",
+        )
+        .all(sessionID);
+      if (inbox.some((item) => item.type !== "synthetic" || !routine(sessionID, item.id, JSON.parse(item.metadata))))
+        return;
+      return { idle: undefined, at };
+    }
+    const state = trace(
+      entry,
+      rows.map(({ message }) => JSON.parse(message)),
+      busy,
+    );
+    if (!state) return;
+    if (ready && state.idle) return { idle: state.idle, at };
+    if (!ready && state.mailed && (!state.idle || at >= busy)) return { idle: undefined, at };
+  });
 }
 
 const check = Effect.fn("workflow.check")(function* (ctx: Plugin.Context, workflow: Proposal) {
@@ -134,10 +136,13 @@ const watch = Effect.fn("workflow.watch")(function* (ctx: Plugin.Context, owned:
         "form.replied",
         "form.cancelled",
         "session.agent.selected",
-        "session.execution.started",
         "session.execution.failed",
         "session.execution.interrupted",
         "session.inbox.enqueued",
+        "session.inbox.cancelled",
+        "session.compaction.started",
+        "session.revert.staged",
+        "session.archived",
         "session.moved",
         "session.deleted",
       ],
@@ -148,39 +153,40 @@ const watch = Effect.fn("workflow.watch")(function* (ctx: Plugin.Context, owned:
           const entry = pending.get(event.data.sessionID);
           if (!entry || entry.owner !== owned) return;
           if (event.type === "session.agent.selected" && event.data.agent === entry.context.agent) return;
+          if (event.type === "session.inbox.enqueued") {
+            const { sessionID, inboxID, item } = event.data;
+            if (item.type === "synthetic" && routine(sessionID, inboxID, item.payload.metadata)) return;
+          }
           if (event.type !== "form.replied" && event.type !== "form.cancelled") return drop(entry);
-          if (entry.open && entry.workflow.id === event.data.id)
-            Deferred.doneUnsafe(
-              entry.signal,
-              Effect.succeed(event.type === "form.replied" ? structuredClone(event.data.answer) : undefined),
-            );
+          if (!entry.open || entry.workflow.id !== event.data.id) return;
+          if (event.type === "form.cancelled") return drop(entry);
+          Deferred.doneUnsafe(
+            entry.signal,
+            Effect.succeed({ answer: structuredClone(event.data.answer), at: event.created }),
+          );
         }),
       ),
       Effect.forkScoped({ startImmediately: true }),
     );
 });
 
-const reply = Effect.fn("workflow.reply")(function* (api: Forms, entry: Entry, info: Form.Info) {
+const recorded = Effect.fn("workflow.recorded")(function* (
+  ctx: Plugin.Context,
+  api: Forms,
+  info: Form.Info,
+  answer: Form.Answer,
+) {
   const { sessionID, id: formID } = info;
-  const answer = yield* Deferred.await(entry.signal);
-  if (!answer || pending.get(sessionID) !== entry) return;
-  const { state, ...stored } = yield* api.get({ sessionID, formID }).pipe(
-    Effect.repeat({
-      while: (detail) => detail.state.status === "pending",
-      times: 3,
-      schedule: Schedule.spaced("10 millis"),
-    }),
-  );
-  if (state.status !== "answered" || !isDeepStrictEqual(answer, state.answer) || !isDeepStrictEqual(info, stored))
-    return;
-  return decision(entry.workflow, answer);
+  if (ineligible(yield* ctx.session.get({ sessionID: Session.ID.make(sessionID) }))) return false;
+  const { state, ...stored } = yield* api.get({ sessionID, formID });
+  return state.status === "answered" && isDeepStrictEqual(answer, state.answer) && isDeepStrictEqual(info, stored);
 });
 
 const settle = Effect.fn("workflow.settle")(function* (
   ctx: Plugin.Context,
   entry: Entry,
-  choice: NonNullable<ReturnType<typeof decision>>,
-  { file, edit, started }: { file: string; edit: Edit; started: Started },
+  { choice, idle, confirm }: Selection,
+  { file, edit, started }: Run,
 ) {
   const { context, workflow, before, after } = entry;
   const { sessionID } = context;
@@ -208,20 +214,25 @@ const settle = Effect.fn("workflow.settle")(function* (
           ),
         )
       : undefined;
-  if (ineligible(yield* ctx.session.get({ sessionID }))) return;
-  let accepted = false;
+  let result: "accepted" | "changed" | undefined;
   const committed = yield* Effect.tryPromise(() =>
-    edit(sessionID, (base) => {
-      if (!isDeepStrictEqual(base, before) || !valid(file, entry)) return base;
+    edit(sessionID, async (base) => {
+      if (!isDeepStrictEqual(base, before) || !(await confirm())) return base;
+      const current = snapshot(file, entry);
+      if (!current) return base;
+      if (current.idle !== idle) {
+        result = "changed";
+        return base;
+      }
       drop(entry);
-      accepted = true;
+      result = "accepted";
       return choice === "run" && !failure ? after : base;
     }),
   ).pipe(
     Effect.as(true),
     Effect.catch((error) => Effect.logError("workflow: settlement failed", error).pipe(Effect.as(false))),
   );
-  if (!accepted) return;
+  if (result !== "accepted") return result;
   if (!committed) return yield* blocked("Could not save this revision. Check workflow({}) before continuing.");
   if (failure) return yield* blocked(failure);
   if (choice !== "run")
@@ -238,6 +249,49 @@ const settle = Effect.fn("workflow.settle")(function* (
   yield* notify("approved", `Approved workflow rev ${after.rev}`, text);
 });
 
+const review = Effect.fn("workflow.review")(function* (ctx: Plugin.Context, entry: Entry, api: Forms, run: Run) {
+  const { file } = run;
+  const { context, workflow } = entry;
+  const { sessionID } = context;
+  yield* ctx.session.wait({ sessionID });
+  if (ineligible(yield* ctx.session.get({ sessionID }))) return drop(entry);
+  const state = snapshot(file, entry);
+  if (!state) return drop(entry);
+  if (!state.idle) return;
+  if (entry.open) {
+    entry.ready.openUnsafe();
+    return;
+  }
+  entry.open = true;
+  const info = form(context, workflow);
+  const ref = { sessionID, formID: info.id };
+  yield* Effect.acquireUseRelease(
+    api.create(structuredClone(info)),
+    (created) =>
+      Effect.gen(function* () {
+        if (!isDeepStrictEqual(info, created) || !snapshot(file, entry)) return;
+        const receipt = yield* Deferred.await(entry.signal);
+        if (!receipt || receipt.at < state.at) return;
+        const choice = decision(workflow, receipt.answer);
+        if (!choice) return;
+        const promise = Effect.runPromiseWith(yield* Effect.context());
+        const confirm = () => promise(recorded(ctx, api, info, receipt.answer));
+        while (true) {
+          entry.ready.closeUnsafe();
+          const current = snapshot(file, entry);
+          if (!current) return;
+          if (!current.idle) {
+            yield* entry.ready.await;
+            continue;
+          }
+          const result = yield* settle(ctx, entry, { choice, idle: current.idle, confirm }, run);
+          if (result !== "changed") return;
+        }
+      }),
+    () => api.cancel(ref).pipe(Effect.ignore),
+  ).pipe(Effect.ensuring(Effect.sync(() => drop(entry))));
+});
+
 export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Context, edit: Edit, started: Started) {
   if (!forms(ctx.session)) return yield* Effect.die(new Error("Workflow requires session forms."));
   const api = ctx.session.form;
@@ -247,38 +301,17 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
   yield* Effect.addFinalizer(() => Effect.sync(() => owned.forEach(drop)));
   yield* watch(ctx, owned);
 
-  const review = Effect.fn("workflow.review")(function* (entry: Entry) {
-    const { context, workflow } = entry;
-    const { sessionID } = context;
-    yield* ctx.session.wait({ sessionID });
-    if (!valid(file, entry) || ineligible(yield* ctx.session.get({ sessionID }))) return;
-    const info = form(context, workflow);
-    const ref = { sessionID, formID: info.id };
-    yield* Effect.acquireUseRelease(
-      api.create(structuredClone(info)),
-      (created) =>
-        Effect.gen(function* () {
-          if (!isDeepStrictEqual(info, created) || !valid(file, entry)) return;
-          const choice = yield* reply(api, entry, info);
-          if (!choice) return;
-          yield* settle(ctx, entry, choice, { file, edit, started });
-        }),
-      () => api.cancel(ref).pipe(Effect.ignore),
-    );
-  });
-
   yield* ctx.session.hook("experimental.idle", ({ sessionID }) =>
     Effect.gen(function* () {
       const entry = pending.get(sessionID);
-      if (!entry || entry.owner !== owned || entry.open) return;
-      entry.open = true;
-      yield* review(entry).pipe(
-        Effect.ensuring(Effect.sync(() => drop(entry))),
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
+      if (!entry || entry.owner !== owned) return;
+      yield* review(ctx, entry, api, { file, edit, started }).pipe(
+        Effect.catchCause((cause) => {
+          drop(entry);
+          return Cause.hasInterruptsOnly(cause)
             ? Effect.interrupt
-            : Effect.logError("workflow: review failed", { sessionID, cause }),
-        ),
+            : Effect.logError("workflow: review failed", { sessionID, cause });
+        }),
         Effect.forkIn(scope, { startImmediately: true }),
       );
     }),
@@ -296,13 +329,25 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
       )
         return yield* new Tool.Error({ message: "Only a running top-level Collab can propose a workflow." });
       const busy = DateTime.toEpochMillis(session.time.busy);
-      const source = latest(yield* ctx.session.context({ sessionID }));
-      const signal = yield* Deferred.make<Form.Answer | undefined>();
+      const messages = yield* ctx.session.context({ sessionID });
+      const signal = yield* Deferred.make<Receipt | undefined>();
       const entry = yield* Effect.promise(async () => {
         let queued!: Entry;
         await edit(sessionID, (before) => {
-          if (pending.has(sessionID)) throw new Error("A workflow is already pending.");
-          queued = { ...offer(structuredClone(before), source), busy, context, signal, open: false, owner: owned };
+          const prior = pending.get(sessionID);
+          const { source, fenceID } = latest(messages, prior);
+          if (prior) drop(prior);
+          queued = {
+            ...offer(structuredClone(before), source),
+            busy,
+            context,
+            directory: session.location.directory,
+            fenceID,
+            signal,
+            ready: Latch.makeUnsafe(),
+            open: false,
+            owner: owned,
+          };
           pending.set(sessionID, queued);
           owned.add(queued);
           return before;

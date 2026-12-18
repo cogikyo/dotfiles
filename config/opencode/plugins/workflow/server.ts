@@ -105,10 +105,11 @@ export default Plugin.define({
         return run;
       };
 
-      const edit = (top: string, change: (flow: Flow | undefined) => Flow | { end: Flow } | undefined) =>
+      type Next = Flow | { end: Flow } | undefined;
+      const edit = (top: string, change: (flow: Flow | undefined) => Next | Promise<Next>) =>
         serial(top, async () => {
           const before = await load(top);
-          const next = change(before);
+          const next = await change(before);
           const ended = next && "end" in next ? next.end : undefined;
           const after = next && "end" in next ? undefined : next;
           if (after === before) return { before, after, ended };

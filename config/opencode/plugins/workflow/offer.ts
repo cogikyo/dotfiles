@@ -1,26 +1,139 @@
 import { Form } from "@opencode/schema/form";
-import type { SessionMessage } from "@opencode/schema/session-message";
 import type { Tool } from "@opencode/schema/tool";
 import { Option, Schema } from "effect";
 import { isDeepStrictEqual } from "node:util";
+import { read } from "../mail/mail.ts";
 import { fences, parse, titled, topic } from "./parse.ts";
 import { Choice, Proposal } from "./rpc.ts";
 import { start, type Flow } from "./state.ts";
 import { proposal } from "./summary.ts";
 
-export function latest(messages: readonly SessionMessage.Info[]) {
-  for (const message of messages.toReversed()) {
-    if (message.type === "idle" || message.type === "user" || message.type === "compaction") break;
-    if (message.type !== "assistant") continue;
-    for (const part of message.content.toReversed()) {
-      if (part.type !== "text") continue;
-      const fence = fences(part.text).at(-1);
-      if (!fence) continue;
-      if (fence.partial) throw new Error("Finish the latest workflow fence before proposing it.");
-      return fence.text;
-    }
+type Part = {
+  readonly type: string;
+  readonly text?: string;
+  readonly id?: string;
+  readonly name?: string;
+  readonly executed?: boolean;
+  readonly state?: { readonly status: string; readonly input?: unknown; readonly metadata?: unknown };
+};
+
+export type Message = {
+  readonly id: string;
+  readonly type: string;
+  readonly agent?: string;
+  readonly outcome?: string;
+  readonly metadata?: Readonly<Record<string, unknown>>;
+  readonly content?: readonly Part[];
+};
+
+export type Offer = ReturnType<typeof offer> & {
+  context: Tool.Context;
+  fenceID: string;
+  busy: number;
+};
+
+function control({ type, agent, metadata }: Message) {
+  return (
+    type === "model-switched" ||
+    (type === "agent-switched" && agent === "collab") ||
+    (type === "system" && metadata?.notice === "instructions")
+  );
+}
+
+function fence(message: Message) {
+  for (const part of message.content?.toReversed() ?? []) {
+    if (part.type !== "text" || !part.text) continue;
+    const found = fences(part.text).at(-1);
+    if (found) return found;
   }
-  throw new Error("Write a complete ```workflow fence in your reply before proposing it.");
+}
+
+function draft(messages: readonly Message[]) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (control(message)) continue;
+    if (message.type !== "assistant" || message.agent !== "collab") return;
+    const found = fence(message);
+    if (found) return { ...found, index: i, id: message.id };
+  }
+}
+
+export function latest(messages: readonly Message[], prior?: Offer) {
+  const found = draft(messages);
+  if (!found) throw new Error("Write a complete ```workflow fence in your reply before proposing it.");
+  if (found.partial) throw new Error("Finish the latest workflow fence before proposing it.");
+  if (prior) {
+    const call = messages.findIndex((message) => message.id === prior.context.messageID);
+    const edit = messages.slice(call + 1, found.index).some((message) => message.type === "user");
+    if (call < 0 || call >= found.index || (!edit && found.text === prior.after.source))
+      throw new Error("A workflow is already pending.");
+  }
+  return { source: found.text, fenceID: found.id };
+}
+
+export function routine(sessionID: string, id: string, metadata: unknown) {
+  const mail = read(metadata);
+  return (
+    mail?.kind === "info" &&
+    mail.id === id &&
+    mail.to === sessionID &&
+    mail.from !== sessionID &&
+    !mail.urgent &&
+    !mail.completed
+  );
+}
+
+function submitted(entry: Offer, messages: readonly Message[]) {
+  const index = messages.findIndex((message) => message.id === entry.context.messageID);
+  if (index < 0) return;
+  const message = messages[index];
+  if (message.type !== "assistant" || message.agent !== entry.context.agent) return;
+  const tools = message.content?.filter((part) => part.type === "tool");
+  if (tools?.length !== 1 || !matches(entry, tools[0])) return;
+  const found = draft(messages.slice(0, index + 1));
+  if (found && !found.partial && found.id === entry.fenceID && found.text === entry.after.source) return index;
+}
+
+function matches(entry: Offer, part: Part) {
+  const metadata = { handoff: "workflow", workflow: entry.workflow };
+  return (
+    part.name === "workflow" &&
+    !part.executed &&
+    part.id === entry.context.id &&
+    part.state?.status === "completed" &&
+    isDeepStrictEqual(part.state.input, { propose: true }) &&
+    (isDeepStrictEqual(part.state.metadata, metadata) ||
+      isDeepStrictEqual(part.state.metadata, { ...metadata, truncated: false }))
+  );
+}
+
+function followup(message: Message) {
+  return (
+    message.type === "assistant" &&
+    message.agent === "collab" &&
+    !fence(message) &&
+    !message.content?.some((part) => part.type === "tool")
+  );
+}
+
+export function trace(entry: Offer, messages: readonly Message[], busy: number) {
+  const call = submitted(entry, messages);
+  if (call === undefined) return;
+  let idle: string | undefined;
+  let resumed = false;
+  let mailed = false;
+  for (const message of messages.slice(call + 1)) {
+    if (control(message)) continue;
+    if (message.type === "synthetic" && routine(entry.context.sessionID, message.id, message.metadata)) {
+      mailed = true;
+      if (idle) resumed = true;
+      idle = undefined;
+    } else if (idle) return;
+    else if (message.type === "idle" && message.outcome === "succeeded") idle = message.id;
+    else if (!followup(message)) return;
+  }
+  if (resumed ? busy <= entry.busy : busy !== entry.busy) return;
+  return { idle, mailed };
 }
 
 export function offer(before: Flow | undefined, source: string) {
