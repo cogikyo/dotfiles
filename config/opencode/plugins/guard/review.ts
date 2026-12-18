@@ -4,7 +4,16 @@ import path from "node:path";
 import { commitRejection } from "./commit.ts";
 import { relocated } from "./dirs.ts";
 import { confine, expand, home, located, screen, within } from "./paths.ts";
-import { childAgent, confinedReads, credential, inspect, redeemReason, redeems, shellDenied } from "./policy.ts";
+import {
+  childAgent,
+  confinedReads,
+  credential,
+  inspect,
+  type Landing,
+  redeemReason,
+  redeems,
+  shellDenied,
+} from "./policy.ts";
 import { enter } from "./shell.ts";
 
 const files: Record<string, { key: string; recursive: boolean; required: boolean }> = {
@@ -21,6 +30,7 @@ export type Review =
   | {
       input?: Record<string, unknown>;
       push?: string;
+      merges?: Landing[];
     };
 
 export function text(input: unknown, key: string) {
@@ -100,7 +110,7 @@ export async function review(call: Call): Promise<Review> {
     if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return { problem: `cd: ${cwd} is not a directory` };
     Object.assign(input, { command, workdir: cwd });
   }
-  const { problems, commits, push } = inspect(command, call.agent, cwd);
+  const { problems, commits, push, merges } = inspect(command, call.agent, cwd);
   if (commits.includes(undefined)) {
     problems.push("the guard can't tell which repo this commit runs in; set `workdir` to the repo");
   } else {
@@ -117,5 +127,5 @@ export async function review(call: Call): Promise<Review> {
     return { problem: `the guard rejected this command for ${problems.length} reasons:\n${list}` };
   }
   const changed = Object.keys(input).length > 0 ? input : undefined;
-  return { input: changed, push };
+  return { input: changed, push, merges };
 }

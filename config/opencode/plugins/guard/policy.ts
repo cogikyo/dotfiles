@@ -837,9 +837,11 @@ const pullReason =
   "`git pull` merges or rebases as config decides; run `git fetch <remote>`, then rebase onto `<remote>/<branch>`";
 const rebaseReason = "`git rebase -r` (`--rebase-merges`) recreates merge commits; rebase with `--no-rebase-merges`";
 
-function linear({ args, head }: Reading) {
+export type Landing = { dir?: string; tip: string; publish: boolean };
+
+function linear({ args, head, cwd }: Reading): string | Landing | undefined {
   if (!head) return undefined;
-  const { at } = locate(args, undefined);
+  const { at, dir, configs } = locate(args, cwd);
   const sub = args[at];
   const rest = args.slice(at + 1);
   if (sub === "pull") return pullReason;
@@ -851,7 +853,7 @@ function linear({ args, head }: Reading) {
   const { switches, operands } = parts(rest);
   if (operands.length === 0 && switches.length === 1 && recovery.has(switches[0])) return undefined;
   if (operands.length === 1 && switches.includes("--ff-only") && switches.every((flag) => landing.has(flag)))
-    return undefined;
+    return { dir, tip: operands[0], publish: configs.includes("opencode.publish") };
   return mergeReason;
 }
 
@@ -1119,7 +1121,11 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   }
   for (const reason of pathCredentials(literalLaunches(source, workdir, !owner))) found.add(reason);
   for (const problem of calls.flatMap(dangers)) found.add(problem);
-  for (const problem of calls.map(linear)) if (problem) found.add(problem);
+  const merges: Landing[] = [];
+  for (const result of calls.map(linear)) {
+    if (typeof result === "string") found.add(result);
+    else if (result) merges.push(result);
+  }
   if (!owner)
     for (const problem of calls.map((call) => (call.head ? git(call) : push(call)))) if (problem) found.add(problem);
   if (primary.calls.filter(headPush).length > 1 || respace.calls.filter(headPush).length > 1) {
@@ -1134,6 +1140,7 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   }
   return {
     problems: [...found],
+    merges,
     push: calls.map(push).find(Boolean),
     commits: calls
       .filter(({ head, args: words }) => head && words[locate(words, undefined).at] === "commit")

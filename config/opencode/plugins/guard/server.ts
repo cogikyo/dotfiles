@@ -6,6 +6,7 @@ import path from "node:path";
 import { check, fetchPublic, formats, type Request } from "./fetch.ts";
 import { screen, temp } from "./paths.ts";
 import { publicWeb, redeemReason, redeemRequest } from "./policy.ts";
+import { finished, guard } from "./release.ts";
 import { review, text } from "./review.ts";
 
 const ttl = 24 * 60 * 60 * 1000;
@@ -241,7 +242,13 @@ export default Plugin.define({
           );
           if ("problem" in result) return yield* new Tool.Error({ message: result.problem });
           if (result.input) Object.assign(event.input as Record<string, unknown>, result.input);
-          if (event.tool !== "shell" || !text(event.input, "command")) return;
+          if (event.tool !== "shell") return;
+          const command = text(event.input, "command");
+          if (!command) return;
+          if (result.merges?.length) {
+            const problem = yield* guard(event, result.merges, command, !!ctx.location.workspaceID);
+            if (problem) return yield* new Tool.Error({ message: problem });
+          }
           const now = Date.now();
           prune(now);
           if (result.push) {
@@ -279,7 +286,10 @@ export default Plugin.define({
 
       yield* ctx.tool.hook("execute.after", (event) =>
         Effect.sync(() => {
-          if (event.tool === "shell") pushes.delete(`${event.sessionID} ${event.messageID} ${event.id}`);
+          if (event.tool !== "shell") return;
+          pushes.delete(`${event.sessionID} ${event.messageID} ${event.id}`);
+          if (event.status === "completed" && event.result.metadata?.status === "running") return;
+          finished(event);
         }),
       );
     }),

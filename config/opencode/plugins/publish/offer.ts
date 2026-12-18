@@ -10,6 +10,25 @@ export const headers = { push: "Push", deploy: "Deploy", post: "Post" } satisfie
 const bytes = (text: string) => Buffer.byteLength(text);
 const filled = (text: string) => text.trim() !== "" && text.isWellFormed();
 
+const destination = "~/dotfiles master (OpenCode plugins)";
+export const instructions = `Offer a local OpenCode plugin fast-forward only when ready to land on approval. Ask separately for prerequisites, unrelated or conditional effects. Use one deploy with target "${destination}" and body starting "master BASE\\nTOPIC TIP\\n" followed by consequences. Use full lowercase commit IDs and a local topic branch name.`;
+
+function revision(body: string) {
+  const match = /^master ([a-f0-9]{40})\n([\w][\w./-]*) ([a-f0-9]{40})\n([\s\S]+)$/u.exec(body);
+  if (!match) return;
+  const [, base, branch, tip, details] = match;
+  if (
+    base === tip ||
+    branch === "master" ||
+    /(?:\.\.|\/\.|\/\/|[./]$|\.lock(?:\/|$))/u.test(branch) ||
+    !filled(details)
+  )
+    return;
+  return { base, branch, tip };
+}
+
+const local = ({ type, target }: { type: Type; target: string }) => type === "deploy" && target.trim() === destination;
+
 const Target = Schema.String.check(
   Schema.makeFilter(
     (text: string) =>
@@ -30,19 +49,32 @@ const Body = Schema.String.check(
 });
 
 const Action = Schema.Struct({ type: Schema.Literals(types), target: Target, body: Body }).check(
-  Schema.makeFilter(
-    ({ target, body }: { target: string; body: string }) =>
-      bytes(`${target}\n\n${body}`) <= 4000 || "Keep each target and body within 4000 bytes together.",
-  ),
+  Schema.makeFilter((effect) => {
+    const { target, body } = effect;
+    if (bytes(`${target}\n\n${body}`) > 4000) return "Keep each target and body within 4000 bytes together.";
+    return !local(effect) || (target === destination && !!revision(body)) || instructions;
+  }),
 );
 
 export const Input = Schema.Struct({
   effects: Schema.Array(Action)
-    .check(Schema.isMinLength(1), Schema.isMaxLength(4))
+    .check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(4),
+      Schema.makeFilter((effects) => effects.filter(local).length <= 1 || instructions),
+    )
     .annotate({ description: "1–4 effects, each answered on its own, in the order the user should review them." }),
 });
 export type Input = typeof Input.Type;
 type Effect = Input["effects"][number];
+
+export function candidate({ effects }: Input) {
+  const index = effects.findIndex(local);
+  if (index < 0) return;
+  const refs = revision(effects[index].body);
+  if (!refs) throw new Error(instructions);
+  return { ...refs, index };
+}
 
 export function form(
   { sessionID, messageID, id }: Pick<Tool.Context, "sessionID" | "messageID" | "id">,
@@ -96,11 +128,16 @@ const steps = {
   changes: "Do not run it. Apply the request, then call publish again for a fresh approval.",
 } satisfies Record<Decision["kind"], string>;
 
-export function note({ effects }: Input, decisions: readonly Decision[], formID: string) {
+export function note(
+  { effects }: Input,
+  decisions: readonly Decision[],
+  formID: string,
+  landing?: { index: number; step: string },
+) {
   const lines = effects.flatMap(({ type, target, body }, index) => {
     const decision = decisions[index];
     return [
-      `${index + 1}. ${headers[type]} ${outcomes[decision.kind]}. ${steps[decision.kind]}`,
+      `${index + 1}. ${headers[type]} ${outcomes[decision.kind]}. ${landing?.index === index ? landing.step : steps[decision.kind]}`,
       `   Target: ${JSON.stringify(target)}`,
       `   Content: ${JSON.stringify(body)}`,
       ...(decision.kind === "changes" ? [`   Request: ${JSON.stringify(decision.request)}`] : []),
