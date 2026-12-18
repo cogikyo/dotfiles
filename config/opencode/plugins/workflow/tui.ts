@@ -10,6 +10,7 @@ import { view } from "./view.tsx";
 type Room = { width: number };
 
 const inset = 2;
+const MAX_DELAY_BYTES = 32 * 1024;
 
 export default Plugin.define({
   id: "workflow",
@@ -31,6 +32,7 @@ export default Plugin.define({
     });
 
     const store = live(context);
+    const restoreDelay = attachDelay(context);
     const session = () => {
       const route = context.ui.router.current();
       return route.type === "session" ? route.sessionID : undefined;
@@ -59,7 +61,10 @@ export default Plugin.define({
       ],
     }));
 
-    return store.dispose;
+    return () => {
+      restoreDelay();
+      store.dispose();
+    };
   },
 });
 
@@ -97,4 +102,80 @@ function frame(context: Plugin.Context, flow: Workflow, room: Room) {
   show(room.width);
   box.add(text);
   return box;
+}
+
+type Reply = Plugin.Context["data"]["session"]["form"]["reply"];
+type Listed = NonNullable<ReturnType<Plugin.Context["data"]["session"]["form"]["list"]>>[number];
+
+function offersDelay(listed: Listed | undefined, target: string) {
+  return (
+    listed?.metadata?.kind === "workflow" &&
+    listed.fields.some(
+      (field) =>
+        field.key === "q0" && field.type === "string" && field.options?.some((option) => option.value === target),
+    )
+  );
+}
+
+async function promptDelay(
+  context: Plugin.Context,
+  formID: string,
+  value?: string,
+  description?: string,
+): Promise<string | undefined> {
+  let gone = false;
+  const settled = (event: { readonly data: { readonly id: string } }) => {
+    if (event.data.id !== formID) return;
+    gone = true;
+    context.ui.dialog.clear();
+  };
+  const offReplied = context.data.on("form.replied", settled);
+  const offCancelled = context.data.on("form.cancelled", settled);
+  let entered: string | undefined;
+  try {
+    entered = await context.ui.dialog.prompt({
+      title: "Delay workflow",
+      description,
+      placeholder: "Reason (optional)",
+      value,
+    });
+  } finally {
+    offReplied();
+    offCancelled();
+  }
+  if (gone || entered === undefined) return;
+  const reason = entered.trim();
+  if (!reason) return `delay:${formID}`;
+  const encoded = JSON.stringify({ delay: formID, reason });
+  if (!reason.isWellFormed() || reason.includes("\0") || Buffer.byteLength(encoded) > MAX_DELAY_BYTES)
+    return promptDelay(context, formID, entered, "Use a shorter reason without NUL characters.");
+  return encoded;
+}
+
+function attachDelay(context: Plugin.Context) {
+  const forms = context.data.session.form as { reply?: Reply };
+  const native = forms?.reply;
+  if (typeof native !== "function") return () => {};
+  const active = new Set<string>();
+  const wrapped: Reply = async (input, ref) => {
+    const target = `delay:${input.formID}`;
+    const listed = context.data.session.form.list(input.sessionID, ref)?.find((item) => item.id === input.formID);
+    if (!offersDelay(listed, target) || Object.keys(input.answer).length !== 1 || input.answer.q0 !== target)
+      return native.call(forms, input, ref);
+    if (active.has(input.formID)) return;
+    active.add(input.formID);
+    try {
+      const answer = await promptDelay(context, input.formID);
+      if (answer === undefined) return;
+      const still = context.data.session.form.list(input.sessionID, ref)?.some((item) => item.id === input.formID);
+      if (!still) return;
+      return native.call(forms, answer === target ? input : { ...input, answer: { q0: answer } }, ref);
+    } finally {
+      active.delete(input.formID);
+    }
+  };
+  forms.reply = wrapped;
+  return () => {
+    if (forms.reply === wrapped) forms.reply = native;
+  };
 }

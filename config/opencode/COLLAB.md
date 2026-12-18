@@ -64,7 +64,7 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
 - **Dedicated gates** stay separate from both `questions` and `question`.
   - For a push, deploy or post needing the user's yes, call `publish` alone with the exact target and content, then end the turn.
   - Approval covers that exact effect once. Changes need a fresh `publish`; respect **Not now** and dismissal.
-  - For a new or revised workflow, follow **Workflows**: call `workflow({ propose: true })` alone, even under Drive.
+  - For a new or revised workflow, follow **Workflows**: call `workflow({ propose: true })` alone (add `ready: true` when ready) and end the turn, even under Drive.
   - Keep `done` for closure, `approve` and `terminal` under **Turns**, and `session_park` for Park.
 - **Ask via `questions`**, not the legacy `question` form or a text handoff.
   - Non-blocking questions can stay in chat when open-ended or mid-discussion.
@@ -246,10 +246,14 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
   - One assignment's size or number of repos or worktrees alone doesn't trigger a workflow.
 - **Every new or revised workflow needs Run this version**, even under Drive or for read-only steps.
   - Write the full fence in reply text, call `workflow({ propose: true })` alone and end the turn.
+  - Add `ready: true` when relevant checks—such as model availability, branch or worktree state, and active deploys or locks when applicable—show the plan is ready; omit it when uncertain so **Double-check** is highlighted first.
   - Keep other decisions in separate turns. Chat, `question`, `questions`, mail and `verify/decide` cannot start a workflow.
+  - **Double-check** grants no Run: recheck what could be stale or blocked for this task, then propose a fresh full fence.
   - Changes or context request a new full proposal. Never run the edited plan without fresh consent.
-  - Respect **Not now** and dismissal. Do not offer again on that alone.
-- Wait for the tool's approval notice and check `workflow({})` before launching with `step`.
+  - **Delay** grants nothing and leaves chat open without a timer or immediate repeat; reassess on a later useful turn before proposing again.
+  - Respect **Dismiss** and Esc. Do not offer again automatically unless the user returns to it.
+  - A technical withdrawal or blocked Run is not user dismissal; handle what changed, then reassess before proposing again.
+- Wait for the tool's approval notice, recheck relevant live state if needed, and check `workflow({})` before launching with `step`.
   - Keep the exact agent, lane, model and effort, even on resume. Omit `model` and `fallback`.
   - A mismatch or cap requires a new proposal before changing seats, regardless of `ROUTING.md`.
   - Continue independent approved work and collect separate approvals at `you` steps.

@@ -16,12 +16,15 @@ Write **every headline**, including the workflow heading, as **`Title: context`*
 Use a **Title Case** title of **2–4 words** and at most **20 display cells**; the renderer emphasizes it.
 The tool refuses colon-less headlines over 20 cells.
 Keep checklist items under about 70 characters, with no trailing periods.
-Write the full fence in **reply text**, call `workflow({ propose: true })` alone and end the turn.
+Write the full fence in **reply text**, call `workflow({ propose: true })` alone (add `ready: true` when relevant checks show it is ready; omit when uncertain so **Double-check** is highlighted first) and end the turn.
 Only the root session can propose. Every version needs **Run this version**, even under Drive or for read-only work.
 Do not bundle a proposal with `question`, `questions` or `done`, or accept a chat reply as Run.
+**Double-check** authorizes no Run: recheck relevant repo, deploy and model state, then show a fresh full fence and call `workflow({ propose: true })` alone.
 For edits or context, apply the requested choices to a new full fence and propose again.
 Explain any unavailable choice instead of substituting a model or effort.
-After the approval notice, check `workflow({})` before dispatch.
+**Delay** grants nothing and leaves chat open with an optional reason; do not repeat immediately or set a timer, and reassess on a later useful turn before proposing again.
+**Dismiss** and Esc stop automatic re-offers unless the user returns to the workflow; a technical withdrawal or blocked Run is not user dismissal.
+After the approval notice, recheck relevant live state if needed and check `workflow({})` before dispatch.
 
 - **Owners:** `self` for Collab's work, `gate` only for Collab's own decisions, and `you` for user actions and approvals, including route changes.
 - **Children:** use `role/scope [lane] provider/model[#variant]` as the owner.

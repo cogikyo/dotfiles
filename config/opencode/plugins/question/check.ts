@@ -179,7 +179,15 @@ const published = (message: Message) =>
 const workflowReply = ({ type, metadata }: Message) =>
   type === "synthetic" &&
   metadata?.source === "workflow" &&
-  (metadata.state === "approved" || metadata.state === "revise");
+  (metadata.state === "approved" ||
+    metadata.state === "revise" ||
+    metadata.state === "recheck" ||
+    metadata.state === "blocked");
+
+const workflowHold = ({ type, metadata }: Message) =>
+  type === "synthetic" &&
+  metadata?.source === "workflow" &&
+  (metadata.state === "dismissed" || metadata.state === "delayed");
 
 const fromUser = (message: Message) =>
   (message.type === "user" && !message.metadata?.automation) ||
@@ -204,7 +212,7 @@ function input({ type, metadata }: Message) {
 
 function hold(message: Message) {
   const decisions = published(message);
-  if (handedOff(message) || outcome(message) === "dismissed") return true;
+  if (handedOff(message) || outcome(message) === "dismissed" || workflowHold(message)) return true;
   if (Array.isArray(decisions)) return decisions.includes("hold");
   if (outcome(message) === "closed" && message.metadata?.by === "user") return true;
   const answers = message.metadata?.answers;

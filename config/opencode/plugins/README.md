@@ -1765,25 +1765,34 @@ A log that takes over 5 seconds to draw stays open without the jump, and a missi
 ## Workflow
 
 `workflow({ propose: true })` offers the latest complete fence in the root assistant's reply.
-Use it alone and end the turn. See the [workflow skill](../skills/prose/diagrams/workflow/SKILL.md) for fence rules.
+Call it alone (optionally with `ready: true` when relevant checks show the plan is ready, or omit `ready` when uncertain to highlight **Double-check** first) and end the turn. See the [workflow skill](../skills/prose/diagrams/workflow/SKILL.md) for fence rules.
 Every new or revised workflow needs **Run this version**, even under Drive or for read-only work.
 The tool refuses incomplete or clipped cards, more than 40 steps, cards over 32 KiB and unavailable agents or models.
 
-At idle, the native Workflow form opens below the chat with **Not now** highlighted.
+At idle, the native Workflow form opens below the chat with one custom `q0` field and no `default` key, never showing **Not now**.
+When `ready: true`, the options are `run:<id>` (**Run this version (Recommended)**), `recheck:<id>` (**Double-check**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**), so Enter immediately approves that exact version.
+Otherwise, the options lead with `recheck:<id>` (**Double-check (Recommended)**), followed by `run:<id>` (**Run this version**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**).
 The proposed card stays in the conversation.
 Press `<leader>w` to open the full card for the pending proposal, including the exact provider, model, effort and dependencies.
 Scroll with PgUp/PgDn or the mouse. Press `<leader>w` again to return to chat.
-Use the custom answer for changes. Edits and context send a revision request to the root, which must propose the full replacement for another Run.
-Not now and dismissal leave the stored workflow alone without waking the session.
 
-`workflow/consent.ts` keeps the offer in memory and verifies the completed local tool call, the native form and the recorded answer.
+Each non-run action grants no execution:
+
+- **Double-check** (`recheck:<id>`) resumes the root to recheck relevant repo, deploy and model state, then propose a fresh full fence.
+- **Delay** (`delay:<id>` or compact `{"delay":"<id>","reason":"…"}`) records a non-waking note (`resume: false`), leaves chat open with no timer or immediate repeat, and lets later useful turns reassess before proposing again.
+  - In the TUI, `workflow/tui.ts` opens an optional reason prompt on `delay:<id>`; Enter empty delays without a reason, typed text sends the compact JSON payload, and Esc returns to the form.
+- **Dismiss** (`dismiss:<id>`) and user Esc record a non-waking dismissal (`resume: false`) without waking the session and stop automatic re-offers unless the user returns.
+- Custom answers and Lab seat edits request changes (`revise`) and wake the root to propose the full replacement for a fresh Run.
+
+`workflow/consent.ts` keeps the offer in memory and verifies the completed local tool call (`input` and `metadata`), the native form and the recorded answer.
 The tool and form carry the same `workflow` object: form ID, base revision (0 if absent), proposal card and exact delegated seats.
-Only a matching Run for the current offer applies its captured source under the root edit lock.
+Only a matching `run:<id>` for the current offer applies its captured source under the root edit lock after rechecking subagents and models.
 Routine `info` mail arrives as usual and leaves the same offer open through a text reply with no new workflow fence or tool call.
-If you select Run or request changes while that mail is in progress, the server keeps your answer until the root is idle with an empty inbox.
-It checks the form, answer and proposal again before acting.
-A new user message invalidates the offer, so the root can propose a replacement even before the turn ends.
-Other input, a change to the stored workflow, a session move or a restart also invalidates it.
+If you answer `run:<id>` while that mail is in progress, the server waits until the root is idle with an empty inbox and checks the form, answer, proposal and seats again before starting; if an unrelated change blocks a verified Run, nothing starts and a `blocked` note reports that the approval is spent.
+Verified non-run answers (`recheck`, `delay`, `dismiss`, `revise`) and user Esc wait for any active turn to finish and still record the user's intent unless superseded by user input or a newer proposal.
+A new user message or replacement proposal invalidates the offer silently so the root can propose a replacement even before the turn ends.
+An unrelated interruption before an answer (non-routine mail, failed or interrupted execution, compaction or a stored workflow change) withdraws an open offer with a non-waking `withdrawn` note rather than implying dismissal.
+Session closure, move, deletion, revert or location shutdown/reload invalidates the offer silently.
 
 `workflow/server.ts` stores one workflow per root session in plugin KV `flow/<root>`: fence source, revision, approval ID, step marks, checklist ticks, repair rounds, child links, and the revision diff.
 The approval notice and `workflow({})` show root context, headroom to the model's `ladder(model).target` compact scale, and unfinished steps × 18K as a rough cost.
@@ -1826,7 +1835,7 @@ Files under `workflow/` divide the work by role:
 - `summary.ts` builds what ganglia carries to lab.cogikyo.com: per-root summaries, deferring any past the reply cap, and cards.
   - `parse` turns message texts into fence cards; `detail` returns the stored workflow as a card with phases and ticks.
   - Card and page byte caps count Go's JSON escaping, so ganglia and lab measure the same size.
-- `tui.ts` registers fence rendering and the workflow view command.
+- `tui.ts` registers fence rendering, the workflow view command, and the optional Delay reason prompt.
 - `sidebar.tsx` shows compact progress; `view.tsx` swaps the chat for the full card.
 - `card.ts`, `graph.ts`, and `style.ts` draw cards; `preview.ts` prints them for inspection.
 

@@ -16,7 +16,11 @@ const Steps = Schema.Array(Schema.Int);
 const Input = Schema.Struct({
   propose: Schema.optionalKey(Schema.Literal(true)).annotate({
     description:
-      "Offer the latest complete workflow fence in your reply. Use alone. Only the user's Run this version starts it.",
+      "Offer the latest complete workflow fence in your reply. Call alone (optionally with `ready`) and end the turn. Only the user's Run this version starts it.",
+  }),
+  ready: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "With `propose: true`: set true when relevant checks show the plan is ready to run; omit or set false when uncertain so Double-check is highlighted first.",
   }),
   done: Schema.optionalKey(Steps).annotate({ description: "Step numbers to mark done." }),
   skip: Schema.optionalKey(Steps).annotate({ description: "Step numbers to mark skipped." }),
@@ -41,13 +45,32 @@ type Input = typeof Input.Type;
 const description = [
   "Read or update this session tree's stored workflow, which keeps step state across compaction.",
   "Call with {} to show status.",
-  "For every new or revised workflow, even read-only or under Drive, write the full fence, call with {propose:true} alone and end the turn. Only Run this version starts it. Never substitute `question`, `questions` or `verify/decide`.",
+  "For every new or revised workflow, even read-only or under Drive, write the full fence, call workflow({propose:true}) alone (add ready:true when relevant checks show it is ready; omit when uncertain) and end the turn. Only Run this version starts it. Never substitute `question`, `questions` or `verify/decide`.",
   "Progress fields apply in order: done/skip/fail, repair, check, pause, end (`pause` cannot combine with `end`).",
   "A lane linked to a step may only show status and `check` items on its own step.",
 ].join(" ");
 
 const NONE =
-  "No workflow is stored. Write a full ```workflow fence, call workflow({ propose: true }) and wait for Run this version.";
+  "No workflow is stored. Write a full ```workflow fence, call workflow({ propose: true }) alone (with ready: true when ready) and end the turn for Run this version.";
+
+const decodeInput = Schema.decodeUnknownOption(Input, { onExcessProperty: "error" });
+
+function parseInput(input: unknown): { readonly value: Input } | { readonly error: Tool.Error } {
+  const parsed = decodeInput(input);
+  if (Option.isNone(parsed))
+    return {
+      error: new Tool.Error({
+        message:
+          "Invalid workflow input. Propose with {propose:true} (optional ready:boolean); no start or fence body.",
+      }),
+    };
+  const { value } = parsed;
+  if (value.ready !== undefined && !value.propose)
+    return { error: new Tool.Error({ message: "`ready` only applies with `propose: true`." }) };
+  if (value.propose && Object.keys(value).some((name) => name !== "propose" && name !== "ready"))
+    return { error: new Tool.Error({ message: "Propose with {propose:true} (optional ready:boolean) alone." }) };
+  return { value };
+}
 
 const QUEUES = Symbol.for("opencode.workflow.queues");
 
@@ -283,14 +306,11 @@ export default Plugin.define({
           .join("\n"),
       );
 
-      const validate = Schema.decodeUnknownOption(Input, { onExcessProperty: "error" });
-      yield* ctx.tool.hook("execute.before", ({ tool, input }) =>
-        tool !== "workflow" || Option.isSome(validate(input))
-          ? Effect.void
-          : new Tool.Error({
-              message: "Invalid workflow input. Propose with {propose:true} alone; no start or fence body.",
-            }),
-      );
+      yield* ctx.tool.hook("execute.before", ({ tool, input }) => {
+        if (tool !== "workflow") return Effect.void;
+        const checked = parseInput(input);
+        return "error" in checked ? checked.error : Effect.void;
+      });
 
       yield* ctx.tool.transform((editor) =>
         editor.add({
@@ -299,14 +319,16 @@ export default Plugin.define({
           input: Input,
           options: { codemode: false },
           execute: (input, context) => {
-            if (
-              Object.keys(input).some((name) => !Object.hasOwn(Input.fields, name)) ||
-              (input.propose && Object.keys(input).length !== 1)
-            )
-              return new Tool.Error({ message: "Propose with {propose:true} alone." });
-            if (input.propose) return propose(context);
+            const checked = parseInput(input);
+            if ("error" in checked) return checked.error;
+            const { value } = checked;
+            if (value.propose)
+              return propose(
+                context,
+                value.ready === undefined ? { propose: true } : { propose: true, ready: value.ready },
+              );
             return Effect.tryPromise({
-              try: async () => ({ content: await run(input, context.sessionID) }),
+              try: async () => ({ content: await run(value, context.sessionID) }),
               catch: (error) => new Tool.Error({ message: explain(error) }),
             });
           },
@@ -320,6 +342,7 @@ export default Plugin.define({
 
       const forget = async (sessionID: string) => {
         parents.delete(sessionID);
+        invalidate(sessionID, "gone");
         await edit(sessionID, () => undefined);
         for (const entry of await scan(key(""))) {
           if (!Schema.is(Flow)(entry.value) || !(sessionID in entry.value.links)) continue;
