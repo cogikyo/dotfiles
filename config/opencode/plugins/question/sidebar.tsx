@@ -53,6 +53,7 @@ export function Action(props: {
   run: () => void;
   primary?: boolean;
   quiet?: boolean;
+  choice?: "roomy" | "compact";
   disabled?: boolean;
   tone?: RGBA;
 }) {
@@ -75,6 +76,12 @@ export function Action(props: {
       flexDirection="row"
       maxWidth="100%"
       flexShrink={0}
+      width={props.choice ? "100%" : undefined}
+      paddingX={props.choice ? 2 : 0}
+      paddingY={props.choice === "roomy" ? 1 : 0}
+      backgroundColor={
+        props.choice ? mix(theme().background.raised.base, theme().hue.accent[200], over() ? 0.22 : 0.09) : undefined
+      }
       onMouseOver={() => hover(true)}
       onMouseOut={() => {
         hover(false);
@@ -187,27 +194,6 @@ export function approvalLabel(row: Row) {
   if (row.check === "ready") return "◆ Ready";
   if (row.check === "verdict") return "◆ Verdict";
   return "◆ Approval";
-}
-
-function estimateLines(text: string, width: number) {
-  const cols = Math.max(20, width);
-  let total = 0;
-  for (const line of text.split("\n")) total += Math.max(1, Math.ceil(line.length / cols));
-  return total;
-}
-
-export function bodyLines(row: Row, details: boolean, width: number) {
-  let count = estimateLines(row.text, width);
-  if (row.terminal) {
-    count += 1 + estimateLines(`$ ${row.terminal.command}`, width) + estimateLines(`in ${row.terminal.cwd}`, width);
-  }
-  if (details) {
-    count += 1 + estimateLines(row.context, width);
-    for (const opt of row.options) {
-      if (opt.description?.trim()) count += estimateLines(`${opt.label} — ${opt.description}`, width);
-    }
-  }
-  return count;
 }
 
 export function SidebarQuestions(props: { context: Context; store: LiveStore; sessionID: string }) {

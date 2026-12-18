@@ -7,7 +7,7 @@ import type { Row } from "./rpc.ts";
 import {
   Action,
   approvalLabel,
-  bodyLines,
+  bold,
   Pager,
   Rail,
   secondary,
@@ -38,13 +38,18 @@ function DockMeta(props: { context: Context; sessionID: string; row: Row }) {
   );
 }
 
-function DockBody(props: { context: Context; row: Row; details: boolean; maxHeight: number; width: number }) {
+function DockBody(props: { context: Context; row: Row; details: boolean; maxHeight: number }) {
   const theme = () => props.context.theme;
   const described = createMemo(() => props.row.options.filter((item) => item.description?.trim()));
-  const overflows = createMemo(() => bodyLines(props.row, props.details, props.width) > props.maxHeight);
-  const content = () => (
-    <box flexDirection="column">
-      <text fg={theme().text.base}>{props.row.text}</text>
+  return (
+    <scrollbox
+      maxHeight={props.maxHeight}
+      contentOptions={{ minHeight: 0 }}
+      horizontalScrollbarOptions={{ visible: false }}
+    >
+      <text fg={theme().text.base} attributes={bold}>
+        {props.row.text}
+      </text>
       <Show when={props.row.terminal}>
         {(term) => (
           <box flexDirection="column" marginTop={1}>
@@ -66,18 +71,13 @@ function DockBody(props: { context: Context; row: Row; details: boolean; maxHeig
           </For>
         </box>
       </Show>
-    </box>
-  );
-  return (
-    <Show when={overflows()} fallback={content()}>
-      <scrollbox height={props.maxHeight} flexShrink={0} horizontalScrollbarOptions={{ visible: false }}>
-        {content()}
-      </scrollbox>
-    </Show>
+    </scrollbox>
   );
 }
 
-function DockChoices(props: { context: Context; store: LiveStore; sessionID: string; row: Row }) {
+function DockChoices(props: { context: Context; store: LiveStore; sessionID: string; row: Row; maxHeight: number }) {
+  const rows = () => props.row.options.length * 2 - 1 + (props.row.multiple ? 2 : 0);
+  const roomy = () => rows() + props.row.options.length * 2 <= props.maxHeight;
   const busy = () => props.store.busy(props.row.id);
   const picked = () => props.store.picked(props.sessionID);
   const submit = () => {
@@ -85,43 +85,50 @@ function DockChoices(props: { context: Context; store: LiveStore; sessionID: str
   };
   return (
     <Show when={props.row.options.length}>
-      <box flexDirection="row" flexWrap="wrap" columnGap={3}>
-        <For each={props.row.options}>
-          {(option) => {
-            const chosen = () => picked().includes(option.label);
-            const prefix = () => {
-              const star = option.recommended && !option.label.includes("Recommended") ? "★ " : "";
-              if (props.row.multiple) return `${chosen() ? "[✓]" : "[ ]"} ${star}`;
-              return star || (props.row.options.length > 1 ? "· " : "");
-            };
-            return (
-              <Action
-                context={props.context}
-                prefix={prefix()}
-                label={option.label}
-                primary={!props.row.multiple || chosen()}
-                tone={props.context.theme.hue.accent[200]}
-                disabled={busy()}
-                run={() =>
-                  props.row.multiple
-                    ? props.store.togglePick(props.sessionID, props.row.id, option.label)
-                    : void props.store.answer(props.sessionID, props.row, [option.label])
-                }
-              />
-            );
-          }}
-        </For>
-        <Show when={props.row.multiple}>
-          <Action
-            context={props.context}
-            label={`Submit (${picked().length})`}
-            primary
-            tone={props.context.theme.hue.accent[200]}
-            disabled={busy() || picked().length === 0}
-            run={submit}
-          />
-        </Show>
-      </box>
+      <scrollbox
+        maxHeight={props.maxHeight}
+        contentOptions={{ minHeight: 0 }}
+        horizontalScrollbarOptions={{ visible: false }}
+      >
+        <box flexDirection="column" gap={rows() <= props.maxHeight ? 1 : 0}>
+          <For each={props.row.options}>
+            {(option) => {
+              const chosen = () => picked().includes(option.label);
+              const prefix = () => {
+                const star = option.recommended && !option.label.includes("Recommended") ? "★ " : "";
+                if (props.row.multiple) return `${chosen() ? "[✓]" : "[ ]"} ${star}`;
+                return star;
+              };
+              return (
+                <Action
+                  context={props.context}
+                  choice={roomy() ? "roomy" : "compact"}
+                  prefix={prefix()}
+                  label={option.label}
+                  primary={!props.row.multiple || chosen()}
+                  tone={props.context.theme.hue.accent[200]}
+                  disabled={busy()}
+                  run={() =>
+                    props.row.multiple
+                      ? props.store.togglePick(props.sessionID, props.row.id, option.label)
+                      : void props.store.answer(props.sessionID, props.row, [option.label])
+                  }
+                />
+              );
+            }}
+          </For>
+          <Show when={props.row.multiple}>
+            <Action
+              context={props.context}
+              label={`Submit (${picked().length})`}
+              primary
+              tone={props.context.theme.hue.accent[200]}
+              disabled={busy() || picked().length === 0}
+              run={submit}
+            />
+          </Show>
+        </box>
+      </scrollbox>
     </Show>
   );
 }
@@ -137,22 +144,26 @@ function Dock(props: {
   const dimensions = useTerminalDimensions();
   const [details, show] = createSignal(false);
   const theme = () => props.context.theme;
-  const bodyMax = () => Math.max(3, Math.floor(dimensions().height * 0.28));
-  const bodyWidth = () => {
-    const total = dimensions().width;
-    return Math.max(24, total > 120 ? total - 50 : total - 10);
-  };
+  const height = () => dimensions().height;
 
   return (
-    <box flexDirection="column">
-      <DockBody context={props.context} row={props.row} details={details()} maxHeight={bodyMax()} width={bodyWidth()} />
-      <box flexDirection="row" flexWrap="wrap" columnGap={2}>
-        <DockChoices context={props.context} store={props.store} sessionID={props.sessionID} row={props.row} />
-        <box flexGrow={1} />
-        <Pager context={props.context} store={props.store} sessionID={props.sessionID} row={props.row} />
-      </box>
+    <box flexDirection="column" gap={1} paddingY={height() >= 30 ? 1 : 0}>
+      <DockBody
+        context={props.context}
+        row={props.row}
+        details={details()}
+        maxHeight={Math.max(3, Math.floor((height() - 10) * 0.25))}
+      />
+      <DockChoices
+        context={props.context}
+        store={props.store}
+        sessionID={props.sessionID}
+        row={props.row}
+        maxHeight={Math.max(3, Math.floor((height() - 10) * 0.35))}
+      />
       <box flexDirection="row" flexWrap="wrap" columnGap={2}>
         <DockMeta context={props.context} sessionID={props.sessionID} row={props.row} />
+        <Pager context={props.context} store={props.store} sessionID={props.sessionID} row={props.row} />
         <box flexGrow={1} />
         <box flexDirection="row" gap={3}>
           <Action
@@ -201,7 +212,7 @@ function ReceiptView(props: { context: Context; store: LiveStore; sessionID: str
   const reopenable = () => (props.receipt.kind === "closed" ? props.receipt.row : undefined);
 
   return (
-    <box flexDirection="row" flexWrap="wrap" columnGap={2}>
+    <box flexDirection="row" flexWrap="wrap" columnGap={2} paddingLeft={3} paddingRight={2}>
       <text fg={reopenable() ? secondary(theme()) : theme().text.feedback.warning.base}>
         {receiptSummary(props.context, props.receipt)}
       </text>
@@ -311,9 +322,9 @@ function ComposerTop(props: { context: Context; store: LiveStore; sessionID: str
     <box ref={(node) => quoter.attach(node)} flexDirection="column" flexShrink={0}>
       <Show when={current().row || current().receipt}>
         <box marginBottom={1} flexShrink={0}>
-          <Rail borderColor={theme().hue.accent[300]} backgroundColor={theme().background.raised.base}>
-            <Show when={current().row} keyed>
-              {(row) => (
+          <Show when={current().row} keyed>
+            {(row) => (
+              <Rail borderColor={theme().hue.accent[300]} backgroundColor={theme().background.raised.base}>
                 <Dock
                   context={props.context}
                   store={props.store}
@@ -322,19 +333,14 @@ function ComposerTop(props: { context: Context; store: LiveStore; sessionID: str
                   quoted={quoter.isQuoted(row)}
                   onQuote={quoter.toggle}
                 />
-              )}
-            </Show>
-            <Show when={current().receipt} keyed>
-              {(receipt) => (
-                <ReceiptView
-                  context={props.context}
-                  store={props.store}
-                  sessionID={props.sessionID}
-                  receipt={receipt}
-                />
-              )}
-            </Show>
-          </Rail>
+              </Rail>
+            )}
+          </Show>
+          <Show when={current().receipt} keyed>
+            {(receipt) => (
+              <ReceiptView context={props.context} store={props.store} sessionID={props.sessionID} receipt={receipt} />
+            )}
+          </Show>
         </box>
       </Show>
     </box>
