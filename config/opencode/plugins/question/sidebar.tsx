@@ -49,6 +49,7 @@ export function Rail(props: { borderColor: RGBA; backgroundColor: RGBA; children
 export function Action(props: {
   context: Context;
   label: string;
+  prefix?: string;
   run: () => void;
   primary?: boolean;
   quiet?: boolean;
@@ -70,12 +71,10 @@ export function Action(props: {
     return props.primary ? bold : 0;
   };
   return (
-    <text
-      selectable={false}
-      wrapMode="none"
+    <box
+      flexDirection="row"
+      maxWidth="100%"
       flexShrink={0}
-      fg={color()}
-      attributes={attrs()}
       onMouseOver={() => hover(true)}
       onMouseOut={() => {
         hover(false);
@@ -92,8 +91,15 @@ export function Action(props: {
         if (run) props.run();
       }}
     >
-      {props.label}
-    </text>
+      <Show when={props.prefix}>
+        <text selectable={false} flexShrink={0} fg={color()} attributes={attrs()}>
+          {props.prefix}
+        </text>
+      </Show>
+      <text selectable={false} wrapMode="word" flexShrink={1} minWidth={0} fg={color()} attributes={attrs()}>
+        {props.label}
+      </text>
+    </box>
   );
 }
 
@@ -104,15 +110,17 @@ function SidebarRow(props: { context: Context; store: LiveStore; sessionID: stri
   const mark = () => (props.store.open(props.sessionID).length === 1 ? "?" : selected() ? "›" : " ");
 
   return (
-    <box flexDirection="row" gap={1}>
-      <Action
-        context={props.context}
-        primary={selected()}
-        tone={selected() ? theme().hue.accent[200] : undefined}
-        label={`${props.indent ? "  " : ""}${mark()} ${props.row.header}`}
-        run={() => props.store.select(props.sessionID, props.row.id)}
-      />
-      <box flexGrow={1} />
+    <box flexDirection="row" gap={1} paddingLeft={props.indent ? 2 : 0}>
+      <box flexGrow={1} flexShrink={1} minWidth={0} alignItems="flex-start">
+        <Action
+          context={props.context}
+          primary={selected()}
+          tone={selected() ? theme().hue.accent[200] : undefined}
+          prefix={`${mark()} `}
+          label={props.row.header}
+          run={() => props.store.select(props.sessionID, props.row.id)}
+        />
+      </box>
       <Show when={props.row.terminal}>
         <text fg={theme().text.feedback.info.base} wrapMode="none" flexShrink={0}>
           ▸
@@ -134,9 +142,7 @@ function SidebarGroup(props: { context: Context; store: LiveStore; sessionID: st
   return (
     <box flexDirection="column" flexShrink={0}>
       <Show when={props.group.child}>
-        <text fg={secondary(props.context.theme)} wrapMode="none">
-          {`↳ ${props.group.title}`}
-        </text>
+        <text fg={secondary(props.context.theme)}>{`↳ ${props.group.title}`}</text>
       </Show>
       <For each={props.group.rows}>
         {(row) => (
@@ -181,12 +187,6 @@ export function approvalLabel(row: Row) {
   if (row.check === "ready") return "◆ Ready";
   if (row.check === "verdict") return "◆ Verdict";
   return "◆ Approval";
-}
-
-export function optionText(option: { readonly label: string; readonly recommended?: boolean }, picked?: boolean) {
-  const star = option.recommended && !option.label.includes("Recommended") ? "★ " : "";
-  if (picked === undefined) return `${star}${option.label}`;
-  return `${picked ? "[✓]" : "[ ]"} ${star}${option.label}`;
 }
 
 function estimateLines(text: string, width: number) {

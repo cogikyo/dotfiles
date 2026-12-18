@@ -8,7 +8,6 @@ import {
   Action,
   approvalLabel,
   bodyLines,
-  optionText,
   Pager,
   Rail,
   secondary,
@@ -90,10 +89,16 @@ function DockChoices(props: { context: Context; store: LiveStore; sessionID: str
         <For each={props.row.options}>
           {(option) => {
             const chosen = () => picked().includes(option.label);
+            const prefix = () => {
+              const star = option.recommended && !option.label.includes("Recommended") ? "★ " : "";
+              if (props.row.multiple) return `${chosen() ? "[✓]" : "[ ]"} ${star}`;
+              return star || (props.row.options.length > 1 ? "· " : "");
+            };
             return (
               <Action
                 context={props.context}
-                label={optionText(option, props.row.multiple ? chosen() : undefined)}
+                prefix={prefix()}
+                label={option.label}
                 primary={!props.row.multiple || chosen()}
                 tone={props.context.theme.hue.accent[200]}
                 disabled={busy()}
