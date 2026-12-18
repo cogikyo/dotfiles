@@ -8,7 +8,7 @@ import { locked } from "../hyprd/socket.ts";
 import { readUsageStatus } from "../usage/status.ts";
 import { WEEK_MS } from "../usage/types.ts";
 import type { missing } from "./model.ts";
-import { label, Park, when, type Asked, type Wake } from "./park.ts";
+import { label, Park, validReason, when, type Asked, type Wake } from "./park.ts";
 import { problem } from "./proof.ts";
 import { tag } from "./tags.ts";
 
@@ -23,9 +23,9 @@ type Ask = {
 };
 
 export function draft({ why, next, note, wake, resume }: Ask) {
-  const reason = why?.trim();
+  const reason = why?.trim() ?? "";
   const step = next?.trim();
-  if (!reason || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(reason) || Array.from(reason).length > 120)
+  if (!validReason(reason))
     throw new Error(
       "session_park: give a short, nonblank `why` on one line (at most 120 Unicode characters). Put the next action in `next`.",
     );

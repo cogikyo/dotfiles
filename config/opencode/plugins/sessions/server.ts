@@ -256,7 +256,9 @@ const ParkInput = Schema.Struct({
   sessionID: Schema.optional(
     Schema.String.annotate({ description: "Top-level session to park or unpark; omit for this session." }),
   ),
-  why: text("Reason shown to PM and matched by search; one line of at most 120 Unicode characters."),
+  why: text(
+    "Short, specific reason shown in Parked. Omit wake instructions and next steps. One line, at most 120 Unicode characters.",
+  ),
   next: text("The exact next step when the session comes back."),
   note: text("Optional user note, at most 500 Unicode characters."),
   expectedAt: Schema.optional(

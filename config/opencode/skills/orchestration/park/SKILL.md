@@ -42,6 +42,8 @@ If still blocked after the third consecutive alarm, use `questions` with `wait: 
 Propose a park in **Waiting** on the session that would be parked.
 Use `tools.opencode.session_park` inside `execute` with `ask: true` and the park fields below.
 Include the exact result for a blocker, a proposed duration for a soak, or the desk or phone for QA.
+Write `why` as the short, specific reason Cullyn should see in Parked.
+Omit the type, wake instructions and next step from that line.
 Use plain words for the reason, condition and next step. Leave out commands, paths and internal IDs.
 
 Keep existing holds and decisions intact.
@@ -54,10 +56,13 @@ For a script that still needs approval, use `questions` with `approval: true` to
 Do not substitute a human signal for an automatic check.
 
 Relay the proposed hold as pending. For your own session, end the turn so the form can open.
-**Confirm** applies it once. **Don’t park** and dismissal leave it alone.
 Never repeat an offer on a sweep or retry it because the form closed.
-In the terminal, typing `park` confirms and `decline` skips the hold. Lab reserves both words for the buttons.
-Other text is an edit, not approval. Apply only an explicit new park request or propose revised terms.
+
+- **Park** applies the proposal once.
+- **Change** sends feedback, even if it reads like a direct request. Propose revised terms with `ask: true`.
+- **Double-check** asks you to verify the need within existing approvals. If still needed, ask again.
+- **Continue** skips the hold. Continue only approved work without repeating the suggestion.
+- **Dismiss** leaves the session alone.
 
 ## Requested park
 

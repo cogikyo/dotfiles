@@ -1252,11 +1252,11 @@ Only top-level sessions can call it or be parked; it refuses closed, archived, a
 Use `ask: true` for any inferred hold, including a PM suggestion, named dependency, soak duration or QA device.
 Without `ask`, a deliberate park needs an explicit request in the caller’s current turn.
 `sessions/decision.ts` checks the latest input against the calling assistant message, the target and the request.
-It accepts direct instructions, Park menu choices and Park edits, and rejects automation, old prompts, mail and child results.
+It accepts direct instructions and Park menu choices, and rejects automation, proposal feedback, old prompts, mail and child results.
 The agent must still verify that Cullyn chose the exact terms.
 The [quota recovery](#quota-recovery) path checks its own evidence separately.
 
-`sessions/ask.ts` stores `{ form, park, by, at }` in the target’s `metadata.parkAsk`.
+`sessions/ask.ts` stores `{ form, park, by, at, version: 2 }` in the target’s `metadata.parkAsk`.
 The draft starts no alarm, proof, peer request or checkpoint.
 The server checks for existing decisions, permissions, dismissals and deliberate parks before offering and again at settlement.
 Another root and its children must be quiet. A self-offer opens after the turn succeeds.
@@ -1267,15 +1267,22 @@ On startup, the Sessions plugin loads Locations with pending offers and checks e
 After a reload, eviction or restart, it reuses the matching form or restores a missing one with the same ID, terms and deadline.
 Unloading a Location does not count as a dismissal.
 
-The **Park** form has `metadata.kind: "park"` and one custom single-select field.
+The **Park** form has `metadata: { kind: "park", version: 2 }` and one custom single-select field.
+The TUI and Lab show the wake type, the reason that will appear in Parked and whether work resumes automatically.
+**Details** shows the exact condition and next step. In the terminal, press `d` for Details or `c` for Change.
 The server checks the stored answer against the exact form, root and draft before applying it once.
-**Confirm** uses the normal park writer and leaves a receipt without waking the session.
-**Don’t park** and dismissal record the choice without parking.
-The terminal treats typed `park` as **Confirm** and `decline` as **Don’t park** because the host sends the same value as the button.
-Lab rejects those words as edits.
-Other nonblank text sends a user prompt with the proposal and `metadata.origin: "park"` to that root.
-An edit does not confirm the proposal.
 New input, a new turn, a move or closure withdraws the offer without recording a refusal.
+
+- **Park** alone confirms (`park:<formID>`). It leaves a receipt without waking the session.
+- **Change** sends feedback for a revised proposal. **Double-check** asks whether the hold is still needed.
+  Both resume the session without granting permission and require fresh confirmation to park.
+- **Continue** skips the hold, resumes only approved work and suppresses another offer.
+- **Dismiss** or Esc records the refusal without resuming.
+
+Both clients reserve the form’s exact action values for picks. Plain `park` and `decline` are feedback.
+Unversioned offers keep their original **Confirm** and **Don’t park** buttons and edit rules.
+On those forms only, the terminal treats typed `park` and `decline` as picks and Lab rejects them as edits.
+Other legacy edits arrive as user prompts with `metadata.origin: "park"`.
 
 Only Collab can set a short work `wait` on its own session, and it cannot replace a deliberate park.
 Explicit peer holds keep their requested wake condition, such as `blocked` or `dependency`.

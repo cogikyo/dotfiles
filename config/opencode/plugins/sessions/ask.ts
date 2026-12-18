@@ -11,7 +11,7 @@ import { opened, place } from "../mail/store.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { parse } from "../workflow/parse.ts";
 import { ready } from "../workflow/state.ts";
-import { edit, form } from "./decision.ts";
+import { Ask, edit, followup, form } from "./decision.ts";
 import { waiting, type opener } from "./handoff.ts";
 import { Asked, line, parked, Park } from "./park.ts";
 import { blocker } from "./proof.ts";
@@ -23,7 +23,6 @@ import { serial } from "./writes.ts";
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
 const timestamped = Schema.is(Schema.Struct({ form: Schema.String, at: Schema.Finite }));
-const Ask = Schema.Struct({ form: Form.ID, park: Park, by: Schema.NonEmptyString, at: Schema.Finite });
 const decode = Schema.decodeUnknownOption(Ask, { onExcessProperty: "error" });
 const missing = Schema.is(Schema.Struct({ _tag: Schema.Literal("Form.NotFoundError") }));
 const unavailable = Schema.is(Schema.Struct({ type: Schema.Literal("rpc.unavailable") }));
@@ -89,7 +88,7 @@ const decision = `
   FROM session_message WHERE session_id = ?1 AND (
     (type = 'user' AND json_type(data, '$.metadata.automation') IS NULL)
     OR (type = 'synthetic' AND data ->> '$.metadata.source' IN ('question','park')
-      AND data ->> '$.metadata.state' IN ('answered','declined','dismissed')))
+      AND data ->> '$.metadata.state' IN ('answered','declined','dismissed','continued')))
   ORDER BY seq DESC LIMIT 1`;
 
 function valid(session: Session) {
@@ -133,6 +132,7 @@ async function available(ctx: Plugin.Context, file: string, session: Session, of
   if (
     last?.state === "declined" ||
     last?.state === "dismissed" ||
+    last?.state === "continued" ||
     /^keep open(?: \(recommended\))?$/iu.test(last?.answer ?? "")
   )
     return false;
@@ -174,13 +174,15 @@ export function proposals(
   };
   const current = async (entry: Entry, adopting = false) => {
     const { sessionID } = entry.info;
-    const session = await ctx.session.get({ sessionID });
+    const before = await ctx.session.get({ sessionID });
+    if (!(await available(ctx, file, before, undefined, adopting ? entry.info : undefined))) return;
+    const session = entry.ask.version ? await ctx.session.get({ sessionID }) : before;
     if (
+      !valid(session) ||
       session.time.busy !== entry.busy ||
       (entry.ask.by === sessionID && session.outcome !== "succeeded") ||
       session.location.directory !== entry.directory ||
       !isDeepStrictEqual(session.metadata?.parkAsk, entry.ask) ||
-      !(await available(ctx, file, session, undefined, adopting ? entry.info : undefined)) ||
       !active() ||
       pending.get(sessionID) !== entry
     )
@@ -214,9 +216,9 @@ export function proposals(
       (self && askedQuestion(await ctx.session.context({ sessionID })))
     )
       throw new Error("session_park: leave active work, existing holds, open decisions and dismissals alone");
-    const peer = park.wake.kind === "blocked" ? await blocker(ctx, sessionID, park.wake.on) : undefined;
-    const info = form(sessionID, park, peer?.title);
-    const ask = { form: info.id, park, by: park.by, at: park.at };
+    if (park.wake.kind === "blocked") await blocker(ctx, sessionID, park.wake.on);
+    const ask = { form: Form.ID.create(), park, by: park.by, at: park.at, version: 2 } as const;
+    const info = form(sessionID, ask);
     const location = place(sessionID, file);
     const owner = location && sites.get(key(file, location));
     if (!owner) throw new Error("session_park: the target location is unavailable");
@@ -268,10 +270,29 @@ export function proposals(
         return;
       const value = state.status === "answered" ? state.answer.q0 : undefined;
       pending.delete(sessionID);
-      if (value === "park") return await parking.set(session, { ...entry.ask.park, at: Date.now() });
-      if (typeof value === "string" && value.trim() && value !== "decline")
-        return edit(entry.info, entry.ask.park.wake, value);
-      const result = value === "decline" ? "declined" : "dismissed";
+      const suffix = entry.ask.version ? `:${formID}` : "";
+      if (
+        entry.ask.version &&
+        state.status === "answered" &&
+        (typeof value !== "string" || !value.trim() || Object.keys(state.answer).length !== 1)
+      )
+        return;
+      if (value === `park${suffix}`) return await parking.set(session, { ...entry.ask.park, at: Date.now() });
+      const declined = value === `decline${suffix}`;
+      if (!declined && typeof value === "string" && value.trim()) {
+        if (!entry.ask.version) return edit(entry.info, entry.ask.park.wake, value);
+        const action = followup(entry.info, entry.ask.park.wake, value);
+        if (!action) return;
+        await ctx.session.synthetic({
+          sessionID,
+          text: action.text,
+          description: action.description,
+          metadata: { source: "park", state: action.state, formID },
+          resume: true,
+        });
+        return;
+      }
+      const result = declined ? "declined" : "dismissed";
       const text = `Park ${result}. Do not offer this hold again without new user input.`;
       await ctx.session.synthetic({
         sessionID,
@@ -346,7 +367,7 @@ export function proposals(
       const { at, by, ...terms } = park;
       if (!isDeepStrictEqual(draft({ ...terms, wake }), terms)) return stale();
       const peer = wake.kind === "blocked" ? await blocker(ctx, sessionID, wake.on) : undefined;
-      info = form(sessionID, park, peer?.title, formID);
+      info = form(sessionID, ask, peer?.title);
     } catch {
       return stale();
     }

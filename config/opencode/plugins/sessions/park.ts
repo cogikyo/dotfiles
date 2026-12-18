@@ -130,6 +130,10 @@ export const Park = Schema.Struct({
 });
 export type Park = typeof Park.Type;
 
+export function validReason(text: string) {
+  return text !== "" && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(text) && Array.from(text).length <= 120;
+}
+
 const valid = Schema.is(Park);
 
 export function parked(metadata?: Readonly<Record<string, unknown>> | null): Park | undefined {

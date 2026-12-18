@@ -1,3 +1,5 @@
+import { feedback } from "./decision.ts";
+import { validReason, type Wake } from "./park.ts";
 import { eligible } from "./roles.ts";
 import { message, type Context, type Session } from "./source.ts";
 import { tag } from "./tags.ts";
@@ -17,6 +19,62 @@ const choices = [
   ["Capacity", "usage", "Provider capacity", "Which provider or account?"],
   ["Capacity", "council", "Council capacity", "Which council seats?"],
 ] as const;
+
+const changes = [...choices, ["", "dependency", "Dependency", "What will you confirm?"] as const];
+type Choice = (typeof changes)[number];
+const alternatives: Partial<Record<Wake["kind"], Choice[1][]>> = {
+  blocked: ["dependency", "manual"],
+  dependency: ["blocked", "check"],
+  check: ["dependency", "blocked"],
+  time: ["soak", "manual"],
+  soak: ["time", "check"],
+  usage: ["council", "time"],
+  council: ["usage", "time"],
+  work: ["personal", "backburner"],
+  personal: ["work", "backburner"],
+  backburner: ["manual", "time"],
+  manual: ["time", "backburner"],
+};
+
+export async function revise(context: Context, id: string, wake: Wake) {
+  const other =
+    wake.kind === "qa" ? [wake.on === "desk" ? "qa-phone" : "qa-desk", "manual"] : (alternatives[wake.kind] ?? []);
+  const dialog = context.ui.dialog;
+  const types = changes.map(([category, kind, title]) => ({ category, title, value: kind }));
+  const pick = await dialog.select<string>({
+    title: "Request changes",
+    options: [
+      { title: "Change reason…", value: "reason" },
+      { title: "Write feedback…", value: "feedback" },
+      ...other.map((value) => ({
+        title: types.find((item) => item.value === value)!.title,
+        value,
+        category: "Instead",
+      })),
+      { title: "All park types…", value: "all", category: "Instead" },
+    ],
+  });
+  const kind = pick === "all" ? await dialog.select({ title: "Change park type", options: types }) : pick;
+  if (!kind) return;
+  const choice = changes.find(([, key]) => key === kind);
+  const prefix = choice ? `Change type to ${choice[2]}` : kind === "reason" ? "Change reason" : "";
+  if (choice && !choice[3]) return prefix;
+  const question = choice?.[3] ?? (kind === "reason" ? "New park reason" : "What should change?");
+  async function ask(previous?: string, issue?: string): Promise<string | undefined> {
+    const value = await dialog.prompt({
+      title: choice?.[2] ?? (prefix || "Request changes"),
+      description: issue ?? question,
+      value: previous,
+    });
+    if (value === undefined) return;
+    const text = prefix ? `${prefix}: ${value.trim()}` : value.trim();
+    const problem = feedback(id, value) ?? feedback(id, text);
+    if (problem) return ask(value, problem);
+    if (kind === "reason" && !validReason(value.trim())) return ask(value, "Use one line of at most 120 characters.");
+    return text;
+  }
+  return ask();
+}
 
 function available(session: Session) {
   return (

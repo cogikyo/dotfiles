@@ -36,7 +36,8 @@ const inputs = `
       AND json_type(data, '$.metadata.instruction.paths') IS 'array')
     AND NOT (type = 'synthetic' AND json_extract(data, '$.metadata.source') IS 'question'
       AND json_extract(data, '$.metadata.state') IS 'check')
-    AND NOT (type = 'synthetic' AND json_extract(data, '$.metadata.source') IS 'park')
+    AND NOT (type = 'synthetic' AND json_extract(data, '$.metadata.source') IS 'park'
+      AND coalesce(json_extract(data, '$.metadata.state'), '') NOT IN ('change', 'recheck', 'continued'))
   ORDER BY seq DESC LIMIT iif(EXISTS (SELECT 1 FROM anchor), -1, 1)`;
 
 type Input = { id: string; timer: string | null; human: number; completion: string | null };

@@ -6,6 +6,7 @@ import { links } from "./links.ts";
 import { open } from "./open.tsx";
 import { detail } from "./park-detail.ts";
 import { park } from "./park-menu.tsx";
+import { Proposal } from "./park-proposal.tsx";
 import { when } from "./park.ts";
 import { role, roleColors } from "./role.tsx";
 import { icon } from "./roles.ts";
@@ -190,6 +191,10 @@ export default Plugin.define({
       },
     };
 
+    context.ui.slot({
+      append: "session.composer.top",
+      render: (input) => <Proposal context={context} sessionID={input.sessionID} />,
+    });
     context.ui.slot({
       prepend: "sidebar.content",
       render: (input) => <SessionTitle context={context} sessionID={input.sessionID} />,
