@@ -50,7 +50,7 @@ export default Plugin.define({
         {
           id: "workflow.view",
           title: "Toggle workflow view",
-          description: "Show this session's stored workflow with step and checklist progress",
+          description: "Show this session's pending workflow proposal or stored progress",
           group: "Session",
           palette: true,
           bind: "<leader>w",

@@ -1769,9 +1769,10 @@ Use it alone and end the turn. See the [workflow skill](../skills/prose/diagrams
 Every new or revised workflow needs **Run this version**, even under Drive or for read-only work.
 The tool refuses incomplete or clipped cards, more than 40 steps, cards over 32 KiB and unavailable agents or models.
 
-At idle, the native Workflow form opens with **Not now** highlighted.
-The TUI shows a wrapping review with the exact provider, model, effort and dependencies above the form.
-Scroll with PgUp/PgDn or the mouse. Toggle between review and chat with `<leader>w`.
+At idle, the native Workflow form opens below the chat with **Not now** highlighted.
+The proposed card stays in the conversation.
+Press `<leader>w` to open the full card for the pending proposal, including the exact provider, model, effort and dependencies.
+Scroll with PgUp/PgDn or the mouse. Press `<leader>w` again to return to chat.
 Use the custom answer for changes. Edits and context send a revision request to the root, which must propose the full replacement for another Run.
 Not now and dismissal leave the stored workflow alone without waking the session.
 

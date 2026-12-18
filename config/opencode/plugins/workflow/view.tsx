@@ -5,7 +5,7 @@ import { createMemo, createRenderEffect, createSignal, onCleanup, Show } from "s
 import { createStore } from "solid-js/store";
 import { locate } from "../byline/scroll.ts";
 import { spinner } from "../context/section.tsx";
-import { card, review } from "./card.ts";
+import { card, proposal } from "./card.ts";
 import { Proposal } from "./rpc.ts";
 import type { Live } from "./live.ts";
 import { palette, styled } from "./style.ts";
@@ -15,10 +15,10 @@ type Context = Plugin.Context;
 export type View = ReturnType<typeof view>;
 
 const pane = "session-pane";
+const stored = Symbol("stored");
 
 export function view(context: Context, live: Live) {
-  const [open, setOpen] = createStore<Record<string, boolean>>({});
-  const [hidden, setHidden] = createStore<Record<string, string>>({});
+  const [shown, setShown] = createStore<Record<string, string | typeof stored | undefined>>({});
   const pending = (id: string) => {
     const form = context.data.session.form.list(id)?.[0];
     const value = form?.metadata?.workflow;
@@ -27,28 +27,31 @@ export function view(context: Context, live: Live) {
   context.ui.slot({
     append: "session.composer.top",
     render: (input) => {
-      const proposal = createMemo(() => pending(input.sessionID));
+      const offer = createMemo(() => pending(input.sessionID));
+      const active = createMemo(() => {
+        const next = offer();
+        return next && shown[input.sessionID] === next.id ? next : undefined;
+      });
       return (
         <Show
-          when={proposal()?.id !== hidden[input.sessionID] && proposal()}
+          when={active()}
           keyed
           fallback={
-            <Show when={!proposal() && open[input.sessionID]}>
+            <Show when={!offer() && shown[input.sessionID] === stored}>
               <Card context={context} live={live} sessionID={input.sessionID} />
             </Show>
           }
         >
-          {(offer) => <Card context={context} live={live} sessionID={input.sessionID} proposal={offer} />}
+          {(next) => <Card context={context} live={live} sessionID={input.sessionID} proposal={next} />}
         </Show>
       );
     },
   });
   return {
-    open: (sessionID: string) => (pending(sessionID) ? setHidden(sessionID, "") : setOpen(sessionID, true)),
+    open: (sessionID: string) => setShown(sessionID, pending(sessionID)?.id ?? stored),
     toggle: (sessionID: string) => {
-      const offer = pending(sessionID);
-      if (!offer) return setOpen(sessionID, !open[sessionID]);
-      setHidden(sessionID, hidden[sessionID] === offer.id ? "" : offer.id);
+      const target = pending(sessionID)?.id ?? stored;
+      setShown(sessionID, shown[sessionID] === target ? undefined : target);
     },
   };
 }
@@ -74,23 +77,23 @@ function Card(props: { context: Context; live: Live; sessionID: string; proposal
   let restore: (() => void) | undefined;
   onCleanup(() => restore?.());
   let scroll: ScrollBoxRenderable | undefined;
-  props.context.keymap.layer(() => ({
-    mode: "form",
-    enabled: !!props.proposal,
-    commands: [
-      { bind: "pageup", run: () => scroll?.scrollBy(-Math.max(1, scroll.height - 1)) },
-      { bind: "pagedown", run: () => scroll?.scrollBy(Math.max(1, scroll.height - 1)) },
-    ],
-  }));
+  if (props.proposal)
+    props.context.keymap.layer(() => ({
+      mode: "form",
+      commands: [
+        { bind: "pageup", run: () => scroll?.scrollBy(-Math.max(1, scroll.height - 1)) },
+        { bind: "pagedown", run: () => scroll?.scrollBy(Math.max(1, scroll.height - 1)) },
+      ],
+    }));
   const shown = createMemo(() => (props.proposal ? undefined : props.live.shown(props.sessionID)));
   const tones = createMemo(() => palette(props.context.theme, props.context.themeMode));
   const frame = spinner(() => Object.values(shown()?.progress.phases ?? {}).includes("running"));
   const content = createMemo(() => {
-    if (props.proposal) return styled(review(props.proposal), tones());
+    if (room() <= 0) return;
+    if (props.proposal) return styled(proposal(props.proposal, room()), tones());
     const current = shown();
-    if (!current || room() <= 0) return;
-    const rows = card(current.workflow, room(), { ...current.progress, frame: frame() });
-    return styled(rows, tones());
+    if (!current) return;
+    return styled(card(current.workflow, room(), { ...current.progress, frame: frame() }), tones());
   });
 
   return (
@@ -105,6 +108,7 @@ function Card(props: { context: Context; live: Live; sessionID: string; proposal
       renderBefore={function (this: BoxRenderable) {
         const below = this.parent;
         if (!below) return;
+        if (room() <= 0 && this.width > 0) setRoom(Math.trunc(this.width));
         setHeight(Math.max(0, below.y - top(below)));
         restore ??= hide(this);
       }}
@@ -113,38 +117,35 @@ function Card(props: { context: Context; live: Live; sessionID: string; proposal
       }}
     >
       <Show
-        when={content()}
+        when={props.proposal || shown()}
         fallback={
           <text fg={props.context.theme.text.muted} wrapMode="none">
             No active workflow in this session.
           </text>
         }
       >
-        {(text) => (
-          <scrollbox
-            ref={(node: ScrollBoxRenderable) => {
-              scroll = node;
-            }}
-            flexGrow={1}
-            minHeight={0}
-            verticalScrollbarOptions={{ visible: false }}
-            horizontalScrollbarOptions={{ visible: false }}
-          >
-            <text
-              ref={(node: TextRenderable) =>
-                createRenderEffect(() => {
-                  node.content = text();
-                })
-              }
-              wrapMode={props.proposal ? "word" : "none"}
-            />
-          </scrollbox>
-        )}
-      </Show>
-      <Show when={props.proposal}>
-        <text fg={props.context.theme.text.muted} flexShrink={0}>
-          PgUp/PgDn scroll · 3 requests changes
-        </text>
+        <Show when={content()}>
+          {(text) => (
+            <scrollbox
+              ref={(node: ScrollBoxRenderable) => {
+                scroll = node;
+              }}
+              flexGrow={1}
+              minHeight={0}
+              verticalScrollbarOptions={{ visible: false }}
+              horizontalScrollbarOptions={{ visible: false }}
+            >
+              <text
+                ref={(node: TextRenderable) =>
+                  createRenderEffect(() => {
+                    node.content = text();
+                  })
+                }
+                wrapMode="none"
+              />
+            </scrollbox>
+          )}
+        </Show>
       </Show>
     </box>
   );
