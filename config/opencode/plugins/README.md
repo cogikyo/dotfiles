@@ -1237,10 +1237,10 @@ type Wake =
 `sessions/park.ts` owns the record and wake schemas, wake glyphs and tones, list labels, and context line; `sessions/wake.ts` builds records and judges wakes.
 Each metadata update replaces the whole map, so writers spread it (`{ ...metadata, park }`), as `lanes/server.ts` does.
 
-`tools.opencode.session_park` takes `{ sessionID?, why?, next?, note?, wake?, resume?, ask?: true, clear?: true, expectedAt?, evidence? }` and returns `{ sessionID, park?, receipt? }`; `sessionID` defaults to the caller.
+`tools.opencode.session_park` takes `{ sessionID?, why?, next?, note?, wake?, resume?, handoff?, ask?: true, clear?: true, expectedAt?, evidence? }` and returns `{ sessionID, park?, receipt? }`; `sessionID` defaults to the caller.
 A set needs `why`, `next`, and `wake`; only `clear: true` can omit them.
 `why` fits one line of 120 Unicode code points and `note` holds up to 500.
-Clearing another session requires the current `park.at` as `expectedAt`.
+Clearing another session or any `blocked` link requires the current `park.at` as `expectedAt`.
 Only the owning session can clear a script-backed dependency with the tool.
 Clearing `blocked`, `dependency` or `check` by tool also requires evidence.
 Clearing an unparked session writes nothing and returns no receipt.
@@ -1250,17 +1250,32 @@ It rejects an unknown usage provider ID or one with no weekly window, a council 
 Only top-level sessions can call it or be parked; it refuses closed, archived, and research sessions, and other sessions flagged `REFUSALS`.
 
 Use `ask: true` for any inferred hold, including a PM suggestion, named dependency, soak duration or QA device.
-Without `ask`, a deliberate park needs an explicit request in the caller’s current turn.
+Without `ask`, a deliberate park needs an explicit request in the caller’s current turn or an accepted handoff.
 `sessions/decision.ts` checks the latest input against the calling assistant message, the target and the request.
 It accepts direct instructions and Park menu choices, and rejects automation, proposal feedback, old prompts, mail and child results.
 The agent must still verify that Cullyn chose the exact terms.
 The [quota recovery](#quota-recovery) path checks its own evidence separately.
 
+An assigned PM or Owner can [accept a handoff](../skills/orchestration/park/SKILL.md#accept-a-handoff) by linking the sender to itself with `blocked`.
+The caller supplies `handoff`, the direct mail ID, only on that call.
+The server matches the sender’s completed mail tool call to the delivered letter, excluding completion replies and injected requests.
+The caller verifies what the sender needs and accepts responsibility for that specific result.
+Neither a role nor a mail delivery triggers a park.
+
+The handoff must follow the last consumed handoff, user input, decision, release and delivered completion.
+The target’s `metadata.parkHandoff` records the send time and assistant sequence.
+Clearing a deliberate park advances that cutoff so an earlier mail cannot restore it. Forks drop the cutoff.
+Another open PM or Owner addressed in the same or a later message, or an unanswered ask in either direction with another open peer, requires review.
+Proposals and accepted links share the quiet-tree, decision and workflow checks.
+They leave deliberate holds, dismissals, delayed workflows, Publish holds, unfinished goals and ready `you` steps alone.
+Active and paused workflows keep their state. An accepted link on a paused workflow requires `resume: false`.
+
 `sessions/ask.ts` stores `{ form, park, by, at, version: 2 }` in the target’s `metadata.parkAsk`.
 The draft starts no alarm, proof, peer request or checkpoint.
 The server checks for existing decisions, permissions, dismissals and deliberate parks before offering and again at settlement.
 Another root and its children must be quiet. A self-offer opens after the turn succeeds.
-The Question plugin supplies the location-aware form API and checks permissions in the target’s location.
+The server checks the whole tree for activity and open questions.
+It checks live forms and permissions on the root and in loaded child Locations without starting old worktrees.
 
 The target Location handles the answer even if the caller’s Location unloads.
 On startup, the Sessions plugin loads Locations with pending offers and checks each `parkAsk` again.
@@ -1295,12 +1310,16 @@ After three consecutive alarms the tool refuses another wait and directs Collab 
 `sessions/proof.ts` registers one route before saving a dependency:
 
 - **Blocked:** `on` is the peer's session ID and `condition` names the exact result.
+  - The server checks for cycles at proposal and registration and serializes blocked writes across roots.
   - The server queues an `info` request through mail admission and stores its ID as `request`.
   - The mail sweep wakes an idle peer. The request ID lives in the park rather than a sent tool row.
   - If saving the park fails, the error names the queued request.
   - A retry in the same plugin instance with the same input, prior hold and wake reuses that request while the peer still has it.
-  - Only delivered `info` from that peer with matching `replyTo`, `completed: true` and evidence in `body` releases it.
-  - Progress, acknowledgments and replies to older requests do not qualify. Legacy holds without a request need manual verification.
+  - Completion needs delivered `info` from that peer with matching `replyTo`, `completed: true` and evidence in `body`.
+  - Progress, acknowledgments and replies to older requests do not qualify.
+  - A live link also allows Cullyn’s explicit release or a retraction by the blocker with evidence and no wake.
+  - For a missing, closed or unreachable peer or a legacy link without `request`, verify the result before clearing.
+    The parked root, an assigned PM or Owner, or a session acting on Cullyn’s current instruction can clear it.
 - **Dependency:** set `human: true` for Cullyn's signal or register a fresh self-owned `Park proof` code automation.
   - The [park skill](../skills/orchestration/park/SKILL.md#observable-conditions) specifies the authorized check and result contract.
   - Admission checks the owner, condition, recurring schedule and unused active ID in the host `automation` table.
@@ -1335,7 +1354,8 @@ Due rules by kind:
 
 A user message without `metadata.automation`, including `/regroup`, clears only that session's park.
 A fork drops `park` from the new session.
-PM mails only after a successful clear receipt, with the evidence and next step.
+Except on retraction, PM mails only after a successful clear receipt, with the evidence and next step.
+Release grants no approval, unpauses no workflow and leaves release freezes intact.
 PM wakes matching focus holds only with `resume: true` and an approved `next`.
 It leaves the rest parked and brings them to Cullyn once as a group.
 For parks other than `wait`, system context carries the reason, condition, next step, resume policy and optional note.

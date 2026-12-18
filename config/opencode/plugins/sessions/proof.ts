@@ -1,11 +1,30 @@
 import type { Plugin } from "@opencode/plugin";
-import { confirms, mailable, read } from "../mail/mail.ts";
+import { Schema } from "effect";
+import { confirms, mailable, open, read, type Ledger } from "../mail/mail.ts";
 import { send } from "../mail/server.ts";
 import { ledger, opened } from "../mail/store.ts";
+import { inventory } from "./inventory.ts";
 import { handoff, proofName, type Park, type Wake } from "./park.ts";
-import { eligible } from "./roles.ts";
+import { content } from "./query.ts";
+import { active, eligible, standsBy } from "./roles.ts";
 
 type Dependency = Extract<Wake, { kind: "dependency" }>;
+type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
+const Handoff = Schema.Struct({ sent: Schema.Finite, seq: Schema.Int });
+export type Handoff = typeof Handoff.Type;
+
+export function cutoff(file: string, session: Session): Handoff {
+  const previous = session.metadata?.parkHandoff;
+  const last = Schema.is(Handoff)(previous) ? previous : undefined;
+  const tail = opened(file, (db) =>
+    db
+      .query<{ seq: number }, [string]>(
+        "SELECT seq FROM session_message WHERE session_id = ? ORDER BY seq DESC LIMIT 1",
+      )
+      .get(session.id),
+  );
+  return { seq: Math.max(last?.seq ?? 0, tail?.seq ?? 0), sent: Math.max(last?.sent ?? 0, Date.now()) };
+}
 
 const route = `
   SELECT status, next_due_at AS due, run_count AS runs, last_message_id AS message,
@@ -36,12 +55,129 @@ function lookup(file: string, id: string, wake: Dependency) {
   );
 }
 
-export async function blocker(ctx: Plugin.Context, id: string, on: string) {
+const reachable = (session: Session) =>
+  eligible(session) &&
+  mailable(session) &&
+  !session.revert &&
+  !session.id.startsWith("ses_aut_") &&
+  !session.metadata?.automation;
+
+export async function blocker(ctx: Plugin.Context, file: string, id: string, on: string) {
   if (!on.startsWith("ses_") || on === id) throw new Error("session_park: blocked.on must be another session ID");
+  const { roots, hidden } = inventory(file);
+  if (!roots.has(id) || !roots.has(on)) throw new Error("session_park: blocked requires two visible open roots");
+  const seen = new Set([id]);
+  for (let next: string | undefined = on; next; next = roots.get(next)?.on) {
+    if (hidden.has(next)) throw new Error("session_park: cannot verify the chain of blockers");
+    if (seen.has(next)) throw new Error("session_park: this link would create or join a cycle");
+    seen.add(next);
+  }
   const peer = await ctx.session.get({ sessionID: on });
-  if (!eligible(peer) || !mailable(peer) || peer.revert || peer.id.startsWith("ses_aut_"))
-    throw new Error("session_park: blocked needs an open peer without a staged undo");
+  if (!reachable(peer)) throw new Error("session_park: blocked needs an open peer without a staged undo");
   return peer;
+}
+
+const positions = `
+  SELECT m.seq, p.value ->> '$.state.metadata.id' AS id
+  FROM session_message m, json_each(${content("m")}) p
+  WHERE m.session_id = ?1 AND m.type = 'assistant'
+    AND (instr(m.data, '"name":"mail"') OR EXISTS (SELECT 1 FROM session_part
+      WHERE message_id = m.id AND type = 'tool' AND data ->> '$.name' = 'mail'))
+    AND p.value ->> '$.type' = 'tool' AND p.value ->> '$.name' = 'mail' AND p.value ->> '$.state.status' = 'completed'`;
+
+const automation = `
+  SELECT 1 FROM session_message WHERE session_id = ?1 AND type = 'user'
+    AND (id GLOB 'msg_aut_*' OR json_type(data, '$.metadata.automation') IS NOT NULL)
+    AND seq > coalesce((SELECT max(seq) FROM session_message WHERE session_id = ?1 AND type = 'idle'), -1)
+  LIMIT 1`;
+
+async function competing(ctx: Plugin.Context, history: Ledger, by: string, newer: ReadonlySet<string>) {
+  const asks = new Set(
+    open(history)
+      .filter(({ mail }) => mail.kind === "ask")
+      .map(({ peer }) => peer),
+  );
+  const peers = [...new Set([...asks, ...newer])].filter((id) => id !== by && !history.unreachable.includes(id));
+  const sessions = await Promise.all(peers.map((sessionID) => ctx.session.get({ sessionID })));
+  return sessions.some((peer) => eligible(peer) && (asks.has(peer.id) || standsBy(active(peer))));
+}
+
+function delivered(file: string, sessionID: string, id: string) {
+  const row = opened(file, (db) =>
+    db
+      .query<{ meta: string | null }, [string, string]>(
+        `SELECT data -> '$.metadata' AS meta FROM session_message
+       WHERE session_id = ?1 AND id = ?2 AND type = 'synthetic'
+       AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND id = ?2)`,
+      )
+      .get(sessionID, id),
+  );
+  return row?.meta ? read(JSON.parse(row.meta)) : undefined;
+}
+
+export async function accept(
+  ctx: Plugin.Context,
+  file: string,
+  target: Session,
+  input: { by: string; handoff: string },
+) {
+  const { by, handoff: id } = input;
+  const caller = await blocker(ctx, file, target.id, by);
+  if (!standsBy(active(caller)) || opened(file, (db) => db.query(automation).get(by)))
+    throw new Error("session_park: only the assigned PM or Owner accepting the handoff may link it");
+  const history = ledger(target.id, file);
+  const outgoing = history.sent.find(
+    ({ mail, parked }) => mail.id === id && mail.to === by && !mail.completed && !parked,
+  );
+  const received = delivered(file, by, id);
+  if (
+    !outgoing ||
+    received?.id !== id ||
+    received.from !== target.id ||
+    received.to !== by ||
+    received.completed ||
+    received.kind !== outgoing.mail.kind ||
+    received.body !== outgoing.mail.body ||
+    received.sent !== outgoing.mail.sent
+  )
+    throw new Error("session_park: use a direct handoff delivered to this session");
+  const sent = outgoing.mail.sent;
+  const calls = opened(file, (db) => db.query<{ id: string; seq: number }, [string]>(positions).all(target.id));
+  const order = new Map(calls.map((call) => [call.id, call.seq]));
+  const seq = order.get(id);
+  const last = target.metadata?.parkHandoff;
+  if (seq === undefined || (last !== undefined && (!Schema.is(Handoff)(last) || last.sent >= sent || last.seq >= seq)))
+    throw new Error("session_park: this handoff is stale or already used");
+  const others = new Set(
+    history.sent
+      .filter(({ mail }) => mail.sent >= sent || (order.get(mail.id) ?? seq) >= seq)
+      .map(({ mail }) => mail.to),
+  );
+  if (await competing(ctx, history, by, others))
+    throw new Error("session_park: another peer may own the next result. Use ask:true for confirmation.");
+  return { seq, sent };
+}
+
+export async function release(
+  ctx: Plugin.Context,
+  file: string,
+  caller: Session,
+  target: { id: string; wake: Extract<Wake, { kind: "blocked" }>; requested: boolean },
+) {
+  const { wake } = target;
+  const { roots } = inventory(file);
+  if (!roots.has(target.id) || !roots.has(caller.id) || !reachable(caller))
+    throw new Error("session_park: release requires visible open roots");
+  if (target.requested) return;
+  if (wake.request && roots.has(wake.on) && reachable(await ctx.session.get({ sessionID: wake.on }))) {
+    if (caller.id !== wake.on)
+      throw new Error(
+        "session_park: wait for the blocking peer's verified completion or retraction, or Cullyn's explicit release",
+      );
+    return;
+  }
+  if (caller.id !== target.id && !standsBy(active(caller)))
+    throw new Error("session_park: recovery requires the parked session or an assigned PM or Owner");
 }
 
 export async function register(
@@ -53,7 +189,7 @@ export async function register(
 ): Promise<Wake> {
   if (wake.kind === "blocked") {
     if (!wake.condition) throw new Error("session_park: blocked needs a completion condition");
-    const peer = await blocker(ctx, id, wake.on);
+    const peer = await blocker(ctx, file, id, wake.on);
     if (retry && ledger(peer.id, file).received.some(({ mail }) => mail.id === retry && mail.from === id))
       return { ...wake, request: retry };
     const request = await send(ctx, file, id, {
@@ -155,7 +291,7 @@ export function verified(file: string, id: string, park: Park, inputs: Input[]) 
 }
 
 export function returned(park: Park, source: string) {
-  return `Park cleared by ${source}: ${handoff(park)}. Check new input, evidence and standing holds first. This grants no approval. ${
+  return `Park cleared by ${source}: ${handoff(park)}. Check new input, evidence and standing holds first. This grants no approval and does not unpause workflows or lift release freezes. ${
     park.resume
       ? "Resume only the approved next step if still applicable."
       : "Bring next back to Cullyn; do not start it without approval."

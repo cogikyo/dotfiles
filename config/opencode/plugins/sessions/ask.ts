@@ -2,24 +2,26 @@ import type { OpenCodeEvent } from "@opencode/client/promise";
 import type { SessionApi } from "@opencode/client/promise/api";
 import type { Plugin } from "@opencode/plugin";
 import { Form } from "@opencode/schema/form";
+import { Goal } from "@opencode/schema/goal";
 import { Option, Schema } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { askedQuestion } from "../compact/guard.ts";
 import { checkpoint } from "../compact/park.ts";
 import { members } from "../done/state.ts";
 import { opened, place } from "../mail/store.ts";
+import { api as question } from "../question/rpc.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { parse } from "../workflow/parse.ts";
-import { ready } from "../workflow/state.ts";
+import { ready, type Flow } from "../workflow/state.ts";
 import { Ask, edit, followup, form } from "./decision.ts";
-import { waiting, type opener } from "./handoff.ts";
+import { loaded, waiting, type opener } from "./handoff.ts";
 import { Asked, line, parked, Park } from "./park.ts";
-import { blocker } from "./proof.ts";
+import { blocker, type Handoff } from "./proof.ts";
 import { eligible } from "./roles.ts";
 import { tag } from "./tags.ts";
 import type { timers } from "./wait.ts";
 import { draft } from "./wake.ts";
-import { serial } from "./writes.ts";
+import { parkWrite, serial } from "./writes.ts";
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
 const timestamped = Schema.is(Schema.Struct({ form: Schema.String, at: Schema.Finite }));
@@ -83,13 +85,46 @@ function lookup(ctx: Plugin.Context, sessionID: string, formID: string) {
     });
 }
 
-const decision = `
-  SELECT data ->> '$.metadata.state' AS state, data ->> '$.metadata.answers[0][0]' AS answer
+const hold = `
+  SELECT seq, time_created AS at, type
   FROM session_message WHERE session_id = ?1 AND (
-    (type = 'user' AND json_type(data, '$.metadata.automation') IS NULL)
-    OR (type = 'synthetic' AND data ->> '$.metadata.source' IN ('question','park')
-      AND data ->> '$.metadata.state' IN ('answered','declined','dismissed','continued')))
+    (type = 'user' AND id NOT GLOB 'msg_aut_*' AND json_type(data, '$.metadata.automation') IS NULL)
+    OR (type = 'synthetic' AND CASE data ->> '$.metadata.source'
+      WHEN 'park' THEN data ->> '$.metadata.state' IN ('declined','dismissed','continued')
+        OR (?2 IS NOT NULL AND data ->> '$.metadata.state' IN ('change','recheck'))
+      WHEN 'workflow' THEN data ->> '$.metadata.state' IN ('dismissed','delayed')
+      WHEN 'question' THEN data ->> '$.metadata.state' IN ('declined','dismissed')
+        OR (data ->> '$.metadata.state' = 'closed' AND data ->> '$.metadata.by' = 'user')
+        OR (data ->> '$.metadata.state' = 'answered' AND EXISTS (
+          SELECT 1 FROM json_tree(data, '$.metadata.answers')
+          WHERE type = 'text' AND lower(trim(value)) IN ('keep open','keep open (recommended)')))
+      WHEN 'publish' THEN data ->> '$.metadata.state' = 'answered' AND EXISTS (
+        SELECT 1 FROM json_each(data, '$.metadata.decisions') WHERE value = 'hold')
+    END))
   ORDER BY seq DESC LIMIT 1`;
+
+const superseded = `
+  SELECT 1 FROM session_message WHERE session_id = ?1 AND type = 'synthetic'
+    AND (seq >= ?2 OR time_created >= ?3)
+    AND CASE data ->> '$.metadata.source'
+      WHEN 'question' THEN data ->> '$.metadata.state' IN ('answered','reopened')
+        AND coalesce(data ->> '$.metadata.by','user') = 'user'
+      WHEN 'workflow' THEN data ->> '$.metadata.state' IN ('approved','revise','recheck','blocked')
+      WHEN 'publish' THEN data ->> '$.metadata.state' IN ('answered','rejected','unused')
+      WHEN 'done' THEN data ->> '$.metadata.state' IN ('closed','research','archived','cleanup','recheck','retro')
+      WHEN 'park' THEN data ->> '$.metadata.state' = 'confirmed'
+      WHEN 'mail' THEN json_type(data, '$.metadata.completed') = 'true'
+    END LIMIT 1`;
+
+const publishOffers = Symbol.for("opencode.publish.offers");
+const workflowOffers = Symbol.for("opencode.workflow.offers");
+const host = globalThis as typeof globalThis & {
+  [publishOffers]?: ReadonlyMap<string, unknown>;
+  [workflowOffers]?: ReadonlyMap<string, unknown>;
+};
+
+const occupied = ({ id, active }: ReturnType<typeof members>[number]) =>
+  active || host[publishOffers]?.has(id) || host[workflowOffers]?.has(id);
 
 function valid(session: Session) {
   return (
@@ -102,44 +137,83 @@ function valid(session: Session) {
   );
 }
 
-async function available(ctx: Plugin.Context, file: string, session: Session, offering?: number, own?: Form.Info) {
+type Review = { offering?: number; own?: Form.Info; accepted?: Handoff & { resume: boolean } };
+
+const locations = `
+  SELECT id, directory, workspace_id AS workspaceID FROM session_v2
+  WHERE id IN (SELECT value FROM json_each(?1))`;
+
+async function quiet(ctx: Plugin.Context, file: string, session: Session, { offering, own }: Review) {
+  const tree = members(file, session.id, offering);
+  if (tree.some(occupied)) return false;
+  const ids = tree.filter((member) => !member.closed).map((member) => member.id);
+  type Location = { id: string; directory: string; workspaceID: string | null };
+  const rows = opened(file, (db) => db.query<Location, [string]>(locations).all(JSON.stringify(ids)));
+  const root = rows.find(({ id }) => id === session.id);
+  if (rows.length !== ids.length || root?.directory !== session.location.directory) return false;
+  const pending = await Promise.all(
+    rows.map(async (site) => {
+      if (site !== root && !loaded(site)) return sites.has(key(file, site));
+      const list = await forms(ctx).list({ sessionID: site.id });
+      return list.some((item) => !isDeepStrictEqual(item, own)) || waiting(site, site.id);
+    }),
+  );
+  return !pending.some(Boolean);
+}
+
+function reviewable(flow: Flow, accepted: Review["accepted"]) {
+  if (flow.status !== "active" && flow.status !== "paused") return false;
+  if (flow.status === "paused" && accepted?.resume) return false;
+  const { steps, errors } = parse(flow.source);
+  if (!steps.length || errors.length) return false;
+  const open = ready(flow, steps);
+  return !steps.some((step) => step.owner.kind === "you" && open.includes(step.n));
+}
+
+export async function available(ctx: Plugin.Context, file: string, session: Session, review: Review = {}) {
   if (!valid(session)) return false;
+  const { offering, accepted } = review;
+  if (accepted && (session.metadata?.parkAsk !== undefined || session.metadata?.parkReturn !== undefined)) return false;
   const sessionID = session.id;
-  const location = place(sessionID, file);
-  if (!location || session.location.directory !== location.directory) return false;
-  const pending = await forms(ctx).list({ sessionID });
-  if (pending.some((item) => !isDeepStrictEqual(item, own)) || (await waiting(location, sessionID))) return false;
-  const state = () => ctx.rpc(workflow).state({ sessionID });
-  const { flow } = await state().catch(async (error: unknown) => {
+  if (!(await quiet(ctx, file, session, review))) return false;
+  const last = opened(file, (db) =>
+    db
+      .query<{ type: string; seq: number; at: number }, [string, number | null]>(hold)
+      .get(sessionID, accepted?.seq ?? null),
+  );
+  if (last && (last.type !== "user" || (accepted && (accepted.sent <= last.at || accepted.seq <= last.seq))))
+    return false;
+  const checks = () =>
+    Promise.all([
+      ctx.rpc(workflow).state({ sessionID }),
+      ctx.rpc(Goal.Definition).get({ sessionID }),
+      ctx.rpc(question).list({ root: sessionID, since: last?.at ?? 0 }),
+    ]);
+  const [{ flow }, goal, { questions, omitted }] = await checks().catch(async (error: unknown) => {
     const site = sites.get(key(file, ctx.location));
     if (!site || !unavailable(error)) throw error;
     await Promise.race([site.activated, Bun.sleep(5000)]);
-    return state();
+    return checks();
   });
-  if (flow) {
-    const { steps, errors } = parse(flow.source);
-    const open = ready(flow, steps);
-    if (
-      flow.status !== "active" ||
-      errors.length ||
-      steps.some((step) => step.owner.kind === "you" && open.includes(step.n))
-    )
-      return false;
-  }
-  const last = opened(file, (db) =>
-    db.query<{ state: string | null; answer: string | null }, [string]>(decision).get(sessionID),
-  );
+  if (goal && goal.status !== "complete") return false;
   if (
-    last?.state === "declined" ||
-    last?.state === "dismissed" ||
-    last?.state === "continued" ||
-    /^keep open(?: \(recommended\))?$/iu.test(last?.answer ?? "")
+    omitted ||
+    questions.some(
+      ({ state, settled }) =>
+        state === "open" ||
+        (settled?.by === "user" &&
+          ((accepted && settled.at >= accepted.sent) ||
+            state === "closed" ||
+            settled.choices?.some((choice) => /^keep open(?: \(recommended\))?$/iu.test(choice.trim())))),
+    )
   )
     return false;
-  const tree = members(file, sessionID, offering);
+  if (flow && !reviewable(flow, accepted)) return false;
+  if (accepted && opened(file, (db) => db.query(superseded).get(sessionID, accepted.seq, accepted.sent))) return false;
+  const fresh = members(file, sessionID, offering);
   return (
-    tree.some((member) => member.id === sessionID && member.busy === (session.time.busy ?? null)) &&
-    !tree.some((member) => member.active)
+    fresh.some((member) => member.id === sessionID && member.busy === (session.time.busy ?? null)) &&
+    !fresh.some(occupied)
   );
 }
 
@@ -175,7 +249,7 @@ export function proposals(
   const current = async (entry: Entry, adopting = false) => {
     const { sessionID } = entry.info;
     const before = await ctx.session.get({ sessionID });
-    if (!(await available(ctx, file, before, undefined, adopting ? entry.info : undefined))) return;
+    if (!(await available(ctx, file, before, { own: adopting ? entry.info : undefined }))) return;
     const session = entry.ask.version ? await ctx.session.get({ sessionID }) : before;
     if (
       !valid(session) ||
@@ -212,11 +286,11 @@ export function proposals(
     if (session.metadata?.parkAsk !== undefined || pending.has(sessionID))
       throw new Error("session_park: a Park decision is pending");
     if (
-      !(await available(ctx, file, session, self ? busy : undefined)) ||
+      !(await available(ctx, file, session, { offering: self ? busy : undefined })) ||
       (self && askedQuestion(await ctx.session.context({ sessionID })))
     )
       throw new Error("session_park: leave active work, existing holds, open decisions and dismissals alone");
-    if (park.wake.kind === "blocked") await blocker(ctx, sessionID, park.wake.on);
+    if (park.wake.kind === "blocked") await blocker(ctx, file, sessionID, park.wake.on);
     const ask = { form: Form.ID.create(), park, by: park.by, at: park.at, version: 2 } as const;
     const info = form(sessionID, ask);
     const location = place(sessionID, file);
@@ -277,7 +351,8 @@ export function proposals(
         (typeof value !== "string" || !value.trim() || Object.keys(state.answer).length !== 1)
       )
         return;
-      if (value === `park${suffix}`) return await parking.set(session, { ...entry.ask.park, at: Date.now() });
+      if (value === `park${suffix}`)
+        return await parking.set(session, { ...entry.ask.park, at: Date.now() }, "confirmed");
       const declined = value === `decline${suffix}`;
       if (!declined && typeof value === "string" && value.trim()) {
         if (!entry.ask.version) return edit(entry.info, entry.ask.park.wake, value);
@@ -308,7 +383,7 @@ export function proposals(
 
   const settle = async (entry: Entry, event?: Reply) => {
     const { sessionID, id: formID } = entry.info;
-    const result = await serial(sessionID, () => answer(entry, event));
+    const result = await parkWrite(sessionID, entry.ask.park.wake, () => answer(entry, event));
     if (!result) return;
     if (typeof result === "string") {
       await ctx.session.prompt({ sessionID, text: result, metadata: { origin: "park" }, delivery: "queue" });
@@ -366,7 +441,7 @@ export function proposals(
     try {
       const { at, by, ...terms } = park;
       if (!isDeepStrictEqual(draft({ ...terms, wake }), terms)) return stale();
-      const peer = wake.kind === "blocked" ? await blocker(ctx, sessionID, wake.on) : undefined;
+      const peer = wake.kind === "blocked" ? await blocker(ctx, file, sessionID, wake.on) : undefined;
       info = form(sessionID, ask, peer?.title);
     } catch {
       return stale();

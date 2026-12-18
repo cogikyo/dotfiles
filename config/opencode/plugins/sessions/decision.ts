@@ -30,20 +30,29 @@ const changed = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ proposal: Schema.String, wake: Schema.String, edit: Schema.String })),
 );
 type Root = { id: string; title?: string };
+type Turn = { sessionID: string; messageID: string };
 
-export function requested(
-  file: string,
-  { sessionID, messageID }: { sessionID: string; messageID: string },
-  target: Root,
-  wake: Park["wake"],
-) {
-  if (!messageID) return false;
-  const row = opened(file, (db) =>
+function instruction(file: string, { sessionID, messageID }: Turn) {
+  if (!messageID) return;
+  return opened(file, (db) =>
     db.query<{ text: string | null; origin: string | null }, [string, string]>(prompt).get(sessionID, messageID),
   );
+}
+
+export function requestedClear(file: string, turn: Turn, target: Root) {
+  const row = instruction(file, turn);
+  if (!row?.text || (row.origin && row.origin !== "lab")) return false;
+  const name = /^(?:(?:can|could|would) you )?(?:please )?unpark\b\s*(.*?)[.!?]?$/iu.exec(row.text.trim())?.[1];
+  if (name === undefined) return false;
+  if (turn.sessionID === target.id && /^(?:this(?: session| one)?|it|us|me)?$/iu.test(name)) return true;
+  return [target.id, target.title].some((n) => n && name.toLowerCase() === n.toLowerCase());
+}
+
+export function requested(file: string, turn: Turn, target: Root, wake: Park["wake"]) {
+  const row = instruction(file, turn);
   if (!row?.text || (row.origin && !["lab", "park"].includes(row.origin))) return false;
   const text = row.text.trim();
-  const self = sessionID === target.id;
+  const self = turn.sessionID === target.id;
   if (row.origin === "park") {
     if (!self || !text.startsWith(change)) return false;
     const update = Option.getOrUndefined(changed(text.slice(change.length)));

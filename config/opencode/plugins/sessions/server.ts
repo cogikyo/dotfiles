@@ -10,14 +10,14 @@ import { located, opened } from "../mail/store.ts";
 import { events, proposals } from "./ask.ts";
 import { measure } from "./context.ts";
 import { readDashboard } from "./dashboard.ts";
-import { requested } from "./decision.ts";
+import { requested, requestedClear } from "./decision.ts";
 import { applyDefault, modelChanged, newRole } from "./defaults.ts";
 import { opener } from "./handoff.ts";
 import { waits } from "./inventory.ts";
 import { Resolution, Resolve, resolve } from "./issues.ts";
 import { catalog, models, select, setModel } from "./model.ts";
 import { Asked, kinds, line, Park, parked, proofName, waitAlarm } from "./park.ts";
-import { settling } from "./proof.ts";
+import { release, settling } from "./proof.ts";
 import { recovery, terminal } from "./recovery.ts";
 import {
   active,
@@ -38,7 +38,7 @@ import { opening, stops } from "./stops.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
 import { timers } from "./wait.ts";
 import { build, parks } from "./wake.ts";
-import { serial } from "./writes.ts";
+import { parkWrite, serial } from "./writes.ts";
 
 const cap = 1000;
 const timeout = 30_000;
@@ -262,8 +262,14 @@ const ParkInput = Schema.Struct({
   ),
   next: text("The exact next step when the session comes back."),
   note: text("Optional user note, at most 500 Unicode characters."),
+  handoff: Schema.optional(
+    Schema.String.check(Schema.isPattern(/^msg_[A-Za-z0-9]+$/u)).annotate({
+      description:
+        "Only for an assigned PM or Owner accepting a specific result. ID of the direct mail from the waiting session. Set blocked.on to yourself. Never combine with ask or clear.",
+    }),
+  ),
   expectedAt: Schema.optional(
-    Schema.Finite.annotate({ description: "Current park.at; required to clear another session." }),
+    Schema.Finite.annotate({ description: "Current park.at; required to clear a blocked link or another session." }),
   ),
   evidence: text("What proves the exact condition when clearing blocked, dependency or check holds."),
   wake: Schema.optional(
@@ -284,12 +290,29 @@ const ParkOutput = Schema.Struct({
   receipt: Schema.optional(Schema.String),
 });
 
+function validateHandoff(input: typeof ParkInput.Type, caller: string) {
+  if (input.handoff === undefined) return;
+  if (
+    input.ask ||
+    input.clear ||
+    input.expectedAt !== undefined ||
+    input.evidence !== undefined ||
+    input.wake?.kind !== "blocked" ||
+    input.wake.on !== caller ||
+    !input.sessionID ||
+    input.sessionID === caller
+  )
+    throw new Error("session_park: handoff is only for accepting another session's blocked link to yourself");
+}
+
 const parkDescription = [
   "Park a top-level session with a reason, the exact next step, and a wake condition, or unpark it with `clear: true`.",
   "Collab may set its own `wait` for a result when no approved work can proceed. Set `wake.at` if known and relay the receipt. It schedules its own alarm; do not schedule another. After three deadlines, ask via `questions` with `wait: true` only if still blocked.",
   "A wait cannot replace a deliberate park. For explicit peer-control holds use `blocked`, `dependency` or the requested deliberate park, not `wait`.",
   "Load park. Use ask:true for any inferred hold, even during a user turn or a PM sweep. Propose the blocker or dependency, soak duration or QA device. Use plain words without paths, IDs or commands. Never register a script for a proposal.",
-  "Omit ask only for Collab’s own short work wait, Cullyn's explicit park request in this turn, or a verified clear. A proposal neither parks nor arms a wake. Do not repeat a pending or dismissed offer.",
+  "Omit ask only for Collab’s own short work wait, Cullyn's explicit park request in this turn, an accepted handoff or a verified clear. A proposal neither parks nor arms a wake. Do not repeat a pending or dismissed offer.",
+  "As the assigned PM or Owner, read the direct handoff and the sender’s history before accepting the exact next result with handoff. Assignment and status mail alone never qualify. Use resume:false on paused workflows. Leave freezes intact.",
+  "Live blocked links need matching completed info mail, a non-waking retraction by the blocker with expectedAt and evidence, or Cullyn’s explicit release. Clearing grants no approval and unpauses nothing.",
   "Only top-level sessions can call it; refuses closed, archived, research, and other REFUSALS sessions.",
 ].join(" ");
 
@@ -520,10 +543,11 @@ export default Plugin.define({
         execute: (input, context) => {
           const sessionID = input.sessionID ?? context.sessionID;
           const open = input.ask && opener(ctx.location);
-          return serial(sessionID, async () => {
+          return parkWrite(sessionID, input.wake, async () => {
             const caller = await ctx.session.get({ sessionID: context.sessionID });
             if (caller.parentID) throw new Error("session_park: only top-level sessions can park sessions");
             if (input.clear && input.ask) throw new Error("session_park: ask proposes a park, not a release");
+            validateHandoff(input, caller.id);
             const draft = input.clear ? undefined : await build(input, caller.id, chatModels);
             if (
               draft?.wake.kind === "wait" &&
@@ -537,7 +561,7 @@ export default Plugin.define({
               throw new Error(`session_park: ${sessionID} is a child session; only top-level sessions park`);
             const current = tag(session.title);
             if (current?.flags.includes("refusals") && session.id !== caller.id)
-              throw new Error(`session_park: ${sessionID} is hidden from agents by the refusals flag`);
+              throw new Error("session_park: the target is hidden from agents by the refusals flag");
             if (current?.state) throw new Error(`session_park: ${sessionID} is ${current.state}`);
             if (!draft) {
               if (session.metadata?.park === undefined)
@@ -548,7 +572,7 @@ export default Plugin.define({
                   "session_park: only the owning session can clear a script-backed dependency; repair alerts are not proof",
                 );
               if (
-                (sessionID !== caller.id || input.expectedAt !== undefined) &&
+                (sessionID !== caller.id || held?.wake.kind === "blocked" || input.expectedAt !== undefined) &&
                 (!held || input.expectedAt !== held.at)
               )
                 throw new Error("session_park: pass expectedAt from the current park; review it again before clearing");
@@ -556,6 +580,12 @@ export default Plugin.define({
                 throw new Error(
                   "session_park: give evidence of the exact result or Cullyn's explicit release; closure is not proof",
                 );
+              if (held?.wake.kind === "blocked")
+                await release(ctx, store, caller, {
+                  id: sessionID,
+                  wake: held.wake,
+                  requested: requestedClear(store, context, session),
+                });
               await parking.clear(session, { evidence: input.evidence });
               const receipt = `Unparked session ${sessionID}`;
               return { output: { sessionID, receipt }, content: receipt };
@@ -570,11 +600,20 @@ export default Plugin.define({
                 throw new Error("session_park: only open roots may propose a park");
               return asks.offer(session, { ...draft, wake: draft.wake }, open);
             }
-            if (draft.wake.kind !== "wait" && !requested(store, context, session, draft.wake))
-              throw new Error(
-                "session_park: no explicit park request for this session in the current user turn. Load park and use ask:true for an inferred hold.",
-              );
-            const park = await parking.set(session, draft);
+            if (draft.wake.kind !== "wait") {
+              const direct = requested(store, context, session, draft.wake);
+              if (direct && input.handoff !== undefined)
+                throw new Error("session_park: omit handoff for Cullyn's explicit park request");
+              if (!direct && input.handoff === undefined)
+                throw new Error(
+                  "session_park: no explicit park request for this session in the current user turn. Load park and use ask:true for an inferred hold.",
+                );
+            }
+            const park = await parking.set(
+              session,
+              draft,
+              input.handoff === undefined ? "direct" : { handoff: input.handoff },
+            );
             const receipt = line(park);
             if (park.wake.kind === "wait") return { output: { sessionID, park, receipt }, content: receipt };
             if (sessionID !== caller.id) void checkpoint(ctx, store, sessionID, park).catch(fail);

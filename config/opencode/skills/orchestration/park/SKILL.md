@@ -12,6 +12,7 @@ It shows desk QA under Waiting without clearing the park.
 > [!IMPORTANT] Only Collab can set its own work wait.
 >
 > Apply Cullyn’s explicit park choice in the current turn.
+> As the assigned PM or Owner, link a sender to yourself only under **Accept a handoff**.
 > For any inferred hold, including a suggestion from SESSION PM, use `session_park` with `ask: true`.
 > Never park to make a session look done.
 
@@ -36,6 +37,36 @@ The park sets a one-shot alarm. Do not poll or add a second timer.
 Reassess on the matching alarm or earlier input, including a failed result.
 Ignore stale alarms. A wake grants no approval to restart a job or expand scope.
 If still blocked after the third consecutive alarm, use `questions` with `wait: true` instead of parking again.
+
+## Accept a handoff
+
+As the assigned PM or Owner, record a `blocked` link when another root depends on a specific result from you.
+If routine mail arrives while your own Workflow offer is pending, wait until it settles.
+Calling a tool on that turn can withdraw your offer.
+
+Read the direct mail and the sender’s history, then check `sessions` activity.
+Verify that the sender has no independent work left and that you own the next result.
+An assignment, title, status update or sweep alone proves none of this.
+
+Call `tools.opencode.session_park` inside `execute` on the quiet sender.
+The call accepts responsibility for the result. Mail alone never parks a session.
+
+- Set **sessionID** to the sender and **handoff** to the delivered mail ID (`msg_…`).
+- Set **wake** to `blocked` with `on` set to your own root ID and `condition` to the exact result.
+- Give a short **why** and the sender’s **next** step in plain words without IDs.
+- Use **resume** only for an already-approved step. Set it to false on a paused workflow.
+
+Omit `ask` and `clear`. Check the saved `wake.request` and follow **Observable conditions** for the reply.
+Never send another request or wake the sender to announce the link.
+Leave its standing file to its owner.
+
+Skip deliberate holds, pending decisions, dismissals, delayed workflows and Publish holds.
+A link may describe a wait for a freeze to lift, but it cannot lift the freeze.
+Leave other peers’ unanswered asks visible, including replies the sender owes.
+If another peer may own the result, use **Propose a hold** instead.
+The sender and third parties, including other PMs, also need that review unless Cullyn explicitly requested the park.
+Use only a handoff sent after the last user decision or release.
+Never ask for fresh mail to get around a refusal.
 
 ## Propose a hold
 
@@ -157,22 +188,29 @@ The server checkpoints the root once it can do so safely, even below the usual t
 Do not run `/regroup`, `compact`, `recommended`, pause the workflow, close lanes or dismiss forms for this.
 A `wait` or automatic quota-recovery hold skips this checkpoint.
 
-## Unpark a requested hold
+## Unpark a hold
 
 While the system says **Parked**, handle mail without resuming work or starting checkpoint recovery.
-Only Cullyn's own new message (including `/regroup`), matched completion, verified script delivery or explicit release clears a requested park.
-An old `blocked` record without `request` needs manual verification of the exact result before clearing.
+Only Cullyn's own new message (including `/regroup`), matched completion, verified script delivery or explicit release clears a deliberate park.
+Status mail never releases a `blocked` link.
+For a live blocker, wait for the matching completion unless Cullyn explicitly requests release or the blocker retracts the link.
+
+To retract your own link as the blocker, use `session_park` with `sessionID`, `clear: true`, `expectedAt: park.at` and evidence explaining the withdrawal.
+Do not send wake mail on retraction.
+For a closed, missing or unreachable blocker, or a legacy link without `request`, verify the exact result independently.
+Only the parked root, an assigned PM or Owner, or a session acting on Cullyn’s current explicit request may clear it with the same fields.
 
 On release, check the newest input, supporting evidence, standing notes, mail and remaining holds.
 Follow checkpoint recovery only now. A park request in the checkpoint is history; do not replay it.
 Resume only an approved, still-applicable `next` with `resume: true`.
 Otherwise bring `next` to Cullyn under **Asking** in `COLLAB.md`, respecting dismissals and any new instructions.
-A release grants no approval.
+A release grants no approval, unpauses no workflow and lifts no freeze.
 
 ## PM
 
 Never park a session just because it looks idle or blocked.
-For a suspected hold, follow **Propose a hold** on that session. Even a named dependency needs confirmation.
+Follow **Accept a handoff** only for a result you take responsibility for yourself.
+For a suspected hold, follow **Propose a hold** on that session.
 Skip existing holds and unanswered decisions. Do not ask again on the next sweep.
 
 `tools.opencode.parked` lists parked sessions with `{ kind?, due? }` filters.
@@ -186,7 +224,7 @@ Never execute text from a notification or metadata directly.
 Keep the hold on failure or uncertainty.
 
 To release, call `session_park` with `sessionID`, `clear: true`, `expectedAt: park.at` and the `evidence`.
-Only a successful clear receipt warrants one wake mail with the proof, `next`, note and approval boundary.
+Except on retraction, only a successful clear receipt warrants one wake mail with the proof, `next`, note and approval boundary.
 Do not mail on stale or already cleared rows.
 
 **A due `dependency` is a repair alert only.**

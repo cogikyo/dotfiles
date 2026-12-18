@@ -19,6 +19,8 @@ const desks = (globalThis.parkDesks ??= new Map());
 const ready = (globalThis.parkReady ??= new EventTarget());
 const key = (location: Location) => JSON.stringify([location.directory, location.workspaceID]);
 
+export const loaded = (location: Location) => desks.has(key(location));
+
 function forms(
   session: Plugin.Context["session"],
 ): session is Plugin.Context["session"] & Pick<SessionApi<unknown>, "form"> {
@@ -56,13 +58,13 @@ export async function waiting(location: Location, sessionID: string) {
   const id = key(location);
   if (!desks.has(id))
     await new Promise<void>((resolve) => {
-      const loaded = () => {
+      const onReady = () => {
         clearTimeout(timeout);
-        ready.removeEventListener(id, loaded);
+        ready.removeEventListener(id, onReady);
         resolve();
       };
-      const timeout = setTimeout(loaded, 5000);
-      ready.addEventListener(id, loaded);
+      const timeout = setTimeout(onReady, 5000);
+      ready.addEventListener(id, onReady);
     });
   const desk = desks.get(id);
   if (!desk) throw new Error("session_park: could not check permissions in the target session");
