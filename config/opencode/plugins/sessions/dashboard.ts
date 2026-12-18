@@ -34,6 +34,7 @@ type Model = ReturnType<typeof empty> & { provider_id: string; model_id: string;
 const approved = [
   /^(openai|cursor|opencode)\/gpt-(6\.[23]-astra|6\.2-sol|5\.[24])$/u,
   /^(agy|google|google-ai-plan|cursor)\/gemini-4-(neon|hydrogen|carbon)$/u,
+  /^agy\/gemini-helium$/u,
   /^(claude|anthropic|anthropic-personal|anthropic-cullyn|cursor|opencode)\/claude-(opus-5-5|sonnet-5-5|fable-5-2)$/u,
   /^(xai|cursor)\/grok-4\.7$/u,
   /^opencode-go\/(deepseek-v4\.1-flash|glm-5\.4)$/u,

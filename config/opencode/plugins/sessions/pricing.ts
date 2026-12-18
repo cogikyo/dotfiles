@@ -23,6 +23,7 @@ const fallback: Catalog = new Map([
     ],
   ],
   ["google/gemini-4-hydrogen", [{ input: 1.5, output: 7.5, cache: { read: 0.075, write: 0 } }]],
+  ["google/gemini-helium", [{ input: 1.5, output: 7.5, cache: { read: 0.075, write: 0 } }]],
   ["google/gemini-4-neon", [{ input: 3, output: 15, cache: { read: 0.15, write: 0 } }]],
   ["google/gemini-4-carbon", [{ input: 4, output: 20, cache: { read: 0.2, write: 0 } }]],
 ]);

@@ -496,8 +496,9 @@
             { "id": "high", "settings": { "effort": "high" } }
           ]
         },
-        "gemini-4-hydrogen": {
-          "name": "Hydrogen",
+        "gemini-helium": {
+          "name": "Helium",
+          "settings": { "effort": "xhigh" },
           "limit": { "context": 1048576 },
           "variants": [
             { "id": "low", "settings": { "effort": "low" } },

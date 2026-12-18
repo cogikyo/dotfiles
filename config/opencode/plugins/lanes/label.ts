@@ -56,6 +56,7 @@ const families: [RegExp, string][] = [
   [/neon/, "neon"],
   [/carbon/, "carbon"],
   [/hydrogen/, "hydrogen"],
+  [/helium/, "helium"],
   [/flash-lite/, "flash-lite"],
   [/grok/, "grok"],
   [/deepseek-v4.*-flash/, "v4 Flash"],

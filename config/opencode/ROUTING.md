@@ -53,10 +53,9 @@ Each model's first line sets its default effort; Effort and Agents say when to l
    - Otherwise, use it only on request or to spend Anthropic credit quickly during overclock.
      - A banked Fable-only reset is the usual reason.
 
-5. **Hydrogen**, `agy/gemini-4-hydrogen`
-   - **Default:** `xhigh`; avoid `medium`.
-   - A fast scout, usually better than Sonnet, even on scouts that matter.
-   - It rarely invents facts, and tends to admit what it doesn't know.
+5. **Helium**, `agy/gemini-helium`
+   - **Default:** `xhigh`.
+   - A fast scout for bounded factual questions.
    - It runs through Neon's bridge, with the same tool gaps.
 
 6. **Grok Bot**, the `grok-bot` skill
@@ -161,7 +160,7 @@ It's a fast, cheap lead, not the source of truth, so read what it points at befo
 
 > [!INFO] Defaults
 >
-> - **Default:** Hydrogen, even under Anthropic overclock, or Sonnet if Gemini caps.
+> - **Default:** Helium, even under Anthropic overclock, or Sonnet if Gemini caps.
 > - **Main source:** each scout starts from its own source and adds others when they help.
 > - **Parallel scouts** on one problem start from different sources.
 > - **One-shot, always:** a fresh scout per question, never resumed with feedback.
@@ -405,11 +404,11 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
   - `spare`: headroom will go unspent, so prefer it when fit is close, overclocked or not.
   - `track`: no change, and `burn=?` means no usable projection.
   - Capped windows and windows shorter than a day carry no projection.
-- **Pairs on par:** Neon and Opus, and Hydrogen and Sonnet, do about equally well.
+- **On par:** Neon and Opus do about equally well.
   - Lean on Gemini (`agy/`) to save Anthropic headroom when it's tight.
   - Under Anthropic overclock, favor Opus for builds and scoped reviews. Keep the scout defaults.
 - **Gemini:** hold back the last 10% of its weekly `W` window while that row reads `verdict=out`.
-  - Past 90% used, route Neon and Hydrogen work to another seat.
+  - Past 90% used, route Neon and Helium work to another seat.
   - Automatic routing checks the cap, not the reserve.
   - The user can lift it by asking for Gemini.
 - **Cursor:** the launcher checks `C` (Auto) for Grok and `O` for Opus and Sonnet.
