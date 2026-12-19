@@ -590,6 +590,7 @@ While any provider is overclocked, each session request gets one system line nam
 Only the request hook sends to the Codex endpoint, so a missing guard leaves requests without a network route.
 It owns the HTTP fetch because the host drops the web request's abort signal before sending.
 The guard restores zstd compression, which the host otherwise skips for configured URLs.
+It removes OpenAI's `persistent` variant from `openai` models so the TUI, Lab, lanes, and workflows expose only ordinary reasoning efforts.
 Stateless generation bypasses session hooks, so `image_generate` and `classify` fail closed on `openai`.
 `revive` uses the guard's `probe` RPC to check the incident model without session history.
 

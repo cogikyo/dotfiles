@@ -204,6 +204,14 @@ export default Plugin.define({
         provider.settings = { ...provider.settings, transport: "http", baseURL: guarded, encoding: "zstd" };
       });
     });
+    yield* ctx.model.transform((editor) => {
+      for (const model of editor.list(providerID)) {
+        if (!model.variants.some((variant) => variant.id === "persistent")) continue;
+        editor.update(providerID, model.id, (draft) => {
+          draft.variants = draft.variants.filter((variant) => variant.id !== "persistent");
+        });
+      }
+    });
 
     const log = Effect.runForkWith(yield* Effect.context());
     yield* ctx.event.subscribe({ types: ["session.deleted"] }).pipe(
