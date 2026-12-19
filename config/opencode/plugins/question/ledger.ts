@@ -1,6 +1,6 @@
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Schema } from "effect";
-import { Check, Option, refusals, State, Terminal, Via, type Ask, type Lost, type Row } from "./rpc.ts";
+import { caps, Check, Option, refusals, State, Terminal, Via, type Ask, type Lost, type Row } from "./rpc.ts";
 
 export const Image = Schema.Struct({ mime: Schema.String, size: Schema.Int, sha256: Schema.String });
 export type Image = typeof Image.Type;
@@ -194,6 +194,25 @@ const when = (item: Row) => (item.state === "open" ? item.at : -(item.settled?.a
 
 export function order(rows: readonly Row[]) {
   return rows.toSorted((a, b) => rank(a) - rank(b) || when(a) - when(b));
+}
+
+export function preview(text: string) {
+  const points = Array.from(text);
+  return points.length > caps.preview ? `${points.slice(0, caps.preview).join("")}…` : text;
+}
+
+export function previewRow(item: Row): Row {
+  const text = item.settled?.text;
+  if (!text) return item;
+  const shown = preview(text);
+  return shown === text ? item : { ...item, settled: { ...item.settled, text: shown } };
+}
+
+export function previewLost(item: Lost): Lost {
+  const text = item.text;
+  if (!text) return item;
+  const shown = preview(text);
+  return shown === text ? item : { ...item, text: shown };
 }
 
 const encoder = new TextEncoder();

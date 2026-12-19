@@ -12,6 +12,7 @@ export const caps = {
   description: 200,
   answer: 2000,
   why: 200,
+  preview: 280,
   images: 4,
   image: 8 * 1024 * 1024,
   asks: 6,
@@ -25,8 +26,10 @@ export const caps = {
 
 export const id = /^qst_[A-Za-z0-9]{8,60}$/u;
 
-export const Text = (max: number) =>
-  Schema.String.check(Schema.isMaxCodePoints(max), Schema.isPattern(/^[^\0]*$/u, { expected: "text without NUL" }));
+const noNul = Schema.isPattern(/^[^\0]*$/u, { expected: "text without NUL" });
+
+export const Text = (max?: number) =>
+  max === undefined ? Schema.String.check(noNul) : Schema.String.check(Schema.isMaxCodePoints(max), noNul);
 
 export const Prose = (max: number) =>
   Schema.String.check(
@@ -161,7 +164,7 @@ export const Answer = Schema.Struct({
   id: QuestionID,
   session: Schema.String,
   choices: Schema.optionalKey(Choices),
-  text: Schema.optionalKey(Text(caps.answer)),
+  text: Schema.optionalKey(Text()),
   images: Schema.optionalKey(
     Schema.Array(Schema.Struct({ uri: Schema.String })).check(Schema.isMaxLength(caps.images)),
   ),

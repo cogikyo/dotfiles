@@ -60,10 +60,8 @@ function content(editor: TextareaRenderable, draft: Draft): Reply {
     }
     text = text.slice(0, start) + replacement + text.slice(end);
   }
-  text = text.trim();
-  if (Array.from(text).length > caps.answer) throw new Error(`Shorten the reply to ${caps.answer} characters.`);
   if (images.length > caps.images) throw new Error(`Attach up to ${caps.images} images.`);
-  return { ...(text && { text }), ...(images.length && { images }) };
+  return { ...(text.trim() && { text }), ...(images.length && { images }) };
 }
 
 function chatEditor(anchor: Renderable) {

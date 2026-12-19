@@ -1,6 +1,6 @@
 import type { Rpc } from "@opencode/schema/rpc";
 import { Effect, Schema } from "effect";
-import { answer, close, order, reopen } from "./ledger.ts";
+import { answer, close, order, previewLost, previewRow, reopen } from "./ledger.ts";
 import { api, Ask, caps, Choices, Prose, QuestionID, refusals, Row, State, Text } from "./rpc.ts";
 import { DAY, type Call, type Service, type Settled, type Viewed } from "./service.ts";
 import { BadImage, images, uploaded, type Upload } from "./store.ts";
@@ -263,10 +263,10 @@ export function rpcHandlers(core: Service): {
             images: files,
           }),
         );
-        if ("next" in result) return { question: result.row };
+        if ("next" in result) return { question: previewRow(result.row) };
         if ("gone" in result) return yield* Effect.fail(missing());
         if (result.refuse.type === "lost")
-          return yield* Effect.fail(context.error("lost", refusals.lost, result.refuse.data));
+          return yield* Effect.fail(context.error("lost", refusals.lost, previewLost(result.refuse.data)));
         return yield* Effect.fail(context.error("bad_answer", refusals.bad_answer, { reason: refusals.bad_answer }));
       }),
     close: (input, context) =>
@@ -276,15 +276,15 @@ export function rpcHandlers(core: Service): {
             asker: input.session,
           }),
         );
-        if ("next" in result) return { question: result.row };
+        if ("next" in result) return { question: previewRow(result.row) };
         if ("refuse" in result && result.refuse.type === "lost")
-          return yield* Effect.fail(context.error("lost", refusals.lost, result.refuse.data));
+          return yield* Effect.fail(context.error("lost", refusals.lost, previewLost(result.refuse.data)));
         return yield* Effect.fail(context.error("gone", refusals.gone, { id: input.id }));
       }),
     reopen: (input, context) =>
       Effect.gen(function* () {
         const result = yield* Effect.promise(() => core.settle(input.id, reopen, { asker: input.session }));
-        if ("next" in result) return { question: result.row };
+        if ("next" in result) return { question: previewRow(result.row) };
         if ("gone" in result) return yield* Effect.fail(context.error("gone", refusals.gone, { id: input.id }));
         const found = yield* Effect.promise(() => core.book.load(input.id));
         return yield* Effect.fail(

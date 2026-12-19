@@ -6,7 +6,17 @@ import { tag } from "../sessions/tags.ts";
 import type { Flow } from "../workflow/state.ts";
 import { deadlines } from "./calm.ts";
 import { flowSnapshot } from "./check.ts";
-import { create, fits, order, row, type Decision, type Notice, type Question, type Refusal } from "./ledger.ts";
+import {
+  create,
+  fits,
+  order,
+  previewRow,
+  row,
+  type Decision,
+  type Notice,
+  type Question,
+  type Refusal,
+} from "./ledger.ts";
 import * as notice from "./notice.ts";
 import { caps, type Ask, type Row, type Scope } from "./rpc.ts";
 import { drop, keep, ledger, orphans, serial, type Storage, type Upload } from "./store.ts";
@@ -156,7 +166,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
         input.root ? question.root === input.root : input.session ? question.asker === input.session : true,
       input.since,
     );
-    const rows = order(found.map((item) => item.row));
+    const rows = order(found.map((item) => previewRow(item.row)));
     const shown = fits(rows, caps.reply, caps.rows);
     return { questions: shown, omitted: rows.length - shown.length };
   };
