@@ -1,5 +1,5 @@
 import type { Plugin } from "@opencode/plugin/tui";
-import { TextAttributes, type RGBA } from "@opentui/core";
+import { RGBA, TextAttributes } from "@opentui/core";
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 import { mix } from "../statusline/working.tsx";
 import type { Group, LiveStore } from "./live.ts";
@@ -8,8 +8,10 @@ import type { Row } from "./rpc.ts";
 export type Context = Plugin.Context;
 
 export const bold = TextAttributes.BOLD;
-export const secondary = (theme: Context["theme"]) => mix(theme.text.muted, theme.text.base, 0.25);
-const underline = TextAttributes.UNDERLINE;
+const light = RGBA.fromHex("#e4e4e4");
+const dark = RGBA.fromHex("#202020");
+export const ink = (theme: Context["theme"]) => (theme.background.raised.base.g < 0.5 ? light : dark);
+export const secondary = (theme: Context["theme"]) => mix(theme.background.raised.base, ink(theme), 0.7);
 const railChars = {
   vertical: "┃",
   horizontal: " ",
@@ -26,7 +28,7 @@ const railChars = {
 
 export function urgencyCue(row: Row, theme: Context["theme"]) {
   if (row.blocking) return { text: "● Blocking", fg: theme.text.feedback.warning.base };
-  if (row.wait) return { text: "◐ Required", fg: theme.text.base };
+  if (row.wait) return { text: "◐ Required", fg: ink(theme) };
   return { text: "○ Optional", fg: secondary(theme) };
 }
 
@@ -62,15 +64,12 @@ export function Action(props: {
   const theme = () => props.context.theme;
   const color = () => {
     if (props.disabled) return theme().text.muted;
+    if (props.choice) return ink(theme());
     if (over() || props.primary) return props.tone ?? theme().text.action.primary.selected;
     if (props.quiet) return secondary(theme());
-    return props.tone ?? theme().text.base;
+    return props.tone ?? ink(theme());
   };
-  const attrs = () => {
-    if (props.disabled) return 0;
-    if (over()) return underline;
-    return props.primary ? bold : 0;
-  };
+  const attrs = () => (!props.disabled && props.primary ? bold : 0);
   return (
     <box
       flexDirection="row"
@@ -80,7 +79,9 @@ export function Action(props: {
       paddingX={props.choice ? 2 : 0}
       paddingY={props.choice === "roomy" ? 1 : 0}
       backgroundColor={
-        props.choice ? mix(theme().background.raised.base, theme().hue.accent[200], over() ? 0.22 : 0.09) : undefined
+        props.choice
+          ? mix(theme().background.raised.base, ink(theme()), over() && !props.disabled ? 0.2 : 0.09)
+          : undefined
       }
       onMouseOver={() => hover(true)}
       onMouseOut={() => {
@@ -99,7 +100,12 @@ export function Action(props: {
       }}
     >
       <Show when={props.prefix}>
-        <text selectable={false} flexShrink={0} fg={color()} attributes={attrs()}>
+        <text
+          selectable={false}
+          flexShrink={0}
+          fg={props.choice && !props.disabled ? theme().text.action.primary.selected : color()}
+          attributes={attrs()}
+        >
           {props.prefix}
         </text>
       </Show>
@@ -122,7 +128,7 @@ function SidebarRow(props: { context: Context; store: LiveStore; sessionID: stri
         <Action
           context={props.context}
           primary={selected()}
-          tone={selected() ? theme().hue.accent[200] : undefined}
+          tone={selected() ? ink(theme()) : undefined}
           prefix={`${mark()} `}
           label={props.row.header}
           run={() => props.store.select(props.sessionID, props.row.id)}
@@ -181,7 +187,7 @@ export function Pager(props: { context: Context; store: LiveStore; sessionID: st
     <Show when={list().length > 1}>
       <box flexDirection="row" gap={1} flexShrink={0}>
         <Action context={props.context} label="‹" run={() => move(-1)} />
-        <text fg={theme().text.base} wrapMode="none">
+        <text fg={ink(theme())} wrapMode="none">
           {`${index() + 1} of ${list().length}`}
         </text>
         <Action context={props.context} label="›" run={() => move(1)} />
@@ -206,7 +212,7 @@ export function SidebarQuestions(props: { context: Context; store: LiveStore; se
       <box flexDirection="column" flexShrink={0}>
         <Show when={open().length > 1}>
           <box flexDirection="row" gap={1}>
-            <text fg={theme().hue.accent[200]} attributes={bold} wrapMode="none">
+            <text fg={ink(theme())} attributes={bold} wrapMode="none">
               ?
             </text>
             <text fg={secondary(theme())} wrapMode="none">

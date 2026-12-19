@@ -1,13 +1,13 @@
-import type { Renderable } from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/solid";
-import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
-import { live, winnerLabel, type LiveStore, type Receipt } from "./live.ts";
-import { findEditor, formatQuote, hasQuote, insertQuote, refKey, removeQuote } from "./quote.ts";
+import { createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { live, required, winnerLabel, type LiveStore, type Receipt } from "./live.ts";
+import { replies, type Replies } from "./quote.ts";
 import type { Row } from "./rpc.ts";
 import {
   Action,
   approvalLabel,
   bold,
+  ink,
   Pager,
   Rail,
   secondary,
@@ -47,7 +47,7 @@ function DockBody(props: { context: Context; row: Row; details: boolean; maxHeig
       contentOptions={{ minHeight: 0 }}
       horizontalScrollbarOptions={{ visible: false }}
     >
-      <text fg={theme().text.base} attributes={bold}>
+      <text fg={ink(theme())} attributes={bold}>
         {props.row.text}
       </text>
       <Show when={props.row.terminal}>
@@ -64,7 +64,7 @@ function DockBody(props: { context: Context; row: Row; details: boolean; maxHeig
           <For each={described()}>
             {(opt) => (
               <text fg={secondary(theme())}>
-                <span style={{ fg: theme().text.base }}>{opt.label}</span>
+                <span style={{ fg: ink(theme()) }}>{opt.label}</span>
                 {` — ${opt.description ?? ""}`}
               </text>
             )}
@@ -75,14 +75,18 @@ function DockBody(props: { context: Context; row: Row; details: boolean; maxHeig
   );
 }
 
-function DockChoices(props: { context: Context; store: LiveStore; sessionID: string; row: Row; maxHeight: number }) {
+function DockChoices(props: {
+  context: Context;
+  store: LiveStore;
+  sessionID: string;
+  row: Row;
+  maxHeight: number;
+  replies: Replies;
+}) {
   const rows = () => props.row.options.length * 2 - 1 + (props.row.multiple ? 2 : 0);
   const roomy = () => rows() + props.row.options.length * 2 <= props.maxHeight;
-  const busy = () => props.store.busy(props.row.id);
-  const picked = () => props.store.picked(props.sessionID);
-  const submit = () => {
-    if (picked().length) void props.store.answer(props.sessionID, props.row, picked());
-  };
+  const busy = () => props.replies.pending() || props.store.busy(props.row.id);
+  const picked = () => props.store.picked(props.sessionID, props.row.id);
   return (
     <Show when={props.row.options.length}>
       <scrollbox
@@ -95,7 +99,7 @@ function DockChoices(props: { context: Context; store: LiveStore; sessionID: str
             {(option) => {
               const chosen = () => picked().includes(option.label);
               const prefix = () => {
-                const star = option.recommended && !option.label.includes("Recommended") ? "★ " : "";
+                const star = option.recommended ? "★ " : "";
                 if (props.row.multiple) return `${chosen() ? "[✓]" : "[ ]"} ${star}`;
                 return star;
               };
@@ -106,12 +110,11 @@ function DockChoices(props: { context: Context; store: LiveStore; sessionID: str
                   prefix={prefix()}
                   label={option.label}
                   primary={!props.row.multiple || chosen()}
-                  tone={props.context.theme.hue.accent[200]}
                   disabled={busy()}
                   run={() =>
                     props.row.multiple
                       ? props.store.togglePick(props.sessionID, props.row.id, option.label)
-                      : void props.store.answer(props.sessionID, props.row, [option.label])
+                      : void props.replies.send(props.row, [option.label])
                   }
                 />
               );
@@ -122,9 +125,8 @@ function DockChoices(props: { context: Context; store: LiveStore; sessionID: str
               context={props.context}
               label={`Submit (${picked().length})`}
               primary
-              tone={props.context.theme.hue.accent[200]}
               disabled={busy() || picked().length === 0}
-              run={submit}
+              run={() => void props.replies.send(props.row)}
             />
           </Show>
         </box>
@@ -133,17 +135,9 @@ function DockChoices(props: { context: Context; store: LiveStore; sessionID: str
   );
 }
 
-function Dock(props: {
-  context: Context;
-  store: LiveStore;
-  sessionID: string;
-  row: Row;
-  quoted: boolean;
-  onQuote: (row: Row) => void;
-}) {
+function Dock(props: { context: Context; store: LiveStore; sessionID: string; row: Row; replies: Replies }) {
   const dimensions = useTerminalDimensions();
   const [details, show] = createSignal(false);
-  const theme = () => props.context.theme;
   const height = () => dimensions().height;
 
   return (
@@ -159,6 +153,7 @@ function Dock(props: {
         store={props.store}
         sessionID={props.sessionID}
         row={props.row}
+        replies={props.replies}
         maxHeight={Math.max(3, Math.floor((height() - 10) * 0.35))}
       />
       <box flexDirection="row" flexWrap="wrap" columnGap={2}>
@@ -171,18 +166,20 @@ function Dock(props: {
             label={details() ? "Details ▴" : "Details ▾"}
             run={() => show((open) => !open)}
           />
+          <Show when={!required(props.row)}>
+            <Action
+              context={props.context}
+              label={props.replies.attached(props.row) ? "Cancel reply" : "↩ Reply"}
+              disabled={props.replies.pending()}
+              run={() => props.replies.reply(props.row)}
+            />
+          </Show>
           <Action
             context={props.context}
-            label={props.quoted ? "↩ Quoted ×" : "↩ Reply"}
-            tone={props.quoted ? theme().hue.accent[200] : undefined}
-            run={() => props.onQuote(props.row)}
-          />
-          <Action
-            context={props.context}
-            label="× Dismiss"
+            label="× Skip"
             quiet
-            disabled={props.store.busy(props.row.id)}
-            run={() => void props.store.dismiss(props.sessionID, props.row)}
+            disabled={props.replies.pending() || props.store.busy(props.row.id)}
+            run={() => void props.replies.skip(props.row)}
           />
         </box>
       </box>
@@ -240,98 +237,28 @@ function ReceiptView(props: { context: Context; store: LiveStore; sessionID: str
   );
 }
 
-function createDraftQuoter(source: {
-  readonly context: () => Context;
-  readonly store: () => LiveStore;
-  readonly sessionID: () => string;
-}) {
-  let anchor: Renderable | undefined;
-  const [draft, setDraft] = createSignal("");
-  const used = new Map<string, string>();
-
-  const sync = () => {
-    const editor = findEditor(anchor);
-    const next = editor ? editor.plainText : "";
-    if (next !== draft()) setDraft(next);
-    if (!next) used.clear();
-  };
-
-  const attach = (node: Renderable) => {
-    anchor = node;
-    node.onLifecyclePass = sync;
-    const renderer = source.context().renderer;
-    renderer.registerLifecyclePass(node);
-    onCleanup(() => {
-      node.onLifecyclePass = null;
-      renderer.unregisterLifecyclePass(node);
-      if (anchor === node) anchor = undefined;
-    });
-  };
-
-  const lineFor = (row: Row) => {
-    const key = refKey(row);
-    const existing = used.get(key);
-    if (existing && hasQuote(draft(), existing)) return existing;
-    return formatQuote(row, { sessionID: source.sessionID(), rows: source.store().rows(source.sessionID()), used });
-  };
-
-  const isQuoted = (row: Row) => {
-    const existing = used.get(refKey(row));
-    const text = draft();
-    if (existing && hasQuote(text, existing)) return true;
-    return hasQuote(
-      text,
-      formatQuote(row, { sessionID: source.sessionID(), rows: source.store().rows(source.sessionID()) }),
-    );
-  };
-
-  const toggle = (row: Row) => {
-    const ctx = source.context();
-    const route = ctx.ui.router.current();
-    if (route.type !== "session" || route.sessionID !== source.sessionID()) return;
-    const editor = findEditor(anchor);
-    if (!editor) {
-      ctx.ui.toast.show({ message: "Normal chat input is not active", variant: "warning" });
-      return;
-    }
-    const key = refKey(row);
-    const line = lineFor(row);
-    if (hasQuote(editor.plainText, line)) {
-      removeQuote(editor, line);
-      used.delete(key);
-    } else {
-      used.set(key, line);
-      insertQuote(editor, line);
-    }
-    setDraft(editor.plainText);
-  };
-
-  return { attach, isQuoted, toggle };
-}
-
 function ComposerTop(props: { context: Context; store: LiveStore; sessionID: string }) {
-  const quoter = createDraftQuoter({
-    context: () => props.context,
-    store: () => props.store,
-    sessionID: () => props.sessionID,
-  });
+  const reply = untrack(() => replies(props.context, props.store, props.sessionID));
   const theme = () => props.context.theme;
   const current = createMemo(() => props.store.active(props.sessionID));
+  const target = () => {
+    const row = current().row;
+    return row && reply.attached(row) ? row : undefined;
+  };
 
   return (
-    <box ref={(node) => quoter.attach(node)} flexDirection="column" flexShrink={0}>
-      <Show when={current().row || current().receipt}>
-        <box marginBottom={1} flexShrink={0}>
+    <box ref={reply.attach} flexDirection="column" flexShrink={0}>
+      <Show when={current().row || current().receipt || reply.stale() || reply.unsent()}>
+        <box marginBottom={target() ? 0 : 1} flexShrink={0}>
           <Show when={current().row} keyed>
             {(row) => (
-              <Rail borderColor={theme().hue.accent[300]} backgroundColor={theme().background.raised.base}>
+              <Rail borderColor={secondary(theme())} backgroundColor={theme().background.raised.base}>
                 <Dock
                   context={props.context}
                   store={props.store}
                   sessionID={props.sessionID}
                   row={row}
-                  quoted={quoter.isQuoted(row)}
-                  onQuote={quoter.toggle}
+                  replies={reply}
                 />
               </Rail>
             )}
@@ -339,6 +266,45 @@ function ComposerTop(props: { context: Context; store: LiveStore; sessionID: str
           <Show when={current().receipt} keyed>
             {(receipt) => (
               <ReceiptView context={props.context} store={props.store} sessionID={props.sessionID} receipt={receipt} />
+            )}
+          </Show>
+          <Show when={reply.unsent()}>
+            {(draft) => (
+              <box paddingLeft={3}>
+                <Action
+                  context={props.context}
+                  label={`View unsent reply · ${draft().header}`}
+                  run={() => reply.recover(draft())}
+                />
+              </box>
+            )}
+          </Show>
+          <Show when={reply.stale()}>
+            {(stale) => (
+              <text
+                fg={theme().text.feedback.warning.base}
+              >{`   ${stale().header} closed. Copy or clear your unsent reply.`}</text>
+            )}
+          </Show>
+          <Show when={target()}>
+            {(row) => (
+              <Rail borderColor={theme().text.action.primary.selected} backgroundColor={theme().background.raised.base}>
+                <text fg={ink(theme())} attributes={bold}>
+                  {`↩ ${reply.pending() ? "Sending" : "Reply to"} ${row().header}`}
+                  {row().approval || row().terminal ? " · Text alone doesn’t approve" : ""}
+                </text>
+              </Rail>
+            )}
+          </Show>
+          <Show when={!target() && !reply.stale() && reply.waiting()[0]}>
+            {(row) => (
+              <box paddingLeft={3}>
+                <Action
+                  context={props.context}
+                  label={`Reply before chat · ${row().header}`}
+                  run={() => props.store.select(props.sessionID, row().id)}
+                />
+              </box>
             )}
           </Show>
         </box>

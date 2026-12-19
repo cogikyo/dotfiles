@@ -2,9 +2,11 @@ import type { Plugin } from "@opencode/plugin/tui";
 import { Option, Schema } from "effect";
 import { batch } from "solid-js";
 import { createStore, reconcile, type SetStoreFunction } from "solid-js/store";
-import { api, Lost, type Row } from "./rpc.ts";
+import { api, Lost, type Answer, type Row } from "./rpc.ts";
 
 type Context = Plugin.Context;
+export type Reply = Pick<Answer, "choices" | "text" | "images">;
+export const required = (row: Row) => row.wait || row.blocking;
 
 const DAY = 24 * 60 * 60_000;
 const RETRY_MS = 5_000;
@@ -24,7 +26,8 @@ export type Receipt =
 
 type TreeState = {
   rows: Row[];
-  selection?: { id: string; manual: boolean; picked: string[] };
+  selection?: { id: string; manual: boolean };
+  picked: Record<string, string[] | undefined>;
   receipt?: Receipt;
 };
 
@@ -85,7 +88,10 @@ function mergeSelection(prev: TreeState, incoming: Row[], root: string) {
   const { selection } = prev;
   const selected = incoming.find((row) => row.id === selection?.id);
   const receipt = nextReceipt(prev.receipt, selected, incoming);
-  if (receipt?.kind === "lost" || (selected?.state === "open" && (selection?.manual || selection?.picked.length))) {
+  if (
+    receipt?.kind === "lost" ||
+    (selected?.state === "open" && (selection?.manual || prev.picked[selected.id]?.length))
+  ) {
     return { selection, receipt };
   }
   const candidates = leading(flatOpen(incoming, root));
@@ -93,15 +99,15 @@ function mergeSelection(prev: TreeState, incoming: Row[], root: string) {
   const before = flatOpen(prev.rows, root);
   const index = before.findIndex((row) => row.id === selection?.id);
   const next = pickNextOpen(before, index, candidates);
-  return { selection: next && { id: next.id, manual: false, picked: [] }, receipt };
+  return { selection: next && { id: next.id, manual: false }, receipt };
 }
 
 function selectRow(tree: TreeState, root: string, id?: string) {
   const current = tree.selection;
-  if (id) return { id, manual: true, picked: current?.id === id ? current.picked : [] };
+  if (id) return { id, manual: true };
   if (activeFromTree(tree).row) return current;
   const first = leading(flatOpen(tree.rows, root))[0];
-  return first && { id: first.id, manual: false, picked: [] };
+  return first && { id: first.id, manual: false };
 }
 
 type StoreEnv = {
@@ -122,7 +128,7 @@ function reportActionError(env: StoreEnv, root: string, row: Row, error: unknown
   const shaped = Option.getOrUndefined(decodeRpcError(error));
   if (shaped?.type === "lost" && isLost(shaped.data)) {
     const winner = winnerLabel(env.context, shaped.data.by, shaped.data.via);
-    env.setTrees(root, "selection", { id: row.id, manual: false, picked: [] });
+    env.setTrees(root, "selection", { id: row.id, manual: false });
     env.setTrees(root, "receipt", { kind: "lost", row, lost: shaped.data, winner });
     void env.load(root);
     return;
@@ -159,22 +165,19 @@ function createActions(env: StoreEnv) {
     return true;
   };
 
-  const update = async (
-    sessionID: string,
-    row: Row,
-    action: "answer" | "close" | "reopen",
-    choices?: readonly string[],
-  ) => {
-    if (row.state !== (action === "reopen" ? "closed" : "open") || !guardTap(row.id)) return;
+  const update = async (sessionID: string, row: Row, action: "answer" | "close" | "reopen", reply?: Reply) => {
+    if (row.state !== (action === "reopen" ? "closed" : "open") || !guardTap(row.id)) return false;
     const root = env.rootOf(sessionID);
     try {
       const { question } = await env.rpc[action](
-        { id: row.id, session: row.asker, via: "tui", ...(choices && { choices: [...choices] }) },
+        { ...reply, id: row.id, session: row.asker, via: "tui" },
         locationOf(env.context, root),
       );
       env.splice(root, question);
+      return true;
     } catch (error) {
       reportActionError(env, root, row, error);
+      return false;
     } finally {
       setBusy(row.id, undefined);
     }
@@ -182,9 +185,7 @@ function createActions(env: StoreEnv) {
 
   return {
     busy: (id: string) => !!busy[id],
-    answer: async (sessionID: string, row: Row, choices: readonly string[]) => {
-      if (choices.length) await update(sessionID, row, "answer", choices);
-    },
+    answer: (sessionID: string, row: Row, reply: Reply) => update(sessionID, row, "answer", reply),
     dismiss: (sessionID: string, row: Row) => update(sessionID, row, "close"),
     reopen: (sessionID: string, row: Row) => update(sessionID, row, "reopen"),
   };
@@ -261,9 +262,12 @@ function applyLoaded(
   incoming: Row[],
 ) {
   batch(() => {
-    const current = trees[root] ?? { rows: [] };
+    const current = trees[root] ?? { rows: [], picked: {} };
     if (!trees[root]) setTrees(root, current);
     const next = mergeSelection(current, incoming, root);
+    for (const id of Object.keys(current.picked)) {
+      if (!incoming.some((row) => row.id === id && row.state === "open")) setTrees(root, "picked", id, undefined);
+    }
     setTrees(root, "rows", reconcile(incoming, { key: "id" }));
     setTrees(root, "selection", next.selection);
     setTrees(root, "receipt", next.receipt);
@@ -319,7 +323,7 @@ export function live(context: Context) {
     batch(() => {
       applyLoaded(setTrees, trees, root, next);
       if (updated.state === "open") {
-        setTrees(root, "selection", { id: updated.id, manual: true, picked: [] });
+        setTrees(root, "selection", { id: updated.id, manual: true });
         setTrees(root, "receipt", undefined);
       }
     });
@@ -335,18 +339,19 @@ export function live(context: Context) {
   };
 
   return {
+    loaded: (sessionID: string) => !!trees[rootOf(sessionID)],
     rows: (sessionID: string) => trees[rootOf(sessionID)]?.rows ?? [],
     groups: (sessionID: string) => groupRows(trees[rootOf(sessionID)]?.rows ?? [], rootOf(sessionID)),
     open: (sessionID: string) => flatOpen(trees[rootOf(sessionID)]?.rows ?? [], rootOf(sessionID)),
     active: (sessionID: string) => activeFromTree(trees[rootOf(sessionID)]),
-    picked: (sessionID: string) => trees[rootOf(sessionID)]?.selection?.picked ?? [],
+    picked: (sessionID: string, id: string) => trees[rootOf(sessionID)]?.picked[id] ?? [],
     togglePick: (sessionID: string, id: string, label: string) => {
       const root = rootOf(sessionID);
       const current = trees[root]?.selection;
       if (current?.id !== id) return;
-      const { picked } = current;
+      const picked = trees[root]?.picked[id] ?? [];
       const next = picked.includes(label) ? picked.filter((item) => item !== label) : [...picked, label];
-      setTrees(root, "selection", { ...current, picked: next });
+      setTrees(root, "picked", id, next);
     },
     select,
     ...actions,
