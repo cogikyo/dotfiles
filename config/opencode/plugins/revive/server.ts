@@ -88,7 +88,7 @@ async function check({ owner, file, source }: Run, entry: Incident): Promise<Tar
   }
   const listener = local();
   if (!listener) throw new Error("Location unavailable");
-  if (await free(listener.ctx, entry.sessionID)) return { listener, entry, modelID: row.modelID };
+  if (await free(listener.ctx, file, entry.sessionID)) return { listener, entry, modelID: row.modelID };
 }
 
 async function probe({ listener: { ctx, signal }, entry, modelID }: Target) {
@@ -120,7 +120,7 @@ async function dispatch(run: Run, { listener, entry }: Target, switched: number,
   await claim(entry, true);
   try {
     if (!current()) return claim(entry, false);
-    const available = await free(listener.ctx, entry.sessionID);
+    const available = await free(listener.ctx, run.file, entry.sessionID);
     if (!current()) return claim(entry, false);
     if (!available) return;
     if (inspect(run.file, entry)?.model !== entry.model) return;
@@ -147,7 +147,7 @@ async function record(run: Run, event: SessionExecutionFailed, incidents: readon
   const failure = { sessionID, idle: event.id.replace(/^evt_/u, "msg_"), at: event.created, seq: event.durable.seq };
   const row = inspect(run.file, failure, event.data.error);
   if (!row) return;
-  const available = await free(run.source.ctx, sessionID).catch(() => run.fail("initial inspection"));
+  const available = await free(run.source.ctx, run.file, sessionID).catch(() => run.fail("initial inspection"));
   if (available === false) return;
   const entry = { ...failure, model: row.model, claimed: false, hints: 0 };
   return [...incidents.filter((item) => item.sessionID !== sessionID), entry].slice(-128);

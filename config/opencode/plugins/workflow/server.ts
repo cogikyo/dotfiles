@@ -6,6 +6,8 @@ import { ladder } from "../compact/limits.ts";
 import { consent, invalidate } from "./consent.ts";
 import { measured } from "../lanes/label.ts";
 import { admit } from "../lanes/step.ts";
+import { located } from "../mail/store.ts";
+import { barred } from "../sessions/hold.ts";
 import { children } from "./progress.ts";
 import { api, caps, Roots, type State } from "./rpc.ts";
 import { describe, Flow, headroom, link, ready, status, unlink, update, type Change } from "./state.ts";
@@ -35,9 +37,6 @@ const Input = Schema.Struct({
   step: Schema.optionalKey(Schema.Int).annotate({
     description: "Step whose items `check` ticks; a linked lane may omit it and ticks its own step.",
   }),
-  pause: Schema.optionalKey(Schema.Literal(true)).annotate({
-    description: "Pause the active workflow so step launches wait until a new revision starts (e.g. during /regroup).",
-  }),
   end: Schema.optionalKey(Schema.Literal(true)).annotate({ description: "Finish the workflow." }),
 });
 type Input = typeof Input.Type;
@@ -46,16 +45,21 @@ const description = [
   "Read or update this session tree's stored workflow, which keeps step state across compaction.",
   "Call with {} to show status.",
   "For every new or revised workflow, even read-only or under Drive, write the full fence, call workflow({propose:true}) alone (add ready:true when relevant checks show it is ready; omit when uncertain) and end the turn. Only Run this version starts it. Never substitute `question`, `questions` or `verify/decide`.",
-  "Progress fields apply in order: done/skip/fail, repair, check, pause, end (`pause` cannot combine with `end`).",
+  "Progress fields apply in order: done/skip/fail, repair, check, end.",
   "A lane linked to a step may only show status and `check` items on its own step.",
 ].join(" ");
 
 const NONE =
   "No workflow is stored. Write a full ```workflow fence, call workflow({ propose: true }) alone (with ready: true when ready) and end the turn for Run this version.";
 
+const PAUSE =
+  "`pause` was removed: workflows don't pause, and /regroup leaves the approved revision running. To hold work, park the session with `session_park`; a resume:false park brings the next step back to Cullyn. Nothing changed.";
+
 const decodeInput = Schema.decodeUnknownOption(Input, { onExcessProperty: "error" });
 
 function parseInput(input: unknown): { readonly value: Input } | { readonly error: Tool.Error } {
+  if (typeof input === "object" && input !== null && "pause" in input)
+    return { error: new Tool.Error({ message: PAUSE }) };
   const parsed = decodeInput(input);
   if (Option.isNone(parsed))
     return {
@@ -100,6 +104,7 @@ export default Plugin.define({
       const runtime = yield* Effect.context();
       const promise = Effect.runPromiseWith(runtime);
       const log = Effect.runForkWith(runtime);
+      const file = located(ctx.app.channel);
       const session = (id: string) => promise(ctx.session.get({ sessionID: Session.ID.make(id) }));
       const fail = (what: string, error: unknown) =>
         log(Effect.logError(`workflow: ${what} failed`, { error: explain(error) }));
@@ -185,15 +190,14 @@ export default Plugin.define({
       const run = async (input: Input, sessionID: string) => {
         const top = await root(sessionID);
         const child = top !== sessionID;
-        const { done, skip, fail: failed, repair, check, step, pause, end } = input;
-        const writes = [done, skip, failed, repair, pause, end].some((field) => field !== undefined);
+        const { done, skip, fail: failed, repair, check, step, end } = input;
+        const writes = [done, skip, failed, repair, end].some((field) => field !== undefined);
         if (child && writes)
           throw new Error(
             "Only the root session changes the workflow; a lane may only `check` items on its linked step.",
           );
         if (step !== undefined && check === undefined)
           throw new Error("`step` only selects where `check` ticks items.");
-        if (pause && end) throw new Error("`pause` cannot be combined with `end`.");
         if (!writes && check === undefined) {
           const flow = await load(top);
           if (!flow) return "No workflow is stored.";
@@ -218,11 +222,8 @@ export default Plugin.define({
           return own;
         };
         const { before, after, ended } = await edit(top, (flow) => {
+          if (!flow) throw new Error(NONE);
           let next = flow;
-          if (!next) {
-            if (pause && !updates) return undefined;
-            throw new Error(NONE);
-          }
           if (updates) {
             const change: Change = {
               done,
@@ -233,7 +234,6 @@ export default Plugin.define({
             };
             next = update(next, change);
           }
-          if (pause && next.status !== "paused") next = { ...next, status: "paused" };
           return end ? { end: next } : next;
         });
         if (!after)
@@ -243,11 +243,7 @@ export default Plugin.define({
         const flow = after;
         const open = new Set(before && before.rev === flow.rev ? ready(before) : []);
         const fresh = ready(flow).filter((n) => !open.has(n));
-        return [
-          pause && (before?.status === "paused" ? `Rev ${flow.rev} is already paused.` : `Paused rev ${flow.rev}.`),
-          flow.status === "active" && fresh.length > 0 && `Now ready: ${fresh.join(", ")}`,
-          await show(flow),
-        ]
+        return [fresh.length > 0 && `Now ready: ${fresh.join(", ")}`, await show(flow)]
           .filter((line) => typeof line === "string")
           .join("\n");
       };
@@ -259,10 +255,10 @@ export default Plugin.define({
             Effect.promise(async () => {
               const top = await root(sessionID);
               if (top === sessionID) throw new Error("Only a child session links to a workflow step.");
-              await edit(top, (flow) => {
+              await edit(top, async (flow) => {
                 if (!flow) throw new Error(NONE);
                 if (flow.rev !== rev || flow.approval !== approval) throw new Error("Workflow changed before launch.");
-                const verdict = admit({ flow }, step, flow.links[sessionID] === step);
+                const verdict = admit({ flow }, step, flow.links[sessionID] === step, barred(file, await session(top)));
                 if ("error" in verdict) throw new Error(verdict.error);
                 return flow.links[sessionID] === step ? flow : link(flow, sessionID, step);
               });
@@ -345,7 +341,8 @@ export default Plugin.define({
         invalidate(sessionID, "gone");
         await edit(sessionID, () => undefined);
         for (const entry of await scan(key(""))) {
-          if (!Schema.is(Flow)(entry.value) || !(sessionID in entry.value.links)) continue;
+          const flow = Option.getOrUndefined(Schema.decodeUnknownOption(Flow)(entry.value));
+          if (!flow || !(sessionID in flow.links)) continue;
           await edit(entry.key.slice(key("").length), (current) => current && unlink(current, sessionID));
         }
       };

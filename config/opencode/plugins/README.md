@@ -212,7 +212,7 @@ Wrap built-in tools that open forms through the Effect API to keep the calling f
 Without a queued form, the idle hook checks ordinary Collab tasks for an unexplained stop, even after a commit or workflow end.
 A running job, active lane or [work wait](#parking) does not excuse independent work, returned results or an outstanding ask.
 A wait or non-subagent job can account for a lone ready `self` or `gate` step when no lane is running or has returned.
-The `Ask check` lists unstarted steps, returned results and ready `you` steps separately.
+The `Ask check` lists unstarted steps, returned results and ready `you` steps separately, and drops the ready and `you` step nudges while a [session hold](#parking) applies.
 
 Only an assigned Owner or PM can stand by between assignments awaiting mail, PM work or its own watcher.
 `sessions/roles.ts` validates the assignment against the session ID, and the Drive RPC must confirm Drive is on for that same root.
@@ -1268,8 +1268,9 @@ The target’s `metadata.parkHandoff` records the send time and assistant sequen
 Clearing a deliberate park advances that cutoff so an earlier mail cannot restore it. Forks drop the cutoff.
 Another open PM or Owner addressed in the same or a later message, or an unanswered ask in either direction with another open peer, requires review.
 Proposals and accepted links share the quiet-tree, decision and workflow checks.
-They leave deliberate holds, dismissals, delayed workflows, Publish holds, unfinished goals and ready `you` steps alone.
-Active and paused workflows keep their state. An accepted link on a paused workflow requires `resume: false`.
+They leave deliberate holds, dismissals, delayed workflows, Publish holds and unfinished goals alone.
+A ready `you` step in an active workflow is progress, not a pending decision, so it does not block a park.
+A park leaves the workflow's state unchanged.
 
 `sessions/ask.ts` stores `{ form, park, by, at, version: 2 }` in the target’s `metadata.parkAsk`.
 The draft starts no alarm, proof, peer request or checkpoint.
@@ -1398,12 +1399,24 @@ Due rules by kind:
 A user message without `metadata.automation`, including `/regroup`, clears only that session's park.
 A fork drops `park` from the new session.
 Except on retraction, PM mails only after a successful clear receipt, with the evidence and next step.
-Release grants no approval, unpauses no workflow and leaves release freezes intact.
+Release grants no approval and leaves release freezes intact.
 PM wakes matching focus holds only with `resume: true` and an approved `next`.
 It leaves the rest parked and brings them to Cullyn once as a group.
 For parks other than `wait`, system context carries the reason, condition, next step, resume policy and optional note.
 It tells the session to handle mail without resuming until release, then carries the handoff and any explicit clear evidence onto the waking input.
 `resume: false` brings the decision to Cullyn. A wake grants no approval.
+
+While any park other than `wait` applies, no workflow step dispatches, and routine mail cannot resume it, even with `resume: true`.
+After an actual clear, `resume: true` continues the already-approved, unchanged `next`, and a `wait` holds nothing.
+A park with `resume: false` is a **session hold**, the only way to freeze a workflow.
+While a hold applies, `subagent` admission and step links refuse `step` launches, and automatic revive stays off.
+The [Ask check](#idle-check) drops only its ready and `you` step nudges; workflow status still shows progress, and real requests still count.
+One-shot children still launch.
+The hold outlasts the clear until Cullyn's next own input or an approved **Run this version**.
+His input includes a message, a card he answers and a real Publish approval or change.
+Mail, automation, dismissals, **Not now**, restarts, `sessionOrigin` peer prompts and incidental wakes do not end it.
+Scope-specific holds and authorizations stay as they were, and a wake or clear alone grants nothing.
+The session acts within the actual scope of Cullyn's instruction, answer or Run, asks under **Asking** only about a `next` that is still unapproved, and respects his decisions and deferrals.
 
 Open and Recent sort sessions without a tag state into groups; the first match wins:
 
@@ -1413,7 +1426,6 @@ Open and Recent sort sessions without a tag state into groups; the first match w
 - **Parked:** all other parks, including desktop QA in Recent. The wake icon and its color indicate the kind, and search matches `why`.
   - Work waits show a shortened reason and local recheck time, with a weekday or date for later days.
   - Search also matches the kind label: manual, rechecks <time> or on any result, until <date>, soak · until <date>, usage · <provider>, council, blocked · <peer title>, qa · <device>, check, dependency · <on>, work, personal, or backburner.
-- **Waiting:** a ready `you` step in an active workflow, marked `◆` in the gutter.
 - **Idle:** updated less than 7 days ago; footers lead with "workflow 3/7" for an unfinished stored workflow.
 - **Stale:** updated 7 or more days ago; PM re-evaluates or respawns these by hand.
 
@@ -1426,11 +1438,11 @@ Each Waiting row shows one decision mark in the gutter, the first of these the s
 | Publish    | cyan tray arrow          | Push, Deploy or Post     |
 | Park       | bright blue pause circle | Review park              |
 | Question   | purple `?`               |                          |
-| Review     | blue `◆`                 |                          |
 
-Review is a ready `you` step in an active workflow; the others are pending requests, and Permission includes Run as root forms from [Approve](#approve).
+These marks are pending requests, and Permission includes Run as root forms from [Approve](#approve).
+A ready `you` step alone does not make a row Waiting; the session asks its card under **Asking**.
 With two or more, the row adds a circled count after the label, or a 9+ circle above nine.
-Each form counts once, whatever its fields, and so does each permission prompt and each independent ready `you` step.
+Each form counts once, whatever its fields, and so does each permission prompt.
 `ctrl+e` expands the selected row to list each decision kind with its count, and again collapses it.
 `tab` filters both pickers to one present kind at a time, in the order above, then clears the filter; the title names it.
 A filtered row leads with the matching decision, even when another would lead.
@@ -1863,7 +1875,7 @@ A new revision matches steps by owner and headline, carries unchanged results, a
 A gate's result carries only when the steps it judges, through its `after` dependencies and repair loop, are unchanged.
 Changed checklists or seats reset ticks and unlink the child; `end: true` deletes the workflow, so the next approved workflow begins at revision 1.
 While a workflow is active, the tool refuses a fence with a different short title, the heading's text before any `: `, so a new task cannot silently replace it.
-To revise it, keep the short title; to switch tasks, end it in a separate call first or pause it with `workflow({ pause: true })`.
+To revise it, keep the short title; to switch tasks, end it in a separate call first.
 
 `subagent({ …, step: n })` links a child and appends the step's checklist to its brief.
 The child can tick only its own items with `workflow({ check: [n…] })`; Collab owns step marks and repairs.
@@ -1872,9 +1884,9 @@ After compaction, recovery reads `workflow` status; the store remains the source
 
 The link checks the revision and approval ID again before the host prompts the child.
 
-`workflow({ pause: true })` pauses the stored workflow so `subagent({ …, step: n })` waits until a new revision starts, and returns `"No workflow is stored."` when none exists.
-It is root-only, idempotent while paused, and cannot combine with `propose` or `end`.
-The [regroup skill](../skills/orchestration/regroup/SKILL.md) owns `/regroup`: pausing the workflow, reviewing lanes, compacting, and starting the next revision that unpauses dispatch.
+Workflows have no pause; to stop step dispatch, park the session as a [session hold](#parking).
+A record stored as `paused` by an older build reads as active, and the Lab Bridge still receives `active`.
+The [regroup skill](../skills/orchestration/regroup/SKILL.md) owns `/regroup`: it reviews lanes, compacts and audits while the approved revision keeps running, and proposes a new revision only when the plan changes.
 
 The sidebar shows the heading's short title and progress count, groups done steps into a `✓ 1, 2, 3` row, and lists remaining steps with agent icons and colors.
 Click the section or press `<leader>w` to replace only the chat with the full card, including checklists, repair rounds, and revision diff; the sidebar and prompt stay visible.

@@ -114,7 +114,6 @@ function harness() {
     errors: 0,
     form: false,
     permission: false,
-    paused: false,
     workflow: "",
     goal: false,
     crash: false,
@@ -126,7 +125,6 @@ function harness() {
     claim: () => {},
   };
   const flow = async () => {
-    if (state.paused) return { flow: { status: "paused" } };
     if (!state.workflow) return {};
     return { flow: { status: "active", source: state.workflow, marks: {} } };
   };
@@ -632,7 +630,7 @@ for (const statement of [
     expect(h.state.errors).toBe(0);
   });
 
-for (const held of ["form", "permission", "paused", "goal"] as const)
+for (const held of ["form", "permission", "goal"] as const)
   test(`skip ${held}`, async () => {
     await h.receive(h.fail());
     h.state[held] = true;

@@ -88,7 +88,7 @@ This spends the gate's repair round and reopens the targets and all downstream s
 
 ## Regroup
 
-On the user's **`/regroup`**, load `regroup`; it owns pausing dispatch, lane verdicts, compaction, and the next workflow revision.
+On the user's **`/regroup`**, load `regroup`; it owns lane verdicts, compaction, and any changed workflow revision while approved steps keep running.
 
 ## Return boundaries
 

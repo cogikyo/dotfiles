@@ -1,9 +1,16 @@
 import { items, parse, type Step } from "../workflow/parse.ts";
+import type { Bar } from "../sessions/hold.ts";
 import { settled, waits, type Flow } from "../workflow/state.ts";
 
 export type Verdict = { step: Step } | { error: string };
 
-export function admit(state: { flow?: Flow } | undefined, n: number, linked: boolean): Verdict {
+const bars: Record<Bar, (n: number) => string> = {
+  parked: (n) => `Step ${n} can't launch while this session is parked. Stay parked until the park clears.`,
+  held: (n) =>
+    `Step ${n} can't launch: a cleared resume:false park holds this session until Cullyn's input or Run this version. Bring the next step back to him first.`,
+};
+
+export function admit(state: { flow?: Flow } | undefined, n: number, linked: boolean, bar?: Bar): Verdict {
   if (!state)
     return {
       error: `The workflow plugin didn't answer, so step ${n} can't be checked or linked. Retry before launching.`,
@@ -13,10 +20,7 @@ export function admit(state: { flow?: Flow } | undefined, n: number, linked: boo
     return {
       error: `No active workflow is stored for step ${n}. Write a full fence, call workflow({ propose: true }) and wait for Run this version.`,
     };
-  if (flow.status === "paused")
-    return {
-      error: `Workflow rev ${flow.rev} is paused. Propose the revised workflow and wait for Run this version before dispatching step ${n}.`,
-    };
+  if (bar) return { error: bars[bar](n) };
   const { steps, errors } = parse(flow.source);
   if (errors.length) return { error: "Invalid stored workflow. Propose a corrected version." };
   const step = steps.find((candidate) => candidate.n === n);

@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 import { expand, located, temp, within } from "../guard/paths.ts";
 import { argv, type Launch, launches, literalPath } from "../guard/shell.ts";
 import { opened } from "../mail/store.ts";
+import { frozen } from "../sessions/hold.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { forget, prepare, resources } from "./resources.ts";
 import { members } from "./state.ts";
@@ -348,6 +349,10 @@ function changed(plan: Plan, previous: Plan, cleaned: boolean) {
 
 const decisions = Effect.fn("done.decisions")(function* ({ ctx, file, session }: Scope, since: number | null) {
   const sessionID = session.id;
+  if (frozen(file, session))
+    return yield* wait(
+      "A resume:false park holds this session until Cullyn's input or Run this version. Bring the next step to him first.",
+    );
   const hold = opened(file, (db) =>
     db
       .query<{ kind: string; call: string }, [string, string, number | null]>(held)
@@ -361,8 +366,8 @@ const decisions = Effect.fn("done.decisions")(function* ({ ctx, file, session }:
     .rpc(workflow)
     .state({ sessionID })
     .pipe(Effect.mapError(() => wait("Check the workflow status before retrying.")));
-  if (flow?.status === "paused" || (flow && Object.values(flow.marks).includes("failed")))
-    return yield* wait("Review the paused workflow or failed steps and resolve them first.");
+  if (flow && Object.values(flow.marks).includes("failed"))
+    return yield* wait("Review the failed workflow steps and resolve them first.");
 });
 
 const inspectWork = Effect.fn("done.inspectWork")(function* (

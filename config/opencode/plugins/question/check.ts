@@ -64,6 +64,7 @@ export type Turn = {
     readonly time?: { readonly archived?: unknown; readonly busy?: DateTime.Utc | number };
   };
   readonly flow?: Flow;
+  readonly hold?: boolean;
   readonly standby?: boolean;
   readonly lanes?: Readonly<Record<string, Lane>>;
   readonly ledger?: readonly LedgerQuestion[];
@@ -241,8 +242,8 @@ function alarm(period: readonly Message[], session: Turn["session"]) {
   if (inputs.every((message) => waitAlarm(message.metadata?.automation))) return "stale";
 }
 
-function work({ flow, lanes }: Turn, jobs: readonly Background[], wait: boolean) {
-  if (flow?.status !== "active") return { unstarted: [], returned: [], decisions: [], running: false };
+function work({ flow, lanes, hold }: Turn, jobs: readonly Background[], wait: boolean) {
+  if (!flow) return { unstarted: [], returned: [], decisions: [], running: false };
   const { steps } = parse(flow.source);
   const active = new Set(jobs.map((job) => job.childSessionID));
   const available = ready(flow, steps);
@@ -257,8 +258,8 @@ function work({ flow, lanes }: Turn, jobs: readonly Background[], wait: boolean)
     !returned.length &&
     (wait || jobs.some((job) => job.kind !== "subagent"));
   return {
-    unstarted: blocked ? [] : open.filter(({ owner }) => owner.kind !== "you").map(({ n }) => n),
-    decisions: open.filter(({ owner }) => owner.kind === "you").map(({ n }) => n),
+    unstarted: blocked || hold ? [] : open.filter(({ owner }) => owner.kind !== "you").map(({ n }) => n),
+    decisions: hold ? [] : open.filter(({ owner }) => owner.kind === "you").map(({ n }) => n),
     returned,
     running,
   };
@@ -298,7 +299,7 @@ function repairCount(flow: Flow) {
 
 export function flowSnapshot(flow: Flow | null | undefined) {
   if (flow === undefined) return undefined;
-  if (!flow || flow.status !== "active") return { rev: 0, rounds: 0, steps: [] as number[] };
+  if (!flow) return { rev: 0, rounds: 0, steps: [] as number[] };
   const { steps } = parse(flow.source);
   const available = new Set(ready(flow, steps));
   return {

@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Schema, SchemaTransformation } from "effect";
 import { ladder } from "../compact/limits.ts";
 import { ancestors, items, parse, topic, type Owner, type Step } from "./parse.ts";
 import { occupant, phases, symbols, type Child } from "./progress.ts";
@@ -17,11 +17,21 @@ export const Diff = Schema.Struct({
 });
 export type Diff = typeof Diff.Type;
 
+const Status = Schema.Literals(["active", "paused"]).pipe(
+  Schema.decodeTo(
+    Schema.Literal("active"),
+    SchemaTransformation.transform<"active", "active" | "paused">({
+      decode: () => "active",
+      encode: (status) => status,
+    }),
+  ),
+);
+
 export const Flow = Schema.Struct({
   rev: Schema.Int,
   approval: Schema.optionalKey(Schema.String),
   source: Schema.String,
-  status: Schema.Literals(["active", "paused"]),
+  status: Status,
   marks: Schema.Record(Schema.String, Mark),
   ticks: Schema.Record(Schema.String, Numbers),
   rounds: Schema.Record(Schema.String, Schema.Int),
@@ -49,7 +59,7 @@ export function start(prior: Flow | undefined, source: string): Flow {
       ["The workflow fence has errors:", ...errors.map(({ line, message }) => `line ${line}: ${message}`)].join("\n"),
     );
   if (!next.length) throw new Error("The workflow fence has no steps.");
-  if (prior?.status === "active") running(prior, title);
+  if (prior) running(prior, title);
   const fresh: Flow = {
     rev: (prior?.rev ?? 0) + 1,
     source,
@@ -156,7 +166,7 @@ export function status(flow: Flow, lanes: Readonly<Record<string, Child>> = {}) 
   const held = (id: string) => lanes[id]?.lane;
   const phased = phases(flow, list, open, held);
   const { title } = parse(flow.source);
-  const head = `Workflow rev ${flow.rev}: ${title}${flow.status === "active" ? "" : ` [${flow.status}]`}`;
+  const head = `Workflow rev ${flow.rev}: ${title}`;
   const rows = list.map((step) => {
     const count = items(step).length;
     const phase = phased[step.n] ?? "waiting";

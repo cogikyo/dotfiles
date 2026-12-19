@@ -54,13 +54,14 @@ The call accepts responsibility for the result. Mail alone never parks a session
 - Set **sessionID** to the sender and **handoff** to the delivered mail ID (`msg_…`).
 - Set **wake** to `blocked` with `on` set to your own root ID and `condition` to the exact result.
 - Give a short **why** and the sender’s **next** step in plain words without IDs.
-- Use **resume** only for an already-approved step. Set it to false on a paused workflow.
+- Set **resume** to true only when `next` is an already-approved, unchanged step; otherwise set it to false.
 
 Omit `ask` and `clear`. Check the saved `wake.request` and follow **Observable conditions** for the reply.
 Never send another request or wake the sender to announce the link.
 Leave its standing file to its owner.
 
 Skip deliberate holds, pending decisions, dismissals, delayed workflows and Publish holds.
+A ready `you` step in an active plan is progress, not a pending decision, and does not block a park.
 A link may describe a wait for a freeze to lift, but it cannot lift the freeze.
 Leave other peers’ unanswered asks visible, including replies the sender owes.
 If another peer may own the result, use **Propose a hold** instead.
@@ -117,7 +118,7 @@ Standby and self-waits give no authority to park another session or override a h
 - **why:** Cullyn's reason on one line, at most 120 Unicode code points.
 - **next:** the exact next step when the session comes back.
 - **note:** pass the optional note unchanged, at most 500 Unicode code points.
-- **resume:** pass true only for an already-approved `next`, otherwise pass false even for `usage` or `council`.
+- **resume:** pass true only for an already-approved, unchanged `next`, otherwise pass false even for `usage` or `council`.
 
 Use the selected `kind` for `wake`, mapping `qa-desk` and `qa-phone` to `qa` with the corresponding `on`.
 For `custom`, use the most specific matching wake below.
@@ -185,7 +186,7 @@ Do not add another watcher.
 Return a short receipt with the reason, wake, next step and any approval still needed.
 End your turn when parking yourself.
 The server checkpoints the root once it can do so safely, even below the usual threshold.
-Do not run `/regroup`, `compact`, `recommended`, pause the workflow, close lanes or dismiss forms for this.
+Do not run `/regroup`, `compact` or `recommended`, close lanes or dismiss forms for this.
 A `wait` or automatic quota-recovery hold skips this checkpoint.
 
 ## Unpark a hold
@@ -202,9 +203,25 @@ Only the parked root, an assigned PM or Owner, or a session acting on Cullyn’s
 
 On release, check the newest input, supporting evidence, standing notes, mail and remaining holds.
 Follow checkpoint recovery only now. A park request in the checkpoint is history; do not replay it.
-Resume only an approved, still-applicable `next` with `resume: true`.
+Resume only an approved, unchanged `next` with `resume: true`.
 Otherwise bring `next` to Cullyn under **Asking** in `COLLAB.md`, respecting dismissals and any new instructions.
-A release grants no approval, unpauses no workflow and lifts no freeze.
+A release grants no approval and lifts no freeze.
+
+### Session hold
+
+While any park other than `wait` applies, no workflow step dispatches, and routine mail cannot resume it, even with `resume: true`.
+After an actual clear, `resume: true` continues its already-approved, unchanged `next`, and a `wait` holds nothing.
+A park with `resume: false` is a session hold, the only way to freeze a workflow.
+It stays held after the clear until Cullyn's own next input or an approved **Run this version**.
+His input includes a message, an answered card and a real Publish approval or change.
+A dismissal, **Not now**, peer prompt or incidental wake is not his input.
+Until then, step launches are refused, and the idle check drops its ready and `you` step nudges.
+Workflow status still shows progress, real requests still count, and one-shot children still run.
+Scope-specific holds and authorizations stay as they were.
+
+A wake, alarm, release or clear alone grants nothing, so treat it as a reason to recheck.
+Act within the actual scope of Cullyn's instruction, answer or Run.
+Ask under **Asking** only about a `next` that is still unapproved, and respect his decisions and deferrals.
 
 ## PM
 

@@ -4,6 +4,7 @@ import type { Plugin } from "@opencode/plugin";
 import { Goal } from "@opencode/schema/goal";
 import { Schema } from "effect";
 import { opened } from "../mail/store.ts";
+import { frozen } from "../sessions/hold.ts";
 import { content } from "../sessions/query.ts";
 import { tag } from "../sessions/tags.ts";
 import { parse } from "../workflow/parse.ts";
@@ -126,7 +127,9 @@ export async function forms(ctx: Plugin.Context, sessionID: string) {
   return session.form.list({ sessionID });
 }
 
-export async function free(ctx: Plugin.Context, sessionID: string) {
+const stored = "SELECT metadata FROM session_v2 WHERE id = ?";
+
+export async function free(ctx: Plugin.Context, file: string, sessionID: string) {
   const [pending, permissions, { flow }, goal] = await Promise.all([
     forms(ctx, sessionID),
     ctx.permission.list({ sessionID }),
@@ -134,8 +137,9 @@ export async function free(ctx: Plugin.Context, sessionID: string) {
     ctx.rpc(Goal.Definition).get({ sessionID }),
   ]);
   if (pending.length || permissions.length || goal?.status === "paused" || goal?.status === "active") return false;
+  const row = opened(file, (db) => db.query<{ metadata: string | null }, [string]>(stored).get(sessionID));
+  if (frozen(file, { id: sessionID, metadata: row?.metadata ? JSON.parse(row.metadata) : undefined })) return false;
   if (!flow) return true;
-  if (flow.status !== "active") return false;
   const { steps, errors } = parse(flow.source);
   const open = ready(flow, steps);
   return !errors.length && !steps.some((step) => step.owner.kind === "you" && open.includes(step.n));

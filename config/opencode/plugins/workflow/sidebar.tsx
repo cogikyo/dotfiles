@@ -25,7 +25,6 @@ function Sidebar(props: { context: Context; live: Live; sessionID: string; open:
   const [folded, setFolded] = createSignal(false);
   const [room, setRoom] = createSignal(0);
   const shown = createMemo(() => props.live.shown(props.sessionID));
-  const tones = createMemo(() => palette(props.context.theme, props.context.themeMode));
   const frame = spinner(() => Object.values(shown()?.progress.phases ?? {}).includes("running"));
   const theme = () => props.context.theme.text;
   const digits = () => Math.max(1, ...(shown()?.workflow.steps.map(({ n }) => String(n).length) ?? []));
@@ -36,10 +35,9 @@ function Sidebar(props: { context: Context; live: Live; sessionID: string; open:
         const steps = () => current().workflow.steps;
         const states = () => current().progress.phases;
         const done = () => steps().flatMap(({ n }) => (states()[n] === "done" ? [n] : []));
-        const paused = () => current().progress.status === "paused";
         const count = () => ` ${complete(states())}/${steps().length}`;
         const title = () => topic(current().workflow.title) || "Workflow";
-        const lines = () => fold(title(), room(), Bun.stringWidth(count()) + (paused() ? 7 : 0));
+        const lines = () => fold(title(), room(), Bun.stringWidth(count()));
         return (
           <box flexDirection="column">
             <box flexDirection="row">
@@ -58,9 +56,6 @@ function Sidebar(props: { context: Context; live: Live; sessionID: string; open:
                 <text fg={theme().base} wrapMode="none">
                   <b>{lines()[0]}</b>
                   <span style={{ fg: theme().muted }}>{count()}</span>
-                  <Show when={paused()}>
-                    <span style={{ fg: tones().yellow }}> paused</span>
-                  </Show>
                 </text>
                 <For each={lines().slice(1)}>
                   {(text) => (

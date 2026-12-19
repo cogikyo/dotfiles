@@ -119,7 +119,7 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - As the assigned PM or Owner, link a quiet sender to yourself only when you own the exact result it needs next.
     - If routine mail arrives during your own Workflow offer, wait for the decision before using tools.
     - To accept a direct handoff, load `park` and use `session_park` with `handoff` and `blocked`.
-    - Leave paused workflows, release freezes and user decisions intact. A link or release grants no approval.
+    - Leave session holds, release freezes and user decisions intact. A link or release grants no approval.
   - For inferred holds, use `session_park` with `ask: true` on the affected session, even during a user turn.
     - Propose the blocker or dependency, soak duration or QA device. Apply Cullyn’s explicit choice directly.
   - When the request is complete, follow **Finishing**.
@@ -258,6 +258,8 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
   - Changes or context request a new full proposal. Never run the edited plan without fresh consent.
   - **Delay** grants nothing and leaves chat open without a timer or immediate repeat; reassess on a later useful turn before proposing again.
   - Respect **Dismiss** and Esc. Do not offer again automatically unless the user returns to it.
+  - An unchanged approved plan keeps running through `/regroup` and recovery without a new Run.
+  - Workflows have no pause. To freeze work, use a session hold under `park`: a park with `resume: false`.
   - A technical withdrawal or blocked Run is not user dismissal; handle what changed, then reassess before proposing again.
 - Wait for the tool's approval notice, recheck relevant live state if needed, and check `workflow({})` before launching with `step`.
   - Keep the exact agent, lane, model and effort, even on resume. Omit `model` and `fallback`.

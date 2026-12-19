@@ -248,10 +248,7 @@ export async function open(picker: Picker, kind: Kind) {
     const [opened, setOpened] = createSignal<ReadonlySet<string>>(new Set());
     const decisions = (session: Session) => {
       const found = needs(session.id);
-      const steps = marker(session.id)?.you ?? 0;
-      const reviewed =
-        steps && !running(context, session.id) && !parked(session.metadata) ? tally(found, "review", [], steps) : found;
-      return halted(session) ? tally(reviewed, "stop") : reviewed;
+      return halted(session) ? tally(found, "stop") : found;
     };
     const keep = (session: Session) => {
       const only = filter();
@@ -332,7 +329,6 @@ export async function open(picker: Picker, kind: Kind) {
         if (running(context, session.id)) return "Running";
         const wake = parked(session.metadata)?.wake;
         if (wake) return kind === "open" && wake.kind === "qa" && wake.on === "desk" ? "Waiting" : "Parked";
-        if (marker(session.id)?.you) return "Waiting";
         return now - session.time.updated < WEEK ? "Idle" : "Stale";
       };
       const sorted = Map.groupBy(live().filter(keep), sort);

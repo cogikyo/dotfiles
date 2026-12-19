@@ -90,11 +90,8 @@ function fromProposal({ card: draft, seats }: Proposal): Workflow {
 }
 
 function heading(title: Row, steps: readonly Step[], progress: Progress, width: number): Row {
-  const { rev, status, phases: states } = progress;
-  const right: Row = [
-    { text: `rev ${rev} · ${complete(states)}/${steps.length}`, tone: "muted" },
-    ...(status === "paused" ? [{ text: " · paused", tone: "yellow" } as const] : []),
-  ];
+  const { rev, phases: states } = progress;
+  const right: Row = [{ text: `rev ${rev} · ${complete(states)}/${steps.length}`, tone: "muted" }];
   if (span(right) + gap >= width) return title;
   return opening({ lead: [], badge: [], title, right }, width);
 }

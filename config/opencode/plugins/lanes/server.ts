@@ -7,6 +7,7 @@ import type { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Effect, Option, Schema, Stream } from "effect";
 import { held, located, opened } from "../mail/store.ts";
+import { barred } from "../sessions/hold.ts";
 import type { Child } from "../workflow/progress.ts";
 import { parse } from "../workflow/parse.ts";
 import { api as workflow } from "../workflow/rpc.ts";
@@ -453,6 +454,12 @@ export default Plugin.define({
             ),
           );
 
+      const top = Effect.fn("lanes.top")(function* (sessionID: string) {
+        let session = yield* get(sessionID);
+        while (session?.parentID) session = yield* get(session.parentID);
+        return session;
+      });
+
       const gate = Effect.fn("lanes.gate")(function* (
         parentID: string,
         { agent, step: n, lane }: Input,
@@ -475,10 +482,12 @@ export default Plugin.define({
         )
           return yield* new Tool.Error({ message: `Lane "${name}" belongs to a workflow. Supply its approved step.` });
         if (step === undefined)
-          return build && flow?.status === "active"
+          return build && flow
             ? { nudge: "lanes: a workflow is active; does this work belong on a `step`, or in a new revision?" }
             : {};
-        const verdict = admit(state, step, linked === step);
+        const root = yield* top(parentID);
+        if (!root) return yield* new Tool.Error({ message: "Cannot read the root session. Retry before launching." });
+        const verdict = admit(state, step, linked === step, barred(file, root));
         if ("error" in verdict) return yield* new Tool.Error({ message: verdict.error });
         const { owner } = verdict.step;
         const card = cardOf(verdict.step);
@@ -660,7 +669,6 @@ export default Plugin.define({
                     !flow ||
                     flow.approval !== target.approval ||
                     flow.rev !== target.rev ||
-                    flow.status !== "active" ||
                     flow.links[child.id] !== target.step
                   )
                     return yield* Effect.die(new Error("The workflow changed before launch. Check workflow status."));

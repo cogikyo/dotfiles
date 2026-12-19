@@ -365,7 +365,6 @@ export const requestMarks: Record<RequestKind, MarkStyle> = {
   workflow: { glyph: "\uf52e", name: "Workflow", color: (theme) => theme.hue.accent[200] },
   park: { glyph: "\uf28b", name: "Park", color: fixed(colors.brightBlue) },
   question: { glyph: "?", name: "Question", color: fixed(colors.magenta) },
-  review: { glyph: "◆", name: "Review", color: fixed(colors.blue) },
   stop: { glyph: "\uf28d", name: "Safety stop", color: fixed(colors.red) },
 };
 

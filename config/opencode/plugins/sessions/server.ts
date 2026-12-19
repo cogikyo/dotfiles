@@ -312,8 +312,8 @@ const parkDescription = [
   "A wait cannot replace a deliberate park. For explicit peer-control holds use `blocked`, `dependency` or the requested deliberate park, not `wait`.",
   "Load park. Use ask:true for any inferred hold, even during a user turn or a PM sweep. Propose the blocker or dependency, soak duration or QA device. Use plain words without paths, IDs or commands. Never register a script for a proposal.",
   "Omit ask only for Collab’s own short work wait, Cullyn's explicit park request in this turn, an accepted handoff or a verified clear. A proposal neither parks nor arms a wake. Do not repeat a pending or dismissed offer.",
-  "As the assigned PM or Owner, read the direct handoff and the sender’s history before accepting the exact next result with handoff. Assignment and status mail alone never qualify. Use resume:false on paused workflows. Leave freezes intact.",
-  "Live blocked links need matching completed info mail, a non-waking retraction by the blocker with expectedAt and evidence, or Cullyn’s explicit release. Clearing grants no approval and unpauses nothing.",
+  "As the assigned PM or Owner, read the direct handoff and the sender’s history before accepting the exact next result with handoff. Assignment and status mail alone never qualify. Leave freezes (resume:false parks) intact. A cleared freeze holds the session until Cullyn’s input or Run this version; use resume:false while it holds.",
+  "Live blocked links need matching completed info mail, a non-waking retraction by the blocker with expectedAt and evidence, or Cullyn’s explicit release. Clearing grants no approval.",
   "Only top-level sessions can call it; refuses closed, archived, research, and other REFUSALS sessions.",
 ].join(" ");
 
@@ -737,7 +737,7 @@ export default Plugin.define({
           continue;
         }
         const { sessionID, item } = event.data;
-        if (item.type === "user" && !item.payload.metadata?.automation)
+        if (item.type === "user" && !item.payload.metadata?.automation && !item.payload.metadata?.sessionOrigin)
           void unpark(sessionID, { user: event.data.inboxID });
         if (item.type !== "synthetic") continue;
         void serial(sessionID, async () => {

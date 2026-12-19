@@ -1,13 +1,15 @@
 ---
 name: regroup
-description: Use when the user invokes /regroup, asks to regroup or refocus, or asks for a multi-step reset combining compaction, session review, recommended, questions, and a fresh workflow.
+description: Use when the user invokes /regroup, asks to regroup or refocus, or asks for a multi-step reset combining compaction, session review, recommended, questions, and a workflow revision when the plan changes.
 ---
 
 # Regroup
 
-Regroup resets a long session around the user's thesis: compact, audit the session against the user's words, settle open choices with independent questions, then propose a fresh workflow.
+Regroup resets a long session around the user's thesis: compact, audit the session against the user's words, settle open choices with independent questions, then propose a revised workflow only when the plan changes.
 Each phase defers to the skill or tool that owns it, so their rules apply here unchanged.
-`/regroup` approves the lane cleanup, the compaction, and the read-only audit; spin-offs, scope changes, and the new workflow wait for the user's answers.
+`/regroup` approves the lane cleanup, the compaction, and the read-only audit; spin-offs, scope changes, and any changed workflow wait for the user's answers.
+The approved workflow keeps its progress and running lanes throughout, and an unchanged plan needs no new Run.
+Ready-step reminders never override the checkpoint, the audit or an unresolved scope decision; continue approved work that no open question affects.
 A focus argument narrows Findings and Open as it does for `recommended`.
 
 ## Order
@@ -27,21 +29,20 @@ The standing file's `## Regroup` section tells a post-compaction wake where to r
 
 - **`phase: audit`:** the audit is pending; resume at Phase 2.
 - **`phase: apply`:** the answers are in; resume at Phase 4.
-  - Record the draft fence with steering and spin-offs applied. It still needs Run.
+  - Record any changed draft fence with steering and spin-offs applied. It still needs Run.
   - When it is too long, record the proposed fence's message ID and the user's answers.
   - On wake, read that message with `sessions` and apply the answers to rebuild the fence.
 - Record the originating request, focus, and order overrides in either phase.
 
-Ignore a stale marker when a later user request superseded its request, or its workflow revision already started or ended.
+Ignore a stale marker when a later user request superseded its request, Cullyn approved a newer revision after it, or the workflow ended.
 
 ## Phase 1: Prep and compact
 
-1. When a workflow is stored, call `workflow({ pause: true })` to stop dispatch while the plan is rebuilt.
-2. Load `clear-lanes` and close finished or stale lanes.
+1. Load `clear-lanes` and close finished or stale lanes.
    - Keep running or still-needed lanes, and note active writes or stalls for Phase 3.
-3. Update `~/.local/state/opencode/standing/<session ID>.md` under COLLAB.md's **Standing file** rules.
+2. Update `~/.local/state/opencode/standing/<session ID>.md` under COLLAB.md's **Standing file** rules.
    - Add the marker with `phase: audit`.
-4. Call `compact({ requested: true })` and end the turn.
+3. Call `compact({ requested: true })` and end the turn.
 
 ## Phase 2: Grounded audit
 
@@ -85,9 +86,10 @@ On a `phase: apply` wake, first check the checkpoint's latest user words and **M
 1. Load `spinoff` for each approved spin-off and remove that concern from this session's scope and workflow.
    - On a resumed `phase: apply`, first check recent sessions with `sessions` and reuse any spin-off this regroup already created.
 2. Close lanes with a **close** verdict through `lanes_close`.
-3. Show the full revised `workflow` fence in reply text, call `workflow({ propose: true })` alone and end the turn.
-   - Only **Run this version** unpauses dispatch. Edits or context need a fresh fence and proposal.
+3. When the answers change the plan or no workflow is stored, show the full revised `workflow` fence in reply text, call `workflow({ propose: true })` alone and end the turn.
+   - Only **Run this version** starts a changed or new plan. Edits or context need a fresh fence and proposal.
+   - When the plan is unchanged, keep the running revision and continue its approved steps without proposing.
    - When nothing remains and a workflow is stored, call `workflow({ end: true })`; with none stored, make no workflow call.
-4. After the approval notice, or when nothing remains, remove the marker from the standing file.
+4. After the approval notice, or when the plan is unchanged or nothing remains, remove the marker from the standing file.
    - The write moves the checkpoint's **Mail since** cutoff, so also record any promises or holds made since the audit.
 5. Continue the work.

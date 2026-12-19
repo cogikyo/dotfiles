@@ -12,9 +12,10 @@ import { opened, place } from "../mail/store.ts";
 import { api as question } from "../question/rpc.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { parse } from "../workflow/parse.ts";
-import { ready, type Flow } from "../workflow/state.ts";
+import type { Flow } from "../workflow/state.ts";
 import { Ask, edit, followup, form } from "./decision.ts";
 import { loaded, waiting, type opener } from "./handoff.ts";
+import { frozen } from "./hold.ts";
 import { Asked, line, parked, Park } from "./park.ts";
 import { blocker, type Handoff } from "./proof.ts";
 import { eligible } from "./roles.ts";
@@ -142,7 +143,7 @@ function valid(session: Session) {
   );
 }
 
-type Review = { offering?: number; own?: Form.Info; accepted?: Handoff & { resume: boolean } };
+type Review = { offering?: number; own?: Form.Info; accepted?: Handoff; resume?: boolean };
 
 const locations = `
   SELECT id, directory, workspace_id AS workspaceID FROM session_v2
@@ -174,15 +175,6 @@ async function asking(
 async function quiet(ctx: Plugin.Context, file: string, session: Session, { offering, own }: Review) {
   const tree = members(file, session.id, offering);
   return !tree.some(occupied) && !(await asking(ctx, file, session, { tree, own }));
-}
-
-function reviewable(flow: Flow, accepted: Review["accepted"]) {
-  if (flow.status !== "active" && flow.status !== "paused") return false;
-  if (flow.status === "paused" && accepted?.resume) return false;
-  const { steps, errors } = parse(flow.source);
-  if (!steps.length || errors.length) return false;
-  const open = ready(flow, steps);
-  return !steps.some((step) => step.owner.kind === "you" && open.includes(step.n));
 }
 
 export type Obstacle = "closed" | "decision" | "hold" | "work" | "busy";
@@ -231,14 +223,19 @@ async function held(ctx: Plugin.Context, file: string, session: Session, { accep
     )
   )
     return { blocker: "hold", flow };
-  if ((goal && goal.status !== "complete") || (flow && !reviewable(flow, accepted))) return { blocker: "work", flow };
+  if (goal && goal.status !== "complete") return { blocker: "work", flow };
+  if (flow) {
+    const { steps, errors } = parse(flow.source);
+    if (!steps.length || errors.length) return { blocker: "work", flow };
+  }
   return { flow };
 }
 
 export async function available(ctx: Plugin.Context, file: string, session: Session, review: Review = {}) {
   if (!valid(session)) return false;
-  const { offering, accepted } = review;
+  const { offering, accepted, resume } = review;
   if (accepted && (session.metadata?.parkAsk !== undefined || session.metadata?.parkReturn !== undefined)) return false;
+  if (resume && frozen(file, session)) return false;
   const sessionID = session.id;
   if (!(await quiet(ctx, file, session, review)) || (await held(ctx, file, session, review)).blocker) return false;
   if (accepted && opened(file, (db) => db.query(superseded).get(sessionID, accepted.seq, accepted.sent))) return false;
@@ -281,7 +278,8 @@ export function proposals(
   const current = async (entry: Entry, adopting = false) => {
     const { sessionID } = entry.info;
     const before = await ctx.session.get({ sessionID });
-    if (!(await available(ctx, file, before, { own: adopting ? entry.info : undefined }))) return;
+    const review = { own: adopting ? entry.info : undefined, resume: entry.ask.park.resume };
+    if (!(await available(ctx, file, before, review))) return;
     const session = entry.ask.version ? await ctx.session.get({ sessionID }) : before;
     if (
       !valid(session) ||
@@ -318,7 +316,7 @@ export function proposals(
     if (session.metadata?.parkAsk !== undefined || pending.has(sessionID))
       throw new Error("session_park: a Park decision is pending");
     if (
-      !(await available(ctx, file, session, { offering: self ? busy : undefined })) ||
+      !(await available(ctx, file, session, { offering: self ? busy : undefined, resume: park.resume })) ||
       (self && askedQuestion(await ctx.session.context({ sessionID })))
     )
       throw new Error("session_park: leave active work, existing holds, open decisions and dismissals alone");

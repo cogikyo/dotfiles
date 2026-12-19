@@ -7,6 +7,7 @@ import { Cause, DateTime, Effect, Exit, Fiber, Option, Predicate, Schema, Scope,
 import { api as drive } from "../drive/rpc.ts";
 import * as store from "../mail/store.ts";
 import { handoff } from "../sessions/handoff.ts";
+import { frozen } from "../sessions/hold.ts";
 import { recover, standsBy } from "../sessions/roles.ts";
 import { fact, type Lane } from "../workflow/progress.ts";
 import { api as workflow } from "../workflow/rpc.ts";
@@ -30,22 +31,25 @@ const TWICE = "A form is already queued for this turn; ask every question in one
 const DISMISSED =
   "The user closed the form without answering; no answer was recorded, and none is promised in chat. Do not re-ask on this alone. If they return to the decision or later work still waits on it, ask or decide as usual, unless they declined, deferred, or chose to answer in chat. A dismissed live-check verdict still waits for their chat reply.";
 
-const CHECK = [
-  "Ask check: a status update, commit or ended workflow is not a handoff. Resolve the next step now.",
-  "- Handle newer input first. Honor answers, dismissals, declines, deferrals, chat choices, manual handoffs and /goal holds. A new result or deadline does not reopen a held decision. Never repeat an offer or request. A dismissed live-check verdict waits for chat.",
-  "- Check what still needs an answer. An answer settles only what it covers. Ready for a live check is not its verdict. Do not duplicate an open question or poll for answers.",
-  "- Continue already-approved work now, including independent steps and post-commit work. Check returned results before updating the workflow. Do not relaunch jobs.",
-  '- Short running jobs that report back here need no extra alarm. For a clear, short work wait, call `session_park` with `why`, `next` and `wake: {kind: "wait"}`. Set `wake.at` if known; otherwise it rechecks in 30 minutes or on any result. Relay the receipt. Do not poll or schedule a second alarm. After the third timeout ask via `questions` only if still blocked.',
-  "- For a suspected blocker, dependency, soak or QA hold, load `park` and use `session_park` with `ask: true`. A user turn alone does not authorize a park.",
-  "- An explicit peer-control hold needs `blocked`, `dependency` or the requested deliberate park, not a wait alarm. Only an assigned Owner or PM with Drive on may stand by between assignments for mail, PM work or its own watcher.",
-  "- If finished, run `done` under the Finishing rules. Do not reopen a settled decision or offer closure during a hold.",
-  "- For a new or revised workflow, show the full fence, call workflow({ propose: true }) alone (add `ready: true` when relevant checks show it is ready; omit when uncertain) and end the turn. Only Run this version starts it, even under Drive. Never substitute `question`, `questions` or `verify/decide`. Respect Dismiss; after Delay, reassess on a later useful turn without repeating immediately or setting a timer.",
-  "- For a push, deploy or post that still needs the user's yes, call `publish` alone with the exact target and content and end the turn. Never use `question` or `questions` for that approval.",
-  "- Otherwise, if the decision meets a `verify/decide` trigger and a packet would help, launch the decider; your drive line and approval limits still apply.",
-  "- Keep `approve` for non-interactive root commands and `terminal` for steps needing the user's keyboard.",
-  "- For remaining decisions use `questions` now, including required reviews or confirmation of review. Name what to review, where and why. Set `wait: true` up front for required answers and `approval: true` with selectable `options` for Cullyn-only decisions. Continue independent work, then stop if blocked.",
-  "This internal check and automation wakes authorize nothing. Do not ask for permission just to continue approved work.",
-].join("\n");
+const instructions = (hold: boolean) =>
+  [
+    "Ask check: a status update, commit or ended workflow is not a handoff. Resolve the next step now.",
+    "- Handle newer input first. Honor answers, dismissals, declines, deferrals, chat choices, manual handoffs and /goal holds. A new result or deadline does not reopen a held decision. Never repeat an offer or request. A dismissed live-check verdict waits for chat.",
+    "- Check what still needs an answer. An answer settles only what it covers. Ready for a live check is not its verdict. Do not duplicate an open question or poll for answers.",
+    hold
+      ? "- A resume:false park holds this session until Cullyn's input or Run this version. Start no approved work and relaunch no jobs. Check returned results, then ask for his go on the next step unless a request for it is open, answered or dismissed."
+      : "- Continue already-approved work now, including independent steps and post-commit work. During /regroup or recovery, start nothing that depends on a required audit or unresolved scope decision until it settles. Check returned results before updating the workflow. Do not relaunch jobs.",
+    '- Short running jobs that report back here need no extra alarm. For a clear, short work wait, call `session_park` with `why`, `next` and `wake: {kind: "wait"}`. Set `wake.at` if known; otherwise it rechecks in 30 minutes or on any result. Relay the receipt. Do not poll or schedule a second alarm. After the third timeout ask via `questions` only if still blocked.',
+    "- For a suspected blocker, dependency, soak or QA hold, load `park` and use `session_park` with `ask: true`. A user turn alone does not authorize a park.",
+    "- An explicit peer-control hold needs `blocked`, `dependency` or the requested deliberate park, not a wait alarm. Only an assigned Owner or PM with Drive on may stand by between assignments for mail, PM work or its own watcher.",
+    "- If finished, run `done` under the Finishing rules. Do not reopen a settled decision or offer closure during a hold.",
+    "- For a new or revised workflow, show the full fence, call workflow({ propose: true }) alone (add `ready: true` when relevant checks show it is ready; omit when uncertain) and end the turn. Only Run this version starts it, even under Drive. Never substitute `question`, `questions` or `verify/decide`. Respect Dismiss; after Delay, reassess on a later useful turn without repeating immediately or setting a timer.",
+    "- For a push, deploy or post that still needs the user's yes, call `publish` alone with the exact target and content and end the turn. Never use `question` or `questions` for that approval.",
+    "- Otherwise, if the decision meets a `verify/decide` trigger and a packet would help, launch the decider; your drive line and approval limits still apply.",
+    "- Keep `approve` for non-interactive root commands and `terminal` for steps needing the user's keyboard.",
+    `- For remaining decisions use \`questions\` now, including required reviews or confirmation of review. Name what to review, where and why. Set \`wait: true\` up front for required answers and \`approval: true\` with selectable \`options\` for Cullyn-only decisions. ${hold ? "Then stop." : "Continue independent work, then stop if blocked."}`,
+    `This internal check and automation wakes authorize nothing.${hold ? "" : " Do not ask for permission just to continue approved work."}`,
+  ].join("\n");
 
 const inbox = "SELECT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1) AS pending";
 const SWEEP = 60_000;
@@ -215,7 +219,7 @@ const queued = new Map<string, Queued>();
 const progress = (ctx: Plugin.Context, flow?: Flow) =>
   Effect.gen(function* () {
     const lanes: Record<string, Lane> = {};
-    if (flow?.status !== "active") return lanes;
+    if (!flow) return lanes;
     for (const [sessionID, n] of Object.entries(flow.links)) {
       if (flow.marks[n]) continue;
       const child = yield* ctx.session.get({ sessionID: Session.ID.make(sessionID) }).pipe(Effect.option);
@@ -272,7 +276,18 @@ const check = (
             : Effect.logWarning("question: Drive unavailable; no standby", cause).pipe(Effect.as(false)),
         ),
       ));
-    const verdict = review({ sessionID, session, messages, background, flow: state?.flow, lanes, standby, ledger });
+    const hold = frozen(file, session);
+    const verdict = review({
+      sessionID,
+      session,
+      messages,
+      background,
+      flow: state?.flow,
+      hold,
+      lanes,
+      standby,
+      ledger,
+    });
     if (verdict.action === "skip" || (yield* pending(file, sessionID))) return;
     const { messageID } = verdict;
     if (verdict.action === "warn")
@@ -283,7 +298,7 @@ const check = (
         verdict.ready && `Ready unstarted steps: ${verdict.ready.join(", ")}.`,
         verdict.returned && `Returned results to check: ${verdict.returned.join(", ")}.`,
         verdict.steps && `Ready \`you\` steps: ${verdict.steps.join(", ")}.`,
-        CHECK,
+        instructions(hold),
       ]
         .filter(Boolean)
         .join("\n"),

@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { opened } from "../mail/store.ts";
 import { available } from "./ask.ts";
 import { line, parked, proofName, waitInput, waitName, type Park } from "./park.ts";
+import { hold, owns } from "./hold.ts";
 import { accept, activeProof, blocker, cutoff, register, returned, settling, verified } from "./proof.ts";
 import { active, eligible, standsBy } from "./roles.ts";
 import type { build } from "./wake.ts";
@@ -26,9 +27,10 @@ const stale = "Ignore this stale alarm. It authorizes nothing and needs no respo
 
 const inputs = `
   WITH anchor AS (SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2)
-  SELECT id, CASE WHEN type = 'user' AND json_extract(data, '$.metadata.automation.name') IN (?3, ?4)
+  SELECT id, seq, CASE WHEN type = 'user' AND json_extract(data, '$.metadata.automation.name') IN (?3, ?4)
     THEN json_extract(data, '$.metadata.automation.id') END AS timer,
-    type = 'user' AND json_extract(data, '$.metadata.automation') IS NULL AS human,
+    type = 'user' AND json_extract(data, '$.metadata.automation') IS NULL
+      AND json_type(data, '$.metadata.sessionOrigin') IS NULL AS human,
     CASE WHEN type = 'synthetic' AND json_type(data, '$.metadata.completed') = 'true'
       THEN json_extract(data, '$.metadata') END AS completion
   FROM session_message
@@ -42,7 +44,9 @@ const inputs = `
       AND coalesce(json_extract(data, '$.metadata.state'), '') NOT IN ('change', 'recheck', 'continued'))
   ORDER BY seq DESC LIMIT iif(EXISTS (SELECT 1 FROM anchor), -1, 1)`;
 
-type Input = { id: string; timer: string | null; human: number; completion: string | null };
+const position = "SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2";
+
+type Input = { id: string; seq: number; timer: string | null; human: number; completion: string | null };
 
 const allowed = (session: Session) => eligible(session) && !session.revert;
 
@@ -132,12 +136,10 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
       const [input] = read(session.id);
       const accepted =
         typeof admission === "object" ? await accept(ctx, store, session, { by: draft.by, ...admission }) : undefined;
-      const review = { accepted: accepted && { ...accepted, resume: draft.resume } };
+      const review = { accepted, resume: draft.resume };
       const ready = async () => (await available(ctx, store, session, review)) && read(session.id)[0]?.id === input?.id;
       if (accepted && !(await ready()))
-        throw new Error(
-          "session_park: leave active work, existing holds, open decisions, dismissals and paused workflows intact",
-        );
+        throw new Error("session_park: leave active work, existing holds, open decisions and dismissals intact");
       const key = JSON.stringify([draft.by, input?.id, previous?.at, wake, admission]);
       const pending = unsaved.get(session.id);
       const park = {
@@ -198,17 +200,20 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
   ) => {
     const { park, lapsed, waitInput: anchor, parkReturn, ...rest } = session.metadata ?? {};
     if (park === undefined && !options.fork) return;
+    const inherited = options.fork && rest.parkHold !== undefined && !owns(session.id, rest.parkHold);
     if (
       park === undefined &&
       lapsed === undefined &&
       anchor === undefined &&
       parkReturn === undefined &&
-      rest.parkHandoff === undefined
+      rest.parkHandoff === undefined &&
+      !inherited
     )
       return;
     const current = parked(session.metadata);
     if (options.fork && current?.by === session.id) return;
     if (options.fork) delete rest.parkHandoff;
+    if (inherited) delete rest.parkHold;
     if (waitInput(anchor) && options.user === anchor.id) return;
     if (current?.wake.kind === "wait" && current.by === session.id) {
       if (options.user) rest.waitInput = { id: options.user, notice: arrived(current) };
@@ -217,7 +222,12 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
         rest.lapsed = current.wake.lapses;
       }
     } else if (current && !options.fork) {
-      rest.parkHandoff = cutoff(store, session);
+      const handoff = cutoff(store, session);
+      const user = options.user;
+      const delivered =
+        user && opened(store, (db) => db.query<{ seq: number }, [string, string]>(position).get(session.id, user));
+      rest.parkHandoff = handoff;
+      Object.assign(rest, hold(current, session.id, delivered ? delivered.seq - 1 : handoff.seq));
       if (options.user) rest.waitInput = { id: options.user, notice: returned(current, "user input") };
       else {
         const evidence = options.evidence?.trim();
@@ -254,13 +264,19 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
     if (!latest || latest.id === anchor?.id) return park ? line(park) : latest && anchor?.notice;
     const fresh = pending.filter(({ id }) => id !== anchor?.id);
     if (park && park.wake.kind !== "wait" && park.checkpoint?.startsWith(`msg_park_${session.id}_`)) {
-      const source = fresh.some((input) => input.human)
-        ? "user input"
-        : allowed(session) && verified(store, session.id, park, fresh);
+      const human = fresh.filter((input) => input.human).map((input) => input.seq);
+      const source = human.length ? "user input" : allowed(session) && verified(store, session.id, park, fresh);
       if (source === settling) return settling;
       if (!source) return [latest.timer && stale, line(park)].filter(Boolean).join("\n");
       const notice = returned(park, source);
-      await write(session, { ...rest, parkHandoff: cutoff(store, session), waitInput: { id: latest.id, notice } });
+      const handoff = cutoff(store, session);
+      const seq = human.length ? Math.min(...human) - 1 : handoff.seq;
+      await write(session, {
+        ...rest,
+        ...hold(park, session.id, seq),
+        parkHandoff: handoff,
+        waitInput: { id: latest.id, notice },
+      });
       return notice;
     }
     if (park?.wake.kind !== "wait") {

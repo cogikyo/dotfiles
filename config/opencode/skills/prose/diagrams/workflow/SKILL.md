@@ -68,6 +68,7 @@ Keep ordinary workflows small; add design, review, or verification steps only wh
 A proposal shows its checks, destructive intent, dependencies, parallel steps, and repair limits.
 For a wave of an approved workflow, list its step numbers instead of re-rendering.
 Any change to the workflow requires a fresh full proposal and Run.
+An unchanged approved plan keeps running through `/regroup` and recovery without a new Run; to freeze it, park the session.
 
 Keep cheap checks inside their owning step, avoid splitting one assignment by file, and check parallel write scopes for overlap.
 A gate marks only Collab's routing, acceptance, or repair-versus-return decision; routine report receipt needs none.
