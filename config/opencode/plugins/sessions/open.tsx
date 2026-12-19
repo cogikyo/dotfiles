@@ -261,7 +261,6 @@ export async function open(picker: Picker, kind: Kind) {
     );
     let lit: string | undefined;
     const row = rows({
-      kind,
       width,
       mailed,
       near: seated?.near,
@@ -273,7 +272,7 @@ export async function open(picker: Picker, kind: Kind) {
     const option = (
       category: string,
       session: Session,
-      more: Partial<Pick<Footer, "footerColor" | "tag" | "detail">> & { mark?: string; age?: string } = {},
+      more: Partial<Pick<Footer, "footerColor" | "tag" | "detail" | "ageWidth">> & { mark?: string; age?: string } = {},
     ): Option<string> => {
       const age = more.age ?? timeAgo(session.time.updated);
       const note: Footer = here ? local(context, session, age) : place(context, session, count(session.id), age);
@@ -285,6 +284,7 @@ export async function open(picker: Picker, kind: Kind) {
       return {
         ...row(context, session, session.id === current, {
           footer: compact ? age : note.footer,
+          ageWidth: more.ageWidth,
           expanded: label || badge ? note.footer : undefined,
           prefix,
           waiting: !!compact,
@@ -336,14 +336,23 @@ export async function open(picker: Picker, kind: Kind) {
       };
       const sorted = Map.groupBy(live().filter(keep), sort);
       const closed = list().filter((session) => tag(session.title)?.state && keep(session));
+      const idleRows = idle(sorted.get("Idle") ?? [], by, now);
+      let ageWidth = 3;
+      for (const { age } of idleRows) ageWidth = Math.max(ageWidth, age.length);
+      for (const group of groups) {
+        if (group === "Idle") continue;
+        for (const session of sorted.get(group) ?? [])
+          ageWidth = Math.max(ageWidth, timeAgo(session.time.updated, now).length);
+      }
+      for (const session of closed) ageWidth = Math.max(ageWidth, timeAgo(session.time.updated, now).length);
       return [
         ...groups.flatMap((group) => {
           const members = sorted.get(group) ?? [];
           if (group === "Idle") {
-            return idle(members, by, now).map(({ category, session, age, footerColor }) => {
+            return idleRows.map(({ category, session, age, footerColor }) => {
               const flow = marker(session.id);
               const mark = flow && `workflow ${flow.done}/${flow.total}`;
-              return option(category, session, { age, footerColor, mark });
+              return option(category, session, { age, ageWidth, footerColor, mark });
             });
           }
           const ranked = order(members, by);
@@ -351,9 +360,17 @@ export async function open(picker: Picker, kind: Kind) {
             group === "Waiting"
               ? ranked.toSorted((a, b) => weight(a) - weight(b) || count(b.id) - count(a.id))
               : ranked;
-          return listed.map((session) => option(group, session, parkNote(group, session)));
+          return listed.map((session) =>
+            option(group, session, {
+              ...parkNote(group, session),
+              age: timeAgo(session.time.updated, now),
+              ageWidth,
+            }),
+          );
         }),
-        ...closed.toSorted((a, b) => b.time.updated - a.time.updated).map((session) => option("Closed", session)),
+        ...closed
+          .toSorted((a, b) => b.time.updated - a.time.updated)
+          .map((session) => option("Closed", session, { age: timeAgo(session.time.updated, now), ageWidth })),
       ];
     });
     const focus = createMemo<string>((held) => {

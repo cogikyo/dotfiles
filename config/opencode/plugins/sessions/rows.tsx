@@ -42,6 +42,7 @@ export type Option<Value> = Omit<DialogSelectOption<Value>, "footer"> & {
 
 export type Footer = {
   readonly footer: string;
+  readonly ageWidth?: number;
   readonly prefix?: readonly string[];
   readonly expanded?: string;
   readonly detail?: Detail;
@@ -386,63 +387,60 @@ function Mark(props: {
 }
 
 type Aside = ReturnType<typeof aside>;
+type RoleIcon = ReturnType<typeof icon>;
 
 const lineWidth = (width: number) => Math.min(LINE_WIDTH, width - 11);
 
-type Marks = { open: boolean; role?: ReturnType<typeof icon>; mail: boolean; capped: boolean; width: number };
+const leadingRole = (role?: RoleIcon) =>
+  role === kinds.owner.icon || role === kinds.coordinator.icon ? role : undefined;
 
-function inset(note: Footer & Aside, marks: Marks) {
+const trailingRole = (role?: RoleIcon) => (role === kinds.task.icon || role === kinds.ongoing.icon ? role : undefined);
+
+type Marks = { role?: RoleIcon; mail: boolean; capped: boolean; width: number };
+
+function inset(note: Footer, marks: Marks) {
   return (
     (marks.mail ? 2 : 0) +
     (note.tag ? 2 : 0) +
     (marks.capped ? LIMITED.length + 1 : 0) +
-    (marks.role && !note.side ? 2 : 0) +
+    (leadingRole(marks.role) ? 2 : 0) +
     (note.detail ? 2 : 0)
   );
 }
 
 function fit(text: string, note: Footer & Aside, marks: Marks) {
-  const measured = marks.open || marks.role || note.waiting;
-  const line = measured ? lineWidth(marks.width) : LINE_WIDTH;
-  const footer = measured ? Bun.stringWidth(note.footer) : note.footer.length;
-  const available = measured || marks.capped ? Math.min(TITLE_WIDTH, line - footer) : TITLE_WIDTH;
+  const line = lineWidth(marks.width);
+  const available = Math.min(TITLE_WIDTH, line - Bun.stringWidth(note.footer));
   const room = available - inset(note, marks);
-  if (measured) return Bun.sliceAnsi(text, 0, Math.max(1, room), "…");
-  return text.length > room ? `${text.slice(0, room - 1)}…` : text;
+  return Bun.sliceAnsi(text, 0, Math.max(1, room), "…");
 }
 
-function aside({ footer, prefix = [] }: Footer, open: boolean, role?: ReturnType<typeof icon>) {
-  if (!open) {
-    const text = [...prefix, footer].join(" · ");
-    return { lead: text, time: "", footer: text };
-  }
+function aside({ footer, prefix = [], ageWidth = 3 }: Footer, role?: RoleIcon) {
   const at = footer.lastIndexOf(" · ");
   const project = footer.slice(0, Math.max(at, 0));
-  const age = footer.slice(at < 0 ? 0 : at + 3).padStart(3);
-  const extra = prefix.map((part) => `${part}  `).join("");
-  const parts =
-    role === kinds.ongoing.icon
-      ? { side: role, lead: extra, time: `${project && ` ${project}  `} ${age}` }
-      : role === kinds.task.icon
-        ? { side: role, lead: `${extra}${project}${project && " "}`, time: ` ${age}` }
-        : { lead: `${extra}${project}${project && "  "} ${age}`, time: "" };
-  return { ...parts, footer: `${parts.lead}${parts.side ?? ""}${parts.time}` };
+  const age = footer.slice(at < 0 ? 0 : at + 3).padStart(ageWidth);
+  const body = [...prefix, ...(project ? [project] : [])].join("  ");
+  const side = trailingRole(role);
+  const head = side ? (body ? `${body} ` : "") : body ? `${body}   ${age}` : age;
+  const time = side ? ` ${age}` : "";
+  return { side, lead: head, time, footer: `${head}${side ?? ""}${time}` };
 }
 
 function tailFor(note: Footer, text: string, marks: Marks) {
-  const { open, role, width } = marks;
+  const { role, width } = marks;
   if (note.expanded) {
-    const full = aside({ ...note, footer: note.expanded }, open, role);
-    const used = Bun.stringWidth(text) + Bun.stringWidth(full.footer) + inset({ ...note, ...full }, marks);
+    const full = aside({ ...note, footer: note.expanded }, role);
+    const used = Bun.stringWidth(text) + Bun.stringWidth(full.footer) + inset(note, marks);
     if (used + 2 <= lineWidth(width)) return full;
   }
-  const tail = aside(note, open, role);
+  const tail = aside(note, role);
   if (!note.detail) return tail;
-  const room = lineWidth(width) - Bun.stringWidth(tail.footer) - inset({ ...note, ...tail }, marks) - 3;
+  const grow = note.prefix?.length ? 2 : tail.side ? 1 : 3;
+  const room = lineWidth(width) - Bun.stringWidth(tail.footer) - inset(note, marks) - grow;
   const span = room - Math.min(Bun.stringWidth(text), Math.floor(room * 0.45));
   if (span < 10) return tail;
-  const label = summary(note.detail, span, open ? "  " : " · ");
-  return aside({ ...note, footer: `${label} · ${note.footer}` }, open, role);
+  const label = summary(note.detail, span, "  ");
+  return aside({ ...note, footer: `${label} · ${note.footer}` }, role);
 }
 
 function Tail(props: Aside & { style: { bold: boolean; fg?: RGBA }; lit: boolean }) {
@@ -456,7 +454,6 @@ function Tail(props: Aside & { style: { bold: boolean; fg?: RGBA }; lit: boolean
 }
 
 type Markers = {
-  kind: Kind;
   width: () => number;
   mailed: Mailed;
   near?: Near;
@@ -464,17 +461,16 @@ type Markers = {
   lit: (sessionID: string) => void;
 };
 
-export const rows = ({ kind, width, mailed, near, limits, lit }: Markers) =>
+export const rows = ({ width, mailed, near, limits, lit }: Markers) =>
   function row(context: Context, session: Session, current: boolean, note: Footer): Option<string> {
     const theme = () => dialog(context);
     const text = title(session);
     const role = icon(session);
-    const open = kind === "open";
+    const ahead = leadingRole(role);
     const mail = () => mailable(session) && mailed(session.id);
     const capped = () => limits(session.id);
-    const marks = () => ({ open, role, mail: mail(), capped: capped(), width: width() });
-    const tail = note.detail || note.expanded ? tailFor(note, text, marks()) : aside(note, open, role);
-    const ahead = open && role === kinds.owner.icon;
+    const marks = () => ({ role, mail: mail(), capped: capped(), width: width() });
+    const tail = note.detail || note.expanded ? tailFor(note, text, marks()) : aside(note, role);
     // The host hands `fg` to the gutter only on the selected row; a fresh copy makes `color === focused` mean selected, where an equal theme color would not.
     const focused = RGBA.clone(theme().text.action.primary.focused);
     const [selected, setSelected] = createSignal(false);
@@ -520,13 +516,8 @@ export const rows = ({ kind, width, mailed, near, limits, lit }: Markers) =>
           ) : (
             ""
           )}
-          {ahead && (
-            <span style={{ fg: selected() ? undefined : roleColors[kinds.owner.icon] }}>{`${kinds.owner.icon} `}</span>
-          )}
+          {ahead && <span style={{ fg: selected() ? undefined : roleColors[ahead] }}>{`${ahead} `}</span>}
           {fit(text, { ...note, ...tail }, marks())}
-          {!tail.side && !ahead && role && (
-            <span style={{ fg: selected() ? undefined : roleColors[role] }}>{` ${role}`}</span>
-          )}
           {mail() ? (
             plain() ? (
               <span style={{ fg: colors.pink }}>{` ${envelope.closed}`}</span>
