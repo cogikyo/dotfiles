@@ -1205,8 +1205,6 @@ Recovery never parks or replaces a child.
 A parked session is set aside with a reason and a wake condition; the [park skill](../skills/orchestration/park/SKILL.md) says when agents park.
 This is unrelated to parked mail in [Mail](#mail), which is mail waiting in an inbox.
 The Open list, `parked`, SESSION PM and the Lab bridge read `park` in top-level session metadata.
-The TUI and Lab menus queue a user prompt for the park skill with `{ kind, detail?, note? }`.
-The skill resolves the choices in context. Neither menu executes a command or writes metadata.
 Parking adds no title tag and leaves the states and flags in `sessions/tags.ts` unchanged.
 
 ```ts
@@ -1301,6 +1299,48 @@ Both clients reserve the form’s exact action values for picks. Plain `park` an
 Unversioned offers keep their original **Confirm** and **Don’t park** buttons and edit rules.
 On those forms only, the terminal treats typed `park` and `decline` as picks and Lab rejects them as edits.
 Other legacy edits arrive as user prompts with `metadata.origin: "park"`.
+
+The TUI and Lab menus call the `sessions` RPC's `park` method with `{ sessionID, kind, detail?, note?, at }` in the target location, where `at` is the submission time in epoch ms.
+`sessions/request.ts` checks the pick twice under the session writer and acts only if both checks agree:
+
+| Route      | When                                                                                                     | Effect                                                                                                      |
+| ---------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `parked`   | `manual`, `work`, `personal`, `backburner`, either QA kind, or an exact `time` or `soak` on a quiet root | Saves the park as a direct request, then the quiet checkpoint and a `Park confirmed` receipt; nothing wakes |
+| `proposed` | The same quiet root with `tomorrow`, `tonight` or a bare `YYYY-MM-DD` date                               | Opens the v2 review; only Cullyn's Park saves it                                                            |
+| `queued`   | Any other kind or timing, or a session that needs its own context                                        | Queues the park skill prompt once with `delivery: "queue"`, which wakes the root; returns `messageID`       |
+
+Exact timing is a single duration, such as `2h`, `in 3 hours` or `one week from now`, or `YYYY-MM-DD HH:MM` local time that exists on the calendar.
+A word amount needs a space before its unit, so `am`, `and` and `oneh` are not durations.
+Clock times, weekdays, combined durations and impossible dates such as February 30 queue.
+
+A session needs its own context for a PM or Owner role, an open lane, a root blocked on it, open mail, a stored workflow, an unfinished goal, running work, an undelivered unpark return or carried wait lapses, or carry-forward the checkpoint cannot vouch for.
+That carry-forward check needs the last assistant message to be a reply with text that finished with `stop`.
+Only succeeded idles and compactions may follow it, and the turn must have ended before the click.
+A standing file may be missing or readable; an unreadable one, or one with a `## Regroup` marker, queues.
+The router never writes or quotes the standing file, and the existing quiet checkpoint carries it with mail and the last reply.
+
+`why` names the pick, such as "Picked Work in the Park menu"; it never uses the note or the title.
+`next` cites that reply by the checkpoint's own timestamp: "Review the 2026-12-18 09:58 reply, standing notes and later input before any work."
+When the standing file is over the checkpoint's 8,000-character cut, `next` also recommends a regroup; nothing starts one.
+The note is stored unchanged, `resume` is always false, and no route calls a model.
+
+It refuses `child_session`, `refusals` for hidden sessions and their forks and descendants, and `stale` for everything else that blocks a pick:
+
+- A missing, closed, archived, parked, reverting or moved session.
+- A pending Park review, a pending Publish or workflow offer, or an open question.
+- An open form or permission anywhere in the root's unclosed tree.
+- A hold that the prompt would supersede, such as a dismissed park, a delayed workflow or a question kept open.
+  - Holds still waiting in the inbox count, since `resume: false` notices stay there until a turn delivers them.
+- A click more than 5 minutes ahead of the clock, input or mail newer than the click, a repeat of an admitted request, or any change between the two checks.
+
+These checks run before the root counts as busy, so the pick refuses instead of queueing a prompt that could withdraw, bypass or supersede them.
+A refused request changes nothing and never becomes a prompt.
+Just before any change, the router checks its 20-second budget and newer input again; a spent budget is an error with no change.
+That budget covers only the checks: once a change starts, the call waits for it, so a slow host can still outlast the caller's 30-second timeout.
+A failed review offer is an error, not a fallback to the prompt.
+The TUI shows fixed copy for any error and never the raw error or the note.
+The prompt hook skips the session writer for the message the router is admitting, so queueing from inside the writer cannot deadlock.
+Neither menu executes a command.
 
 Only Collab can set a short work `wait` on its own session, and it cannot replace a deliberate park.
 Explicit peer holds keep their requested wake condition, such as `blocked` or `dependency`.

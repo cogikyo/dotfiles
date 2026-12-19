@@ -33,12 +33,13 @@ import {
   unchanged,
 } from "./roles.ts";
 import { api, limits, type Change, type Limit, type RoleResult, type Saved } from "./rpc.ts";
+import { requests } from "./request.ts";
 import { readProviderStats } from "./stats.ts";
 import { opening, stops } from "./stops.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
 import { timers } from "./wait.ts";
 import { build, parks } from "./wake.ts";
-import { parkWrite, serial } from "./writes.ts";
+import { admitting, parkWrite, serial } from "./writes.ts";
 
 const cap = 1000;
 const timeout = 30_000;
@@ -406,6 +407,7 @@ export default Plugin.define({
       context: async ({ roots }) => measure(store, roots),
       providerStats: () => readProviderStats(store, controller.signal),
       dashboard: () => readDashboard(store, controller.signal),
+      park: requests(ctx, store, asks),
     });
     await ctx.tool.transform((editor) => {
       editor.add({
@@ -641,8 +643,8 @@ export default Plugin.define({
       const park = parked(session.metadata);
       if (park?.checkpoint) void checkpoint(ctx, store, sessionID, park).catch(fail);
     });
-    await ctx.session.hook("prompt", ({ sessionID, metadata }) =>
-      serial(sessionID, async () => {
+    await ctx.session.hook("prompt", ({ sessionID, messageID, metadata }) => {
+      const admission = async () => {
         const session = await ctx.session.get({ sessionID });
         const automation = metadata?.automation;
         if (automation && typeof automation === "object" && "name" in automation && automation.name === proofName) {
@@ -659,8 +661,9 @@ export default Plugin.define({
         if (waitAlarm(automation) && (await parking.stop(session)))
           throw new Error("Wait alarm cancelled before prompt admission: session closed, archived or undo staged");
         await applyDefault(ctx, session).catch(fail);
-      }),
-    );
+      };
+      return admitting(messageID) ? admission() : serial(sessionID, admission);
+    });
     await ctx.session.hook("context", async (event) => {
       const apply = () =>
         serial(event.sessionID, async () => {

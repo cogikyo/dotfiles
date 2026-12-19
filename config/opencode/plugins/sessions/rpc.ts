@@ -140,6 +140,47 @@ export type Saved = typeof Saved.Type;
 const RoleResult = Schema.Union([Saved, EnableResult]);
 export type RoleResult = typeof RoleResult.Type;
 
+const menu = [
+  "manual",
+  "time",
+  "soak",
+  "blocked",
+  "check",
+  "custom",
+  "work",
+  "personal",
+  "backburner",
+  "qa-desk",
+  "qa-phone",
+  "usage",
+  "council",
+] as const;
+export type Menu = (typeof menu)[number];
+
+const detailed: ReadonlySet<Menu> = new Set(["time", "soak", "blocked", "check", "custom", "usage", "council"]);
+
+const Field = Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxCodePoints(500));
+
+const Request = Schema.Struct({
+  sessionID: RootID,
+  kind: Schema.Literals(menu),
+  detail: Schema.optional(Field),
+  note: Schema.optional(Field),
+  at: Schema.Int.check(Schema.isGreaterThan(0)),
+}).check(
+  Schema.makeFilter(
+    ({ kind, detail }) =>
+      detailed.has(kind) === (detail !== undefined) || `${kind} ${detailed.has(kind) ? "needs" : "takes no"} detail`,
+  ),
+);
+export type Request = typeof Request.Type;
+
+const Routed = Schema.Union([
+  Schema.Struct({ route: Schema.Literals(["parked", "proposed"]) }),
+  Schema.Struct({ route: Schema.Literal("queued"), messageID: Schema.String }),
+]);
+export type Routed = typeof Routed.Type;
+
 export const api = Rpc.define({
   id: "sessions",
   methods: {
@@ -196,6 +237,11 @@ export const api = Rpc.define({
     dashboard: {
       input: Schema.toStandardSchemaV1(Schema.Struct({})),
       output: Schema.toStandardSchemaV1(Dashboard),
+    },
+    park: {
+      input: Schema.toStandardSchemaV1(Request),
+      output: Schema.toStandardSchemaV1(Routed),
+      errors: { stale: refused, child_session: refused, refusals: refused },
     },
   },
   events: {},

@@ -1,8 +1,26 @@
+import { Schema } from "effect";
 import { feedback } from "./decision.ts";
 import { validReason, type Wake } from "./park.ts";
 import { eligible } from "./roles.ts";
-import { message, type Context, type Session } from "./source.ts";
+import { api } from "./rpc.ts";
+import type { Context, Session } from "./source.ts";
 import { tag } from "./tags.ts";
+
+const refused = Schema.is(Schema.Struct({ type: Schema.Literals(["stale", "child_session", "refusals"]) }));
+const unavailable = { message: "This session can’t be parked", variant: "warning" } as const;
+const notices = {
+  parked: { message: "Parked without waking the session", variant: "success" },
+  proposed: undefined,
+  queued: { message: "Park request sent", variant: "success" },
+  stale: { message: "Park not sent. The session changed or has an open decision.", variant: "warning" },
+  child_session: unavailable,
+  refusals: unavailable,
+  failed: {
+    title: "Couldn’t confirm park request",
+    message: "Check the session before trying again.",
+    variant: "error",
+  },
+} as const;
 
 const choices = [
   ["", "manual", "Manual"],
@@ -138,14 +156,18 @@ async function request(context: Context, session: Session) {
     live.location.directory !== directory ||
     !available(live)
   ) {
-    context.ui.toast.show({ message: "Session changed. Park request not sent.", variant: "warning" });
+    context.ui.toast.show(notices.stale);
     return;
   }
-  const text =
-    "Load the `park` skill and follow it. Park this session using these choices:\n" +
-    JSON.stringify({ kind, detail, note: note || undefined });
-  await context.client.session.prompt({ sessionID, text, delivery: "queue" });
-  context.ui.toast.show({ message: "Park request sent", variant: "success" });
+  const result = await context.client
+    .rpc(api)
+    .park({ sessionID, kind, detail, note: note || undefined, at: Date.now() }, { location: { directory } })
+    .catch((error: unknown) => {
+      if (!refused(error)) throw error;
+      return error;
+    });
+  const notice = notices["type" in result ? result.type : result.route];
+  if (notice) context.ui.toast.show(notice);
 }
 
 export function park(context: Context) {
@@ -162,8 +184,8 @@ export function park(context: Context) {
       if (!session) return;
       try {
         await request(context, session);
-      } catch (error) {
-        context.ui.toast.show({ title: "Couldn’t confirm park request", message: message(error), variant: "error" });
+      } catch {
+        context.ui.toast.show(notices.failed);
       }
     },
   } as const;

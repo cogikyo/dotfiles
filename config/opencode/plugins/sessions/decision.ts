@@ -22,7 +22,7 @@ const prompt = `
       AND (coalesce(json_extract(metadata, '$.origin'), '') NOT GLOB 'ses_*' OR EXISTS (
         SELECT 1 FROM session_message WHERE session_id = ?1 AND type = 'idle')))`;
 
-const picker = "Load the `park` skill and follow it. Park this session using these choices:\n";
+export const picker = "Load the `park` skill and follow it. Park this session using these choices:\n";
 const pick = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ kind: Schema.String })));
 const change =
   "Load the `park` skill. Review my edit. This does not confirm the original proposal. Use ask:true for revised terms unless I explicitly request a different park.\n";

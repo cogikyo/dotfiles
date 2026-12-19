@@ -85,23 +85,28 @@ function lookup(ctx: Plugin.Context, sessionID: string, formID: string) {
     });
 }
 
+const holding = (data: string) => `CASE ${data} ->> '$.metadata.source'
+      WHEN 'park' THEN ${data} ->> '$.metadata.state' IN ('declined','dismissed','continued')
+        OR (?2 IS NOT NULL AND ${data} ->> '$.metadata.state' IN ('change','recheck'))
+      WHEN 'workflow' THEN ${data} ->> '$.metadata.state' IN ('dismissed','delayed')
+      WHEN 'question' THEN ${data} ->> '$.metadata.state' IN ('declined','dismissed')
+        OR (${data} ->> '$.metadata.state' = 'closed' AND ${data} ->> '$.metadata.by' = 'user')
+        OR (${data} ->> '$.metadata.state' = 'answered' AND EXISTS (
+          SELECT 1 FROM json_tree(${data}, '$.metadata.answers')
+          WHERE type = 'text' AND lower(trim(value)) IN ('keep open','keep open (recommended)')))
+      WHEN 'publish' THEN ${data} ->> '$.metadata.state' = 'answered' AND EXISTS (
+        SELECT 1 FROM json_each(${data}, '$.metadata.decisions') WHERE value = 'hold')
+    END`;
+
 const hold = `
   SELECT seq, time_created AS at, type
   FROM session_message WHERE session_id = ?1 AND (
     (type = 'user' AND id NOT GLOB 'msg_aut_*' AND json_type(data, '$.metadata.automation') IS NULL)
-    OR (type = 'synthetic' AND CASE data ->> '$.metadata.source'
-      WHEN 'park' THEN data ->> '$.metadata.state' IN ('declined','dismissed','continued')
-        OR (?2 IS NOT NULL AND data ->> '$.metadata.state' IN ('change','recheck'))
-      WHEN 'workflow' THEN data ->> '$.metadata.state' IN ('dismissed','delayed')
-      WHEN 'question' THEN data ->> '$.metadata.state' IN ('declined','dismissed')
-        OR (data ->> '$.metadata.state' = 'closed' AND data ->> '$.metadata.by' = 'user')
-        OR (data ->> '$.metadata.state' = 'answered' AND EXISTS (
-          SELECT 1 FROM json_tree(data, '$.metadata.answers')
-          WHERE type = 'text' AND lower(trim(value)) IN ('keep open','keep open (recommended)')))
-      WHEN 'publish' THEN data ->> '$.metadata.state' = 'answered' AND EXISTS (
-        SELECT 1 FROM json_each(data, '$.metadata.decisions') WHERE value = 'hold')
-    END))
+    OR (type = 'synthetic' AND ${holding("data")}))
   ORDER BY seq DESC LIMIT 1`;
+
+const undelivered = `
+  SELECT 1 FROM session_inbox WHERE session_id = ?1 AND type = 'synthetic' AND ${holding("payload")} LIMIT 1`;
 
 const superseded = `
   SELECT 1 FROM session_message WHERE session_id = ?1 AND type = 'synthetic'
@@ -143,14 +148,19 @@ const locations = `
   SELECT id, directory, workspace_id AS workspaceID FROM session_v2
   WHERE id IN (SELECT value FROM json_each(?1))`;
 
-async function quiet(ctx: Plugin.Context, file: string, session: Session, { offering, own }: Review) {
-  const tree = members(file, session.id, offering);
-  if (tree.some(occupied)) return false;
+type Tree = ReturnType<typeof members>;
+
+async function asking(
+  ctx: Plugin.Context,
+  file: string,
+  session: Session,
+  { tree, own }: { tree: Tree; own?: Form.Info },
+) {
   const ids = tree.filter((member) => !member.closed).map((member) => member.id);
   type Location = { id: string; directory: string; workspaceID: string | null };
   const rows = opened(file, (db) => db.query<Location, [string]>(locations).all(JSON.stringify(ids)));
   const root = rows.find(({ id }) => id === session.id);
-  if (rows.length !== ids.length || root?.directory !== session.location.directory) return false;
+  if (rows.length !== ids.length || root?.directory !== session.location.directory) return true;
   const pending = await Promise.all(
     rows.map(async (site) => {
       if (site !== root && !loaded(site)) return sites.has(key(file, site));
@@ -158,7 +168,12 @@ async function quiet(ctx: Plugin.Context, file: string, session: Session, { offe
       return list.some((item) => !isDeepStrictEqual(item, own)) || waiting(site, site.id);
     }),
   );
-  return !pending.some(Boolean);
+  return pending.some(Boolean);
+}
+
+async function quiet(ctx: Plugin.Context, file: string, session: Session, { offering, own }: Review) {
+  const tree = members(file, session.id, offering);
+  return !tree.some(occupied) && !(await asking(ctx, file, session, { tree, own }));
 }
 
 function reviewable(flow: Flow, accepted: Review["accepted"]) {
@@ -170,19 +185,29 @@ function reviewable(flow: Flow, accepted: Review["accepted"]) {
   return !steps.some((step) => step.owner.kind === "you" && open.includes(step.n));
 }
 
-export async function available(ctx: Plugin.Context, file: string, session: Session, review: Review = {}) {
-  if (!valid(session)) return false;
-  const { offering, accepted } = review;
-  if (accepted && (session.metadata?.parkAsk !== undefined || session.metadata?.parkReturn !== undefined)) return false;
+export type Obstacle = "closed" | "decision" | "hold" | "work" | "busy";
+type Held = { blocker?: Obstacle; flow?: Flow };
+
+export async function obstacle(ctx: Plugin.Context, file: string, session: Session): Promise<Held> {
+  if (!valid(session)) return { blocker: "closed" };
+  const tree = members(file, session.id);
+  if (tree.some(({ id }) => host[publishOffers]?.has(id) || host[workflowOffers]?.has(id)))
+    return { blocker: "decision" };
+  if (await asking(ctx, file, session, { tree })) return { blocker: "decision" };
+  if (opened(file, (db) => db.query(undelivered).get(session.id, null))) return { blocker: "hold" };
+  const { blocker: veto, flow } = await held(ctx, file, session);
+  return { blocker: veto ?? (tree.some(({ active }) => active) ? "busy" : undefined), flow };
+}
+
+async function held(ctx: Plugin.Context, file: string, session: Session, { accepted }: Review = {}): Promise<Held> {
   const sessionID = session.id;
-  if (!(await quiet(ctx, file, session, review))) return false;
   const last = opened(file, (db) =>
     db
       .query<{ type: string; seq: number; at: number }, [string, number | null]>(hold)
       .get(sessionID, accepted?.seq ?? null),
   );
   if (last && (last.type !== "user" || (accepted && (accepted.sent <= last.at || accepted.seq <= last.seq))))
-    return false;
+    return { blocker: "hold" };
   const checks = () =>
     Promise.all([
       ctx.rpc(workflow).state({ sessionID }),
@@ -195,20 +220,27 @@ export async function available(ctx: Plugin.Context, file: string, session: Sess
     await Promise.race([site.activated, Bun.sleep(5000)]);
     return checks();
   });
-  if (goal && goal.status !== "complete") return false;
+  if (omitted || questions.some(({ state }) => state === "open")) return { blocker: "decision", flow };
   if (
-    omitted ||
     questions.some(
       ({ state, settled }) =>
-        state === "open" ||
-        (settled?.by === "user" &&
-          ((accepted && settled.at >= accepted.sent) ||
-            state === "closed" ||
-            settled.choices?.some((choice) => /^keep open(?: \(recommended\))?$/iu.test(choice.trim())))),
+        settled?.by === "user" &&
+        ((accepted && settled.at >= accepted.sent) ||
+          state === "closed" ||
+          settled.choices?.some((choice) => /^keep open(?: \(recommended\))?$/iu.test(choice.trim()))),
     )
   )
-    return false;
-  if (flow && !reviewable(flow, accepted)) return false;
+    return { blocker: "hold", flow };
+  if ((goal && goal.status !== "complete") || (flow && !reviewable(flow, accepted))) return { blocker: "work", flow };
+  return { flow };
+}
+
+export async function available(ctx: Plugin.Context, file: string, session: Session, review: Review = {}) {
+  if (!valid(session)) return false;
+  const { offering, accepted } = review;
+  if (accepted && (session.metadata?.parkAsk !== undefined || session.metadata?.parkReturn !== undefined)) return false;
+  const sessionID = session.id;
+  if (!(await quiet(ctx, file, session, review)) || (await held(ctx, file, session, review)).blocker) return false;
   if (accepted && opened(file, (db) => db.query(superseded).get(sessionID, accepted.seq, accepted.sent))) return false;
   const fresh = members(file, sessionID, offering);
   return (
@@ -277,9 +309,9 @@ export function proposals(
       throw error;
     }
   };
-  const offer = async (session: Session, park: Park, open: ReturnType<typeof opener>) => {
+  const offer = async (session: Session, park: Park, open: ReturnType<typeof opener>, idle = false) => {
     const sessionID = session.id;
-    const self = sessionID === park.by;
+    const self = sessionID === park.by && !idle;
     const busy = session.time.busy;
     if (!open || (self && (!busy || busy <= (session.time.idle ?? -1))))
       throw new Error("session_park: no active turn for review");
@@ -381,6 +413,25 @@ export function proposals(
     }
   };
 
+  const confirm = async (sessionID: string, park: Park, formID?: string) => {
+    await checkpoint(ctx, file, sessionID, park).catch(fail);
+    await ctx.session.wait({ sessionID });
+    const session = await ctx.session.get({ sessionID });
+    if (parked(session.metadata)?.checkpoint !== park.checkpoint) return;
+    await ctx.session.synthetic({
+      sessionID,
+      description: "Park confirmed",
+      text: line(park),
+      resume: false,
+      metadata: { source: "park", state: "confirmed", ...(formID && { formID }) },
+    });
+  };
+
+  const direct = async (session: Session, park: Parameters<typeof parking.set>[1]) => {
+    const kept = await parking.set(session, park, "direct");
+    void confirm(session.id, kept).catch(fail);
+  };
+
   const settle = async (entry: Entry, event?: Reply) => {
     const { sessionID, id: formID } = entry.info;
     const result = await parkWrite(sessionID, entry.ask.park.wake, () => answer(entry, event));
@@ -389,17 +440,7 @@ export function proposals(
       await ctx.session.prompt({ sessionID, text: result, metadata: { origin: "park" }, delivery: "queue" });
       return;
     }
-    await checkpoint(ctx, file, sessionID, result).catch(fail);
-    await ctx.session.wait({ sessionID });
-    const session = await ctx.session.get({ sessionID });
-    if (parked(session.metadata)?.checkpoint !== result.checkpoint) return;
-    await ctx.session.synthetic({
-      sessionID,
-      description: "Park confirmed",
-      text: line(result),
-      resume: false,
-      metadata: { source: "park", state: "confirmed", formID },
-    });
+    await confirm(sessionID, result, formID);
   };
 
   const restore = async (sessionID: string) => {
@@ -541,5 +582,5 @@ export function proposals(
     if (here !== undefined && active()) sites.delete(here);
   };
   if (here !== undefined) sites.set(here, site);
-  return { offer, receive, close, begin, start };
+  return { offer, direct, receive, close, begin, start };
 }
