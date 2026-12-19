@@ -1,13 +1,30 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { LanguageModelV3ToolResultOutput } from "@ai-sdk/provider";
-import type { Plugin } from "@opencode/plugin";
 import type { Called, Content, Listed } from "./bridge.ts";
 import type { Owner } from "./gate.ts";
 import { sliceUtf8, type Returned } from "./history.ts";
 import { gemini } from "./schema.ts";
 
 type Rule = { readonly action: string; readonly resource: string; readonly effect: string };
+type ToolEntry = {
+  readonly id: string;
+  readonly description: string;
+  readonly input: unknown;
+  readonly options?: { readonly codemode?: boolean; readonly permission?: string };
+};
+type CatalogContext = {
+  readonly tool: { readonly list: () => Promise<readonly ToolEntry[]> };
+  readonly session: {
+    readonly get: (input: { sessionID: string }) => Promise<{ readonly permissions?: readonly Rule[] }>;
+  };
+  readonly agent: {
+    readonly get: (input: {
+      agentID: string;
+      location: { directory: string };
+    }) => Promise<{ readonly data: { readonly permissions: readonly Rule[] } }>;
+  };
+};
 
 const native = new Set(["shell", "read", "write", "edit", "patch"]);
 const duplicate = "web_fetch";
@@ -15,7 +32,7 @@ const bytes = 8 * 1024;
 const code = { type: "object", properties: { code: { type: "string" } }, required: ["code"] };
 
 export async function catalog(
-  ctx: Plugin.Context,
+  ctx: CatalogContext,
   owner: Owner,
   offered: ReadonlySet<string>,
   described: ReadonlyMap<string, string>,
@@ -34,7 +51,7 @@ export async function catalog(
       !native.has(tool.id) &&
       tool.id !== duplicate &&
       !disabled(tool.options?.permission ?? tool.id, rules) &&
-      (offered.has(tool.id) || (scripted && tool.options?.codemode !== false)),
+      offered.has(tool.id),
   );
   const listed = shown.flatMap((tool) => {
     const inputSchema = gemini(tool.input);

@@ -705,7 +705,7 @@ It needs `agy` from the AUR package `antigravity-cli`, signed in on a paid Googl
 The plugin lists no models; config declares each model with its `effort` variants, and [ROUTING.md](../ROUTING.md#models) says when to use them.
 Each turn starts `agy acp` in the lane's session folder, bridging allowed OpenCode tools over MCP.
 `agy/session.ts` uses `session/resume` with `agy`'s `systemPrompt.append` to send a short note (`agy/prompt.ts`) and then the request's system messages in order, so each lane gets its own agent prompt and the `AGENTS.md` instructions OpenCode adds.
-The note maps OpenCode tool names to `agy`'s and says listed Code Mode tools can also be called directly.
+The note maps OpenCode tool names to `agy`'s and routes Code Mode tools through `mcp_opencode_execute`.
 When listed, `mcp_opencode_questions` handles ordinary asks and `mcp_opencode_subagent` delegates work with `<background-result>` reports.
 The append carries OpenCode's system prompt as of the turn, which sets the instruction baseline; new conversations call `session/new` first.
 `AGENTS.md` edits made mid-session reach the agent as OpenCode's update messages in the turn text, so a lossy replay can drop them.
@@ -746,10 +746,10 @@ After 8 seconds, `agy/hook.ts` falls back to `force_ask` so `agy/gate.ts` still 
 Each turn passes one stdio MCP server, `opencode`, in ACP `session/new` and `session/resume`.
 `agy/bridge.ts` listens on a per-turn Unix socket under `bridge/` in the profile directory and requires a random token on the first line, passed to `agy/shim.ts` in the MCP server spec's environment.
 `agy/shim.ts` relays MCP stdio to that socket; the socket closes when `agy` exits, and the next turn removes sockets whose owning process is dead.
-`agy/tools.ts` lists registered tools that the request offers and that the lane's agent and session rules do not wholly deny, exposed to the model as `mcp_opencode_<tool>` and marked to load directly.
-A tool counts as offered when the request's tool list names it, or when that list has Code Mode's `execute` and the tool does not set `codemode: false`.
+`agy/tools.ts` lists registered tools that the request directly offers and that the lane's agent and session rules do not wholly deny, exposed to the model as `mcp_opencode_<tool>` and marked to load directly.
+Code Mode tools stay inside `mcp_opencode_execute` so they do not fill `agy`'s eager declaration budget and crowd out tools such as `subagent`.
 Session hooks that remove a tool from the request, such as [Mail](#mail) hiding `mail` in child sessions, therefore hold for Gemini too.
-It leaves out tools `agy` already has natively (`shell`, `read`, `write`, `edit`, `patch`), and offers `web_fetch` only inside `execute`, since a direct one would duplicate `webfetch`.
+It leaves out tools `agy` already has natively (`shell`, `read`, `write`, `edit`, `patch`), and hides `web_fetch` when offered directly so it never duplicates `webfetch`.
 Root-only tools denied globally in `opencode.json` (and allowed on `collab`) are hidden from child catalogs.
 The delegation tools `subagent`, `lanes`, `lanes_compact`, and `lanes_close` are bridged, so a Gemini lane can launch and manage children as its own session.
 A child's completion reaches the lane as a `<background-result>` user message, which `agy/history.ts` sends to `agy` like any other new user message.
@@ -781,7 +781,6 @@ Prompt text still over budget spills to `prompt-<id>.txt` in the same output dir
 `agy/shim.ts`, `agy/hook.ts`, and the gate's `--check` runs start Bun with `--config=/dev/null --no-env-file`, so a repository's `bunfig.toml` cannot preload code.
 
 When the request offers Code Mode's `execute`, the bridge lists it as `mcp_opencode_execute` with the host's description and a `code` input, and OpenCode runs it as its own `execute`.
-A listed Code Mode tool that `agy` calls directly runs as a Code Mode call, as it does for any model.
 
 The host caches each provider's SDK and language models for the server's lifetime, keyed on provider, package, and variant settings (`core/src/aisdk.ts`).
 Each `--check` process loads `agy/hook.ts`, `agy/calls.ts`, and guard from disk, so check edits reach running Gemini lanes on their next tool call.
