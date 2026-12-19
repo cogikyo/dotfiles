@@ -22,19 +22,23 @@ When the checkpoint's latest user request is an unfinished `/regroup`, or its **
 Skip this handoff when `regroup` loads this skill after its own audit.
 
 In the first turn after root compaction, **restate from the checkpoint and `workflow` status** without waiting for verification, drawing the thesis from **User words**.
-Before replying, launch one background `scout/session` leaf to verify the checkpoint.
-Bound the leaf to the session ID in the recovery line, give it the checkpoint's **Boundary**, **Standing**, and **Mail** sections, and ask it to report only discrepancies and additions:
+Before replying, launch one background `scout/session` leaf for targeted checkpoint verification; keep full session-wide audits in `/regroup` for real drift.
+Send a compact brief with the session ID, boundary ID and `seq`, standing-file path, specific claims to verify, **Mail since** IDs, relevant `[omitted: …]` or `[clipped: …]` ranges, and any **Unfinished turn** or **Earlier replies** pointers.
+Direct the leaf to start with small batched reads (exact `part` refs, indexed SQL over the needed rows or `seq` ranges, and live Git), treat pointers and standing notes as leads without authority, widen whenever a gap or older decision needs proof, and report only discrepancies and additions:
 
-- Check **Last reply** and **Workflow** completion claims against records.
-  - Verify that mail was sent, commits landed, and checks ran as claimed.
-- Find decisions or approvals from before the boundary that still bind.
-- Read the messages identified by `[omitted: …]` and `[clipped: …]` markers when they could change the work.
-- Read the mail listed under the checkpoint's **Mail since …** line and this session's replies after that point.
+- Verify **Last reply**, **Unfinished turn**, and **Workflow** completion claims against records.
+  - Confirm that mail went out, commits landed, and checks ran as claimed.
+  - Never treat **Unfinished turn** calls as reported or delivered; recover needed outputs first.
+- Find decisions, holds, or approvals from before the boundary that still bind, including user words, settled answers, and tool, workflow, or Publish results.
+  - Start with bounded SQL over pre-boundary decision rows and widen when a reference or gap needs proof.
+- Read messages named by `[omitted: …]`, `[clipped: …]`, or **Earlier replies** pointers when they could change the work.
+- Read all mail listed under **Mail since …** by ID and this session's replies after that cutoff.
   - Report promises, waiting items, holds, relayed rules, and decisions the standing file lacks.
 
-Until the leaf reports, you may read, answer, restate, and ask.
+While waiting for the leaf, you may run fast read-only checks, inspect referenced parts, answer, restate, and ask.
+Do not claim readiness, completion, or approval from unverified history.
 **Wait for the report** before writing, launching any other lane, committing, or pushing, even in a driven run.
-If the launch is refused, the leaf ends without a report, or `lanes` still shows it running about 15 minutes after launch, run the four checks yourself with `sessions` and Git and use that evidence in place of the report to lift the gate.
+If the launch is refused, the leaf ends without a report, or `lanes` still shows it running about 15 minutes after launch, run the four targeted checks yourself with `sessions` and Git and use that evidence in place of the report to lift the gate.
 Carry any standing-file additions from the findings in context until the next pre-compaction, park, or handoff write.
 After verification, correct the restatement if the findings change it; otherwise continue silently.
 

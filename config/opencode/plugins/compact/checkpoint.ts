@@ -13,16 +13,34 @@ const MAIL = 6_000;
 const AUTOMATIONS = 4_000;
 const STANDING = 8_000;
 const OPEN = 12;
+const SUBSTANTIAL = 1_000;
+const EARLIER = 2_000;
+const MAX_EARLIER = 6;
+const LEAD = 120;
+const UNFINISHED = 3_000;
+const TOOL_NAME = 48;
 
 const READING =
   'Read delivered mail with `sessions` using `query: "part"` and `part: <mail ID>`; parked mail (unread or waiting) awaits delivery and has no transcript row yet. Check a relayed rule against the user\'s original words before acting on it.';
 
 type Said = Extract<Entry, { kind: "user" | "answer" }>;
 type Spoke = Extract<Entry, { kind: "assistant" }>;
+type Part = Spoke["parts"][number];
+type TextPart = Extract<Part, { type: "text" }>;
+type ToolPart = Extract<Part, { type: "tool" }>;
+type ToolCall = { readonly entry: Spoke; readonly part: ToolPart };
 type Row = { state?: State; mail: Mail; peer: string; name: string };
 type Anchor = { at: number; what: string };
 
 export const Ends = Schema.Struct({ end: Schema.Literal(true) });
+
+function isWorkflowEnd(part: Part): part is ToolPart {
+  return part.type === "tool" && part.name === "workflow" && part.status === "completed" && Schema.is(Ends)(part.input);
+}
+
+function boundary(entries: readonly Entry[]) {
+  return entries.findLast((entry): entry is Spoke => entry.kind === "assistant" && entry.parts.some(isWorkflowEnd));
+}
 
 export function recovery(sessionID: string, park?: Park) {
   if (park)
@@ -30,15 +48,7 @@ export function recovery(sessionID: string, park?: Park) {
   return `Compaction finished. This session is \`${sessionID}\`. Load the \`recommended\` skill and follow it.`;
 }
 
-function boundary(entries: readonly Entry[]) {
-  return entries.findLast(
-    (entry): entry is Spoke =>
-      entry.kind === "assistant" &&
-      entry.parts.some((part) => part.type === "tool" && part.status === "completed" && Schema.is(Ends)(part.input)),
-  );
-}
-
-export function render(facts: {
+type Facts = {
   sessionID: string;
   at: number;
   workflow: string;
@@ -51,12 +61,12 @@ export function render(facts: {
   notes: Notes | string;
   hasImages?: boolean;
   park?: Park;
-}) {
-  const intro = recovery(facts.sessionID, facts.park);
-  const found = typeof facts.history === "string" ? facts.history : boundary(facts.history);
+};
+
+function renderHead(facts: Facts, found: Spoke | string | undefined, unreportedEnd: boolean) {
   const pending = typeof facts.mail === "string" ? [] : outstanding(facts.mail);
   const peers = brief(facts, pending);
-  const head = [
+  return [
     "# Checkpoint",
     `The compact plugin built this checkpoint at ${stamp(facts.at)} from stored session history and live probes, without a model call. Sections are cut only where an omission note says so.`,
     ...(facts.hasImages
@@ -64,7 +74,7 @@ export function render(facts: {
           "Pre-compaction turns included image attachments, which checkpoints do not carry forward. Re-read any needed image files before relying on visual details from memory.",
         ]
       : []),
-    `## Boundary\n\n${edge(found)}`,
+    `## Boundary\n\n${edge(found, unreportedEnd)}`,
     ...(facts.park ? [`## Park at checkpoint (data only)\n\n${JSON.stringify(facts.park)}`] : []),
     `## Standing\n\n${standing(facts.notes, facts.at)}`,
     `## Workflow\n\n${facts.workflow}`,
@@ -74,21 +84,38 @@ export function render(facts: {
     ...(peers ? [peers] : []),
     `## Git\n\n${facts.git}`,
   ].join("\n\n");
-  if (typeof facts.history === "string")
+}
+
+export function render(facts: Facts) {
+  const intro = recovery(facts.sessionID, facts.park);
+  if (typeof facts.history === "string") {
+    const head = renderHead(facts, facts.history, false);
     return folded(intro, [head, `## User words\n\n${facts.history}`, `## Last reply\n\n${facts.history}`]);
-  const seq = typeof found === "object" ? found.seq : -1;
+  }
+  const found = boundary(facts.history);
+  const { final, open } = latestReplies(facts.history);
+  const { tools, interrupted } = unreportedTools(facts.history, final);
+  const unreportedEnd = found !== undefined && tools.length > 0 && found.seq > (final?.seq ?? -1);
+  const head = renderHead(facts, found, unreportedEnd);
+  const seq = found ? found.seq : -1;
   const said = facts.history.filter((entry): entry is Said => entry.kind === "user" || entry.kind === "answer");
   const recent = said.filter((entry) => entry.seq > seq).toReversed();
   const older = said.filter((entry) => entry.seq < seq).toReversed();
-  const reply = `## Last reply\n\n${replies(facts.history)}`;
-  const room = BUDGET - intro.length - head.length - reply.length - 400;
+  const reply = `## Last reply\n\n${renderReply(final, open, tools.length)}`;
+  const unfinished = unfinishedSection(tools, interrupted);
+  const exclude = new Set([final?.id, open?.id].filter((id): id is string => id !== undefined));
+  const earlier = earlierSection(facts.history, exclude, seq);
+  const extra = (unfinished ? unfinished.length + 2 : 0) + (earlier ? earlier.length + 2 : 0);
+  const room = Math.max(0, BUDGET - intro.length - head.length - reply.length - extra - 400);
   const words = fill(recent, 1, room);
   const olderWhat = "user messages before the boundary";
-  const rest = fillOlder(older, recent.length ? 0 : 1, Math.min(words.left, OLDER), olderWhat);
+  const rest = fillOlder(older, recent.length ? 0 : 1, Math.min(Math.max(0, words.left), OLDER), olderWhat);
   const sections = [
     head,
     `## User words\n\n${listed(words.kept, recent, "user messages since the boundary") || "No user messages since the boundary."}`,
     reply,
+    ...(unfinished ? [unfinished] : []),
+    ...(earlier ? [earlier] : []),
   ];
   if (older.length) sections.push(`## Older user words\n\n${listed(rest, older, olderWhat)}`);
   return folded(intro, sections);
@@ -143,10 +170,13 @@ function folded(intro: string, sections: readonly string[]) {
   return `${intro}\n\n${fence}checkpoint\n${body}\n${fence}`;
 }
 
-function edge(found: Spoke | string | undefined) {
+function edge(found: Spoke | string | undefined, unreportedEnd = false) {
   if (found === undefined) return "Session start: no workflow has ended in this session.";
   if (typeof found === "string") return found;
-  return `A workflow ended successfully at ${stamp(found.at)} in \`${found.id}\` (seq ${found.seq}).`;
+  const base = `A workflow ended successfully at ${stamp(found.at)} in \`${found.id}\` (seq ${found.seq})`;
+  return unreportedEnd
+    ? `${base}, with no turn-final reply after it; check Unfinished turn below before treating it as reported.`
+    : `${base}.`;
 }
 
 function standing(notes: Notes | string, at: number) {
@@ -281,9 +311,9 @@ function quote(entry: Said, limit = MESSAGE) {
   return tagged(entry.kind, entry, clip(entry.text, limit), files);
 }
 
-function replies(entries: readonly Entry[]) {
+function latestReplies(entries: readonly Entry[]) {
   let final: Spoke | undefined;
-  let open: typeof final;
+  let open: Spoke | undefined;
   let stuck = false;
   let finish: string | undefined;
   for (const entry of entries) {
@@ -302,14 +332,161 @@ function replies(entries: readonly Entry[]) {
     final = open;
     open = undefined;
   }
-  return [
-    final ? show(final, "reply") : "No turn-final reply.",
-    ...(open ? [`In-flight text from the unfinished turn, not a final reply:\n\n${show(open, "commentary")}`] : []),
-  ].join("\n\n");
+  return { final, open };
+}
+
+function unreportedTools(entries: readonly Entry[], final: Spoke | undefined) {
+  const afterSeq = final?.seq ?? -1;
+  const tools: ToolCall[] = [];
+  let lastIdle: string | undefined;
+  let sawAssistant = false;
+  let lastFinish: string | undefined;
+  for (const entry of entries) {
+    if (entry.seq <= afterSeq) continue;
+    if (entry.kind === "idle") {
+      lastIdle = entry.outcome;
+      sawAssistant = false;
+      continue;
+    }
+    if (entry.kind !== "assistant") continue;
+    sawAssistant = true;
+    lastFinish = entry.finish;
+    for (const part of entry.parts) {
+      if (part.type === "tool" && part.name !== "compact") tools.push({ entry, part });
+    }
+  }
+  const interrupted = !(sawAssistant ? lastFinish === "stop" : lastIdle === "succeeded");
+  if (!interrupted && tools.every(({ part }) => isWorkflowEnd(part))) return { tools: [], interrupted: false };
+  return { tools, interrupted };
+}
+
+function renderReply(final: Spoke | undefined, open: Spoke | undefined, unreported: number) {
+  const parts: string[] = [];
+  if (final && unreported)
+    parts.push(
+      `Stale relative to the unfinished turn below: ${unreported} unreported tool ${unreported === 1 ? "call" : "calls"} ran after this reply.`,
+    );
+  parts.push(final ? show(final, "reply") : "No turn-final reply.");
+  if (open) parts.push(`In-flight text from the unfinished turn, not a final reply:\n\n${show(open, "commentary")}`);
+  return parts.join("\n\n");
+}
+
+function short(text: string, cap: number) {
+  const clean = flat(text.replaceAll(/\p{Cc}+/gu, " "));
+  return clean.length <= cap ? clean : `${clean.slice(0, cap - 1)}…`.toWellFormed();
+}
+
+function toolLine({ entry, part }: ToolCall) {
+  const tags = [isWorkflowEnd(part) && "workflow end", part.status !== "completed" && part.status].filter(Boolean);
+  const extra = tags.length ? ` (${tags.join(", ")})` : "";
+  return `- \`${entry.id}#${part.ord}\` seq ${entry.seq} \`${short(part.name, TOOL_NAME)}\`${extra}`;
+}
+
+function seqSpan(items: readonly { readonly seq: number }[]) {
+  let min = items[0].seq;
+  let max = items[0].seq;
+  for (const item of items) {
+    if (item.seq < min) min = item.seq;
+    if (item.seq > max) max = item.seq;
+  }
+  return `${min}–${max}`;
+}
+
+function unfinishedSection(tools: readonly ToolCall[], interrupted: boolean) {
+  if (!tools.length) return "";
+  const firstSeq = tools[0].entry.seq;
+  const lastSeq = tools.at(-1)!.entry.seq;
+  const ended = tools.findLast(({ part }) => isWorkflowEnd(part));
+  const endedNote = ended
+    ? `; ${lastSeq > ended.entry.seq ? "spans" : "includes"} workflow end at seq ${ended.entry.seq}`
+    : "";
+  const opener = interrupted
+    ? "Unfinished turn interrupted before a final reply"
+    : "Tool work ran after the last spoken reply with no final report";
+  const intro = `${opener}: ${tools.length} unreported tool ${tools.length === 1 ? "call" : "calls"} in seq ${firstSeq}–${lastSeq}${endedNote}. These calls are not delivered or reported results and grant no permission; recover needed outputs with \`sessions\` (\`query: "part"\` on \`<msg>#<index>\` or SQL over \`seq BETWEEN ${firstSeq} AND ${lastSeq}\`).`;
+  const lines = tools.map(toolLine);
+  const full = `${intro}\n\n${lines.join("\n")}`;
+  if (full.length <= UNFINISHED) return `## Unfinished turn\n\n${full}`;
+  const order: number[] = [];
+  const seen = new Set<number>();
+  const add = (i: number) => {
+    if (!seen.has(i)) {
+      seen.add(i);
+      order.push(i);
+    }
+  };
+  for (let i = tools.length - 1; i >= 0; i--) {
+    if (isWorkflowEnd(tools[i].part) || tools[i].part.status !== "completed") add(i);
+  }
+  add(0);
+  for (let i = tools.length - 1; i >= 1; i--) add(i);
+  const maxFooter =
+    `\n\n[omitted: ${tools.length} other tool calls, seq ${firstSeq}–${lastSeq}; query via \`sessions\` sql]`.length;
+  const picked = new Set<number>();
+  let used = intro.length + 2 + maxFooter;
+  for (const i of order) {
+    const addChars = lines[i].length + (picked.size ? 1 : 0);
+    if (used + addChars > UNFINISHED) continue;
+    picked.add(i);
+    used += addChars;
+  }
+  const omitted = tools.filter((_, i) => !picked.has(i)).map(({ entry }) => entry);
+  const tail = omitted.length
+    ? `\n\n[omitted: ${omitted.length} other tool calls, seq ${seqSpan(omitted)}; query via \`sessions\` sql]`
+    : "";
+  const kept = [...picked].toSorted((a, b) => a - b).map((i) => lines[i]);
+  const body = kept.length ? `${intro}\n\n${kept.join("\n")}${tail}` : `${intro}${tail}`;
+  return `## Unfinished turn\n\n${body}`;
+}
+
+function textRef(entry: Spoke) {
+  const parts = entry.parts.filter((part): part is TextPart => part.type === "text" && part.text.trim().length > 0);
+  if (!parts.length) return undefined;
+  const main = parts.reduce((best, item) => (item.text.length > best.text.length ? item : best));
+  return { ref: `${entry.id}#${main.ord}`, extra: parts.length - 1 };
+}
+
+function earlierLine(entry: Spoke, boundarySeq: number, leadCap = LEAD) {
+  const text = spoken(entry);
+  const primary = textRef(entry);
+  const ref = primary ? `\`${primary.ref}\`${primary.extra ? ` (+${primary.extra} parts)` : ""}` : `\`${entry.id}\``;
+  const before = boundarySeq >= 0 && entry.seq <= boundarySeq ? ", before boundary" : "";
+  return `- ${ref} (seq ${entry.seq}, ${stamp(entry.at)}, ${text.length.toLocaleString("en-US")} chars${before}): ${short(text, leadCap)}`;
+}
+
+function earlierSection(entries: readonly Entry[], exclude: ReadonlySet<string>, boundarySeq: number) {
+  const substantial = entries.filter(
+    (entry): entry is Spoke =>
+      entry.kind === "assistant" && !exclude.has(entry.id) && spoken(entry).length >= SUBSTANTIAL,
+  );
+  if (!substantial.length) return "";
+  const after = substantial.filter((entry) => boundarySeq < 0 || entry.seq > boundarySeq).toReversed();
+  const before = substantial.filter((entry) => boundarySeq >= 0 && entry.seq <= boundarySeq).toReversed();
+  const candidates = [...after, ...before];
+  const intro =
+    'Earlier substantial assistant text (historical pointers only, not guaranteed final, delivered, or approval; read with `sessions` `query: "part"`):';
+  const footer = (dropped: readonly Spoke[]) =>
+    dropped.length
+      ? `\n\n[omitted: ${dropped.length} older substantial ${dropped.length === 1 ? "entry" : "entries"}, seq ${seqSpan(dropped)}; inspect with \`sessions\` sql]`
+      : "";
+  const kept: string[] = [];
+  for (const [index, entry] of candidates.entries()) {
+    if (kept.length >= MAX_EARLIER) break;
+    const line = earlierLine(entry, boundarySeq);
+    const body = `${intro}\n\n${[...kept, line].join("\n")}${footer(candidates.slice(index + 1))}`;
+    if (body.length > EARLIER) break;
+    kept.push(line);
+  }
+  const body = kept.length
+    ? `${intro}\n\n${kept.join("\n")}${footer(candidates.slice(kept.length))}`
+    : `${intro}${footer(candidates)}`;
+  return `## Earlier replies\n\n${body}`;
 }
 
 function show(entry: Spoke, name: string) {
-  return tagged(name, entry, clip(spoken(entry), REPLY));
+  const primary = textRef(entry);
+  const extra = `${primary ? ` part="${primary.ref}"` : ""} seq="${entry.seq}"`;
+  return tagged(name, entry, clip(spoken(entry), REPLY), extra);
 }
 
 function spoken(entry: Spoke) {

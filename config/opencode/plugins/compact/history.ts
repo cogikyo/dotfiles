@@ -3,8 +3,14 @@ import { opened } from "../mail/store.ts";
 import { content } from "../sessions/query.ts";
 
 const Part = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }),
-  Schema.Struct({ type: Schema.Literal("tool"), status: Schema.String, input: Schema.Unknown }),
+  Schema.Struct({ ord: Schema.Number, type: Schema.Literal("text"), text: Schema.String }),
+  Schema.Struct({
+    ord: Schema.Number,
+    type: Schema.Literal("tool"),
+    name: Schema.String,
+    status: Schema.String,
+    input: Schema.Unknown,
+  }),
 ]);
 type Part = typeof Part.Type;
 
@@ -36,14 +42,19 @@ const rows = `
     json_extract(m.data, '$.finish') AS finish,
     json_extract(m.data, '$.outcome') AS outcome,
     CASE m.type WHEN 'assistant' THEN (
-      SELECT json_group_array(json_object(
-        'type', json_extract(part.value, '$.type'),
-        'text', json_extract(part.value, '$.text'),
-        'status', json_extract(part.value, '$.state.status'),
-        'input', json(part.value -> '$.state.input')))
+      SELECT json_group_array(
+        CASE json_extract(part.value, '$.type')
+          WHEN 'text' THEN json_object('ord', part.key, 'type', 'text', 'text', json_extract(part.value, '$.text'))
+          ELSE json_object(
+            'ord', part.key,
+            'type', 'tool',
+            'name', COALESCE(json_extract(part.value, '$.name'), 'tool'),
+            'status', COALESCE(json_extract(part.value, '$.state.status'), 'unknown'),
+            'input', CASE WHEN json_extract(part.value, '$.name') = 'workflow'
+              THEN json(part.value -> '$.state.input') END)
+        END ORDER BY part.key)
       FROM json_each(${content("m")}) part
-      WHERE json_extract(part.value, '$.type') = 'text'
-        OR json_extract(part.value, '$.name') = 'workflow'
+      WHERE json_extract(part.value, '$.type') IN ('text', 'tool')
     ) END AS parts
   FROM session_message m
   WHERE m.session_id = ?1 AND (m.type IN ('user', 'assistant', 'idle') OR (m.type = 'synthetic'
@@ -53,7 +64,7 @@ const rows = `
     OR (m.type = 'compaction' AND json_extract(m.data, '$.status') = 'completed'))
   ORDER BY m.seq`;
 
-function entry(row: Row): Entry {
+function decodeEntry(row: Row): Entry {
   const base = { id: row.id, seq: row.seq, at: row.at };
   if (row.type === "user") return { ...base, kind: "user", text: row.text ?? "", files: row.files ?? 0 };
   if (row.type === "synthetic") return { ...base, kind: "answer", text: row.text ?? "" };
@@ -64,5 +75,5 @@ function entry(row: Row): Entry {
 }
 
 export function history(sessionID: string, file: string): readonly Entry[] {
-  return opened(file, (db) => db.query<Row, [string]>(rows).all(sessionID)).map(entry);
+  return opened(file, (db) => db.query<Row, [string]>(rows).all(sessionID)).map(decodeEntry);
 }
