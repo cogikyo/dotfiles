@@ -66,7 +66,7 @@ Each model's first line sets its default effort; Effort and Agents say when to l
 
 7. **Sonnet**, `claude/claude-sonnet-5-5`
    - **Default:** `xhigh`; avoid `medium`.
-   - **Strengths:** speed on context maps, dirty-tree reads, and bounded jobs.
+   - Use it only in the cases listed under Scout.
 
 8. **Grok 4.7**, `cursor/grok-4.7` or `xai/grok-4.7`
    - **Default:** `high`. Use it directly only on councils.
@@ -160,7 +160,8 @@ It's a fast, cheap lead, not the source of truth, so read what it points at befo
 
 > [!INFO] Defaults
 >
-> - **Default:** Helium, even under Anthropic overclock, or Sonnet if Gemini caps.
+> - **Ordinary scouts:** prefer Helium, even under Anthropic overclock.
+>   - Use Sonnet only when Helium is unavailable.
 > - **Main source:** each scout starts from its own source and adds others when they help.
 > - **Parallel scouts** on one problem start from different sources.
 > - **One-shot, always:** a fresh scout per question, never resumed with feedback.
@@ -176,6 +177,11 @@ It's a fast, cheap lead, not the source of truth, so read what it points at befo
   - It also finds the shared library or existing pattern a change should reuse.
   - Also use it for context-heavy Git archaeology and routine shell or multi-file sweeps.
 - `scout/session`: what one session decided or left open, or who is working where.
+  - **Routine Park, role and title checks:** prefer Sonnet, then Helium.
+    - If neither is available, use an eligible open-source model approved for these checks.
+    - Pick each model explicitly with `fallback: []` to prevent automatic model switches.
+    - For Park, ask whether to regroup first, which park kind fits, and what to carry forward.
+    - The scout advises only. The main session checks consent and takes any action.
 - `scout/web`: the options and prior art for a need, or one specific doc.
   - Beyond a one-doc lookup, pair it with Grok Bot, the best web scout.
   - For doc/direct links, a sub agent scout is often enough.
@@ -188,7 +194,7 @@ Building depends most on context, so the orchestrator picks per task from these 
 
 > [!INFO] Defaults
 >
-> - **Any model** can build, and the agent below sets the effort.
+> - **Any eligible model** can build, and the agent below sets the effort.
 > - **Astra:** first choice for `build/owner`, difficult builds, and visual direction.
 > - **Neon:** first choice to fix bugs and performance problems. Also strong at design.
 > - **Opus:** often use `xhigh` for substantial builds with a clear scope.
@@ -360,8 +366,9 @@ One seat is the default: it can cover several concerns with one read and one rep
     - Bring them to the council as suggestions, not requirements.
   - In the synthesis, name the seat behind each finding and say whether it held.
   - Keep material dissent, and pass the seats to the decider as picks on a critical call.
-- **OpenCode Go, free and local models:** use them only as extra scouts or reviewers.
-  - Add eligible models alongside the usual seats, including in councils and workflow steps.
+- **OpenCode Go, free and local models:** use them as extra scouts or reviewers.
+  - Add them alongside the usual seats, including in councils and workflow steps.
+  - The only solo role is the open-source fallback for Park, role and title checks above.
   - Choose from available models within each route's approved scope. Use Go only with spare capacity.
   - Recommend a specialty only when `/improve` repeatedly shows an advantage on that task.
   - Never use pay-per-use Zen, even as a fallback.
