@@ -1,0 +1,72 @@
+import type { Form } from "@opencode/schema/form";
+import { Deferred, Effect, Option, Schedule } from "effect";
+import { isDeepStrictEqual } from "node:util";
+import { ineligible } from "../done/state.ts";
+import { here, valid } from "./history.ts";
+import { drift } from "./landing.ts";
+import { decide } from "./offer.ts";
+import { type Entry, invalidate, type Run } from "./pending.ts";
+
+function detail(run: Run, entry: Entry, info: Form.Info) {
+  const ref = { sessionID: entry.context.sessionID, formID: info.id };
+  return Effect.suspend(() => (here(entry) ? run.api.get(ref) : Effect.fail(new Error("Publish session moved.")))).pipe(
+    Effect.repeat({
+      while: ({ state }) => state.status === "pending" && Deferred.isDoneUnsafe(entry.signal),
+      times: 3,
+      schedule: Schedule.spaced("10 millis"),
+    }),
+    Effect.map(({ state, ...stored }) => (isDeepStrictEqual(info, stored) ? state : undefined)),
+  );
+}
+
+export const close = Effect.fn("publish.close")(function* (run: Run, entry: Entry) {
+  if (!entry.form || entry.sending) return;
+  const state = yield* detail(run, entry, entry.form);
+  if (state?.status === "pending" && here(entry))
+    yield* run.api.cancel({ sessionID: entry.context.sessionID, formID: entry.form.id });
+  if (state?.status === "answered") {
+    const decisions = decide(entry.input, entry.form.id, state.answer);
+    if (decisions) yield* run.records.observed(entry, decisions);
+  }
+});
+
+const monitor = Effect.fn("publish.monitor")(function* (run: Run, entry: Entry, info: Form.Info) {
+  const { sessionID } = entry.context;
+  while (true) {
+    yield* Effect.sleep("15 seconds");
+    if (!valid(entry) || ineligible(yield* run.ctx.session.get({ sessionID }))) return invalidate(entry, "session");
+    const state = yield* detail(run, entry, info);
+    if (!state) return invalidate(entry, "unknown");
+    if (state.status === "cancelled") return invalidate(entry, "cancelled");
+    if (state.status === "answered") return;
+    const reason = yield* drift(entry);
+    if (reason) return invalidate(entry, reason);
+  }
+});
+
+export const answer = Effect.fn("publish.answer")(function* (
+  run: Run,
+  entry: Entry,
+  info: Form.Info,
+  adopted: boolean,
+) {
+  const initial = yield* detail(run, entry, info).pipe(Effect.option);
+  const stored = Option.getOrUndefined(initial);
+  if (!stored) return invalidate(entry, adopted ? "reload" : "unknown");
+  if (stored.status === "cancelled") return invalidate(entry, "cancelled");
+  if (!valid(entry)) return invalidate(entry, "session");
+  if (stored.status === "pending" && !Deferred.isDoneUnsafe(entry.signal)) {
+    entry.confirmed = true;
+    yield* run.records.update(entry, { state: "review", formID: info.id });
+    yield* Effect.raceFirst(Deferred.await(entry.signal), monitor(run, entry, info));
+  }
+  entry.confirmed = false;
+  if (!valid(entry)) return;
+  const event = yield* Deferred.await(entry.signal).pipe(Effect.timeoutOption("1 second"));
+  if (Option.isNone(event)) return invalidate(entry, adopted ? "reload" : "unknown");
+  const state = yield* detail(run, entry, info);
+  if (!state) return;
+  if (state.status === "cancelled") return invalidate(entry, "cancelled");
+  if (state.status !== "answered" || !isDeepStrictEqual(event.value, state.answer)) return;
+  return event.value;
+});

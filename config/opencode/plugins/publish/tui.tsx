@@ -5,6 +5,7 @@ import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-j
 import { leaves, Ledger, owned } from "../byline/ledger.ts";
 import { framed } from "../statusline/prompt.ts";
 import { deployBrief, headers, type DeployBrief } from "./offer.ts";
+import { openQueue } from "./queue.tsx";
 
 type Context = Plugin.Context;
 type Window = { first: number; last: number; total: number };
@@ -343,6 +344,19 @@ function Draft(props: { context: Context; sessionID: string }) {
 export default Plugin.define({
   id: "publish",
   setup(context) {
+    context.keymap.layer(() => ({
+      mode: "global",
+      commands: [
+        {
+          id: "publish.queue",
+          title: "Release Queue",
+          description: "See Deploy reviews, blockers and recent outcomes across sessions",
+          group: "Session",
+          palette: true,
+          run: () => openQueue(context),
+        },
+      ],
+    }));
     context.ui.slot({
       append: "session.composer.top",
       render: (input) => <Draft context={context} sessionID={input.sessionID} />,

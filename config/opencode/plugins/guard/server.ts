@@ -288,7 +288,6 @@ export default Plugin.define({
         Effect.sync(() => {
           if (event.tool !== "shell") return;
           pushes.delete(`${event.sessionID} ${event.messageID} ${event.id}`);
-          if (event.status === "completed" && event.result.metadata?.status === "running") return;
           finished(event);
         }),
       );
