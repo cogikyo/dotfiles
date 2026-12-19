@@ -103,6 +103,8 @@ const BREAK =
 
 const NATIVE = "Native auto-compaction runs mid-turn if context keeps growing.";
 
+const DRIFT = "If focus drifts, check the original ask and evidence directly rather than forcing a full reset.";
+
 function resume(target: number) {
   return `ending an active workflow at ${BREAK} auto-compacts when the turn finishes at or above ${label(target)}, and \`recommended\` resumes unfinished steps`;
 }
@@ -122,8 +124,8 @@ export function nudge(sessionID: string, level: Level, bounds: Ladder, running =
   const after = resume(bounds.target);
   if (level.kind === "note") {
     const body = running
-      ? `Informational only: no action needed while work is active; ${after} if a natural break comes up. ${keep}`
-      : `Informational only: no action needed while work is active; compacting without asking at ${POINT} is fine if one comes up, rather than mid-task or while delivering findings, a proposal, or open choices. ${keep}`;
+      ? `Informational only: no action needed while work is active; ${after} if a natural break comes up. ${DRIFT} ${keep}`
+      : `Informational only: no action needed while work is active; compacting without asking at ${POINT} is fine if one comes up, rather than mid-task or while delivering findings, a proposal, or open choices. ${DRIFT} ${keep}`;
     return `${head} ${body} ${CLOSING} ${tail}`;
   }
   if (level.kind === "target") {

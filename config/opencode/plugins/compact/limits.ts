@@ -37,15 +37,18 @@ function make(note: number, target: number, urge: number, nativeClose: boolean):
 }
 
 const SMALL = make(120_000, 150_000, 165_000, true);
+const ASTRA = make(250_000, 350_000, 360_000, true);
 const FOUR_HUNDRED = make(300_000, 350_000, 375_000, true);
 const GEMINI = make(400_000, 500_000, 600_000, false);
 const DEFAULT = make(350_000, 400_000, 500_000, true);
 
 const RANK: Record<Level["kind"], number> = { note: 1, target: 2, urge: 3 };
+const ASTRA_ID = /(?:^|[/.:-])astra(?:[/.:-]|$)/iu;
 
 export function ladder(ref?: Ref): Ladder {
   const providerID = ref?.providerID;
   if (providerID === "cursor" || providerID === "neumann") return SMALL;
+  if (providerID === "openai" && ASTRA_ID.test(ref?.id ?? "")) return ASTRA;
   if (providerID === "openai" || providerID === "xai" || ref?.id.startsWith("grok-")) return FOUR_HUNDRED;
   if (providerID === "agy") return GEMINI;
   return DEFAULT;

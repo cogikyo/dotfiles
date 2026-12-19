@@ -357,12 +357,13 @@ Both also say that `done` replaces compaction when a turn finishes the session's
 
 Root compaction thresholds come from per-model ladders (`note`, `target`, `urge`) owned by `ladder()` in `compact/limits.ts`:
 
-| Family | Models                        | Note | Target | Urge |
-| ------ | ----------------------------- | ---- | ------ | ---- |
-| OpenAI | `openai/*`, `xai/*`, `grok-*` | 300K | 350K   | 375K |
-| Claude | `anthropic*` (default)        | 350K | 400K   | 500K |
-| Gemini | `agy/*`                       | 400K | 500K   | 600K |
-| Small  | `cursor/*`, `neumann/*`       | 120K | 150K   | 165K |
+| Family       | Models                                  | Note | Target | Urge |
+| ------------ | --------------------------------------- | ---- | ------ | ---- |
+| OpenAI Astra | `openai/*astra*` (e.g. `gpt-6.3-astra`) | 250K | 350K   | 360K |
+| 400K         | Other `openai/*`, `xai/*`, `grok-*`     | 300K | 350K   | 375K |
+| Claude       | `anthropic*` (default)                  | 350K | 400K   | 500K |
+| Gemini       | `agy/*`                                 | 400K | 500K   | 600K |
+| Small        | `cursor/*`, `neumann/*`                 | 120K | 150K   | 165K |
 
 Root sessions receive three escalating advisory nudges tracked by severity rank (`note` < `target` < `urge`) per compaction epoch, so switching model families still delivers stronger tiers; crossing several levels delivers only the highest.
 New nudges arm only after a turn finishes cleanly (`session.execution.succeeded` on the owning location) and anchor via the `context` hook onto the next incoming `role: "user"` message, so mid-turn steers or background completions during active work never trigger a new tier prematurely.
@@ -373,7 +374,7 @@ With a running workflow, the matching spot is a step boundary where the workflow
 
 | Level    | Advisory note                                                                                              |
 | -------- | ---------------------------------------------------------------------------------------------------------- |
-| `note`   | Notes `note` reached and the good-spot boundary; never mid-task, asking through `questions` if unclear.    |
+| `note`   | Notes `note` reached, the good-spot boundary, and checking the original ask and evidence on drift.         |
 | `target` | Notes `target` reached for wrapping up current work at the next good spot before starting new work.        |
 | `urge`   | Notes `urge` reached for the first good spot (letting a critical deploy, migration, push, or wave finish). |
 
@@ -381,14 +382,14 @@ The native mid-turn auto-compaction warning appears only on `urge` for models ne
 A user's decline holds until the `urge` nudge, which asks once more instead of compacting.
 In a driven run, commit finished work and queue compaction without asking.
 Thresholds use the last step's `input + output + reasoning + cache.read + cache.write`.
-The nudges are advice; native auto-compaction still runs at the model's host compaction point and can come first, at 400K on OpenAI `Astra` (`425K - 25K`).
+The nudges are advice; native auto-compaction still runs at the model's host compaction point and can come first, at 375K on OpenAI `Astra` (`min(425K, 400K) - 25K`).
 Lanes get no nudges and run to that host point.
 
 Context readouts measure each session against one scale, chosen by `scale()` in `compact/limits.ts`:
 
 - **Root sessions** use `ladder(model).target` as the 100% root scale.
 - **Lanes** use `threshold()`: the smaller of the model's input and context limits, minus `compaction.buffer`.
-  - That is the host's auto-compaction point, such as about 600K on Claude, 1.02M on Gemini, or 400K on OpenAI.
+  - That is the host's auto-compaction point, such as about 600K on Claude, 1.02M on Gemini, or 375K on OpenAI Astra.
   - The model is the session's `model` field, or the last reply's model when that field is unset.
 
 The statusline gauge and footer percentage, `workflow` headroom, `sessions` context RPC, Lanes sidebar sizes, and Byline lane stats all use this scale.
