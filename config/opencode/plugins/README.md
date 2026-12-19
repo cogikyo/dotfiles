@@ -334,9 +334,9 @@ An approval covers that exact effect once; changes need a fresh offer, and the p
 ## Compact
 
 `compact/server.ts` exposes `compact` with optional `requested` and `standby` booleans that cannot both be true.
-Without `requested: true`, root sessions refuse while any unclosed child session is running or when the current turn has an unsettled `question` call.
+Without `requested: true`, root sessions refuse while any unclosed child session is running, when the current turn has an unsettled `question` call, or when the session tree has open `questions` cards.
 They also refuse when the session title is tagged closed, archived, or research, since those sessions finish through `done`; the same tags skip the turn-end admission and workflow-end auto-compaction below.
-The `question` guard ignores forms that already have a settled (`answered`, `dismissed`, `withdrawn`, or `failed`) synthetic response matching their `callID`.
+The legacy `question` guard ignores forms that already have a settled (`answered`, `dismissed`, `withdrawn`, or `failed`) synthetic response matching their `callID`, and the `questions` guard checks open cards through the `question` RPC ledger.
 
 `compact({ standby: true })` is for an assigned root Owner or PM entering standby with Drive on.
 The session saves the thesis, key decisions, obligations, holds and wake conditions in the standing file and gives the user the short handoff once.
@@ -348,7 +348,7 @@ New input or further tool use cancels the request.
 Standby replaces any pending workflow-end request for that turn.
 
 Ordinary unrequested root calls require the model's `note` threshold.
-These calls and root `workflow end` auto-compaction finalize admission when the turn ends (`session.step.ended` with `finish !== "tool-calls"`), skipping compaction if a parallel `question` or running child appeared in the meantime.
+These calls and root `workflow end` auto-compaction finalize admission when the turn ends (`session.step.ended` with `finish !== "tool-calls"`), skipping compaction if a running child, legacy `question`, or open `questions` card appeared in the meantime.
 `requested: true` and ordinary child calls queue compaction immediately.
 For `workflow end`, auto-compaction queues without asking when context is at or above the model's `target` threshold.
 The tool result tells the agent to end the turn without starting new work.

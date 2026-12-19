@@ -125,7 +125,7 @@ function createHarness() {
         if (name === "execute.after") afterHook = fn;
       },
     },
-    rpc: () => ({ state: async () => ({}) }),
+    rpc: () => ({ state: async () => ({}), list: async () => ({ questions: [], omitted: 0 }) }),
     event: { subscribe: () => stream.iterable },
   } as unknown as Plugin.Context;
 

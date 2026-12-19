@@ -57,6 +57,7 @@ export function checkCompact(facts: {
   readonly model?: Ref;
   readonly children: readonly ChildInfo[];
   readonly messages: readonly TurnMessage[];
+  readonly openQuestions?: number;
 }): string | undefined {
   if (!facts.root || facts.requested) return undefined;
   const state = tag(facts.title)?.state;
@@ -65,26 +66,30 @@ export function checkCompact(facts: {
   const bounds = ladder(facts.model);
   if (facts.tokens < bounds.note)
     return `compact: refused at ${label(facts.tokens)} tokens; this model's context note threshold is ${label(bounds.note)}. Do not compact early unless the user explicitly asked (pass \`requested: true\` only if they did).`;
-  return checkWork(facts.children, facts.messages);
+  return checkWork(facts.children, facts.messages, facts.openQuestions);
 }
 
-function checkWork(children: readonly ChildInfo[], messages: readonly TurnMessage[]) {
+function checkWork(children: readonly ChildInfo[], messages: readonly TurnMessage[], openQuestions = 0) {
   const active = runningChildren(children);
   if (active.length)
     return `compact: refused while running children are in flight (${active.map(describeChild).join(", ")}). Wait for them to finish before compacting.`;
   if (askedQuestion(messages))
     return "compact: refused because a `question` form is queued for the user on this turn. Finish the turn so the user can answer before compacting.";
+  if (openQuestions > 0)
+    return "compact: refused while open questions are waiting. Resolve or wait for answers before compacting.";
   return undefined;
 }
 
-export function checkStandby(
-  session: ChildInfo,
-  children: readonly ChildInfo[],
-  messages: Awaited<ReturnType<Plugin.Context["session"]["context"]>>,
-  messageID: string,
-) {
+export function checkStandby(facts: {
+  readonly session: ChildInfo;
+  readonly children: readonly ChildInfo[];
+  readonly messages: Awaited<ReturnType<Plugin.Context["session"]["context"]>>;
+  readonly messageID: string;
+  readonly openQuestions?: number;
+}) {
+  const { session, children, messages, messageID, openQuestions = 0 } = facts;
   if (session.metadata?.park || session.revert) return "Standby cannot replace a park or commit a staged undo.";
-  const work = checkWork(children, messages);
+  const work = checkWork(children, messages, openQuestions);
   if (work) return work;
   const call = messages.findLastIndex((message) => message.id === messageID);
   if (call < 0) return "Standby no longer belongs to this turn.";
@@ -107,11 +112,12 @@ export function shouldConclude(facts: {
   readonly mode?: ConcludeMode;
   readonly children: readonly ChildInfo[];
   readonly messages: readonly TurnMessage[];
+  readonly openQuestions?: number;
 }): boolean {
   if (facts.compacting || !facts.root) return false;
   if (tag(facts.title)?.state !== undefined) return false;
   const bounds = ladder(facts.model);
   const min = facts.mode === "compact" ? bounds.note : bounds.target;
   if (facts.tokens < min) return false;
-  return !checkWork(facts.children, facts.messages);
+  return !checkWork(facts.children, facts.messages, facts.openQuestions);
 }

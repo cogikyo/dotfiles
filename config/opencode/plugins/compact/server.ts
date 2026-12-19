@@ -9,6 +9,7 @@ import { members } from "../done/state.ts";
 import { api as drive } from "../drive/rpc.ts";
 import { located } from "../mail/store.ts";
 import { review } from "../question/check.ts";
+import { api as question } from "../question/rpc.ts";
 import { parked } from "../sessions/park.ts";
 import { active, standsBy } from "../sessions/roles.ts";
 import { api as workflow } from "../workflow/rpc.ts";
@@ -145,13 +146,19 @@ async function resume(state: State, sessionID: string, request: Request, since: 
   }
 }
 
+async function pendingQuestions(ctx: Context, sessionID: string) {
+  const listed = await ctx.rpc(question).list({ root: sessionID });
+  return listed.questions.length + listed.omitted;
+}
+
 async function conclude(state: State, sessionID: string, mode: ConcludeMode) {
   const { ctx, compacting, primary, measureFrom } = state;
   if (compacting.has(sessionID) || !(await primary(sessionID))) return false;
-  const [session, children, messages] = await Promise.all([
+  const [session, children, messages, openQuestions] = await Promise.all([
     ctx.session.get({ sessionID }),
     live.list(ctx, sessionID),
     ctx.session.context({ sessionID }),
+    pendingQuestions(ctx, sessionID),
   ]);
   const { total, model } = measureFrom(sessionID, session, messages);
   if (parked(session.metadata)) return false;
@@ -165,6 +172,7 @@ async function conclude(state: State, sessionID: string, mode: ConcludeMode) {
       mode,
       children,
       messages,
+      openQuestions,
     })
   )
     return false;
@@ -177,17 +185,18 @@ async function standby(state: State, sessionID: string, messageID: string) {
   const session = await ctx.session.get({ sessionID });
   if (!standsBy(active(session))) return "Standby needs an assigned Owner or PM at this root.";
   if (state.compacting.has(sessionID)) return "Compaction is already running.";
-  const [status, { flow }, goal, children, messages, notes] = await Promise.all([
+  const [status, { flow }, goal, children, messages, notes, openQuestions] = await Promise.all([
     ctx.rpc(drive).state({ sessionID }),
     ctx.rpc(workflow).state({ sessionID }),
     ctx.rpc(Goal.Definition).get({ sessionID }),
     live.list(ctx, sessionID),
     ctx.session.context({ sessionID }),
     live.notes(sessionID),
+    pendingQuestions(ctx, sessionID),
   ]);
   if (!status.on || status.root !== sessionID) return "Standby needs Drive on for this root.";
   if (flow || (goal && goal.status !== "complete")) return "Standby must wait for the workflow or goal to finish.";
-  const work = checkStandby(session, children, messages, messageID);
+  const work = checkStandby({ session, children, messages, messageID, openQuestions });
   if (work) return work;
   const tree = members(file, sessionID, session.time.busy);
   if (!tree.some((member) => member.id === sessionID) || tree.some((member) => member.active))
@@ -457,10 +466,11 @@ export default Plugin.define({
               content: "Compaction queued. It runs when this turn ends; finish the turn without starting new work.",
             };
           }
-          const [session, children, messages] = await Promise.all([
+          const [session, children, messages, openQuestions] = await Promise.all([
             ctx.session.get({ sessionID: context.sessionID }),
             live.list(ctx, context.sessionID),
             ctx.session.context({ sessionID: context.sessionID }),
+            pendingQuestions(ctx, context.sessionID),
           ]);
           const { total, model } = state.measureFrom(context.sessionID, session, messages);
           const reason = checkCompact({
@@ -471,6 +481,7 @@ export default Plugin.define({
             model,
             children,
             messages,
+            openQuestions,
           });
           if (reason) throw new Error(reason);
           state.pendingCompact.set(context.sessionID, "compact");
