@@ -11,23 +11,27 @@ import {
   type TextChunk,
 } from "@opentui/core";
 import type { Plugin } from "@opencode/plugin/tui";
-import { owned, type Ledger } from "./ledger.ts";
+import { Schema } from "effect";
+import { Ask as Card, caps, id as questionID } from "../question/rpc.ts";
+import { native, owned, type Ledger } from "./ledger.ts";
 import { padding } from "./lane.ts";
 import { clip } from "./notice.ts";
 
 type Context = Plugin.Context;
 type Message = NonNullable<ReturnType<Context["data"]["session"]["message"]["get"]>>;
+type Notice = Extract<Message, { type: "synthetic" }>;
 type Tool = Extract<Extract<Message, { type: "assistant" }>["content"][number], { type: "tool" }>;
 type Option = { label: string; name: string; star: boolean; description: string };
 type Ask = { header: string; question: string; options: readonly Option[] };
-type Answer = readonly string[] | undefined;
-type Form = { asks: readonly Ask[]; answers?: readonly (readonly string[])[]; note?: string };
+type Answer = { choices: readonly string[]; typed: readonly string[]; images?: string };
+type Form = { asks: readonly Ask[]; answers?: readonly Answer[]; note?: string };
+export type History = ReadonlyMap<string, readonly (Form | undefined)[]>;
 type Tones = { accent: RGBA; text: RGBA; muted: RGBA; rule: RGBA; agreed: RGBA; star: RGBA };
 type Paint = { renderer: CliRenderer; tones: Tones; column: number; room: number };
-type Scan = { context: Context; sessionID: string; ledger: Ledger };
+type Scan = { context: Context; sessionID: string; ledger: Ledger; receipts: ReadonlyMap<Renderable, Form> };
 
 const recommended = /\s*\(recommended\)\s*$/i;
-const outcomes = /^(Answered|Dismissed|Withdrew|Dropped) \d+ questions?$/;
+const outcomes = /^(?:(Answered|Dismissed|Withdrew|Dropped) \d+ questions?$|Answered by )/;
 const headings = /^(# Questions|Asked \d+ questions?|(⋯ )?Asking questions…)$/;
 const notes = new Map([
   ["dismissed", "Dismissed"],
@@ -36,10 +40,11 @@ const notes = new Map([
 ]);
 const shown = new WeakMap<Renderable, { key: string; node: Renderable }>();
 
-export function question(row: Renderable, blocks: readonly Renderable[], { context, sessionID, ledger }: Scan) {
+export function question(row: Renderable, blocks: readonly Renderable[], scan: Scan) {
+  const { context, ledger } = scan;
   const [block, ...extra] = blocks;
-  const form = lookup(row, block, context, sessionID);
-  if (form === undefined) return false;
+  const form = lookup(row, block, scan);
+  if (form === undefined && !shown.has(row)) return false;
   if (!form || !block || extra.length > 0 || !hosts(block)) {
     revert(row, blocks, ledger);
     return true;
@@ -61,50 +66,144 @@ export function question(row: Renderable, blocks: readonly Renderable[], { conte
   return true;
 }
 
-function lookup(row: Renderable, block: Renderable | undefined, context: Context, sessionID: string) {
+function lookup(row: Renderable, block: Renderable | undefined, { context, sessionID, receipts: forms }: Scan) {
   const part = find(row, block, context, sessionID);
-  if (part?.name === "question") return parse(part.state) ?? false;
-  const message = outcome(row, block, context, sessionID);
-  if (!message) return;
-  const { messageID, callID, state, answers } = message.metadata ?? {};
-  if (typeof messageID !== "string") return false;
+  return part?.name === "question" ? (parse(part.state) ?? false) : forms.get(row);
+}
+
+export function history(context: Context, sessionID?: string): History {
+  const entries = new Map<string, (Form | undefined)[]>();
+  if (!sessionID) return entries;
+  const cards = new Map<string, Card>();
+  for (const message of context.data.session.message.list(sessionID)) {
+    if (message.type === "assistant") {
+      for (const part of message.content) {
+        if (part.type === "tool" && part.name === "questions") collect(part, cards);
+      }
+      continue;
+    }
+    if (message.type !== "synthetic" && message.type !== "system") continue;
+    const caption = message.description;
+    if (!caption || !outcomes.test(caption)) continue;
+    const forms = entries.get(caption) ?? [];
+    forms.push(
+      message.type === "synthetic" && message.metadata?.source === "question"
+        ? outcome(message, cards, context, sessionID)
+        : undefined,
+    );
+    entries.set(caption, forms);
+  }
+  return entries;
+}
+
+export function receipts(rows: readonly Renderable[], entries: History) {
+  const found = new Map<Renderable, Form>();
+  if (!entries.size) return found;
+  const matches = new Map<string, Renderable[]>();
+  for (const row of rows) {
+    if (row.id?.startsWith("session-part:")) continue;
+    const [block] = native(row);
+    const [icon, label] = block?.getChildren()[0]?.getChildren() ?? [];
+    if (plain(icon) !== "◈") continue;
+    const caption = plain(label);
+    if (!caption || !entries.has(caption)) continue;
+    const group = matches.get(caption) ?? [];
+    group.push(row);
+    matches.set(caption, group);
+  }
+  for (const [caption, group] of matches) {
+    const forms = entries.get(caption);
+    if (forms?.length !== group.length) continue;
+    forms.forEach((form, at) => {
+      if (form) found.set(group[at], form);
+    });
+  }
+  return found;
+}
+
+const card = Schema.is(Card);
+
+function collect({ state }: Tool, cards: Map<string, Card>) {
+  if (state.status !== "completed" || state.content[0].type !== "text") return;
+  const asks = state.input.ask;
+  if (!Array.isArray(asks) || asks.length > caps.asks || !asks.every(card)) return;
+  let rest = state.content[0].text;
+  for (const [at, item] of asks.entries()) {
+    const id = rest.split(" ", 2)[1];
+    const prefix = `${at ? ", " : "Asked "}${id} ("${item.header}")`;
+    if (!questionID.test(id) || !rest.startsWith(prefix)) return;
+    cards.set(id, item);
+    rest = rest.slice(prefix.length);
+  }
+}
+
+function outcome(message: Notice, cards: ReadonlyMap<string, Card>, context: Context, sessionID: string) {
+  const { id, messageID, callID, state, answers } = message.metadata ?? {};
+  if (typeof messageID !== "string") {
+    if (typeof id !== "string" || state !== "answered") return;
+    const item = cards.get(id);
+    return item && reply(message, id, item);
+  }
   const call = context.data.session.message.get(sessionID, messageID);
   const asked =
     call?.type === "assistant"
       ? call.content.find((item): item is Tool => item.type === "tool" && item.id === callID)
       : undefined;
   const asks = asked && questions(asked.state);
-  if (!asks) return false;
-  if (state === "answered") return answered(asks, answers) ?? false;
+  if (!asks) return;
+  if (state === "answered") return answered(asks, answers);
   const note = typeof state === "string" ? notes.get(state) : undefined;
-  return note ? { asks, note } : false;
+  return note ? { asks, note } : undefined;
 }
 
-function outcome(row: Renderable, block: Renderable | undefined, { data }: Context, sessionID: string) {
-  if (row.id?.startsWith("session-part:")) return;
-  const caption = heading(block, outcomes);
-  if (!caption) return;
-  const messages = data.session.message.list(sessionID);
-  const positions = new Map(messages.map((message, index) => [message.id, index]));
-  const at = (node: Renderable) => positions.get(/^session-part:([^:]+):/.exec(node.id)?.[1] ?? node.id);
-  const rows = row.parent?.getChildren() ?? [];
-  const index = rows.indexOf(row);
-  const low =
-    rows
-      .slice(0, index)
-      .map(at)
-      .findLast((value) => value !== undefined) ?? -1;
-  const high =
-    rows
-      .slice(index + 1)
-      .map(at)
-      .find((value) => value !== undefined) ?? messages.length;
-  return messages
-    .slice(low + 1, high)
-    .find(
-      (message): message is Extract<Message, { type: "synthetic" }> =>
-        message.type === "synthetic" && message.metadata?.source === "question" && message.description === caption,
-    );
+function speaker(message: Notice, header: string) {
+  const { by, via } = message.metadata ?? {};
+  const suffix = `: ${header}`;
+  if (!message.description?.endsWith(suffix) || typeof by !== "string") return;
+  const who = message.description.slice("Answered by ".length, -suffix.length);
+  if (by === "user") return who === `Cullyn (${via === "phone" ? "phone" : "desk"})` ? who : undefined;
+  return who.startsWith("session ") && who.endsWith(`(${by})`) ? who : undefined;
+}
+
+function picks(selected: string | undefined, { options = [], multiple }: Card) {
+  if (!selected) return [];
+  const labels = options.map(({ label }) => label);
+  if (multiple && selected.includes("; ") && labels.some((label) => label.includes("; "))) return;
+  const choices = multiple ? selected.split("; ") : [selected];
+  return choices.every((value) => labels.includes(value)) ? choices : undefined;
+}
+
+function readAnswer(body: string, id: string, item: Card): Answer | undefined {
+  const images = /(?:^|\n)(\d+ images?) came with it; read with `questions \{read: "(qst_\w+)"\}`\.$/.exec(body);
+  const attached = images?.[2] === id ? images : undefined;
+  const data = attached ? body.slice(0, attached.index) : body;
+  const fields = /^(?:Choice: ([^\n]+)(?:\n|$))?(?:Answer: (.+))?$/s.exec(data);
+  if (!fields) return;
+  const [, selected, text] = fields;
+  if (!selected && !text && !attached) return;
+  const choices = picks(selected, item);
+  if (!choices) return;
+  return { choices, typed: text ? [text] : [], images: attached?.[1] };
+}
+
+function reply(message: Notice, id: string, item: Card): Form | undefined {
+  const who = speaker(message, item.header);
+  if (!who) return;
+  const caveat = message.metadata?.by === "user" ? "" : "These are not Cullyn's words, and they approve nothing.\n";
+  const prefix = `Question ${id} ("${item.header}") was answered by ${who}.\n${caveat}`;
+  if (!message.text.startsWith(prefix)) return;
+  const given = readAnswer(message.text.slice(prefix.length), id, item);
+  if (!given) return;
+  const options = (item.options ?? []).map(({ label, description, recommended: star }) => ({
+    label,
+    name: label,
+    description: description?.replace(/\s+/g, " ").trim() ?? "",
+    star: !!star,
+  }));
+  return {
+    asks: [{ header: `${item.header} · Answered by ${who}`, question: item.text, options }],
+    answers: [given],
+  };
 }
 
 function find(row: Renderable, block: Renderable | undefined, { data }: Context, sessionID: string) {
@@ -139,7 +238,15 @@ function questions(state: unknown) {
 
 function answered(asks: readonly Ask[], answers: unknown): Form | undefined {
   if (!Array.isArray(answers) || answers.length !== asks.length || !answers.every(strings)) return;
-  return { asks, answers };
+  const replies = answers.map((values, index) => {
+    const given = values.filter((value) => value.trim());
+    const labels = new Set(asks[index].options.map(({ label }) => label));
+    return {
+      choices: given.filter((value) => labels.has(value)),
+      typed: given.filter((value) => !labels.has(value)).map((value) => value.trimEnd()),
+    };
+  });
+  return { asks, answers: replies };
 }
 
 function ask(value: unknown): Ask | undefined {
@@ -212,17 +319,17 @@ function build({ asks, answers, note }: Form, paint: Paint) {
   return root;
 }
 
-function section({ header, question: text, options }: Ask, answer: Answer, paint: Paint) {
+function section({ header, question: text, options }: Ask, answer: Answer | undefined, paint: Paint) {
   const { renderer, tones } = paint;
   const nodes: Renderable[] = [];
   if (header.trim()) nodes.push(line(renderer, header.trim(), tones.muted));
   nodes.push(new TextRenderable(renderer, { content: text, fg: tones.accent, attributes: TextAttributes.BOLD }));
-  const given = (answer ?? []).filter((value) => value.trim());
   const width = Math.max(...options.map(span));
-  for (const item of options) nodes.push(choice(item, given.includes(item.label), width, paint));
-  const custom = given.filter((value) => !options.some(({ label }) => label === value));
-  for (const value of custom) nodes.push(typed(value.trimEnd(), paint));
-  if (answer && given.length === 0) nodes.push(line(renderer, "  No answer", tones.muted));
+  for (const item of options) nodes.push(choice(item, answer?.choices.includes(item.label) ?? false, width, paint));
+  for (const value of answer?.typed ?? []) nodes.push(typed(value, paint));
+  if (answer?.images) nodes.push(line(renderer, `    ${answer.images}`, tones.muted));
+  else if (answer && !answer.choices.length && !answer.typed.length)
+    nodes.push(line(renderer, "  No answer", tones.muted));
   return nodes;
 }
 
@@ -236,7 +343,7 @@ function choice(item: Option, picked: boolean, width: number, { renderer, tones,
   const gap = " ".repeat(width - span(item) + 2);
   const left = room - 4 - width - 2;
   if (item.description && left > 1) chunks.push(fg(tones.muted)(gap + clip(item.description, left)));
-  return new TextRenderable(renderer, { content: new StyledText(chunks), wrapMode: "none" });
+  return new TextRenderable(renderer, { content: new StyledText(chunks), wrapMode: picked ? "word" : "none" });
 }
 
 function typed(value: string, { renderer, tones }: Paint) {

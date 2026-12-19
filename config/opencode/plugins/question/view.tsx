@@ -286,16 +286,6 @@ function ComposerTop(props: { context: Context; store: LiveStore; sessionID: str
               >{`   ${stale().header} closed. Copy or clear your unsent reply.`}</text>
             )}
           </Show>
-          <Show when={target()}>
-            {(row) => (
-              <Rail borderColor={theme().text.action.primary.selected} backgroundColor={theme().background.raised.base}>
-                <text fg={ink(theme())} attributes={bold}>
-                  {`↩ ${reply.pending() ? "Sending" : "Reply to"} ${row().header}`}
-                  {row().approval || row().terminal ? " · Text alone doesn’t approve" : ""}
-                </text>
-              </Rail>
-            )}
-          </Show>
           <Show when={!target() && !reply.stale() && reply.waiting()[0]}>
             {(row) => (
               <box paddingLeft={3}>

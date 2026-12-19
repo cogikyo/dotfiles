@@ -4,6 +4,7 @@ import { createMemo, createRoot, onCleanup } from "solid-js";
 import { animate, refresh } from "../statusline/working.tsx";
 import { Stage } from "./draw.ts";
 import { Ledger } from "./ledger.ts";
+import { history } from "./question.ts";
 import { prompt, transcript } from "./rewrite.ts";
 
 type Context = Plugin.Context;
@@ -22,10 +23,12 @@ export default Plugin.define({
         prompt(box, names, ledger, agent && titlecase(agent));
       },
     }));
-    const Transcript = anchor(context, () => {
+    const Transcript = anchor(context, (props) => {
       const stage = new Stage(context.renderer);
+      const answers = createMemo(() => history(context, props.sessionID));
       return {
-        run: (box, names, ledger, sessionID) => transcript(box, names, ledger, { context, sessionID, stage }),
+        run: (box, names, ledger, sessionID) =>
+          transcript(box, names, ledger, { context, sessionID, stage, history: answers() }),
         dispose: () => stage.dispose(),
       };
     });
@@ -43,13 +46,13 @@ export default Plugin.define({
   },
 });
 
-function anchor(context: Context, make: () => Pass) {
+function anchor(context: Context, make: (props: { sessionID?: string }) => Pass) {
   return (props: { sessionID?: string }) => {
     const names = createMemo(() => primaries(context, props.sessionID));
 
     const attach = (box: Renderable) => {
       const ledger = new Ledger();
-      const pass = make();
+      const pass = make(props);
       let stop: (() => void) | undefined;
       const run = () => {
         const moving = pass.run(box, names, ledger, props.sessionID) === true;

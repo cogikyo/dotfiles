@@ -14,14 +14,14 @@ import type { Mail } from "../mail/mail.ts";
 import type { Post, Stage } from "./draw.ts";
 import { apply, dashes, runs, walk, type Item, type Letter, type Tint } from "./lane.ts";
 import { compose, flatten, match, notice, retrying } from "./notice.ts";
-import { question } from "./question.ts";
+import { question, receipts, type History } from "./question.ts";
 import { leaves, native, owned, textual, type Ledger, type Text } from "./ledger.ts";
 import * as mail from "./mail.ts";
 import { locate } from "./scroll.ts";
 import { framed } from "../statusline/prompt.ts";
 
 type Names = () => ReadonlySet<string>;
-type Host = { context: Plugin.Context; sessionID?: string; stage: Stage };
+type Host = { context: Plugin.Context; sessionID?: string; stage: Stage; history: History };
 type Scan = { names: Names; ledger: Ledger; renderer: CliRenderer; width: number; error: RGBA };
 type Markdown = MarkdownRenderable & {
   readonly blocks: readonly { kind: string; renderable: Renderable | undefined }[];
@@ -82,7 +82,12 @@ function metadata(anchor: Renderable) {
   return inner[editor + 1]?.getChildren()[0]?.getChildren();
 }
 
-export function transcript(anchor: Renderable, names: Names, ledger: Ledger, { context, sessionID, stage }: Host) {
+export function transcript(
+  anchor: Renderable,
+  names: Names,
+  ledger: Ledger,
+  { context, sessionID, stage, history }: Host,
+) {
   if (stage.broken) halt(ledger, stage);
   const scroll = locate(anchor);
   if (!scroll || failed.has(ledger)) {
@@ -106,12 +111,13 @@ export function transcript(anchor: Renderable, names: Names, ledger: Ledger, { c
   };
   const rows = scroll.content.getChildren();
   const session = context.data.session;
-  const preset = (row: Renderable) => {
-    if (sessionID === undefined) return;
-    if (session.message.get(sessionID, row.id)?.type === "user") return "prompt";
-    return question(row, native(row), { context, sessionID, ledger }) ? "plain" : undefined;
-  };
   try {
+    const answers = receipts(rows, history);
+    const preset = (row: Renderable) => {
+      if (sessionID === undefined) return;
+      if (session.message.get(sessionID, row.id)?.type === "user") return "prompt";
+      return question(row, native(row), { context, sessionID, ledger, receipts: answers }) ? "plain" : undefined;
+    };
     const inner = new Set<Renderable>();
     const scanned = rows.flatMap((row, index) => {
       const item = classify(row, scan, preset(row), index === rows.length - 1);
