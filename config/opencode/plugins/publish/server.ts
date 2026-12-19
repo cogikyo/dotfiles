@@ -8,7 +8,7 @@ import { ineligible } from "../done/state.ts";
 import { approve, candidates, preflight, stale, turn, withdraw } from "../guard/release.ts";
 import { located, opened } from "../mail/store.ts";
 import { content } from "../sessions/query.ts";
-import { candidate, decide, form, Input, instructions, note } from "./offer.ts";
+import { candidate, decide, form, guidance, Input, instructions, note } from "./offer.ts";
 
 type Forms = SessionApi<unknown>["form"];
 type Entry = {
@@ -30,6 +30,7 @@ const offers = (host[OFFERS] ??= new Map());
 const description = [
   "Ask the user to approve a push, deploy or post that needs their yes, such as a sensitive-repo push, a preview or production deploy, or an issue or PR comment.",
   "Give each effect's exact target and content; the user approves, holds or asks for changes to each one separately.",
+  guidance,
   instructions,
   "Call it alone and end the turn. Approval covers that exact effect once; any change needs a new call.",
   "It runs nothing itself.",

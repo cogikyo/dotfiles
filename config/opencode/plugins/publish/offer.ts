@@ -11,7 +11,48 @@ const bytes = (text: string) => Buffer.byteLength(text);
 const filled = (text: string) => text.trim() !== "" && text.isWellFormed();
 
 const destination = "~/dotfiles master (OpenCode plugins)";
-export const instructions = `Offer a local OpenCode plugin fast-forward only when ready to land on approval. Ask separately for prerequisites, unrelated or conditional effects. Use one deploy with target "${destination}" and body starting "master BASE\\nTOPIC TIP\\n" followed by consequences. Use full lowercase commit IDs and a local topic branch name.`;
+export const guidance =
+  "Put the environment in target (one line naming environment, destination, branch or ref). Body — Push: the commits. Deploy: after any required local revision preamble, start with one plain sentence saying what changes for the user, then state automatic consequences and all material risk succinctly before Details; exact revision is required (it can go under Details except the mandatory local prefix), with optional background after a blank line, then Details: on its own line. Post: the exact draft.";
+export const instructions = `Offer a local OpenCode plugin fast-forward only when ready to land on approval. Ask separately for prerequisites, unrelated or conditional effects. Use one deploy with target "${destination}" and body starting "master BASE\\nTOPIC TIP\\n" before the deploy body. Use full lowercase commit IDs and a local topic branch name.`;
+
+const revisionPrefix = /^master [a-f0-9]{40}\n[\w][\w./-]* [a-f0-9]{40}\n/u;
+const detailsBoundary = /\n[ \t]*\nDetails:[ \t]*\n/u;
+const leadingBlankLines = /^(?:[ \t]*\n)+/u;
+const trailingBlankLines = /(?:\n[ \t]*)+$/u;
+
+export type DeployBrief = {
+  target: string;
+  lead: string;
+  note: string;
+  details: string;
+  refs: string;
+};
+
+export function deployBrief(target: string, body: string): DeployBrief {
+  const matched = target === destination ? (revisionPrefix.exec(body)?.[0] ?? "") : "";
+  const refs = matched.replace(/\n+$/u, "");
+  const rest = body.slice(matched.length).replace(leadingBlankLines, "");
+  const cut = detailsBoundary.exec(rest);
+  let summary = rest;
+  let details = "";
+  if (cut && rest.slice(0, cut.index).trim() !== "") {
+    summary = rest.slice(0, cut.index);
+    details = rest
+      .slice(cut.index + cut[0].length)
+      .replace(leadingBlankLines, "")
+      .replace(trailingBlankLines, "");
+  }
+  summary = summary.replace(trailingBlankLines, "");
+  const nl = summary.indexOf("\n");
+  if (nl < 0) return { target, lead: summary.trimEnd(), note: "", details, refs };
+  return {
+    target,
+    lead: summary.slice(0, nl).trimEnd(),
+    note: summary.slice(nl + 1).replace(leadingBlankLines, ""),
+    details,
+    refs,
+  };
+}
 
 function revision(body: string) {
   const match = /^master ([a-f0-9]{40})\n([\w][\w./-]*) ([a-f0-9]{40})\n([\s\S]+)$/u.exec(body);
@@ -35,7 +76,7 @@ const Target = Schema.String.check(
       (filled(text) && !/\p{Cc}/u.test(text) && bytes(text) <= 200) ||
       "Give the target as one nonblank line of at most 200 bytes.",
   ),
-).annotate({ description: "One line naming the destination, branch or ref." });
+).annotate({ description: "One line naming the environment, destination, branch or ref." });
 
 const Body = Schema.String.check(
   Schema.makeFilter(
@@ -43,10 +84,7 @@ const Body = Schema.String.check(
       (filled(text) && !/(?![\n\t])\p{Cc}/u.test(text)) ||
       "Give a nonblank body without control characters other than newlines and tabs.",
   ),
-).annotate({
-  description:
-    "Exactly what the user approves. Push: the commits. Deploy: the environment, revision and automatic consequences. Post: the exact draft.",
-});
+).annotate({ description: "Exactly what the user approves." });
 
 const Action = Schema.Struct({ type: Schema.Literals(types), target: Target, body: Body }).check(
   Schema.makeFilter((effect) => {
