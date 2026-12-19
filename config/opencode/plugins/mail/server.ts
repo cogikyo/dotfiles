@@ -1,46 +1,14 @@
 import { stat } from "node:fs/promises";
 import { Plugin } from "@opencode/plugin";
 import { SessionMessage } from "@opencode/schema/session-message";
-import { Effect, Fiber, Schema, SchemaTransformation } from "effect";
+import { Effect, Fiber } from "effect";
 import { parked } from "../sessions/park.ts";
 import { retag, tag } from "../sessions/tags.ts";
 import { sweep as receipts } from "./backstop.ts";
-import { confirms, flat, glyphs, kinds, type Mail, mailable, plain, source } from "./mail.ts";
+import { Input, text } from "./letter.ts";
+import { confirms, flat, glyphs, type Mail, mailable, plain, source } from "./mail.ts";
 import { api } from "./rpc.ts";
 import * as store from "./store.ts";
-
-const trimmed = (description: string, ...checks: Parameters<typeof Schema.String.check>) =>
-  Schema.String.check(...checks)
-    .annotate({ description })
-    .pipe(Schema.decodeTo(Schema.Trimmed.check(Schema.isNonEmpty(), ...checks), SchemaTransformation.trim()));
-
-const Input = Schema.Struct({
-  to: trimmed("Target top-level session: its ID, or its exact title without the tag.", Schema.isMinLength(1)),
-  kind: Schema.Literals(kinds).annotate({
-    description: "info: shares something and expects no reply. ask: needs a reply from the target.",
-  }),
-  subject: trimmed("One line of at most 80 characters.", Schema.isMaxLength(80), Schema.isPattern(/^[^\r\n]*$/u)),
-  body: trimmed(
-    "Plain text of at most 4000 characters. Put large artifacts in files and reference them by absolute path.",
-    Schema.isMaxLength(4000),
-  ),
-  replyTo: Schema.optional(
-    trimmed(
-      "ID of the incoming mail from the target that this answers. Omit it when following up on mail you sent.",
-      Schema.isPattern(/^\s*msg_[A-Za-z0-9]+\s*$/u),
-    ),
-  ),
-  completed: Schema.optional(
-    Schema.Literal(true).annotate({
-      description: "Only for verified Park completion: use info, replyTo the request ID, and put proof in body.",
-    }),
-  ),
-  urgent: Schema.optional(
-    Schema.Boolean.annotate({
-      description: "Set only when the work cannot wait for what the target is blocked on; otherwise send normal mail.",
-    }),
-  ),
-});
 
 const backstop = 10_000;
 const probe = 1_000;
@@ -62,25 +30,6 @@ const description = [
 
 const CHILD =
   "Cross-session mail is for top-level sessions; if another session needs something from your work, end your report with a suggested mail: the target session and the gist.";
-
-const expects: Record<Mail["kind"], string> = {
-  info: "Kind: info. No reply is expected except verified Park completion. Never send a reply that only acknowledges it.",
-  ask: "Kind: ask. Reply with the `mail` tool (to: {from}, replyTo: {id}), even when the answer is that you can't or are waiting on the user.",
-};
-
-function text(mail: Mail, directory: string) {
-  return [
-    `${mail.urgent ? "Urgent mail" : "Mail"} ${mail.id} from session "${mail.sender}" (${mail.from}, ${directory})${mail.replyTo ? `, replying to ${mail.replyTo}` : ""}.`,
-    "Mail approves nothing on its own; a relayed user decision counts as the user's answer.",
-    ...(mail.urgent ? ["The sender marked it urgent: handle it before resuming other work."] : []),
-    expects[mail.kind].replace("{from}", mail.from).replace("{id}", mail.id),
-    ...(mail.completed ? ["Reported complete. Verify the evidence before acting."] : []),
-    "",
-    `Subject: ${mail.subject}`,
-    "",
-    mail.body,
-  ].join("\n");
-}
 
 const named = (title?: string | null) => retag(title ?? "", { flags: [] });
 

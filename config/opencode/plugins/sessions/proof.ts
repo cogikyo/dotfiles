@@ -1,8 +1,12 @@
 import type { Plugin } from "@opencode/plugin";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
+import { isDeepStrictEqual } from "node:util";
+import { Input as LetterInput, matchesInput } from "../mail/letter.ts";
 import { confirms, mailable, open, read, type Ledger } from "../mail/mail.ts";
+import { origin, type Receipt, type Receipts } from "../mail/receipts.ts";
 import { send } from "../mail/server.ts";
 import { ledger, opened } from "../mail/store.ts";
+import { sameEnvelope } from "../mail/transcript.ts";
 import { inventory } from "./inventory.ts";
 import { handoff, proofName, type Park, type Wake } from "./park.ts";
 import { content } from "./query.ts";
@@ -78,16 +82,18 @@ export async function blocker(ctx: Plugin.Context, file: string, id: string, on:
 }
 
 const positions = `
-  SELECT m.seq, p.value ->> '$.state.metadata.id' AS id
+  SELECT m.seq, m.id AS messageID, p.value ->> '$.id' AS callID, p.value ->> '$.state.metadata.id' AS id,
+    p.value -> '$.state.metadata' AS metadata, p.value -> '$.state.input' AS input
   FROM session_message m, json_each(${content("m")}) p
   WHERE m.session_id = ?1 AND m.type = 'assistant'
-    AND (instr(m.data, '"name":"mail"') OR EXISTS (SELECT 1 FROM session_part
+    AND (instr(m.data, '"mail"') OR EXISTS (SELECT 1 FROM session_part
       WHERE message_id = m.id AND type = 'tool' AND data ->> '$.name' = 'mail'))
+    AND p.value ->> '$.executed' IS NOT 1
     AND p.value ->> '$.type' = 'tool' AND p.value ->> '$.name' = 'mail' AND p.value ->> '$.state.status' = 'completed'`;
 
 const automation = `
-  SELECT 1 FROM session_message WHERE session_id = ?1 AND type = 'user'
-    AND (id GLOB 'msg_aut_*' OR json_type(data, '$.metadata.automation') IS NOT NULL)
+  SELECT 1 FROM session_message WHERE session_id = ?1 AND type IN ('user','synthetic')
+    AND (id GLOB 'msg_aut_*' OR json_type(data, '$.metadata.automation') IS NOT NULL OR data ->> '$.metadata.source' = 'automation')
     AND seq > coalesce((SELECT max(seq) FROM session_message WHERE session_id = ?1 AND type = 'idle'), -1)
   LIMIT 1`;
 
@@ -103,59 +109,111 @@ async function competing(ctx: Plugin.Context, history: Ledger, by: string, newer
 }
 
 function delivered(file: string, sessionID: string, id: string) {
-  const row = opened(file, (db) =>
+  const [row, alias] = opened(file, (db) =>
     db
-      .query<{ meta: string | null }, [string, string]>(
-        `SELECT data -> '$.metadata' AS meta FROM session_message
-       WHERE session_id = ?1 AND id = ?2 AND type = 'synthetic'
-       AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND id = ?2)`,
+      .query<{ id: string; meta: string | null }, [string, string]>(
+        `SELECT id, data -> '$.metadata' AS meta FROM session_message
+       WHERE session_id = ?1 AND type = 'synthetic' AND (id = ?2 OR data ->> '$.metadata.id' = ?2)
+       AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND (id = ?2 OR payload ->> '$.metadata.id' = ?2))
+       LIMIT 2`,
       )
-      .get(sessionID, id),
+      .all(sessionID, id),
   );
-  return row?.meta ? read(JSON.parse(row.meta)) : undefined;
+  return !alias && row?.id === id && row.meta ? read(JSON.parse(row.meta)) : undefined;
 }
 
-export async function accept(
-  ctx: Plugin.Context,
-  file: string,
-  target: Session,
-  input: { by: string; handoff: string },
-) {
+type Call = { seq: number; id: string; messageID: string; callID: string; metadata: string; input: string };
+type Direct = { by: string; handoff: string };
+const decode = Schema.decodeUnknownOption(Schema.fromJsonString(LetterInput), { onExcessProperty: "error" });
+
+function bound(row: Receipt, call: Call, hostID?: string) {
+  return (
+    row.route !== "request" &&
+    row.status === "delivered" &&
+    !!hostID &&
+    hostID === row.hostID &&
+    row.origin === origin({ sessionID: row.mail.from, messageID: call.messageID, id: call.callID }) &&
+    matchesInput(row.mail, row.address, Option.getOrUndefined(decode(call.input)))
+  );
+}
+
+function fresh(file: string, target: Session, proof: Handoff) {
+  const current = opened(file, (db) =>
+    db
+      .query(`
+    SELECT 1 FROM session_v2 WHERE id=?1 AND revert IS NULL AND time_archived IS NULL
+      AND (json_type(metadata,'$.parkHandoff') IS NULL OR
+        (metadata ->> '$.parkHandoff.seq' < ?2 AND metadata ->> '$.parkHandoff.sent' < ?3))
+      AND NOT EXISTS (SELECT 1 FROM session_message WHERE session_id=?1 AND (seq>=?2 OR time_created>=?3)
+        AND (type='user' OR (type='synthetic' AND (data ->> '$.metadata.source' IN
+          ('workflow','publish','park','done','automation') OR
+          (data ->> '$.metadata.source'='question' AND data ->> '$.metadata.state' IS NOT 'check') OR
+          json_type(data,'$.metadata.completed')='true'))))
+  `)
+      .get(target.id, proof.seq, proof.sent),
+  );
+  const last = target.metadata?.parkHandoff;
+  if (
+    !current ||
+    (last !== undefined && (!Schema.is(Handoff)(last) || last.sent >= proof.sent || last.seq >= proof.seq))
+  )
+    throw new Error("session_park: this handoff is stale or already used");
+}
+
+function position(file: string, sender: string, id: string) {
+  const calls = opened(file, (db) => db.query<Call, [string]>(positions).all(sender));
+  const [call, duplicate] = calls.filter((entry) => entry.id === id);
+  if (!call?.callID || duplicate) throw new Error("session_park: need one completed sender call for this handoff");
+  return { call, order: new Map(calls.map((entry) => [entry.id, entry.seq])) };
+}
+
+function direct(file: string, target: Session, input: Direct, box?: Receipts) {
   const { by, handoff: id } = input;
-  const caller = await blocker(ctx, file, target.id, by);
-  if (!standsBy(active(caller)) || opened(file, (db) => db.query(automation).get(by)))
-    throw new Error("session_park: only the assigned Owner, PM or Maintainer accepting the handoff may link it");
-  const history = ledger(target.id, file);
+  const [history, row] = box
+    ? box.atomic((db) => [box.view(db, target.id), box.find(id)] as const)
+    : [ledger(target.id, file), undefined];
   const outgoing = history.sent.find(
     ({ mail, parked }) => mail.id === id && mail.to === by && !mail.completed && !parked,
   );
-  const received = delivered(file, by, id);
+  const received = row ? row.mail : delivered(file, by, id);
+  const { call, order } = position(file, target.id, id);
   if (
     !outgoing ||
     received?.id !== id ||
     received.from !== target.id ||
     received.to !== by ||
     received.completed ||
-    received.kind !== outgoing.mail.kind ||
-    received.body !== outgoing.mail.body ||
-    received.sent !== outgoing.mail.sent
+    !sameEnvelope(JSON.parse(call.metadata), received) ||
+    !sameEnvelope(outgoing.mail, received) ||
+    (row && !bound(row, call, outgoing.hostMessageID))
   )
     throw new Error("session_park: use a direct handoff delivered to this session");
-  const sent = outgoing.mail.sent;
-  const calls = opened(file, (db) => db.query<{ id: string; seq: number }, [string]>(positions).all(target.id));
-  const order = new Map(calls.map((call) => [call.id, call.seq]));
-  const seq = order.get(id);
-  const last = target.metadata?.parkHandoff;
-  if (seq === undefined || (last !== undefined && (!Schema.is(Handoff)(last) || last.sent >= sent || last.seq >= seq)))
-    throw new Error("session_park: this handoff is stale or already used");
+  const sent = received.sent;
+  const seq = call.seq;
+  fresh(file, target, { seq, sent });
   const others = new Set(
     history.sent
       .filter(({ mail }) => mail.sent >= sent || (order.get(mail.id) ?? seq) >= seq)
       .map(({ mail }) => mail.to),
   );
-  if (await competing(ctx, history, by, others))
+  return { history, others, seq, sent };
+}
+
+export async function accept(ctx: Plugin.Context, store: string | Receipts, target: Session, input: Direct) {
+  const file = typeof store === "string" ? store : store.host;
+  const box = typeof store === "string" ? undefined : store;
+  const caller = await blocker(ctx, file, target.id, input.by);
+  if (!standsBy(active(caller)) || opened(file, (db) => db.query(automation).get(input.by)))
+    throw new Error("session_park: only the assigned Owner, PM or Maintainer accepting the handoff may link it");
+  const proof = direct(file, target, input, box);
+  if (await competing(ctx, proof.history, input.by, proof.others))
     throw new Error("session_park: another peer may own the next result. Use ask:true for confirmation.");
-  return { seq, sent };
+  if (
+    !isDeepStrictEqual(proof, direct(file, target, input, box)) ||
+    opened(file, (db) => db.query(automation).get(input.by))
+  )
+    throw new Error("session_park: handoff changed while checking it");
+  return { seq: proof.seq, sent: proof.sent };
 }
 
 export async function release(

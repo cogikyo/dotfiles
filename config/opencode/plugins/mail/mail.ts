@@ -30,7 +30,14 @@ export const Mail = Schema.Struct({
 export type Mail = typeof Mail.Type;
 export type Kind = Mail["kind"];
 
-export const Letter = Schema.Struct({ mail: Mail, parked: Schema.Boolean, delivered: Schema.optional(Schema.Number) });
+export const Status = Schema.Literals(["pending", "step", "waking", "queued", "delivered", "ambiguous"]);
+export const Letter = Schema.Struct({
+  mail: Mail,
+  parked: Schema.Boolean,
+  delivered: Schema.optional(Schema.Number),
+  hostMessageID: Schema.optional(Schema.String),
+  status: Schema.optional(Status),
+});
 export type Letter = typeof Letter.Type;
 
 export const Ledger = Schema.Struct({
@@ -41,7 +48,7 @@ export const Ledger = Schema.Struct({
 export type Ledger = typeof Ledger.Type;
 
 export type State = "unread" | "owed" | "waiting" | "asked";
-export type Open = { state: State; mail: Mail; peer: string; name: string };
+export type Open = { state: State; mail: Mail; peer: string; name: string; hostMessageID?: string };
 
 export const plain = (session: Parameters<typeof title>[0]) => retag(title(session), { flags: [] });
 
@@ -71,30 +78,32 @@ export function confirms(
 }
 
 export function open({ received, sent, unreachable }: Ledger): Open[] {
-  const known = new Map([...received, ...sent].map(({ mail }) => [mail.id, mail]));
-  // One reply often answers a run of asks, so replying to an ask also settles the same sender's earlier asks.
-  const answered = (replies: readonly Letter[], ask: Mail) =>
+  const known = new Map([...received, ...sent].map((letter) => [letter.mail.id, letter]));
+  const answered = (replies: readonly Letter[], { mail: ask, status }: Letter) =>
     replies.some(({ mail }) => {
       const target = mail.replyTo === undefined ? undefined : known.get(mail.replyTo);
       return (
         mail.from === ask.to &&
         mail.to === ask.from &&
-        target?.kind === "ask" &&
-        target.from === ask.from &&
-        (target.id === ask.id || target.sent > ask.sent)
+        target?.mail.kind === "ask" &&
+        target.mail.from === ask.from &&
+        target.mail.to === ask.to &&
+        (target.mail.id === ask.id || (!status && !target.status && target.mail.sent > ask.sent))
       );
     });
-  const pending = (ask: Mail, peer: string, replies: readonly Letter[]) =>
-    ask.kind === "ask" && !unreachable.includes(peer) && !answered(replies, ask);
-  const inbound = received.flatMap(({ mail, parked }): Open[] => {
-    const item = { mail, peer: mail.from, name: mail.sender };
-    if (parked) return [{ ...item, state: "unread" }];
-    return pending(mail, mail.from, sent) ? [{ ...item, state: "owed" }] : [];
+  const pending = (ask: Letter, peer: string, replies: readonly Letter[]) =>
+    ask.mail.kind === "ask" && !unreachable.includes(peer) && !answered(replies, ask);
+  const inbound = received.flatMap((letter): Open[] => {
+    const { mail, hostMessageID } = letter;
+    const item = { mail, hostMessageID, peer: mail.from, name: mail.sender };
+    if (letter.parked) return [{ ...item, state: "unread" }];
+    return pending(letter, mail.from, sent) ? [{ ...item, state: "owed" }] : [];
   });
-  const outbound = sent.flatMap(({ mail, parked }): Open[] => {
-    const item = { mail, peer: mail.to, name: mail.recipient };
-    if (parked) return [{ ...item, state: "waiting" }];
-    return pending(mail, mail.to, received) ? [{ ...item, state: "asked" }] : [];
+  const outbound = sent.flatMap((letter): Open[] => {
+    const { mail, hostMessageID } = letter;
+    const item = { mail, hostMessageID, peer: mail.to, name: mail.recipient };
+    if (letter.parked) return [{ ...item, state: "waiting" }];
+    return pending(letter, mail.to, received) ? [{ ...item, state: "asked" }] : [];
   });
   return [...inbound, ...outbound].toSorted((a, b) => b.mail.sent - a.mail.sent);
 }

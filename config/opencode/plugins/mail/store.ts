@@ -30,11 +30,13 @@ export function opened<T>(file: string, run: (db: Database) => T) {
 const received = `
   SELECT json_extract(data, '$.metadata') AS meta, 0 AS parked, time_created AS delivered FROM session_message
   WHERE session_id = ?1 AND type = 'synthetic' AND json_extract(data, '$.metadata.source') = ?2
+    AND json_extract(data, '$.metadata.id') = id AND json_type(data, '$.metadata.intake') IS NULL
     AND json_extract(data, '$.metadata.to') = ?1
     AND EXISTS (SELECT 1 FROM session_v2 WHERE id = json_extract(data, '$.metadata.from'))
   UNION ALL
   SELECT json_extract(payload, '$.metadata'), 1, NULL FROM session_inbox
-  WHERE session_id = ?1 AND type = 'synthetic' AND json_extract(payload, '$.metadata.source') = ?2`;
+  WHERE session_id = ?1 AND type = 'synthetic' AND json_extract(payload, '$.metadata.source') = ?2
+    AND json_extract(payload, '$.metadata.id') = id AND json_type(payload, '$.metadata.intake') IS NULL`;
 
 const sent = `
   WITH calls AS (
@@ -48,10 +50,12 @@ const sent = `
     WHERE session_id = ?1 AND type = 'tool' AND instr(data, '"name":"' || ?2 || '"') > 0
       AND json_extract(data, '$.name') = ?2 AND json_extract(data, '$.state.status') = 'completed'
   )
-  SELECT meta, EXISTS (SELECT 1 FROM session_inbox WHERE id = json_extract(meta, '$.id')) AS parked FROM calls
+  SELECT meta, EXISTS (SELECT 1 FROM session_inbox WHERE id = json_extract(meta, '$.id')
+    AND session_id = meta ->> '$.to' AND json_type(payload, '$.metadata.intake') IS NULL) AS parked FROM calls
   WHERE json_extract(meta, '$.from') = ?1
     AND EXISTS (SELECT 1 FROM session_v2 WHERE id = json_extract(meta, '$.to'))
-    AND (parked OR EXISTS (SELECT 1 FROM session_message WHERE id = json_extract(meta, '$.id')))`;
+    AND (parked OR EXISTS (SELECT 1 FROM session_message WHERE id = json_extract(meta, '$.id')
+      AND session_id = meta ->> '$.to' AND type = 'synthetic' AND json_type(data, '$.metadata.intake') IS NULL))`;
 
 const parked = `
   SELECT DISTINCT session_id AS id FROM session_inbox
@@ -121,15 +125,16 @@ const letters = (rows: Row[]): Letter[] =>
       : [];
   });
 
-export const ledger = (sessionID: string, file: string): Ledger =>
-  opened(file, (db) => {
-    const inbound = letters(db.query<Row, [string, string]>(received).all(sessionID, source));
-    const outbound = letters(db.query<Row, [string, string]>(sent).all(sessionID, source));
-    const ids = [...new Set([...inbound.map(({ mail }) => mail.from), ...outbound.map(({ mail }) => mail.to)])];
-    const found = db.query<Session, [string]>(peers).all(JSON.stringify(ids));
-    const reachable = new Set(found.filter(mailable).map((session) => session.id));
-    return { received: inbound, sent: outbound, unreachable: ids.filter((id) => !reachable.has(id)) };
-  });
+export function history(sessionID: string, db: Database): Ledger {
+  const inbound = letters(db.query<Row, [string, string]>(received).all(sessionID, source));
+  const outbound = letters(db.query<Row, [string, string]>(sent).all(sessionID, source));
+  const ids = [...new Set([...inbound.map(({ mail }) => mail.from), ...outbound.map(({ mail }) => mail.to)])];
+  const found = db.query<Session, [string]>(peers).all(JSON.stringify(ids));
+  const reachable = new Set(found.filter(mailable).map((session) => session.id));
+  return { received: inbound, sent: outbound, unreachable: ids.filter((id) => !reachable.has(id)) };
+}
+
+export const ledger = (sessionID: string, file: string) => opened(file, (db) => history(sessionID, db));
 
 export const inboxes = (file: string) =>
   opened(file, (db) =>

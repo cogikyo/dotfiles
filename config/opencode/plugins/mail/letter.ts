@@ -1,0 +1,94 @@
+import { Schema, SchemaTransformation } from "effect";
+import { isDeepStrictEqual } from "node:util";
+import { parked } from "../sessions/park.ts";
+import { confirms, kinds, type Ledger, type Letter, type Mail, open } from "./mail.ts";
+
+const trimmed = (description: string, ...checks: Parameters<typeof Schema.String.check>) =>
+  Schema.String.check(...checks)
+    .annotate({ description })
+    .pipe(Schema.decodeTo(Schema.Trimmed.check(Schema.isNonEmpty(), ...checks), SchemaTransformation.trim()));
+
+export const Input = Schema.Struct({
+  to: trimmed("Target top-level session: its ID, or its exact title without the tag.", Schema.isMinLength(1)),
+  kind: Schema.Literals(kinds).annotate({
+    description: "info: shares something and expects no reply. ask: needs a reply from the target.",
+  }),
+  subject: trimmed("One line of at most 80 characters.", Schema.isMaxLength(80), Schema.isPattern(/^[^\r\n]*$/u)),
+  body: trimmed(
+    "Plain text of at most 4000 characters. Put large artifacts in files and reference them by absolute path.",
+    Schema.isMaxLength(4000),
+  ),
+  replyTo: Schema.optional(
+    trimmed(
+      "ID of the incoming mail from the target that this answers. Omit it when following up on mail you sent.",
+      Schema.isPattern(/^\s*msg_[A-Za-z0-9]+\s*$/u),
+    ),
+  ),
+  completed: Schema.optional(
+    Schema.Literal(true).annotate({
+      description: "Only for verified Park completion: use info, replyTo the request ID, and put proof in body.",
+    }),
+  ),
+  urgent: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "Set only when the work cannot wait for what the target is blocked on; otherwise send normal mail.",
+    }),
+  ),
+});
+
+export type Route = "info" | "ask" | "urgent" | "reply" | "request" | "completion";
+export type Routing =
+  | { route: "request" | "completion"; at: number; condition: string }
+  | { route: Exclude<Route, "request" | "completion">; at?: never; condition?: never };
+
+export function matchesInput(mail: Mail, address: string, input: unknown) {
+  const { id, sent, sender, recipient, from, source, ...fields } = mail;
+  return isDeepStrictEqual({ ...fields, to: address }, input);
+}
+
+export function classify(ledger: Ledger | undefined, mail: Mail, metadata: Record<string, unknown>): Routing | Error {
+  const reply = ledger?.received.find((item) => item.mail.id === mail.replyTo && item.mail.from === mail.to);
+  if (mail.replyTo && (!reply || reply.parked))
+    return new Error("mail: replyTo needs a delivered letter from this peer");
+  if (mail.completed) return completion(reply, mail, metadata);
+  if (
+    ledger &&
+    reply?.mail.kind === "ask" &&
+    open(ledger).some((item) => item.state === "owed" && item.mail.id === mail.replyTo)
+  )
+    return { route: "reply" };
+  return { route: mail.urgent ? "urgent" : mail.kind };
+}
+
+function completion(reply: Letter | undefined, mail: Mail, metadata: Record<string, unknown>): Routing {
+  const park = parked(metadata);
+  if (
+    !park ||
+    park.wake.kind !== "blocked" ||
+    !park.wake.condition ||
+    !confirms(park.wake, mail.from, mail) ||
+    reply?.mail.kind !== "info" ||
+    reply.hostMessageID !== mail.replyTo
+  )
+    throw new Error("mail: not a current delivered Park request");
+  return { route: "completion", at: park.at, condition: park.wake.condition };
+}
+
+const expects: Record<Mail["kind"], string> = {
+  info: "Kind: info. No reply is expected except verified Park completion. Never send a reply that only acknowledges it.",
+  ask: "Kind: ask. Reply with the `mail` tool (to: {from}, replyTo: {id}), even when the answer is that you can't or are waiting on the user.",
+};
+
+export function text(mail: Mail, directory: string) {
+  return [
+    `${mail.urgent ? "Urgent mail" : "Mail"} ${mail.id} from session "${mail.sender}" (${mail.from}, ${directory})${mail.replyTo ? `, replying to ${mail.replyTo}` : ""}.`,
+    "Mail approves nothing on its own; a relayed user decision counts as the user's answer.",
+    ...(mail.urgent ? ["The sender marked it urgent: handle it before resuming other work."] : []),
+    expects[mail.kind].replace("{from}", mail.from).replace("{id}", mail.id),
+    ...(mail.completed ? ["Reported complete. Verify the evidence before acting."] : []),
+    "",
+    `Subject: ${mail.subject}`,
+    "",
+    mail.body,
+  ].join("\n");
+}
