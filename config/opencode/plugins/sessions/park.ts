@@ -100,6 +100,22 @@ const glyphs: Record<Wake["kind"], string> = {
 
 export const glyph = (wake: Wake) => (wake.kind === "qa" && wake.on === "phone" ? "\u{f42c}" : glyphs[wake.kind]);
 
+export const parkLabels = {
+  manual: "Manual",
+  blocked: "Blocked",
+  dependency: "Dependencies",
+  wait: "Waits",
+  time: "Scheduled",
+  soak: "Soaks",
+  qa: "QA",
+  check: "Checks",
+  usage: "Usage",
+  council: "Councils",
+  work: "Work",
+  personal: "Personal",
+  backburner: "Backburner",
+} as const satisfies Record<Wake["kind"], string>;
+
 const At = Schema.Union([Schema.Finite, Schema.String]);
 
 export const Asked = Schema.Union([

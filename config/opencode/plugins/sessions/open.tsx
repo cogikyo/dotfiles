@@ -14,6 +14,7 @@ import {
   limited,
   located,
   order,
+  parkedRows,
   projectName,
   requestMarks,
   rows,
@@ -354,6 +355,15 @@ export async function open(picker: Picker, kind: Kind) {
               const mark = flow && `workflow ${flow.done}/${flow.total}`;
               return option(category, session, { age, ageWidth, footerColor, mark });
             });
+          }
+          if (group === "Parked") {
+            return parkedRows(members, by).map(({ category, session }) =>
+              option(category, session, {
+                ...parkNote(group, session),
+                age: timeAgo(session.time.updated, now),
+                ageWidth,
+              }),
+            );
           }
           const ranked = order(members, by);
           const listed =

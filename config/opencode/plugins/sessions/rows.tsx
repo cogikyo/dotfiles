@@ -9,6 +9,7 @@ import { api } from "../mail/rpc.ts";
 import { colors, pressure, roles } from "../statusline/palette.ts";
 import { mix } from "../statusline/working.tsx";
 import { summary, type Detail } from "./park-detail.ts";
+import { parked, parkLabels } from "./park.ts";
 import { formKind, lead, tally, variants, type Attention, type pending, type Kind as RequestKind } from "./pending.ts";
 import { roleColors } from "./role.tsx";
 import { icon, kind as roleKind, recover, roles as kinds } from "./roles.ts";
@@ -293,6 +294,16 @@ export function idle(list: Session[], rank: Rank, now: number) {
       return { category, session, age: timeAgo(since, now), footerColor: pressure(now - since, ages) };
     });
   });
+}
+
+export function parkedRows(list: Session[], rank: Rank) {
+  const byKind = Map.groupBy<string | undefined, Session>(
+    order(list, rank),
+    (session) => parked(session.metadata)?.wake.kind,
+  );
+  return Object.entries(parkLabels).flatMap(([wake, label]) =>
+    (byKind.get(wake) ?? []).map((session) => ({ category: `Parked · ${label}`, session })),
+  );
 }
 
 function sync(ids: string[], read: (id: string) => Promise<unknown>) {
