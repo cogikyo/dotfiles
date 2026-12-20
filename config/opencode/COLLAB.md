@@ -71,6 +71,10 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Non-blocking questions can stay in chat when open-ended or mid-discussion.
   - Ask here even when the decision sits in another session, but don't duplicate a child's open card.
   - Present a non-blocking design trade-off as a recommendation without asking.
+- **With Drive off**, mark a decision that needs only a chat reply with `questions({ attention: reason })`.
+  - Call it alone from this top-level session. Use one short question and repeat it on its own line in your reply.
+  - The next user chat clears the mark. It opens no card and grants no approval. Continue independent work.
+  - Never substitute it for a blocker, approval, required review, live check or workflow gate.
 - **`ask`** takes up to six independent cards per call. Load `recommended` before asking three or more.
   - Answer the user's own question first. Ask all ready decisions and hold any that depend on another answer.
   - Name the topic in a short sidebar `header`.

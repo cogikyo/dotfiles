@@ -1,5 +1,6 @@
 import type { Rpc } from "@opencode/schema/rpc";
 import { Effect, Schema } from "effect";
+import { Reason } from "../sessions/attention.ts";
 import { answer, close, order, previewLost, previewRow, reopen } from "./ledger.ts";
 import { api, Ask, caps, Choices, Prose, QuestionID, refusals, Row, State, Text } from "./rpc.ts";
 import { DAY, type Call, type Service, type Settled, type Viewed } from "./service.ts";
@@ -32,6 +33,12 @@ export const Input = Schema.Struct({
     }),
   ),
   read: Schema.optionalKey(QuestionID.annotate({ description: "Show one question in full, with answer images." })),
+  attention: Schema.optionalKey(
+    Reason.annotate({
+      description:
+        "With Drive off, call alone to mark this top-level session for a decision needing only a chat reply. Give one short question (≤120 characters). No card, wait or approval. Never for blockers, required reviews, live checks or gates. The next user chat clears it.",
+    }),
+  ),
 });
 type Input = typeof Input.Type;
 
@@ -99,7 +106,7 @@ function validateAsks(asks: NonNullable<Input["ask"]>) {
   );
 }
 
-export function tool(core: Service) {
+export function tool(core: Service, mark: (call: Call, reason: string) => Promise<void>) {
   const root = async (sessionID: string) => (await core.lineage(sessionID)).at(-1) ?? sessionID;
 
   const visible = async (id: string, caller: string): Promise<Viewed> => {
@@ -146,8 +153,14 @@ export function tool(core: Service) {
 
   const run = async (input: Input, call: Call) => {
     const caller = call.sessionID;
-    const ops = (["ask", "answer", "close", "list", "read"] as const).filter((key) => input[key] !== undefined);
-    if (ops.length > 1) throw new Error("questions: pass one of ask, answer, close, list or read per call");
+    const ops = (["ask", "answer", "close", "list", "read", "attention"] as const).filter(
+      (key) => input[key] !== undefined,
+    );
+    if (ops.length > 1) throw new Error("questions: pass one of ask, answer, close, list, read or attention per call");
+    if (input.attention !== undefined) {
+      await mark(call, input.attention);
+      return "Marked for a chat reply. Ask that exact question on its own line in your reply. Continue independent work. This grants no approval.";
+    }
     if (input.ask) return ask(input.ask, call);
     if (input.answer) {
       const given = input.answer;

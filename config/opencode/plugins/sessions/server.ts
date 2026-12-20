@@ -15,6 +15,7 @@ import { applyDefault, modelChanged, newRole } from "./defaults.ts";
 import { opener } from "./handoff.ts";
 import { waits } from "./inventory.ts";
 import { Resolution, Resolve, resolve } from "./issues.ts";
+import { marked, writeMark, type Admission } from "./marks.ts";
 import { catalog, models, select, setModel } from "./model.ts";
 import { Asked, kinds, line, Park, parked, proofName, waitAlarm } from "./park.ts";
 import { release, settling } from "./proof.ts";
@@ -694,14 +695,26 @@ export default Plugin.define({
         if (reason === "stop") return parking.stop(session);
         await parking.clear(session, reason);
       }).catch(fail);
+    const reconcile = (sessionID: string, event?: Admission) =>
+      writeMark(
+        store,
+        sessionID,
+        {
+          get: () => ctx.session.get({ sessionID }),
+          update: (metadata) => ctx.session.update({ sessionID, metadata }),
+        },
+        event,
+      ).catch(fail);
     void (async () => {
       for await (const event of ctx.event.subscribe({
         types: [
           ...events,
           "session.inbox.enqueued",
+          "session.created",
           "session.model.selected",
           "session.forked",
           "session.revert.staged",
+          "session.revert.committed",
           "session.archived",
           "session.renamed",
           ...terminal,
@@ -709,19 +722,28 @@ export default Plugin.define({
         signal: controller.signal,
       })) {
         asks.receive(event);
-        if (offerEvent(event)) continue;
         if (
           event.location &&
           (event.location.directory !== ctx.location.directory ||
             event.location.workspaceID !== ctx.location.workspaceID)
         )
           continue;
+        if (event.type === "session.metadata.updated" || event.type === "session.created") {
+          if (event.data.metadata?.attention !== undefined) void reconcile(event.data.sessionID);
+          continue;
+        }
+        if (offerEvent(event)) continue;
+        if (event.type === "session.revert.committed") {
+          void reconcile(event.data.sessionID);
+          continue;
+        }
         if (event.type === "session.model.selected") {
           const { sessionID } = event.data;
           void serial(sessionID, async () => modelChanged(ctx, await ctx.session.get({ sessionID }))).catch(fail);
           continue;
         }
         if (event.type === "session.forked") {
+          void reconcile(event.data.sessionID);
           void unpark(event.data.sessionID, { fork: true });
           continue;
         }
@@ -730,6 +752,7 @@ export default Plugin.define({
           event.type === "session.archived" ||
           event.type === "session.renamed"
         ) {
+          void reconcile(event.data.sessionID);
           if (event.type !== "session.renamed" || tag(event.data.title)?.state)
             void unpark(event.data.sessionID, "stop");
           continue;
@@ -741,6 +764,12 @@ export default Plugin.define({
           continue;
         }
         const { sessionID, item } = event.data;
+        if (item.type === "user" && event.durable)
+          void reconcile(sessionID, {
+            id: event.data.inboxID,
+            seq: event.durable.seq,
+            metadata: item.payload.metadata,
+          });
         if (item.type === "user" && !item.payload.metadata?.automation && !item.payload.metadata?.sessionOrigin)
           void unpark(sessionID, { user: event.data.inboxID });
         if (item.type !== "synthetic") continue;
@@ -754,6 +783,7 @@ export default Plugin.define({
       }
     })().catch(fail);
     asks.start();
+    if (ctx.location) for (const { id } of marked(store, ctx.location)) void reconcile(id);
     return () => {
       controller.abort();
       asks.close();

@@ -1,6 +1,7 @@
 import type { Plugin } from "@opencode/plugin/tui";
 import { RGBA, TextAttributes } from "@opentui/core";
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { attention } from "../sessions/attention.ts";
 import { mix } from "../statusline/working.tsx";
 import type { Group, LiveStore } from "./live.ts";
 import type { Row } from "./rpc.ts";
@@ -204,11 +205,12 @@ export function approvalLabel(row: Row) {
 
 export function SidebarQuestions(props: { context: Context; store: LiveStore; sessionID: string }) {
   const open = createMemo(() => props.store.open(props.sessionID));
+  const chat = createMemo(() => attention(props.context.data.session.get(props.sessionID)));
   const groups = createMemo(() => props.store.groups(props.sessionID));
   const theme = () => props.context.theme;
 
   return (
-    <Show when={open().length}>
+    <Show when={open().length || chat()}>
       <box flexDirection="column" flexShrink={0}>
         <Show when={open().length > 1}>
           <box flexDirection="row" gap={1}>
@@ -225,6 +227,14 @@ export function SidebarQuestions(props: { context: Context; store: LiveStore; se
             <SidebarGroup context={props.context} store={props.store} sessionID={props.sessionID} group={group} />
           )}
         </For>
+        <Show when={chat()}>
+          {(mark) => (
+            <text fg={theme().text.base} wrapMode="word">
+              <span style={{ fg: ink(theme()) }}>Chat: </span>
+              {mark().reason}
+            </text>
+          )}
+        </Show>
       </box>
     </Show>
   );

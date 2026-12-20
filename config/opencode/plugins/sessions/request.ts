@@ -191,7 +191,9 @@ export function requests(ctx: Plugin.Context, store: string, asks: ReturnType<ty
         return { route: "proposed" } satisfies Routed;
       }
       const text = picker + JSON.stringify({ kind: input.kind, detail: input.detail, note: input.note });
-      await admit(id, () => ctx.session.prompt({ sessionID, id, text, delivery: "queue" }));
+      await admit(id, () =>
+        ctx.session.prompt({ sessionID, id, text, delivery: "queue", metadata: { parkMenu: true } }),
+      );
       return { route: "queued", messageID: id } satisfies Routed;
     });
   };

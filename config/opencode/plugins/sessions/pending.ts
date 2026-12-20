@@ -9,7 +9,6 @@ export type Kind = (typeof kinds)[number];
 export type Attention = { readonly counts: Partial<Record<Kind, number>>; readonly variants: readonly string[] };
 type Channel = "form" | "permission";
 type Owner = { sessionID: string; channel: Channel; kind: Kind; variants: readonly string[]; directory?: string };
-type LedgerOwner = { readonly sessionID: string; readonly root: string };
 type Requests = Map<string, Owner>;
 type Ref = {
   readonly id: string;
@@ -123,8 +122,8 @@ function settleScan(scan: Scan, sessionID: string) {
   }
 }
 
-function watchLedger({ client, data }: Context, loading: Promise<void>) {
-  const [owners, setOwners] = createSignal<readonly LedgerOwner[]>();
+export function watchLedger({ client, data }: Context, loading: Promise<void>) {
+  const [counts, setCounts] = createSignal(new Map<string, number>());
   let controller: AbortController | undefined;
 
   const load = async (): Promise<void> => {
@@ -140,38 +139,45 @@ function watchLedger({ client, data }: Context, loading: Promise<void>) {
         loading,
       ]);
       if (current.signal.aborted || !result) return;
-      setOwners(
-        result.questions
-          .filter(needsAttention)
-          .map((row) => ({ sessionID: row.asker, root: row.root ?? data.session.root(row.asker) })),
-      );
+      const next = new Map<string, number>();
+      for (const row of result.questions) {
+        if (!needsAttention(row)) continue;
+        const root = row.root ?? data.session.root(row.asker);
+        next.set(root, (next.get(root) ?? 0) + 1);
+      }
+      setCounts(next);
     } finally {
       if (controller === current) controller = undefined;
     }
   };
 
-  return {
-    owners,
-    load,
-    stop() {
-      controller?.abort();
-    },
-  };
+  const refresh = () => void load();
+  const offs = [
+    data.on("server.connected", refresh),
+    data.on("plugin.updated", refresh),
+    client.rpc(questionApi).events.on("changed", refresh),
+  ];
+  refresh();
+  onCleanup(() => {
+    controller?.abort();
+    offs.forEach((off) => off());
+  });
+  return counts;
 }
 
 function combineRoots(
   known: Requests | null | undefined,
-  extra: readonly LedgerOwner[] | undefined,
+  extra: ReadonlyMap<string, number>,
   rootOf: (sessionID: string) => string,
 ) {
   if (known === undefined) return undefined;
-  if (known === null && !extra?.length) return null;
+  if (known === null && !extra.size) return null;
   const roots = new Map<string, Attention>();
   for (const owner of known?.values() ?? []) {
     const root = rootOf(owner.sessionID);
     roots.set(root, tally(roots.get(root), owner.kind, owner.variants));
   }
-  for (const { root } of extra ?? []) roots.set(root, tally(roots.get(root), "question"));
+  for (const [root, count] of extra) roots.set(root, tally(roots.get(root), "question", [], count));
   return roots;
 }
 
@@ -219,12 +225,7 @@ export function pending(context: Context, loading: Promise<void>) {
     if (!scan) void load();
   };
   const offs = [
-    data.on("server.connected", () => {
-      void load();
-      void ledger.load();
-    }),
-    data.on("plugin.updated", () => void ledger.load()),
-    client.rpc(questionApi).events.on("changed", () => void ledger.load()),
+    data.on("server.connected", () => void load()),
     data.on("form.created", (event) => change("form", event.data.form, true, event.location?.directory)),
     data.on("form.replied", (event) => change("form", event.data, false)),
     data.on("form.cancelled", (event) => change("form", event.data, false)),
@@ -238,11 +239,9 @@ export function pending(context: Context, loading: Promise<void>) {
     data.on("session.deleted", settle),
   ];
   void load();
-  void ledger.load();
   onCleanup(() => {
-    ledger.stop();
     scan?.controller.abort();
     offs.forEach((off) => off());
   });
-  return createMemo(() => combineRoots(requests(), ledger.owners(), (id) => data.session.root(id)));
+  return createMemo(() => combineRoots(requests(), ledger(), (id) => data.session.root(id)));
 }

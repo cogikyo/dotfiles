@@ -40,10 +40,10 @@ function fixture() {
   );
   db.run("CREATE TABLE session_inbox (session_id TEXT, id TEXT)");
   db.run(
-    "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, metadata TEXT, time_busy INTEGER, time_idle INTEGER)",
+    "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, metadata TEXT, time_busy INTEGER, time_idle INTEGER, workspace_id TEXT)",
   );
   const add = (id: string, metadata: object, parentID?: string) =>
-    db.run("INSERT INTO session_v2 VALUES (?1, ?2, ?3, 'Release Work', ?4, NULL, NULL)", [
+    db.run("INSERT INTO session_v2 VALUES (?1, ?2, ?3, 'Release Work', ?4, NULL, NULL, NULL)", [
       id,
       parentID ?? null,
       directory,

@@ -167,6 +167,19 @@ See [Byline](#byline) for transcript boxes and [Hyprd](#hyprd) for desktop notic
 
 ## Question
 
+### Decisions in chat
+
+With Drive off, call `questions({ attention: reason })` alone from the open top-level session for a decision that needs only a chat reply.
+Use one short question as the reason and ask it on its own line in the reply.
+Keep blockers, approvals, required reviews, live checks and workflow gates on their usual controls.
+The sidebar and **Waiting** in Open and Recent show the reason after any requests, without adding a card, request count, wait or alert.
+
+Sessions stores one `metadata.attention` with `root`, the calling assistant's `messageID` and `reason`, a trimmed line of at most 120 Unicode code points.
+The next user chat accepted in that root clears the mark, even when queued.
+Views, failed sends, card and form replies, Park menu picks, peer prompts, mail and automation leave it in place.
+Sessions checks the anchor and later input on startup and on changes. Children and forks ignore inherited marks.
+The idle check excuses only the matching question or an otherwise unexplained stop in that response.
+
 ### Question cards
 
 Use `questions` for ordinary decisions under [Asking](../COLLAB.md#asking).
@@ -1488,7 +1501,7 @@ The session acts within the actual scope of Cullyn's instruction, answer or Run,
 
 Open and Recent sort sessions without a tag state into groups; the first match wins:
 
-- **Waiting:** a pending Done, Publish or Park form, question or permission prompt in the session tree.
+- **Waiting:** a pending form, [qualifying question](#question-cards) or permission prompt in the tree, or a [chat decision](#decisions-in-chat) on the root.
 - **Running:** mid-turn, or with a child mid-turn.
 - **Waiting:** in Open only, a session parked for desktop QA (`qa · desk`) keeps its monitor icon and park search terms.
 - **Parked:** all other parks, including desktop QA in Recent. The wake icon and its color indicate the kind, and search matches `why`.
@@ -1497,7 +1510,7 @@ Open and Recent sort sessions without a tag state into groups; the first match w
 - **Idle:** updated less than 7 days ago; footers lead with "workflow 3/7" for an unfinished stored workflow.
 - **Stale:** updated 7 or more days ago; PM re-evaluates or respawns these by hand.
 
-Each Waiting row shows one decision mark in the gutter, the first of these the session tree holds:
+For requests, each Waiting row shows one decision mark in the gutter, the first of these the session tree holds:
 
 | Decision   | Mark                     | Label before the project |
 | ---------- | ------------------------ | ------------------------ |

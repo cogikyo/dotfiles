@@ -19,6 +19,7 @@ import {
 import * as store from "../mail/store.ts";
 import { handoff } from "../sessions/handoff.ts";
 import { frozen } from "../sessions/hold.ts";
+import { writeMark } from "../sessions/marks.ts";
 import { recover, standsBy } from "../sessions/roles.ts";
 import { fact, type Lane } from "../workflow/progress.ts";
 import { api as workflow } from "../workflow/rpc.ts";
@@ -55,6 +56,7 @@ const instructions = (hold: boolean) =>
     "- For a push, deploy or post that still needs the user's yes, call `publish` alone with the exact target and content and end the turn. Never use `question` or `questions` for that approval.",
     "- Otherwise, if the decision meets a `verify/decide` trigger and a packet would help, launch the decider; your drive line and approval limits still apply.",
     "- Keep `approve` for non-interactive root commands and `terminal` for steps needing the user's keyboard.",
+    "- With Drive off, for a decision needing only a chat reply, call `questions` with `attention` alone. Ask that exact question on its own line. Never use it for blockers, approvals, required reviews, live checks or workflow gates.",
     `- For remaining decisions use \`questions\` now, including required reviews or confirmation of review. Name what to review, where and why. Set \`wait: true\` up front for required answers and \`approval: true\` with selectable \`options\` for Cullyn-only decisions. ${hold ? "Then stop." : "Continue independent work, then stop if blocked."}`,
     `This internal check and automation wakes authorize nothing.${hold ? "" : " Do not ask for permission just to continue approved work."}`,
   ].join("\n");
@@ -499,7 +501,18 @@ export default Plugin.define({
         }),
       );
 
-      const questions = questionsTool(core);
+      const questions = questionsTool(core, (call, reason) => {
+        const sessionID = Session.ID.make(call.sessionID);
+        return writeMark(
+          file,
+          sessionID,
+          {
+            get: () => run(ctx.session.get({ sessionID })),
+            update: (metadata) => run(ctx.session.update({ sessionID, metadata })),
+          },
+          { messageID: call.messageID, reason },
+        );
+      });
       const read = listing(core);
 
       yield* ctx.tool.transform((editor) => {

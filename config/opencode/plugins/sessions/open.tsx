@@ -3,11 +3,12 @@ import type { DialogSelectOption, DialogSelectOptions } from "@opencode/plugin/t
 import { createEffect, createMemo, createRoot, createSignal, onCleanup, untrack } from "solid-js";
 import { desks, show, type Desks } from "../hyprd/open.ts";
 import { colors } from "../statusline/palette.ts";
+import { attention } from "./attention.ts";
 import { flows } from "./flows.ts";
 import { browse, links } from "./links.ts";
 import { detail } from "./park-detail.ts";
 import { glyph, parked, tone } from "./park.ts";
-import { kinds, lead, pending, tally, total, type Kind as Decision } from "./pending.ts";
+import { kinds, lead, pending, tally, total, watchLedger, type Kind as Decision } from "./pending.ts";
 import {
   idle,
   inbox,
@@ -223,7 +224,13 @@ export async function open(picker: Picker, kind: Kind) {
     const all = () => sessions(context, source.loaded());
     const find = (sessionID: string) => all().find((session) => session.id === sessionID);
     const loading = source.load();
-    const needs = watch(context, source.loaded, here ? undefined : pending(context, loading));
+    const requests = watch(context, source.loaded, here ? undefined : pending(context, loading));
+    const ledger = here && watchLedger(context, loading);
+    const needs = (id: string) => {
+      const found = requests(id);
+      const count = ledger?.().get(id);
+      return count ? tally(found, "question", [], count) : found;
+    };
     const mailed = inbox(context);
     const fallback = urgency(needs, mailed);
     void context.data.project.sync().catch(() => undefined);
@@ -276,17 +283,20 @@ export async function open(picker: Picker, kind: Kind) {
       const note: Footer = here ? local(context, session, age) : place(context, session, count(session.id), age);
       const found = decisions(session);
       const { first, label, badge, details } = summary(found, filter(), opened().has(session.id));
-      const compact = more.detail || label || badge;
-      const marks = [label, badge].filter(Boolean).join(" ");
-      const prefix = [marks || undefined, more.mark, ...(note.prefix ?? [])].filter((part) => part !== undefined);
+      const mark = attention(session);
+      const chat = mark && `Chat: ${mark.reason}`;
+      const request = [label, badge].filter(Boolean).join(" ");
+      const compact = more.detail || chat || request;
+      const { prefix = [] } = note;
       return {
         ...row(context, session, session.id === current, {
           footer: compact ? age : note.footer,
           ageWidth: more.ageWidth,
-          expanded: label || badge ? note.footer : undefined,
-          prefix,
+          expanded: request && !chat ? note.footer : undefined,
+          prefix: [request || undefined, more.mark, ...prefix].filter((part) => part !== undefined),
           waiting: !!compact,
           detail: more.detail,
+          chat,
           footerColor: more.footerColor,
           decision: first,
           details,
@@ -294,7 +304,8 @@ export async function open(picker: Picker, kind: Kind) {
           searchText: [
             category,
             more.detail?.search,
-            ...(compact ? [...(note.prefix ?? []), note.footer] : []),
+            chat,
+            ...(compact ? [...prefix, note.footer] : []),
             label,
             found && words(found),
             note.searchText,
@@ -308,7 +319,7 @@ export async function open(picker: Picker, kind: Kind) {
     const weight = (session: Session) => {
       const found = decisions(session);
       const first = lead(found);
-      if (here) return found?.counts.permission ? 0 : needs(session.id) ? 1 : first === "stop" ? 3 : 2;
+      if (here) return found?.counts.permission ? 0 : needs(session.id) ? 1 : first === "stop" ? 2 : 3;
       return first ? kinds.indexOf(first) : kinds.length;
     };
     const parkNote = (group: Group, session: Session) => {
@@ -325,7 +336,7 @@ export async function open(picker: Picker, kind: Kind) {
       const now = Date.now();
       const by = rank();
       const sort = (session: Session): Group => {
-        if (needs(session.id) || halted(session)) return "Waiting";
+        if (needs(session.id) || halted(session) || attention(session)) return "Waiting";
         if (running(context, session.id)) return "Running";
         const wake = parked(session.metadata)?.wake;
         if (wake) return kind === "open" && wake.kind === "qa" && wake.on === "desk" ? "Waiting" : "Parked";
