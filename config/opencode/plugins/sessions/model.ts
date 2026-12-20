@@ -1,10 +1,27 @@
 import type { Plugin } from "@opencode/plugin";
 import type { RpcCallContext } from "@opencode/plugin/promise/rpc";
+import { Rpc } from "@opencode/plugin/rpc";
 import { Model } from "@opencode/schema/model";
+import { Session } from "@opencode/schema/session";
+import { SessionMessage } from "@opencode/schema/session-message";
 import { TokenUsage } from "@opencode/schema/token-usage";
+import { Schema } from "effect";
 import { claudeAccounts } from "../anthropic/accounts.ts";
 import { all, mains, pick } from "../anthropic/pool.ts";
-import { chosen, collab, current, explicit, hiddenRoot, managed, ready, replace, supported } from "./choices.ts";
+import {
+  candidate,
+  chosen,
+  collab,
+  current,
+  explicit,
+  hiddenRoot,
+  managed,
+  ready,
+  remember,
+  replace,
+  revision,
+  supported,
+} from "./choices.ts";
 import { picks, pool } from "./picks.ts";
 import type { api, Choice } from "./rpc.ts";
 import { serial } from "./writes.ts";
@@ -80,16 +97,105 @@ export async function apply(ctx: Plugin.Context, ref: Ref) {
   return replace(ctx.app, ref);
 }
 
+const runSelection = Rpc.define({
+  id: "experimental.run-selection",
+  methods: {
+    capture: {
+      input: Schema.toStandardSchemaV1(
+        Schema.Struct({ sessionID: Schema.optional(Session.ID), launched: Schema.optional(Schema.Finite) }),
+      ),
+      output: Schema.toStandardSchemaV1(Schema.NullOr(Schema.String)),
+    },
+    stage: {
+      input: Schema.toStandardSchemaV1(
+        Schema.Struct({
+          sessionID: Session.ID,
+          messageID: SessionMessage.ID,
+          revision: Schema.NullOr(Schema.String),
+          model: Model.Ref,
+        }),
+      ),
+      output: Schema.toStandardSchemaV1(Schema.Boolean),
+    },
+  },
+  events: {},
+});
+
+type Selection =
+  | {
+      source: "command" | "agent";
+      sessionID: string;
+      agent?: string;
+      model: Ref;
+      defer?: () => SessionMessage.ID | undefined;
+    }
+  | { source: "prompt"; sessionID: string; messageID: string; commit?: () => void };
+
 type TurnHost = Plugin.Context & {
   session: {
     hook(name: "experimental.turn", run: (event: { sessionID: string }) => Promise<void>): Promise<unknown>;
+    hook(name: "experimental.selection", run: (event: Selection) => Promise<void>): Promise<unknown>;
   };
 };
 
 const turnHost = (ctx: Plugin.Context): ctx is TurnHost => supported(ctx.app);
 
+const key = Symbol.for("opencode.sessions.run-selection");
+type Pending = Map<string, { sessionID: string; commit: () => void; timer: ReturnType<typeof setTimeout> }>;
+const host = globalThis as typeof globalThis & { [key]?: Pending };
+
 export async function replies(ctx: Plugin.Context) {
   if (!turnHost(ctx)) return;
+  const pending: Pending = (host[key] ??= new Map());
+  const stage = (sessionID: string, messageID: string, ref: Ref, captured: string | null) => {
+    if (pending.has(messageID)) throw new Error("Duplicate pending run selection");
+    const timer = setTimeout(() => pending.delete(messageID), 300_000);
+    timer.unref();
+    pending.set(messageID, {
+      sessionID,
+      timer,
+      commit() {
+        const choice = current(ctx.app);
+        if (!choice || captured !== revision(choice, sessionID)) return;
+        remember(choice, sessionID, ref.variant === "default" ? { providerID: ref.providerID, id: ref.id } : ref);
+      },
+    });
+  };
+  await ctx.rpc.register(runSelection, {
+    async capture({ sessionID, launched }) {
+      const choice = current(ctx.app);
+      return choice ? revision(choice, sessionID, launched) : null;
+    },
+    async stage(input) {
+      const choice = current(ctx.app);
+      if (!choice) return false;
+      const root = await ctx.session.get({ sessionID: input.sessionID });
+      if (!(await managed(ctx, root, choice))) return false;
+      stage(input.sessionID, input.messageID, input.model, input.revision);
+      return true;
+    },
+  });
+  await ctx.session.hook("experimental.selection", async (event) => {
+    if (event.source === "prompt") {
+      const entry = pending.get(event.messageID);
+      if (entry?.sessionID !== event.sessionID) return;
+      pending.delete(event.messageID);
+      clearTimeout(entry.timer);
+      event.commit = entry.commit;
+      return;
+    }
+    const choice = current(ctx.app);
+    const captured = choice && revision(choice, event.sessionID);
+    const root = await ctx.session.get({ sessionID: event.sessionID });
+    const target = event.agent ? { ...root, agent: event.agent } : root;
+    if (!(await candidate(ctx, target))) return;
+    event.defer = () => {
+      if (!current(ctx.app)) return;
+      const id = SessionMessage.ID.create();
+      if (event.source === "command" && captured) stage(event.sessionID, id, event.model, captured);
+      return id;
+    };
+  });
   await ctx.session.hook("experimental.turn", async ({ sessionID }) => {
     const choice = current(ctx.app);
     if (!choice) return;

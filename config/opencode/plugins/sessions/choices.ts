@@ -20,11 +20,15 @@ const dir = path.join(
   "reply-defaults",
 );
 const file = path.join(dir, "global.json");
-const Global = Schema.Struct({ revision: Schema.String.check(Schema.isUUID(4)), model: Model.Ref });
+const selectedAt = Schema.optional(Schema.Finite);
+const Global = Schema.Struct({ revision: Schema.String.check(Schema.isUUID(4)), model: Model.Ref, selectedAt });
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Global));
 const model = Schema.decodeUnknownSync(Schema.fromJsonString(Model.Ref));
+const stamp = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ pick: Schema.optional(Schema.String.check(Schema.isUUID(4))), selectedAt })),
+);
 
-export const supported = (app: Pick<App, "version">) => app.version === "2.6.6-turn-selection.bd15a6c20.r3";
+export const supported = (app: Pick<App, "version">) => app.version === "2.6.6-turn-selection.939f33dba.r6";
 
 function read<T>(name: string, parse: (text: string) => T) {
   try {
@@ -48,15 +52,25 @@ export function current(app: App) {
 
 export function replace(app: App, ref: Ref) {
   if (!supported(app)) throw new Error("sessions: this host cannot select a model before each reply");
-  const choice = Schema.decodeUnknownSync(Global)({ revision: crypto.randomUUID(), model: ref });
+  const choice = Schema.decodeUnknownSync(Global)({
+    revision: crypto.randomUUID(),
+    model: ref,
+    selectedAt: Date.now(),
+  });
   write(file, choice);
   return choice;
 }
 
-const pin = (revision: string, id: string) => path.join(dir, revision, `${encodeURIComponent(id)}.json`);
+const pin = (generation: string, id: string) => path.join(dir, generation, `${encodeURIComponent(id)}.json`);
 
 export function remember(choice: typeof Global.Type, id: string, ref: Ref) {
-  write(pin(choice.revision, id), ref);
+  write(pin(choice.revision, id), { ...ref, pick: crypto.randomUUID(), selectedAt: Date.now() });
+}
+
+export function revision(choice: typeof Global.Type, id?: string, launched?: number) {
+  const local = id ? read(pin(choice.revision, id), stamp) : undefined;
+  if (launched !== undefined && Math.max(choice.selectedAt ?? 0, local?.selectedAt ?? 0) > launched) return null;
+  return local?.pick ?? choice.revision;
 }
 
 export function explicit(app: App, choice: typeof Global.Type, session: Session, ref: Ref) {
@@ -83,8 +97,12 @@ export async function collab(ctx: Plugin.Context, session: Session) {
   return isCollab(agent);
 }
 
+export function candidate(ctx: Plugin.Context, session: Session) {
+  return openRoot(ctx.app, session) && collab(ctx, session);
+}
+
 export function managed(ctx: Plugin.Context, session: Session, choice = current(ctx.app)) {
-  return !!choice && openRoot(ctx.app, session) && collab(ctx, session);
+  return !!choice && candidate(ctx, session);
 }
 
 const ancestry = `
