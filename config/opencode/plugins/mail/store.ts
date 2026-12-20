@@ -47,31 +47,31 @@ const pending = `
     AND json_extract(payload, '$.metadata.id') = id AND json_type(payload, '$.metadata.intake') IS NULL
     AND json_extract(payload, '$.metadata.to') = ?1`;
 
-const received = `
-  SELECT json_extract(data, '$.metadata') AS meta, 0 AS parked, time_created AS delivered FROM session_message
-  WHERE rowid IN (
-    SELECT rowid FROM session_message WHERE session_id=?1 AND type='synthetic' AND seq<=?3
-    UNION SELECT rowid FROM session_message WHERE id IN (SELECT value FROM json_each(?5)) AND session_id=?1 AND type='synthetic'
-  ) AND json_extract(data, '$.metadata.source') = ?2
+const prefix = (type: string) => `
+  SELECT rowid FROM session_message WHERE session_id=?1 AND type='${type}' AND seq<=?3
+  UNION SELECT m.rowid FROM json_each(?5) ids CROSS JOIN session_message m ON m.id=ids.value
+    WHERE m.session_id=?1 AND m.type='${type}'`;
+
+const received = (messages: string) => `
+  SELECT id AS entry, json_extract(data, '$.metadata') AS meta, 0 AS parked, time_created AS delivered FROM session_message
+  WHERE rowid IN (${messages}) AND json_extract(data, '$.metadata.source') = ?2
     AND json_extract(data, '$.metadata.id') = id AND json_type(data, '$.metadata.intake') IS NULL
     AND json_extract(data, '$.metadata.to') = ?1
-    AND EXISTS (SELECT 1 FROM session_v2 WHERE id = json_extract(data, '$.metadata.from'))
-  UNION ALL
-  ${pending}`;
+    AND EXISTS (SELECT 1 FROM session_v2 WHERE id = json_extract(data, '$.metadata.from'))`;
 
-const sent = `
-  WITH calls AS (
-    SELECT json_extract(part.value, '$.state.metadata') AS meta FROM session_message message, json_each(message.data, '$.content') part
-    WHERE message.session_id = ?1 AND message.type = 'assistant' AND message.seq<=?3 AND instr(message.data, '"name":"' || ?2 || '"') > 0
+const sent = (messages: string) => `
+  WITH selected AS (${messages}), calls AS (
+    SELECT message.id AS entry, json_extract(part.value, '$.state.metadata') AS meta FROM session_message message, json_each(message.data, '$.content') part
+    WHERE message.rowid IN selected AND instr(message.data, '"name":"' || ?2 || '"') > 0
       AND json_type(message.data, '$.content') = 'array'
       AND json_extract(part.value, '$.type') = 'tool' AND json_extract(part.value, '$.name') = ?2
       AND json_extract(part.value, '$.state.status') = 'completed'
     UNION ALL
-    SELECT json_extract(p.data, '$.state.metadata') FROM session_message m CROSS JOIN session_part p ON p.message_id=m.id
-    WHERE m.session_id=?1 AND m.type='assistant' AND m.seq<=?3 AND p.session_id = ?1 AND p.type = 'tool' AND instr(p.data, '"name":"' || ?2 || '"') > 0
+    SELECT m.id, json_extract(p.data, '$.state.metadata') FROM session_message m CROSS JOIN session_part p ON p.message_id=m.id
+    WHERE m.rowid IN selected AND p.session_id = ?1 AND p.type = 'tool' AND instr(p.data, '"name":"' || ?2 || '"') > 0
       AND json_extract(p.data, '$.name') = ?2 AND json_extract(p.data, '$.state.status') = 'completed'
   )
-  SELECT meta, EXISTS (SELECT 1 FROM session_inbox WHERE id = json_extract(meta, '$.id')
+  SELECT entry, meta, EXISTS (SELECT 1 FROM session_inbox WHERE id = json_extract(meta, '$.id')
     AND session_id = meta ->> '$.to' AND json_type(payload, '$.metadata.intake') IS NULL) AS parked FROM calls
   WHERE json_extract(meta, '$.from') = ?1
     AND EXISTS (SELECT 1 FROM session_v2 WHERE id = json_extract(meta, '$.to'))
@@ -98,6 +98,8 @@ export type Place = { directory: string; workspaceID: string | null; created: nu
 
 const placed = "SELECT directory, workspace_id AS workspaceID, time_created AS created FROM session_v2 WHERE id = ?1";
 
+export const exists = (db: Database, id: string) => !!db.query("SELECT 1 FROM session_v2 WHERE id=?").get(id);
+
 type Row = { meta: string | null; parked: number; delivered?: number | null };
 
 const letters = (rows: Row[]): Letter[] =>
@@ -108,7 +110,40 @@ const letters = (rows: Row[]): Letter[] =>
       : [];
   });
 
-export type Cutover = { through: number; carried: string };
+export type Cutover = { through: number; carried: string; behind?: boolean };
+
+const boundary = (order: "ASC" | "DESC") => `
+  SELECT m.seq FROM session_message m LEFT JOIN session_part p ON p.message_id=m.id
+  WHERE m.session_id=? AND m.seq>? ORDER BY m.seq ${order} LIMIT 1 OFFSET ${transcriptLimit}`;
+const tail = (type: string) => `
+  SELECT rowid FROM session_message WHERE session_id=?1 AND type='${type}' AND seq>?3 AND seq<=?4`;
+
+export function advance(db: Database, id: string, cursor: Cutover) {
+  const latest = db
+    .query<{ seq: number; writing: number }, [string]>(`SELECT seq,
+      type='assistant' AND data ->> '$.time.completed' IS NULL AS writing
+      FROM session_message WHERE session_id=? ORDER BY seq DESC LIMIT 1`)
+    .get(id);
+  if (!latest || latest.seq <= cursor.through) return;
+  const edge = (order: "ASC" | "DESC") =>
+    db.query<{ seq: number }, [string, number]>(boundary(order)).get(id, cursor.through);
+  const gap = edge("ASC");
+  const end = gap && edge("DESC")!.seq >= gap.seq ? gap.seq - 1 : latest.seq;
+  if (end <= cursor.through) throw new Error("mail: legacy transcript exceeds the safe read limit");
+  const carried = new Set<string>(JSON.parse(cursor.carried));
+  const size = carried.size;
+  for (const sql of [received(tail("synthetic")), sent(tail("assistant"))]) {
+    const rows = db.query<{ entry: string }, [string, string, number, number]>(`SELECT entry FROM (${sql})`);
+    for (const { entry } of rows.iterate(id, source, cursor.through, end)) {
+      carried.add(entry);
+      if (carried.size > transcriptLimit) throw new Error("mail: legacy transcript exceeds the safe read limit");
+    }
+  }
+  const behind = end < latest.seq;
+  const through = !behind && latest.writing ? end - 1 : end;
+  if (through === cursor.through && carried.size === size) return;
+  return { through, carried: JSON.stringify([...carried]), behind };
+}
 
 const legacy = (sql: string) => `
   WITH ranked AS (
@@ -120,8 +155,16 @@ const legacy = (sql: string) => `
     OR meta ->> '$.replyTo' IS NOT NULL OR meta ->> '$.id'=?4
   LIMIT ${historyLimit + 1}`;
 
+export function rollbackReplies(db: Database, id: string, cutover: Cutover | null, ask: string) {
+  if (!cutover || (!cutover.behind && cutover.carried === "[]")) return [];
+  const after = history(id, db, { ...cutover, through: -1 });
+  return after.sent.filter(({ mail }) => mail.replyTo === ask);
+}
+
 export function history(sessionID: string, db: Database, cutover?: Cutover | null, handoff?: string): Ledger {
+  if (cutover?.behind) throw new Error("mail: checking legacy history; retry after the next sweep");
   const through = cutover?.through ?? Number.MAX_SAFE_INTEGER;
+  const args = [sessionID, source, through, handoff ?? null, cutover?.carried ?? "[]"] as const;
   const over = db.query(
     `SELECT 1 FROM session_message WHERE session_id=? AND type=? AND seq<=? LIMIT 1 OFFSET ${transcriptLimit}`,
   );
@@ -130,22 +173,22 @@ export function history(sessionID: string, db: Database, cutover?: Cutover | nul
     over.get(sessionID, "assistant", through) ||
     db
       .query(`SELECT 1 FROM session_message m CROSS JOIN session_part p ON p.message_id=m.id
-      WHERE m.session_id=? AND m.type='assistant' AND m.seq<=? LIMIT 1 OFFSET ${transcriptLimit}`)
-      .get(sessionID, through)
+      WHERE m.rowid IN (${prefix("assistant")}) LIMIT 1 OFFSET ${transcriptLimit}`)
+      .get(...args)
   )
     throw new Error("mail: legacy transcript exceeds the safe read limit");
   const inbound = letters(
     bounded(
       db
-        .query<Row, [string, string, number, string | null, string]>(legacy(received))
-        .all(sessionID, source, through, handoff ?? null, cutover?.carried ?? "[]"),
+        .query<Row, [string, string, number, string | null, string]>(
+          legacy(`SELECT meta, parked, delivered FROM (${received(prefix("synthetic"))}) UNION ALL ${pending}`),
+        )
+        .all(...args),
     ),
   );
   const outbound = letters(
     bounded(
-      db
-        .query<Row, [string, string, number, string | null]>(legacy(sent))
-        .all(sessionID, source, through, handoff ?? null),
+      db.query<Row, [string, string, number, string | null, string]>(legacy(sent(prefix("assistant")))).all(...args),
     ),
   );
   const ids = [...new Set([...inbound.map(({ mail }) => mail.from), ...outbound.map(({ mail }) => mail.to)])];

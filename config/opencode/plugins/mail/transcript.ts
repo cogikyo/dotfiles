@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { text as render } from "./letter.ts";
 import { glyphs, type Mail } from "./mail.ts";
 import type { Outcome, Receipt, Receipts } from "./receipts.ts";
-import { historyLimit } from "./store.ts";
+import { exists, historyLimit } from "./store.ts";
 
 export type Message = ReturnType<typeof message>;
 
@@ -82,7 +82,7 @@ export function restore(db: Database, receipt: Receipt) {
     .query<{ body: string }, [string | null, string]>(`SELECT data ->> '$.metadata.body' AS body FROM session_message
     WHERE id=? AND session_id=? AND type='synthetic'`)
     .get(receipt.hostID, receipt.mail.to);
-  if (!hydrate(receipt, item?.body)) receipt.status = "ambiguous";
+  if (!hydrate(receipt, item?.body) && exists(db, receipt.mail.to)) receipt.status = "ambiguous";
 }
 
 function binding(receipt: Receipt, row: Row): Evidence {
@@ -239,7 +239,10 @@ function missing(row: Receipt, outcome?: Outcome) {
 }
 
 function apply(db: Database, row: Receipt, evidence: Evidence | undefined, outcome?: Outcome) {
-  if (!evidence) return missing(row, outcome);
+  if (!evidence) {
+    if (exists(db, row.mail.to)) missing(row, outcome);
+    return;
+  }
   if (evidence.state !== "delivered" || !row.repeat || evidence.repeatID) row.late = 0;
   row.status = evidence.state;
   if (evidence.state !== "delivered") return;

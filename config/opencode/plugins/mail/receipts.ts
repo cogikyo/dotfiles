@@ -7,7 +7,7 @@ import { parked, proofName, waitName } from "../sessions/park.ts";
 import { retag, tag } from "../sessions/tags.ts";
 import { classify, Input, matchesInput, Notice, type Route, type Routing } from "./letter.ts";
 import { flat, type Ledger, type Letter, type Mail, plain, read, source, type Status } from "./mail.ts";
-import { bounded, historyLimit, opened } from "./store.ts";
+import { bounded, exists, history, historyLimit, opened, rollbackReplies } from "./store.ts";
 import { caps } from "./rpc.ts";
 import { bodyHash, late, observe, reconcile, restore } from "./transcript.ts";
 import { audit, capture, previous, windowed } from "./archive.ts";
@@ -39,6 +39,7 @@ const schema = `
   CREATE INDEX IF NOT EXISTS repeats ON receipt(host,repeat) WHERE repeat IS NOT NULL;
   CREATE TABLE IF NOT EXISTS audit(host TEXT NOT NULL,root TEXT NOT NULL,through INTEGER NOT NULL,PRIMARY KEY(host,root));
   CREATE TABLE IF NOT EXISTS cutover(host TEXT NOT NULL,root TEXT NOT NULL,through INTEGER NOT NULL,carried TEXT NOT NULL,PRIMARY KEY(host,root));
+  CREATE TABLE IF NOT EXISTS trail(host TEXT NOT NULL,root TEXT NOT NULL,through INTEGER NOT NULL,carried TEXT NOT NULL,PRIMARY KEY(host,root));
   CREATE INDEX IF NOT EXISTS pending_sender ON receipt(host,sender,recipient) WHERE status='pending';
   CREATE INDEX IF NOT EXISTS active ON receipt(host, recipient) WHERE ${active};
   CREATE INDEX IF NOT EXISTS unseen ON receipt(host, recipient) WHERE unseen=1;
@@ -457,12 +458,14 @@ export class Receipts {
     this.reconcile(db, [prior]);
     const incoming = letter(prior);
     if (!incoming || incoming.parked) return empty;
+    if (prior.mail.kind !== "ask") return { ...empty, received: [incoming] };
     const answer = this.db
       .query<Row, [string, string, string, string]>(`SELECT * FROM receipt WHERE host=? AND sender=? AND recipient=?
       AND json_extract(mail,'$.replyTo')=? AND status<>'abandoned' LIMIT 1`)
       .get(this.host, recipient, sender, id);
     const sent = answer && letter(unpack(answer));
-    return { received: [incoming], sent: sent ? [sent] : [], unreachable: [] };
+    const replies = sent ? [sent] : rollbackReplies(db, recipient, previous(this, db, recipient, true).cutover, id);
+    return { received: [incoming], sent: replies, unreachable: [] };
   }
 
   active(id: string, db?: Database) {
@@ -503,7 +506,7 @@ export class Receipts {
     if (!roots.length) return { roots, after: afterID };
     const eligible = opened(this.host, (db) => {
       const live = screen(db).roots;
-      return roots.filter((id) => this.outstanding(id) || (live.has(id) && this.active(id, db)));
+      return roots.filter((id) => (this.outstanding(id) && exists(db, id)) || (live.has(id) && this.active(id, db)));
     });
     return { roots: eligible, after: afterID };
   }
@@ -516,6 +519,7 @@ export class Receipts {
 
   reverted(id: string) {
     const missing = this.snapshot((db) => {
+      if (!exists(db, id)) return [];
       const known = this.db
         .query<{ hostID: string; repeatID: string | null }, [string, string]>(`
           SELECT hostID,repeatID FROM receipt WHERE host=? AND recipient=? AND status='delivered' ORDER BY hostSeq DESC LIMIT ${capacity}`)
@@ -636,7 +640,8 @@ export class Receipts {
     let changed = false;
     for (const id of [...this.backlog].slice(0, 4)) {
       this.backlog.delete(id);
-      if (audit(this, id) || !this.backlog.has(id)) changed = true;
+      const advanced = this.atomic((db) => previous(this, db, id, true).changed);
+      if (audit(this, id) || advanced || !this.backlog.has(id)) changed = true;
     }
     return changed;
   }
@@ -662,8 +667,11 @@ export class Receipts {
   private read(db: Database, id: string, persist: boolean, handoff?: string) {
     const { hidden, roots } = screen(db);
     if (hidden.has(id)) throw new Error("mail: unavailable session");
-    const old = previous(this, db, id, handoff);
-    const rows = windowed(this, id, old, handoff).map(unpack);
+    const { cutover, changed: advanced } = previous(this, db, id, persist);
+    const old = history(id, db, cutover, handoff);
+    const rows = windowed(this, id, old, handoff)
+      .map(unpack)
+      .filter(({ mail }) => roots.has(mail.to) || exists(db, mail.to));
     const changed = this.reconcile(
       db,
       rows.filter((row) => row.status !== "pending"),
@@ -682,6 +690,6 @@ export class Receipts {
     }
     const peers = new Set([...received.map(({ mail }) => mail.from), ...sent.map(({ mail }) => mail.to)]);
     const unreachable = [...peers].filter((peer) => !roots.has(peer));
-    return { snapshot: { received, sent, unreachable }, changed };
+    return { snapshot: { received, sent, unreachable }, changed: changed || advanced };
   }
 }

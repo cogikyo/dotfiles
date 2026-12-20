@@ -1,7 +1,7 @@
 import type { Receipts, Row } from "./receipts.ts";
 import type { Database } from "bun:sqlite";
 import type { Ledger } from "./mail.ts";
-import { bounded, type Cutover, history, historyLimit, opened, recent } from "./store.ts";
+import { advance, bounded, type Cutover, historyLimit, opened, recent } from "./store.ts";
 
 export function capture(box: Receipts, db: Database, root: string) {
   if (box.db.query("SELECT 1 FROM cutover WHERE host=? AND root=?").get(box.host, root)) return;
@@ -24,15 +24,26 @@ export function capture(box: Receipts, db: Database, root: string) {
   ]);
 }
 
-export function previous(box: Receipts, db: Database, id: string, handoff?: string) {
-  return history(
-    id,
-    db,
+export function previous(box: Receipts, db: Database, id: string, persist: boolean) {
+  const start = box.db
+    .query<Cutover, [string, string]>("SELECT through,carried FROM cutover WHERE host=? AND root=?")
+    .get(box.host, id);
+  if (!start) return { cutover: null, changed: false };
+  const cursor =
     box.db
-      .query<Cutover, [string, string]>("SELECT through,carried FROM cutover WHERE host=? AND root=?")
-      .get(box.host, id),
-    handoff,
-  );
+      .query<Cutover, [string, string]>("SELECT through,carried FROM trail WHERE host=? AND root=?")
+      .get(box.host, id) ?? start;
+  const next = advance(db, id, cursor);
+  if (next?.behind) box.backlog.add(id);
+  if (next && persist)
+    box.db.run("INSERT OR REPLACE INTO trail(host,root,through,carried) VALUES(?,?,?,?)", [
+      box.host,
+      id,
+      next.through,
+      next.carried,
+    ]);
+  const cutover = { through: start.through, carried: (next ?? cursor).carried, behind: next?.behind };
+  return { cutover, changed: !!next };
 }
 
 const window = `
