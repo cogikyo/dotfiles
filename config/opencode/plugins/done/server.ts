@@ -2,7 +2,7 @@ import type { SessionApi } from "@opencode/client/effect/api";
 import { Plugin } from "@opencode/plugin/effect";
 import type { Form } from "@opencode/schema/form";
 import { Tool } from "@opencode/schema/tool";
-import { Cause, DateTime, Deferred, Effect, Option, Schedule, Scope, Stream } from "effect";
+import { Cause, DateTime, Deferred, Effect, Exit, Option, Schedule, Scope, Stream } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { atCall, follows, protect } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
@@ -13,13 +13,43 @@ import { binding, type Offer, settle } from "./settle.ts";
 import { cleanupNote, confirmed, ineligible, valid } from "./state.ts";
 
 type Forms = SessionApi<unknown>["form"];
+type Run = {
+  ctx: Plugin.Context;
+  api: Forms;
+  file: string;
+  pending: Map<string, Entry>;
+  scope: Scope.Scope;
+};
 type Entry = Offer & {
+  owner: Run;
+  location: { directory: string; workspaceID?: string };
   sequence: number;
   release: () => void;
   cleanup: ReturnType<typeof confirmed>;
-  open?: { formID: Form.ID; signal: Deferred.Deferred<Choice> };
+  idle: Deferred.Deferred<boolean>;
+  stop: Deferred.Deferred<void>;
+  open?: { info: Form.Info; signal: Deferred.Deferred<Choice> };
+  failed?: Form.ID;
+  acting?: boolean;
+  detached?: ReturnType<typeof setTimeout>;
 };
-type Pending = Map<string, Entry>;
+
+const OFFERS = Symbol.for("opencode.done.offers");
+const host = globalThis as typeof globalThis & { [OFFERS]?: Map<string, Run["pending"]> };
+const offers = (host[OFFERS] ??= new Map());
+
+function sameLocation(a: Entry["location"], b: Entry["location"]) {
+  return a === b || (a.directory === b.directory && a.workspaceID === b.workspaceID);
+}
+
+function current(run: Run, entry: Entry) {
+  return (
+    entry.owner === run &&
+    run.pending.get(entry.context.sessionID) === entry &&
+    !entry.detached &&
+    !Deferred.isDoneUnsafe(entry.stop)
+  );
+}
 
 function forms(session: Plugin.Context["session"]): session is Plugin.Context["session"] & { form: Forms } {
   return "form" in session;
@@ -33,8 +63,9 @@ const consent = Effect.fn("done.consent")(function* (api: Forms, file: string, c
   if (Option.isSome(detail)) return confirmed(file, sessionID, note, detail.value);
 });
 
-const queue = (ctx: Plugin.Context, file: string, pending: Pending) =>
+const queue = (run: Run) =>
   Effect.fn("done.queue")(function* (input: Input, context: Tool.Context) {
+    const { ctx, file, pending } = run;
     const { sessionID } = context;
     const session = yield* ctx.session.get({ sessionID }).pipe(Effect.orDie);
     if (session.parentID || context.agent !== "collab")
@@ -49,8 +80,7 @@ const queue = (ctx: Plugin.Context, file: string, pending: Pending) =>
     const attached = yield* binding(ctx, sessionID).pipe(
       Effect.mapError(() => new Tool.Error({ message: "Could not check the session's artifact." })),
     );
-    const cleanup =
-      input.recommend === "closed" && forms(ctx.session) ? yield* consent(ctx.session.form, file, context) : undefined;
+    const cleanup = input.recommend === "closed" ? yield* consent(run.api, file, context) : undefined;
     const { tree, plan, notes } = yield* delivery({
       ctx,
       file,
@@ -62,7 +92,9 @@ const queue = (ctx: Plugin.Context, file: string, pending: Pending) =>
     yield* Effect.try({
       try: () => {
         if (pending.has(sessionID)) throw new Error("Done is already pending.");
-        pending.set(sessionID, {
+        const offer: Entry = {
+          owner: run,
+          location: session.location,
           context,
           input,
           busy,
@@ -71,11 +103,18 @@ const queue = (ctx: Plugin.Context, file: string, pending: Pending) =>
           plan,
           cleanup,
           sequence: atCall(file, context).sequence,
+          idle: Deferred.makeUnsafe(),
+          stop: Deferred.makeUnsafe(),
           release: protect(sessionID),
-        });
+        };
+        pending.set(sessionID, offer);
+        return offer;
       },
       catch: (error) => new Tool.Error({ message: error instanceof Error ? error.message : "Done was not offered." }),
-    });
+    }).pipe(
+      Effect.flatMap((entry) => start(run, entry, open(run, entry)).pipe(Effect.onError(() => finish(run, entry)))),
+      Effect.uninterruptible,
+    );
     const action = cleanup
       ? "Cleanup confirmed. Queued to close at idle without another offer."
       : "Queued a Finished form.";
@@ -83,13 +122,39 @@ const queue = (ctx: Plugin.Context, file: string, pending: Pending) =>
     return { content, metadata: { handoff: "done" } };
   });
 
-const watch = (ctx: Plugin.Context, pending: Pending) =>
-  ctx.event
+const cancel = Effect.fn("done.cancel")(function* (api: Forms, info: Form.Info) {
+  const ref = { sessionID: info.sessionID, formID: info.id };
+  const { state, ...stored } = yield* api.get(ref);
+  if (state.status === "pending" && isDeepStrictEqual(info, stored)) yield* api.cancel(ref);
+});
+
+const finish = Effect.fn("done.release")(function* (run: Run, entry: Entry) {
+  const { sessionID } = entry.context;
+  if (entry.owner !== run || run.pending.get(sessionID) !== entry) return;
+  run.pending.delete(sessionID);
+  const close = entry.open ? cancel(run.api, entry.open.info).pipe(Effect.ignore) : Effect.void;
+  yield* close.pipe(Effect.ensuring(Effect.sync(entry.release)));
+}, Effect.uninterruptible);
+
+const detach = Effect.fn("done.detach")(function* (run: Run, entry: Entry) {
+  if (entry.owner !== run || entry.detached) return;
+  if (!current(run, entry) || entry.acting) return yield* finish(run, entry);
+  entry.detached = setTimeout(() => {
+    if (entry.owner !== run) return;
+    entry.detached = undefined;
+    Effect.runFork(finish(run, entry));
+  }, 5000);
+  entry.detached.unref();
+});
+
+const watch = (run: Run) =>
+  run.ctx.event
     .subscribe({
       types: [
         "form.replied",
         "form.cancelled",
         "session.execution.started",
+        "session.execution.succeeded",
         "session.execution.failed",
         "session.execution.interrupted",
         "session.inbox.enqueued",
@@ -100,17 +165,18 @@ const watch = (ctx: Plugin.Context, pending: Pending) =>
     .pipe(
       Stream.runForEach((event) => {
         const { sessionID } = event.data;
-        const entry = pending.get(sessionID);
-        if (!entry) return Effect.void;
+        const entry = run.pending.get(sessionID);
+        if (!entry || !current(run, entry)) return Effect.void;
         if (event.type === "form.replied" || event.type === "form.cancelled") {
-          if (event.data.id !== entry.open?.formID) return Effect.void;
-        } else {
-          if (!follows(event, entry.sequence)) return Effect.void;
-          pending.delete(sessionID);
-          if (!entry.open) entry.release();
+          if (event.data.id !== entry.open?.info.id) return Effect.void;
+          return Deferred.succeed(
+            entry.open.signal,
+            event.type === "form.replied" ? choice(event.data.answer) : "keep",
+          );
         }
-        if (!entry.open) return Effect.void;
-        return Deferred.succeed(entry.open.signal, event.type === "form.replied" ? choice(event.data.answer) : "keep");
+        if (!follows(event, entry.sequence)) return Effect.void;
+        if (event.type === "session.execution.succeeded") return Deferred.succeed(entry.idle, false);
+        return Deferred.succeed(entry.stop, undefined);
       }),
       Effect.forkScoped({ startImmediately: true }),
     );
@@ -137,77 +203,131 @@ const withheld = Effect.fn("done.withheld")(function* (
   ).pipe(Effect.match({ onFailure: (error) => error.message, onSuccess: () => undefined }));
 });
 
-const open = Effect.fn("done.open")(function* (
-  ctx: Plugin.Context,
-  file: string,
-  pending: Pending,
-  { entry, background }: { entry: Entry; background: boolean },
+const stopped = Effect.fn("done.stopped")(function* (run: Run, entry: Entry, formID: Form.ID, text: string) {
+  const { sessionID, id: callID } = entry.context;
+  yield* run.ctx.session.wait({ sessionID });
+  if (!current(run, entry) || !valid(run.file, entry, true)) return;
+  entry.acting = true;
+  yield* run.ctx.session.synthetic({
+    sessionID,
+    text,
+    description: text,
+    resume: false,
+    metadata: { source: "done", state: "withdrawn", formID, callID },
+  });
+});
+
+const failed = (run: Run, entry: Entry, formID: Form.ID) =>
+  stopped(run, entry, formID, "Done could not open the form. The session stays open.");
+
+const detail = (api: Forms, info: Form.Info) =>
+  api.get({ sessionID: info.sessionID, formID: info.id }).pipe(
+    Effect.repeat({
+      while: ({ state }) => state.status === "pending",
+      times: 3,
+      schedule: Schedule.spaced("10 millis"),
+    }),
+  );
+
+const answer = Effect.fn("done.answer")(function* (
+  run: Run,
+  entry: Entry,
+  { info, signal }: NonNullable<Entry["open"]>,
 ) {
   const { sessionID } = entry.context;
-  const current = () => pending.get(sessionID) === entry;
-  if (!forms(ctx.session) || !current() || entry.open || !valid(file, entry, false)) return;
-  const api = ctx.session.form;
-  const info = form(entry.context, entry.input);
-  const ref = { sessionID, formID: info.id };
-  const signal = yield* Deferred.make<Choice>();
-  entry.open = { formID: info.id, signal };
-  const stopped = (text: string) =>
-    Effect.gen(function* () {
-      yield* ctx.session.wait({ sessionID });
-      if (!current() || !valid(file, entry, true)) return;
-      yield* ctx.session.synthetic({
-        sessionID,
-        text,
-        description: text,
-        resume: false,
-        metadata: { source: "done", state: "withdrawn", formID: info.id, callID: entry.context.id },
-      });
-    });
-  const blocked = yield* withheld(ctx, file, entry, background);
-  if (!current() || !(valid(file, entry, false) || valid(file, entry, true))) return;
-  if (blocked) return yield* stopped(blocked);
-  const run = { ctx, file, offer: entry, current };
-  if (entry.cleanup) {
-    yield* ctx.session.wait({ sessionID });
-    if (!current() || !valid(file, entry, true)) return;
-    const proof = yield* consent(api, file, entry.context);
-    if (!current() || !valid(file, entry, true)) return;
-    if (isDeepStrictEqual(proof, entry.cleanup)) {
-      const { formID, flags } = entry.cleanup;
-      return yield* Effect.uninterruptible(settle({ ...run, cleanupFlags: flags }, formID, "closed"));
-    }
-  }
-  let settled = false;
-  yield* Effect.acquireUseRelease(
-    api
-      .create(info)
-      .pipe(
-        Effect.tapError(() => Effect.interruptible(stopped("Done could not open the form. The session stays open."))),
-      ),
-    () =>
-      Effect.gen(function* () {
-        const selected = yield* Deferred.await(signal);
-        if (!current()) return;
-        yield* ctx.session.wait({ sessionID });
-        if (!current()) return;
-        const { state, ...stored } = yield* api.get(ref).pipe(
-          Effect.repeat({
-            while: (detail) => detail.state.status === "pending",
-            times: 3,
-            schedule: Schedule.spaced("10 millis"),
-          }),
-        );
-        settled = state.status !== "pending";
-        if (selected === "keep") return;
-        if (!settled) return yield* stopped("Done could not confirm the answer. The session stays open.");
-        if (state.status !== "answered" || choice(state.answer) !== selected || !isDeepStrictEqual(info, stored))
-          return yield* Effect.logWarning("done: reply disagrees with stored form", ref);
-        const result = settle(run, info.id, selected);
-        yield* closes(selected) ? Effect.uninterruptible(result) : result;
-      }),
-    () => (settled ? Effect.void : api.cancel(ref).pipe(Effect.ignore)),
-  );
+  const selected = yield* Deferred.await(signal);
+  if (!current(run, entry)) return;
+  yield* run.ctx.session.wait({ sessionID });
+  if (!current(run, entry)) return;
+  const { state, ...stored } = yield* detail(run.api, info);
+  if (selected === "keep") return;
+  if (state.status === "pending")
+    return yield* stopped(run, entry, info.id, "Done could not confirm the answer. The session stays open.");
+  if (state.status !== "answered" || choice(state.answer) !== selected || !isDeepStrictEqual(info, stored))
+    return yield* Effect.logWarning("done: reply disagrees with stored form", { sessionID, formID: info.id });
+  return selected;
 });
+
+const open = Effect.fn("done.open")(function* (run: Run, entry: Entry) {
+  const { ctx, file, api } = run;
+  const { sessionID } = entry.context;
+  const background = yield* Deferred.await(entry.idle);
+  const live = () => current(run, entry);
+  const active = () => live() && (valid(file, entry, false) || valid(file, entry, true));
+  if (!active()) return;
+  const offer = { ctx, file, offer: entry, current: live };
+  if (!entry.open) {
+    const info = form(entry.context, entry.input);
+    const blocked = yield* withheld(ctx, file, entry, background);
+    if (!active()) return;
+    if (blocked) return yield* stopped(run, entry, info.id, blocked);
+    if (entry.cleanup) {
+      yield* ctx.session.wait({ sessionID });
+      if (!live() || !valid(file, entry, true)) return;
+      const proof = yield* consent(api, file, entry.context);
+      if (!live() || !valid(file, entry, true)) return;
+      if (isDeepStrictEqual(proof, entry.cleanup)) {
+        const { formID, flags } = entry.cleanup;
+        entry.acting = true;
+        return yield* Effect.uninterruptible(settle({ ...offer, cleanupFlags: flags }, formID, "closed"));
+      }
+    }
+    entry.open = { info, signal: Deferred.makeUnsafe() };
+    yield* api.create(structuredClone(info)).pipe(
+      Effect.uninterruptible,
+      Effect.tapError(() => {
+        entry.open = undefined;
+        entry.failed = info.id;
+        return failed(run, entry, info.id);
+      }),
+    );
+  }
+  const selected = yield* answer(run, entry, entry.open);
+  if (!selected || !live()) return;
+  entry.acting = true;
+  const result = settle(offer, entry.open.info.id, selected);
+  yield* closes(selected) ? Effect.uninterruptible(result) : result;
+});
+
+const resume = Effect.fn("done.resume")(function* (run: Run, entry: Entry) {
+  const { sessionID } = entry.context;
+  const session = yield* run.ctx.session.get({ sessionID }).pipe(Effect.option);
+  if (Option.isNone(session) || ineligible(session.value) || !sameLocation(session.value.location, entry.location))
+    return;
+  if (valid(run.file, entry, true)) yield* Deferred.succeed(entry.idle, false);
+  else if (!valid(run.file, entry, false)) return;
+  if (entry.failed) return yield* failed(run, entry, entry.failed);
+  if (entry.open) {
+    const { info, signal } = entry.open;
+    const cached = yield* detail(run.api, info).pipe(Effect.option);
+    if (Option.isNone(cached)) return;
+    const { state, ...stored } = cached.value;
+    if (!isDeepStrictEqual(info, stored) || state.status === "cancelled") return;
+    if (state.status === "answered") yield* Deferred.succeed(signal, choice(state.answer));
+  }
+  yield* open(run, entry);
+});
+
+function start(run: Run, entry: Entry, work: Effect.Effect<void, unknown>) {
+  return Effect.raceFirst(work, Deferred.await(entry.stop)).pipe(
+    Effect.interruptible,
+    Effect.onExit((exit) =>
+      Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) ? detach(run, entry) : finish(run, entry),
+    ),
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logError("done: form failed", { sessionID: entry.context.sessionID, cause }),
+    ),
+    Effect.forkIn(run.scope, { startImmediately: true }),
+    Effect.flatMap((fiber) => {
+      const exit = fiber.pollUnsafe();
+      return exit && Exit.isFailure(exit)
+        ? new Tool.Error({ message: "Done reloaded before the offer was queued." })
+        : Effect.void;
+    }),
+  );
+}
 
 export default Plugin.define({
   id: "done",
@@ -215,15 +335,13 @@ export default Plugin.define({
     Effect.gen(function* () {
       if (!forms(ctx.session)) return yield* Effect.die(new Error("Done requires session forms."));
       const file = located(ctx.app.channel);
-      const scope = yield* Scope.Scope;
-      const pending: Pending = new Map();
+      const pending: Run["pending"] = offers.get(file) ?? new Map();
+      offers.set(file, pending);
+      const run: Run = { ctx, file, api: ctx.session.form, scope: yield* Scope.Scope, pending };
       yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          for (const entry of pending.values()) entry.release();
-          pending.clear();
-        }),
+        Effect.forEach(pending.values(), (entry) => detach(run, entry), { discard: true }),
       );
-      yield* watch(ctx, pending);
+      yield* watch(run);
       yield* track(ctx);
       yield* ctx.tool.transform((editor) =>
         editor.add({
@@ -232,28 +350,24 @@ export default Plugin.define({
             "Offer Finished after reviewing commits, worktrees and scratch. Cleanup, Double-check and Retro resume work. Use issues to suggest a retro. After Cleanup, recommend closed in the same turn to close without another offer.",
           input: Input,
           options: { codemode: false, permission: "question" },
-          execute: queue(ctx, file, pending),
+          execute: queue(run),
         }),
       );
       yield* ctx.session.hook("experimental.idle", ({ sessionID, background }) =>
-        Effect.gen(function* () {
+        Effect.sync(() => {
           const entry = pending.get(sessionID);
-          if (!entry || entry.open) return;
-          yield* open(ctx, file, pending, { entry, background: background.length > 0 }).pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                if (pending.get(sessionID) === entry) pending.delete(sessionID);
-                entry.release();
-              }),
-            ),
-            Effect.catchCause((cause) =>
-              Cause.hasInterruptsOnly(cause)
-                ? Effect.interrupt
-                : Effect.logError("done: form failed", { sessionID, cause }),
-            ),
-            Effect.forkIn(scope, { startImmediately: true }),
-          );
+          if (entry && current(run, entry)) Deferred.doneUnsafe(entry.idle, Effect.succeed(background.length > 0));
         }),
       );
+      for (const entry of pending.values()) {
+        if (!entry.detached || !sameLocation(entry.owner.ctx.location, ctx.location)) continue;
+        clearTimeout(entry.detached);
+        entry.detached = undefined;
+        entry.owner = run;
+        yield* start(run, entry, resume(run, entry)).pipe(
+          Effect.catch(() => detach(run, entry)),
+          Effect.uninterruptible,
+        );
+      }
     }),
 });

@@ -166,6 +166,7 @@ class Host {
   async load() {
     const ctx = {
       app: { channel: "test" },
+      location: { directory: this.directory },
       session: this.session,
       rpc: this.rpc,
       storage: {
@@ -734,17 +735,25 @@ test("a steered turn inside the same execution invalidates consent even without 
   expect(host.actions).toEqual([]);
 });
 
-test("reload withdraws instead of replaying the open offer", async () => {
+test("reload keeps the open offer and settles its answer once", async () => {
   await host.open();
+  const [info] = host.forms;
   await host.stop();
-  expect(host.cancelled).toEqual([host.forms[0].id]);
+  expect(host.cancelled).toEqual([]);
   host.scope = await run(Scope.make());
   await host.load();
   await host.finish();
   await host.answer({ q0: "closed" });
+  await until(() => host.notes.length === 1);
   await host.stop();
-  expect(host.actions).toEqual([]);
-  expect(host.notes).toEqual([]);
+  expect(host.forms).toEqual([info]);
+  expect(host.cancelled).toEqual([]);
+  expect(host.actions).toEqual([
+    { state: "closed", add: ["fix"] },
+    { id: "drive", sessionID, on: false },
+  ]);
+  expect(host.notes).toHaveLength(1);
+  expect(host.notes[0].metadata).toMatchObject({ state: "closed", formID: info.id });
 });
 
 test("a failed create frees the slot without resuming or acting on the old reply", async () => {

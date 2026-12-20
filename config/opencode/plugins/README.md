@@ -280,9 +280,10 @@ The bridge checks this order. Collab can recommend any choice except Retro:
 
 Not done, Esc and cancellation dismiss silently.
 After dismissal, Collab can offer again on request or when materially updated work finishes.
-New input or a reload can withdraw an unconfirmed offer without a Done note or an extra turn.
+A plugin reload keeps queued and open offers when the new plugin takes over within five seconds.
+New input can withdraw an unconfirmed offer without a Done note or an extra turn.
 Withdrawal requires a new request.
-The reply event and stored answer must agree, and `done/settle.ts` checks that the offer still belongs to the same successful turn.
+The reply event, if received, must match the stored answer, and `done/settle.ts` checks that the offer still belongs to the same successful turn.
 New input or a newer execution can invalidate the offer or stop remaining steps.
 
 Cleanup, Double-check and Retro each send one note with `resume: true`.
