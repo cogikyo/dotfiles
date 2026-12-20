@@ -63,8 +63,13 @@ const clear = `
   SELECT 1 FROM session_v2 WHERE id=?1 AND directory=?2 AND workspace_id IS ?3
     AND time_archived IS NULL AND revert IS NULL AND json_type(metadata,'$.parkAsk') IS NULL
     AND json_type(metadata,'$.closed') IS NULL
-    AND (json_type(metadata,'$.park') IS NULL OR metadata ->> '$.park.wake.kind'='wait')
-    AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id=?1)`;
+    AND (json_type(metadata,'$.park') IS NULL OR metadata ->> '$.park.wake.kind'='wait')`;
+const emptyInbox = `${clear} AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id=?1)`;
+const compacted = `${clear} AND (
+    SELECT type FROM session_message WHERE session_id=?1 AND (
+      type='assistant' OR (type='compaction' AND data ->> '$.status'='completed')
+      OR (type='synthetic' AND data ->> '$.metadata.source'='question' AND data ->> '$.metadata.state'='restated'))
+    ORDER BY seq DESC LIMIT 1)='compaction'`;
 const pending = `
   SELECT 1 FROM session_message m JOIN session_part p ON p.message_id=m.id
   WHERE m.session_id=?1 AND m.id=?2 AND m.seq=?3 AND p.call_id=?4 AND p.type='tool'
@@ -82,7 +87,6 @@ const watched = [
   "session.archived",
   "session.renamed",
   "session.metadata.updated",
-  "session.compaction.ended",
 ] as const;
 
 const usage = [
@@ -123,22 +127,42 @@ function forms(
   return "form" in session;
 }
 
-const remind = (ctx: Plugin.Context, file: string, input: Parameters<Plugin.Context["session"]["synthetic"]>[0]) =>
+const available = (ctx: Plugin.Context, sessionID: Session.ID) =>
   Effect.gen(function* () {
-    const { sessionID } = input;
-    if (deciding(sessionID) || !forms(ctx.session)) return;
+    if (deciding(sessionID) || !forms(ctx.session)) return false;
     const [open, permissions] = yield* Effect.all([
       ctx.session.form.list({ sessionID }),
       ctx.permission.list({ sessionID }),
     ]);
-    if (open.length || permissions.length) return;
+    return !open.length && !permissions.length;
+  });
+
+const remind = (ctx: Plugin.Context, file: string, input: Parameters<Plugin.Context["session"]["synthetic"]>[0]) =>
+  Effect.gen(function* () {
+    const { sessionID } = input;
+    if (!(yield* available(ctx, sessionID))) return;
     const { directory, workspaceID } = ctx.location;
-    if (!store.opened(file, (db) => db.query(clear).get(sessionID, directory, workspaceID ?? null))) return;
+    if (!store.opened(file, (db) => db.query(emptyInbox).get(sessionID, directory, workspaceID ?? null))) return;
     yield* Effect.acquireUseRelease(
       Effect.sync(() => reserve(sessionID)),
       (release) => (release ? ctx.session.synthetic(input).pipe(Effect.asVoid) : Effect.void),
       (release) => Effect.sync(() => release?.()),
     );
+  });
+
+type Step = {
+  sessionID: Session.ID;
+  messages: { text: string; description?: string; metadata?: Record<string, unknown> }[];
+};
+
+const restate = (ctx: Plugin.Context, file: string, core: Service, { sessionID, messages }: Step) =>
+  Effect.gen(function* () {
+    const { directory, workspaceID } = ctx.location;
+    const afterCompaction = () =>
+      store.opened(file, (db) => db.query(compacted).get(sessionID, directory, workspaceID ?? null));
+    if (!afterCompaction() || !(yield* available(ctx, sessionID))) return;
+    const note = yield* Effect.tryPromise(() => core.restate(sessionID));
+    if (note && !deciding(sessionID) && afterCompaction()) messages.push(note);
   });
 
 const alone = <E>(sessionID: string, effect: Effect.Effect<void, E>) =>
@@ -200,7 +224,7 @@ const settledNotice = Schema.is(
   }),
 );
 
-function hostFor(ctx: Plugin.Context, file: string, run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>): Host {
+function hostFor(ctx: Plugin.Context, run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>): Host {
   return {
     storage: {
       get: (key) => run(ctx.storage.get(key)),
@@ -217,7 +241,7 @@ function hostFor(ctx: Plugin.Context, file: string, run: <A, E>(effect: Effect.E
     get: (sessionID) => run(ctx.session.get({ sessionID }).pipe(Effect.catchIf(missing, () => Effect.succeed(null)))),
     synthetic: (input) =>
       run(
-        (input.metadata.state === "restated" ? remind(ctx, file, input) : ctx.session.synthetic(input)).pipe(
+        ctx.session.synthetic(input).pipe(
           Effect.asVoid,
           Effect.catchIf(settledNotice, () => Effect.void),
         ),
@@ -361,7 +385,6 @@ function subscribe(
         if (!claim(`event/${event.id}`)) return;
         const handle = () => {
           if (event.type === "session.deleted") return core.forget(sessionID);
-          if (event.type === "session.compaction.ended") return core.restate(sessionID);
           if (event.type === "session.archived" || event.type === "session.renamed") return core.touched(sessionID);
           if (event.type === "session.metadata.updated")
             return event.data.metadata.closed !== undefined ? core.touched(sessionID) : Promise.resolve();
@@ -397,7 +420,7 @@ export default Plugin.define({
       yield* handoff(ctx);
 
       let emit = noop;
-      const core = service(hostFor(ctx, file, run), file, (question) => emit(question), fail);
+      const core = service(hostFor(ctx, run), file, (question) => emit(question), fail);
       yield* Effect.addFinalizer(() => Effect.sync(core.stop));
       const detach = observe(file, async (id) =>
         (await core.book.all()).some((question) => question.asker === id && waiting(question)),
@@ -528,6 +551,16 @@ export default Plugin.define({
         });
       });
 
+      const hooks = ctx.session as Plugin.Context["session"] & {
+        hook(name: "experimental.step", callback: (event: Step) => Effect.Effect<void>): Effect.Effect<unknown>;
+      };
+      yield* hooks.hook("experimental.step", (event) =>
+        restate(ctx, file, core, event).pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError("question: step hook failed", cause),
+          ),
+        ),
+      );
       yield* ctx.session.hook("experimental.idle", ({ sessionID, background }) =>
         alone(
           sessionID,

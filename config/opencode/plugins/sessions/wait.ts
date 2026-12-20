@@ -26,12 +26,23 @@ const prompt =
   "Automatic wait recheck, not a user message. This authorizes nothing. Only recheck on a matching deadline notice in system context; otherwise ignore this alarm. Never restart jobs or repeat a request on this signal.";
 const stale = "Ignore this stale alarm. It authorizes nothing and needs no response.";
 
+const routine = (row: string) => `${row}.type='synthetic' AND ${row}.data ->> '$.metadata.source'='mail'
+  AND ${row}.data ->> '$.metadata.kind'='info' AND ${row}.data ->> '$.metadata.id'<>${row}.id
+  AND ${row}.data ->> '$.metadata.urgent' IS NOT 1 AND ${row}.data ->> '$.metadata.replyTo' IS NULL
+  AND ${row}.data ->> '$.metadata.completed' IS NOT 1`;
+
 const inputs = `
   WITH anchor AS (SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2)
-  SELECT id, seq, CASE WHEN type = 'user' AND json_extract(data, '$.metadata.automation.name') IN (?3, ?4)
+  SELECT id, seq, CASE WHEN (type = 'user' OR data ->> '$.metadata.source' = 'automation')
+    AND json_extract(data, '$.metadata.automation.name') IN (?3, ?4)
     THEN json_extract(data, '$.metadata.automation.id') END AS timer,
     type = 'user' AND json_extract(data, '$.metadata.automation') IS NULL
       AND json_type(data, '$.metadata.sessionOrigin') IS NULL AS human,
+    CASE WHEN type='synthetic' AND data ->> '$.metadata.source'='mail-repeat' THEN
+      EXISTS (SELECT 1 FROM session_message original WHERE original.session_id=?1
+        AND original.id=session_message.data ->> '$.metadata.original'
+        AND original.data ->> '$.metadata.id'=session_message.data ->> '$.metadata.receipt' AND ${routine("original")})
+      ELSE ${routine("session_message")} END AS routine,
     CASE WHEN type = 'synthetic' AND json_type(data, '$.metadata.completed') = 'true'
       THEN json_extract(data, '$.metadata') END AS completion
   FROM session_message
@@ -40,7 +51,7 @@ const inputs = `
     AND NOT (type = 'synthetic' AND json_type(data, '$.metadata.source') IS NULL
       AND json_type(data, '$.metadata.instruction.paths') IS 'array')
     AND NOT (type = 'synthetic' AND json_extract(data, '$.metadata.source') IS 'question'
-      AND json_extract(data, '$.metadata.state') IS 'check')
+      AND coalesce(json_extract(data, '$.metadata.state'), '') IN ('check','restated'))
     AND NOT (type = 'synthetic' AND json_type(data, '$.metadata.automation') IS NOT NULL
       AND json_extract(data, '$.metadata.source') IN ('mail', 'mail-repeat'))
     AND NOT (type = 'synthetic' AND json_extract(data, '$.metadata.source') IS 'park'
@@ -49,7 +60,14 @@ const inputs = `
 
 const position = "SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2";
 
-type Input = { id: string; seq: number; timer: string | null; human: number; completion: string | null };
+type Input = {
+  id: string;
+  seq: number;
+  timer: string | null;
+  human: number;
+  routine: number | null;
+  completion: string | null;
+};
 
 const allowed = (session: Session) => eligible(session) && !session.revert;
 
@@ -263,7 +281,13 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
     const { park: _, waitInput: saved, lapsed, parkReturn, ...rest } = session.metadata ?? {};
     const park = parked(session.metadata);
     const anchor = waitInput(saved) ? saved : undefined;
-    const pending = read(session.id, anchor?.id);
+    const batch = read(session.id, anchor?.id);
+    const wake = park?.wake;
+    const deadline =
+      wake?.kind === "wait"
+        ? batch.some((input) => input.id !== anchor?.id && input.timer === wake.timer)
+        : !park && typeof lapsed === "number";
+    const pending = deadline ? batch.filter((input) => !input.routine || input.id === anchor?.id) : batch;
     const latest = pending[0];
     if (
       !park &&

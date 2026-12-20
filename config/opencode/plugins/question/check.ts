@@ -203,9 +203,20 @@ const fromUser = (message: Message) =>
 
 const checked = (message: Message | undefined) => outcome(message) === marker.state;
 
-function input({ type, metadata }: Message) {
+function reminder({ type, id, metadata }: Message) {
+  if (type !== "synthetic") return false;
+  if (metadata?.source === marker.source) return metadata.state === "restated";
+  if (metadata?.source === "mail-repeat") return !!metadata.automation;
+  if (metadata?.source !== "mail") return false;
+  return (
+    !!metadata.automation || (metadata.kind === "info" && metadata.id !== id && !metadata.urgent && !metadata.replyTo)
+  );
+}
+
+function input(message: Message) {
+  const { type, metadata } = message;
   if (type !== "synthetic") return type === "user";
-  if (metadata?.source === marker.source && metadata.state === "restated") return false;
+  if (reminder(message)) return false;
   if (metadata?.source !== undefined) return true;
   const instruction = metadata?.instruction;
   return !(Predicate.isObject(instruction) && Array.isArray(instruction.paths));
@@ -398,7 +409,7 @@ export function review(info: Turn): Verdict {
   const decision = !held && !deciding && (steps.length > 0 || ask);
   if (!unstarted.length && !returned.length && !decision) {
     if (jobs.length || running || wait) return skip;
-    if (!deadline && (held || info.standby)) return skip;
+    if (!deadline && (held || info.standby || (!turn.some(input) && turn.some(reminder)))) return skip;
   }
   if (turn.some(checked)) return { action: "warn", messageID: reply.id };
   return {

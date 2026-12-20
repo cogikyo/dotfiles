@@ -355,15 +355,15 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     const inside = await Promise.all(open.map(async (question) => (await lineage(question.asker)).includes(sessionID)));
     const shown = (await view(open.filter((_, at) => inside[at]))).map(({ question }) => question);
     if (!shown.length) return;
-    const text = notice.restated(shown, sessionID, labeler(await sessions(shown.map(({ asker }) => asker))));
-    await host.synthetic({
-      sessionID: Session.ID.make(sessionID),
-      id: SessionMessage.ID.create(),
-      ...text,
-      metadata: { source: "question", state: "restated", ids: shown.map(({ id }) => id) },
-      delivery: "steer",
-      resume: false,
-    });
+    const names = labeler(await sessions(shown.map(({ asker }) => asker)));
+    const current = (await Promise.all(shown.map(({ id }) => book.load(id)))).filter(
+      (item): item is Question => item?.state === "open",
+    );
+    if (!current.length) return;
+    return {
+      ...notice.restated(current, sessionID, names),
+      metadata: { source: "question", state: "restated", ids: current.map(({ id }) => id) },
+    };
   };
 
   const execution = async (sessionID: string, started: boolean) => {
