@@ -1,7 +1,8 @@
 import type { Plugin } from "@opencode/plugin";
 import type { RpcCallContext } from "@opencode/plugin/promise/rpc";
+import { pinned } from "../retitle/rpc.ts";
 import { inventory } from "./inventory.ts";
-import { active, casing, eligible } from "./roles.ts";
+import { active, casing, eligible, maintainer } from "./roles.ts";
 import { titleIssue, type api, type Rename } from "./rpc.ts";
 import { split } from "./tags.ts";
 import { serial } from "./writes.ts";
@@ -18,8 +19,11 @@ export function rename(ctx: Plugin.Context, store: string) {
       if (inventory(store).hidden.has(sessionID)) return refuse("refusals", "is hidden by the refusals flag");
       if (!eligible(session)) return refuse("stale", "is closed or archived");
       if ((session.title ?? "") !== expected) return refuse("stale", "has a different title now");
-      const userTitle = casing(title, active(session));
-      const issue = titleIssue(userTitle);
+      const assignment = active(session);
+      const userTitle = casing(title, assignment);
+      const issue =
+        titleIssue(userTitle) ??
+        (maintainer(assignment) && pinned(userTitle) ? "a Maintainer's title is never all caps" : undefined);
       if (issue) return refuse("invalid", `can't take that name: ${issue}`);
       const next = split(expected).prefix + userTitle;
       if (next !== expected)

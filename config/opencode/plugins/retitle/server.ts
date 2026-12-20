@@ -111,6 +111,11 @@ const standing = (session: Titled) => pins(session.title, active(session));
 const fixed = (session: Titled) =>
   standing(session) || session.metadata?.userTitle === split(session.title ?? "").plain;
 
+function landed(saved: { title: string } | undefined) {
+  if (!saved) throw new Error("retitle: the title changed first; run the command again");
+  return saved;
+}
+
 function cut(title: string) {
   const all = tokens(title);
   const kept: string[] = [];
@@ -162,13 +167,21 @@ export default Plugin.define({
       return clean(text);
     };
 
-    const write = async (sessionID: string, title: string) => {
-      await ctx.session.update({ sessionID, title });
-      const current = state(sessionID);
-      current.wrote = Date.now();
-      current.count = 0;
-      return { title };
-    };
+    const write = (
+      sessionID: string,
+      from: string | undefined,
+      title: string,
+      open: (latest: Titled) => boolean = () => true,
+    ) =>
+      serial(sessionID, async () => {
+        const latest = await ctx.session.get({ sessionID });
+        if (latest.title !== from || !open(latest)) return undefined;
+        await ctx.session.update({ sessionID, title });
+        const current = state(sessionID);
+        current.wrote = Date.now();
+        current.count = 0;
+        return { title };
+      });
 
     const retitle = async (sessionID: string) => {
       const current = states.get(sessionID);
@@ -181,11 +194,7 @@ export default Plugin.define({
         current.count = 0;
         const title = await generate(sessionID, session.title);
         if (!title || session.title.toLowerCase() === title.toLowerCase()) return;
-        await serial(sessionID, async () => {
-          const latest = await ctx.session.get({ sessionID });
-          if (controller.signal.aborted || latest.title !== session.title || fixed(latest)) return;
-          await write(sessionID, title);
-        });
+        await write(sessionID, session.title, title, (latest) => !controller.signal.aborted && !fixed(latest));
       } finally {
         current.running = false;
       }
@@ -200,8 +209,8 @@ export default Plugin.define({
       if (!title) throw new Error("retitle: the title model returned no title");
       const { prefix } = split(session.title ?? "");
       const assignment = active(session);
-      if (maintainer(assignment)) return write(sessionID, prefix + casing(title, assignment));
-      return write(sessionID, prefix + (caps ? title.toUpperCase() : title));
+      const next = maintainer(assignment) ? casing(title, assignment) : caps ? title.toUpperCase() : title;
+      return landed(await write(sessionID, session.title, prefix + next));
     };
 
     const comply = async (plain: string) => {
@@ -227,8 +236,10 @@ export default Plugin.define({
       if (plain === fallback({ time: session.time })) return;
       const next = casing(await comply(plain), active(session));
       if (!next || next === plain || controller.signal.aborted) return;
-      const latest = await ctx.session.get({ sessionID });
-      if (latest.title === session.title) await ctx.session.update({ sessionID, title: prefix + next });
+      await serial(sessionID, async () => {
+        const latest = await ctx.session.get({ sessionID });
+        if (latest.title === session.title) await ctx.session.update({ sessionID, title: prefix + next });
+      });
     };
 
     const enforce = async (sessionID: string) => {
@@ -256,11 +267,11 @@ export default Plugin.define({
           const { prefix, plain } = split(session.title ?? "");
           if (on || !plain)
             throw new Error("retitle: a Maintainer keeps a Title Case title; change its role to pin caps");
-          return write(sessionID, prefix + casing(plain, assignment));
+          return landed(await write(sessionID, session.title, prefix + casing(plain, assignment)));
         }
         if (!on) return manual(sessionID, false);
         if (!session.title) throw new Error("retitle: the session has no title to pin");
-        return write(sessionID, session.title.toUpperCase());
+        return landed(await write(sessionID, session.title, session.title.toUpperCase()));
       },
     });
 

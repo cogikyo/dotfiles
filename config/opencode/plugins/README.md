@@ -1066,6 +1066,8 @@ Every plugin copy sees each rename, so the copies share one in-process claim per
 A pinned title gets the new name in caps, and any tag prefix stays.
 `<leader>shift+r` (`/caps`) pins the title by writing it in caps, or unpins it with a fresh Title Case title.
 For a Maintainer, `/retitle` writes Title Case, and `/caps` refuses to pin; on a title still in caps it writes the same words in Title Case without the model.
+The casing fix, `/retitle` and `/caps` save through the session's write queue and read the title again there.
+When the title changed first, the fix is dropped and the command fails, so a newer name or tag stays.
 Clicking the sidebar title copies the shown session's `Title (ses_…)` to the clipboard via OSC 52.
 V2 has no sidebar-title slot, so the plugin hooks the native title node, which `retitle/title.ts` finds through private fields.
 If that lookup breaks, one warning toast appears; retitle keybinds still work.
@@ -1209,6 +1211,7 @@ Its `setTitle` method takes `{ sessionID, expected, title }` and renames an open
 `title` is one line of one to four words and at most 36 characters, with single spaces and no tag prefix.
 The method keeps the session's tag prefix, applies the [Retitle](#retitle) casing rule for the session's role, and returns the saved title as `{ title }`.
 It refuses with `invalid` when the cased title breaks those limits, and records the saved body as `metadata.userTitle`.
+It also refuses with `invalid` when the cased title would leave an active Maintainer in all caps, as `X` or `V2` would.
 It changes no role, scope, model, Drive, tag or park, and it shares the per-session write queue with role changes and auto-retitle.
 It refuses a child with `child_session` and a session hidden by `REFUSALS` with `refusals`.
 Its `providerStats` method reads the session store for rolling `24h` and `7d` usage per raw `providerID`: root sessions, subagents, assistant steps, tokens, and cost.

@@ -77,7 +77,7 @@ export default Plugin.define({
         {
           id: "retitle.now",
           title: "Retitle session",
-          description: "Generate a new title now; pinned ALL CAPS titles stay in caps",
+          description: "Generate a new title now; a pinned ALL CAPS title stays in caps, except on a Maintainer",
           group: "Session",
           palette: true,
           slash: { name: "retitle" },
