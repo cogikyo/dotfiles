@@ -143,6 +143,216 @@ function logLaunch(info: {
   );
 }
 
+const LIST_HEADER = "lane | agent | model | used | status | tokens | last | sessionID";
+const LIST_MAX_BYTES = 50 * 1024;
+const LIST_MAX_LINES = 2_000;
+const HISTORY_PAGE_LIMIT = 50;
+const TOKENS_RESERVE = "0000000000000000";
+
+const LanesInput = Schema.Struct({
+  sessionID: Schema.optionalKey(Schema.String).annotate({
+    description: "Exact session ID of one tracked direct child (including closed). Pass alone.",
+  }),
+  all: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "Include closed unlinked children (complete paged history in session ID order).",
+  }),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))).annotate({
+    description: "Maximum rows on this page (defaults to 50 with all: true; bounded by 50 KiB / 2,000 lines).",
+  }),
+  cursor: Schema.optionalKey(Schema.String).annotate({
+    description: "Continuation cursor from a previous lanes response.",
+  }),
+});
+type LanesInput = typeof LanesInput.Type;
+
+const isLanesInput = Schema.is(LanesInput);
+const strictLanesInput = Schema.decodeUnknownOption(LanesInput, { onExcessProperty: "error" });
+
+type HistoryRow = ReturnType<typeof history>[number];
+type BuiltRow = { readonly child: Session.Info; readonly lane: string; readonly mid: string; readonly end: string };
+
+const cell = (text: string) => text.replace(/[\r\n]+/gu, " ");
+const preview = (text: string, cap = 80) => (text.length <= cap ? text : `${text.slice(0, cap - 1)}…`.toWellFormed());
+const byID = (a: Session.Info, b: Session.Info) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const footerBlock = (lines: readonly string[]) => (lines.length ? `\n\n${lines.join("\n")}` : "");
+const rowText = (row: BuiltRow, tokens: string, lane = row.lane) => `${lane} | ${row.mid} | ${tokens} | ${row.end}`;
+
+function parseCursor(raw: string, all: boolean): string | Tool.Error {
+  const prefix = all ? "a:" : "d:";
+  const other = all ? "d:" : "a:";
+  if (raw.startsWith(other))
+    return new Tool.Error({
+      message: all
+        ? "lanes: cursor belongs to default view; omit all with this cursor."
+        : "lanes: cursor belongs to all: true history; pass all: true with this cursor.",
+    });
+  const id = raw.startsWith(prefix) ? raw.slice(2) : "";
+  if (!id || id.trim() !== id || /[\r\n]/u.test(id))
+    return new Tool.Error({ message: "lanes: invalid cursor; start again without cursor." });
+  return id;
+}
+
+function distinctValues(
+  rows: readonly HistoryRow[] | undefined,
+  field: (row: HistoryRow) => string | null | undefined,
+  exclude?: string,
+) {
+  const seen = new Set<string>();
+  let unknown = false;
+  for (const row of rows ?? []) {
+    const value = field(row);
+    if (typeof value === "string" && value.trim()) {
+      if (value !== exclude) seen.add(value);
+    } else unknown = true;
+  }
+  const list = [...seen].toSorted();
+  if (unknown) list.push("?");
+  return list;
+}
+
+function formatAgent(child: Session.Info, rows: readonly HistoryRow[] | undefined, historyOk: boolean) {
+  const current = typeof child.agent === "string" && child.agent.trim() ? child.agent : undefined;
+  const extra = historyOk ? distinctValues(rows, (row) => row.agent, current) : ["?"];
+  return extra.length ? `${current ?? "-"} (prior: ${extra.join(", ")})` : (current ?? "-");
+}
+
+function formatUsed(rows: readonly HistoryRow[] | undefined, historyOk: boolean) {
+  if (!historyOk) return "?";
+  return rows?.length ? distinctValues(rows, (row) => row.model).join(", ") : "-";
+}
+
+function omissionKind(child: Session.Info, rows: readonly HistoryRow[] | undefined, historyOk: boolean) {
+  if (child.agent?.startsWith("build/")) return "build";
+  let unknown = !historyOk || !child.agent?.trim();
+  for (const row of rows ?? []) {
+    if (typeof row.agent !== "string" || !row.agent.trim()) unknown = true;
+    else if (row.agent.startsWith("build/")) return "build";
+  }
+  return unknown ? "unknown" : "other";
+}
+
+function countOmitted(omitted: readonly Session.Info[], historyRows: Map<string, HistoryRow[]> | undefined) {
+  let builders = 0;
+  let unknown = 0;
+  for (const child of omitted) {
+    const kind = omissionKind(child, historyRows?.get(child.id), historyRows !== undefined);
+    if (kind === "build") builders++;
+    else if (kind === "unknown") unknown++;
+  }
+  return { builders, unknown };
+}
+
+function listFooter(
+  omitted: readonly Session.Info[],
+  linksUnavailable: boolean,
+  historyRows: Map<string, HistoryRow[]> | undefined,
+) {
+  const historyOk = historyRows !== undefined;
+  const lines = historyOk ? [] : ["Assistant history unavailable; used models and prior agents are unknown."];
+  if (!omitted.length) return linksUnavailable ? [...lines, "Workflow links unavailable."] : lines;
+  const { builders, unknown } = countOmitted(omitted, historyRows);
+  const details = [
+    linksUnavailable && "workflow links unavailable",
+    builders && `${builders} build/*`,
+    unknown && `${unknown} unknown ${historyOk ? "agent" : "prior-agent"}`,
+    !builders && !unknown && "none build/*",
+  ].filter((part): part is string => Boolean(part));
+  const label = linksUnavailable ? "closed" : "closed unlinked";
+  const noun = omitted.length === 1 ? "child" : "children";
+  const guide =
+    builders || unknown || linksUnavailable
+      ? 'Check any task-relevant closed child with lanes({ sessionID: "<id>" }) or lanes({ all: true }) before picking a reviewer; do not exclude unrelated past builders.'
+      : 'Use lanes({ sessionID: "<id>" }) or lanes({ all: true }) for closed history.';
+  return [...lines, `Omitted ${omitted.length} ${label} ${noun} (${details.join(", ")}).`, guide];
+}
+
+function buildRow(
+  child: Session.Info,
+  state: string,
+  rows: readonly HistoryRow[] | undefined,
+  historyOk: boolean,
+): BuiltRow {
+  return {
+    child,
+    lane: cell(laneOf(child) || closedOf(child)?.lane || "-"),
+    mid: [
+      cell(formatAgent(child, rows, historyOk)),
+      cell(child.model ? format(child.model) : "-"),
+      cell(formatUsed(rows, historyOk)),
+      state,
+    ].join(" | "),
+    end: `${ago(child.time.updated)} | ${child.id}`,
+  };
+}
+
+function continuation(more: number, all: boolean, lastID: string) {
+  if (more <= 0) return undefined;
+  const next = `${all ? "a" : "d"}:${lastID}`;
+  const call = all ? `lanes({ all: true, cursor: "${next}" })` : `lanes({ cursor: "${next}" })`;
+  return `More remaining (${more}). Continue with ${call}.`;
+}
+
+function partitionChildren(
+  list: readonly Session.Info[],
+  all: boolean,
+  links: Readonly<Record<string, number>> | undefined,
+) {
+  if (all) return { visible: list, omitted: [] as Session.Info[] };
+  const visible: Session.Info[] = [];
+  const omitted: Session.Info[] = [];
+  for (const entry of list) {
+    if (!closedOf(entry) || (links !== undefined && Object.hasOwn(links, entry.id))) visible.push(entry);
+    else omitted.push(entry);
+  }
+  return { visible, omitted };
+}
+
+function packPage(
+  candidates: readonly Session.Info[],
+  makeRow: (child: Session.Info) => BuiltRow,
+  options: { all: boolean; limit: number; staticFooter: readonly string[] },
+) {
+  const { all, limit, staticFooter } = options;
+  const cap = Math.min(candidates.length, limit);
+  const selected: BuiltRow[] = [];
+  let tableBytes = Buffer.byteLength(LIST_HEADER, "utf-8");
+  let tableLines = 1;
+
+  for (let at = 0; at < cap; at++) {
+    const row = makeRow(candidates[at]);
+    const rowBytes = Buffer.byteLength(rowText(row, TOKENS_RESERVE), "utf-8");
+    const nextLine = continuation(candidates.length - (at + 1), all, row.child.id);
+    const footer = nextLine ? [nextLine, ...staticFooter] : staticFooter;
+    const extraBytes = Buffer.byteLength(footerBlock(footer), "utf-8");
+    const extraLines = footer.length ? 1 + footer.length : 0;
+    if (tableBytes + 1 + rowBytes + extraBytes <= LIST_MAX_BYTES && tableLines + 1 + extraLines <= LIST_MAX_LINES) {
+      selected.push(row);
+      tableBytes += 1 + rowBytes;
+      tableLines += 1;
+      continue;
+    }
+    if (!selected.length) {
+      const short = { ...row, lane: preview(row.lane) };
+      const shortBytes = Buffer.byteLength(rowText(short, TOKENS_RESERVE), "utf-8");
+      if (tableBytes + 1 + shortBytes + extraBytes <= LIST_MAX_BYTES && 2 + extraLines <= LIST_MAX_LINES) {
+        selected.push(short);
+      } else {
+        return {
+          selected,
+          oversized: { id: row.child.id, lane: short.lane, bytes: Buffer.byteLength(rowText(short, "-"), "utf-8") },
+          footer,
+        };
+      }
+    }
+    break;
+  }
+
+  const nextLine = selected.length
+    ? continuation(candidates.length - selected.length, all, selected[selected.length - 1].child.id)
+    : undefined;
+  return { selected, footer: nextLine ? [nextLine, ...staticFooter] : staticFooter };
+}
+
 function ago(time: DateTime.Utc) {
   const minutes = Math.round((Date.now() - DateTime.toEpochMillis(time)) / 60_000);
   if (minutes < 1) return "now";
@@ -713,6 +923,101 @@ export default Plugin.define({
         );
       });
 
+      const readHistory = (parentID: string) =>
+        Effect.try(() => Map.groupBy(history(file, parentID), (row) => row.sessionID)).pipe(
+          Effect.catch((error) => Effect.logError("lanes: assistant history failed", error).pipe(Effect.as(undefined))),
+        );
+
+      const loadEvidence = (parentID: string) =>
+        Effect.all([flowOf(parentID), readHistory(parentID)], { concurrency: "unbounded" });
+
+      const sizeRows = (rows: readonly BuiltRow[]) =>
+        Effect.forEach(rows, ({ child }) => size(child).pipe(Effect.option, Effect.map(Option.getOrUndefined)), {
+          concurrency: "unbounded",
+        }).pipe(
+          Effect.map((sizes) => rows.map((row, at) => rowText(row, sizes[at] === undefined ? "-" : count(sizes[at])))),
+        );
+
+      const rowFor =
+        (links: Readonly<Record<string, number>> | undefined, historyRows: Map<string, HistoryRow[]> | undefined) =>
+        (child: Session.Info) => {
+          const step = links && Object.hasOwn(links, child.id) ? links[child.id] : undefined;
+          const base = closedOf(child) ? "closed" : status(child);
+          return buildRow(
+            child,
+            step === undefined ? base : `${base} (step ${step})`,
+            historyRows?.get(child.id),
+            historyRows !== undefined,
+          );
+        };
+
+      const lookupLane = Effect.fn("lanes.lookup")(function* (parentID: string, input: LanesInput) {
+        const id = input.sessionID!.trim();
+        if (!id) return yield* new Tool.Error({ message: "lanes: sessionID must be non-empty." });
+        if (input.all !== undefined || input.cursor !== undefined || input.limit !== undefined)
+          return yield* new Tool.Error({ message: "lanes: pass sessionID alone without all, cursor, or limit." });
+        const tracked = !id.includes("/") && (yield* ctx.storage.get(`child/${parentID}/${id}`)) !== undefined;
+        const found = tracked ? yield* get(id) : undefined;
+        const child = found?.parentID === parentID && found.id !== parentID ? found : undefined;
+        if (!child)
+          return {
+            content:
+              "Tracked direct child not found. Pass an exact child sessionID (not a lane name); use lanes({}) or lanes({ all: true }) to list tracked direct children.",
+          };
+        const [state, historyRows] = yield* loadEvidence(parentID);
+        const row = rowFor(state?.flow?.links, historyRows)(child);
+        const [line] = yield* sizeRows([row]);
+        const footer = footerBlock(listFooter([], state === undefined, historyRows));
+        const full = `${LIST_HEADER}\n${line}${footer}`;
+        if (Buffer.byteLength(full, "utf-8") <= LIST_MAX_BYTES) return { content: full };
+        const trimmed = `${LIST_HEADER}\n${preview(row.lane)}${line.slice(row.lane.length)}${footer}`;
+        const bytes = Buffer.byteLength(trimmed, "utf-8");
+        if (bytes <= LIST_MAX_BYTES) return { content: trimmed };
+        return {
+          content: `Warning: row for ${child.id} exceeds the host 50 KiB output limit (${bytes} bytes); the host may save and truncate the middle, so read the full saved output before choosing a reviewer.\n\n${trimmed}`,
+        };
+      });
+
+      const listLanes = Effect.fn("lanes.list")(function* (input: LanesInput, context: Tool.Context) {
+        const parentID = context.sessionID;
+        if (input.sessionID !== undefined) return yield* lookupLane(parentID, input);
+        const all = input.all === true;
+        const after = input.cursor === undefined ? undefined : parseCursor(input.cursor, all);
+        if (after instanceof Tool.Error) return yield* after;
+        const list = yield* children(parentID);
+        if (!list.length) return { content: "No subagent children." };
+        const [state, historyRows] = yield* loadEvidence(parentID);
+        const links = state?.flow?.links;
+        const { visible, omitted } = partitionChildren(list, all, links);
+        const staticFooter = listFooter(omitted, state === undefined, historyRows);
+        if (!visible.length) {
+          const lead =
+            state === undefined ? "No open children (workflow links unavailable)." : "No open or linked children.";
+          return { content: `${lead}${footerBlock(staticFooter)}` };
+        }
+        const ordered = visible.toSorted(byID);
+        const candidates = after === undefined ? ordered : ordered.filter((entry) => entry.id > after);
+        if (!candidates.length)
+          return { content: `No more matching children after cursor.${footerBlock(staticFooter)}` };
+        const limit = input.limit ?? (all ? HISTORY_PAGE_LIMIT : candidates.length);
+        const packed = packPage(candidates, rowFor(links, historyRows), { all, limit, staticFooter });
+        if (packed.oversized) {
+          const { id, lane, bytes } = packed.oversized;
+          return {
+            content: `Child ${id} (${lane}) exceeds the 50 KiB page limit (${bytes} bytes) and was not truncated here so model history is not dropped. Inspect it with lanes({ sessionID: "${id}" }) and read the full saved output if the host spills it.${footerBlock(packed.footer)}`,
+          };
+        }
+        const rendered = yield* sizeRows(packed.selected);
+        return { content: `${[LIST_HEADER, ...rendered].join("\n")}${footerBlock(packed.footer)}` };
+      });
+
+      if (typeof ctx.tool.hook === "function")
+        yield* ctx.tool.hook("execute.before", ({ tool, input }) =>
+          tool !== "lanes" || !isLanesInput(input) || Option.isSome(strictLanesInput(input))
+            ? Effect.void
+            : new Tool.Error({ message: "lanes: unknown field; accepted fields are sessionID, all, limit, cursor." }),
+        );
+
       yield* ctx.tool.transform((editor) => {
         editor.update("subagent", (tool) => {
           const execute = tool.execute;
@@ -727,37 +1032,10 @@ export default Plugin.define({
         editor.add({
           name: "lanes",
           description:
-            "List children with current model and all recorded assistant model IDs (used). Check both before picking an independent reviewer.",
-          input: Schema.Struct({}),
+            "List tracked direct children in session ID order with current model, prior agents, and assistant model IDs (used). Defaults to open and linked children; pass sessionID for one child, or all: true (with optional limit and cursor) for paged history.",
+          input: LanesInput,
           options: { codemode: false },
-          execute: (_input, context) =>
-            Effect.gen(function* () {
-              const list = (yield* children(context.sessionID)).toSorted(
-                (a, b) => DateTime.toEpochMillis(b.time.updated) - DateTime.toEpochMillis(a.time.updated),
-              );
-              if (!list.length) return { content: "No subagent children." };
-              const used = Map.groupBy(history(file, context.sessionID), (row) => row.sessionID);
-              const sizes = yield* Effect.forEach(
-                list,
-                (child) => size(child).pipe(Effect.option, Effect.map(Option.getOrUndefined)),
-                { concurrency: "unbounded" },
-              );
-              const rows = list.map((child, at) =>
-                [
-                  laneOf(child) ?? closedOf(child)?.lane ?? "-",
-                  String(child.agent ?? "-"),
-                  child.model ? format(child.model) : "-",
-                  [...new Set(used.get(child.id)?.map((row) => row.model ?? "?"))].join(", ") || "-",
-                  closedOf(child) ? "closed" : status(child),
-                  sizes[at] === undefined ? "-" : count(sizes[at]),
-                  ago(child.time.updated),
-                  child.id,
-                ].join(" | "),
-              );
-              return {
-                content: ["lane | agent | model | used | status | tokens | last | sessionID", ...rows].join("\n"),
-              };
-            }),
+          execute: (input, context) => listLanes(input, context),
         });
 
         editor.add({

@@ -10,12 +10,12 @@ Its history stays, so a wrong close costs a re-brief.
 
 ## Read
 
-1. Run `lanes` for the current session.
-2. Collect each child, including unnamed one-shots, with its status, agent, last activity, and session ID.
+1. Run `lanes` for the current session; read any saved-output file first, and follow any continuation `cursor` with `lanes({ cursor })` until none remains.
+2. Collect each open child, including unnamed one-shots, with its status, agent, last activity, and session ID.
 3. Recall from this conversation which lanes still own open work.
 
-Skip successfully completed one-shots and lanes already `closed`; keep running children open, but report suspected stalls.
-The `lanes` tool still lists closed children with their old names.
+Skip successfully completed one-shots and any linked rows already `closed`; keep running children open, but report suspected stalls.
+The default `lanes` listing omits closed unlinked children and reports their count; pass `sessionID` for one tracked child or `all: true` for paged history when needed.
 
 ## Judge
 
