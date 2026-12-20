@@ -84,6 +84,12 @@ export function latest(messages: readonly Message[], prior?: Offer) {
     if (call < 0 || call >= found.index || (!edit && found.text === prior.after.source))
       throw new Error("A workflow is already pending.");
   }
+  for (const { n, line, owner } of parse(found.text).steps) {
+    if (owner.kind === "lane" && owner.lane && /[[\]]/.test(owner.lane))
+      throw new Error(
+        `Step ${n} (line ${line}): lane name cannot contain brackets. Use a bare lane name without brackets before the model, or omit it for a one-shot.`,
+      );
+  }
   return { source: found.text, fenceID: found.id };
 }
 

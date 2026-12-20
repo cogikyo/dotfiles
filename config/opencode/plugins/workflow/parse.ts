@@ -167,7 +167,12 @@ function parseOwner(text: string): { owner: Owner; issue?: string } {
   const owner: Lane = { kind: "lane", role: roles.find((role) => role === name), scope: agent.slice(slash + 1) };
   if (slash === -1 || !owner.scope) return { owner, issue: `unknown owner \`${text}\`` };
   if (!owner.role) return { owner, issue: `unknown role \`${name}\`` };
-  if (words.length > 2) return { owner, issue: "owner takes `role/scope [lane] provider/model[#variant]`" };
+  if (words.length > 2)
+    return {
+      owner,
+      issue:
+        "owner takes `role/scope lane provider/model#variant` or `role/scope provider/model#variant`; omit `#variant` for default",
+    };
   return { owner, issue: seat(owner, words) };
 }
 

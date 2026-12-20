@@ -29,9 +29,10 @@ Explain any unavailable choice instead of substituting a model or effort.
 After the approval notice, recheck relevant live state if needed and check `workflow({})` before dispatch.
 
 - **Owners:** `self` for Collab's work, `gate` only for Collab's own decisions, and `you` for user actions and approvals, including route changes.
-- **Children:** use `role/scope [lane] provider/model[#variant]` as the owner.
+- **Children:** use `role/scope lane provider/model#variant` or `role/scope provider/model#variant` as the owner.
   - Roles are `build`, `review`, `scout`, and `verify`; scope is the agent name after the slash.
-  - The optional lane is a kebab-case name for its concern, such as `preset-tests`; omit it for a one-shot child.
+  - Name an optional lane in bare kebab-case without brackets, such as `preset-tests`; omit it for a one-shot child.
+  - Omit `#variant` for default effort.
   - Launch and resume with `step` and the exact agent and lane. The card pins the model and effort without fallback.
 - **Details:** indent each line by two spaces under its step.
   - Use `- text` for what the step does; builder checklists name the files or behavior they change.
