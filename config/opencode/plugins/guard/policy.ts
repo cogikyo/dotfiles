@@ -1068,7 +1068,7 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
     found.add("grok is disabled in the shell; use the `x` tool for X search");
   if ([...launched, ...spaced].some(({ command }) => selfMatches(command))) {
     found.add(
-      "`pgrep -f` and `pkill -f` also match the shell tool's own `zsh -c` wrapper, so wait loops never end and `pkill -f` kills its own shell; bracket the first letter (`pgrep -f '[s]tream.sh'`), wait on a saved PID with `kill -0 $pid` or `tail --pid=$pid -f /dev/null`, or start the job as a background shell call that notifies on exit",
+      "`pgrep -f`/`pkill -f` can match the shell's `zsh -c` wrapper (hung waits or self-kill); the guard allows `-f` only for patterns starting with `[x]y` (word chars) with no `|` (`pgrep -f '[s]tream.sh'`); use `ps -C git -o pid,args` for exact names, `tail --pid=$pid -f /dev/null` to wait on a PID, or a background shell call",
     );
   }
   if ([...launched, ...spaced].some(recaches)) {
@@ -1110,7 +1110,7 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   const names = [...new Set(dynamic.filter(({ guess }) => !guess).map(({ command: [name] }) => `\`${name}\``))];
   if (names.length > 0) {
     found.add(
-      `the command name ${names.join(", ")} is expanded at run time; write the command name literally so the guard can check it`,
+      `the guard saw ${names.join(", ")} in command position with runtime expansion, though this can flag an argument or condition; write command names literally, split compound \`[[\` tests into separate \`test\` commands, or pass arguments directly instead of a shell array`,
     );
   }
   for (const { command, guess } of dynamic) {
