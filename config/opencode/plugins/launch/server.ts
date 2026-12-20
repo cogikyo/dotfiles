@@ -3,6 +3,7 @@ import { Schema } from "effect";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import { current, explicit } from "../sessions/choices.ts";
 import { available } from "../sessions/model.ts";
 
 const Input = Schema.Struct({
@@ -76,6 +77,7 @@ export default Plugin.define({
             if (agent.mode === "subagent" || agent.hidden)
               throw new Error(`session_create: ${input.agent} is not a selectable primary agent`);
           }
+          const choice = input.model && current(ctx.app);
           const model = input.model ? await available(ctx, "session_create", input.model) : caller.model;
           const session = await ctx.session.create({
             title: input.title,
@@ -84,6 +86,15 @@ export default Plugin.define({
             location: { directory },
             metadata: { origin: context.sessionID, ...(input.model ? { pinned: true } : {}) },
           });
+          if (choice && model) {
+            try {
+              explicit(ctx.app, choice, session, model);
+            } catch (error) {
+              throw new Error(`session_create: created session ${session.id}, but could not save its model choice`, {
+                cause: error,
+              });
+            }
+          }
           if (input.prompt)
             await ctx.session.prompt({ sessionID: session.id, text: input.prompt }).catch((error: unknown) => {
               const reason = error instanceof Error ? error.message : String(error);

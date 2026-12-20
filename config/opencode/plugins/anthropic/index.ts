@@ -7,6 +7,7 @@ import type { Session } from "@opencode/schema/session";
 import { TokenUsage } from "@opencode/schema/token-usage";
 import { Effect, Fiber } from "effect";
 import { api as collab } from "../collab/rpc.ts";
+import { managed } from "../sessions/choices.ts";
 import { missing } from "../sessions/model.ts";
 import { claudeAccounts } from "./accounts.ts";
 import { isLongContextError, LONG_CONTEXT_BETAS } from "./claude-auth/betas.js";
@@ -294,7 +295,7 @@ export default Plugin.define({
 
     const start = async (sessionID: Session.ID) => {
       const session = await ctx.session.get({ sessionID });
-      if (!newRoot(session)) return;
+      if (!newRoot(session) || (await managed(ctx, session))) return;
       const base = await initialModel(session);
       if (!base || !registry.get(base.providerID)?.main) return;
       const history = await ctx.session.context({ sessionID });
@@ -305,6 +306,7 @@ export default Plugin.define({
         ({ id }) => !missing(listed, { ...base, providerID: id }),
       );
       if (!next || next.id === base.providerID || typeof (await next.credentials.get()) === "string") return;
+      if (await managed(ctx, session)) return;
       await persist(sessionID, base, next.id);
       log(
         Effect.logInfo("anthropic: new session on ranked account", { from: base.providerID, to: next.id, sessionID }),

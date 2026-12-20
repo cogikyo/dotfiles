@@ -120,13 +120,15 @@ export async function pick(
   modelID: string,
   accounts: readonly ClaudeAccount[] = all,
   mode: "launch" | "manual" = "manual",
+  previous?: string,
 ) {
   const byID = new Map<string, ClaudeAccount>(accounts.map((account) => [account.id, account]));
   const list = (await survey(modelID)).filter((usage) => byID.has(usage.id));
   const compare = mode === "launch" ? automatic : manual;
-  const [open] = list
-    .filter((usage) => !usage.capped.length)
-    .toSorted((a, b) => Number(byID.get(b.id)!.main) - Number(byID.get(a.id)!.main) || compare(a, b));
+  const available = list.filter((usage) => !usage.capped.length);
+  const open =
+    available.find((usage) => usage.id === previous) ??
+    available.toSorted((a, b) => Number(byID.get(b.id)!.main) - Number(byID.get(a.id)!.main) || compare(a, b))[0];
   const usage = open ?? list.toSorted((a, b) => reopens(a) - reopens(b))[0];
   return { account: byID.get(usage.id)!, capped: !open };
 }

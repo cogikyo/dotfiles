@@ -1,5 +1,6 @@
 import type { Plugin } from "@opencode/plugin";
 import { candidate, format, type Ref } from "../lanes/pick.ts";
+import { managed } from "./choices.ts";
 import { active, type Assignment, defaultModel, kind, onDefault, provider } from "./roles.ts";
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
@@ -12,14 +13,15 @@ function record(ctx: Plugin.Context, session: Session, roleModel: true | string 
   return ctx.session.update({ sessionID: session.id, metadata: { ...session.metadata, roleModel } });
 }
 
-export function recordRecovery(ctx: Plugin.Context, session: Session, model: Ref) {
+export async function recordRecovery(ctx: Plugin.Context, session: Session, model: Ref) {
   const assignment = active(session);
-  if (!assignment) return;
+  if (!assignment || (await managed(ctx, session))) return;
   return record(ctx, session, onDefault(kind(assignment), model) ? true : key(model));
 }
 
-export function modelChanged(ctx: Plugin.Context, session: Session) {
-  if (pending(session) && selected(session) !== session.metadata?.roleModel) return record(ctx, session, true);
+export async function modelChanged(ctx: Plugin.Context, session: Session) {
+  if (selected(session) !== session.metadata?.roleModel && (await pending(ctx, session)))
+    return record(ctx, session, true);
 }
 
 export function newRole(session: Session, previous: Assignment | null) {
@@ -27,14 +29,15 @@ export function newRole(session: Session, previous: Assignment | null) {
   return role && (!previous || kind(previous) !== kind(role));
 }
 
-function pending(session: Session) {
+async function pending(ctx: Plugin.Context, session: Session) {
   const assignment = active(session);
   if (!assignment || session.metadata?.pinned === true || session.metadata?.roleModel === true) return;
+  if (await managed(ctx, session)) return;
   return kind(assignment);
 }
 
 export async function applyDefault(ctx: Plugin.Context, session: Session) {
-  const role = pending(session);
+  const role = await pending(ctx, session);
   if (!role) return;
   const fallback = session.metadata?.roleModel;
   const current = selected(session);
@@ -48,7 +51,11 @@ export async function applyDefault(ctx: Plugin.Context, session: Session) {
 
   const sessionID = session.id;
   const fresh = await ctx.session.get({ sessionID });
-  if (fresh.time.busy !== session.time.busy || pending(fresh) !== role || fresh.metadata?.roleModel !== fallback)
+  if (
+    fresh.time.busy !== session.time.busy ||
+    (await pending(ctx, fresh)) !== role ||
+    fresh.metadata?.roleModel !== fallback
+  )
     return;
   if (selected(fresh) !== current) return record(ctx, fresh, true);
   if (!open) return record(ctx, fresh, current);

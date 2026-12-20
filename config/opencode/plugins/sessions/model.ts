@@ -1,11 +1,13 @@
 import type { Plugin } from "@opencode/plugin";
 import type { RpcCallContext } from "@opencode/plugin/promise/rpc";
 import { Model } from "@opencode/schema/model";
+import { TokenUsage } from "@opencode/schema/token-usage";
+import { claudeAccounts } from "../anthropic/accounts.ts";
 import { all, mains, pick } from "../anthropic/pool.ts";
-import { opened } from "../mail/store.ts";
+import { chosen, collab, current, explicit, hiddenRoot, managed, ready, replace, supported } from "./choices.ts";
 import { picks, pool } from "./picks.ts";
-import { conceal, type Link } from "./query.ts";
 import type { api, Choice } from "./rpc.ts";
+import { serial } from "./writes.ts";
 
 type Listed = {
   readonly providerID: string;
@@ -21,6 +23,8 @@ type Refusal = {
   reason: "child_session" | "refusals" | "model_unavailable" | "variant_unavailable";
   text: string;
 };
+
+type Target = { ref: Ref; intent?: Ref } | Refusal;
 
 const refuse = (reason: Refusal["reason"], text: string): Refusal => ({ reason, text });
 
@@ -60,22 +64,77 @@ export async function available(ctx: Plugin.Context, tool: string, text: string)
   return ref;
 }
 
+function validate(list: readonly Named[], ref: Ref) {
+  const why = missing(ref.providerID === pool ? pooled(list) : list, ref);
+  if (why) throw new Error(`sessions: ${why}`);
+}
+
+export async function apply(ctx: Plugin.Context, ref: Ref) {
+  if (!supported(ctx.app)) throw new Error("sessions: this host cannot select a model before each reply");
+  if (ref.providerID === claudeAccounts.trend.id) throw new Error("sessions: Trend cannot be a root default");
+  const { data } = await ctx.model.list({ types: ["chat"] });
+  validate(
+    data.filter((info) => info.status !== "deprecated"),
+    ref,
+  );
+  return replace(ctx.app, ref);
+}
+
+type TurnHost = Plugin.Context & {
+  session: {
+    hook(name: "experimental.turn", run: (event: { sessionID: string }) => Promise<void>): Promise<unknown>;
+  };
+};
+
+const turnHost = (ctx: Plugin.Context): ctx is TurnHost => supported(ctx.app);
+
+export async function replies(ctx: Plugin.Context) {
+  if (!turnHost(ctx)) return;
+  await ctx.session.hook("experimental.turn", async ({ sessionID }) => {
+    const choice = current(ctx.app);
+    if (!choice) return;
+    await serial(sessionID, async () => {
+      const root = await ctx.session.get({ sessionID });
+      if (!(await managed(ctx, root, choice))) return;
+      const pin = chosen(choice, sessionID);
+      if (!pin && !ready(ctx.app, root)) return;
+      const ref = pin ?? choice.model;
+      const { data: list } = await ctx.model.list({ types: ["chat"] });
+      validate(list, ref);
+      if (ref.providerID !== pool) return ctx.session.switchModel({ sessionID, model: ref });
+      const eligible = mains.filter((account) => !missing(list, { ...ref, providerID: account.id }));
+      const fresh = root.time.idle === undefined && TokenUsage.total(root.tokens) === 0;
+      const previous = (!fresh || pin) && root.model?.id === ref.id ? root.model.providerID : undefined;
+      const { account } = await pick(ref.id, eligible, pin && !fresh ? "manual" : "launch", previous);
+      await ctx.session.switchModel({ sessionID, model: { ...ref, providerID: account.id } });
+    });
+  });
+}
+
 export async function select(
   ctx: Plugin.Context,
   sessionID: string,
-  target: (list: readonly Named[]) => Ref | Refusal | Promise<Ref | Refusal>,
+  target: (list: readonly Named[]) => Target | Promise<Target>,
   hidden: (session: { id: string; title?: string }) => boolean,
 ) {
-  const session = await ctx.session.get({ sessionID });
-  if (session.parentID) return refuse("child_session", `${sessionID} is a child session; lanes route child models`);
-  if (hidden(session)) return refuse("refusals", `${sessionID} is hidden from agents by the refusals flag`);
-  const list = (await ctx.model.list()).data;
-  const ref = await target(list);
-  if ("reason" in ref) return ref;
-  const refusal = lacks(list, ref);
-  if (refusal) return refusal;
-  await ctx.session.switchModel({ sessionID: session.id, model: ref });
-  return { session, ref };
+  const choice = current(ctx.app);
+  return serial(sessionID, async () => {
+    const session = await ctx.session.get({ sessionID });
+    if (session.parentID) return refuse("child_session", `${sessionID} is a child session; lanes route child models`);
+    if (hidden(session)) return refuse("refusals", `${sessionID} is hidden from agents by the refusals flag`);
+    const list = (await ctx.model.list()).data;
+    const selected = await target(list);
+    if ("reason" in selected) return selected;
+    const { ref, intent = ref } = selected;
+    const refusal = lacks(list, ref);
+    if (refusal) return refusal;
+    if (choice && explicit(ctx.app, choice, session, intent)) {
+      const { busy, idle } = session.time;
+      if (busy !== undefined && busy > (idle ?? -1) && (await collab(ctx, session))) return { session, ref };
+    }
+    await ctx.session.switchModel({ sessionID: session.id, model: ref });
+    return { session, ref };
+  });
 }
 
 export async function models(ctx: Plugin.Context) {
@@ -119,11 +178,6 @@ export async function catalog(ctx: Plugin.Context) {
     .slice(0, entries);
 }
 
-const linked = (store: string) =>
-  opened(store, (db) =>
-    db.query<Link, []>("SELECT id, parent_id AS parent, fork_session_id AS fork, title FROM session_v2").all(),
-  );
-
 export async function setModel(
   ctx: Plugin.Context,
   store: string,
@@ -135,13 +189,14 @@ export async function setModel(
     ctx,
     sessionID,
     async (list) => {
-      if (providerID !== pool) return ref;
+      if (providerID !== pool) return { ref };
       const refusal = lacks(pooled(list), ref);
       if (refusal) return refusal;
       const eligible = all.filter((account) => !lacks(list, { ...ref, providerID: account.id }));
-      return { ...ref, providerID: (await pick(modelID, eligible)).account.id };
+      const { account } = await pick(modelID, eligible);
+      return { ref: { ...ref, providerID: account.id }, intent: account.main ? ref : undefined };
     },
-    (session) => conceal(linked(store)).has(session.id),
+    (session) => hiddenRoot(store, session.id),
   );
   if ("reason" in result) return context.error(result.reason, `sessions: ${result.text}`, { sessionID });
   return result.ref;

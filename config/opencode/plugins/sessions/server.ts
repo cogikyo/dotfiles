@@ -16,7 +16,7 @@ import { opener } from "./handoff.ts";
 import { waits } from "./inventory.ts";
 import { Resolution, Resolve, resolve } from "./issues.ts";
 import { marked, writeMark, type Admission } from "./marks.ts";
-import { catalog, models, select, setModel } from "./model.ts";
+import { catalog, models, replies, select, setModel } from "./model.ts";
 import { Asked, kinds, line, Park, parked, proofName, waitAlarm } from "./park.ts";
 import { release, settling } from "./proof.ts";
 import { recovery, terminal } from "./recovery.ts";
@@ -487,7 +487,7 @@ export default Plugin.define({
           const result = await select(
             ctx,
             input.sessionID,
-            () => Model.Ref.parse(model),
+            () => ({ ref: Model.Ref.parse(model) }),
             (session) => session.id !== caller.id && tag(session.title)?.flags.includes("refusals") === true,
           );
           if ("reason" in result) throw new Error(`session_model: ${result.text}`);
@@ -641,6 +641,7 @@ export default Plugin.define({
         },
       });
     });
+    await replies(ctx);
     const quota = await recovery(ctx, store, fail);
     await ctx.session.hook("experimental.idle", async ({ sessionID, background }) => {
       if (background.length) return;
