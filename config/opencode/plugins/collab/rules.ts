@@ -43,11 +43,11 @@ export function mode(assignment: Assignment, root = dir, current?: Ref) {
   const label = modes[role];
   const text = read(modeFile(label, root))?.trim();
   if (!text) return;
-  const term = assignment.role === "contributor" ? `Current term: ${assignment.term}. ` : "";
+  const assigned = assignment.role === "contributor" ? `Your role: ${roles[role].label}. ` : "";
   const { label: name, modelID, variant } = roles[role].model;
   const status = !current ? "" : onDefault(role, current) ? " In use." : " Current model or effort differs.";
   const model = `Role default: ${name} (${modelID}, ${variant} effort).${status}`;
-  return { label, text: `${modeHeader}${label}\n${term}${scopeNote(assignment)}\n${model}\n\n${text}` };
+  return { label, text: `${modeHeader}${label}\n${assigned}${scopeNote(assignment)}\n${model}\n\n${text}` };
 }
 
 export function matches(stem: string, modelID: string) {

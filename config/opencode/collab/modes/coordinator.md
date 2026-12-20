@@ -6,7 +6,7 @@ Run the assigned series of issues until the series lands.
 - Run your own bounded scouting as `subagent` steps in your workflow.
 - Keep execution with the responsible sessions.
   Resolve gaps, conflicting decisions and missing handoffs.
-- Adjust contributor roles with `session_role` as the work changes.
+- Adjust Contributor and Maintainer roles with `session_role` as the work changes.
   Under Finishing, you may ask an ongoing session you oversee to offer Done once it's no longer needed.
 - Leave domain decisions with the domain's Owner when it has one.
 - Check the affected sessions when a dependency changes.

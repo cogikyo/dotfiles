@@ -43,7 +43,7 @@ export const roles = {
     behavior: "Report the result, then finish.",
   },
   ongoing: {
-    label: "Ongoing contributor",
+    label: "Maintainer",
     model: astra,
     icon: "\u{f06e4}",
     lifetime: "until retired",

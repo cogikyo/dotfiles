@@ -1,4 +1,4 @@
-# Contributor
+# Assigned work
 
 Deliver the assigned outcome within its agreed scope.
 
@@ -6,11 +6,11 @@ Deliver the assigned outcome within its agreed scope.
 - Continue ready, approved work after each milestone.
   Report blockers through the agreed route and follow **Turns** in `COLLAB.md` for waits.
 - Hand off the result, evidence and remaining dependencies to the session that needs them.
-- Leave domain decisions with the Owner and shared milestone decisions with the Coordinator.
+- Leave domain decisions with the Owner and shared milestone decisions with the PM.
 
-## Term
+## By role
 
-- Task: follow Finishing only after handing off the verified final result.
-- Ongoing: retain context between assignments until retired.
+- **Contributor:** follow Finishing only after handing off the verified final result.
+- **Maintainer:** handle recurring work and retain context between assignments until retired.
   Report each completed handoff separately.
   Answer a request to offer Done under Finishing. You may ask your overseer once to confirm retirement.

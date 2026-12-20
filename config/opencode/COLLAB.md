@@ -381,7 +381,7 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
   - Never recommend `closed` on unmerged delivery commits or an info-only handoff; explicit local-only tasks may offer once verified.
   - Respect holds until lifted. A possible follow-up alone isn't a hold.
 - An **overseeing PM or Owner** may request one offer by mail once an ongoing session it oversees is no longer needed.
-  - Targets are assigned ongoing contributors, PMs and Owners. Oversight comes from assigned work, never a title.
+  - Targets are assigned Maintainers, PMs and Owners. Oversight comes from assigned work, never a title.
   - The target checks its obligations and handoffs, then offers via `done` or replies why it stays.
   - The request lifts only the ongoing and all-caps skip. It grants no closing, tagging or role change.
 - A **retiring** ongoing session may ask its overseeing PM or Owner once to confirm it's no longer needed.

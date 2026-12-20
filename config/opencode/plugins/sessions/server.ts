@@ -215,7 +215,7 @@ const RoleInput = Schema.Struct({
   role: Schema.NullOr(Named).annotate({ description: "Role to assign, or null to clear the role." }),
   term: Schema.optional(
     Term.annotate({
-      description: "Required for contributor: `task` ends with its result, `ongoing` lasts until retired.",
+      description: "Required for `contributor`: `task` for a Contributor, `ongoing` for a Maintainer.",
     }),
   ),
   scope: text(
@@ -234,8 +234,9 @@ const RoleOutput = Schema.Struct({
 
 const roleDescription = [
   "Assign, change, or clear (`role: null`) a top-level session's role; PMs and Owners use it to manage roles on any session, including their own.",
-  "`contributor` needs `term`, which other roles reject; `scope` is required unless clearing.",
-  "A title that doesn't match the role's naming rule is renamed (Owner `ONEWORD`, PM `NAME PM`, task `Title Case`, ongoing `ALL CAPS`); clearing keeps the title.",
+  'Use `contributor` with `term: "task"` for a Contributor delivering one result or `term: "ongoing"` for a Maintainer handling recurring work until retired.',
+  "Other roles reject `term`; `scope` is required unless clearing.",
+  "A title that doesn't match the role's naming rule is renamed (Owner `ONEWORD`, PM `NAME PM`, Contributor `Title Case`, Maintainer `ALL CAPS`); clearing keeps the title.",
   "It never changes Drive. It checks the title and role again right before saving and fails as stale if either changed; read it again before retrying.",
   "Only top-level sessions can call it; refuses closed, archived, research, and other REFUSALS sessions.",
 ].join(" ");
@@ -244,7 +245,8 @@ function proposal({ sessionID, role, term, scope }: typeof RoleInput.Type) {
   if (term !== undefined && role !== "contributor") throw new Error("session_role: `term` applies only to contributor");
   if (role === null) return null;
   const choice = role === "contributor" ? term : role;
-  if (!choice) throw new Error("session_role: contributor needs `term`: `task` or `ongoing`");
+  if (!choice)
+    throw new Error("session_role: `contributor` needs `term`: `task` for Contributor or `ongoing` for Maintainer");
   if (scope === undefined) throw new Error("session_role: `scope` is required unless clearing");
   return propose(sessionID, choice, scope);
 }

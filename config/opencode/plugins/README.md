@@ -1102,11 +1102,11 @@ When you switch to Owner or PM and the session has no Drive record, choose:
 - **Cancel** or **Esc** leaves the role, title, and Drive unchanged.
 
 `/role` preserves saved Drive choices, including off, and leaves unavailable settings alone.
-Editing only the scope, assigning a contributor, or clearing a role never changes Drive.
+Editing only the scope, assigning a Contributor or Maintainer, or clearing a role never changes Drive.
 Clearing a role keeps the title.
 If Drive cannot be confirmed after the role saves, check its state before toggling it.
 
-Changing the role or contributor term with `/role` or `session_role` sets the model and effort: Astra `high` for PMs and Astra `xhigh` for Owners and both contributor terms.
+Changing roles with `/role` or `session_role` sets the model and effort: Astra `high` for PMs and Astra `xhigh` for Owners, Contributors and Maintainers.
 Existing role sessions get their first check at the next prompt or idle inbox input.
 The plugin skips pinned sessions (`metadata.pinned: true`) and waits for a capped default to reopen.
 Scope edits leave the model alone, and later model or effort changes from Ctrl+M, Lab, or `session_model` stick.
@@ -1163,7 +1163,8 @@ Only top-level sessions can call it; it refuses child sessions and other session
 
 PMs and Owners use `tools.opencode.session_role` to assign, change, or clear the role of a top-level session, including their own.
 It takes `{ sessionID, role, term?, scope? }`, where `role` is `owner`, `coordinator`, `contributor`, or `null` to clear.
-`contributor` requires `term` (`task` or `ongoing`) and other roles reject it; `scope` is required unless clearing.
+Use `contributor` with `term: "task"` for a Contributor delivering one result or `term: "ongoing"` for a Maintainer handling recurring work until retired.
+Other roles reject `term`; `scope` is required unless clearing.
 It returns `{ sessionID, role, term?, scope?, title, renamed }`.
 Like `/role`, it checks the title and role again right before saving and fails as stale if either changed.
 A title that doesn't match the role's naming is renamed, and `renamed` reports it; clearing keeps the title.
@@ -1486,7 +1487,7 @@ The plugin omits native pins, quick-switch hints, and direct opening by pasted `
 Open lists only top-level sessions across all projects, excluding closed sessions even from search results.
 Recent lists only the current directory's sessions, including closed ones.
 Both pickers group open sessions as [Parking](#parking) describes.
-Both split Idle into Contributors, Unassigned (no valid role), Ongoing contributors, PMs and Owners, in that order.
+Both split Idle into Contributors, Unassigned (no valid role), Maintainers, PMs and Owners, in that order.
 Within those priorities, Open with hyprd favors the caller's workspace, then workspace number; rows on the caller's workspace are bold.
 Recent and Open without hyprd favor pending input and non-`REFUSALS` sessions with parked mail.
 Within each rank, both pickers sort newest first by last update, or by when the session became idle in Idle groups.
@@ -1958,8 +1959,8 @@ Anthropic sessions see these edits only after their next cold point; see [Anthro
 On each Collab `context` request, the hook also checks the root's [assigned role](#sessions).
 An open root with a valid assignment gets one separate system entry from `collab/modes/owner.md`, `collab/modes/contributor.md`, or `collab/modes/coordinator.md`.
 The hook omits the entry if the mode file is missing or blank.
-Both contributor terms use the same file.
-The entry names the mode file, includes the term for contributors, and quotes the scope as a label only.
+Contributors and Maintainers share `contributor.md`, so the entry names the assigned role for those sessions.
+The entry names the mode file and quotes the scope as a label only.
 It shows the role's default model and effort and whether the request uses them.
 It grants no permissions.
 An automation wake keeps the assigned root's mode.
@@ -1968,7 +1969,8 @@ Titles do not assign modes.
 Reassignment, clearing the role, and edits to the mode file take effect on the next request, even while Claude keeps the model block warm.
 
 The plugin records the files each session last sent as a list of labels in plugin KV `sent/<sessionID>`.
-Model labels are `collab/<family>.md`. The optional mode label is its file path, with `#task` or `#ongoing` appended for contributors.
+Model labels are `collab/<family>.md`.
+The optional mode label is its file path, with `#task` appended for Contributors or `#ongoing` for Maintainers.
 For Claude accounts, only the `sent` RPC in `collab/rpc.ts` writes it; `anthropic/index.ts` calls it when `anthropic/freeze.ts` commits the winning attempt after a successful response, so a failed attempt on another account never leaves its list behind.
 For other providers, the `context` hook records the model and mode labels directly.
 A Collab session's first turn stores a list even when it is empty, so a turn that sent no file differs from no turn yet; other agents get a key only to clear an earlier list.
@@ -1982,7 +1984,7 @@ If the `collab` RPC is missing, Anthropic logs `anthropic: collab model files no
 Collab's [model files](#collab-model-files) come first, with distinct icons for Astra, Neon, Opus, and Fable.
 The next row shows the last sent mode's icon and label even after reassignment.
 When the list collapses, the icon moves to the heading.
-For both contributor terms, the row opens the shared `contributor.md`.
+For Contributors and Maintainers, the row opens the shared `contributor.md`.
 Other agents keep their prompt row.
 Skills follow, then nested instructions and other Markdown reads, newest first within each group.
 The list and count exclude temporary files and footer shortcuts.
