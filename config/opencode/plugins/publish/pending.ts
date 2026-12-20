@@ -23,6 +23,7 @@ export type Entry = {
   input: Input;
   local?: ReturnType<typeof candidate>;
   busy: number;
+  sequence: number;
   startedAt: number;
   file: string;
   directory: string;
@@ -46,15 +47,39 @@ export type Entry = {
 type Listener = (sessionID: string) => void;
 const OFFERS = Symbol.for("opencode.publish.offers");
 const LISTENERS = Symbol.for("opencode.publish.released");
+const ADMISSIONS = Symbol.for("opencode.publish.admissions");
 const host = globalThis as typeof globalThis & {
   [OFFERS]?: Map<string, Entry>;
   [LISTENERS]?: Set<Listener>;
+  [ADMISSIONS]?: Map<string, Promise<void>>;
 };
 export const offers = (host[OFFERS] ??= new Map());
 const listeners = (host[LISTENERS] ??= new Set());
+const admissions = (host[ADMISSIONS] ??= new Map());
 
 export function publishPending(sessionID: string): boolean {
   return offers.has(sessionID);
+}
+
+export const admission = (sessionID: string) => admissions.get(sessionID);
+
+export function tryReserveAdmission(sessionID: string) {
+  if (publishPending(sessionID) || admissions.has(sessionID)) return;
+  const { promise, resolve } = Promise.withResolvers<void>();
+  admissions.set(sessionID, promise);
+  return () => {
+    if (admission(sessionID) !== promise) return;
+    admissions.delete(sessionID);
+    resolve();
+  };
+}
+
+export function registerOffer(entry: Entry) {
+  const { sessionID } = entry.context;
+  if (publishPending(sessionID) || admissions.has(sessionID)) return false;
+  offers.set(sessionID, entry);
+  entry.owner.add(entry);
+  return true;
 }
 
 export function onPublishReleased(listener: Listener): () => void {

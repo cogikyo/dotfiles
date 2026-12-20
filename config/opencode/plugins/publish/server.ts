@@ -6,13 +6,14 @@ import { Cause, DateTime, Deferred, Effect, Exit, Option, Schema, Scope, Stream 
 import { isDeepStrictEqual } from "node:util";
 import { ineligible } from "../done/state.ts";
 import { candidates, preflight, stale, turn } from "../guard/release.ts";
+import { atCall, follows, sequence } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
 import { answer, close } from "./answer.ts";
 import { registration, strict, valid } from "./history.ts";
 import { approved, conclude, drift, grantFor, revoke, untilSpent } from "./landing.ts";
 import { interrupted, ledger } from "./ledger.ts";
 import { candidate, decide, form, guidance, Input, instructions, note } from "./offer.ts";
-import { current, type Entry, invalidate, offers, release, reply, type Run } from "./pending.ts";
+import { current, type Entry, invalidate, offers, registerOffer, release, reply, type Run } from "./pending.ts";
 import { api } from "./rpc.ts";
 
 export { awaiting } from "./history.ts";
@@ -80,11 +81,12 @@ const watch = (run: Run) =>
       Stream.runForEach((event) =>
         Effect.gen(function* () {
           const { sessionID } = event.data;
-          if (event.type === "session.execution.succeeded") return yield* idle(run, sessionID);
           const entry = offers.get(sessionID);
           if (!entry || !run.owned.has(entry)) return;
           if (event.type === "form.replied") return reply(entry, event.data.id, event.data.answer);
           if (event.type === "form.cancelled") return reply(entry, event.data.id);
+          if (!follows(event, entry.sequence)) return;
+          if (event.type === "session.execution.succeeded") return yield* idle(run, sessionID);
           if (
             entry.sending &&
             (event.type === "session.execution.started" ||
@@ -230,15 +232,14 @@ const start = (run: Run, entry: Entry) => {
   );
 };
 
-const register = Effect.fn("publish.register")(function* (run: Run, entry: Entry) {
+const register = Effect.fn("publish.register")(function* (run: Run, offer: Omit<Entry, "sequence">) {
+  const entry = { ...offer, sequence: atCall(run.file, offer.context).sequence };
   const {
     context: { sessionID },
     local,
   } = entry;
-  if (run.closed || offers.has(sessionID))
-    return yield* new Tool.Error({ message: "A Publish offer is already pending." });
-  offers.set(sessionID, entry);
-  run.owned.add(entry);
+  if (run.closed || !registerOffer(entry))
+    return yield* new Tool.Error({ message: "Publish review or session input is already pending." });
   if (local) candidates.set(sessionID, local);
   const saved = yield* Effect.exit(run.records.register(entry));
   if (Exit.isFailure(saved) || !current(entry) || run.closed) {
@@ -341,7 +342,10 @@ export default Plugin.define({
         if (state === "gone") {
           invalidate(entry, "session");
           yield* finish(run, entry);
-        } else if (entry.worker || state === "idle") yield* start(run, entry);
+        } else {
+          entry.sequence ??= sequence(file, entry.context.sessionID);
+          if (entry.worker || state === "idle") yield* start(run, entry);
+        }
       }
       yield* ctx.tool.hook("execute.before", ({ tool, input }) =>
         tool !== "publish" || !Schema.is(Input)(input) || Option.isSome(strict(input))

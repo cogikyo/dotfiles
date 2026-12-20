@@ -13,6 +13,7 @@ declare global {
 }
 
 export const waking = (globalThis.mailWakes ??= new Set());
+export const late = { event: 1, sweep: 2 } as const;
 
 export function message(receipt: Receipt, attempt: string, original?: string) {
   const { mail, directory } = receipt;
@@ -39,6 +40,7 @@ export function message(receipt: Receipt, attempt: string, original?: string) {
 
 const related = (data: string) => `(
   ${data} ->> '$.metadata.id' IN ids OR ${data} ->> '$.metadata.intake' IN attempts
+  OR ${data} ->> '$.metadata.attempt' IN attempts
   OR ${data} ->> '$.metadata.receipt' IN ids OR ${data} ->> '$.metadata.original' IN ids)`;
 const rows = `
   WITH roots AS (SELECT key AS root, value AS floor FROM json_each(?1)),
@@ -142,12 +144,13 @@ function observations(host: Database, receipts: Receipt[], input: string) {
   const bound = new Map(receipts.filter((row) => row.hostID).map((row) => [row.hostID!, row]));
   const repeats = new Map(receipts.filter((row) => row.repeatID).map((row) => [row.repeatID!, row]));
   const attempts = new Map(receipts.filter((row) => row.attempt).map((row) => [row.attempt!, row]));
+  const tokens = new Map(receipts.filter((row) => row.repeat).map((row) => [row.repeat!, row]));
   const candidates = host
     .query<Row, [string, string, string]>(rows)
     .iterate(
       input,
       JSON.stringify([...ids.keys(), ...bound.keys(), ...repeats.keys()]),
-      JSON.stringify([...attempts.keys()]),
+      JSON.stringify([...attempts.keys(), ...tokens.keys()]),
     );
   const extra = new Map<Receipt, Row>();
   for (const row of candidates) {
@@ -165,6 +168,7 @@ function observations(host: Database, receipts: Receipt[], input: string) {
     }
     for (const entry of new Set([
       repeats.get(row.id),
+      local(tokens.get(meta?.attempt)),
       local(ids.get(meta?.receipt)),
       local(bound.get(meta?.original)),
     ])) {
@@ -230,13 +234,13 @@ function missing(row: Receipt, outcome?: Outcome) {
       return;
     }
   }
-  row.late = Number(row.status === "waking" || row.status === "step");
+  row.late = row.status === "waking" || row.status === "step" ? late.sweep : 0;
   row.status = "ambiguous";
 }
 
 function apply(db: Database, row: Receipt, evidence: Evidence | undefined, outcome?: Outcome) {
   if (!evidence) return missing(row, outcome);
-  row.late = 0;
+  if (evidence.state !== "delivered" || !row.repeat || evidence.repeatID) row.late = 0;
   row.status = evidence.state;
   if (evidence.state !== "delivered") return;
   row.hostID = evidence.id;
@@ -251,13 +255,16 @@ function apply(db: Database, row: Receipt, evidence: Evidence | undefined, outco
   if (row.repeat && row.unseen) {
     const proof = outcome(row.mail.to, row.repeat);
     if (proof === "unpublished") row.repeat = null;
-    if (proof === "unknown") row.unseen = 0;
+    if (proof === "unknown") {
+      row.late = late.sweep;
+      row.unseen = 0;
+    }
   }
   if (!row.repeat) row.unseen = Number(!!db.query(dropped).get(row.mail.to, evidence.seq, row.unseen));
 }
 
 export function reconcile(db: Database, row: Receipt, evidence: Evidence | undefined, outcome?: Outcome) {
-  const { status, repeat, repeatID, unseen, late } = row;
+  const { status, repeat, repeatID, unseen, late: prior } = row;
   apply(db, row, evidence, outcome);
   if (row.status === "ambiguous") row.unseen = 0;
   return (
@@ -265,7 +272,7 @@ export function reconcile(db: Database, row: Receipt, evidence: Evidence | undef
     row.repeat !== repeat ||
     row.repeatID !== repeatID ||
     row.unseen !== unseen ||
-    row.late !== late
+    row.late !== prior
   );
 }
 

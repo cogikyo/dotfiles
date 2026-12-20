@@ -186,11 +186,6 @@ export function ledger(sessionID: string, file: string): Ledger {
 export const place = (id: string, file: string) =>
   opened(file, (db) => db.query<Place, [string]>(placed).get(id) ?? undefined);
 
-export const patience = { normal: 5 * 60_000 };
-export const poll = 2_000;
-
-export const due = (_sessionID: string, _file: string) => false;
-
 const claim = `
   SELECT session.time_suspended IS NOT NULL AND NOT ${dismissed} AS held FROM session_v2 session WHERE session.id = ?1`;
 

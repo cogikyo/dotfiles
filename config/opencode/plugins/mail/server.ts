@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { Plugin } from "@opencode/plugin";
 import { Effect, Fiber, Schema } from "effect";
-import { connect, type Guards } from "./host.ts";
+import { connect, decisions, type Guards } from "./host.ts";
 import { Input, Notice } from "./letter.ts";
 import { Receipts, type Request } from "./receipts.ts";
 import { api } from "./rpc.ts";
@@ -117,6 +117,6 @@ export default Plugin.define({
     const log = Effect.runForkWith(fiber.context);
     const fail: Fail = (stage, error) =>
       log(Effect.logError(`mail: ${stage} failed`, { error: error instanceof Error ? error.name : "unknown" }));
-    return install(ctx, fail);
+    return install(ctx, fail, decisions(ctx));
   },
 });

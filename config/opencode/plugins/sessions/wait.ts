@@ -1,6 +1,7 @@
 import type { Plugin } from "@opencode/plugin";
 import { isDeepStrictEqual } from "node:util";
-import { opened } from "../mail/store.ts";
+import { protect, reconsider } from "../mail/admission.ts";
+import { current as receipts, opened } from "../mail/store.ts";
 import { available } from "./ask.ts";
 import { line, parked, proofName, waitInput, waitName, type Park } from "./park.ts";
 import { hold, owns } from "./hold.ts";
@@ -40,6 +41,8 @@ const inputs = `
       AND json_type(data, '$.metadata.instruction.paths') IS 'array')
     AND NOT (type = 'synthetic' AND json_extract(data, '$.metadata.source') IS 'question'
       AND json_extract(data, '$.metadata.state') IS 'check')
+    AND NOT (type = 'synthetic' AND json_type(data, '$.metadata.automation') IS NOT NULL
+      AND json_extract(data, '$.metadata.source') IN ('mail', 'mail-repeat'))
     AND NOT (type = 'synthetic' AND json_extract(data, '$.metadata.source') IS 'park'
       AND coalesce(json_extract(data, '$.metadata.state'), '') NOT IN ('change', 'recheck', 'continued'))
   ORDER BY seq DESC LIMIT iif(EXISTS (SELECT 1 FROM anchor), -1, 1)`;
@@ -68,7 +71,6 @@ function resolve(park: Park, fresh: Input[]) {
 }
 
 export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown) => void) {
-  const unsaved = new Map<string, { key: string; request: string }>();
   const experimental = ctx.experimental as typeof ctx.experimental & { automation: Automation };
   const read = (id: string, since: string | null = null) =>
     opened(store, (db) =>
@@ -77,6 +79,9 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
 
   const remove = async (id: string, park?: Park) => {
     if (!park) return;
+    const { wake } = park;
+    if (wake.kind === "blocked" && wake.request && wake.condition)
+      receipts(store)?.abandon({ sessionID: id, at: park.at, condition: wake.condition }, wake.request);
     const automationID =
       park.wake.kind === "wait" && park.by === id ? park.wake.timer : activeProof(store, id, park.wake);
     if (automationID) await experimental.automation.delete({ automationID }).catch(fail);
@@ -120,7 +125,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
     await remove(sessionID, previous).catch(fail);
   };
 
-  const set = async (session: Session, draft: Draft, admission: Admission): Promise<Park> => {
+  const schedule = async (session: Session, draft: Draft, admission: Admission): Promise<Park> => {
     const { park: old, parkAsk, lapsed, waitInput: anchor, parkReturn, ...rest } = session.metadata ?? {};
     const { wake } = draft;
     if (wake.kind !== "wait") {
@@ -135,17 +140,18 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
         throw new Error("session_park: use a new automation for a new park");
       const [input] = read(session.id);
       const accepted =
-        typeof admission === "object" ? await accept(ctx, store, session, { by: draft.by, ...admission }) : undefined;
+        typeof admission === "object"
+          ? await accept(ctx, receipts(store), session, { by: draft.by, ...admission })
+          : undefined;
       const review = { accepted, resume: draft.resume };
       const ready = async () => (await available(ctx, store, session, review)) && read(session.id)[0]?.id === input?.id;
       if (accepted && !(await ready()))
         throw new Error("session_park: leave active work, existing holds, open decisions and dismissals intact");
-      const key = JSON.stringify([draft.by, input?.id, previous?.at, wake, admission]);
-      const pending = unsaved.get(session.id);
+      const at = Math.max(draft.at, (previous?.at ?? 0) + 1);
       const park = {
         ...draft,
-        at: Math.max(draft.at, (previous?.at ?? 0) + 1),
-        wake: await register(ctx, store, session.id, wake, pending?.key === key ? pending.request : undefined),
+        at,
+        wake: await register(ctx, store, session.id, { wake, at }),
         checkpoint: `msg_park_${session.id}_${crypto.randomUUID()}`,
       };
       try {
@@ -161,14 +167,16 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
           ...(input && { waitInput: { id: input.id } }),
         });
       } catch (error) {
-        if (park.wake.kind !== "blocked" || !park.wake.request) throw error;
-        const { request } = park.wake;
-        unsaved.set(session.id, { key, request });
-        throw new Error(
-          `session_park: queued request ${request} but park save unconfirmed. Check parked before retrying the same hold; do not mail again. ${String(error)}`,
-        );
+        if (park.wake.kind !== "blocked" || !park.wake.request || !park.wake.condition) throw error;
+        const { request, condition } = park.wake;
+        if (receipts(store)?.abandon({ sessionID: session.id, at, condition }, request)) throw error;
+        const fresh = await ctx.session.get({ sessionID: session.id });
+        if (!isDeepStrictEqual(parked(fresh.metadata), park))
+          throw new Error("session_park: park save unconfirmed. Check parked before retrying; do not mail again.", {
+            cause: error,
+          });
       }
-      unsaved.delete(session.id);
+      if (park.wake.kind === "blocked") reconsider(park.wake.on);
       return park;
     }
     if (!allowed(session)) throw new Error("session_park: cannot schedule a wait on a closed session or a staged undo");
@@ -192,6 +200,15 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
     const park = { ...draft, wake: { ...wake, timer, lapses } };
     await write(session, { ...rest, park, waitInput: { id: input.id } });
     return park;
+  };
+
+  const set = async (session: Session, draft: Draft, admission: Admission) => {
+    const release = protect(session.id);
+    try {
+      return await schedule(session, draft, admission);
+    } finally {
+      release();
+    }
   };
 
   const clear = async (

@@ -1,15 +1,16 @@
+import type { Database } from "bun:sqlite";
 import type { Plugin } from "@opencode/plugin";
 import { Option, Schema } from "effect";
 import { isDeepStrictEqual } from "node:util";
+import { proven } from "../mail/control.ts";
 import { Input as LetterInput, matchesInput } from "../mail/letter.ts";
-import { confirms, mailable, open, read, type Ledger } from "../mail/mail.ts";
+import { mailable, open, read, type Ledger } from "../mail/mail.ts";
 import { origin, type Receipt, type Receipts } from "../mail/receipts.ts";
 import { send } from "../mail/server.ts";
-import { ledger, opened } from "../mail/store.ts";
+import { bounded, current, historyLimit, opened } from "../mail/store.ts";
 import { sameEnvelope } from "../mail/transcript.ts";
 import { inventory } from "./inventory.ts";
 import { handoff, proofName, type Park, type Wake } from "./park.ts";
-import { content } from "./query.ts";
 import { active, eligible, standsBy } from "./roles.ts";
 
 type Dependency = Extract<Wake, { kind: "dependency" }>;
@@ -82,14 +83,20 @@ export async function blocker(ctx: Plugin.Context, file: string, id: string, on:
 }
 
 const positions = `
-  SELECT m.seq, m.id AS messageID, p.value ->> '$.id' AS callID, p.value ->> '$.state.metadata.id' AS id,
-    p.value -> '$.state.metadata' AS metadata, p.value -> '$.state.input' AS input
-  FROM session_message m, json_each(${content("m")}) p
-  WHERE m.session_id = ?1 AND m.type = 'assistant'
-    AND (instr(m.data, '"mail"') OR EXISTS (SELECT 1 FROM session_part
-      WHERE message_id = m.id AND type = 'tool' AND data ->> '$.name' = 'mail'))
-    AND p.value ->> '$.executed' IS NOT 1
-    AND p.value ->> '$.type' = 'tool' AND p.value ->> '$.name' = 'mail' AND p.value ->> '$.state.status' = 'completed'`;
+  WITH parts AS (
+    SELECT m.seq, m.id AS messageID, p.data AS part
+    FROM session_message m CROSS JOIN session_part p ON p.message_id=m.id
+    WHERE m.session_id=?1 AND m.type='assistant' AND p.session_id=?1 AND p.type='tool' AND instr(p.data,'"mail"')
+    UNION ALL
+    SELECT m.seq, m.id, p.value FROM session_message m, json_each(m.data,'$.content') p
+    WHERE m.session_id=?1 AND m.type='assistant' AND instr(m.data,'"mail"')
+  )
+  SELECT seq, messageID, part ->> '$.id' AS callID, part ->> '$.state.metadata.id' AS id,
+    CASE WHEN part ->> '$.state.metadata.id'=?2 THEN part -> '$.state.metadata' END AS metadata,
+    CASE WHEN part ->> '$.state.metadata.id'=?2 THEN part -> '$.state.input' END AS input
+  FROM parts WHERE part ->> '$.executed' IS NOT 1 AND part ->> '$.type'='tool' AND part ->> '$.name'='mail'
+    AND part ->> '$.state.status'='completed' AND part ->> '$.state.metadata.id' IN (SELECT value FROM json_each(?3))
+  LIMIT ${historyLimit + 1}`;
 
 const automation = `
   SELECT 1 FROM session_message WHERE session_id = ?1 AND type IN ('user','synthetic')
@@ -108,17 +115,15 @@ async function competing(ctx: Plugin.Context, history: Ledger, by: string, newer
   return sessions.some((peer) => eligible(peer) && (asks.has(peer.id) || standsBy(active(peer))));
 }
 
-function delivered(file: string, sessionID: string, id: string) {
-  const [row, alias] = opened(file, (db) =>
-    db
-      .query<{ id: string; meta: string | null }, [string, string]>(
-        `SELECT id, data -> '$.metadata' AS meta FROM session_message
+function delivered(db: Database, sessionID: string, id: string) {
+  const [row, alias] = db
+    .query<{ id: string; meta: string | null }, [string, string]>(
+      `SELECT id, data -> '$.metadata' AS meta FROM session_message
        WHERE session_id = ?1 AND type = 'synthetic' AND (id = ?2 OR data ->> '$.metadata.id' = ?2)
        AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND (id = ?2 OR payload ->> '$.metadata.id' = ?2))
        LIMIT 2`,
-      )
-      .all(sessionID, id),
-  );
+    )
+    .all(sessionID, id);
   return !alias && row?.id === id && row.meta ? read(JSON.parse(row.meta)) : undefined;
 }
 
@@ -137,52 +142,49 @@ function bound(row: Receipt, call: Call, hostID?: string) {
   );
 }
 
-function fresh(file: string, target: Session, proof: Handoff) {
-  const current = opened(file, (db) =>
-    db
-      .query(`
+function fresh(db: Database, target: Session, proof: Handoff) {
+  const valid = db
+    .query(`
     SELECT 1 FROM session_v2 WHERE id=?1 AND revert IS NULL AND time_archived IS NULL
       AND (json_type(metadata,'$.parkHandoff') IS NULL OR
         (metadata ->> '$.parkHandoff.seq' < ?2 AND metadata ->> '$.parkHandoff.sent' < ?3))
       AND NOT EXISTS (SELECT 1 FROM session_message WHERE session_id=?1 AND (seq>=?2 OR time_created>=?3)
         AND (type='user' OR (type='synthetic' AND (data ->> '$.metadata.source' IN
           ('workflow','publish','park','done','automation') OR
+          json_type(data,'$.metadata.automation') IS NOT NULL OR
           (data ->> '$.metadata.source'='question' AND data ->> '$.metadata.state' IS NOT 'check') OR
           json_type(data,'$.metadata.completed')='true'))))
   `)
-      .get(target.id, proof.seq, proof.sent),
-  );
+    .get(target.id, proof.seq, proof.sent);
   const last = target.metadata?.parkHandoff;
-  if (
-    !current ||
-    (last !== undefined && (!Schema.is(Handoff)(last) || last.sent >= proof.sent || last.seq >= proof.seq))
-  )
+  if (!valid || (last !== undefined && (!Schema.is(Handoff)(last) || last.sent >= proof.sent || last.seq >= proof.seq)))
     throw new Error("session_park: this handoff is stale or already used");
 }
 
-function position(file: string, sender: string, id: string) {
-  const calls = opened(file, (db) => db.query<Call, [string]>(positions).all(sender));
+function position(db: Database, sender: string, id: string, history: Ledger) {
+  const ids = history.sent.map(({ mail }) => mail.id);
+  const calls = bounded(db.query<Call, [string, string, string]>(positions).all(sender, id, JSON.stringify(ids)));
   const [call, duplicate] = calls.filter((entry) => entry.id === id);
   if (!call?.callID || duplicate) throw new Error("session_park: need one completed sender call for this handoff");
   return { call, order: new Map(calls.map((entry) => [entry.id, entry.seq])) };
 }
 
-function direct(file: string, target: Session, input: Direct, box?: Receipts) {
+function direct(db: Database, box: Receipts, target: Session, input: Direct) {
   const { by, handoff: id } = input;
-  const [history, row] = box
-    ? box.atomic((db) => [box.view(db, target.id), box.find(id)] as const)
-    : [ledger(target.id, file), undefined];
+  const history = box.view(db, target.id, id);
+  const row = box.find(id, db);
   const outgoing = history.sent.find(
     ({ mail, parked }) => mail.id === id && mail.to === by && !mail.completed && !parked,
   );
-  const received = row ? row.mail : delivered(file, by, id);
-  const { call, order } = position(file, target.id, id);
+  const received = row ? row.mail : delivered(db, by, id);
+  const { call, order } = position(db, target.id, id, history);
   if (
     !outgoing ||
     received?.id !== id ||
     received.from !== target.id ||
     received.to !== by ||
     received.completed ||
+    received.automation ||
     !sameEnvelope(JSON.parse(call.metadata), received) ||
     !sameEnvelope(outgoing.mail, received) ||
     (row && !bound(row, call, outgoing.hostMessageID))
@@ -190,7 +192,7 @@ function direct(file: string, target: Session, input: Direct, box?: Receipts) {
     throw new Error("session_park: use a direct handoff delivered to this session");
   const sent = received.sent;
   const seq = call.seq;
-  fresh(file, target, { seq, sent });
+  fresh(db, target, { seq, sent });
   const others = new Set(
     history.sent
       .filter(({ mail }) => mail.sent >= sent || (order.get(mail.id) ?? seq) >= seq)
@@ -199,19 +201,17 @@ function direct(file: string, target: Session, input: Direct, box?: Receipts) {
   return { history, others, seq, sent };
 }
 
-export async function accept(ctx: Plugin.Context, store: string | Receipts, target: Session, input: Direct) {
-  const file = typeof store === "string" ? store : store.host;
-  const box = typeof store === "string" ? undefined : store;
+export async function accept(ctx: Plugin.Context, box: Receipts | undefined, target: Session, input: Direct) {
+  if (!box) throw new Error("session_park: mail receipts unavailable");
+  const file = box.host;
   const caller = await blocker(ctx, file, target.id, input.by);
   if (!standsBy(active(caller)) || opened(file, (db) => db.query(automation).get(input.by)))
     throw new Error("session_park: only the assigned Owner, PM or Maintainer accepting the handoff may link it");
-  const proof = direct(file, target, input, box);
+  const inspect = () => box.atomic((db) => direct(db, box, target, input));
+  const proof = inspect();
   if (await competing(ctx, proof.history, input.by, proof.others))
     throw new Error("session_park: another peer may own the next result. Use ask:true for confirmation.");
-  if (
-    !isDeepStrictEqual(proof, direct(file, target, input, box)) ||
-    opened(file, (db) => db.query(automation).get(input.by))
-  )
+  if (!isDeepStrictEqual(proof, inspect()) || opened(file, (db) => db.query(automation).get(input.by)))
     throw new Error("session_park: handoff changed while checking it");
   return { seq: proof.seq, sent: proof.sent };
 }
@@ -242,15 +242,13 @@ export async function register(
   ctx: Plugin.Context,
   file: string,
   id: string,
-  wake: Wake,
-  retry?: string,
+  { wake, at }: Pick<Park, "wake" | "at">,
 ): Promise<Wake> {
   if (wake.kind === "blocked") {
     if (!wake.condition) throw new Error("session_park: blocked needs a completion condition");
-    const peer = await blocker(ctx, file, id, wake.on);
-    if (retry && ledger(peer.id, file).received.some(({ mail }) => mail.id === retry && mail.from === id))
-      return { ...wake, request: retry };
+    await blocker(ctx, file, id, wake.on);
     const request = await send(ctx, file, id, {
+      generation: { at, condition: wake.condition },
       to: wake.on,
       kind: "info",
       subject: "Notify on verified completion",
@@ -319,10 +317,12 @@ export function problem(file: string, id: string, park: Park) {
 
 export function verified(file: string, id: string, park: Park, inputs: Input[]) {
   const { wake } = park;
-  if (wake.kind === "blocked" && wake.request && wake.condition) {
+  if (wake.kind === "blocked") {
+    const box = current(file);
+    if (!box) return;
     const reply = inputs.find((input) => {
       const mail = input.completion && read(JSON.parse(input.completion));
-      return mail && mail.id === input.id && mail.to === id && confirms(wake, mail.from, mail);
+      return mail && mail.id === input.id && mail.to === id && proven(box, park, mail);
     });
     return reply && `completion mail ${reply.id}`;
   }

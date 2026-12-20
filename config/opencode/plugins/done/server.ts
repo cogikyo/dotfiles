@@ -4,6 +4,7 @@ import type { Form } from "@opencode/schema/form";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Deferred, Effect, Option, Schedule, Scope, Stream } from "effect";
 import { isDeepStrictEqual } from "node:util";
+import { atCall, follows, protect } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
 import { delivery } from "./delivery.ts";
 import { choice, type Choice, closes, form, Input } from "./offer.ts";
@@ -13,6 +14,8 @@ import { cleanupNote, confirmed, ineligible, valid } from "./state.ts";
 
 type Forms = SessionApi<unknown>["form"];
 type Entry = Offer & {
+  sequence: number;
+  release: () => void;
   cleanup: ReturnType<typeof confirmed>;
   open?: { formID: Form.ID; signal: Deferred.Deferred<Choice> };
 };
@@ -56,8 +59,23 @@ const queue = (ctx: Plugin.Context, file: string, pending: Pending) =>
       requestCleanup: input.recommend === "cleanup",
       confirmed: !!cleanup,
     });
-    if (pending.has(sessionID)) return yield* new Tool.Error({ message: "Done is already pending." });
-    pending.set(sessionID, { context, input, busy, binding: attached, tree, plan, cleanup });
+    yield* Effect.try({
+      try: () => {
+        if (pending.has(sessionID)) throw new Error("Done is already pending.");
+        pending.set(sessionID, {
+          context,
+          input,
+          busy,
+          binding: attached,
+          tree,
+          plan,
+          cleanup,
+          sequence: atCall(file, context).sequence,
+          release: protect(sessionID),
+        });
+      },
+      catch: (error) => new Tool.Error({ message: error instanceof Error ? error.message : "Done was not offered." }),
+    });
     const action = cleanup
       ? "Cleanup confirmed. Queued to close at idle without another offer."
       : "Queued a Finished form.";
@@ -86,7 +104,11 @@ const watch = (ctx: Plugin.Context, pending: Pending) =>
         if (!entry) return Effect.void;
         if (event.type === "form.replied" || event.type === "form.cancelled") {
           if (event.data.id !== entry.open?.formID) return Effect.void;
-        } else pending.delete(sessionID);
+        } else {
+          if (!follows(event, entry.sequence)) return Effect.void;
+          pending.delete(sessionID);
+          if (!entry.open) entry.release();
+        }
         if (!entry.open) return Effect.void;
         return Deferred.succeed(entry.open.signal, event.type === "form.replied" ? choice(event.data.answer) : "keep");
       }),
@@ -195,7 +217,12 @@ export default Plugin.define({
       const file = located(ctx.app.channel);
       const scope = yield* Scope.Scope;
       const pending: Pending = new Map();
-      yield* Effect.addFinalizer(() => Effect.sync(() => pending.clear()));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const entry of pending.values()) entry.release();
+          pending.clear();
+        }),
+      );
       yield* watch(ctx, pending);
       yield* track(ctx);
       yield* ctx.tool.transform((editor) =>
@@ -216,6 +243,7 @@ export default Plugin.define({
             Effect.ensuring(
               Effect.sync(() => {
                 if (pending.get(sessionID) === entry) pending.delete(sessionID);
+                entry.release();
               }),
             ),
             Effect.catchCause((cause) =>

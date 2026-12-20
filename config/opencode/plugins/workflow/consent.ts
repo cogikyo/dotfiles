@@ -8,6 +8,7 @@ import { Cause, DateTime, Deferred, Effect, Latch, Option, Schedule, Scope, Stre
 import { isDeepStrictEqual } from "node:util";
 import { ineligible } from "../done/state.ts";
 import { unavailable } from "../lanes/pick.ts";
+import { atCall, follows, protect } from "../mail/admission.ts";
 import { located, opened } from "../mail/store.ts";
 import { content } from "../sessions/query.ts";
 import {
@@ -71,6 +72,8 @@ type Selection = {
   mode: Start;
 };
 type Entry = Offer & {
+  sequence: number;
+  release: () => void;
   owner: Set<Entry>;
   directory: string;
   signal: Deferred.Deferred<Signal>;
@@ -310,6 +313,7 @@ function drop(entry: Entry, reason: Withdraw) {
   entry.withdrawn ??= reason;
   pending.delete(sessionID);
   entry.owner.delete(entry);
+  if (!entry.open) entry.release();
   Deferred.doneUnsafe(entry.signal, Effect.succeed({ kind: "withdrawn", reason }));
   entry.ready.openUnsafe();
 }
@@ -378,7 +382,9 @@ const watch = Effect.fn("workflow.watch")(function* (ctx: Plugin.Context, owned:
             return;
           }
           const entry = pending.get(event.data.sessionID);
-          if (entry && entry.owner === owned) onEvent(entry, event);
+          if (!entry || entry.owner !== owned) return;
+          if (event.type === "form.replied" || event.type === "form.cancelled" || follows(event, entry.sequence))
+            onEvent(entry, event);
         }),
       ),
       Effect.forkScoped({ startImmediately: true }),
@@ -667,10 +673,10 @@ const review = Effect.fn("workflow.review")(function* (ctx: Plugin.Context, entr
     entry.ready.openUnsafe();
     return;
   }
-  entry.open = true;
   const info = form(context, workflow, input.ready === true);
   const ref = { sessionID, formID: info.id };
-  const pendingNote: Delivery | undefined = yield* Effect.acquireUseRelease(
+  entry.open = true;
+  yield* Effect.acquireUseRelease(
     api.create(structuredClone(info)),
     (created) =>
       Effect.gen(function* () {
@@ -687,8 +693,11 @@ const review = Effect.fn("workflow.review")(function* (ctx: Plugin.Context, entr
         return yield* onRun(ctx, entry, { api, info, answer: signal.answer, mode: choice.kind }, run);
       }),
     () => api.cancel(ref).pipe(Effect.ignore),
-  ).pipe(Effect.ensuring(Effect.sync(() => drop(entry, "settled"))));
-  if (pendingNote) yield* deliver(ctx, entry, run, pendingNote);
+  ).pipe(
+    Effect.ensuring(Effect.sync(() => drop(entry, "settled"))),
+    Effect.flatMap((note) => (note ? deliver(ctx, entry, run, note) : Effect.void)),
+    Effect.ensuring(Effect.sync(entry.release)),
+  );
 });
 
 export const consent = Effect.fn("workflow.consent")(function* (
@@ -746,7 +755,7 @@ export const consent = Effect.fn("workflow.consent")(function* (
         await edit(sessionID, (before) => {
           const prior = pending.get(sessionID);
           const { source, fenceID } = latest(messages, prior);
-          if (prior) drop(prior, "replaced");
+          if (shutdown) throw new Error("Workflow review is unavailable.");
           queued = {
             ...offer(structuredClone(before), source),
             busy,
@@ -758,7 +767,10 @@ export const consent = Effect.fn("workflow.consent")(function* (
             ready: Latch.makeUnsafe(),
             open: false,
             owner: owned,
+            sequence: atCall(run.file, context).sequence,
+            release: protect(sessionID),
           };
+          if (prior) drop(prior, "replaced");
           pending.set(sessionID, queued);
           owned.add(queued);
           return before;

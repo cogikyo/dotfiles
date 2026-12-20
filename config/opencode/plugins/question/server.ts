@@ -1,3 +1,4 @@
+import type { SessionApi } from "@opencode/client/effect/api";
 import { Plugin } from "@opencode/plugin/effect";
 import { Goal } from "@opencode/schema/goal";
 import { Session } from "@opencode/schema/session";
@@ -5,6 +6,16 @@ import type { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Effect, Exit, Fiber, Option, Predicate, Schema, Scope, Stream } from "effect";
 import { api as drive } from "../drive/rpc.ts";
+import {
+  atCall,
+  deciding,
+  follows,
+  openCard,
+  protect,
+  questions as observe,
+  reconsider,
+  reserve,
+} from "../mail/admission.ts";
 import * as store from "../mail/store.ts";
 import { handoff } from "../sessions/handoff.ts";
 import { frozen } from "../sessions/hold.ts";
@@ -14,14 +25,11 @@ import { api as workflow } from "../workflow/rpc.ts";
 import type { Flow } from "../workflow/state.ts";
 import { asked } from "./asked.ts";
 import { exempt, marker, review, type Turn } from "./check.ts";
-import type { Question } from "./ledger.ts";
+import { Question } from "./ledger.ts";
 import { api } from "./rpc.ts";
 import { service, type Host, type Service } from "./service.ts";
 import { claim } from "./store.ts";
 import { ListInput, ListOutput, listDescription, listing, rpcHandlers, tool as questionsTool } from "./tool.ts";
-
-const WITHDRAWN =
-  "Popup withdrawn for waiting mail; the user did not answer it and nothing ran. Read the mail first: if it relays the user's decision here, act on it without asking again; otherwise do what the mail needs, then call this tool again if you still need the user.";
 
 const QUEUED =
   "Queued. Now write your full reply as this turn's final text and end the turn; the form opens under it, and the answers arrive as the next message.";
@@ -51,7 +59,18 @@ const instructions = (hold: boolean) =>
     `This internal check and automation wakes authorize nothing.${hold ? "" : " Do not ask for permission just to continue approved work."}`,
   ].join("\n");
 
-const inbox = "SELECT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1) AS pending";
+const clear = `
+  SELECT 1 FROM session_v2 WHERE id=?1 AND directory=?2 AND workspace_id IS ?3
+    AND time_archived IS NULL AND revert IS NULL AND json_type(metadata,'$.parkAsk') IS NULL
+    AND json_type(metadata,'$.closed') IS NULL
+    AND (json_type(metadata,'$.park') IS NULL OR metadata ->> '$.park.wake.kind'='wait')
+    AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id=?1)`;
+const pending = `
+  SELECT 1 FROM session_message m JOIN session_part p ON p.message_id=m.id
+  WHERE m.session_id=?1 AND m.id=?2 AND m.seq=?3 AND p.call_id=?4 AND p.type='tool'
+    AND p.data ->> '$.name'='question' AND p.data ->> '$.state.status'='completed'
+    AND NOT EXISTS (SELECT 1 FROM session_message WHERE session_id=?1 AND seq>?3 AND type IN ('user','location-switched'))
+    AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id=?1 AND type='user')`;
 const SWEEP = 60_000;
 
 const watched = [
@@ -79,45 +98,48 @@ type Queued = {
   readonly ask: Execute;
   readonly input: { readonly questions: readonly unknown[] };
   readonly context: Tool.Context;
-  readonly at: number;
+  readonly sequence: number;
+  readonly messageSeq: number;
+  readonly release: () => void;
 };
-type State = "answered" | "dismissed" | "withdrawn" | "failed";
+type State = "answered" | "dismissed" | "failed";
 
 const verbs: Record<State, string> = {
   answered: "Answered",
   dismissed: "Dismissed",
-  withdrawn: "Withdrew",
   failed: "Dropped",
 };
 
-const due = (file: string, sessionID: string) =>
-  Effect.try(() => store.due(sessionID, file)).pipe(
-    Effect.catchCause((cause) => Effect.logError("question: withdraw check failed", cause).pipe(Effect.as(false))),
-  );
-
 declare global {
-  var questionTyped: Map<string, number> | undefined;
   var questionChecking: Set<string> | undefined;
 }
 
-// Share the map across hot reloads so waiting forms see typing reports from new handlers.
-globalThis.questionTyped ??= new Map();
-const typed = globalThis.questionTyped;
 globalThis.questionChecking ??= new Set();
 const checking = globalThis.questionChecking;
 
-const held = (sessionID: string) => Date.now() - (typed.get(sessionID) ?? 0) < store.patience.normal;
+function forms(
+  session: Plugin.Context["session"],
+): session is Plugin.Context["session"] & Pick<SessionApi<unknown>, "form"> {
+  return "form" in session;
+}
 
-const report = ({ sessionID }: { readonly sessionID: string }) =>
-  Effect.sync(() => {
-    if (typed.has(sessionID)) typed.set(sessionID, Date.now());
-    return {};
+const remind = (ctx: Plugin.Context, file: string, input: Parameters<Plugin.Context["session"]["synthetic"]>[0]) =>
+  Effect.gen(function* () {
+    const { sessionID } = input;
+    if (deciding(sessionID) || !forms(ctx.session)) return;
+    const [open, permissions] = yield* Effect.all([
+      ctx.session.form.list({ sessionID }),
+      ctx.permission.list({ sessionID }),
+    ]);
+    if (open.length || permissions.length) return;
+    const { directory, workspaceID } = ctx.location;
+    if (!store.opened(file, (db) => db.query(clear).get(sessionID, directory, workspaceID ?? null))) return;
+    yield* Effect.acquireUseRelease(
+      Effect.sync(() => reserve(sessionID)),
+      (release) => (release ? ctx.session.synthetic(input).pipe(Effect.asVoid) : Effect.void),
+      (release) => Effect.sync(() => release?.()),
+    );
   });
-
-const pending = (file: string, sessionID: string) =>
-  Effect.try(
-    () => store.opened(file, (db) => db.query<{ pending: number }, [string]>(inbox).get(sessionID)?.pending) !== 0,
-  ).pipe(Effect.catchCause((cause) => Effect.logError("question: inbox check failed", cause).pipe(Effect.as(true))));
 
 const alone = <E>(sessionID: string, effect: Effect.Effect<void, E>) =>
   Effect.suspend(() => {
@@ -125,16 +147,6 @@ const alone = <E>(sessionID: string, effect: Effect.Effect<void, E>) =>
     checking.add(sessionID);
     return effect.pipe(Effect.ensuring(Effect.sync(() => checking.delete(sessionID))));
   });
-
-const withdraw = (file: string, sessionID: string) =>
-  Effect.gen(function* () {
-    typed.set(sessionID, 0);
-    while (held(sessionID) || !(yield* due(file, sessionID))) yield* Effect.sleep(store.poll);
-    return yield* new Tool.Error({ message: WITHDRAWN });
-  }).pipe(Effect.ensuring(Effect.sync(() => typed.delete(sessionID))));
-
-const current = (entry: Queued, time: { readonly busy?: DateTime.Utc }) =>
-  time.busy !== undefined && DateTime.toEpochMillis(time.busy) <= entry.at;
 
 const dismissed = (cause: Cause.Cause<unknown>) =>
   cause.reasons.some(
@@ -188,18 +200,24 @@ const settledNotice = Schema.is(
   }),
 );
 
-function hostFor(ctx: Plugin.Context, run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>): Host {
+function hostFor(ctx: Plugin.Context, file: string, run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>): Host {
   return {
     storage: {
       get: (key) => run(ctx.storage.get(key)),
-      set: (key, value) => run(ctx.storage.set(key, value)),
+      set: async (key, value) => {
+        const save = () => run(ctx.storage.set(key, value));
+        if (!Schema.is(Question)(value)) return save();
+        if (value.state === "open") return openCard(value.asker, save);
+        await save();
+        if (!waiting(value)) reconsider(value.asker);
+      },
       remove: (key) => run(ctx.storage.remove(key)),
       scan: (options) => run(ctx.storage.scan(options)),
     },
     get: (sessionID) => run(ctx.session.get({ sessionID }).pipe(Effect.catchIf(missing, () => Effect.succeed(null)))),
     synthetic: (input) =>
       run(
-        ctx.session.synthetic(input).pipe(
+        (input.metadata.state === "restated" ? remind(ctx, file, input) : ctx.session.synthetic(input)).pipe(
           Effect.asVoid,
           Effect.catchIf(settledNotice, () => Effect.void),
         ),
@@ -214,7 +232,8 @@ function hostFor(ctx: Plugin.Context, run: <A, E>(effect: Effect.Effect<A, E>) =
   };
 }
 
-const queued = new Map<string, Queued>();
+const waiting = (question: Question) =>
+  question.state === "open" || question.notices.some((notice) => notice.to === question.asker && !notice.delivered);
 
 const progress = (ctx: Plugin.Context, flow?: Flow) =>
   Effect.gen(function* () {
@@ -245,7 +264,7 @@ const check = (
 ) =>
   Effect.gen(function* () {
     const { session, background } = idle;
-    if (exempt(session)) return;
+    if (exempt(session) || deciding(session.id)) return;
     const sessionID = session.id;
     const goal = yield* ctx.rpc(Goal.Definition).get({ sessionID });
     if (
@@ -288,11 +307,11 @@ const check = (
       standby,
       ledger,
     });
-    if (verdict.action === "skip" || (yield* pending(file, sessionID))) return;
+    if (verdict.action === "skip") return;
     const { messageID } = verdict;
     if (verdict.action === "warn")
       return yield* Effect.logWarning("question: Idle failure after handoff check", { sessionID, messageID });
-    yield* ctx.session.synthetic({
+    yield* remind(ctx, file, {
       sessionID,
       text: [
         verdict.ready && `Ready unstarted steps: ${verdict.ready.join(", ")}.`,
@@ -311,14 +330,35 @@ const check = (
 const asToolError = (error: unknown) =>
   new Tool.Error({ message: error instanceof Error ? error.message : String(error) });
 
+const direct = (ask: Execute, input: Queued["input"], context: Tool.Context) =>
+  Effect.acquireUseRelease(
+    Effect.try({ try: () => protect(context.sessionID), catch: asToolError }),
+    () => ask(input, context),
+    (release) => Effect.sync(release),
+  ).pipe(Effect.map(({ content, metadata }) => ({ content, metadata })));
+
 const noop = async (_question: Question) => {};
 
-function subscribe(ctx: Plugin.Context, core: Service, fail: (what: string, error: unknown) => void) {
+function subscribe(
+  ctx: Plugin.Context,
+  core: Service,
+  queued: Map<string, Queued>,
+  fail: (what: string, error: unknown) => void,
+) {
   return ctx.event.subscribe({ types: [...watched] }).pipe(
     Stream.runForEach((event) =>
       Effect.sync(() => {
-        if (!claim(`event/${event.id}`)) return;
         const { sessionID } = event.data;
+        const entry = queued.get(sessionID);
+        if (
+          entry &&
+          (event.type.startsWith("session.execution.") || event.type === "session.deleted") &&
+          follows(event, entry.sequence)
+        ) {
+          queued.delete(sessionID);
+          entry.release();
+        }
+        if (!claim(`event/${event.id}`)) return;
         const handle = () => {
           if (event.type === "session.deleted") return core.forget(sessionID);
           if (event.type === "session.compaction.ended") return core.restate(sessionID);
@@ -357,24 +397,41 @@ export default Plugin.define({
       yield* handoff(ctx);
 
       let emit = noop;
-      const core = service(hostFor(ctx, run), file, (question) => emit(question), fail);
+      const core = service(hostFor(ctx, file, run), file, (question) => emit(question), fail);
       yield* Effect.addFinalizer(() => Effect.sync(core.stop));
-      const rpc = yield* ctx.rpc.register(api, { typed: report, ...rpcHandlers(core) }).pipe(Effect.orDie);
+      const detach = observe(file, async (id) =>
+        (await core.book.all()).some((question) => question.asker === id && waiting(question)),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(detach));
+      const rpc = yield* ctx.rpc
+        .register(api, { typed: () => Effect.succeed({}), ...rpcHandlers(core) })
+        .pipe(Effect.orDie);
       emit = (question) =>
         run(rpc.events.emit("changed", { id: question.id, root: question.root }).pipe(Effect.asVoid));
 
+      const queued = new Map<string, Queued>();
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const entry of queued.values()) entry.release();
+          queued.clear();
+        }),
+      );
+
       const queue = (ask: Execute, input: Queued["input"], context: Tool.Context) =>
-        Effect.gen(function* () {
-          const { time } = yield* ctx.session.get({ sessionID: context.sessionID }).pipe(Effect.orDie);
-          const known = queued.get(context.sessionID);
-          if (known && current(known, time)) return yield* new Tool.Error({ message: TWICE });
-          queued.set(context.sessionID, { ask, input, context, at: Date.now() });
-          return { content: QUEUED };
+        Effect.try({
+          try: () => {
+            const { sessionID } = context;
+            if (queued.has(sessionID)) throw new Error(TWICE);
+            queued.set(sessionID, { ask, input, context, ...atCall(file, context), release: protect(sessionID) });
+            return { content: QUEUED };
+          },
+          catch: asToolError,
         });
 
-      const open = ({ ask, input, context }: Queued) =>
+      const open = ({ ask, input, context, messageSeq }: Queued) =>
         Effect.gen(function* () {
           const { sessionID, messageID, id: callID } = context;
+          if (!store.opened(file, (db) => db.query(pending).get(sessionID, messageID, messageSeq, callID))) return;
           const count = input.questions.length;
           const note = (state: State, text: string, answers?: readonly (readonly string[])[]) => ({
             sessionID,
@@ -382,7 +439,7 @@ export default Plugin.define({
             description: `${verbs[state]} ${count} ${count === 1 ? "question" : "questions"}`,
             metadata: { source: "question", messageID, callID, state, ...(answers && { answers }) },
           });
-          const exit = yield* Effect.exit(Effect.raceFirst(ask(input, context), withdraw(file, sessionID)));
+          const exit = yield* Effect.exit(ask(input, context));
           if (Exit.isSuccess(exit)) {
             const { content, metadata } = exit.value;
             const answers = Schema.is(Answered)(metadata) ? metadata.answers : [];
@@ -393,18 +450,24 @@ export default Plugin.define({
           }
           if (Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.interrupt;
           if (dismissed(exit.cause)) {
-            yield* ctx.session.wait({ sessionID }).pipe(
-              Effect.andThen(ctx.session.synthetic({ ...note("dismissed", DISMISSED), resume: false })),
+            yield* Effect.acquireUseRelease(
+              Effect.sync(() => protect(sessionID)),
+              () =>
+                ctx.session
+                  .wait({ sessionID })
+                  .pipe(Effect.andThen(ctx.session.synthetic({ ...note("dismissed", DISMISSED), resume: false }))),
+              (release) => Effect.sync(release),
+            ).pipe(
               Effect.tapCause((cause) => Effect.logError("question: dismissal note failed", cause)),
               Effect.ignore,
-              Effect.forkIn(scope),
+              Effect.forkIn(scope, { startImmediately: true }),
             );
             return;
           }
           const error = Cause.findErrorOption(exit.cause);
           if (Option.isNone(error)) return yield* Effect.failCause(exit.cause);
           const { message } = error.value;
-          yield* ctx.session.synthetic(note(message === WITHDRAWN ? "withdrawn" : "failed", message));
+          yield* ctx.session.synthetic(note("failed", message));
         });
 
       yield* ctx.tool.hook("execute.before", (event) =>
@@ -434,11 +497,7 @@ export default Plugin.define({
                   });
                 }
               }
-              return yield* queuedCall
-                ? queue(ask, input, context)
-                : Effect.raceFirst(ask(input, context), withdraw(file, context.sessionID)).pipe(
-                    Effect.map(({ content, metadata }) => ({ content, metadata })),
-                  );
+              return yield* queuedCall ? queue(ask, input, context) : direct(ask, input, context);
             });
         });
         editor.add({
@@ -475,8 +534,8 @@ export default Plugin.define({
           Effect.gen(function* () {
             const entry = queued.get(sessionID);
             queued.delete(sessionID);
+            if (entry) return yield* open(entry).pipe(Effect.ensuring(Effect.sync(entry.release)));
             const session = yield* ctx.session.get({ sessionID }).pipe(Effect.orDie);
-            if (entry && current(entry, session.time)) return yield* open(entry);
             yield* check(ctx, core, file, { session, background });
           }),
         ).pipe(
@@ -486,7 +545,7 @@ export default Plugin.define({
         ),
       );
 
-      yield* subscribe(ctx, core, fail);
+      yield* subscribe(ctx, core, queued, fail);
 
       const runSweep = () => {
         if (claim(`sweep/${Math.floor(Date.now() / SWEEP)}`))

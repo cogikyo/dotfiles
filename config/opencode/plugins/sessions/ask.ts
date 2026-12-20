@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 import { askedQuestion } from "../compact/guard.ts";
 import { checkpoint } from "../compact/park.ts";
 import { members } from "../done/state.ts";
+import { follows, protect, sequence } from "../mail/admission.ts";
 import { opened, place } from "../mail/store.ts";
 import { api as question } from "../question/rpc.ts";
 import { api as workflow } from "../workflow/rpc.ts";
@@ -31,6 +32,7 @@ const missing = Schema.is(Schema.Struct({ _tag: Schema.Literal("Form.NotFoundErr
 const unavailable = Schema.is(Schema.Struct({ type: Schema.Literal("rpc.unavailable") }));
 const proposed = Schema.decodeUnknownOption(Asked, { onExcessProperty: "error" });
 type Entry = {
+  sequence: number;
   info: Form.Info;
   ask: typeof Ask.Type;
   busy?: number;
@@ -329,13 +331,18 @@ export function proposals(
     const fresh = await ctx.session.get({ sessionID });
     if (!valid(fresh) || fresh.time.busy !== busy || !isDeepStrictEqual(session.metadata, fresh.metadata))
       throw new Error("session_park: target changed before review");
-    const entry = { info, ask, busy, directory: session.location.directory, open };
+    if (owner.pending.has(sessionID) || sites.get(key(file, location)) !== owner)
+      throw new Error("session_park: target changed before review");
+    const entry = { info, ask, busy, directory: session.location.directory, open, sequence: sequence(file, sessionID) };
+    const release = protect(sessionID);
     owner.pending.set(sessionID, entry);
     try {
       await ctx.session.update({ sessionID, metadata: { ...session.metadata, parkAsk: ask } });
     } catch (error) {
-      owner.pending.delete(sessionID);
+      if (owner.pending.get(sessionID) === entry) owner.pending.delete(sessionID);
       throw error;
+    } finally {
+      release();
     }
     if (!self) await owner.show(entry);
     const receipt = self
@@ -432,13 +439,18 @@ export function proposals(
 
   const settle = async (entry: Entry, event?: Reply) => {
     const { sessionID, id: formID } = entry.info;
-    const result = await parkWrite(sessionID, entry.ask.park.wake, () => answer(entry, event));
-    if (!result) return;
-    if (typeof result === "string") {
-      await ctx.session.prompt({ sessionID, text: result, metadata: { origin: "park" }, delivery: "queue" });
-      return;
+    const release = protect(sessionID);
+    try {
+      const result = await parkWrite(sessionID, entry.ask.park.wake, () => answer(entry, event));
+      if (!result) return;
+      if (typeof result === "string") {
+        await ctx.session.prompt({ sessionID, text: result, metadata: { origin: "park" }, delivery: "queue" });
+        return;
+      }
+      await confirm(sessionID, result, formID);
+    } finally {
+      release();
     }
-    await confirm(sessionID, result, formID);
   };
 
   const restore = async (sessionID: string) => {
@@ -485,7 +497,13 @@ export function proposals(
     } catch {
       return stale();
     }
-    const entry: Entry = { info, ask, busy: session.time.busy, directory: location.directory };
+    const entry: Entry = {
+      info,
+      ask,
+      busy: session.time.busy,
+      directory: location.directory,
+      sequence: sequence(file, sessionID),
+    };
     const detail = await lookup(ctx, sessionID, formID);
     if (!active()) return;
     if (detail) {
@@ -542,6 +560,7 @@ export function proposals(
     const { sessionID } = event.data;
     const entry = pending.get(sessionID);
     if (!entry) return;
+    if (event.type !== "form.replied" && event.type !== "form.cancelled" && !follows(event, entry.sequence)) return;
     switch (event.type) {
       case "form.replied":
       case "form.cancelled":

@@ -73,12 +73,13 @@ type Entry = {
   seq: number;
   receipt: string | null;
   attempt: string | null;
+  token: string | null;
   repeat: string | null;
   original: string | null;
 };
 const batch = `
   SELECT id,seq,data ->> '$.metadata.id' AS receipt,data ->> '$.metadata.intake' AS attempt,
-    data ->> '$.metadata.receipt' AS repeat,data ->> '$.metadata.original' AS original
+    data ->> '$.metadata.receipt' AS repeat,data ->> '$.metadata.original' AS original,data ->> '$.metadata.attempt' AS token
   FROM session_message WHERE session_id=? AND type='synthetic' AND seq>? ORDER BY seq LIMIT 256`;
 
 export function audit(box: Receipts, id: string) {
@@ -90,25 +91,30 @@ export function audit(box: Receipts, id: string) {
   const rows = opened(host, (transcript) => transcript.query<Entry, [string, number]>(batch).all(id, cursor.through));
   if (!rows.length) return false;
   if (rows.length === 256) box.backlog.add(id);
-  return db
-    .transaction(() => {
-      let changed = false;
-      for (const row of rows) {
-        if (!row.receipt && !row.attempt && !row.repeat && !row.original) continue;
-        const result = db.run(
-          `UPDATE receipt SET status='ambiguous', unseen=0
+  return box.atomic((transcript) => {
+    let changed = false;
+    if (rows.some((row) => row.repeat || row.original || row.token)) {
+      const pending = box
+        .incoming(id, Number.MAX_SAFE_INTEGER)
+        .filter((row) => row.status === "delivered" && row.repeat && !row.repeatID);
+      if (pending.length) changed = box.reconcile(transcript, pending);
+    }
+    for (const row of rows) {
+      if (!row.receipt && !row.attempt && !row.repeat && !row.original && !row.token) continue;
+      const result = db.run(
+        `UPDATE receipt SET status='ambiguous', unseen=0,late=0
         WHERE seq IN (
           SELECT seq FROM receipt WHERE host=?1 AND id=?3 AND hostID<>?5
           UNION SELECT seq FROM receipt WHERE host=?1 AND attempt=?4 AND hostID<>?5
-          UNION SELECT seq FROM receipt WHERE host=?1 AND id=?6 AND (repeat IS NULL OR repeatID<>?5)
-          UNION SELECT seq FROM receipt WHERE host=?1 AND hostID=?7 AND (repeat IS NULL OR repeatID<>?5)
+          UNION SELECT seq FROM receipt WHERE host=?1 AND id=?6 AND repeatID IS NOT ?5
+          UNION SELECT seq FROM receipt WHERE host=?1 AND hostID=?7 AND repeatID IS NOT ?5
+          UNION SELECT seq FROM receipt WHERE host=?1 AND repeat=?8 AND repeatID IS NOT ?5
         ) AND recipient=?2 AND status='delivered'`,
-          [host, id, row.receipt, row.attempt, row.id, row.repeat, row.original],
-        );
-        if (result.changes) changed = true;
-      }
-      db.run("UPDATE audit SET through=max(through,?) WHERE host=? AND root=?", [rows.at(-1)!.seq, host, id]);
-      return changed;
-    })
-    .immediate();
+        [host, id, row.receipt, row.attempt, row.id, row.repeat, row.original, row.token],
+      );
+      if (result.changes) changed = true;
+    }
+    db.run("UPDATE audit SET through=max(through,?) WHERE host=? AND root=?", [rows.at(-1)!.seq, host, id]);
+    return changed;
+  });
 }

@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -32,7 +32,14 @@ type Message = Omit<Turn["messages"][number], "content"> & {
   readonly name?: string;
   readonly status?: string;
 };
-type Note = { readonly text: string; readonly metadata?: Record<string, unknown>; readonly resume?: boolean };
+type Note = {
+  readonly id?: string;
+  readonly text: string;
+  readonly description?: string;
+  readonly metadata?: Record<string, unknown>;
+  readonly resume?: boolean;
+  readonly delivery?: "steer" | "queue";
+};
 type Hook = (event: unknown) => Effect.Effect<unknown>;
 type Execute = (input: unknown, context: unknown) => Effect.Effect<{ readonly content: unknown }, unknown>;
 type RpcHandler = (input: unknown, context: unknown) => Effect.Effect<unknown, unknown>;
@@ -41,7 +48,6 @@ const dir = mkdtempSync(path.join(tmpdir(), "question-"));
 const sessionID = "ses_a";
 const ASK = "Built it.\n\nShould I push it?";
 const DONE = "Built and pushed.";
-const RECEIPT = "Queued. Now write your full reply.";
 
 const prevStateHome = process.env.XDG_STATE_HOME;
 const prevOpencodeDB = process.env.OPENCODE_DB;
@@ -56,6 +62,7 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+let fixtures: Scope.Closeable;
 let seq = 0;
 const id = () => `msg_${++seq}`;
 const user = (): Message => ({ id: id(), type: "user", content: [{ type: "text", text: "go" }] });
@@ -64,14 +71,6 @@ const reply = (text: string): Message => ({
   type: "assistant",
   agent: "collab",
   content: [{ type: "text", text }],
-});
-const queuedCall = (): Message => ({
-  id: id(),
-  type: "assistant",
-  agent: "collab",
-  content: [
-    { type: "tool", name: "question", state: { status: "completed", content: [{ type: "text", text: RECEIPT }] } },
-  ],
 });
 
 const makeQuestions = (count: number) =>
@@ -106,14 +105,23 @@ const skillCall = (
 function database(name: string, tables = true) {
   const file = path.join(dir, `${name}.db`);
   const db = new Database(file, { create: true });
+  Effect.runSync(
+    Scope.addFinalizer(
+      fixtures,
+      Effect.sync(() => db.close()),
+    ),
+  );
   if (tables) {
-    db.run(
-      "CREATE TABLE session_v2 (id TEXT, parent_id TEXT, title TEXT, time_suspended INTEGER, time_busy INTEGER, time_idle INTEGER)",
-    );
-    db.run(
-      "CREATE TABLE session_inbox (id INTEGER PRIMARY KEY, session_id TEXT, type TEXT, payload TEXT, time_created INTEGER, enqueued_seq INTEGER)",
-    );
-    db.run("INSERT INTO session_v2 (id, title) VALUES (?1, 'Release Work')", [sessionID]);
+    db.exec(`
+      CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, directory TEXT, workspace_id TEXT,
+        time_suspended INTEGER, time_busy INTEGER, time_idle INTEGER, time_archived INTEGER, revert TEXT, metadata TEXT);
+      CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, seq INTEGER, type TEXT, data TEXT);
+      CREATE TABLE event_sequence (aggregate_id TEXT PRIMARY KEY, seq INTEGER);
+      CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, call_id TEXT, data TEXT);
+      CREATE TABLE session_inbox (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, payload TEXT, delivery TEXT,
+        wake_on_restart INTEGER, enqueued_seq INTEGER, time_created INTEGER);
+    `);
+    db.run("INSERT INTO session_v2 (id, title, directory) VALUES (?, 'Release Work', ?)", [sessionID, dir]);
   }
   return { file, db };
 }
@@ -122,6 +130,8 @@ function host(name: string, tables = true) {
   const { file, db } = database(name, tables);
   const world = {
     file,
+    db,
+    notified: Promise.withResolvers<void>(),
     kv: new Map<string, unknown>(),
     messages: [] as Message[],
     notes: [] as Note[],
@@ -136,19 +146,23 @@ function host(name: string, tables = true) {
     flow: undefined as Flow | undefined,
     ask: (_input: unknown, _context: unknown): Effect.Effect<{ content: unknown; metadata?: unknown }, unknown> =>
       Effect.succeed({ content: "User answered: yes", metadata: { answers: [["yes"]] } }),
-    enqueue(payload: object) {
-      db.run("INSERT INTO session_inbox (session_id, type, payload, time_created) VALUES (?1, 'synthetic', ?2, ?3)", [
+    enqueue({ id: messageID = id(), text, description, metadata, delivery = "steer", resume }: Note, at = Date.now()) {
+      db.run("INSERT INTO session_inbox VALUES (?, ?, 'synthetic', ?, ?, ?, ?, ?)", [
+        messageID,
         sessionID,
-        JSON.stringify(payload),
-        Date.now() - 60_000,
+        JSON.stringify({ text, description, metadata }),
+        delivery,
+        Number(resume !== false),
+        ++seq,
+        at,
       ]);
     },
     deliver() {
-      for (const { payload } of db
-        .query<{ payload: string }, []>("SELECT payload FROM session_inbox ORDER BY id")
+      for (const { id: messageID, payload } of db
+        .query<{ id: string; payload: string }, []>("SELECT id, payload FROM session_inbox ORDER BY enqueued_seq")
         .all()) {
         const { metadata } = JSON.parse(payload) as { metadata?: Record<string, unknown> };
-        world.messages.push({ id: id(), type: "synthetic", metadata });
+        world.messages.push({ id: messageID, type: "synthetic", metadata });
       }
       db.run("DELETE FROM session_inbox");
     },
@@ -167,6 +181,8 @@ async function load(world: World, module: { readonly default: typeof plugin } = 
   const logger = Logger.layer([Logger.make(({ logLevel, message }) => world.logs.push({ level: logLevel, message }))]);
   const ctx = {
     app: { channel: "test" },
+    location: { directory: dir },
+    permission: { list: () => Effect.succeed([]) },
     storage: {
       get: (key: string) => Effect.sync(() => world.kv.get(key)),
       set: (key: string, value: unknown) => Effect.sync(() => void world.kv.set(key, value)),
@@ -219,9 +235,11 @@ async function load(world: World, module: { readonly default: typeof plugin } = 
         ),
     },
     session: {
+      form: { list: () => Effect.succeed([]) },
       get: ({ sessionID: target }: { sessionID: string }) =>
         Effect.sync(() => ({
           id: target,
+          location: { directory: dir },
           title: world.title,
           metadata: world.metadata,
           ...(target !== sessionID && { outcome: "succeeded" }),
@@ -233,12 +251,13 @@ async function load(world: World, module: { readonly default: typeof plugin } = 
         })),
       context: () =>
         world.broken ? Effect.fail(new Error("context unavailable")) : Effect.sync(() => [...world.messages]),
-      synthetic: (input: Note & { readonly description?: string }) =>
+      synthetic: (input: Note) =>
         Effect.sleep("5 millis").pipe(
           Effect.andThen(
             Effect.sync(() => {
               world.notes.push(input);
               world.enqueue(input);
+              world.notified.resolve();
             }),
           ),
         ),
@@ -246,26 +265,47 @@ async function load(world: World, module: { readonly default: typeof plugin } = 
       hook: (name: string, fn: Hook) => Effect.sync(() => hooks.set(name, fn)),
     },
   };
-  const scope = await Effect.runPromise(Scope.make());
+  const scope = Scope.forkUnsafe(fixtures);
   await Effect.runPromise(module.default.effect(ctx as never).pipe(Effect.provideService(Scope.Scope, scope)));
   const run = <A>(effect: Effect.Effect<A, unknown>) => Effect.runPromise(effect.pipe(Effect.provide(logger)));
+  const askExit = async (count: number) => {
+    const callID = `call_${++seq}`;
+    const messageID = id();
+    const input = { questions: makeQuestions(count) };
+    world.db.run("INSERT INTO session_message VALUES (?, ?, ?, 'assistant', '{\"content\":[]}')", [
+      messageID,
+      sessionID,
+      ++seq,
+    ]);
+    world.db.run("INSERT OR REPLACE INTO event_sequence VALUES (?, ?)", [sessionID, ++seq]);
+    await run(hooks.get("execute.before")!({ tool: "question", id: callID }));
+    const exit = await run(Effect.exit(execute!(input, { sessionID, messageID, id: callID })));
+    if (Exit.isSuccess(exit)) {
+      const part = {
+        type: "tool",
+        name: "question",
+        id: callID,
+        state: { status: "completed", input, content: [{ type: "text", text: String(exit.value.content) }] },
+      };
+      world.db.run("INSERT INTO session_part VALUES (?, ?, 0, 'tool', ?, ?)", [
+        messageID,
+        sessionID,
+        callID,
+        JSON.stringify(part),
+      ]);
+      world.messages.push({ id: messageID, type: "assistant", agent: "collab", content: [part] });
+    }
+    return { callID, exit };
+  };
   return {
+    stop: () => run(Scope.close(scope, Exit.void)),
     idle: (background: readonly unknown[] = []) => run(hooks.get("experimental.idle")!({ sessionID, background })),
     ask: async (count = 1) => {
-      const callID = `call_${++seq}`;
-      await run(hooks.get("execute.before")!({ tool: "question", id: callID }));
-      const context = { sessionID, messageID: id(), id: callID };
-      return run(execute!({ questions: makeQuestions(count) }, context));
+      const { exit } = await askExit(count);
+      if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
+      return exit.value;
     },
-    askExit: async (count: number) => {
-      const callID = `call_${++seq}`;
-      await run(hooks.get("execute.before")!({ tool: "question", id: callID }));
-      const context = { sessionID, messageID: id(), id: callID };
-      const exit = await Effect.runPromiseExit(
-        execute!({ questions: makeQuestions(count) }, context).pipe(Effect.provide(logger)),
-      );
-      return { callID, exit };
-    },
+    askExit,
     askLedger: (messageID: string) =>
       run(
         tools
@@ -302,15 +342,18 @@ const checks = (world: World) => world.notes.filter((note) => note.metadata?.sta
 const states = (world: World) => world.notes.map((note) => note.metadata?.state);
 
 beforeEach(() => {
+  fixtures = Scope.makeUnsafe();
   seq += 100;
 });
+afterEach(() => Effect.runPromise(Scope.close(fixtures, Exit.void)));
 
 describe("idle hook", () => {
   test("opens a queued form first and adds no check", async () => {
     const world = host("queued");
     const instance = await load(world);
+    world.messages.push(user());
     expect(await instance.ask()).toEqual({ content: expect.stringMatching(/^Queued\./) });
-    world.messages.push(user(), queuedCall(), reply(ASK));
+    world.messages.push(reply(ASK));
     await instance.idle();
     expect(states(world)).toEqual(["answered"]);
   });
@@ -319,22 +362,37 @@ describe("idle hook", () => {
     const world = host("dismissed");
     world.ask = () => Effect.die({ _tag: "QuestionTool.CancelledError" });
     const instance = await load(world);
+    world.messages.push(user());
     await instance.ask();
-    world.messages.push(user(), queuedCall(), reply(ASK));
+    world.messages.push(reply(ASK));
     await instance.idle();
-    await Effect.runPromise(Effect.sleep("20 millis"));
+    await world.notified.promise;
     expect(world.notes.map((note) => [note.metadata?.state, note.resume])).toEqual([["dismissed", false]]);
   });
 
-  test("waiting mail withdraws the form and resumes the session", async () => {
-    const world = host("withdrawn");
-    world.ask = () => Effect.never;
+  test("waiting urgent mail leaves the form open and preserves the answer", async () => {
+    const world = host("urgent");
+    const opened = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<string>();
+    world.ask = () =>
+      Effect.promise(async () => {
+        opened.resolve();
+        const text = await answer.promise;
+        return { content: text, metadata: { answers: [[text]] } };
+      });
     const instance = await load(world);
+    world.messages.push(user());
     await instance.ask();
-    world.messages.push(user(), queuedCall(), reply(ASK));
-    world.enqueue({ text: "mail", metadata: { source: "mail", urgent: true } });
-    await instance.idle();
-    expect(world.notes.map((note) => [note.metadata?.state, note.resume])).toEqual([["withdrawn", undefined]]);
+    world.messages.push(reply(ASK));
+    world.enqueue({ text: "mail", metadata: { source: "mail", urgent: true } }, Date.now() - 60_000);
+    const idle = instance.idle();
+    await opened.promise;
+    expect(world.notes).toEqual([]);
+    answer.resolve("Keep it local");
+    await idle;
+    expect(world.notes.map((note) => [note.metadata?.state, note.metadata?.answers, note.resume])).toEqual([
+      ["answered", [["Keep it local"]], undefined],
+    ]);
   });
 
   test("corrects a missed ask once, then warns without the ask text", async () => {
@@ -362,7 +420,7 @@ describe("idle hook", () => {
     await instance.idle();
     world.deliver();
     await instance.ask();
-    world.messages.push(queuedCall(), reply(ASK));
+    world.messages.push(reply(ASK));
     await instance.idle();
     expect(states(world)).toEqual([marker.state, "answered"]);
     expect(world.logs.filter((log) => log.level === "Warn")).toEqual([]);
@@ -495,14 +553,16 @@ describe("idle hook", () => {
   test("after a reload, an orphaned receipt gets one check and a live entry opens its form", async () => {
     const world = host("reload");
     const old = await load(world, await fresh("old"));
+    world.messages.push(user());
     await old.ask();
+    await old.stop();
     const next = await load(world, await fresh("new"));
-    world.messages.push(user(), queuedCall(), reply(ASK));
+    world.messages.push(reply(ASK));
     await next.idle();
     expect(checks(world).map((note) => note.resume)).toEqual([false]);
     world.deliver();
     await next.ask();
-    world.messages.push(queuedCall(), reply(ASK));
+    world.messages.push(reply(ASK));
     await next.idle();
     expect(states(world)).toEqual([marker.state, "answered"]);
   });
@@ -546,7 +606,7 @@ describe("question cap", () => {
       }
     }
     expect(await instance.ask(2)).toEqual({ content: expect.stringMatching(/^Queued\./) });
-    world.messages.push(queuedCall(), reply(ASK));
+    world.messages.push(reply(ASK));
     await instance.idle();
     expect(states(world)).toEqual(["answered"]);
   });
@@ -608,6 +668,7 @@ describe("ledger", () => {
     for (const result of lost) expect(result.data).toMatchObject(settled);
     if (!toolWon) expect(String(tool.content)).toContain(`already answered by ${winner}`);
     expect(lost.length + (toolWon ? 0 : 1)).toBe(2);
+    await world.notified.promise;
   });
 });
 

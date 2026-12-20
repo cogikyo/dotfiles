@@ -365,12 +365,11 @@ function current(info: Turn) {
   const history = messages.slice(Math.max(0, messages.findLastIndex(fromUser)));
   const held = history.findLastIndex(hold);
   if (held >= 0 && !history.slice(held + 1).some((message) => input(message) && !checked(message))) return;
-  const proposal = workflowOffer(info, reply);
+  if (workflowOffer(info, reply) || publishOffer(info, response)) return;
   return {
     turn,
     reply,
-    proposal,
-    held: held >= 0 || proposal || publishOffer(info, response),
+    held: held >= 0,
     deadline: wake === "deadline",
   };
 }
@@ -380,7 +379,7 @@ export function review(info: Turn): Verdict {
   if (exempt(session)) return skip;
   const found = current(info);
   if (!found) return skip;
-  const { turn, reply, held, proposal, deadline } = found;
+  const { turn, reply, held, deadline } = found;
   const jobs = background.filter((job) => job.sessionID === sessionID);
   const deciding = jobs.some((job) => job.kind === "subagent" && job.agent === DECIDER);
   const open = info.ledger ?? [];
@@ -391,7 +390,6 @@ export function review(info: Turn): Verdict {
   const questionWait = required.length > 0;
   const wait = parkWait || questionWait;
   const { unstarted, returned, decisions, running } = work(info, jobs, wait);
-  if (proposal && !returned.length) return skip;
   const steps = held ? [] : uncoveredDecisions(info.flow, decisions, approvals);
   const text = closing(reply);
   const ask = questionWait
@@ -407,7 +405,7 @@ export function review(info: Turn): Verdict {
     action: "nudge",
     messageID: reply.id,
     ...(steps.length && { steps }),
-    ...(!proposal && unstarted.length && { ready: unstarted }),
+    ...(unstarted.length && { ready: unstarted }),
     ...(returned.length && { returned }),
   };
 }

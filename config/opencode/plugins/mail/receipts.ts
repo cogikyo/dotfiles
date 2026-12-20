@@ -9,10 +9,12 @@ import { classify, Input, matchesInput, Notice, type Route, type Routing } from 
 import { flat, type Ledger, type Letter, type Mail, plain, read, source, type Status } from "./mail.ts";
 import { bounded, historyLimit, opened } from "./store.ts";
 import { caps } from "./rpc.ts";
-import { bodyHash, observe, reconcile, restore } from "./transcript.ts";
+import { bodyHash, late, observe, reconcile, restore } from "./transcript.ts";
 import { audit, capture, previous, windowed } from "./archive.ts";
 
-const active = `status IN ('step','waking','queued') OR (status='pending' AND route <> 'info')`;
+const settling = `status IN ('step','waking','queued') OR late=${late.sweep} OR
+  (status='delivered' AND unseen=1 AND repeat IS NOT NULL AND repeatID IS NULL)`;
+const active = `${settling} OR (status='pending' AND route <> 'info')`;
 const timeout = "PRAGMA busy_timeout = 2000";
 const schema = `
   ${timeout};
@@ -33,12 +35,13 @@ const schema = `
   CREATE INDEX IF NOT EXISTS open_in ON receipt(host,recipient) WHERE owed=1 OR unseen=1;
   CREATE INDEX IF NOT EXISTS open_out ON receipt(host,sender) WHERE owed=1 OR unseen=1;
   CREATE INDEX IF NOT EXISTS attempts ON receipt(host,attempt) WHERE attempt IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS repeats ON receipt(host,repeat) WHERE repeat IS NOT NULL;
   CREATE TABLE IF NOT EXISTS audit(host TEXT NOT NULL,root TEXT NOT NULL,through INTEGER NOT NULL,PRIMARY KEY(host,root));
   CREATE TABLE IF NOT EXISTS cutover(host TEXT NOT NULL,root TEXT NOT NULL,through INTEGER NOT NULL,carried TEXT NOT NULL,PRIMARY KEY(host,root));
   CREATE INDEX IF NOT EXISTS pending_sender ON receipt(host,sender,recipient) WHERE status='pending';
   CREATE INDEX IF NOT EXISTS active ON receipt(host, recipient) WHERE ${active};
   CREATE INDEX IF NOT EXISTS unseen ON receipt(host, recipient) WHERE unseen=1;
-  CREATE INDEX IF NOT EXISTS late ON receipt(host, recipient) WHERE late=1;
+  CREATE INDEX IF NOT EXISTS late ON receipt(host, recipient) WHERE late>0;
   CREATE INDEX IF NOT EXISTS unread ON receipt(host, recipient) WHERE status NOT IN ('delivered','abandoned');
   CREATE INDEX IF NOT EXISTS replies ON receipt(host, sender, recipient, json_extract(mail,'$.replyTo'));
   CREATE UNIQUE INDEX IF NOT EXISTS wake ON receipt(host, recipient) WHERE status IN ('waking','queued');
@@ -83,6 +86,7 @@ export type Row = {
 };
 export type Receipt = Omit<Row, "mail"> & { mail: Mail };
 export type Outcome = (root: string, attempt: string) => "unpublished" | "in-flight" | "unknown";
+export type Recovery = { inspect: boolean; sweep: boolean };
 
 const unpack = (row: Row): Receipt => ({ ...row, mail: JSON.parse(row.mail) });
 export const origin = (call: Call) => JSON.stringify([call.sessionID, call.messageID, call.id]);
@@ -287,7 +291,7 @@ export class Receipts {
   }
 
   issued(id: string, generation: number, condition: string) {
-    const row = this.find(id);
+    const row = this.stored(id);
     return (
       !row ||
       (row.route === "request" &&
@@ -504,7 +508,7 @@ export class Receipts {
 
   outstanding(id: string) {
     return !!this.db
-      .query(`SELECT 1 FROM receipt WHERE host=? AND recipient=? AND status IN ('step','waking','queued') LIMIT 1`)
+      .query(`SELECT 1 FROM receipt WHERE host=? AND recipient=? AND (${settling}) LIMIT 1`)
       .get(this.host, id);
   }
 
@@ -519,7 +523,7 @@ export class Receipts {
     });
     if (missing.length)
       this.db.run(
-        `UPDATE receipt SET status='ambiguous',unseen=0 WHERE host=? AND recipient=? AND status='delivered'
+        `UPDATE receipt SET status='ambiguous',unseen=0,late=0 WHERE host=? AND recipient=? AND status='delivered'
       AND hostID IN (SELECT value FROM json_each(?))`,
         [this.host, id, JSON.stringify(missing.map((row) => row.hostID))],
       );
@@ -530,7 +534,8 @@ export class Receipts {
       this.db
         .query<Row, [string, string, number]>(`SELECT * FROM receipt WHERE seq IN (
           SELECT seq FROM receipt INDEXED BY unread WHERE host=?1 AND recipient=?2
-            AND status NOT IN ('delivered','abandoned') AND (status<>'ambiguous' OR late=1)
+            AND status NOT IN ('delivered','abandoned') AND status<>'ambiguous'
+          UNION SELECT seq FROM receipt WHERE host=?1 AND recipient=?2 AND late>0
           UNION SELECT seq FROM receipt WHERE host=?1 AND recipient=?2 AND unseen=1
           UNION SELECT seq FROM receipt WHERE host=?1 AND recipient=?2 AND status='delivered' AND hostSeq>?3
         ) ORDER BY seq LIMIT ${historyLimit + 1}`)
@@ -603,20 +608,26 @@ export class Receipts {
     return changed;
   }
 
-  recover(id: string, outcome: Outcome, step = false) {
+  recover(id: string, outcome: Outcome, step = false, signal?: Recovery) {
     if (
       !step &&
+      !signal?.inspect &&
       !this.outstanding(id) &&
-      !this.db.query("SELECT 1 FROM receipt WHERE host=? AND recipient=? AND late=1").get(this.host, id)
+      !this.db.query("SELECT 1 FROM receipt WHERE host=? AND recipient=? AND late>0").get(this.host, id)
     )
       return false;
-    const collision = audit(this, id);
-    return this.atomic((db) => {
+    const changed = this.atomic((db) => {
+      if (signal?.sweep)
+        this.db.run(`UPDATE receipt SET late=${late.event} WHERE host=? AND recipient=? AND late=${late.sweep}`, [
+          this.host,
+          id,
+        ]);
       const last = "SELECT coalesce(max(seq),-1) AS seq FROM session_message WHERE session_id=? AND type='assistant'";
       const since = step ? db.query<{ seq: number }, [string]>(last).get(id)!.seq : Number.MAX_SAFE_INTEGER;
       const rows = this.incoming(id, since).filter((row) => row.status !== "pending");
-      return this.reconcile(db, rows, outcome) || collision;
+      return this.reconcile(db, rows, outcome);
     });
+    return audit(this, id) || changed;
   }
 
   catchUp() {

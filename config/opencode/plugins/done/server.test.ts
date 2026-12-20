@@ -23,7 +23,11 @@ type Note = {
   resume: boolean;
   metadata: Record<string, unknown>;
 };
-type Event = { type: string; data: { sessionID: string; id?: string; answer?: Form.Answer } };
+type Event = {
+  type: string;
+  data: { sessionID: string; id?: string; answer?: Form.Answer };
+  durable?: { aggregateID: string; seq: number; version: number };
+};
 type Idle = (event: { sessionID: string; background: unknown[] }) => Effect.Effect<void>;
 type Registered = Pick<Tool.Info, "name" | "options"> & {
   execute: (value: Input, context: typeof call) => Effect.Effect<Tool.Result, unknown>;
@@ -36,6 +40,11 @@ function database(dir: string) {
     CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, path TEXT, metadata TEXT, time_busy INTEGER,
       time_idle INTEGER, idle_outcome TEXT, time_suspended INTEGER, time_archived INTEGER, time_compacting INTEGER, revert TEXT);
     CREATE TABLE session_message (id TEXT, session_id TEXT, seq INTEGER, type TEXT, data TEXT);
+    CREATE TABLE event_sequence (aggregate_id TEXT PRIMARY KEY, seq INTEGER);
+    CREATE TRIGGER advance AFTER INSERT ON session_message BEGIN
+      INSERT INTO event_sequence VALUES (new.session_id, new.seq)
+        ON CONFLICT(aggregate_id) DO UPDATE SET seq = max(seq, excluded.seq);
+    END;
     CREATE TABLE session_part (message_id TEXT, ordinal INTEGER, data TEXT, session_id TEXT, type TEXT);
     CREATE TABLE session_inbox (session_id TEXT);
     CREATE TABLE job (session_id TEXT, status TEXT);
@@ -218,7 +227,12 @@ class Host {
   }
 
   send(type: string, id?: string, answer?: Form.Answer) {
-    return run(PubSub.publish(this.bus, { type, data: { sessionID, id, answer } }));
+    if (type.startsWith("form.")) return run(PubSub.publish(this.bus, { type, data: { sessionID, id, answer } }));
+    const { seq } = this.store.db
+      .query<{ seq: number }, [string]>("UPDATE event_sequence SET seq=seq+1 WHERE aggregate_id=? RETURNING seq")
+      .get(sessionID)!;
+    const durable = { aggregateID: sessionID, seq, version: 1 };
+    return run(PubSub.publish(this.bus, { type, data: { sessionID }, durable }));
   }
 
   storeForm({ sessionID: owner, id, title, metadata, fields }: Form.Info, state: Form.State) {

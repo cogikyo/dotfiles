@@ -1,21 +1,44 @@
 import type { OpenCodeEvent } from "@opencode/client/promise";
 import type { SessionApi } from "@opencode/client/promise/api";
 import type { Plugin } from "@opencode/plugin";
+import { barred } from "../sessions/hold.ts";
 import { parked } from "../sessions/park.ts";
+import { clearOfCards, deciding, follows, released, reserve } from "./admission.ts";
 import { type Forms, hints, review } from "./advice.ts";
 import { gemma } from "./gemma.ts";
 import { sweep } from "./backstop.ts";
 import { Consumer, deskFor, type Host, register } from "./consumer.ts";
 import { read } from "./mail.ts";
-import type { Receipts } from "./receipts.ts";
-import { attach, current } from "./store.ts";
+import { type Receipts, root as endpoint } from "./receipts.ts";
+import { attach, current, located } from "./store.ts";
 import type { Local } from "./triage.ts";
 
-export type Guards = Pick<Host, "guard" | "reserve" | "authorize" | "cold"> & {
+export type Guards = Pick<Host, "guard" | "reserve" | "authorize" | "cold" | "clearOfCards"> & {
   released(signal: (sessionID: string) => void): () => void;
 };
 type Fail = (where: string, error: unknown) => void;
 const interval = 10_000;
+type Publication = { box: Receipts; root: string; through: number; until: number };
+declare global {
+  var mailPublications: Map<string, Publication> | undefined;
+}
+const publishing = (globalThis.mailPublications ??= new Map<string, Publication>());
+
+function publication(box: Receipts): Pick<Host, "publishing" | "outcome"> {
+  return {
+    publishing(root, through, messages) {
+      const entry = { box, root, through, until: Date.now() + interval };
+      for (const { metadata } of messages)
+        publishing.set("intake" in metadata ? metadata.intake : metadata.attempt, entry);
+    },
+    outcome(root, attempt) {
+      const entry = publishing.get(attempt);
+      return entry && entry.box.host === box.host && entry.root === root && entry.until > Date.now()
+        ? "in-flight"
+        : "unknown";
+    },
+  };
+}
 const visibility = new Set([
   "form.cancelled",
   "form.replied",
@@ -58,8 +81,41 @@ const types = [
 ] as const;
 type Event = Extract<OpenCodeEvent, { type: (typeof types)[number] }>;
 
+function settle(box: Receipts, root: string, event: Event) {
+  for (const [attempt, entry] of publishing)
+    if (entry.box.host === box.host && entry.root === root && follows(event, entry.through)) publishing.delete(attempt);
+}
+
 function hasForms(session: Plugin.Context["session"]): session is Plugin.Context["session"] & Pick<SessionApi, "form"> {
   return "form" in session;
+}
+
+export function decisions(ctx: Plugin.Context): Guards {
+  const file = located(ctx.app.channel);
+  return {
+    guard: ({ sessionID }, metadata) => {
+      if (deciding(sessionID)) return "open";
+      if (barred(file, { id: sessionID, metadata }) === "held") return "held";
+      return "clear";
+    },
+    reserve: ({ sessionID }) => reserve(sessionID),
+    clearOfCards: (id) => clearOfCards(file, id),
+    authorize: (input, db, row) => {
+      const owner = input.route === "request" ? row.mail.from : input.sessionID;
+      const park = parked(endpoint(db, owner).metadata);
+      return (
+        !!park?.checkpoint?.startsWith(`msg_park_${owner}_`) &&
+        park.at === input.generation &&
+        park.wake.kind === "blocked" &&
+        park.wake.request === (input.route === "request" ? input.receipt : row.mail.replyTo)
+      );
+    },
+    cold: async ({ sessionID }) => {
+      if (!hasForms(ctx.session)) return false;
+      return (await ctx.session.form.list({ sessionID })).length === 0;
+    },
+    released,
+  };
 }
 
 type Services = { emit: () => Promise<unknown>; fail: Fail; guards?: Guards; local?: Local };
@@ -67,11 +123,10 @@ type Services = { emit: () => Promise<unknown>; fail: Fail; guards?: Guards; loc
 type Observer = {
   signal: AbortSignal;
   fail: Fail;
-  publishing: Map<string, number>;
   advise(id: string): void;
   changed(): void;
   received(id: string): void;
-  reconsider(id: string, eventID?: string): void;
+  reconsider(id: string, eventID?: string, reason?: "synthetic"): void;
 };
 
 function sourceChanged(box: Receipts, id: string, observer: Observer) {
@@ -94,7 +149,7 @@ function receive(box: Receipts, event: Event, observer: Observer) {
     return;
   }
   const id = event.data.sessionID;
-  if (finished.has(event.type)) observer.publishing.delete(id);
+  if (finished.has(event.type)) settle(box, id, event);
   if (event.type === "session.metadata.updated") {
     const wake = parked(event.data.metadata)?.wake;
     if (wake?.kind === "blocked" && wake.request) observer.received(wake.on);
@@ -102,7 +157,7 @@ function receive(box: Receipts, event: Event, observer: Observer) {
   if (event.type === "session.revert.committed") box.reverted(id);
   if (revisions.has(event.type)) sourceChanged(box, id, observer);
   if (visibility.has(event.type)) observer.changed();
-  observer.reconsider(id, event.id);
+  observer.reconsider(id, event.id, event.type === "session.synthetic" ? "synthetic" : undefined);
 }
 
 async function watch(ctx: Plugin.Context, box: Receipts, observer: Observer) {
@@ -113,9 +168,8 @@ async function watch(ctx: Plugin.Context, box: Receipts, observer: Observer) {
       continue;
     const { location } = item;
     if (
-      location
-        ? location.directory !== ctx.location.directory || location.workspaceID !== ctx.location.workspaceID
-        : current(box.host) !== box
+      location &&
+      (location.directory !== ctx.location.directory || location.workspaceID !== ctx.location.workspaceID)
     )
       continue;
     try {
@@ -145,9 +199,10 @@ function lifecycle({ emit, fail }: Services) {
   return { controller, signal, track, changed, tasks };
 }
 
-function desk(ctx: Plugin.Context, box: Receipts) {
+function desk(ctx: Plugin.Context, box: Receipts, ready: (id: string) => void) {
   const detach = attach(box);
   const unregister = register(box, ctx.location, {
+    ready,
     forms: async (sessionID) => {
       if (!hasForms(ctx.session)) throw new Error("mail: session forms unavailable");
       return ctx.session.form.list({ sessionID });
@@ -164,15 +219,15 @@ function desk(ctx: Plugin.Context, box: Receipts) {
 export function connect(ctx: Plugin.Context, box: Receipts, services: Services) {
   const { fail, guards, local = gemma(ctx, fail) } = services;
   const { controller, signal, track, changed, tasks } = lifecycle(services);
-  const { unregister, forms, detach } = desk(ctx, box);
-  const publishing = new Map<string, number>();
+  const { unregister, forms, detach } = desk(ctx, box, reconsider);
   const consumer = new Consumer(box, {
-    cold: (location) => !signal.aborted && guards?.cold(location),
-    guard: (target) => (signal.aborted ? "unknown" : (guards?.guard(target) ?? "unknown")),
-    authorize: (input) => !signal.aborted && guards?.authorize(input),
+    cold: (target) => !signal.aborted && guards?.cold(target),
+    clearOfCards: async (id) => !signal.aborted && !!guards && guards.clearOfCards(id),
+    guard: (target, metadata) => (signal.aborted ? "unknown" : (guards?.guard(target, metadata) ?? "unknown")),
+    authorize: (input, db, row) => !signal.aborted && guards?.authorize(input, db, row),
     reserve: (input) => (signal.aborted ? undefined : guards?.reserve(input)),
     synthetic: (wake) => ctx.session.synthetic(wake),
-    outcome: (root) => ((publishing.get(root) ?? 0) > Date.now() ? "in-flight" : "unknown"),
+    ...publication(box),
     hints: (root) => {
       try {
         return hints(box, root);
@@ -183,12 +238,8 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
     changed,
   });
   const step = async (event: Parameters<Consumer["step"]>[0]) => {
-    const { sessionID, messages } = event;
-    publishing.delete(sessionID);
-    const before = messages.length;
     const result = await track("step", consumer.step(event, ctx.location));
     if (result) fail("step", result.error);
-    if (messages.length > before) publishing.set(sessionID, Date.now() + interval);
   };
   const advise = (id: string) => {
     if (!guards || signal.aborted) return;
@@ -197,19 +248,21 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
       review(box, id, { forms, local, signal }).then((warn) => warn && changed()),
     );
   };
-  function reconsider(id: string, eventID?: string) {
+  function reconsider(id: string, eventID?: string, reason?: "synthetic") {
     if (signal.aborted) return;
-    void track("reconcile", consumer.signal(id, eventID));
+    void track("reconcile", consumer.signal(id, eventID, reason));
   }
   function received(id: string) {
     changed();
     reconsider(id);
   }
-  const release = guards?.released(reconsider);
-  void track("subscription", watch(ctx, box, { signal, fail, publishing, advise, changed, received, reconsider }));
+  const release = guards?.released((id) => {
+    if (!signal.aborted && current(box.host) === box) reconsider(id);
+  });
+  void track("subscription", watch(ctx, box, { signal, fail, advise, changed, received, reconsider }));
   let sweeping = false;
   function tick() {
-    for (const [id, until] of publishing) if (until <= Date.now()) publishing.delete(id);
+    for (const [id, entry] of publishing) if (entry.until <= Date.now()) publishing.delete(id);
     if (!signal.aborted && box.backlog.size) {
       try {
         if (box.catchUp()) changed();
@@ -237,6 +290,7 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
     unregister();
     detach();
     await Promise.allSettled(tasks);
+    for (const [id, entry] of publishing) if (entry.box === box) publishing.delete(id);
     box.db.close();
   };
   return { step, received, forms, close };
