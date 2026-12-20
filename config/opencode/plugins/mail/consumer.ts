@@ -99,7 +99,7 @@ const handoff = `
         AND data ->> '$.metadata.source' IS NOT 'automation'),-1))
     ORDER BY seq DESC LIMIT 513),
   parts AS (
-    SELECT p.data AS item FROM recent r JOIN session_part p ON p.message_id=r.id
+    SELECT p.data AS item FROM recent r CROSS JOIN session_part p ON p.session_id=?1 AND p.message_id=r.id
     WHERE p.type='tool' AND (instr(p.data,'"handoff"') OR instr(p.data,'"question"'))
     UNION ALL
     SELECT p.value FROM recent r, json_each(r.data,'$.content') p
@@ -148,8 +148,9 @@ type State = Location & {
 
 function boundary(db: Database, target: Target, step: boolean) {
   const here = db.query<State, [string]>(state).get(target.sessionID);
-  if (!here || !located(here) || db.query(handoff).get(target.sessionID)) return;
+  if (!here || !located(here)) return;
   if (step ? !here.busy : here.busy || here.claimed || !here.settled || here.other) return;
+  if (db.query(handoff).get(target.sessionID)) return;
   return here;
 }
 
