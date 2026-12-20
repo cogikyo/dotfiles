@@ -13,4 +13,6 @@ Deliver the assigned outcome within its agreed scope.
 - **Contributor:** follow Finishing only after handing off the verified final result.
 - **Maintainer:** handle recurring work and retain context between assignments until retired.
   Report each completed handoff separately.
+  With Drive on and nothing outstanding, follow **Standby** in `COLLAB.md` between assignments.
+  Leave role management to Owners and PMs.
   Answer a request to offer Done under Finishing. You may ask your overseer once to confirm retirement.

@@ -53,7 +53,11 @@ export const roles = {
 
 export type Role = keyof typeof roles;
 export const kind = (assignment: Assignment) => (assignment.role === "contributor" ? assignment.term : assignment.role);
-export const standsBy = (assignment?: Assignment) => assignment?.role === "owner" || assignment?.role === "coordinator";
+
+export function standsBy(assignment?: Assignment) {
+  const role = assignment && kind(assignment);
+  return role === "owner" || role === "coordinator" || role === "ongoing";
+}
 
 export function provider(id: string) {
   return Object.values(claudeAccounts).some((account) => account.main && account.id === id) ? pool : id;
@@ -156,5 +160,5 @@ export function naming(assignment: Assignment, title: string) {
 }
 
 export function appointment(current: Assignment | null, next: Assignment | null) {
-  return next !== null && next.role !== "contributor" && current?.role !== next.role;
+  return next !== null && standsBy(next) && (!current || kind(current) !== kind(next));
 }

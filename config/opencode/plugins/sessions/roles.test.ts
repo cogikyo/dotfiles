@@ -138,32 +138,33 @@ test("fork metadata cannot authorize a change on behalf of the original root", a
   expect(h.calls).toEqual(["update", "pending", "drive"]);
 });
 
-test.each([
-  null,
-  propose(sessionID, "task", "New task"),
-  propose(sessionID, "ongoing", "Desk"),
-  propose(sessionID, "owner", "Other"),
-])("only a new Owner or PM can request Drive: %j", async (next) => {
-  await using h = await harness();
-  h.session.metadata.sessionRole = owner;
-  const edit = { ...change, current: owner, next };
-  expect(await h.save(edit)).toBe("stale");
-  expect(h.calls).toEqual([]);
-  expect(await h.save({ ...edit, enableDrive: false })).toBe("saved");
-  expect(h.calls).toEqual(next?.role === "contributor" ? ["update", "pending"] : ["update"]);
-  const placement = next?.role === "contributor" ? { roleModel: null } : {};
-  expect(h.session.metadata).toEqual(next ? { other: true, sessionRole: next, ...placement } : { other: true });
-  if (!next) expect(h.session.title).toBe(title);
-});
+test.each([null, propose(sessionID, "task", "New task"), propose(sessionID, "owner", "Other")])(
+  "clearing, assigning a Contributor or editing the scope cannot request Drive: %j",
+  async (next) => {
+    await using h = await harness();
+    h.session.metadata.sessionRole = owner;
+    const edit = { ...change, current: owner, next };
+    expect(await h.save(edit)).toBe("stale");
+    expect(h.calls).toEqual([]);
+    expect(await h.save({ ...edit, enableDrive: false })).toBe("saved");
+    expect(h.calls).toEqual(next?.role === "contributor" ? ["update", "pending"] : ["update"]);
+    const placement = next?.role === "contributor" ? { roleModel: null } : {};
+    expect(h.session.metadata).toEqual(next ? { other: true, sessionRole: next, ...placement } : { other: true });
+    if (!next) expect(h.session.title).toBe(title);
+  },
+);
 
-test("declining Drive leaves it alone and a different appointment can opt in", async () => {
-  await using h = await harness();
-  expect(await h.save({ ...change, enableDrive: false })).toBe("saved");
-  expect(h.calls).toEqual(["update", "pending"]);
-  const edit = { ...change, current: owner, next: coordinator, title: h.session.title };
-  expect(await Promise.all([h.save(edit), h.save(edit)])).toEqual(["enabled", "stale"]);
-  expect(h.calls).toEqual(["update", "pending", "update", "pending", "drive"]);
-});
+test.each([coordinator, propose(sessionID, "ongoing", "Desk")])(
+  "declining Drive leaves it alone and a different appointment can opt in: %j",
+  async (next) => {
+    await using h = await harness();
+    expect(await h.save({ ...change, enableDrive: false })).toBe("saved");
+    expect(h.calls).toEqual(["update", "pending"]);
+    const edit = { ...change, current: owner, next, title: h.session.title };
+    expect(await Promise.all([h.save(edit), h.save(edit)])).toEqual(["enabled", "stale"]);
+    expect(h.calls).toEqual(["update", "pending", "update", "pending", "drive"]);
+  },
+);
 
 test("a partial title update stops before Drive, a lost Drive reply leaves the role saved", async () => {
   await using h = await harness();

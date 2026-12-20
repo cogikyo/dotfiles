@@ -124,7 +124,7 @@ export async function accept(
   const { by, handoff: id } = input;
   const caller = await blocker(ctx, file, target.id, by);
   if (!standsBy(active(caller)) || opened(file, (db) => db.query(automation).get(by)))
-    throw new Error("session_park: only the assigned PM or Owner accepting the handoff may link it");
+    throw new Error("session_park: only the assigned Owner, PM or Maintainer accepting the handoff may link it");
   const history = ledger(target.id, file);
   const outgoing = history.sent.find(
     ({ mail, parked }) => mail.id === id && mail.to === by && !mail.completed && !parked,
@@ -177,7 +177,7 @@ export async function release(
     return;
   }
   if (caller.id !== target.id && !standsBy(active(caller)))
-    throw new Error("session_park: recovery requires the parked session or an assigned PM or Owner");
+    throw new Error("session_park: recovery requires the parked session or an assigned Owner, PM or Maintainer");
 }
 
 export async function register(

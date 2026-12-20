@@ -214,7 +214,7 @@ A running job, active lane or [work wait](#parking) does not excuse independent 
 A wait or non-subagent job can account for a lone ready `self` or `gate` step when no lane is running or has returned.
 The `Ask check` lists unstarted steps, returned results and ready `you` steps separately, and drops the ready and `you` step nudges while a [session hold](#parking) applies.
 
-Only an assigned Owner or PM can stand by between assignments awaiting mail, PM work or its own watcher.
+Only an assigned Owner, PM or Maintainer can stand by between assignments awaiting mail, PM work or its own watcher.
 `sessions/roles.ts` validates the assignment against the session ID, and the Drive RPC must confirm Drive is on for that same root.
 As for [quiet compaction](#compact), the workflow RPC must answer with no stored workflow, and any goal must be complete.
 The title does not count. Standby alone cannot excuse ready work, returned results, an elapsed wait or a request for user input.
@@ -338,7 +338,7 @@ Without `requested: true`, root sessions refuse while any unclosed child session
 They also refuse when the session title is tagged closed, archived, or research, since those sessions finish through `done`; the same tags skip the turn-end admission and workflow-end auto-compaction below.
 The legacy `question` guard ignores forms that already have a settled (`answered`, `dismissed`, `withdrawn`, or `failed`) synthetic response matching their `callID`, and the `questions` guard checks open cards through the `question` RPC ledger.
 
-`compact({ standby: true })` is for an assigned root Owner or PM entering standby with Drive on.
+`compact({ standby: true })` is for an assigned root Owner, PM or Maintainer entering standby with Drive on.
 The session saves the thesis, key decisions, obligations, holds and wake conditions in the standing file and gives the user the short handoff once.
 Standby skips below 100K tokens. A session keeping that much context must say why.
 The plugin checks the assignment, Drive, standing file and work guards at the call and again at `experimental.idle`.
@@ -1095,14 +1095,14 @@ There is no tool, key, or TUI slot.
 
 Use `/role` in an open top-level session to preview the scope and title before assigning a role.
 Roles grant no permissions. A fork does not inherit the original session's role.
-When you switch to Owner or PM and the session has no Drive record, choose:
+When you switch to Owner, PM or Maintainer and the session has no Drive record, choose:
 
 - **Save and enable Drive** (default) saves the role first, then tries to turn on Drive.
 - **Save with Drive off** saves only the role. Switching to another eligible role can offer Drive again.
 - **Cancel** or **Esc** leaves the role, title, and Drive unchanged.
 
 `/role` preserves saved Drive choices, including off, and leaves unavailable settings alone.
-Editing only the scope, assigning a Contributor or Maintainer, or clearing a role never changes Drive.
+Editing only the scope, assigning a Contributor, or clearing a role never changes Drive.
 Clearing a role keeps the title.
 If Drive cannot be confirmed after the role saves, check its state before toggling it.
 
@@ -1277,7 +1277,7 @@ It accepts direct instructions and Park menu choices, and rejects automation, pr
 The agent must still verify that Cullyn chose the exact terms.
 The [quota recovery](#quota-recovery) path checks its own evidence separately.
 
-An assigned PM or Owner can [accept a handoff](../skills/orchestration/park/SKILL.md#accept-a-handoff) by linking the sender to itself with `blocked`.
+An assigned Owner, PM or Maintainer can [accept a handoff](../skills/orchestration/park/SKILL.md#accept-a-handoff) by linking the sender to itself with `blocked`.
 The caller supplies `handoff`, the direct mail ID, only on that call.
 The server matches the sender’s completed mail tool call to the delivered letter, excluding completion replies and injected requests.
 The caller verifies what the sender needs and accepts responsibility for that specific result.
@@ -1286,7 +1286,7 @@ Neither a role nor a mail delivery triggers a park.
 The handoff must follow the last consumed handoff, user input, decision, release and delivered completion.
 The target’s `metadata.parkHandoff` records the send time and assistant sequence.
 Clearing a deliberate park advances that cutoff so an earlier mail cannot restore it. Forks drop the cutoff.
-Another open PM or Owner addressed in the same or a later message, or an unanswered ask in either direction with another open peer, requires review.
+Another open Owner, PM or Maintainer addressed in the same or a later message, or an unanswered ask in either direction with another open peer, requires review.
 Proposals and accepted links share the quiet-tree, decision and workflow checks.
 They leave deliberate holds, dismissals, delayed workflows, Publish holds and unfinished goals alone.
 A ready `you` step in an active workflow is progress, not a pending decision, so it does not block a park.
@@ -1334,7 +1334,8 @@ Exact timing is a single duration, such as `2h`, `in 3 hours` or `one week from 
 A word amount needs a space before its unit, so `am`, `and` and `oneh` are not durations.
 Clock times, weekdays, combined durations and impossible dates such as February 30 queue.
 
-A session needs its own context for a PM or Owner role, an open lane, a root blocked on it, open mail, a stored workflow, an unfinished goal, running work, an undelivered unpark return or carried wait lapses, or carry-forward the checkpoint cannot vouch for.
+Owners, PMs and Maintainers need their own context before parking.
+Other sessions need it for an open lane, a root blocked on them, open mail, a stored workflow, an unfinished goal, running work, an undelivered unpark return or carried wait lapses, or carry-forward the checkpoint cannot vouch for.
 That carry-forward check needs the last assistant message to be a reply with text that finished with `stop`.
 Only succeeded idles and compactions may follow it, and the turn must have ended before the click.
 A standing file may be missing or readable; an unreadable one, or one with a `## Regroup` marker, queues.
@@ -1383,7 +1384,7 @@ After three consecutive alarms the tool refuses another wait and directs Collab 
   - Progress, acknowledgments and replies to older requests do not qualify.
   - A live link also allows Cullyn’s explicit release or a retraction by the blocker with evidence and no wake.
   - For a missing, closed or unreachable peer or a legacy link without `request`, verify the result before clearing.
-    The parked root, an assigned PM or Owner, or a session acting on Cullyn’s current instruction can clear it.
+    The parked root, an assigned Owner, PM or Maintainer, or a session acting on Cullyn’s current instruction can clear it.
 - **Dependency:** set `human: true` for Cullyn's signal or register a fresh self-owned `Park proof` code automation.
   - The [park skill](../skills/orchestration/park/SKILL.md#observable-conditions) specifies the authorized check and result contract.
   - Admission checks the owner, condition, recurring schedule and unused active ID in the host `automation` table.

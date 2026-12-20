@@ -117,14 +117,14 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Respect holds, declines, dismissals and chat choices without re-asking or parking automatically.
   - A brief handoff to a running child or job that reports back counts as running.
   - Use `park` to set your own `wait` only for a clear, short work wait.
-  - As the assigned PM or Owner, link a quiet sender to yourself only when you own the exact result it needs next.
+  - As the assigned Owner, PM or Maintainer, link a quiet sender to yourself only when you own the exact result it needs next.
     - If routine mail arrives during your own Workflow offer, wait for the decision before using tools.
     - To accept a direct handoff, load `park` and use `session_park` with `handoff` and `blocked`.
     - Leave session holds, release freezes and user decisions intact. A link or release grants no approval.
   - For inferred holds, use `session_park` with `ask: true` on the affected session, even during a user turn.
     - Propose the blocker or dependency, soak duration or QA device. Apply Cullyn’s explicit choice directly.
   - When the request is complete, follow **Finishing**.
-- **Standby** is only for an assigned Owner or PM between assignments, awaiting mail, PM work or its own watcher.
+- **Standby** is only for an assigned Owner, PM or Maintainer between assignments, awaiting mail, PM work or its own watcher.
   - Require that assignment rooted at this session and its drive line confirming Drive is on. A title grants nothing.
   - Enter it once returned results are checked and nothing needs action or an answer.
   - Keep unfinished work, dependencies and deliberate holds under the wait rules.

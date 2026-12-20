@@ -368,14 +368,14 @@ describe("idle hook", () => {
     expect(world.logs.filter((log) => log.level === "Warn")).toEqual([]);
   });
 
-  test("only the assigned root Owner or PM with Drive confirmed on may stand by", async () => {
+  test("only an assigned root Owner, PM or Maintainer with Drive confirmed on may stand by", async () => {
     const owner = propose(sessionID, "owner", "Release");
     const on = { root: sessionID, on: true };
     const cases = [
       ["caps", undefined, { ...on, on: false }, false, false],
       ["drive-alone", undefined, on, false, false],
       ["coordinator", propose(sessionID, "coordinator", "Release"), on, true, true],
-      ["ongoing", propose(sessionID, "ongoing", "Release"), on, false, false],
+      ["ongoing", propose(sessionID, "ongoing", "Release"), on, true, true],
       ["fork", { ...owner, root: "ses_parent" }, on, false, false],
       ["owner-off", owner, { ...on, on: false }, true, false],
       ["owner-wrong-root", owner, { ...on, root: "ses_other" }, true, false],

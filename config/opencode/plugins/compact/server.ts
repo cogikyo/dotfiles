@@ -37,7 +37,8 @@ const CompactInput = Schema.Struct({
   ),
   standby: Schema.optionalKey(
     Schema.Boolean.annotate({
-      description: "Assigned Owner or PM with Drive on only: compact quietly between assignments at 100K+ tokens.",
+      description:
+        "Assigned Owner, PM or Maintainer with Drive on only: compact quietly between assignments at 100K+ tokens.",
     }),
   ),
 });
@@ -183,7 +184,7 @@ async function conclude(state: State, sessionID: string, mode: ConcludeMode) {
 async function standby(state: State, sessionID: string, messageID: string) {
   const { ctx, file } = state;
   const session = await ctx.session.get({ sessionID });
-  if (!standsBy(active(session))) return "Standby needs an assigned Owner or PM at this root.";
+  if (!standsBy(active(session))) return "Standby needs an assigned Owner, PM or Maintainer at this root.";
   if (state.compacting.has(sessionID)) return "Compaction is already running.";
   const [status, { flow }, goal, children, messages, notes, openQuestions] = await Promise.all([
     ctx.rpc(drive).state({ sessionID }),
