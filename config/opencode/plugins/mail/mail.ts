@@ -25,7 +25,14 @@ export const Mail = Schema.Struct({
   replyTo: Schema.optional(Schema.String),
   completed: Schema.optional(Schema.Literal(true)),
   urgent: Schema.optional(Schema.Boolean),
-  automation: Schema.optional(Schema.Struct({ id: Schema.String, name: Schema.String, run: Schema.Int })),
+  automation: Schema.optional(
+    Schema.Struct({
+      id: Schema.String,
+      name: Schema.String,
+      run: Schema.Int,
+      work: Schema.optional(Schema.Literal(true)),
+    }),
+  ),
 });
 
 export type Mail = typeof Mail.Type;

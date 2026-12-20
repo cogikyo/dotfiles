@@ -252,9 +252,9 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
     if (signal.aborted) return;
     void track("reconcile", consumer.signal(id, eventID, reason));
   }
-  function received(id: string) {
+  function received(id: string, wake = true) {
     changed();
-    reconsider(id);
+    if (wake) reconsider(id);
   }
   const release = guards?.released((id) => {
     if (!signal.aborted && current(box.host) === box) reconsider(id);

@@ -85,8 +85,11 @@ export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards, 
       });
       editor.add({
         name: "mail_notice",
-        description:
-          "Code automations only. Queue one notice per run for the owning session. No reply, approval, Park proof or release.",
+        description: [
+          "Code automations only. Save one notice per run for the owning session's next step without waking it.",
+          "Set work: true only to request actual work. It can wake an eligible idle owner once, not bypass a decision or Park. No reply, approval, Park proof or release.",
+          "The first receipt wins, including text and work. On duplicate: true, return without new state so the next run can derive any missing lines again. Do not replace the notice.",
+        ].join(" "),
         input: Notice,
         output: Result,
         options: { namespace: "opencode", codemode: true },
@@ -97,7 +100,7 @@ export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards, 
             { sessionID: context.sessionID, messageID: context.messageID, automation: run },
             input,
           );
-          runtime.received(context.sessionID);
+          if (!output.duplicate) runtime.received(context.sessionID, !!input.work);
           return { output, content: JSON.stringify(output) };
         },
       });

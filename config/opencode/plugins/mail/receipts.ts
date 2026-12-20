@@ -14,7 +14,8 @@ import { audit, capture, previous, windowed } from "./archive.ts";
 
 const settling = `status IN ('step','waking','queued') OR late=${late.sweep} OR
   (status='delivered' AND unseen=1 AND repeat IS NOT NULL AND repeatID IS NULL)`;
-const active = `${settling} OR (status='pending' AND route <> 'info')`;
+const wakeable = `status='pending' AND route <> 'info' AND (route <> 'notice' OR json_type(mail,'$.automation.work')='true')`;
+const active = `${settling} OR (${wakeable})`;
 const timeout = "PRAGMA busy_timeout = 2000";
 const schema = `
   ${timeout};
@@ -241,7 +242,7 @@ export class Receipts {
   notice({ sessionID, messageID, automation }: Run, input: typeof Notice.Type) {
     if (!automation?.id) throw new Error("mail_notice: only an automation may call this tool");
     const { id } = automation;
-    const fields = notice(input);
+    const { subject, body, work } = notice(input);
     return this.atomic((db) => {
       const owner = db
         .query<{ name: string; run: number }, [string, string]>(
@@ -262,7 +263,8 @@ export class Receipts {
       this.capacity(db, sessionID, "notice");
       capture(this, db, sessionID);
       const mail: Mail = {
-        ...fields,
+        subject,
+        body,
         source,
         id: SessionMessage.ID.create(),
         kind: "info",
@@ -271,7 +273,7 @@ export class Receipts {
         sender: flat(owner.name),
         recipient: target.name,
         sent: Date.now(),
-        automation: { id, ...owner },
+        automation: { id, ...owner, ...(work && { work }) },
       };
       this.insert({ key, address: sessionID, directory: target.directory }, mail, { route: "notice" });
       return { receipt: mail.id, duplicate: false };
@@ -466,7 +468,7 @@ export class Receipts {
   active(id: string, db?: Database) {
     const row = this.db
       .query<{ route: Route }, [string, string]>(`SELECT route FROM receipt
-      WHERE host=? AND recipient=? AND status='pending' AND route<>'info' ORDER BY route='request' LIMIT 1`)
+      WHERE host=? AND recipient=? AND ${wakeable} ORDER BY route='request' LIMIT 1`)
       .get(this.host, id);
     if (!row || row.route !== "request") return !!row;
     return (db ? this.requests(db, id) : opened(this.host, (host) => this.requests(host, id))) > 0;

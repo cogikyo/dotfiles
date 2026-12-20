@@ -112,9 +112,9 @@ const handoff = `
 
 const passive = `type='synthetic' AND delivery='steer' AND wake_on_restart=0 AND
   CASE payload ->> '$.metadata.source'
-    WHEN 'done' THEN payload ->> '$.metadata.state'='withdrawn'
+    WHEN 'done' THEN payload ->> '$.metadata.state' IN ('withdrawn','closed','research','archived')
     WHEN 'park' THEN payload ->> '$.metadata.state' IN ('confirmed','declined','dismissed')
-    WHEN 'question' THEN payload ->> '$.metadata.state' IN ('dismissed','closed')
+    WHEN 'question' THEN payload ->> '$.metadata.state' IN ('dismissed','closed','reopened')
     WHEN 'workflow' THEN payload ->> '$.metadata.state' IN ('dismissed','delayed','withdrawn')
     WHEN 'publish' THEN payload ->> '$.metadata.state' IN ('unused','unknown','rejected')
       OR (payload ->> '$.metadata.state'='answered' AND json_array_length(payload,'$.metadata.decisions')>0
@@ -190,7 +190,8 @@ function workWait(id: string, metadata: Record<string, unknown>) {
 
 function select(row: Receipt, step: boolean, held: boolean, user: number): Plan | undefined {
   if (row.status !== "pending" || (held && row.route !== "completion")) return;
-  if (exact(row) ? step : !step && (row.route === "info" || user)) return;
+  const quiet = row.route === "info" || (row.route === "notice" && !row.mail.automation?.work);
+  if (exact(row) ? step : !step && (user || quiet)) return;
   return { row };
 }
 
