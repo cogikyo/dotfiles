@@ -93,7 +93,8 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
 - **First answer wins.** If you know the answer to a child's ordinary card, use `answer` with `id` and `choices` or `text`.
   - After answering, resume the lane with `subagent` if it's idle waiting for that answer.
   - Never answer your own card or an approval. A session's answer is not Cullyn's and approves nothing.
-  - Quoting a card in chat or sending images doesn't answer it automatically or grant approval.
+  - Plain chat, including quotes and screenshots, doesn't settle a card or imply approval.
+  - **Reply → Send** on a card with text or images and no pick is a custom answer. Never infer a pick or approval.
   - Use `close: {id, why}` on your own or a descendant's card only when no answer is needed.
   - If Cullyn sets a card aside, leave it until he raises it. Closing approves nothing.
 - **Before going idle or ending a workflow**, check for ready `you` steps and other open decisions.
@@ -147,7 +148,8 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
 - **Live UI checks** that need the user watching run one at a time.
   - Use `questions` with selectable `options` and `check: "ready"` before each attended check.
   - Fire transient notices or animations only after Ready.
-  - Collect `check: "verdict"` with a chat/screenshot option before the next check.
+  - Collect `check: "verdict"` with selectable outcomes before the next check.
+  - Leave out a screenshot option. Cullyn can send a custom answer directly on the card.
   - Both checks imply `wait` and `approval`. Ready is not a verdict.
   - A dismissed verdict means the user will reply in chat. Wait for that message.
 - **Propose, then wait for approval** before writes spanning lanes, unread context, or bounds.

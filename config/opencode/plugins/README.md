@@ -197,7 +197,10 @@ Set `approval: true` for Cullyn's approval or required review, including scope a
 For attended checks, `check: "ready"` and `check: "verdict"` each imply both approval and wait.
 Both approvals and checks require selectable `options`.
 Ready is not a verdict. A dismissed verdict waits for chat without another ask.
-Chat quotes and images do not automatically answer a card or grant approval.
+Plain chat, including quotes and images, does not settle a card or imply approval.
+On Lab, **Reply → Send** with text or images and no pick records a custom answer without selecting an option.
+In the TUI, required cards take replies directly in the composer. Use **Reply** for an optional card.
+Leave screenshot choices out of verdicts.
 
 Answers arrive as notices. First answer wins.
 A parent can `answer` a child's ordinary card by ID with `choices` or `text`.
