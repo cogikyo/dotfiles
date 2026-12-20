@@ -100,8 +100,8 @@ export function snapshot(box: Receipts, recipient: string, facts: Snapshot) {
       letters.map(({ id, revision, corrects }) => [id, revision, corrects]),
     ]);
     while (Buffer.byteLength(JSON.stringify({ decision, letters })) > 6000) {
-      const last = letters.findLastIndex((letter) => !letter.urgent);
-      letters.splice(last, 1);
+      const routine = letters.findIndex((letter) => !letter.urgent && !letter.corrects);
+      letters.splice(routine < 0 ? 0 : routine, 1);
       if (!letters.length) return;
     }
     const input = JSON.stringify({ decision, letters });

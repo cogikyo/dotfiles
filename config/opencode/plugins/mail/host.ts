@@ -162,7 +162,7 @@ function desk(ctx: Plugin.Context, box: Receipts) {
 }
 
 export function connect(ctx: Plugin.Context, box: Receipts, services: Services) {
-  const { fail, guards, local = gemma(ctx) } = services;
+  const { fail, guards, local = gemma(ctx, fail) } = services;
   const { controller, signal, track, changed, tasks } = lifecycle(services);
   const { unregister, forms, detach } = desk(ctx, box);
   const publishing = new Map<string, number>();
