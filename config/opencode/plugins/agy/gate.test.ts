@@ -38,9 +38,9 @@ const dbNamesPresent = ["opencode.db", "opencode.db-wal", "opencode.db-shm"].eve
   base.includes(path.join(store, name)),
 );
 
-async function runHook(id: string, name: string, args: Record<string, unknown>, agent = owner.agent) {
+async function runHook(id: string, name: string, args: Record<string, unknown>, lane = owner) {
   const proc = Bun.spawn([bun, "--config=/dev/null", "--no-env-file", hookPath], {
-    env: { ...process.env, [ownerEnv]: JSON.stringify({ ...owner, agent }) },
+    env: { ...process.env, [ownerEnv]: JSON.stringify(lane) },
     stdin: new Blob([JSON.stringify({ toolCall: { id, name, args } })]),
     stdout: "pipe",
     stderr: "pipe",
@@ -109,8 +109,8 @@ const [
   symlinkHook,
   beforeEditHook,
 ] = await Promise.all([
-  runHook("call_sw", "run_command", { CommandLine: "echo ok" }, "scout/web"),
-  runHook("call_vb", "run_command", { CommandLine: "echo ok" }, "verify/browser"),
+  runHook("call_sw", "run_command", { CommandLine: "echo ok" }, { ...owner, agent: "scout/web" }),
+  runHook("call_vb", "run_command", { CommandLine: "echo ok" }, { ...owner, agent: "verify/browser" }),
   runHook("call_plain", "run_command", { CommandLine: "echo ok" }),
   runHook("call_rm", "run_command", { CommandLine: "rm -rf /home/cullyn/x" }),
   runHook("call_commit", "run_command", { CommandLine: "git commit -m x" }),
@@ -147,6 +147,19 @@ const [
 ]);
 const preEditReasons = gate.take().join("\\n");
 const writeActions = grants.filter((grant) => grant.source.id === "call_write").map((grant) => grant.action);
+
+const collab = { ...owner, agent: "collab", directory: path.join(home, "dotfiles") };
+mkdirSync(collab.directory);
+const tip = "0".repeat(40);
+const landing = shellCall("call_land", [
+  'test "$(git symbolic-ref HEAD)" = refs/heads/master',
+  'test "$(git rev-parse HEAD)" = ' + "1".repeat(40),
+  'test "$(git rev-parse refs/heads/inert)" = ' + tip,
+  "git -c opencode.publish=frm_inert_fixture merge --ff-only " + tip,
+].join(" && "));
+const landingHook = await runHook(landing.toolCallId, landing.name, landing.rawInput, collab);
+const landingGate = new Gate(permission, collab, new Transcript(), Promise.resolve("msg_land"));
+const landingAllowed = await landingGate.judge(landing);
 
 const missingAllowed = await gate.judge(shellCall("call_cd_missing", cdCmd));
 const missingReason = gate.take().join("\\n");
@@ -213,6 +226,7 @@ console.log(
       plain: [plainShellHook.decision, plainShellHook.overwrite, plainShellAllowed],
       rm: [rmHook.decision, !rmAllowed],
       commit: [commitHook.decision, !commitAllowed],
+      landing: [landingHook.decision, landingAllowed],
       cd: [cdHook.overwrite, cdAllowed],
     },
     reads: {
@@ -298,6 +312,7 @@ describe("agy guard handshake", () => {
       plain: ["force_ask", null, true],
       rm: ["deny", true],
       commit: ["deny", true],
+      landing: ["deny", false],
       cd: [{ CommandLine: "cd -- '/tmp/opencode' && echo ok" }, true],
     });
     expect(result.reads).toEqual({

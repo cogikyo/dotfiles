@@ -1,12 +1,10 @@
 import { ownerEnv } from "./cli.ts";
-import { check, mark, needs, plan, refusal, type Call, type Need } from "./calls.ts";
+import { check, mark, needs, plan, refusal, type Call, type Checked, type Need } from "./calls.ts";
 import type { Owner } from "./gate.ts";
 
 export type CheckRequest = { call: Call; owner: Owner & { session: string } };
 
-export type NativeCheck =
-  | { refuse: string }
-  | { input: Record<string, unknown>; push?: string; overwrite?: Record<string, unknown>; needs: Need[] };
+export type NativeCheck = { refuse: string } | (Checked & { needs: Need[] });
 
 const deadline = 8_000;
 
@@ -32,12 +30,7 @@ async function inspect(request: CheckRequest): Promise<NativeCheck> {
   if ("refuse" in steps) return steps;
   const checked = await check(steps, request.owner);
   if ("refuse" in checked) return checked;
-  return {
-    input: checked.input,
-    push: checked.push,
-    overwrite: checked.overwrite,
-    needs: needs(steps.tool, checked.input, request.owner),
-  };
+  return { ...checked, needs: needs(steps.tool, checked.input, request.owner) };
 }
 
 async function decide(call: { id?: unknown; name?: unknown; args?: unknown }, owner: Partial<Owner>) {

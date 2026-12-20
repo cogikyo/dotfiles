@@ -36,7 +36,8 @@ export const streamed: Command = [""];
 export const redirection = ">";
 export const unseen: Command = [""];
 const bare: Command = [""];
-const assignment = /^[A-Za-z_]\w*=/u;
+const assignment = /^([A-Za-z_]\w*)\+?=/u;
+const binding = /^[A-Za-z_]\w*=/u;
 const redirect = /^(?:\d+|\{[A-Za-z_]\w*\})?(?:[<>]|&>)/u;
 const heredoc =
   /(<<-?\s*)(['"]?)((?<=')[^'\n]+|(?<=")[^"\n]+|(?<!['"])[^\s;&|()<>'"\\]+)\2([^\n]*)\n([\s\S]*?)\n\s*\3[ \t]*(?=\n|$)/gu;
@@ -753,9 +754,9 @@ class Lexer {
     const [first = ""] = words;
     if (openers.has(first)) this.blocks++;
     if (closers.has(first)) this.blocks = Math.max(0, this.blocks - 1);
-    const pure = words.length > 0 && words.every((word) => assignment.test(word));
+    const pure = words.length > 0 && words.every((word) => binding.test(word));
     for (const word of words) {
-      const name = /^([A-Za-z_]\w*)\+?=/u.exec(word)?.[1] ?? word;
+      const name = assignment.exec(word)?.[1] ?? word;
       this.vars.delete(name);
       this.dirs.delete(name);
     }

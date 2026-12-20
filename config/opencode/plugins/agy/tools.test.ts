@@ -26,7 +26,7 @@ function mockContext(
 const owner = { session: "ses_1", agent: "collab", directory: "/tmp/opencode" };
 
 describe("agy/tools catalog", () => {
-  test("lists only directly offered non-native tools plus execute, keeping Code Mode tools inside execute", async () => {
+  test("lists Collab's directly offered shell and subagent, keeping Code Mode tools inside execute", async () => {
     const ctx = mockContext([
       { id: "shell", description: "run shell", input: empty },
       { id: "subagent", description: "base subagent", input: empty, options: { codemode: false } },
@@ -45,7 +45,7 @@ describe("agy/tools catalog", () => {
       ]),
     );
 
-    expect(listed.map((tool) => tool.name)).toEqual(["subagent", "execute"]);
+    expect(listed.map((tool) => tool.name)).toEqual(["shell", "subagent", "execute"]);
     expect(listed.find((tool) => tool.name === "subagent")?.description).toBe("subagent with available agents");
     expect(listed.find((tool) => tool.name === "execute")?.description).toBe("run code mode");
   });

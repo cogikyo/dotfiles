@@ -2,10 +2,12 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { within } from "../guard/paths.ts";
+import type { Landing } from "../guard/policy.ts";
 import { review } from "../guard/review.ts";
 import { launches, literalPath, opaque, quote, redirection, streamed, unseen, type Launch } from "../guard/shell.ts";
 import { rewrites } from "./cli.ts";
 import type { Owner } from "./gate.ts";
+import { landing } from "./prompt.ts";
 
 export type Call = {
   toolCallId: string;
@@ -21,7 +23,12 @@ export type Plan =
   | { refuse: string }
   | { tool?: string; input: Record<string, unknown>; given?: Record<string, unknown> };
 
-export type Checked = { input: Record<string, unknown>; push?: string; overwrite?: Record<string, unknown> };
+export type Checked = {
+  input: Record<string, unknown>;
+  merges: Landing[];
+  push?: string;
+  overwrite?: Record<string, unknown>;
+};
 
 type Lane = Owner & { session: string };
 
@@ -77,7 +84,7 @@ export async function check(
   steps: Exclude<Plan, { refuse: string }>,
   owner: Lane,
 ): Promise<{ refuse: string } | Checked> {
-  if (!steps.tool) return { input: steps.input };
+  if (!steps.tool) return { input: steps.input, merges: [] };
   const result = await review({
     tool: steps.tool,
     input: steps.input,
@@ -85,9 +92,11 @@ export async function check(
     directory: owner.directory,
   }).catch((error: unknown) => ({ problem: `the guard could not check this call: ${String(error)}` }));
   if ("problem" in result) return { refuse: result.problem };
+  const merges = result.merges ?? [];
+  if (merges.some(({ publish }) => publish)) return { refuse: landing };
   const input = { ...steps.input, ...result.input };
   const overwrite = result.input && steps.given && rewritten(steps.tool, steps.given, input, owner.directory);
-  return { input, push: result.push, overwrite: overwrite || undefined };
+  return { input, merges, push: result.push, overwrite: overwrite || undefined };
 }
 
 export function mark(id: string, overwrite: Record<string, unknown>) {

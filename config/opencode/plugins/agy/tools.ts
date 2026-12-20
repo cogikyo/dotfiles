@@ -26,7 +26,7 @@ type CatalogContext = {
   };
 };
 
-const native = new Set(["shell", "read", "write", "edit", "patch"]);
+const native = new Set(["read", "write", "edit", "patch"]);
 const duplicate = "web_fetch";
 const bytes = 8 * 1024;
 const code = { type: "object", properties: { code: { type: "string" } }, required: ["code"] };
@@ -49,6 +49,7 @@ export async function catalog(
   const shown = tools.filter(
     (tool) =>
       !native.has(tool.id) &&
+      (tool.id !== "shell" || agent === "collab") &&
       tool.id !== duplicate &&
       !disabled(tool.options?.permission ?? tool.id, rules) &&
       offered.has(tool.id),

@@ -188,17 +188,21 @@ export function approve(
   };
 }
 
-const tracked = Effect.fn("guard.tracked")(function* (sessionID: string, merges: Landing[]) {
+export const tracked = Effect.fn("guard.tracked")(function* (sessionID: string, merges: Landing[]) {
   const approval = state.grant ?? state.approval;
   const known = approval?.sessionID === sessionID ? approval.local : candidates.get(sessionID);
   if (!known) return false;
-  const tips = new Set(merges.filter(({ dir }) => dir === root).map(({ tip }) => tip));
-  if (!tips.has(known.tip) && !tips.has(known.branch)) return false;
-  const ref = tips.has(known.tip) ? known.tip : `refs/heads/${known.branch}`;
-  const current = yield* Effect.tryPromise((signal) =>
-    git(signal, "rev-parse", ref, "--symbolic-full-name", "HEAD"),
-  ).pipe(Effect.orElseSucceed(() => ""));
-  return !current || current === `${known.tip}\nrefs/heads/master\n`;
+  if (merges.some(({ tip }) => tip.toLowerCase() === known.tip)) return true;
+  for (const { dir, tip } of merges) {
+    const revision =
+      dir &&
+      (yield* Effect.tryPromise((signal) =>
+        git(signal, "-C", dir, "rev-parse", "--verify", "--end-of-options", `${tip}^{commit}`),
+      ).pipe(Effect.orElseSucceed(() => undefined)));
+    if (revision?.trim() === known.tip) return true;
+    if (!revision && (tip === known.branch || tip === `refs/heads/${known.branch}`)) return true;
+  }
+  return false;
 });
 
 const claim = Effect.fn("guard.claim")(function* (approval: Approval, call: Call) {

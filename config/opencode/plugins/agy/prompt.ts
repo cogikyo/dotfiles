@@ -9,9 +9,13 @@ const refused = [
   "run_workflow",
 ];
 
+export const landing =
+  "Only `mcp_opencode_shell` can land a local Publish release. Send the current approval's exact command alone, once, in the foreground with the stated `workdir`. If the tool is unavailable or the result is uncertain, stop and report it. Never fall back to `run_command`, retry, or infer approval use from HEAD.";
+
 export function preface() {
   return [
-    "OpenCode tool names in the instructions below and in your messages map to yours: `shell` is `run_command`, `read` is `read_file`, `write` is `write_file`, and `edit` or `patch` is `edit_file`.",
+    "OpenCode tool names in the instructions below and in your messages map to yours: `shell` for ordinary commands is `run_command`, `read` is `read_file`, `write` is `write_file`, and `edit` or `patch` is `edit_file`.",
+    `- ${landing}`,
     "- Other OpenCode tools are `mcp_opencode_<name>`, such as `mcp_opencode_grep`; a tool missing from your list is unavailable.",
     "- `mcp_opencode_execute` is the Code Mode `execute` tool described below. Call its catalog tools and `search` inside `mcp_opencode_execute`.",
     "- `search_web` searches the web. `manage_task` can list, check, or kill background commands, but not send them input.",

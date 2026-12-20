@@ -713,7 +713,7 @@ It needs `agy` from the AUR package `antigravity-cli`, signed in on a paid Googl
 The plugin lists no models; config declares each model with its `effort` variants, and [ROUTING.md](../ROUTING.md#models) says when to use them.
 Each turn starts `agy acp` in the lane's session folder, bridging allowed OpenCode tools over MCP.
 `agy/session.ts` uses `session/resume` with `agy`'s `systemPrompt.append` to send a short note (`agy/prompt.ts`) and then the request's system messages in order, so each lane gets its own agent prompt and the `AGENTS.md` instructions OpenCode adds.
-The note maps OpenCode tool names to `agy`'s and routes Code Mode tools through `mcp_opencode_execute`.
+The note maps ordinary shell commands to `run_command` and routes Code Mode tools through `mcp_opencode_execute`.
 When listed, `mcp_opencode_questions` handles ordinary asks and `mcp_opencode_subagent` delegates work with `<background-result>` reports.
 The append carries OpenCode's system prompt as of the turn, which sets the instruction baseline; new conversations call `session/new` first.
 `AGENTS.md` edits made mid-session reach the agent as OpenCode's update messages in the turn text, so a lossy replay can drop them.
@@ -741,7 +741,16 @@ Both `agy/hook.ts` and `agy/calls.ts` admit only those six tools and bridged `mc
 For native tools, `agy/hook.ts` denies calls with no session, then runs `agy/calls.ts` and [guard's](#guard) shared `guard/review.ts` for every agent, denying refusals in-turn.
 At approval, `agy/gate.ts` runs those checks again in a new `agy/hook.ts --check` process, which builds permission checks from the input guard approved, including rewritten working directories and resolved symlink targets.
 The gate refuses the call when that process runs past 8 seconds, exits nonzero, or returns a malformed reply.
-Each check goes through `ctx.permission.assert`, applying the lane agent's rules, session overrides, saved "always" rules, and `permission.evaluate` hooks (including guard's and Gemini's git-push ask holds); `ask` rules show a native prompt.
+Calls that pass both checks go through `ctx.permission.assert`, applying the lane agent's rules, session overrides, saved "always" rules, and `permission.evaluate` hooks (including guard's and Gemini's git-push ask holds); `ask` rules show a native prompt.
+
+Both native checks refuse `run_command` when guard recognizes a `git merge --ff-only` with a [Publish](#publish) marker.
+For unmarked merges, `--check` returns guard's merge targets to `agy/gate.ts` in the host process.
+The gate and OpenCode's `shell` check for the session's pending release revision, including refs that resolve to it in the merge directory.
+The gate refuses a match before asking for shell permission.
+Only OpenCode's own `shell` runs the hooks that claim a local plugin approval and report the attempt to Publish.
+Collab sends the current approval's exact command alone to `mcp_opencode_shell` once, in the foreground with the stated `workdir`.
+If the tool is unavailable or the result is uncertain, stop and report it.
+Never retry, substitute `run_command`, or treat a matching `HEAD` as proof that Publish recorded the attempt.
 
 Calls refused at approval (such as permission-rule denials or approval-time changes the hook cannot see) are answered `reject_once`, and after `agy` ends its turn, `agy/model.ts` sends the refusal reasons back as a follow-up prompt.
 At most two follow-ups run per turn, and their output adds to the turn's total; after that, the turn ends with the last reasons shown.
@@ -757,7 +766,8 @@ Each turn passes one stdio MCP server, `opencode`, in ACP `session/new` and `ses
 `agy/tools.ts` lists registered tools that the request directly offers and that the lane's agent and session rules do not wholly deny, exposed to the model as `mcp_opencode_<tool>` and marked to load directly.
 Code Mode tools stay inside `mcp_opencode_execute` so they do not fill `agy`'s eager declaration budget and crowd out tools such as `subagent`.
 Session hooks that remove a tool from the request, such as [Mail](#mail) hiding `mail` in child sessions, therefore hold for Gemini too.
-It leaves out tools `agy` already has natively (`shell`, `read`, `write`, `edit`, `patch`), and hides `web_fetch` when offered directly so it never duplicates `webfetch`.
+Only Collab gets `mcp_opencode_shell`, subject to the same offer and permission checks.
+The bridge leaves out `read`, `write`, `edit`, and `patch`, and hides `web_fetch` when offered directly so it never duplicates `webfetch`.
 Root-only tools denied globally in `opencode.json` (and allowed on `collab`) are hidden from child catalogs.
 The delegation tools `subagent`, `lanes`, `lanes_compact`, and `lanes_close` are bridged, so a Gemini lane can launch and manage children as its own session.
 A child's completion reaches the lane as a `<background-result>` user message, which `agy/history.ts` sends to `agy` like any other new user message.
@@ -791,7 +801,8 @@ Prompt text still over budget spills to `prompt-<id>.txt` in the same output dir
 When the request offers Code Mode's `execute`, the bridge lists it as `mcp_opencode_execute` with the host's description and a `code` input, and OpenCode runs it as its own `execute`.
 
 The host caches each provider's SDK and language models for the server's lifetime, keyed on provider, package, and variant settings (`core/src/aisdk.ts`).
-Each `--check` process loads `agy/hook.ts`, `agy/calls.ts`, and guard from disk, so check edits reach running Gemini lanes on their next tool call.
+Both native checks load `agy/hook.ts`, `agy/calls.ts`, and guard from disk, so they refuse marked commands even when a cached provider's catalog lacks `mcp_opencode_shell`.
+An older cached gate cannot check unmarked merges against the host's pending release, so do not use that variant for a release.
 The gate and the modules it imports, `agy/calls.ts`, `agy/tools.ts`, `agy/turn.ts`, and `agy/prompt.ts` included, load once per SDK, and every Gemini model with the same `effort` shares one SDK because its key leaves out the model.
 Their edits reach only an `effort` that no Gemini model has used since the server started; to reload a used one, restart the background server with `opencode service restart`.
 

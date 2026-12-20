@@ -1,8 +1,12 @@
 import path from "node:path";
 import type { Plugin } from "@opencode/plugin";
+import { Effect } from "effect";
+import type { Landing } from "../guard/policy.ts";
+import { tracked } from "../guard/release.ts";
 import { environment } from "./cli.ts";
 import { bridged, wrapped, type Call, type Need } from "./calls.ts";
 import type { CheckRequest, NativeCheck } from "./hook.ts";
+import { landing } from "./prompt.ts";
 import type { Update } from "./session.ts";
 import type { Transcript } from "./transcript.ts";
 
@@ -66,8 +70,6 @@ export class Gate {
     ]);
     if (this.declined || this.stopped) return this.decline(call);
     if ("refuse" in checked) return this.refuse(call, checked.refuse);
-    const marker = await wrapped(call.toolCallId, checked.overwrite);
-    if (marker !== "applied") return this.refuse(call, unapplied[marker]);
     if (!message) return this.refuse(call, late);
     const source = { type: "tool" as const, messageID: message, id: call.toolCallId };
     const key = `${session} ${source.messageID} ${source.id}`;
@@ -242,11 +244,22 @@ async function spawnCheck(request: CheckRequest, signal: AbortSignal): Promise<u
 }
 
 async function checkNative(call: Call, owner: Owner & { session: string }, signal: AbortSignal): Promise<NativeCheck> {
-  const reply = await spawnCheck({ call, owner }, signal);
+  const checked = decode(await spawnCheck({ call, owner }, signal));
+  if ("refuse" in checked) return checked;
+  const marker = await wrapped(call.toolCallId, checked.overwrite);
+  if (marker !== "applied") return { refuse: unapplied[marker] };
+  if (checked.merges.length && (await Effect.runPromise(tracked(owner.session, checked.merges))))
+    return { refuse: landing };
+  return checked;
+}
+
+function decode(reply: unknown): NativeCheck {
   if (!record(reply)) return { refuse: "the guard check returned an invalid reply, so this call did not run" };
   if (typeof reply.refuse === "string" && reply.refuse) return { refuse: reply.refuse };
   if (
     !record(reply.input) ||
+    !Array.isArray(reply.merges) ||
+    !reply.merges.every(isLanding) ||
     !Array.isArray(reply.needs) ||
     !reply.needs.every(isNeed) ||
     (reply.push !== undefined && typeof reply.push !== "string") ||
@@ -254,7 +267,16 @@ async function checkNative(call: Call, owner: Owner & { session: string }, signa
   ) {
     return { refuse: "the guard check returned an invalid reply, so this call did not run" };
   }
-  return { input: reply.input, needs: reply.needs, push: reply.push, overwrite: reply.overwrite };
+  return { input: reply.input, merges: reply.merges, needs: reply.needs, push: reply.push, overwrite: reply.overwrite };
+}
+
+function isLanding(value: unknown): value is Landing {
+  return (
+    record(value) &&
+    value.publish === false &&
+    typeof value.tip === "string" &&
+    (value.dir === undefined || typeof value.dir === "string")
+  );
 }
 
 function isNeed(value: unknown): value is Need {
