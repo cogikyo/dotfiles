@@ -129,9 +129,9 @@ function forms(
   return "form" in session;
 }
 
-const available = (ctx: Plugin.Context, sessionID: Session.ID) =>
+const available = (ctx: Plugin.Context, file: string, sessionID: Session.ID) =>
   Effect.gen(function* () {
-    if (deciding(sessionID) || !forms(ctx.session)) return false;
+    if (deciding(file, sessionID) || !forms(ctx.session)) return false;
     const [open, permissions] = yield* Effect.all([
       ctx.session.form.list({ sessionID }),
       ctx.permission.list({ sessionID }),
@@ -142,11 +142,11 @@ const available = (ctx: Plugin.Context, sessionID: Session.ID) =>
 const remind = (ctx: Plugin.Context, file: string, input: Parameters<Plugin.Context["session"]["synthetic"]>[0]) =>
   Effect.gen(function* () {
     const { sessionID } = input;
-    if (!(yield* available(ctx, sessionID))) return;
+    if (!(yield* available(ctx, file, sessionID))) return;
     const { directory, workspaceID } = ctx.location;
     if (!store.opened(file, (db) => db.query(emptyInbox).get(sessionID, directory, workspaceID ?? null))) return;
     yield* Effect.acquireUseRelease(
-      Effect.sync(() => reserve(sessionID)),
+      Effect.sync(() => reserve(file, sessionID)),
       (release) => (release ? ctx.session.synthetic(input).pipe(Effect.asVoid) : Effect.void),
       (release) => Effect.sync(() => release?.()),
     );
@@ -162,9 +162,9 @@ const restate = (ctx: Plugin.Context, file: string, core: Service, { sessionID, 
     const { directory, workspaceID } = ctx.location;
     const afterCompaction = () =>
       store.opened(file, (db) => db.query(compacted).get(sessionID, directory, workspaceID ?? null));
-    if (!afterCompaction() || !(yield* available(ctx, sessionID))) return;
+    if (!afterCompaction() || !(yield* available(ctx, file, sessionID))) return;
     const note = yield* Effect.tryPromise(() => core.restate(sessionID));
-    if (note && !deciding(sessionID) && afterCompaction()) messages.push(note);
+    if (note && !deciding(file, sessionID) && afterCompaction()) messages.push(note);
   });
 
 const alone = <E>(sessionID: string, effect: Effect.Effect<void, E>) =>
@@ -290,7 +290,7 @@ const check = (
 ) =>
   Effect.gen(function* () {
     const { session, background } = idle;
-    if (exempt(session) || deciding(session.id)) return;
+    if (exempt(session) || deciding(file, session.id)) return;
     const sessionID = session.id;
     const goal = yield* ctx.rpc(Goal.Definition).get({ sessionID });
     if (

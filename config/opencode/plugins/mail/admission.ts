@@ -1,4 +1,5 @@
 import { admission, onPublishReleased, publishPending, tryReserveAdmission } from "../publish/pending.ts";
+import { reviewing } from "../workflow/review.ts";
 import { opened } from "./store.ts";
 
 type Listener = (sessionID: string) => void;
@@ -67,8 +68,10 @@ export async function openCard(id: string, save: () => Promise<void>): Promise<v
   }
 }
 
-export const deciding = (id: string) => decisions.has(id) || publishPending(id);
-export const reserve = (id: string) => (decisions.has(id) ? undefined : tryReserveAdmission(id));
+export const deciding = (file: string | undefined, id: string) =>
+  decisions.has(id) || publishPending(id) || (file !== undefined && reviewing(file, id));
+export const reserve = (file: string, id: string) =>
+  decisions.has(id) || reviewing(file, id) ? undefined : tryReserveAdmission(id);
 
 export function sequence(file: string, sessionID: string) {
   return opened(file, (db) => {

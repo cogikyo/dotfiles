@@ -22,7 +22,7 @@ type Wake = Message & { sessionID: string; id: string; delivery: "queue" | "stee
 export type Host = {
   cold(target: Target): Promise<boolean> | boolean | undefined;
   clearOfCards(id: string): Promise<boolean>;
-  guard(target: Target, metadata: Record<string, unknown>): Guard;
+  guard(target: Target, metadata: Record<string, unknown>, owned: boolean): Guard;
   authorize(input: Admission, db: Database, row: Receipt): boolean | undefined;
   reserve(input: Admission): (() => void) | undefined;
   synthetic(wake: Wake): Promise<unknown>;
@@ -115,7 +115,7 @@ const passive = `type='synthetic' AND delivery='steer' AND wake_on_restart=0 AND
     WHEN 'done' THEN payload ->> '$.metadata.state' IN ('withdrawn','closed','research','archived')
     WHEN 'park' THEN payload ->> '$.metadata.state' IN ('confirmed','declined','dismissed')
     WHEN 'question' THEN payload ->> '$.metadata.state' IN ('dismissed','closed','reopened')
-    WHEN 'workflow' THEN payload ->> '$.metadata.state' IN ('dismissed','delayed','withdrawn')
+    WHEN 'workflow' THEN payload ->> '$.metadata.state' IN ('dismissed','delayed','withdrawn','interrupted','recheck','revise')
     WHEN 'publish' THEN payload ->> '$.metadata.state' IN ('unused','unknown','rejected')
       OR (payload ->> '$.metadata.state'='answered' AND json_array_length(payload,'$.metadata.decisions')>0
         AND NOT EXISTS (SELECT 1 FROM json_each(payload,'$.metadata.decisions') WHERE value IS NOT 'hold'))
@@ -279,7 +279,7 @@ export class Consumer {
     const here = boundary(db, target, step);
     if (!here || key(box, here) !== key(box, location) || owner(box, here) !== desk) return;
     const metadata: Record<string, unknown> = JSON.parse(here.metadata ?? "{}");
-    if (host.guard(target, metadata) !== "clear") return;
+    if (host.guard(target, metadata, desk !== undefined) !== "clear") return;
     const rows = box.incoming(sessionID, step ? here.assistant : Number.MAX_SAFE_INTEGER);
     if (!rows.length) return;
     if (!step && rows.some((row) => row.status === "waking" || row.status === "queued")) return;

@@ -93,12 +93,12 @@ function hasForms(session: Plugin.Context["session"]): session is Plugin.Context
 export function decisions(ctx: Plugin.Context): Guards {
   const file = located(ctx.app.channel);
   return {
-    guard: ({ sessionID }, metadata) => {
-      if (deciding(sessionID)) return "open";
+    guard: ({ sessionID }, metadata, owned) => {
+      if (deciding(owned ? file : undefined, sessionID)) return "open";
       if (barred(file, { id: sessionID, metadata }) === "held") return "held";
       return "clear";
     },
-    reserve: ({ sessionID }) => reserve(sessionID),
+    reserve: ({ sessionID }) => reserve(file, sessionID),
     clearOfCards: (id) => clearOfCards(file, id),
     authorize: (input, db, row) => {
       const owner = input.route === "request" ? row.mail.from : input.sessionID;
@@ -223,7 +223,8 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
   const consumer = new Consumer(box, {
     cold: (target) => !signal.aborted && guards?.cold(target),
     clearOfCards: async (id) => !signal.aborted && !!guards && guards.clearOfCards(id),
-    guard: (target, metadata) => (signal.aborted ? "unknown" : (guards?.guard(target, metadata) ?? "unknown")),
+    guard: (target, metadata, owned) =>
+      signal.aborted ? "unknown" : (guards?.guard(target, metadata, owned) ?? "unknown"),
     authorize: (input, db, row) => !signal.aborted && guards?.authorize(input, db, row),
     reserve: (input) => (signal.aborted ? undefined : guards?.reserve(input)),
     synthetic: (wake) => ctx.session.synthetic(wake),

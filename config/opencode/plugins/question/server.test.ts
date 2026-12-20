@@ -117,6 +117,7 @@ function database(name: string, tables = true) {
         time_suspended INTEGER, time_busy INTEGER, time_idle INTEGER, time_archived INTEGER, revert TEXT, metadata TEXT);
       CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, seq INTEGER, type TEXT, data TEXT);
       CREATE TABLE event_sequence (aggregate_id TEXT PRIMARY KEY, seq INTEGER);
+      CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
       CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, call_id TEXT, data TEXT);
       CREATE TABLE session_inbox (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, payload TEXT, delivery TEXT,
         wake_on_restart INTEGER, enqueued_seq INTEGER, time_created INTEGER);
