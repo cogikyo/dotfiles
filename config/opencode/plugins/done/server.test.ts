@@ -178,6 +178,7 @@ class Host {
           })),
       },
       event: { subscribe: () => Stream.fromPubSub(this.bus) },
+      plugin: { list: () => Effect.succeed({ data: [] }) },
       tool: {
         hook: (name: string, hook: typeof this.after) =>
           Effect.sync(() => {
@@ -910,3 +911,52 @@ for (const scenario of [
     if (scenario === "closed") expect(host.notes[0].text).toContain("Removed");
   });
 }
+
+test("a fully removed checkout with unsaved edits notes each file and checkout", async () => {
+  const main = (host.directory = `${host.dir}/repo`);
+  const dir = `${main}/.worktrees/park-mail`;
+  const file = "config/opencode/plugins/sessions/ask.ts";
+  const files = [{ file: `${dir}/${file}` }];
+  host.store.db.run("UPDATE session_v2 SET directory = ? WHERE id = 'ses_owner'", [main]);
+  git(host.dir, "init", "-b", "main", main);
+  git(main, "config", "user.email", "test@example.invalid");
+  git(main, "config", "user.name", "Test");
+  git(main, "config", "commit.gpgSign", "false");
+  git(main, "config", "core.hooksPath", "/dev/null");
+  git(main, "commit", "--allow-empty", "-m", "base");
+  const base = git(main, "rev-parse", "HEAD");
+  git(main, "worktree", "add", "-b", "park-mail", "--", dir, base);
+  const add = {
+    sessionID,
+    agent: "collab",
+    tool: "shell",
+    input: { command: `git worktree add -b park-mail -- ${dir} ${base}` },
+  };
+  await run(host.before(add));
+  await run(
+    host.after({
+      ...add,
+      status: "completed",
+      result: { metadata: { status: "completed", exit: 0 }, content: [{ type: "text", text: "" }] },
+    }),
+  );
+  mkdirSync(path.dirname(files[0].file), { recursive: true });
+  writeFileSync(files[0].file, "work");
+  await run(
+    host.after({ sessionID, agent: "collab", tool: "patch", status: "completed", result: { metadata: { files } } }),
+  );
+  host.store.db.run("INSERT INTO session_message VALUES ('msg_patch', 'ses_owner', 0, 'assistant', '{}')");
+  host.store.db.run("INSERT INTO session_part VALUES ('msg_patch', 0, ?, 'ses_owner', 'tool')", [
+    JSON.stringify({
+      type: "tool",
+      name: "patch",
+      id: "call_patch",
+      state: { status: "completed", input: {}, metadata: { files } },
+    }),
+  ]);
+  git(main, "worktree", "remove", "--force", "--", dir);
+  git(main, "branch", "-D", "--", "park-mail");
+  const { content } = await host.offer();
+  const lines = typeof content === "string" ? content.split("\n") : [];
+  expect(lines.filter((line) => line.includes(file) && line.includes(dir))).toHaveLength(1);
+});

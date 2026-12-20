@@ -281,15 +281,23 @@ async function affected(git: Git, work: Work, changesets: Revision[]) {
   return { plugins: [...files].filter((file) => file.includes("plugins/")), observed };
 }
 
+async function lingers(git: Git, list: string[], { main, dir }: Pick<Checkout, "main" | "dir">, branches: string[]) {
+  if (lstatSync(dir, { throwIfNoEntry: false }) || list.includes(`worktree ${dir}`)) return true;
+  for (const branch of new Set(branches)) if (await git(main, "branch", "--list", "--", branch)) return true;
+  return false;
+}
+
 async function outstanding(git: Git, list: string[], receipt?: Checkout) {
-  if (!receipt) return;
-  const { main, dir, branch } = receipt;
-  if (
-    lstatSync(dir, { throwIfNoEntry: false }) ||
-    list.includes(`worktree ${dir}`) ||
-    (await git(main, "branch", "--list", "--", branch))
-  )
-    return receipt;
+  if (receipt && (await lingers(git, list, receipt, [receipt.branch]))) return receipt;
+}
+
+async function discarded(git: Git, { main, list }: { main: string; list: string[] }, work: Work, files: string[]) {
+  if (!files.length) return;
+  const { source, receipt } = work;
+  const branches = [...new Set([path.basename(source), ...(receipt ? [receipt.branch] : [])])];
+  if (await lingers(git, list, { main, dir: source }, branches))
+    throw new Error(`Verify the landed revision for ${files[0]} in the removed checkout ${source}.`);
+  return `Removed checkout ${source} left edits to ${files.join(", ")} with no recorded commit; no directory, worktree registration or local branch ${branches.join(" or ")} remains.`;
 }
 
 async function verify(signal: AbortSignal, work: Work) {
@@ -304,16 +312,17 @@ async function verify(signal: AbortSignal, work: Work) {
   if (landing.tips.length) await Promise.all(refs.map((ref) => verifyLanding(signal, main, ref, landing)));
   const { plugins, observed } = await affected(git, work, changesets);
   const pending = new Map<string, boolean>();
+  const unsaved: string[] = [];
   for (const [file, edits] of files) {
     const missing = edits.some((edit) => !saves.some((save) => save.files.has(file) && before(edit, save.commit.row)));
-    if (source !== dir && missing && !observed.has(file))
-      throw new Error(`Verify the landed revision for ${file} in the removed checkout ${source}.`);
+    if (source !== dir && missing && !observed.has(file)) unsaved.push(file);
     pending.set(file, missing);
   }
+  const note = await discarded(git, { main, list }, work, unsaved);
   if (source === dir) await verifyFiles(signal, dir, refs, pending);
   const remaining = await outstanding(git, list, receipt);
   const local = refs.length === 1 && refs[0].startsWith("refs/heads/");
-  return { paths: plugins.map((file) => path.join(main, file)), remaining, local };
+  return { paths: plugins.map((file) => path.join(main, file)), remaining, local, note };
 }
 
 const wait = (reason: string) => new Tool.Error({ message: `Done must wait. ${reason}` });
@@ -374,6 +383,7 @@ const inspectWork = Effect.fn("done.inspectWork")(function* (
   scope: Scope,
   tree: ReturnType<typeof members>,
   evidence: Pick<Plan, "records" | "receipts">,
+  notes: string[],
 ) {
   const work = yield* Effect.try({ try: () => changes(evidence, tree), catch: problem });
   const checked = yield* Effect.forEach(
@@ -390,6 +400,7 @@ const inspectWork = Effect.fn("done.inspectWork")(function* (
     if (receipt && local && !remaining && !paths.length && !commits.length && !files.size)
       yield* forget(scope.ctx, scope.session.id, receipt);
   }
+  for (const { note } of checked) if (note) notes.push(note);
   return checked.flatMap(({ remaining }) => (remaining ? [remaining] : []));
 });
 
@@ -414,7 +425,7 @@ export const delivery = Effect.fn("done.delivery")(function* (scope: Scope, prev
     return yield* wait("The session's changes or checkouts changed. Review them and offer again.");
   if (session.location.workspaceID && records.length + receipts.length)
     return yield* wait("Verify these changes in their workspace before closing.");
-  const pending = yield* inspectWork(scope, tree, previous ?? { records, receipts });
+  const pending = yield* inspectWork(scope, tree, previous ?? { records, receipts }, notes);
   const { candidates, retained, blocked } = yield* prepare(scope, found, pending);
   if (blocked && !scope.requestCleanup) return yield* wait(`${blocked} To request cleanup, recommend Cleanup.`);
   if (blocked) notes.push(`Closure is blocked. Request Cleanup only. ${blocked}`);
