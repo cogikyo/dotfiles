@@ -115,19 +115,31 @@ async function loadDrivePlugin() {
     ["ses_child", { id: "ses_child", parentID: "ses_root" }],
   ]);
 
-  const rpc = Object.assign(() => ({ get: async () => undefined }), {
-    register: async (_definition: unknown, map: Record<string, RegisteredHandler>) => {
-      handlers = map;
-      return {
-        dispose: async () => undefined,
-        events: {
-          emit: async (name: string, data: unknown) => {
-            emitted.push({ name, data });
+  const rpc = Object.assign(
+    (definition?: { id?: string }) =>
+      definition?.id === "workflow"
+        ? {
+            drives: async ({ rootIDs }: { rootIDs: readonly string[] }) => ({
+              states: rootIDs.map((root) => ({ root, status: "off" as const })),
+            }),
+            revokeDrive: async () => ({ revoked: false }),
+            events: { subscribe: emptyEvents },
+          }
+        : { get: async () => undefined },
+    {
+      register: async (_definition: unknown, map: Record<string, RegisteredHandler>) => {
+        handlers = map;
+        return {
+          dispose: async () => undefined,
+          events: {
+            emit: async (name: string, data: unknown) => {
+              emitted.push({ name, data });
+            },
           },
-        },
-      };
+        };
+      },
     },
-  });
+  );
 
   const ctx = {
     rpc,

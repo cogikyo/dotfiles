@@ -1,6 +1,8 @@
 import { Plugin } from "@opencode/plugin";
 import { Goal } from "@opencode/schema/goal";
 import { Effect, Fiber, Schema } from "effect";
+import { reconcileDrive } from "../agy/turn.ts";
+import { api as workflow, type WorkflowDriveState } from "../workflow/rpc.ts";
 import { api, DriveAt, MAX_ROOT_IDS, RootID, type DriveState, type EnableResult, type StatesOutput } from "./rpc.ts";
 
 const PREFIX = "root/";
@@ -26,6 +28,10 @@ function serial<T>(id: string, work: () => Promise<T>) {
   return run;
 }
 
+function nowUTC() {
+  return new Date().toISOString().replace(/\.\d+Z$/, "Z");
+}
+
 export function line(drive: Drive, decider = false) {
   if (drive.on) {
     return decider
@@ -35,14 +41,31 @@ export function line(drive: Drive, decider = false) {
   return `Drive is off since ${drive.at}. Drive was turned OFF: earlier drive skill rules and verify/decide packets no longer authorize anything.`;
 }
 
+export function workflowLine(
+  grant: { readonly at: string; readonly approval: string; readonly rev: number },
+  decider = false,
+) {
+  const scope = `Drive is on since ${grant.at}. Scope: this approved workflow run only (approval ${grant.approval}, rev ${grant.rev}); it turns off automatically when this workflow completes, ends, or is replaced, or if turned off manually.`;
+  return decider
+    ? `${scope} Limit driven authority to this approved workflow run only; new or revised workflows, user steps, and nondelegable decisions stay with the user.`
+    : `${scope} Load the drive skill and follow Driven runs within this run only; new or revised workflows, user steps, and nondelegable decisions still stay with the user.`;
+}
+
+export function expiredLine(at: string) {
+  return `Drive is off since ${at}. Workflow drive ended: earlier drive skill rules and verify/decide packets no longer authorize anything.`;
+}
+
 export function driveKey(rootID: string) {
   return PREFIX + rootID;
 }
+
+export type TemporaryDrive = (rootIDs: readonly string[]) => Promise<ReadonlyMap<string, WorkflowDriveState>>;
 
 export async function readDriveStates(
   get: (key: string) => Promise<unknown>,
   rootIDs: readonly string[],
   onError?: (rootID: string, error: unknown) => void,
+  temporary?: TemporaryDrive,
 ): Promise<StatesOutput> {
   if (rootIDs.length > MAX_ROOT_IDS || !rootIDs.every(isRootID)) {
     throw new Error(`drive: invalid rootIDs batch (max ${MAX_ROOT_IDS})`);
@@ -62,7 +85,26 @@ export async function readDriveStates(
       return { root: id, status: value.on ? "on" : "off", at: value.at };
     }),
   );
-  return { states };
+  const check = temporary ? states.filter((entry) => entry.status === "off").map((entry) => entry.root) : [];
+  if (!check.length || !temporary) return { states };
+  let temp: ReadonlyMap<string, WorkflowDriveState>;
+  try {
+    temp = await temporary(check);
+  } catch (error) {
+    for (const id of check) onError?.(id, error);
+    return {
+      states: states.map((entry) => (entry.status === "off" ? { root: entry.root, status: "unavailable" } : entry)),
+    };
+  }
+  return {
+    states: states.map((entry) => {
+      if (entry.status !== "off") return entry;
+      const found = temp.get(entry.root);
+      if (!found || found.status === "unavailable") return { root: entry.root, status: "unavailable" };
+      if (found.status === "on" && found.at) return { root: entry.root, status: "on", at: found.at };
+      return entry;
+    }),
+  };
 }
 
 function explain(error: unknown) {
@@ -127,10 +169,36 @@ export default Plugin.define({
       return parent.parentID ? undefined : { root: parent.id, decider: true };
     };
 
+    const workflowDrives: TemporaryDrive = async (rootIDs) => {
+      const { states } = await ctx.rpc(workflow).drives({ rootIDs });
+      return new Map(states.map((entry) => [entry.root, entry]));
+    };
+
+    const effectiveOn = async (id: string) => {
+      if ((await read(id))?.on) return true;
+      const entry = (await workflowDrives([id])).get(id);
+      if (!entry || entry.status === "unavailable") throw new Error(`workflow drive unavailable for ${id}`);
+      return entry.status === "on";
+    };
+
+    const contextLine = async (id: string, decider: boolean) => {
+      const drive = await read(id);
+      if (drive?.on) return line(drive, decider);
+      const temp = (await workflowDrives([id])).get(id);
+      if (!temp || temp.status === "unavailable") return "Drive state is unavailable; treat drive as off.";
+      if (temp.status === "on") {
+        if (!temp.at || !temp.approval || !temp.rev) return "Drive state is unavailable; treat drive as off.";
+        return workflowLine({ at: temp.at, approval: temp.approval, rev: temp.rev }, decider);
+      }
+      if (drive) return line(drive, decider);
+      if (temp.expired) return expiredLine(temp.expired);
+      return "Drive is off.";
+    };
+
     const rpc = await ctx.rpc.register(api, {
       state: async ({ sessionID }) => {
         const id = await root(sessionID);
-        return { root: id, on: (await read(id))?.on ?? false };
+        return { root: id, on: await effectiveOn(id) };
       },
       set: async ({ sessionID, on }) => {
         const id = await root(sessionID);
@@ -161,33 +229,60 @@ export default Plugin.define({
           (key) => ctx.storage.get(key),
           rootIDs,
           (id, error) => fail(`states lookup of ${id}`, error),
+          workflowDrives,
         ),
     });
 
-    const write = async (id: string, on: boolean) => {
-      const next = { on, at: new Date().toISOString().replace(/\.\d+Z$/, "Z") };
+    const write = async (
+      id: string,
+      on: boolean,
+      options?: { readonly at?: string; readonly pauseGoal?: boolean; readonly emit?: boolean },
+    ) => {
+      const next = { on, at: options?.at ?? nowUTC() };
       await ctx.storage.set(driveKey(id), next);
-      await rpc.events.emit("changed", { root: id, on });
-      if (!on) pause(ctx, id).catch((error: unknown) => fail("goal pause", error));
+      if (options?.emit !== false) await rpc.events.emit("changed", { root: id, on });
+      if (!on && options?.pauseGoal !== false) pause(ctx, id).catch((error: unknown) => fail("goal pause", error));
     };
 
     const set = (id: string, on: boolean) =>
       serial(id, async () => {
-        if (((await read(id))?.on ?? false) === on) return false;
-        await write(id, on);
+        const before = (await read(id))?.on ?? false;
+        if (on) {
+          if (before) return false;
+          await write(id, true);
+          return true;
+        }
+        const at = nowUTC();
+        let revoked = false;
+        let revokeError: unknown;
+        try {
+          revoked = (await ctx.rpc(workflow).revokeDrive({ root: id, at })).revoked;
+        } catch (error) {
+          revokeError = error;
+        }
+        if (before) {
+          await write(id, false, { at, pauseGoal: true, emit: revokeError === undefined });
+          if (revokeError) throw revokeError;
+          return true;
+        }
+        if (revokeError) throw revokeError;
+        if (!revoked) return false;
+        await write(id, false, { at, pauseGoal: false });
         return true;
       });
 
     await ctx.session.hook("context", async (event) => {
+      let text: string;
       try {
         const target = await reader(event.sessionID, event.agent);
         if (!target) return;
-        const drive = await read(target.root);
-        event.system.push({ type: "text", text: drive ? line(drive, target.decider) : "Drive is off." });
+        text = await contextLine(target.root, target.decider);
       } catch (error) {
         fail("context", error);
-        event.system.push({ type: "text", text: "Drive state is unavailable; treat drive as off." });
+        text = "Drive state is unavailable; treat drive as off.";
       }
+      event.system.push({ type: "text", text });
+      await reconcileDrive(event.sessionID, text);
     });
 
     await ctx.tool.transform((editor) =>
@@ -210,12 +305,30 @@ export default Plugin.define({
       ctx.storage.remove(PREFIX + sessionID).catch((error: unknown) => fail("forget deleted session", error));
 
     const controller = new AbortController();
+    const syncWorkflow = (id: string) =>
+      serial(id, async () => {
+        if ((await read(id))?.on) return;
+        const on = await effectiveOn(id);
+        await rpc.events.emit("changed", { root: id, on });
+      });
+
     const watch = async () => {
       for await (const event of ctx.event.subscribe({ types: ["session.deleted"], signal: controller.signal }))
         await forget(event.data.sessionID);
     };
+    const watchWorkflow = async () => {
+      for await (const event of ctx.rpc(workflow).events.subscribe("changed", { signal: controller.signal })) {
+        if (event.data.drive === undefined) continue;
+        await syncWorkflow(event.data.root).catch((error: unknown) =>
+          fail(`sync workflow drive for ${event.data.root}`, error),
+        );
+      }
+    };
     watch().catch((error: unknown) => {
       if (!controller.signal.aborted) fail("event stream", error);
+    });
+    watchWorkflow().catch((error: unknown) => {
+      if (!controller.signal.aborted) fail("workflow event stream", error);
     });
     sweep(ctx, forget, fail).catch((error: unknown) => fail("sweep deleted sessions", error));
 

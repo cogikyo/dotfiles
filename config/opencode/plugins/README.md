@@ -446,23 +446,31 @@ Work waits and automatic quota recovery do not request checkpoints.
 
 ## Drive
 
-`drive/server.ts` stores one drive state per root session in plugin KV `root/<root>`: `{ on, at }`, with `at` as a UTC time without milliseconds.
+`drive/server.ts` stores one persistent session drive state per root session in plugin KV `root/<root>`: `{ on, at }`, with `at` as a UTC time without milliseconds.
+Effective Drive for a root is persistent session Drive OR an active, unrevoked temporary workflow grant stored on the root's `flow/<root>` record by [Workflow](#workflow) **Drive this** (bound to `root` and `Flow.approval`, not revision number).
 The user flips it in the TUI with `<leader>d`, `/drive`, or Toggle drive in the palette.
-The user can also enable Drive when [assigning a session role](#sessions). No agent tool turns it on.
+The user can also enable Drive when [assigning a session role](#sessions).
+No agent tool turns it on.
 `drive_off` turns it off for the caller's tree; only a root session may call it, and children get an error.
-Any flip from on to off also pauses the root's active `/goal` in the background; turning drive back on leaves the goal paused, and a failed pause only logs `drive: goal pause failed`.
+Turning Drive off (via `drive.set(..., false)` or `drive_off`) durably revokes any active or in-flight temporary workflow grant even when persistent session Drive was already off; a later Off wins races with delayed workflow settlement.
+Flipping persistent session Drive from on to off pauses the root's active `/goal` in the background; revoking or expiring temporary workflow Drive when persistent session Drive was already off leaves `/goal` untouched, and turning drive back on leaves a paused goal paused.
+Explicit session On persists independently past workflow expiry; temporary expiry never restores a remembered toggle.
+Temporary workflow Drive survives same-run repairs, compaction, reload, `/regroup`, and holds (freezes never grant), and expires automatically on workflow completion (all steps settled), `end: true`, session deletion, or replacement (including an identical revised fence) without pausing `/goal`.
 State survives compaction and restart, and a session made with `session_create` starts off.
 The plugin removes a key on `session.deleted` and sweeps keys of already-deleted sessions at setup.
 
 On every primary model request, the `context` hook adds exactly one drive line to the system text of each reader: every root session, and every `verify/decide` whose parent is a root.
 Title, compaction, and generate requests do not run this hook, and other children get no line.
-The line takes one of four forms:
+The line takes one of five forms:
 
-- `Drive is on since <UTC time>.` while the stored state is on.
+- `Drive is on since <UTC time>.` while persistent session Drive is on.
   - Root requests add `Load the drive skill and follow Driven runs.` unless their agent is `verify/decide`, as in a forked root.
-- `Drive is off since <UTC time>.` once it has been turned off, followed by `Drive was turned OFF: earlier drive skill rules and verify/decide packets no longer authorize anything.`
-- `Drive is off.` when the tree has no record.
-- `Drive state is unavailable; treat drive as off.` when any step fails, after logging `drive: context failed`.
+- `Drive is on since <UTC time>. Scope: this approved workflow run only (approval <id>, rev <n>); …` while only temporary workflow Drive is active, limiting driven authority to that approved run for both root and direct `verify/decide`.
+- `Drive is off since <UTC time>.` once turned off (or after temporary workflow Drive ends on completion), stating that earlier drive skill rules and `verify/decide` packets no longer authorize anything.
+- `Drive is off.` when the tree has no record and no active or completed temporary workflow grant.
+- `Drive state is unavailable; treat drive as off.` when persistent or workflow drive lookup fails, after logging `drive: context failed`.
+
+`drive.state`, `drive.states`, and `drive.changed` events reflect effective Drive and fail closed when workflow drive state is unavailable (`false` on `state`, `unavailable` on `states`).
 
 A failed reader lookup also pushes the unavailable line, so a non-reader can receive it.
 `drive_off` returns `Drive turned off.` or `Drive was already off.`, neither in a line's form.
@@ -1841,12 +1849,13 @@ A log that takes over 5 seconds to draw stays open without the jump, and a missi
 
 `workflow({ propose: true })` offers the latest complete fence in the root assistant's reply.
 Call it alone (optionally with `ready: true` when relevant checks show the plan is ready, or omit `ready` when uncertain to highlight **Double-check** first) and end the turn. See the [workflow skill](../skills/prose/diagrams/workflow/SKILL.md) for fence rules.
-Every new or revised workflow needs **Run this version**, even under Drive or for read-only work.
+Every new or revised workflow needs **Run this** or **Drive this**, even under Drive or for read-only work.
 The tool refuses incomplete or clipped cards, more than 40 steps, cards over 32 KiB and unavailable agents or models.
 
 At idle, the native Workflow form opens below the chat with one custom `q0` field and no `default` key, never showing **Not now**.
-When `ready: true`, the options are `run:<id>` (**Run this version (Recommended)**), `recheck:<id>` (**Double-check**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**), so Enter immediately approves that exact version.
-Otherwise, the options lead with `recheck:<id>` (**Double-check (Recommended)**), followed by `run:<id>` (**Run this version**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**).
+When `ready: true`, the options are `run:<id>` (**Run this (Recommended)**), `drive:<id>` (**Drive this**), `recheck:<id>` (**Double-check**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**), so Enter immediately approves that exact version.
+Otherwise, the options lead with `recheck:<id>` (**Double-check (Recommended)**), followed by `run:<id>` (**Run this**), `drive:<id>` (**Drive this**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**).
+**Drive this** is never recommended; it runs the same verified start checks and records optional temporary workflow Drive on `flow/<root>` bound to `root`, `Flow.approval`, and the admitted approval synthetic notice in host inbox or history, with manual Off staying monotonic.
 The proposed card stays in the conversation.
 Press `<leader>w` to open the full card for the pending proposal, including the exact provider, model, effort and dependencies.
 Scroll with PgUp/PgDn or the mouse. Press `<leader>w` again to return to chat.
@@ -1861,15 +1870,15 @@ Each non-run action grants no execution:
 
 `workflow/consent.ts` keeps the offer in memory and verifies the completed local tool call (`input` and `metadata`), the native form and the recorded answer.
 The tool and form carry the same `workflow` object: form ID, base revision (0 if absent), proposal card and exact delegated seats.
-Only a matching `run:<id>` for the current offer applies its captured source under the root edit lock after rechecking subagents and models.
+Only a matching `run:<id>` or `drive:<id>` for the current offer applies its captured source (and optional temporary workflow Drive for `drive:<id>`) under the root edit lock after rechecking subagents and models.
 Routine `info` mail arrives as usual and leaves the same offer open through a text reply with no new workflow fence or tool call.
-If you answer `run:<id>` while that mail is in progress, the server waits until the root is idle with an empty inbox and checks the form, answer, proposal and seats again before starting; if an unrelated change blocks a verified Run, nothing starts and a `blocked` note reports that the approval is spent.
+If you answer `run:<id>` or `drive:<id>` while that mail is in progress, the server waits until the root is idle with an empty inbox and checks the form, answer, proposal and seats again before starting; if an unrelated change blocks a verified start, nothing starts, no temporary Drive is granted, and a `blocked` note reports that the approval is spent.
 Verified non-run answers (`recheck`, `delay`, `dismiss`, `revise`) and user Esc wait for any active turn to finish and still record the user's intent unless superseded by user input or a newer proposal.
 A new user message or replacement proposal invalidates the offer silently so the root can propose a replacement even before the turn ends.
 An unrelated interruption before an answer (non-routine mail, failed or interrupted execution, compaction or a stored workflow change) withdraws an open offer with a non-waking `withdrawn` note rather than implying dismissal.
 Session closure, move, deletion, revert or location shutdown/reload invalidates the offer silently.
 
-`workflow/server.ts` stores one workflow per root session in plugin KV `flow/<root>`: fence source, revision, approval ID, step marks, checklist ticks, repair rounds, child links, and the revision diff.
+`workflow/server.ts` stores one workflow per root session in plugin KV `flow/<root>`: fence source, revision, approval ID, optional temporary Drive grant, step marks, checklist ticks, repair rounds, child links, and the revision diff.
 The approval notice and `workflow({})` show root context, headroom to the model's `ladder(model).target` compact scale, and unfinished steps × 18K as a rough cost.
 A new revision matches steps by owner and headline, carries unchanged results, and reports added, renumbered, changed, and dropped steps.
 A gate's result carries only when the steps it judges, through its `after` dependencies and repair loop, are unchanged.
@@ -1906,7 +1915,7 @@ Files under `workflow/` divide the work by role:
 
 - `server.ts` owns storage and the tool; `state.ts` owns revisions, marks, ticks, and repair rules.
 - `parse.ts` reads fences and dependencies; `progress.ts` derives step phases from child state.
-- `rpc.ts` defines state, link, `summaries`, `parse`, `detail`, and change events; `live.ts` keeps the TUI state current.
+- `rpc.ts` defines state, link, `summaries`, `parse`, `detail`, `drives`, `revokeDrive`, and change events; `live.ts` keeps the TUI state current.
 - `summary.ts` builds what ganglia carries to lab.cogikyo.com: per-root summaries, deferring any past the reply cap, and cards.
   - `parse` turns message texts into fence cards; `detail` returns the stored workflow as a card with phases and ticks.
   - Card and page byte caps count Go's JSON escaping, so ganglia and lab measure the same size.

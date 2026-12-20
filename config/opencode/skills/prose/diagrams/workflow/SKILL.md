@@ -17,9 +17,11 @@ Use a **Title Case** title of **2–4 words** and at most **20 display cells**; 
 The tool refuses colon-less headlines over 20 cells.
 Keep checklist items under about 70 characters, with no trailing periods.
 Write the full fence in **reply text**, call `workflow({ propose: true })` alone (add `ready: true` when relevant checks show it is ready; omit when uncertain so **Double-check** is highlighted first) and end the turn.
-Only the root session can propose. Every version needs **Run this version**, even under Drive or for read-only work.
-Do not bundle a proposal with `question`, `questions` or `done`, or accept a chat reply as Run.
-**Double-check** authorizes no Run: recheck relevant repo, deploy and model state, then show a fresh full fence and call `workflow({ propose: true })` alone.
+Only the root session can propose.
+Every version needs **Run this** or **Drive this**, even under Drive or for read-only work.
+**Drive this** enables temporary Drive for that approved workflow run only; it ends automatically at completion, end, replacement, or manual off, and never covers revisions, `you` steps, or other nondelegable decisions.
+Do not bundle a proposal with `question`, `questions` or `done`, or accept a chat reply as approval.
+**Double-check** authorizes no start: recheck relevant repo, deploy and model state, then show a fresh full fence and call `workflow({ propose: true })` alone.
 For edits or context, apply the requested choices to a new full fence and propose again.
 Explain any unavailable choice instead of substituting a model or effort.
 **Delay** grants nothing and leaves chat open with an optional reason; do not repeat immediately or set a timer, and reassess on a later useful turn before proposing again.

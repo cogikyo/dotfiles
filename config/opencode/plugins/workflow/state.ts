@@ -1,5 +1,6 @@
 import { Schema, SchemaTransformation } from "effect";
 import { ladder } from "../compact/limits.ts";
+import { DriveAt } from "../drive/rpc.ts";
 import { ancestors, items, parse, topic, type Owner, type Step } from "./parse.ts";
 import { occupant, phases, symbols, type Child } from "./progress.ts";
 
@@ -27,6 +28,18 @@ const Status = Schema.Literals(["active", "paused"]).pipe(
   ),
 );
 
+export const WorkflowDrive = Schema.Struct({
+  root: Schema.String,
+  approval: Schema.String,
+  at: DriveAt,
+  notice: Schema.optionalKey(Schema.String),
+  call: Schema.optionalKey(Schema.String),
+  revoked: Schema.optionalKey(DriveAt),
+  expired: Schema.optionalKey(DriveAt),
+});
+export type WorkflowDrive = typeof WorkflowDrive.Type;
+export type AdmittedDrive = WorkflowDrive & { readonly notice: string; readonly call: string };
+
 export const Flow = Schema.Struct({
   rev: Schema.Int,
   approval: Schema.optionalKey(Schema.String),
@@ -37,8 +50,34 @@ export const Flow = Schema.Struct({
   rounds: Schema.Record(Schema.String, Schema.Int),
   links: Schema.Record(Schema.String, Schema.Int),
   diff: Schema.optionalKey(Diff),
+  drive: Schema.optionalKey(WorkflowDrive),
 });
 export type Flow = typeof Flow.Type;
+
+export function utc(at = new Date()) {
+  return at.toISOString().replace(/\.\d+Z$/, "Z");
+}
+
+export function completed(flow: Flow) {
+  const list = steps(flow);
+  return list.length > 0 && list.every(({ n }) => settled(flow, n));
+}
+
+export function driveGrant(root: string, flow: Flow | undefined): AdmittedDrive | undefined {
+  const grant = flow?.drive;
+  if (!flow || !grant || !flow.approval) return undefined;
+  if (grant.root !== root || grant.approval !== flow.approval) return undefined;
+  if (!grant.notice || !grant.call) return undefined;
+  if (grant.revoked || grant.expired || !Number.isFinite(Date.parse(grant.at))) return undefined;
+  return completed(flow) ? undefined : (grant as AdmittedDrive);
+}
+
+export function revokeDrive(root: string, flow: Flow, at: string): Flow {
+  const grant = flow.drive;
+  if (!grant || !flow.approval || grant.root !== root || grant.approval !== flow.approval) return flow;
+  if (grant.revoked || grant.expired || !Number.isFinite(Date.parse(grant.at)) || completed(flow)) return flow;
+  return { ...flow, drive: { ...grant, revoked: at } };
+}
 
 export type Change = {
   readonly done?: readonly number[];
@@ -143,7 +182,11 @@ export function update(flow: Flow, change: Change): Flow {
     delete ticks[n];
   }
   if (check) ticks[check.step] = tick(known.get(check.step)!, ticks[check.step] ?? [], check.items);
-  return { ...flow, marks, ticks, rounds };
+  const next: Flow = { ...flow, marks, ticks, rounds };
+  const grant = next.drive;
+  if (grant && !grant.revoked && !grant.expired && completed(next))
+    return { ...next, drive: { ...grant, expired: utc() } };
+  return next;
 }
 
 export function link(flow: Flow, child: string, step: number): Flow {

@@ -1,6 +1,6 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { Schema } from "effect";
-import { MAX_ROOT_IDS, RootID } from "../drive/rpc.ts";
+import { DriveAt, DriveStatus, MAX_ROOT_IDS, RootID } from "../drive/rpc.ts";
 import { plain, roles } from "./parse.ts";
 import { Phase } from "./progress.ts";
 import { Flow } from "./state.ts";
@@ -164,6 +164,21 @@ export type Detail = typeof Detail.Type;
 
 export const Roots = Schema.Struct({ rootIDs: Schema.Array(RootID).check(Schema.isMaxLength(caps.roots)) });
 
+export const WorkflowDriveState = Schema.Struct({
+  root: RootID,
+  status: DriveStatus,
+  at: Schema.optionalKey(DriveAt),
+  approval: Schema.optionalKey(Schema.String),
+  rev: Schema.optionalKey(Positive),
+  expired: Schema.optionalKey(DriveAt),
+});
+export type WorkflowDriveState = typeof WorkflowDriveState.Type;
+
+export const DriveStates = Schema.Struct({
+  states: Schema.Array(WorkflowDriveState).check(Schema.isMaxLength(caps.roots)),
+});
+export type DriveStates = typeof DriveStates.Type;
+
 export const Reply = Schema.Struct({
   summaries: Schema.Array(Summary).check(Schema.isMaxLength(caps.roots)),
   deferred: Schema.Array(RootID).check(Schema.isMaxLength(caps.roots)),
@@ -199,6 +214,14 @@ export const api = Rpc.define({
       input: Schema.toStandardSchemaV1(Schema.Struct(session)),
       output: Schema.toStandardSchemaV1(Schema.Struct({ card: Schema.optionalKey(Detail) })),
     },
+    drives: {
+      input: Schema.toStandardSchemaV1(Roots),
+      output: Schema.toStandardSchemaV1(DriveStates),
+    },
+    revokeDrive: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({ root: RootID, at: DriveAt })),
+      output: Schema.toStandardSchemaV1(Schema.Struct({ revoked: Schema.Boolean })),
+    },
   },
   events: {
     changed: {
@@ -206,6 +229,7 @@ export const api = Rpc.define({
         Schema.Struct({
           root: Schema.String,
           ended: Schema.optionalKey(Schema.Record(Schema.String, Schema.Int)),
+          drive: Schema.optionalKey(Schema.Literals(["on", "off"])),
         }),
       ),
     },

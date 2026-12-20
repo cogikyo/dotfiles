@@ -60,8 +60,9 @@ export default Plugin.define({
 
 function connect(context: Context) {
   const rpc = context.client.rpc(api);
-  const [on, setOn] = createStore<Record<string, boolean>>({});
+  const [on, setOn] = createStore<Record<string, boolean | undefined>>({});
   const turns = new Map<string, number>();
+  const stale = new Set<string>();
 
   const options = (root: string) => {
     const session = context.data.session.get(root);
@@ -75,17 +76,49 @@ function connect(context: Context) {
   const settle = async (root: string, request: Promise<{ root: string; on: boolean }>) => {
     const turn = turns.get(root) ?? 0;
     const state = await request;
-    if ((turns.get(root) ?? 0) === turn) setOn(state.root, state.on);
+    if ((turns.get(root) ?? 0) === turn) {
+      stale.delete(state.root);
+      setOn(state.root, state.on);
+    }
     return state.on;
   };
-  const sync = (root: string) => settle(root, rpc.state({ sessionID: root }, options(root)));
+  const sync = async (root: string) => {
+    const turn = turns.get(root) ?? 0;
+    try {
+      return await settle(root, rpc.state({ sessionID: root }, options(root)));
+    } catch (error) {
+      if ((turns.get(root) ?? 0) === turn) stale.add(root);
+      throw error;
+    }
+  };
 
   const toggle = async () => {
     const route = context.ui.router.current();
     const root = route.type === "session" ? context.data.session.root(route.sessionID) : undefined;
     if (!root) return context.ui.toast.show({ message: "Open a session to toggle drive", variant: "warning" });
-    const next = !(await sync(root));
-    const state = await settle(root, rpc.set({ sessionID: root, on: next }, options(root)));
+    const displayed = on[root];
+    if (displayed === true) {
+      const state = await settle(root, rpc.set({ sessionID: root, on: false }, options(root)));
+      context.ui.toast.show(
+        state ? { message: "Drive on", variant: "warning" } : { message: "Drive off", variant: "info" },
+      );
+      return;
+    }
+    if (displayed === undefined || stale.has(root)) {
+      const current = await sync(root);
+      context.ui.toast.show(
+        current
+          ? { message: "Drive is on", variant: "warning" }
+          : { message: "Drive is off — toggle again to turn on", variant: "info" },
+      );
+      return;
+    }
+    const current = await sync(root);
+    if (current) {
+      context.ui.toast.show({ message: "Drive is already on", variant: "warning" });
+      return;
+    }
+    const state = await settle(root, rpc.set({ sessionID: root, on: true }, options(root)));
     context.ui.toast.show(
       state ? { message: "Drive on", variant: "warning" } : { message: "Drive off", variant: "info" },
     );
@@ -93,10 +126,14 @@ function connect(context: Context) {
 
   const changed = rpc.events.on("changed", (event) => {
     turns.set(event.data.root, (turns.get(event.data.root) ?? 0) + 1);
+    stale.delete(event.data.root);
     setOn(event.data.root, event.data.on);
   });
   const connected = context.data.on("server.connected", () => {
-    for (const root of Object.keys(on)) sync(root).catch(fail);
+    for (const root of Object.keys(on)) {
+      stale.add(root);
+      sync(root).catch(fail);
+    }
   });
   const close = () => {
     changed();

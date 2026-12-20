@@ -2,6 +2,7 @@ import type { SessionApi } from "@opencode/client/effect/api";
 import type { Plugin } from "@opencode/plugin/effect";
 import type { Form } from "@opencode/schema/form";
 import { Session } from "@opencode/schema/session";
+import { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Deferred, Effect, Latch, Option, Schedule, Scope, Stream } from "effect";
 import { isDeepStrictEqual } from "node:util";
@@ -26,19 +27,36 @@ import {
   type Note,
   type Offer,
   type Propose,
+  type Start,
 } from "./offer.ts";
 import type { Proposal } from "./rpc.ts";
-import type { Flow } from "./state.ts";
+import { completed, driveGrant, revokeDrive, utc, type Flow } from "./state.ts";
 
 export type Withdraw = "settled" | "user" | "replaced" | "shutdown" | "gone" | "interrupted";
 
 type Forms = SessionApi<unknown>["form"];
+type EditOptions = { readonly notifyDrive?: boolean; readonly keepOffer?: boolean };
 type Edit = (
   root: string,
   change: (before: Flow | undefined) => Flow | undefined | Promise<Flow | undefined>,
+  options?: EditOptions,
 ) => Promise<unknown>;
-type Started = (top: string, before: Flow | undefined, after: Flow) => Promise<string>;
-type Run = { file: string; edit: Edit; started: Started; isShutdown: () => boolean };
+type Started = {
+  readonly prepare: (top: string, before: Flow | undefined, after: Flow) => Promise<string>;
+  readonly format: (
+    top: string,
+    after: Flow,
+    start: { readonly mode: Start; readonly driveRevoked: boolean },
+    prepared: string,
+  ) => string;
+};
+type Run = {
+  file: string;
+  edit: Edit;
+  started: Started;
+  emitDrive: (root: string, hadDrive: boolean) => Promise<void>;
+  isShutdown: () => boolean;
+};
 type Signal =
   | { readonly kind: "reply"; readonly answer: Form.Answer; readonly at: number }
   | { readonly kind: "cancelled" }
@@ -50,6 +68,7 @@ type Delivery = {
 type Selection = {
   idle: string;
   confirm: () => Promise<boolean>;
+  mode: Start;
 };
 type Entry = Offer & {
   owner: Set<Entry>;
@@ -58,11 +77,111 @@ type Entry = Offer & {
   ready: Latch.Latch;
   open: boolean;
   withdrawn?: Withdraw;
+  reply?: { readonly kind: Start; readonly seq: number; readonly at: number };
+  driveRevoked?: boolean;
 };
 
+type Revocation = { readonly seq: number; readonly at: number; readonly iso: string };
+type DriveClock = { seq: number; revoked: Map<string, Revocation>; settling?: Map<string, boolean> };
+
 const OFFERS = Symbol.for("opencode.workflow.offers");
-const host = globalThis as typeof globalThis & { [OFFERS]?: Map<string, Entry> };
+const DRIVE_CLOCK = Symbol.for("opencode.workflow.driveClock");
+const host = globalThis as typeof globalThis & { [OFFERS]?: Map<string, Entry>; [DRIVE_CLOCK]?: DriveClock };
 const pending = (host[OFFERS] ??= new Map());
+const driveClock: DriveClock = (host[DRIVE_CLOCK] ??= { seq: 0, revoked: new Map() });
+
+const approvalNotice = `
+  SELECT 1 FROM session_inbox
+    WHERE id = ?1 AND session_id = ?2 AND type = 'synthetic'
+      AND payload ->> '$.metadata.source' = 'workflow'
+      AND payload ->> '$.metadata.state' = 'approved'
+      AND payload ->> '$.metadata.formID' = ?3
+      AND payload ->> '$.metadata.callID' = ?4
+  UNION ALL
+  SELECT 1 FROM session_message
+    WHERE id = ?1 AND session_id = ?2 AND type = 'synthetic'
+      AND data ->> '$.metadata.source' = 'workflow'
+      AND data ->> '$.metadata.state' = 'approved'
+      AND data ->> '$.metadata.formID' = ?3
+      AND data ->> '$.metadata.callID' = ?4
+  LIMIT 1`;
+
+export function admitted(file: string, root: string, notice: string, formID: string, callID: string) {
+  return opened(file, (db) => Boolean(db.query(approvalNotice).get(notice, root, formID, callID)));
+}
+
+export function activeDrive(file: string, root: string, flow: Flow | undefined) {
+  const grant = driveGrant(root, flow);
+  if (!grant) return undefined;
+  return admitted(file, root, grant.notice, grant.approval, grant.call) ? grant : undefined;
+}
+
+function checkAdmitted(file: string, root: string, notice: string, formID: string, callID: string) {
+  try {
+    return admitted(file, root, notice, formID, callID) ? ("yes" as const) : ("no" as const);
+  } catch {
+    return "unknown" as const;
+  }
+}
+
+export function recordDriveRevoked(root: string, at: number, iso: string) {
+  const seq = ++driveClock.seq;
+  driveClock.revoked.set(root, { seq, at, iso });
+  let hit = false;
+  const entry = pending.get(root);
+  if (entry?.reply?.kind === "drive" && !entry.driveRevoked) {
+    entry.driveRevoked = true;
+    hit = true;
+  }
+  if (driveClock.settling?.get(root) === false) {
+    driveClock.settling.set(root, true);
+    hit = true;
+  }
+  return hit;
+}
+
+export function clearDriveRevoked(root: string) {
+  driveClock.revoked.delete(root);
+  driveClock.settling?.delete(root);
+}
+
+function revokedSince(root: string, entry: Entry) {
+  const last = driveClock.revoked.get(root);
+  if (entry.driveRevoked) return last?.iso ?? utc();
+  if (!last || !entry.reply) return undefined;
+  return last.seq > entry.reply.seq || last.at > entry.reply.at ? last.iso : undefined;
+}
+
+function sameBase(a: Flow | undefined, b: Flow | undefined) {
+  if (!a || !b) return a === b;
+  const { drive: _a, ...left } = a;
+  const { drive: _b, ...right } = b;
+  return isDeepStrictEqual(left, right);
+}
+
+function applyRun(sessionID: string, entry: Entry, mode: Start, notice: string): { flow: Flow; driveRevoked: boolean } {
+  const { after, context } = entry;
+  if (mode !== "drive" || !after.approval || completed(after)) return { flow: after, driveRevoked: false };
+  const at = utc();
+  const revoked = revokedSince(sessionID, entry);
+  if (revoked) {
+    return {
+      flow: { ...after, drive: { root: sessionID, approval: after.approval, at, notice, call: context.id, revoked } },
+      driveRevoked: true,
+    };
+  }
+  return {
+    flow: { ...after, drive: { root: sessionID, approval: after.approval, at, notice, call: context.id } },
+    driveRevoked: false,
+  };
+}
+
+function restoreBase(root: string, base: Flow | undefined, revokedBefore: number, current: Flow) {
+  if (!base) return undefined;
+  const last = driveClock.revoked.get(root);
+  const revokedAt = (last && last.seq > revokedBefore ? last.iso : undefined) ?? current.drive?.revoked;
+  return revokedAt ? revokeDrive(root, base, revokedAt) : base;
+}
 
 export function invalidate(root: string, reason: Withdraw = "interrupted") {
   const entry = pending.get(root);
@@ -96,7 +215,7 @@ export function awaiting(
   flow: Flow | undefined,
 ) {
   const entry = pending.get(sessionID);
-  if (!entry || !busy || !isDeepStrictEqual(entry.before, flow)) return;
+  if (!entry || !busy || !sameBase(entry.before, flow)) return;
   const state = trace(entry, messages, typeof busy === "number" ? busy : DateTime.toEpochMillis(busy));
   if (state && !state.idle) return state.mailed ? "mail" : "proposal";
 }
@@ -215,10 +334,12 @@ function onEvent(entry: Entry, event: { readonly type: string; readonly created:
     entry.ready.openUnsafe();
     return;
   }
-  Deferred.doneUnsafe(
-    entry.signal,
-    Effect.succeed({ kind: "reply", answer: structuredClone(event.data.answer), at: event.created }),
-  );
+  const answer = structuredClone(event.data.answer);
+  if (Deferred.doneUnsafe(entry.signal, Effect.succeed({ kind: "reply", answer, at: event.created }))) {
+    const choice = decision(entry.workflow, answer);
+    if (choice?.kind === "run" || choice?.kind === "drive")
+      entry.reply = { kind: choice.kind, seq: ++driveClock.seq, at: event.created };
+  }
 }
 
 function sameLocation(
@@ -285,9 +406,10 @@ const recorded = Effect.fn("workflow.recorded")(function* (
   return state.status === "answered" && isDeepStrictEqual(answer, state.answer) && isDeepStrictEqual(info, stored);
 });
 
-const notify = (ctx: Plugin.Context, { context, workflow }: Entry, note: Note) =>
+const notify = (ctx: Plugin.Context, { context, workflow }: Entry, note: Note, id?: SessionMessage.ID) =>
   ctx.session.synthetic({
     sessionID: context.sessionID,
+    ...(id ? { id } : {}),
     description: note.description,
     text: note.text,
     metadata: { source: "workflow", state: note.state, formID: workflow.id, callID: context.id },
@@ -297,8 +419,8 @@ const notify = (ctx: Plugin.Context, { context, workflow }: Entry, note: Note) =
 const settleRun = Effect.fn("workflow.settle")(function* (
   ctx: Plugin.Context,
   entry: Entry,
-  { idle, confirm }: Selection,
-  { file, edit, started }: Run,
+  { idle, confirm, mode }: Selection,
+  { file, edit, started, emitDrive }: Run,
 ) {
   const { context, workflow, before, after } = entry;
   const { sessionID } = context;
@@ -308,49 +430,127 @@ const settleRun = Effect.fn("workflow.settle")(function* (
       Effect.succeed(error instanceof Tool.Error ? error.message : "Could not verify the approved agents and models."),
     ),
   );
-  let result: "accepted" | "changed" | "stale" | "invalid" | undefined;
-  const committed = yield* Effect.tryPromise(() =>
-    edit(sessionID, async (base) => {
-      if (!(await confirm())) {
-        result = "invalid";
-        return base;
-      }
-      if (!isDeepStrictEqual(base, before)) {
-        result = "stale";
-        return base;
-      }
-      const current = snapshot(file, entry);
-      if (!current) {
-        result = "stale";
-        return base;
-      }
-      if (current.idle !== idle) {
-        result = "changed";
-        return base;
-      }
-      drop(entry, "settled");
-      result = "accepted";
-      return failure ? base : after;
-    }),
-  ).pipe(
-    Effect.as(true),
-    Effect.catch((error) => Effect.logError("workflow: settlement failed", error).pipe(Effect.as(false))),
-  );
-  if (result !== "accepted") return result;
-  if (!committed)
-    return yield* notify(
+  const prepared = failure
+    ? ""
+    : yield* Effect.tryPromise(() => started.prepare(sessionID, before, after)).pipe(Effect.orElseSucceed(() => ""));
+  return yield* Effect.gen(function* () {
+    let result: "accepted" | "changed" | "stale" | "invalid" | undefined;
+    let lockedBase: Flow | undefined;
+    let revokedBefore = 0;
+    let hadDrive = false;
+    let saved: Flow = after;
+    let driveRevoked = false;
+    const noticeID = SessionMessage.ID.create();
+    const committed = yield* Effect.tryPromise(() =>
+      edit(
+        sessionID,
+        async (base) => {
+          if (!(await confirm().catch(() => false))) {
+            drop(entry, "settled");
+            result = "invalid";
+            return base;
+          }
+          if (!sameBase(base, before)) {
+            result = "stale";
+            return base;
+          }
+          const current = snapshot(file, entry);
+          if (!current) {
+            result = "stale";
+            return base;
+          }
+          if (current.idle !== idle) {
+            result = "changed";
+            return base;
+          }
+          lockedBase = base;
+          revokedBefore = driveClock.revoked.get(sessionID)?.seq ?? 0;
+          try {
+            hadDrive = activeDrive(file, sessionID, base) !== undefined;
+          } catch {
+            hadDrive = false;
+          }
+          drop(entry, "settled");
+          result = "accepted";
+          if (failure) return base;
+          if (hadDrive) (driveClock.settling ??= new Map()).set(sessionID, false);
+          const applied = applyRun(sessionID, entry, mode, noticeID);
+          saved = applied.flow;
+          driveRevoked = applied.driveRevoked;
+          return saved;
+        },
+        { notifyDrive: false },
+      ),
+    ).pipe(
+      Effect.as(true),
+      Effect.catch((error) => Effect.logError("workflow: settlement failed", error).pipe(Effect.as(false))),
+    );
+    if (result !== "accepted") return result;
+    if (!committed) {
+      yield* notify(
+        ctx,
+        entry,
+        blockedNote("Could not save this revision. Check workflow({}) before continuing."),
+      ).pipe(Effect.ignore);
+      return "accepted" as const;
+    }
+    if (failure) {
+      yield* notify(ctx, entry, blockedNote(failure)).pipe(Effect.ignore);
+      return "accepted" as const;
+    }
+    const text = started.format(sessionID, saved, { mode, driveRevoked }, prepared);
+    const delivered = yield* notify(
       ctx,
       entry,
-      blockedNote("Could not save this revision. Check workflow({}) before continuing."),
+      {
+        state: "approved",
+        description: `Approved workflow rev ${saved.rev}`,
+        text,
+      },
+      noticeID,
+    ).pipe(
+      Effect.as("ok" as const),
+      Effect.catchCause((cause) =>
+        Effect.logError("workflow: approval notice failed", { cause }).pipe(Effect.as("error" as const)),
+      ),
     );
-  if (failure) return yield* notify(ctx, entry, blockedNote(failure));
-  const text = yield* Effect.tryPromise(() => started(sessionID, before, after)).pipe(
-    Effect.orElseSucceed(
-      () => `The user approved workflow rev ${after.rev}. Check workflow({}) for status before continuing.`,
-    ),
-  );
-  yield* notify(ctx, entry, { state: "approved", description: `Approved workflow rev ${after.rev}`, text });
-  return "accepted" as const;
+    if (delivered === "ok") {
+      yield* Effect.tryPromise(() => emitDrive(sessionID, hadDrive)).pipe(Effect.ignore);
+      return "accepted" as const;
+    }
+    const confirmed = checkAdmitted(file, sessionID, noticeID, workflow.id, context.id);
+    if (confirmed === "yes") {
+      yield* Effect.tryPromise(() => emitDrive(sessionID, hadDrive)).pipe(Effect.ignore);
+      return "accepted" as const;
+    }
+    if (confirmed === "unknown") {
+      yield* Effect.logError("workflow: approval delivery uncertain; could not verify admission", {
+        sessionID,
+        formID: workflow.id,
+      });
+      yield* Effect.tryPromise(() => emitDrive(sessionID, hadDrive)).pipe(Effect.ignore);
+      return "accepted" as const;
+    }
+    let restored = false;
+    const rolledBack = yield* Effect.tryPromise(() =>
+      edit(
+        sessionID,
+        (current) => {
+          if (!current || current.approval !== saved.approval) return current;
+          restored = true;
+          return restoreBase(sessionID, lockedBase, revokedBefore, current);
+        },
+        { notifyDrive: false, keepOffer: true },
+      ),
+    ).pipe(
+      Effect.as(true),
+      Effect.catchCause((cause) =>
+        Effect.logError("workflow: approval rollback failed", { cause }).pipe(Effect.as(false)),
+      ),
+    );
+    yield* Effect.tryPromise(() => emitDrive(sessionID, hadDrive)).pipe(Effect.ignore);
+    return rolledBack && restored ? ("restored" as const) : ("rollback-failed" as const);
+  }).pipe(Effect.ensuring(Effect.sync(() => driveClock.settling?.delete(sessionID))), Effect.uninterruptible);
 });
 
 const onCancelled = Effect.fn("workflow.cancelled")(function* (
@@ -377,7 +577,7 @@ const onChoice = Effect.fn("workflow.choice")(function* (
   ctx: Plugin.Context,
   entry: Entry,
   reply: { readonly api: Forms; readonly info: Form.Info; readonly answer: Form.Answer },
-  choice: Exclude<Decision, { readonly kind: "run" }>,
+  choice: Exclude<Decision, { readonly kind: Start }>,
 ) {
   const verified = yield* recorded(ctx, reply.api, reply.info, reply.answer).pipe(Effect.orElseSucceed(() => false));
   if (!verified) return;
@@ -388,14 +588,30 @@ const onChoice = Effect.fn("workflow.choice")(function* (
 const onRun = Effect.fn("workflow.run")(function* (
   ctx: Plugin.Context,
   entry: Entry,
-  reply: { readonly api: Forms; readonly info: Form.Info; readonly answer: Form.Answer },
+  reply: { readonly api: Forms; readonly info: Form.Info; readonly answer: Form.Answer; readonly mode: Start },
   run: Run,
 ) {
   const promise = Effect.runPromiseWith(yield* Effect.context());
   const confirm = () => promise(recorded(ctx, reply.api, reply.info, reply.answer));
   const stale = {
     note: blockedNote(
-      "the session or stored workflow changed before Run this version could settle (not user dismissal).",
+      "the session or stored workflow changed before workflow approval could settle (not user dismissal).",
+    ),
+    wait: true,
+  } as const;
+  const unconfirmed = {
+    note: blockedNote(
+      "could not confirm the recorded workflow approval before it settled (it may have expired while waiting).",
+    ),
+    wait: true,
+  } as const;
+  const restored = {
+    note: blockedNote("could not deliver workflow approval; restored the previous workflow state."),
+    wait: true,
+  } as const;
+  const rollbackFailed = {
+    note: blockedNote(
+      "could not deliver workflow approval and could not restore the previous workflow state; check workflow({}) before continuing.",
     ),
     wait: true,
   } as const;
@@ -404,16 +620,19 @@ const onRun = Effect.fn("workflow.run")(function* (
     const current = snapshot(run.file, entry);
     if (!current) {
       if (entry.withdrawn && entry.withdrawn !== "interrupted") return;
-      if (!(yield* Effect.tryPromise(confirm).pipe(Effect.orElseSucceed(() => false)))) return;
-      return stale;
+      const confirmed = yield* Effect.tryPromise(confirm).pipe(Effect.orElseSucceed(() => false));
+      return confirmed ? stale : unconfirmed;
     }
     if (!current.idle) {
       yield* entry.ready.await;
       continue;
     }
-    const outcome = yield* settleRun(ctx, entry, { idle: current.idle, confirm }, run);
+    const outcome = yield* settleRun(ctx, entry, { idle: current.idle, confirm, mode: reply.mode }, run);
     if (outcome === "changed") continue;
     if (outcome === "stale") return stale;
+    if (outcome === "invalid") return unconfirmed;
+    if (outcome === "restored") return restored;
+    if (outcome === "rollback-failed") return rollbackFailed;
     return;
   }
 });
@@ -463,21 +682,27 @@ const review = Effect.fn("workflow.review")(function* (ctx: Plugin.Context, entr
         if (signal.at < state.at) return;
         const choice = decision(entry.workflow, signal.answer);
         if (!choice) return;
-        if (choice.kind !== "run") return yield* onChoice(ctx, entry, { api, info, answer: signal.answer }, choice);
-        return yield* onRun(ctx, entry, { api, info, answer: signal.answer }, run);
+        if (choice.kind !== "run" && choice.kind !== "drive")
+          return yield* onChoice(ctx, entry, { api, info, answer: signal.answer }, choice);
+        return yield* onRun(ctx, entry, { api, info, answer: signal.answer, mode: choice.kind }, run);
       }),
     () => api.cancel(ref).pipe(Effect.ignore),
   ).pipe(Effect.ensuring(Effect.sync(() => drop(entry, "settled"))));
   if (pendingNote) yield* deliver(ctx, entry, run, pendingNote);
 });
 
-export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Context, edit: Edit, started: Started) {
+export const consent = Effect.fn("workflow.consent")(function* (
+  ctx: Plugin.Context,
+  edit: Edit,
+  started: Started,
+  emitDrive: (root: string, hadDrive: boolean) => Promise<void>,
+) {
   if (!forms(ctx.session)) return yield* Effect.die(new Error("Workflow requires session forms."));
   const api = ctx.session.form;
   const scope = yield* Scope.Scope;
   const owned = new Set<Entry>();
   let shutdown = false;
-  const run: Run = { file: located(ctx.app.channel), edit, started, isShutdown: () => shutdown };
+  const run: Run = { file: located(ctx.app.channel), edit, started, emitDrive, isShutdown: () => shutdown };
   const close = () => {
     shutdown = true;
     for (const entry of owned) drop(entry, "shutdown");
@@ -542,7 +767,7 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
       });
       yield* check(ctx, entry.workflow).pipe(Effect.onError(() => Effect.sync(() => drop(entry, "gone"))));
       return {
-        content: `Queued Workflow review with ${ready ? "Run this version" : "Double-check"} recommended. End the turn now. Nothing starts until the user selects Run this version. Do not ask a separate question or repeat the fence.`,
+        content: `Queued Workflow review with ${ready ? "Run this" : "Double-check"} recommended. End the turn now. Nothing starts until the user selects Run this or Drive this. Do not ask a separate question or repeat the fence.`,
         metadata: { handoff: "workflow", workflow: structuredClone(entry.workflow) },
       };
     }).pipe(

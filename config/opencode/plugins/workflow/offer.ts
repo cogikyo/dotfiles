@@ -38,8 +38,11 @@ export type Offer = ReturnType<typeof offer> & {
   input: Propose;
 };
 
+export type Start = "run" | "drive";
+
 export type Decision =
   | { readonly kind: "run" }
+  | { readonly kind: "drive" }
   | { readonly kind: "recheck" }
   | { readonly kind: "delay"; readonly reason?: string }
   | { readonly kind: "dismiss" }
@@ -174,7 +177,8 @@ export function offer(before: Flow | undefined, source: string) {
 
 export function form({ sessionID, messageID, id }: Tool.Context, workflow: Proposal, ready = false): Form.Info {
   const title = "Workflow";
-  const run = { value: `run:${workflow.id}`, label: ready ? "Run this version (Recommended)" : "Run this version" };
+  const run = { value: `run:${workflow.id}`, label: ready ? "Run this (Recommended)" : "Run this" };
+  const drive = { value: `drive:${workflow.id}`, label: "Drive this" };
   const recheck = { value: `recheck:${workflow.id}`, label: ready ? "Double-check" : "Double-check (Recommended)" };
   const delay = { value: `delay:${workflow.id}`, label: "Delay" };
   const dismiss = { value: `dismiss:${workflow.id}`, label: "Dismiss" };
@@ -190,7 +194,7 @@ export function form({ sessionID, messageID, id }: Tool.Context, workflow: Propo
         custom: true,
         title,
         description: "Review this workflow before running it.",
-        options: ready ? [run, recheck, delay, dismiss] : [recheck, run, delay, dismiss],
+        options: ready ? [run, drive, recheck, delay, dismiss] : [recheck, run, drive, delay, dismiss],
       },
     ],
   };
@@ -208,13 +212,26 @@ const Delayed = Schema.Struct({
 });
 const decodeDelay = Schema.decodeUnknownOption(Schema.fromJsonString(Delayed), { onExcessProperty: "error" });
 
+const reserved = /^(?:run|drive|recheck|delay|dismiss):frm_[A-Za-z0-9_-]+$/;
+
 export function decision(workflow: Proposal, answer: Form.Answer): Decision | undefined {
   const text = answer.q0;
   if (Object.keys(answer).length !== 1 || typeof text !== "string" || !text.trim()) return;
   if (text === `run:${workflow.id}`) return { kind: "run" };
+  if (text === `drive:${workflow.id}`) return { kind: "drive" };
   if (text === `recheck:${workflow.id}`) return { kind: "recheck" };
   if (text === `delay:${workflow.id}`) return { kind: "delay" };
   if (text === `dismiss:${workflow.id}`) return { kind: "dismiss" };
+  const trimmed = text.trim();
+  if (
+    trimmed === `run:${workflow.id}` ||
+    trimmed === `drive:${workflow.id}` ||
+    trimmed === `recheck:${workflow.id}` ||
+    trimmed === `delay:${workflow.id}` ||
+    trimmed === `dismiss:${workflow.id}` ||
+    reserved.test(trimmed)
+  )
+    return;
   if (!text.isWellFormed() || text.includes("\0") || Buffer.byteLength(text) > 32 * 1024) return;
   const deferred = delayed(workflow, text);
   if (deferred) return deferred;
@@ -233,7 +250,7 @@ export function blockedNote(reason: string): Note {
   return {
     state: "blocked",
     description: "Workflow not started",
-    text: `Workflow not started: ${reason} Tell the user why. This approval is spent. Show any corrected workflow in full, call workflow({ propose: true }) alone and end the turn for a fresh Run this version.`,
+    text: `Workflow not started: ${reason} Tell the user why. This approval is spent. Show any corrected workflow in full, call workflow({ propose: true }) alone and end the turn for a fresh Run this or Drive this.`,
   };
 }
 
@@ -251,26 +268,26 @@ export function withdrawnNote(message?: string): Note {
     state: "withdrawn",
     description: "Workflow offer withdrawn",
     text: message
-      ? `The pending workflow offer was cancelled by the client (${JSON.stringify(message)}), not dismissed by the user. Nothing started. Reassess before proposing again for a fresh Run this version.`
-      : "The pending workflow offer was withdrawn before it could settle because another event intervened (not user dismissal). Nothing started. Handle what changed first, then reassess before proposing again for a fresh Run this version.",
+      ? `The pending workflow offer was cancelled by the client (${JSON.stringify(message)}), not dismissed by the user. Nothing started. Reassess before proposing again for a fresh Run this or Drive this.`
+      : "The pending workflow offer was withdrawn before it could settle because another event intervened (not user dismissal). Nothing started. Handle what changed first, then reassess before proposing again for a fresh Run this or Drive this.",
     resume: false,
   };
 }
 
-export function choiceNote(choice: Exclude<Decision, { readonly kind: "run" }>): Note {
+export function choiceNote(choice: Exclude<Decision, { readonly kind: Start }>): Note {
   if (choice.kind === "recheck")
     return {
       state: "recheck",
       description: "Double-check workflow",
-      text: "The user asked to double-check before running this workflow. Nothing started and this grants no approval. Recheck what could make this plan stale or blocked—such as branch or worktree state, active deploys or locks when relevant, and model availability for pinned seats—then show the full fence, call workflow({ propose: true, ready: true }) alone if ready (or workflow({ propose: true }) alone if still uncertain) and end the turn for a fresh Run this version.",
+      text: "The user asked to double-check before running this workflow. Nothing started and this grants no approval. Recheck what could make this plan stale or blocked—such as branch or worktree state, active deploys or locks when relevant, and model availability for pinned seats—then show the full fence, call workflow({ propose: true, ready: true }) alone if ready (or workflow({ propose: true }) alone if still uncertain) and end the turn for a fresh Run this or Drive this.",
     };
   if (choice.kind === "delay")
     return {
       state: "delayed",
       description: "Delayed workflow",
       text: choice.reason
-        ? `The user delayed this workflow proposal. Nothing started. Reason: ${JSON.stringify(choice.reason)}. Leave chat open without repeating immediately or setting a timer. Reassess on a later useful turn before proposing again for a fresh Run this version.`
-        : "The user delayed this workflow proposal without a reason. Nothing started. Leave chat open without repeating immediately or setting a timer. Reassess on a later useful turn before proposing again for a fresh Run this version.",
+        ? `The user delayed this workflow proposal. Nothing started. Reason: ${JSON.stringify(choice.reason)}. Leave chat open without repeating immediately or setting a timer. Reassess on a later useful turn before proposing again for a fresh Run this or Drive this.`
+        : "The user delayed this workflow proposal without a reason. Nothing started. Leave chat open without repeating immediately or setting a timer. Reassess on a later useful turn before proposing again for a fresh Run this or Drive this.",
       resume: false,
     };
   if (choice.kind === "dismiss") return dismissedNote();
@@ -281,7 +298,7 @@ export function choiceNote(choice: Exclude<Decision, { readonly kind: "run" }>):
   return {
     state: "revise",
     description: "Workflow changes requested",
-    text: `The user requested changes, not execution. Explain any unavailable choice to the user. Apply the requested changes, show the full revised fence, call workflow({ propose: true }) alone (with ready: true when ready) and end the turn for a fresh Run this version. Request: ${JSON.stringify(request)}`,
+    text: `The user requested changes, not execution. Explain any unavailable choice to the user. Apply the requested changes, show the full revised fence, call workflow({ propose: true }) alone (with ready: true when ready) and end the turn for a fresh Run this or Drive this. Request: ${JSON.stringify(request)}`,
   };
 }
 

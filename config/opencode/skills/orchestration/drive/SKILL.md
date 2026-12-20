@@ -21,7 +21,7 @@ Stop and report when two scopes turn out to need the same design change.
 ## Execute
 
 1. Write the full `workflow` fence, call **`workflow({ propose: true })`** alone and end the turn.
-   Only the user's **Run this version** starts a revision, even for read-only steps.
+   Only the user's **Run this** or **Drive this** starts a revision, even for read-only steps.
    For edits or context, show the revised fence and propose again.
 2. After the approval notice, check `workflow({})`, reconcile the tree and Git state, then launch ready children with **`subagent({ …, step: n })`**.
 3. Judge results at gates and record accepted, skipped, or failed steps with **`workflow`**.
@@ -36,7 +36,9 @@ For driven runs, use the stop rules in **Driven runs** below.
 ## Driven runs
 
 Attended work stays the default; `COLLAB.md`'s Boundaries define how to read the harness drive line.
-While it is on, every user task in this session tree is a **driven run**, from the user's flip until the line says off.
+While session Drive is on, every user task in this session tree is a **driven run**, from the user's flip until the line says off.
+When the harness drive line scopes Drive to one approved workflow run (started by **Drive this**), Driven runs apply only to that run and end automatically when the workflow completes, ends, is replaced, or is turned off manually.
+Revisions, new workflows, `you` steps, and nondelegable stops still stay with the user.
 The user's narrower words still bind while it is on, such as "ask me first" or "don't push".
 Whenever drive is off, ordinary approval rules apply to the remaining work; earlier driven approvals and `verify/decide` packets stop standing in immediately.
 
@@ -68,7 +70,7 @@ Whenever drive is off, ordinary approval rules apply to the remaining work; earl
 
 - For each new top-level session, seek approval through `questions` unless the user explicitly requested or approved it in this conversation.
 - For session closure, follow **Finishing** in `COLLAB.md` and ask the user directly through `done`.
-- For workflow consent, use `workflow` alone. `question`, `questions` and `verify/decide` cannot grant Run.
+- For workflow consent, use `workflow` alone. `question`, `questions` and `verify/decide` cannot grant Run this or Drive this.
 - At other approval boundaries, for work that grows past the goal, or when a repair limit runs out, launch `verify/decide` instead of asking.
 - Ask under `COLLAB.md`'s **Asking** only for a packet's Needs you, for the stops listed above under Driven runs, and where the user's narrower words say to ask.
   - Live-check Ready calls and verdicts count among those stops.
@@ -79,7 +81,7 @@ Whenever drive is off, ordinary approval rules apply to the remaining work; earl
 **Final report**
 
 - End each completed user task with one final report: the goal quoted beside what was reached, landed commits, forks decided and why, forks not taken, queued mail, and unpushed commits.
-- The report ends that task; drive stays on for the next one unless the user confirms closure.
+- The report ends that task; session Drive stays on for the next one unless the user confirms closure, whereas temporary workflow Drive ends with that workflow.
 
 ## Evidence and repair
 

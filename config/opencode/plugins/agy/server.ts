@@ -5,7 +5,7 @@ import { holds, type Owner } from "./gate.ts";
 import { flatten, hosted } from "./history.ts";
 import { Agy } from "./model.ts";
 import { catalog } from "./tools.ts";
-import { turns } from "./turn.ts";
+import { clearDrive, turns } from "./turn.ts";
 
 const id = Provider.ID.make("agy");
 const legacyID = "gemini";
@@ -57,11 +57,13 @@ export default Plugin.define({
     (async () => {
       for await (const event of ctx.event.subscribe({ types: watched, signal: controller.signal })) {
         if (event.type === "session.step.started") started(event.data.sessionID, event.data.assistantMessageID);
-        else
+        else {
+          clearDrive(event.data.sessionID);
           turns()
             .get(event.data.sessionID)
             ?.cancel()
             .catch((error: unknown) => log(Effect.logError("agy: turn cancel failed", { error: String(error) })));
+        }
       }
     })().catch((error: unknown) => {
       if (!controller.signal.aborted) log(Effect.logError("agy: step watch failed", { error: String(error) }));

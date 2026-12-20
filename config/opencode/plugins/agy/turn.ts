@@ -14,15 +14,45 @@ export type Opening = Start & {
 type Parked = { id: string; reply: (called: Called) => void };
 
 const TURNS = Symbol.for("opencode.agy.turns");
+const DRIVE_LINES = Symbol.for("opencode.agy.drive");
 const followups = 2;
 const stopped = "OpenCode stopped this turn before the call returned";
 // Below agy's 3-minute MCP limit, so the bridge cancels before agy times the call out.
 const deadline = 170_000;
 
+type DriveTrack = { line: string; turn?: Turn };
+
 // Kept on globalThis like the step registry, so a reloaded plugin copy still finds and cancels parked turns.
 export function turns(): Map<string, Turn> {
   const host = globalThis as typeof globalThis & { [TURNS]?: Map<string, Turn> };
   return (host[TURNS] ??= new Map());
+}
+
+function driveLines(): Map<string, DriveTrack> {
+  const host = globalThis as typeof globalThis & { [DRIVE_LINES]?: Map<string, DriveTrack> };
+  return (host[DRIVE_LINES] ??= new Map());
+}
+
+export async function reconcileDrive(sessionID: string, line: string) {
+  const tracked = driveLines();
+  const active = turns();
+  const cur = active.get(sessionID);
+  const prev = tracked.get(sessionID);
+  if (!cur) {
+    tracked.set(sessionID, { line });
+    return;
+  }
+  if (prev && prev.line === line && (prev.turn === undefined || prev.turn === cur)) {
+    tracked.set(sessionID, { line, turn: cur });
+    return;
+  }
+  tracked.set(sessionID, { line });
+  await cur.cancel().catch(() => undefined);
+  if (active.get(sessionID) === cur) active.delete(sessionID);
+}
+
+export function clearDrive(sessionID: string) {
+  driveLines().delete(sessionID);
 }
 
 export async function waiting(lane: string | undefined, plan: Plan) {

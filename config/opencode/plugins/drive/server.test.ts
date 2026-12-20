@@ -40,20 +40,32 @@ async function createDriveHarness(kv = new Map<string, unknown>()) {
   let tool: ToolDef | undefined;
   let handlers: Record<string, RpcHandler> | undefined;
 
-  const rpc = Object.assign(() => ({ get: async () => ({ status: "active" }) }), {
-    register: async (_definition: unknown, map: Record<string, RpcHandler>) => {
-      handlers = map;
-      return {
-        dispose: async () => undefined,
-        events: {
-          emit: async (name: string, data: unknown) => {
-            hooks.beforeEmit();
-            emitted.push({ name, data });
+  const rpc = Object.assign(
+    (definition?: { id?: string }) =>
+      definition?.id === "workflow"
+        ? {
+            drives: async ({ rootIDs }: { rootIDs: readonly string[] }) => ({
+              states: rootIDs.map((root) => ({ root, status: "off" as const })),
+            }),
+            revokeDrive: async () => ({ revoked: false }),
+            events: { subscribe: emptyEvents },
+          }
+        : { get: async () => ({ status: "active" }) },
+    {
+      register: async (_definition: unknown, map: Record<string, RpcHandler>) => {
+        handlers = map;
+        return {
+          dispose: async () => undefined,
+          events: {
+            emit: async (name: string, data: unknown) => {
+              hooks.beforeEmit();
+              emitted.push({ name, data });
+            },
           },
-        },
-      };
+        };
+      },
     },
-  });
+  );
 
   const ctx = {
     rpc,
