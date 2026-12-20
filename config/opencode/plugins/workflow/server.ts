@@ -3,12 +3,22 @@ import { Session } from "@opencode/schema/session";
 import { Tool } from "@opencode/schema/tool";
 import { DateTime, Effect, Option, Schema, Stream } from "effect";
 import { ladder } from "../compact/limits.ts";
-import { activeDrive, admitted, clearDriveRevoked, consent, invalidate, recordDriveRevoked } from "./consent.ts";
+import {
+  activeDrive,
+  clearDriveRevoked,
+  consent,
+  interruptReview,
+  invalidate,
+  marker,
+  recordDriveRevoked,
+} from "./consent.ts";
 import { measured } from "../lanes/label.ts";
 import { admit } from "../lanes/step.ts";
+import { reconsider } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
 import { barred } from "../sessions/hold.ts";
 import { children } from "./progress.ts";
+import { admitted, reviews, reviewStatus, unsettled } from "./review.ts";
 import { api, caps, Roots, type State, type WorkflowDriveState } from "./rpc.ts";
 import {
   describe,
@@ -130,10 +140,23 @@ export default Plugin.define({
         return parent ? root(parent) : sessionID;
       };
 
-      const load = async (top: string) => {
+      const changed = async (top: string) => {
+        await promise(rpc.events.emit("changed", { root: top })).catch((error: unknown) =>
+          fail(`publish change for ${top}`, error),
+        );
+      };
+      const records = reviews(ctx, promise, (top, row) => {
+        if (!row || !unsettled(row)) reconsider(top);
+        return changed(top);
+      });
+      const readFlow = async (top: string) => {
         const value = await promise(ctx.storage.get(key(top)));
         return value === undefined ? undefined : Schema.decodeUnknownSync(Flow, { onExcessProperty: "error" })(value);
       };
+      const save = (top: string, flow: Flow | undefined) =>
+        flow
+          ? promise(ctx.storage.set(key(top), Schema.encodeSync(Flow)(flow)))
+          : promise(ctx.storage.remove(key(top)));
 
       const serial = <T>(top: string, work: () => Promise<T>) => {
         const run = (queues.get(top) ?? Promise.resolve()).then(work, work);
@@ -144,28 +167,25 @@ export default Plugin.define({
         });
         return run;
       };
+      const load = (top: string) => serial(top, () => verifiedFlow(top));
 
       type Next = Flow | { end: Flow } | undefined;
-      type EditOptions = { readonly notifyDrive?: boolean; readonly keepOffer?: boolean };
-      const edit = (top: string, change: (flow: Flow | undefined) => Next | Promise<Next>, options?: EditOptions) =>
+      const edit = (top: string, change: (flow: Flow | undefined) => Next | Promise<Next>) =>
         serial(top, async () => {
-          const before = await load(top);
+          const before = await verifiedFlow(top);
           const next = await change(before);
           const ended = next && "end" in next ? next.end : undefined;
           const after = next && "end" in next ? undefined : next;
           if (after === before) return { before, after, ended };
-          if (!options?.keepOffer) invalidate(top);
-          if (after) await promise(ctx.storage.set(key(top), Schema.encodeSync(Flow)(after)));
-          else await promise(ctx.storage.remove(key(top)));
+          await interruptReview(top, records);
+          await save(top, after);
           let driveEvent: "on" | "off" | undefined;
-          if (options?.notifyDrive !== false) {
-            try {
-              const hadDrive = activeDrive(file, top, before) !== undefined;
-              const hasDrive = activeDrive(file, top, after) !== undefined;
-              if (hadDrive !== hasDrive) driveEvent = hasDrive ? "on" : "off";
-            } catch (error) {
-              fail(`drive change check for ${top}`, error);
-            }
+          try {
+            const hadDrive = activeDrive(file, top, before) !== undefined;
+            const hasDrive = activeDrive(file, top, after) !== undefined;
+            if (hadDrive !== hasDrive) driveEvent = hasDrive ? "on" : "off";
+          } catch (error) {
+            fail(`drive change check for ${top}`, error);
           }
           await promise(
             rpc.events.emit("changed", {
@@ -177,15 +197,15 @@ export default Plugin.define({
           return { before, after, ended };
         });
 
-      const emitDrive = (top: string, hadDrive: boolean) =>
-        serial(top, async () => {
-          const current = await load(top);
-          const hasDrive = activeDrive(file, top, current) !== undefined;
-          if (hadDrive === hasDrive) return;
-          await promise(rpc.events.emit("changed", { root: top, drive: hasDrive ? "on" : "off" })).catch(
-            (error: unknown) => fail(`publish drive change for ${top}`, error),
-          );
-        });
+      const started = async (top: string, hadDrive: boolean, flow: Flow | undefined) => {
+        const hasDrive = activeDrive(file, top, flow) !== undefined;
+        await promise(
+          rpc.events.emit("changed", {
+            root: top,
+            ...(hadDrive !== hasDrive && { drive: hasDrive ? "on" : "off" }),
+          }),
+        ).catch((error: unknown) => fail(`publish change for ${top}`, error));
+      };
 
       const room = async (flow: Flow, top: string) => {
         const [info, messages] = await Promise.all([
@@ -233,10 +253,14 @@ export default Plugin.define({
         if (step !== undefined && check === undefined)
           throw new Error("`step` only selects where `check` ticks items.");
         if (!writes && check === undefined) {
-          const flow = await load(top);
-          if (!flow) return "No workflow is stored.";
+          const { flow, row } = await serial(top, async () => ({
+            flow: await verifiedFlow(top),
+            row: await records.read(top),
+          }));
+          const review = reviewStatus(row, marker(file, row));
+          if (!flow) return [review, "No workflow is stored."].filter(Boolean).join("\n");
           const own = child ? flow.links[sessionID] : undefined;
-          return [await show(flow), await room(flow, top), own === undefined ? "" : `Your step: ${own}`]
+          return [review, await show(flow), await room(flow, top), own === undefined ? "" : `Your step: ${own}`]
             .filter(Boolean)
             .join("\n");
         }
@@ -282,7 +306,7 @@ export default Plugin.define({
           .join("\n");
       };
 
-      const rpc = yield* ctx.rpc
+      const register = ctx.rpc
         .register(api, {
           state: ({ sessionID }) => Effect.promise(() => state(sessionID)),
           link: ({ sessionID, step, rev, approval }) =>
@@ -314,6 +338,21 @@ export default Plugin.define({
               );
               return pack(found.flat());
             }),
+          reviews: (input) =>
+            Effect.promise(async () => {
+              if (!Schema.is(Roots)(input)) throw new Error(`workflow: invalid rootIDs batch (max ${caps.roots})`);
+              const rows = await Promise.all(
+                [...new Set(input.rootIDs)].map(async (top) => {
+                  try {
+                    return marker(file, await records.read(top));
+                  } catch (error) {
+                    fail(`review of ${top}`, error);
+                    return undefined;
+                  }
+                }),
+              );
+              return { reviews: rows.filter((row) => row !== undefined) };
+            }),
           parse: ({ texts }) => Effect.sync(() => ({ cards: texts.map(cards) })),
           detail: ({ sessionID }) =>
             Effect.promise(async () => {
@@ -338,7 +377,11 @@ export default Plugin.define({
                       flow.drive.notice &&
                       flow.drive.call &&
                       flow.drive.expired &&
-                      admitted(file, top, flow.drive.notice, flow.drive.approval, flow.drive.call)
+                      admitted(file, top, {
+                        notice: flow.drive.notice,
+                        approval: flow.drive.approval,
+                        call: flow.drive.call,
+                      })
                     )
                       return { root: top, status: "off", expired: flow.drive.expired };
                     return { root: top, status: "off" };
@@ -351,28 +394,37 @@ export default Plugin.define({
               return { states };
             }),
           revokeDrive: ({ root: top, at }) =>
-            Effect.promise(async () => {
-              let pendingRevoked = false;
-              let flowRevoked = false;
-              await edit(
-                top,
-                (flow) => {
-                  pendingRevoked = recordDriveRevoked(top, Date.now(), at);
-                  if (!flow) return flow;
-                  const next = revokeDrive(top, flow, at);
-                  if (next !== flow) flowRevoked = true;
-                  return next;
-                },
-                { notifyDrive: false, keepOffer: true },
-              );
-              return { revoked: flowRevoked || pendingRevoked };
-            }),
+            Effect.promise(() =>
+              serial(top, async () => {
+                let revoked = recordDriveRevoked(top, Date.now(), at);
+                const flow = await readFlow(top);
+                const next = flow && revokeDrive(top, flow, at);
+                if (next !== flow) {
+                  await save(top, next);
+                  revoked = true;
+                }
+                const row = await records.read(top);
+                if (row?.state === "starting" && row.before) {
+                  const before = revokeDrive(top, row.before, at);
+                  if (before !== row.before) {
+                    await records.save({ ...row, before });
+                    revoked = true;
+                  }
+                }
+                if (revoked) await changed(top);
+                return { revoked };
+              }),
+            ),
         })
         .pipe(Effect.orDie);
 
-      const propose = yield* consent(
+      const scan = async (prefix: string, after?: string): Promise<{ key: string; value: unknown }[]> => {
+        const page = await promise(ctx.storage.scan({ prefix, after, limit: 1000 }));
+        return page.next ? [...page.entries, ...(await scan(prefix, page.next))] : [...page.entries];
+      };
+      const { activate, propose, verifiedFlow } = yield* consent(
         ctx,
-        edit,
+        { file, records, serial, readFlow, save, scan, promise, started },
         {
           prepare: async (top, before, after) =>
             [after.diff && describe(after.diff), unlinked(before, after), await show(after), await room(after, top)]
@@ -390,8 +442,10 @@ export default Plugin.define({
             return [lead, prepared].filter(Boolean).join("\n");
           },
         },
-        emitDrive,
       );
+
+      const rpc = yield* register;
+      yield* activate;
 
       yield* ctx.tool.hook("execute.before", ({ tool, input }) => {
         if (tool !== "workflow") return Effect.void;
@@ -422,16 +476,14 @@ export default Plugin.define({
         }),
       );
 
-      const scan = async (prefix: string, after?: string): Promise<{ key: string; value: unknown }[]> => {
-        const page = await promise(ctx.storage.scan({ prefix, after, limit: 1000 }));
-        return page.next ? [...page.entries, ...(await scan(prefix, page.next))] : [...page.entries];
-      };
-
       const forget = async (sessionID: string) => {
         parents.delete(sessionID);
         clearDriveRevoked(sessionID);
         invalidate(sessionID, "gone");
-        await edit(sessionID, () => undefined);
+        await serial(sessionID, async () => {
+          await save(sessionID, undefined);
+          await records.remove(sessionID);
+        });
         for (const entry of await scan(key(""))) {
           const flow = Option.getOrUndefined(Schema.decodeUnknownOption(Flow)(entry.value));
           if (!flow || !(sessionID in flow.links)) continue;

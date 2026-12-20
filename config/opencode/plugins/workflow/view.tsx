@@ -6,16 +6,19 @@ import { createStore } from "solid-js/store";
 import { locate } from "../byline/scroll.ts";
 import { spinner } from "../context/section.tsx";
 import { card, proposal } from "./card.ts";
+import { INTERRUPTED_NOTICE } from "./offer.ts";
 import { Proposal } from "./rpc.ts";
 import type { Live } from "./live.ts";
 import { palette, styled } from "./style.ts";
 
 type Context = Plugin.Context;
+type Review = ReturnType<Live["review"]>;
 
 export type View = ReturnType<typeof view>;
 
 const pane = "session-pane";
 const stored = Symbol("stored");
+const UNCONFIRMED_NOTICE = "Workflow start unconfirmed. Do not retry.";
 
 export function view(context: Context, live: Live) {
   const [shown, setShown] = createStore<Record<string, string | typeof stored | undefined>>({});
@@ -27,23 +30,37 @@ export function view(context: Context, live: Live) {
   context.ui.slot({
     append: "session.composer.top",
     render: (input) => {
+      const overlayOpen = () => shown[input.sessionID] === stored;
+      const review = live.review(() => input.sessionID, overlayOpen);
+      const unconfirmedFallback = () => overlayOpen() && review() === "unconfirmed" && !live.shown(input.sessionID);
       const offer = createMemo(() => pending(input.sessionID));
       const active = createMemo(() => {
         const next = offer();
         return next && shown[input.sessionID] === next.id ? next : undefined;
       });
       return (
-        <Show
-          when={active()}
-          keyed
-          fallback={
-            <Show when={!offer() && shown[input.sessionID] === stored}>
-              <Card context={context} live={live} sessionID={input.sessionID} />
-            </Show>
-          }
-        >
-          {(next) => <Card context={context} live={live} sessionID={input.sessionID} proposal={next} />}
-        </Show>
+        <>
+          <Show when={!offer() && !unconfirmedFallback() && review()}>
+            {(status) => (
+              <box paddingLeft={3} flexShrink={0}>
+                <text fg={context.theme.text.feedback.warning.base}>
+                  {status() === "unconfirmed" ? UNCONFIRMED_NOTICE : INTERRUPTED_NOTICE}
+                </text>
+              </box>
+            )}
+          </Show>
+          <Show
+            when={active()}
+            keyed
+            fallback={
+              <Show when={!offer() && overlayOpen()}>
+                <Card context={context} live={live} sessionID={input.sessionID} review={review} />
+              </Show>
+            }
+          >
+            {(next) => <Card context={context} live={live} sessionID={input.sessionID} proposal={next} />}
+          </Show>
+        </>
       );
     },
   });
@@ -71,7 +88,17 @@ function hide(node: Renderable) {
   };
 }
 
-function Card(props: { context: Context; live: Live; sessionID: string; proposal?: Proposal }) {
+function Empty(props: { context: Context; review?: Review }) {
+  const unconfirmed = () => props.review?.() === "unconfirmed";
+  const text = () => props.context.theme.text;
+  return (
+    <text fg={unconfirmed() ? text().feedback.warning.base : text().muted} wrapMode="none">
+      {unconfirmed() ? UNCONFIRMED_NOTICE : "No active workflow in this session."}
+    </text>
+  );
+}
+
+function Card(props: { context: Context; live: Live; sessionID: string; proposal?: Proposal; review?: Review }) {
   const [room, setRoom] = createSignal(0);
   const [height, setHeight] = createSignal(0);
   let restore: (() => void) | undefined;
@@ -116,14 +143,7 @@ function Card(props: { context: Context; live: Live; sessionID: string; proposal
         setRoom(Math.trunc(this.width));
       }}
     >
-      <Show
-        when={props.proposal || shown()}
-        fallback={
-          <text fg={props.context.theme.text.muted} wrapMode="none">
-            No active workflow in this session.
-          </text>
-        }
-      >
+      <Show when={props.proposal || shown()} fallback={<Empty context={props.context} review={props.review} />}>
         <Show when={content()}>
           {(text) => (
             <scrollbox

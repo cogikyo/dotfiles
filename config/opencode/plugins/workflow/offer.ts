@@ -32,7 +32,7 @@ export type Propose = {
 };
 
 export type Offer = ReturnType<typeof offer> & {
-  context: Tool.Context;
+  context: Pick<Tool.Context, "sessionID" | "messageID" | "id" | "agent">;
   fenceID: string;
   busy: number;
   input: Propose;
@@ -112,8 +112,12 @@ export function submitted(entry: Offer, messages: readonly Message[]) {
   if (message.type !== "assistant" || message.agent !== entry.context.agent) return;
   const tools = message.content?.filter((part) => part.type === "tool");
   if (tools?.length !== 1 || !matches(entry, tools[0])) return;
+  if (submittedFence(messages, index, entry.fenceID) === entry.after.source) return index;
+}
+
+export function submittedFence(messages: readonly Message[], index: number, fenceID: string) {
   const found = draft(messages.slice(0, index + 1));
-  if (found && !found.partial && found.id === entry.fenceID && found.text === entry.after.source) return index;
+  if (found && !found.partial && found.id === fenceID) return found.text;
 }
 
 function matches(entry: Offer, part: Part) {
@@ -138,15 +142,13 @@ function followup(message: Message) {
   );
 }
 
-export function trace(entry: Offer, messages: readonly Message[], busy: number) {
-  const call = submitted(entry, messages);
-  if (call === undefined) return;
+function followups(sessionID: string, messages: readonly Message[]) {
   let idle: string | undefined;
   let resumed = false;
   let mailed = false;
-  for (const message of messages.slice(call + 1)) {
+  for (const message of messages) {
     if (control(message)) continue;
-    if (message.type === "synthetic" && routine(entry.context.sessionID, message.id, message.metadata)) {
+    if (message.type === "synthetic" && routine(sessionID, message.id, message.metadata)) {
       mailed = true;
       if (idle) resumed = true;
       idle = undefined;
@@ -154,11 +156,20 @@ export function trace(entry: Offer, messages: readonly Message[], busy: number) 
     else if (message.type === "idle" && message.outcome === "succeeded") idle = message.id;
     else if (!followup(message)) return;
   }
-  if (resumed ? busy <= entry.busy : busy !== entry.busy) return;
+  return { idle, mailed, resumed };
+}
+
+export function trace(entry: Offer, messages: readonly Message[], busy: number, queued = false) {
+  const call = submitted(entry, messages);
+  if (call === undefined) return;
+  const state = followups(entry.context.sessionID, messages.slice(call + 1));
+  if (!state) return;
+  const { idle, mailed, resumed } = state;
+  if (resumed ? busy <= entry.busy : busy !== entry.busy && !(idle && queued && busy > entry.busy)) return;
   return { idle, mailed };
 }
 
-export function offer(before: Flow | undefined, source: string) {
+export function offer(before: Flow | undefined, source: string, id = Form.ID.create()) {
   const next = start(before, source);
   const parsed = parse(source);
   const { title, steps } = parsed;
@@ -175,13 +186,12 @@ export function offer(before: Flow | undefined, source: string) {
       return [{ n, provider_id, model_id, ...(owner.variant && { variant: owner.variant }) }];
     })
     .toSorted((a, b) => a.n - b.n);
-  const id = Form.ID.create();
   const workflow = Schema.decodeUnknownSync(Proposal)({ id, base: before?.rev ?? 0, card, seats });
   if (!Number.isSafeInteger(next.rev) || (before && before.rev < 1)) throw new Error("Invalid base revision.");
   return { before, after: { ...next, approval: id }, workflow };
 }
 
-export function form({ sessionID, messageID, id }: Tool.Context, workflow: Proposal, ready = false): Form.Info {
+export function form({ sessionID, messageID, id }: Offer["context"], workflow: Proposal, ready = false): Form.Info {
   const title = "Workflow";
   const run = { value: `run:${workflow.id}`, label: ready ? "Run this (Recommended)" : "Run this" };
   const drive = { value: `drive:${workflow.id}`, label: "Drive this" };
@@ -246,11 +256,22 @@ export function decision(workflow: Proposal, answer: Form.Answer): Decision | un
 }
 
 export type Note = {
-  readonly state: string;
+  readonly state: "interrupted" | "blocked" | "withdrawn" | "dismissed" | "delayed" | "recheck" | "revise";
   readonly description: string;
   readonly text: string;
   readonly resume?: false;
 };
+
+export const INTERRUPTED_NOTICE = "Workflow review interrupted. Not started. Ask for a fresh review.";
+
+export function interruptedNote(): Note {
+  return {
+    state: "interrupted",
+    description: INTERRUPTED_NOTICE,
+    text: "The workflow review was interrupted. No start was confirmed. Do not repeat the offer automatically. If the user returns to it, show the full fence and propose again for a fresh Run this or Drive this.",
+    resume: false,
+  };
+}
 
 export function blockedNote(reason: string): Note {
   return {
@@ -272,7 +293,7 @@ export function dismissedNote(): Note {
 export function withdrawnNote(message?: string): Note {
   return {
     state: "withdrawn",
-    description: "Workflow offer withdrawn",
+    description: INTERRUPTED_NOTICE,
     text: message
       ? `The pending workflow offer was cancelled by the client (${JSON.stringify(message)}), not dismissed by the user. Nothing started. Reassess before proposing again for a fresh Run this or Drive this.`
       : "The pending workflow offer was withdrawn before it could settle because another event intervened (not user dismissal). Nothing started. Handle what changed first, then reassess before proposing again for a fresh Run this or Drive this.",

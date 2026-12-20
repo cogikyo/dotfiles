@@ -8,12 +8,18 @@ export type Bar = "parked" | "held";
 const Hold = Schema.Struct({ by: Schema.String, seq: Schema.Int });
 const recorded = Schema.is(Hold);
 
+const automation = "msg_aut_";
+const origins = ["automation", "source", "replay", "origin", "sessionOrigin"];
+export const humanInput = (column: "data" | "payload") =>
+  `type = 'user' AND id NOT GLOB '${automation}*' AND ${origins.map((key) => `json_type(${column}, '$.metadata.${key}') IS NULL`).join(" AND ")}`;
+
+export function humanUser(id: string, metadata?: Record<string, unknown>) {
+  return !id.startsWith(automation) && !origins.some((key) => Object.hasOwn(metadata ?? {}, key));
+}
+
 const released = `
   SELECT 1 FROM session_message WHERE session_id = ?1 AND seq > ?2 AND (
-    (type = 'user' AND id NOT GLOB 'msg_aut_*'
-      AND json_type(data, '$.metadata.automation') IS NULL AND json_type(data, '$.metadata.source') IS NULL
-      AND json_type(data, '$.metadata.replay') IS NULL AND json_type(data, '$.metadata.origin') IS NULL
-      AND json_type(data, '$.metadata.sessionOrigin') IS NULL)
+    (${humanInput("data")})
     OR (type = 'synthetic' AND CASE data ->> '$.metadata.source'
       WHEN 'question' THEN data ->> '$.metadata.state' = 'answered'
         AND coalesce(data ->> '$.metadata.by', 'user') = 'user'

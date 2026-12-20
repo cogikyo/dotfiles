@@ -164,6 +164,14 @@ export type Detail = typeof Detail.Type;
 
 export const Roots = Schema.Struct({ rootIDs: Schema.Array(RootID).check(Schema.isMaxLength(caps.roots)) });
 
+export const ReviewMarker = Schema.Struct({
+  root: RootID,
+  status: Schema.Literals(["interrupted", "unconfirmed"]),
+  formID: Schema.String.check(Schema.isPattern(/^frm_[A-Za-z0-9_-]{1,60}$/)),
+  messageID: Schema.String.check(Schema.isPattern(/^msg_[A-Za-z0-9_-]{1,60}$/)),
+});
+export type ReviewMarker = typeof ReviewMarker.Type;
+
 export const WorkflowDriveState = Schema.Struct({
   root: RootID,
   status: DriveStatus,
@@ -204,6 +212,12 @@ export const api = Rpc.define({
       output,
     },
     summaries: { input: Schema.toStandardSchemaV1(Roots), output: Schema.toStandardSchemaV1(Reply) },
+    reviews: {
+      input: Schema.toStandardSchemaV1(Roots),
+      output: Schema.toStandardSchemaV1(
+        Schema.Struct({ reviews: Schema.Array(ReviewMarker).check(Schema.isMaxLength(caps.roots)) }),
+      ),
+    },
     parse: {
       input: Schema.toStandardSchemaV1(Schema.Struct({ texts: Schema.Array(Schema.String) })),
       output: Schema.toStandardSchemaV1(

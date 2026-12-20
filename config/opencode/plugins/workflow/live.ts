@@ -1,8 +1,9 @@
 import type { Plugin } from "@opencode/plugin/tui";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { parse, type Workflow } from "./parse.ts";
 import { occupant, phases, type Lane, type Phase, type Progress } from "./progress.ts";
-import { api, type State } from "./rpc.ts";
+import { api, type ReviewMarker, type State } from "./rpc.ts";
 import { ready } from "./state.ts";
 
 type Context = Plugin.Context;
@@ -20,13 +21,9 @@ const retry = 5000;
 export function live(context: Context) {
   const rpc = context.client.rpc(api);
   const [states, setStates] = createStore<Record<string, State>>({});
+  const listeners = new Set<(root: string) => void>();
   const asked = new Set<string>();
   const failures = new Set<string>();
-
-  const options = (root: string) => {
-    const session = context.data.session.get(root);
-    return session ? { location: { directory: session.location.directory } } : undefined;
-  };
 
   const fail = (error: unknown) => {
     const message = error instanceof Error ? error.message : JSON.stringify(error);
@@ -42,10 +39,11 @@ export function live(context: Context) {
     latest.set(root, ticket);
     const current = () => latest.get(root) === ticket && !stop.signal.aborted;
     try {
-      const state = await rpc.state({ sessionID: root }, options(root));
+      const state = await rpc.state({ sessionID: root });
       if (current()) setStates(root, reconcile(state));
     } catch (error) {
-      fail(error);
+      const check = await rpc.reviews({ rootIDs: [root] }).catch(() => undefined);
+      if (!check?.reviews.some((row) => row.root === root && row.status === "unconfirmed")) fail(error);
       await Bun.sleep(retry);
       if (current()) return load(root);
     }
@@ -53,8 +51,10 @@ export function live(context: Context) {
 
   const follow = async (): Promise<void> => {
     try {
-      for await (const event of rpc.events.subscribe("changed", { signal: stop.signal }))
+      for await (const event of rpc.events.subscribe("changed", { signal: stop.signal })) {
+        for (const refresh of listeners) refresh(event.data.root);
         if (asked.has(event.data.root)) void load(event.data.root);
+      }
     } catch (error) {
       if (!stop.signal.aborted) fail(error);
     }
@@ -98,7 +98,80 @@ export function live(context: Context) {
 
   void follow();
 
-  return { shown, dispose: () => stop.abort() };
+  return {
+    shown,
+    review: (sessionID: () => string, overlayOpen: () => boolean) => notice(context, listeners, sessionID, overlayOpen),
+    dispose: () => stop.abort(),
+  };
+}
+
+function notice(
+  context: Context,
+  listeners: Set<(root: string) => void>,
+  sessionID: () => string,
+  overlayOpen: () => boolean,
+) {
+  const [marker, setMarker] = createSignal<ReviewMarker>();
+  const rpc = context.client.rpc(api);
+  createEffect(() => {
+    const root = sessionID();
+    setMarker(undefined);
+    if (context.data.session.root(root) !== root) return;
+    let ticket = 0;
+    const load = async () => {
+      const current = ++ticket;
+      const result = await rpc.reviews({ rootIDs: [root] }).catch(() => undefined);
+      if (result && current === ticket) setMarker(result.reviews.find((row) => row.root === root));
+    };
+    const refresh = (id: string) => {
+      if (id === root) void load();
+    };
+    listeners.add(refresh);
+    const offs = [
+      context.data.on("server.connected", () => void load()),
+      context.data.on("plugin.updated", () => void load()),
+      ...(
+        [
+          "session.inbox.enqueued",
+          "session.inbox.delivered",
+          "session.inbox.cancelled",
+          "session.moved",
+          "session.metadata.updated",
+          "session.agent.selected",
+          "session.renamed",
+          "session.revert.staged",
+          "session.archived",
+          "session.deleted",
+        ] as const
+      ).map((type) => context.data.on(type, ({ data }) => refresh(data.sessionID))),
+    ];
+    void load();
+    onCleanup(() => {
+      ticket++;
+      listeners.delete(refresh);
+      offs.forEach((off) => off());
+    });
+  });
+  return () => {
+    const row = marker();
+    if (!row || row.root !== sessionID()) return;
+    if (
+      !overlayOpen() &&
+      row.status === "interrupted" &&
+      context.data.session.message
+        .list(row.root)
+        .some(
+          (message) =>
+            message.type === "synthetic" &&
+            message.description &&
+            message.metadata?.source === "workflow" &&
+            message.metadata.formID === row.formID &&
+            (message.metadata.state === "interrupted" || message.metadata.state === "withdrawn"),
+        )
+    )
+      return;
+    return row.status;
+  };
 }
 
 function agents(

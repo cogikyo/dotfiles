@@ -1,0 +1,182 @@
+import type { Plugin } from "@opencode/plugin/effect";
+import { Form } from "@opencode/schema/form";
+import { Session } from "@opencode/schema/session";
+import { SessionMessage } from "@opencode/schema/session-message";
+import { Tool } from "@opencode/schema/tool";
+import { Effect, Schema, Struct } from "effect";
+import { opened } from "../mail/store.ts";
+import type { Note } from "./offer.ts";
+import type { ReviewMarker } from "./rpc.ts";
+import { Flow } from "./state.ts";
+
+const identity = {
+  sessionID: Session.ID,
+  messageID: SessionMessage.ID,
+  fenceID: SessionMessage.ID,
+  sequence: Schema.Int,
+  callID: Tool.CallID,
+  formID: Form.ID,
+  notice: SessionMessage.ID,
+  directory: Schema.NonEmptyString,
+  workspaceID: Schema.optionalKey(Schema.NonEmptyString),
+};
+
+const Draft = Schema.Struct({
+  ...identity,
+  state: Schema.Literal("pending"),
+  source: Schema.NonEmptyString,
+  before: Schema.optionalKey(Flow),
+  busy: Schema.Int,
+  input: Schema.Struct({ propose: Schema.Literal(true), ready: Schema.optionalKey(Schema.Boolean) }),
+  opened: Schema.optionalKey(Schema.Struct({ idle: SessionMessage.ID, at: Schema.Int })),
+  choice: Schema.optionalKey(Schema.NonEmptyString),
+});
+export type Draft = typeof Draft.Type;
+
+const Starting = Schema.Struct({
+  ...Draft.fields,
+  state: Schema.Literal("starting"),
+});
+export type Starting = typeof Starting.Type;
+const Result = Schema.Struct({
+  ...identity,
+  state: Schema.Literals([
+    "approved",
+    "blocked",
+    "withdrawn",
+    "superseded",
+    "interrupted",
+    "dismissed",
+    "delayed",
+    "recheck",
+    "revise",
+  ]),
+  delivery: Schema.Literals(["sending", "admitted", "failed", "unknown", "silent"]),
+  intent: Schema.optionalKey(Schema.String),
+  interrupted: Schema.optionalKey(Schema.Literal(true)),
+});
+const Review = Schema.Union([Draft, Starting, Result]);
+export type Review = typeof Review.Type;
+export type Result = typeof Result.Type;
+const decode = Schema.decodeUnknownSync(Review, { onExcessProperty: "error" });
+const encode = Schema.encodeSync(Review);
+export const reviewKey = (root: string) => `review/${root}`;
+const namespace = `plugin:${"workflow"
+  .split("")
+  .map((c) => c.charCodeAt(0).toString(16).padStart(4, "0"))
+  .join("")}:`;
+
+function record(root: string, value: unknown) {
+  let row: Review;
+  try {
+    row = decode(value);
+  } catch {
+    throw new Error("Invalid workflow review record.");
+  }
+  if (row.sessionID !== root) throw new Error("Workflow review belongs to a different session.");
+  return row;
+}
+
+export function unsettled(row: { readonly state: unknown }) {
+  return (
+    row.state === "pending" ||
+    row.state === "starting" ||
+    ("delivery" in row && (row.delivery === "sending" || row.delivery === "unknown"))
+  );
+}
+
+export function reviewing(file: string, root: string) {
+  try {
+    return opened(file, (db) => {
+      const stored = db
+        .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key=?")
+        .get(namespace + reviewKey(root));
+      return stored !== null && unsettled(record(root, JSON.parse(stored.value)));
+    });
+  } catch {
+    return true;
+  }
+}
+
+export function ref(row: Review) {
+  return Struct.pick(row, Struct.keys(identity));
+}
+
+const receipt = `
+  SELECT 1 FROM session_inbox
+    WHERE id = ?1 AND session_id = ?2 AND type = 'synthetic'
+      AND payload ->> '$.metadata.source' = 'workflow'
+      AND payload ->> '$.metadata.state' = ?5
+      AND payload ->> '$.metadata.formID' = ?3
+      AND payload ->> '$.metadata.callID' = ?4
+  UNION ALL
+  SELECT 1 FROM session_message
+    WHERE id = ?1 AND session_id = ?2 AND type = 'synthetic'
+      AND data ->> '$.metadata.source' = 'workflow'
+      AND data ->> '$.metadata.state' = ?5
+      AND data ->> '$.metadata.formID' = ?3
+      AND data ->> '$.metadata.callID' = ?4
+  LIMIT 1`;
+
+export function admitted(file: string, root: string, grant: { notice: string; approval: string; call: string }) {
+  return opened(file, (db) =>
+    Boolean(db.query(receipt).get(grant.notice, root, grant.approval, grant.call, "approved")),
+  );
+}
+
+export function delivery(file: string, row: Review, state: Result["state"]) {
+  try {
+    const found = opened(file, (db) => db.query(receipt).get(row.notice, row.sessionID, row.formID, row.callID, state));
+    return found ? "admitted" : "failed";
+  } catch {
+    return "unknown";
+  }
+}
+
+export function reviews(
+  ctx: Plugin.Context,
+  promise: typeof Effect.runPromise,
+  changed: (root: string, row?: Review) => Promise<void>,
+) {
+  const read = async (root: string) => {
+    const value = await promise(ctx.storage.get(reviewKey(root)));
+    if (value !== undefined) return record(root, value);
+  };
+  const save = async (row: Review) => {
+    await promise(ctx.storage.set(reviewKey(row.sessionID), encode(row)));
+    await changed(row.sessionID, row);
+  };
+  const remove = async (root: string) => {
+    await promise(ctx.storage.remove(reviewKey(root)));
+    await changed(root);
+  };
+  const send = (row: Review, note: Omit<Note, "state"> & { state: Result["state"] }) =>
+    promise(
+      ctx.session.synthetic({
+        sessionID: row.sessionID,
+        id: row.notice,
+        description: note.description,
+        text: note.text,
+        metadata: { source: "workflow", state: note.state, formID: row.formID, callID: row.callID },
+        ...(note.resume === false && { resume: false }),
+      }),
+    );
+
+  return { read, save, remove, send };
+}
+
+function instruction(row: Result, marker: ReviewMarker | undefined) {
+  if (row.state === "delayed") return "Do not repeat immediately. Reassess on a later useful turn.";
+  if (row.interrupted || row.state === "dismissed" || marker)
+    return "Do not repeat automatically. Wait for the user to return before a fresh review.";
+  return "A fresh Run this or Drive this is required.";
+}
+
+export function reviewStatus(row: Review | undefined, marker: ReviewMarker | undefined) {
+  if (!row || row.state === "approved" || row.state === "superseded") return;
+  if (row.state === "starting") return marker && "Workflow approval delivery is uncertain. Do not start or retry.";
+  if (row.state === "pending") return "Workflow review pending. This proposal is not approved.";
+  if (!marker && (row.state === "interrupted" || row.state === "withdrawn")) return;
+  const problem = row.delivery === "admitted" || row.delivery === "silent" ? "" : ` Notice delivery: ${row.delivery}.`;
+  return `Last workflow review: ${row.state}${row.interrupted ? " (interrupted)" : ""}. No start confirmed.${problem} ${instruction(row, marker)}`;
+}

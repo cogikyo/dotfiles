@@ -32,7 +32,7 @@ export default Plugin.define({
     });
 
     const store = live(context);
-    const restoreDelay = attachDelay(context);
+    const restore = attachForms(context);
     const session = () => {
       const route = context.ui.router.current();
       return route.type === "session" ? route.sessionID : undefined;
@@ -62,7 +62,7 @@ export default Plugin.define({
     }));
 
     return () => {
-      restoreDelay();
+      restore();
       store.dispose();
     };
   },
@@ -105,9 +105,10 @@ function frame(context: Plugin.Context, flow: Workflow, room: Room) {
 }
 
 type Reply = Plugin.Context["data"]["session"]["form"]["reply"];
+type Cancel = Plugin.Context["data"]["session"]["form"]["cancel"];
 type Listed = NonNullable<ReturnType<Plugin.Context["data"]["session"]["form"]["list"]>>[number];
 
-function offersDelay(listed: Listed | undefined, target: string) {
+function offers(listed: Listed | undefined, target: string) {
   return (
     listed?.metadata?.kind === "workflow" &&
     listed.fields.some(
@@ -152,15 +153,22 @@ async function promptDelay(
   return encoded;
 }
 
-function attachDelay(context: Plugin.Context) {
-  const forms = context.data.session.form as { reply?: Reply };
+function attachForms(context: Plugin.Context) {
+  const forms = context.data.session.form as { reply?: Reply; cancel?: Cancel };
   const native = forms?.reply;
-  if (typeof native !== "function") return () => {};
+  const cancel = forms?.cancel;
+  if (typeof native !== "function" || typeof cancel !== "function") return () => {};
+  const dismiss: Cancel = (input, ref) => {
+    const target = `dismiss:${input.formID}`;
+    const listed = context.data.session.form.list(input.sessionID, ref)?.find((item) => item.id === input.formID);
+    if (input.message !== undefined || !offers(listed, target)) return cancel.call(forms, input, ref);
+    return native.call(forms, { sessionID: input.sessionID, formID: input.formID, answer: { q0: target } }, ref);
+  };
   const active = new Set<string>();
   const wrapped: Reply = async (input, ref) => {
     const target = `delay:${input.formID}`;
     const listed = context.data.session.form.list(input.sessionID, ref)?.find((item) => item.id === input.formID);
-    if (!offersDelay(listed, target) || Object.keys(input.answer).length !== 1 || input.answer.q0 !== target)
+    if (!offers(listed, target) || Object.keys(input.answer).length !== 1 || input.answer.q0 !== target)
       return native.call(forms, input, ref);
     if (active.has(input.formID)) return;
     active.add(input.formID);
@@ -175,7 +183,9 @@ function attachDelay(context: Plugin.Context) {
     }
   };
   forms.reply = wrapped;
+  forms.cancel = dismiss;
   return () => {
     if (forms.reply === wrapped) forms.reply = native;
+    if (forms.cancel === dismiss) forms.cancel = cancel;
   };
 }

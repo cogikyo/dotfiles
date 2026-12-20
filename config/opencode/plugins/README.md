@@ -1938,19 +1938,41 @@ Each non-run action grants no execution:
 - **Double-check** (`recheck:<id>`) resumes the root to recheck relevant repo, deploy and model state, then propose a fresh full fence.
 - **Delay** (`delay:<id>` or compact `{"delay":"<id>","reason":"…"}`) records a non-waking note (`resume: false`), leaves chat open with no timer or immediate repeat, and lets later useful turns reassess before proposing again.
   - In the TUI, `workflow/tui.ts` opens an optional reason prompt on `delay:<id>`; Enter empty delays without a reason, typed text sends the compact JSON payload, and Esc returns to the form.
-- **Dismiss** (`dismiss:<id>`) and user Esc record a non-waking dismissal (`resume: false`) without waking the session and stop automatic re-offers unless the user returns.
+- **Dismiss** (`dismiss:<id>`) records a non-waking dismissal and stops automatic re-offers unless the user returns.
+  - Esc on the TUI form sends the same answer. An unmarked host cancellation does not mean Dismiss.
 - Custom answers and Lab seat edits request changes (`revise`) and wake the root to propose the full replacement for a fresh Run.
 
-`workflow/consent.ts` keeps the offer in memory and verifies the completed local tool call (`input` and `metadata`), the native form and the recorded answer.
+`workflow/consent.ts` saves the latest review in plugin KV `review/<root>` before exposing the form.
+The review is separate from approved progress. `workflow({})` shows its status even when no workflow is stored.
+After a plugin update, the server keeps the original form only if it is still pending in the same directory and workspace and matches the saved review, eligible root, completed local tool call, fence and base workflow.
+It never rebuilds a review from history or opens a replacement form.
+
 The tool and form carry the same `workflow` object: form ID, base revision (0 if absent), proposal card and exact delegated seats.
-Only a matching `run:<id>` or `drive:<id>` for the current offer applies its captured source (and optional temporary workflow Drive for `drive:<id>`) under the root edit lock after rechecking subagents and models.
+Only a live `run:<id>` or `drive:<id>` reply that matches the recorded answer applies the captured source under the root edit lock after rechecking subagents and models.
+If delivery stops mid-start, recovery checks the original approval notice in the inbox or history and never sends the start again.
+Without that receipt it rolls back the unconfirmed revision. If the receipt cannot be checked, the server withholds the revision.
+Turning Drive off revokes temporary Drive on both the staged revision and the revision a rollback could restore.
+
+If the host loses the form, closes an idle location, runs `/reload` or records a start reply while the listener is gone, the review is **interrupted**.
+Ask for a fresh review to start. Recovery does not wake the root or repeat the offer.
+It records verified non-start choices without resuming the session, so ask to continue after an interrupted Double-check or change request.
+If a turn is running or input is queued, recovery saves the outcome without adding a notice to the inbox.
+
+The TUI and Lab read `workflow.reviews({ rootIDs })` separately from approved progress.
+For up to 100 roots, `reviews` returns the root, status, form ID and ID of the message with the fence.
+**Interrupted** covers interrupted or withdrawn reviews. **Unconfirmed** means a start has no verified approval receipt. Do not retry it.
+During a session hold, an interrupted review stays visible without an inbox notice.
+The server omits other outcomes, superseded offers and closed sessions.
+A missing marker says nothing about approval or whether a form is open.
+
 [Mail](#mail) waits for the offer to settle. A receipt or conflict warning cannot withdraw or accept it.
 If routine mail was already in flight, the server waits for idle and an empty host inbox and checks the form, answer, proposal and seats again before starting.
-If an unrelated change blocks a verified start, nothing starts, no temporary Drive is granted, and a `blocked` note reports that the approval is spent.
-Verified non-run answers (`recheck`, `delay`, `dismiss`, `revise`) and user Esc wait for any active turn to finish and still record the user's intent unless superseded by user input or a newer proposal.
+If the approved seats are unavailable, nothing starts, no temporary Drive is granted, and a `blocked` note reports that the approval is spent.
+The server records verified non-run answers (`recheck`, `delay`, `dismiss`, `revise`) and user Esc before waiting for an active turn to finish.
+Routine mail cannot replace a review while that answer settles.
 A new user message or replacement proposal invalidates the offer silently so the root can propose a replacement even before the turn ends.
 An unrelated interruption before an answer (failed or interrupted execution, compaction or a stored workflow change) withdraws an open offer with a non-waking `withdrawn` note rather than implying dismissal.
-Session closure, move, deletion, revert or location shutdown/reload invalidates the offer silently.
+Session closure, move, deletion, revert or a session hold invalidates the offer silently.
 
 `workflow/server.ts` stores one workflow per root session in plugin KV `flow/<root>`: fence source, revision, approval ID, optional temporary Drive grant, step marks, checklist ticks, repair rounds, child links, and the revision diff.
 The approval notice and `workflow({})` show root context, headroom to the model's `ladder(model).target` compact scale, and unfinished steps × 18K as a rough cost.
@@ -1988,8 +2010,9 @@ From `config/opencode`, run `bun plugins/workflow/preview.ts [file] --width N` t
 Files under `workflow/` divide the work by role:
 
 - `server.ts` owns storage and the tool; `state.ts` owns revisions, marks, ticks, and repair rules.
+- `consent.ts` verifies and settles offers; `review.ts` stores review identity, outcomes and notice receipts.
 - `parse.ts` reads fences and dependencies; `progress.ts` derives step phases from child state.
-- `rpc.ts` defines state, link, `summaries`, `parse`, `detail`, `drives`, `revokeDrive`, and change events; `live.ts` keeps the TUI state current.
+- `rpc.ts` defines state, link, `summaries`, `reviews`, `parse`, `detail`, `drives`, `revokeDrive`, and change events; `live.ts` keeps the TUI state current.
 - `summary.ts` builds what ganglia carries to lab.cogikyo.com: per-root summaries, deferring any past the reply cap, and cards.
   - `parse` turns message texts into fence cards; `detail` returns the stored workflow as a card with phases and ticks.
   - Card and page byte caps count Go's JSON escaping, so ganglia and lab measure the same size.
