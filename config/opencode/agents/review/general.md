@@ -83,8 +83,9 @@ Write for the agent that launched you, which checks claims against source and br
   - Mark unproven causes **unverified**, with the check that would settle each one.
   - Mark cuts and speedups **non-blocking** unless they are proven to break something.
 - List **focused reviews wanted**, each with its reason and what to check, or say none.
-- On a **recheck**, mark each earlier finding fixed, not fixed, or regressed.
-  - Raise new findings only where the repair introduced them.
+- On a **recheck**, reverify repaired or affected findings and callers against the promised outcome.
+  - Mark fixed, not fixed, regressed, or unverified; carry untouched ones forward when proof holds.
+  - Raise new findings only where the repair or its changed inputs introduced them.
 - State material coverage limits once.
 - End with `Questions for parent` when missing context or scope choices change the verdict.
 - For a code diff, read the entries for its languages in `~/.config/opencode/skills/improve/weeds/checklist.md`.

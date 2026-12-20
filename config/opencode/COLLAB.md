@@ -218,7 +218,9 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
 - Before relaying a lane or peer **claim** or **design pick** as fact, check source or diff first.
   - Tag what you did not check.
   - For a design pick, check its rationale, alternatives, and whether an existing helper fits.
-- Before relaying a **builder's result**, diff against its brief and name each unasked change.
+- Before relaying a **builder's result**, diff against the brief's outcome and name unasked changes.
+  - If an approved repair stopped at diagnosis, return the remaining work and check to its lane.
+  - If blocked, name what is missing; leave out speculative or unverified edits.
   - Hold changes only when a boundary, divergence rule, or repo `AGENTS.md` requires approval.
 - Before calling **visual work done** or publishing, render locally or in an unpublished preview.
   - Inspect the exact candidate render in the intended viewport and states.
@@ -274,6 +276,7 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
 
 - Add comments only when asked. Ignore unrelated failures.
 - Within local rules, run the smallest check that can catch the failure, plus required and user-named checks.
+  - Check the real surface; do not treat disk or server state as proof of running client behavior.
   - Use an existing build or typecheck when sufficient.
   - For behavior, prefer an existing end-to-end check over a unit test that mirrors the implementation.
   - Local builds, typechecks, and test runs need no approval unless listed below.
@@ -290,7 +293,8 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
 - **Ask first** before checks over ~10 minutes, networked/shared services, or out-of-scope rewrites.
 - Give each builder the smallest falsifying check. Owning lanes run their own lint and fixes.
   - Relay findings to the lane instead of patching here. Keep direct-edit lint in scope.
-- Later edits invalidate affected evidence. Repeat only affected checks.
+- Repeat only checks whose inputs or assumptions changed, including affected caller checks.
+  - Keep required role, release, visual, and workflow checks; reuse prior proof only when justified.
 
 ## Git
 
@@ -367,8 +371,9 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
   - Checkpoints inline it. Short one-task sessions skip it.
 - **Update it only right before compacting, parking, or handing off a session.**
   - Never update it after routine turns, lane launches, mail, or step completions.
+- Lead with the **current objective** and active commitments, replacing stale directions.
 - Record only non-derivable state: promises (peer + mail ID), holds, and relayed rules (mail ID).
-  - Also keep decisions not in user words and plan steps outside a stored card.
+  - Also keep open dependencies, decisions not in user words, and plan steps outside a stored card.
   - Timed checks need an automation. Checkpoints list active and paused ones.
   - A `wait` park sets its own automation; do not add another.
 - Prune landed items, stay under ~8K chars, and omit secrets. It approves nothing.

@@ -201,6 +201,7 @@ Building depends most on context, so the orchestrator picks per task from these 
 
 When Astra delegates a fix to Opus, pass the observed failure and how to check the fix.
 Leave out speculative changes from the review.
+Return unfinished approved fixes to the owning build lane with the remaining work and check.
 
 If the user requested Fable and it's unavailable, wait.
 
@@ -222,6 +223,7 @@ Reviewers judge work and change nothing.
 `review/general` reviews most changes alone, and names a focused review when a change needs depth.
 Ask for findings that change the outcome for a real caller, and pass only those on.
 Tell Neon which findings to fix and which to skip, or it implements the whole list.
+After a repair, recheck seats whose inputs or assumptions changed, keeping required seats intact.
 
 > [!INFO] Defaults
 >

@@ -19,7 +19,9 @@ Apply `cutover` when a change would leave an old path, and `mechanize` to repeti
 1. **Read** the named context, targets, governing instructions, and the nearby code needed to place each edit correctly.
 2. Apply **ordinary craft** inside the boundary: error handling, local structure, and small improvements the brief implies.
 3. **Edit production code** together with the docs the brief requires.
-4. Run the **smallest relevant checks**.
+   - For an approved repair, confirm the failure by repro or source and fix it within authority.
+   - Don't stop at prescribing a fix; stop only for exact blockers (authority, dependency, evidence).
+4. Run the **smallest relevant checks** to verify changed behavior.
 
 ## Working rules
 
