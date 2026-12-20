@@ -4,6 +4,7 @@ import { Effect } from "effect";
 import path from "node:path";
 import { createEffect, createMemo, createSignal, Match, onCleanup, Switch, untrack, type JSX } from "solid-js";
 import { spinner } from "../context/section.tsx";
+import { live as liveMail } from "../mail/live.ts";
 import { envelope, mailable } from "../mail/mail.ts";
 import { api } from "../mail/rpc.ts";
 import { colors, pressure, roles } from "../statusline/palette.ts";
@@ -101,19 +102,13 @@ export const attention = (context: Context, sessionID: string) => lead(requests(
 export type Mailed = (sessionID: string) => boolean;
 
 export function inbox(context: Context): Mailed {
-  const [parked, setParked] = createSignal<ReadonlySet<string>>(new Set());
-  const load = () =>
+  const waiting = liveMail(context, (signal) =>
     context.client
       .rpc(api)
-      .parked({})
-      .then((ids) => setParked(new Set(ids)))
-      .catch(() => undefined);
-  void load();
-  const offs = (
-    ["session.inbox.enqueued", "session.inbox.delivered", "session.inbox.cancelled", "server.connected"] as const
-  ).map((type) => context.data.on(type, () => void load()));
-  onCleanup(() => offs.forEach((off) => off()));
-  return (sessionID) => parked().has(sessionID);
+      .parked({}, { location: context.location, signal })
+      .then((ids) => new Set(ids)),
+  );
+  return (sessionID) => waiting()?.has(sessionID) ?? false;
 }
 
 export type Limited = (sessionID: string) => boolean;

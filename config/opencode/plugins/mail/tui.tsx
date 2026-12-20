@@ -1,96 +1,110 @@
 import type { RGBA } from "@opentui/core";
 import { Plugin } from "@opencode/plugin/tui";
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { hover, Section, spinner } from "../context/section.tsx";
+import { formKind } from "../sessions/pending.ts";
 import { attention, requestMarks, timeAgo } from "../sessions/rows.tsx";
 import { tag } from "../sessions/tags.ts";
 import { colors } from "../statusline/palette.ts";
-import { envelope, glyphs, type Ledger, open, type Open, plain, read } from "./mail.ts";
+import { live } from "./live.ts";
+import { envelope, glyphs, type Ledger, mailable, open, type Open, plain } from "./mail.ts";
 import { api } from "./rpc.ts";
 
 type Context = Plugin.Context;
-type Peer = { id: string; name: string; items: Open[] };
+type Item = Open & { uncertain: boolean };
+type Peer = { id: string; name: string; items: Item[] };
 
 const idle = "\u{f03e6}";
-const SETTLE_MS = 300;
-const watched = [
-  "session.inbox.enqueued",
-  "session.inbox.delivered",
-  "session.inbox.cancelled",
-  "session.deleted",
-  "server.connected",
-] as const;
 
-function group(items: readonly Open[]): Peer[] {
+function group(ledger: Ledger): Peer[] {
+  const uncertain = new Set(
+    [...ledger.received, ...ledger.sent].filter((letter) => letter.status === "ambiguous").map(({ mail }) => mail.id),
+  );
   const found = new Map<string, Peer>();
-  for (const item of items) {
-    const peer = found.get(item.peer) ?? { id: item.peer, name: item.name, items: [] };
-    peer.items.push(item);
-    found.set(item.peer, peer);
+  for (const item of open(ledger)) {
+    const id = item.mail.automation?.id ?? item.peer;
+    const peer = found.get(id) ?? { id, name: item.name, items: [] };
+    peer.items.push({ ...item, uncertain: uncertain.has(item.mail.id) });
+    found.set(id, peer);
   }
   return [...found.values()];
 }
 
-function Sidebar(props: { context: Context; sessionID: string; pulse: () => number }) {
-  const data = () => props.context.data.session;
-  const root = createMemo(() => (data().get(props.sessionID)?.parentID === undefined ? props.sessionID : undefined));
-  const [ledger, setLedger] = createSignal<Ledger>({ received: [], sent: [], unreachable: [] });
-  let busy = false;
-  let again = false;
-  const load = async () => {
-    const id = root();
-    if (!id) return setLedger({ received: [], sent: [], unreachable: [] });
-    if (busy) return void (again = true);
-    busy = true;
-    const directory = data().get(id)?.location.directory;
-    try {
-      const next = await props.context.client
-        .rpc(api)
-        .ledger({ sessionID: id }, directory ? { location: { directory } } : undefined);
-      if (root() === id) setLedger(next);
-    } catch {
-      return;
-    } finally {
-      busy = false;
-      if (again) {
-        again = false;
-        void load();
-      }
-    }
-  };
-  createEffect(() => {
-    root();
-    void load();
+function sidebar(context: Context, props: { sessionID: string }) {
+  const data = context.data.session;
+  const ledger = live(context, (signal) => {
+    const root = data.get(props.sessionID);
+    if (!root || root.parentID || tag(root.title)?.flags.includes("refusals")) return;
+    return context.client.rpc(api).ledger({ sessionID: root.id }, { location: root.location, signal });
   });
-  createEffect(() => {
-    props.pulse();
-    void load();
+  const list = createMemo(() => {
+    const current = ledger();
+    return current ? group(current) : [];
   });
-
-  const list = createMemo(() => group(open(ledger())));
-  const unread = () =>
-    list().reduce((count, peer) => count + peer.items.filter((item) => item.state === "unread").length, 0);
-  const frame = spinner(createMemo(() => list().some((peer) => data().status(peer.id) === "running")));
+  const detail = createMemo(() => {
+    const unread = list().flatMap((peer) => peer.items.filter((item) => item.state === "unread"));
+    const urgent = unread.filter((item) => item.mail.urgent).length;
+    if (!unread.length) return String(list().length);
+    return `${unread.length} unread${urgent ? ` · ${urgent} urgent` : ""}`;
+  });
+  const frame = spinner(createMemo(() => list().some((peer) => data.status(peer.id) === "running")));
 
   return (
     <Show when={list().length}>
-      <Section context={props.context} title="Mail" detail={unread() ? `${unread()} unread` : String(list().length)}>
-        <For each={list()}>{(peer) => <Group context={props.context} peer={peer} frame={frame()} />}</For>
+      <Section context={context} title="Mail" detail={detail()}>
+        <For each={list()}>{(peer) => <Group context={context} peer={peer} frame={frame()} />}</For>
       </Section>
+    </Show>
+  );
+}
+
+function warning(context: Context, props: { sessionID: string }) {
+  const data = context.data.session;
+  const conflict = live(context, (signal) => {
+    if (context.keymap.mode.current() !== "form") return;
+    const route = context.ui.router.current();
+    if (route.type !== "session" || route.sessionID !== props.sessionID) return;
+    const root = data.get(props.sessionID);
+    if (!root || !mailable(root)) return;
+    const first = data.form.list(root.id)?.[0];
+    if (
+      !first ||
+      first.sessionID !== root.id ||
+      (first.location && first.location.directory !== root.location.directory)
+    )
+      return;
+    const kind = formKind(first);
+    if (kind === "question" || kind === "permission") return;
+    const formID = first.id;
+    return context.client
+      .rpc(api)
+      .status({ rootIDs: [root.id] }, { location: root.location, signal })
+      .then(
+        ({ counts, conflicts }) =>
+          counts.some((row) => row.sessionID === root.id && row.urgent > 0) &&
+          conflicts.some((row) => row.sessionID === root.id && row.formID === formID),
+      );
+  });
+  return (
+    <Show when={conflict()}>
+      <box paddingLeft={3} flexShrink={0}>
+        <text fg={colors.yellow}>Urgent mail may conflict with this decision.</text>
+      </box>
     </Show>
   );
 }
 
 function Group(props: { context: Context; peer: Peer; frame: string }) {
   const theme = () => props.context.theme.text;
-  const session = () => props.context.data.session.get(props.peer.id);
+  const notice = () => props.peer.items[0].mail.automation;
+  const session = () => (notice() ? undefined : props.context.data.session.get(props.peer.id));
   const name = () => {
     const found = session();
     return found ? plain(found) : props.peer.name;
   };
   const closed = () => !!tag(session()?.title)?.state;
-  const state = () => attention(props.context, props.peer.id);
-  const running = () => props.context.data.session.status(props.peer.id) === "running";
+  const state = () => !notice() && attention(props.context, props.peer.id);
+  const running = () => !notice() && props.context.data.session.status(props.peer.id) === "running";
   const icon = () => {
     const kind = state();
     if (kind) return requestMarks[kind].glyph;
@@ -101,9 +115,17 @@ function Group(props: { context: Context; peer: Peer; frame: string }) {
     return running() ? colors.green : theme().muted;
   };
   const go = () => props.context.ui.router.navigate({ type: "session", sessionID: props.peer.id });
-  const look = (item: Open) => {
+  const look = (item: Item) => {
     const glyph = glyphs[item.mail.kind];
     const urgent = item.mail.urgent ? colors.red : undefined;
+    if (item.uncertain) {
+      return {
+        icon: `  ${item.state === "waiting" ? "→ " : ""}${glyph}`,
+        tone: urgent ?? colors.pink,
+        detail: "Delivery?",
+        mark: colors.yellow,
+      };
+    }
     switch (item.state) {
       case "unread":
         return { icon: `  ${glyph}`, tone: urgent ?? colors.pink, detail: timeAgo(item.mail.sent) };
@@ -124,10 +146,12 @@ function Group(props: { context: Context; peer: Peer; frame: string }) {
         tone={tone()}
         text={name()}
         ink={closed() ? theme().muted : theme().base}
-        onClick={go}
+        onClick={notice() ? undefined : go}
       />
       <For each={props.peer.items}>
-        {(item) => <Line context={props.context} text={item.mail.subject} onClick={go} {...look(item)} />}
+        {(item) => (
+          <Line context={props.context} text={item.mail.subject} onClick={notice() ? undefined : go} {...look(item)} />
+        )}
       </For>
     </box>
   );
@@ -141,7 +165,7 @@ function Line(props: {
   ink?: RGBA;
   detail?: string;
   mark?: RGBA;
-  onClick: () => void;
+  onClick?: () => void;
 }) {
   const [hovered, setHovered] = createSignal(false);
   const [room, setRoom] = createSignal<number>();
@@ -154,8 +178,8 @@ function Line(props: {
   return (
     <box
       flexDirection="row"
-      onMouseUp={() => props.onClick()}
-      onMouseOver={() => setHovered(true)}
+      onMouseUp={() => props.onClick?.()}
+      onMouseOver={() => setHovered(!!props.onClick)}
       onMouseOut={() => setHovered(false)}
     >
       <text fg={props.tone} wrapMode="none" flexShrink={0}>{`${props.icon} `}</text>
@@ -181,25 +205,13 @@ function Line(props: {
 export default Plugin.define({
   id: "mail",
   setup(context) {
-    const [pulse, setPulse] = createSignal(0);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const bump = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => setPulse((count) => count + 1), SETTLE_MS);
-    };
-    const offs = [
-      ...watched.map((type) => context.data.on(type, bump)),
-      context.data.on("session.tool.success", (event) => {
-        if (read(event.data.metadata)) bump();
-      }),
-    ];
     context.ui.slot({
       append: "sidebar.content",
-      render: (props) => <Sidebar context={context} sessionID={props.sessionID} pulse={pulse} />,
+      render: (props) => sidebar(context, props),
     });
-    return () => {
-      clearTimeout(timer);
-      offs.forEach((off) => off());
-    };
+    context.ui.slot({
+      append: "session.composer.top",
+      render: (props) => warning(context, props),
+    });
   },
 });
