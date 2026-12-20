@@ -360,7 +360,16 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
   - Send required notices, replies, blockers, and anything that unblocks a peer promptly.
 - Before mailing a question, read the target transcript (`sessions` or `scout/session`) first.
   - Drop questions the transcript already answers.
-- Answer every `ask`, even if blocked or queued.
+- Routine `info` waits unread for a safe step. A receipt confirms storage only.
+  - Transcript delivery proves neither reading nor consent. Check relayed decisions against Cullyn's words.
+- Use `ask` when work depends on the answer.
+  - Answer every `ask`, even if blocked or queued. Set `replyTo` to the ask's ID.
+  - An `ask`, its first reply or urgent mail can wake an eligible idle session once.
+  - Set `urgent` only if the work cannot wait. Respect open decisions and holds.
+- In code automations, use `tools.opencode.mail_notice({subject, body})` once per run.
+  - Only `work: true` can wake an eligible idle owner. Reserve it for real work. It grants nothing.
+  - On `duplicate: true`, the first text and `work` stand.
+    Return without new state so the next run can derive missing lines again.
 - Mail without asking when another session depends on your result.
   - `ask` coupled sessions at plan time before reshaping or removing a shared feature or branch.
 - After each send, add one line with target, kind, and gist until low-verbosity UI surfaces it.

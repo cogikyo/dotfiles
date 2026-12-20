@@ -203,7 +203,7 @@ const ModelOutput = Schema.Struct({ sessionID: Schema.String, model: Schema.Stri
 
 const modelDescription = [
   "Switch a top-level session's stored model, validated against available models.",
-  "Starts no turn; send mail to wake the session. Refuses child sessions and other sessions flagged REFUSALS.",
+  "Starts no turn. Routine mail waits for the next step. Refuses child sessions and other sessions flagged REFUSALS.",
   "Only top-level sessions can call it.",
 ].join(" ");
 

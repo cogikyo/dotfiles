@@ -107,58 +107,62 @@ Their one-shots also need `model`.
 
 `mail/server.ts` exposes `mail` with `to`, required `kind` (`info` or `ask`), `subject`, `body`, and optional `replyTo`, `completed` and `urgent` for cross-session handoffs, including across directories.
 `to` accepts a top-level session ID or an exact title with its tag stripped; missing or ambiguous title matches fail and list up to eight close matches when available.
-`replyTo` must name a mail message this session received from the target; a follow-up to the caller's own sent mail is a new send without `replyTo`.
+`replyTo` must name a delivered letter from the target; a follow-up to the caller's own sent mail is a new send without `replyTo`.
 Subjects are single lines of at most 80 characters, and bodies are plain text of at most 4000 characters.
-Callers and targets must be open, non-`REFUSALS`, top-level sessions, as defined by `mailable()` in `mail/mail.ts`.
+Callers and targets must be open, non-`REFUSALS`, top-level sessions.
 Title matching uses the same rule; self and missing targets are refused.
-Mail comes from the sending session's agent and carries no approval on its own; a relayed user decision counts as the user's answer.
-This trust is a prompt rule; the plugin checks no authority.
+Mail comes from another agent. Check a relayed decision against Cullyn's original words.
 `info` expects no reply except a verified [Park completion](#parking), and acknowledgment-only replies are forbidden.
 `ask` expects a `mail` reply with `replyTo`, even when the answer is that the agent can't act or is waiting on the user.
-`urgent` is independent of `kind`.
-The tool description also asks senders to check what the target already knows or has pending, to send no receipt-only mail, and to settle a shared instruction before fanning it out.
+Set `urgent` on either kind only when the work cannot wait for what blocks the target.
+Check what the target already knows or has pending and settle a shared instruction before fanning it out.
 
-Before admission, the server reads the target's `session_v2` row by ID for `directory` and `workspace_id`, because the plugin `session.get` response omits `location.workspaceID`.
-A target with no workspace is server-local: if its directory is missing or not a directory, the send fails with the path and "not queued".
-Workspace-backed targets get no location check.
-Targets whose row is missing or whose row directory differs from the `session.get` location get neither the check nor the replacement hint below.
-The check covers admission only; a directory can disappear later, and an existing one does not prove the target will run.
+For a target without a workspace, the server checks that its directory exists at admission and again before delivery.
 
 Refusing a closed top-level target names a possible replacement when the send has no `replyTo` and exactly one newer mailable top-level session, other than the caller, has the same stripped title, directory, and workspace.
 Closed `REFUSALS` targets and archived or research targets get no hint.
 The hint routes nothing; the sender checks that session's handoff and retries with its ID.
 
-A successful send returns `Queued … delivery unconfirmed` with the mail ID; the host has admitted the mail to the target's inbox, and a later drain can still fail.
-Sending mail immediately attempts to wake an idle target; a running target gets it at its next step, without interrupting a long tool.
-At setup and every 10 seconds, a backstop sweep attempts wakes for mail parked at least 10 seconds.
-A dismissed question or permission prompt can leave a stale execution claim; the server gives the local `session.wait` probe one second and skips the wake unless it succeeds.
-A staged revert blocks the wake, as does a failed last turn that ended after the mail parked.
-An in-memory `waking` set prevents duplicate wakes in the service process; cross-process races are accepted because one service process hosts the sessions.
+`Received` and the mail ID confirm storage in the receipt database beside the host database (`.mail.db`).
+Mail stays unread until the server can match it to a message in the recipient's transcript.
+Delivery proves neither reading nor consent. An ambiguous delivery stays unresolved rather than risking a second wake.
 
-Parked mail of either kind withdraws a `question` popup after 5 minutes, and urgent mail withdraws it after 5 seconds, checked every 2 seconds, unless the session's last typing report is less than 5 minutes old, even for urgent mail.
-The same mail-age rules set permission prompts aside by rejecting them with feedback, never approving them.
-The host rejects the session's whole pending permission batch, including `terminal` requests.
-Terminal popups and permission prompts have no other exemption; open Kitty windows and child sessions' prompts and popups are untouched.
-`patience` and `poll` in `mail/store.ts` own these timings.
+Keep the receipt database across a plugin rollback.
+After reactivation, `mail/archive.ts` uses the `trail` table to track mail sent or received by the old plugin after cutover, including replies to earlier asks.
+If a check reports `mail: checking legacy history; retry after the next sweep`, retry the check after the sweep. Large histories can take several sweeps.
+
+Routine `info` waits for a safe model step without starting a turn.
+An `ask`, the first reply to a delivered, still-owed `ask`, or urgent mail can wake an eligible idle session once.
+The server rechecks eligibility on events and in a sweep at setup and every 10 seconds. Age never promotes a letter.
+If compaction drops delivered mail before an assistant response, a later safe step can restate it once with the original message ID, without a new wake or authority.
+
+Mail never interrupts a tool, dismisses a form or answers a permission prompt, including `terminal`.
+Delivery waits through decision handoffs, open forms, permissions, compaction, staged reverts and [session holds](#parking).
+Open question cards and undelivered answers block a wake, as do competing input, an execution claim or a failed or interrupted last turn.
+Only the matching [Park completion](#parking) can release a deliberate park by mail.
+The local model can warn of a possible conflict with a decision. It cannot change routing, wake a session or decide for Cullyn.
+
+Code automations can save one notice per run for their own session with `tools.opencode.mail_notice({subject, body})`.
+Notices are quiet even with `alert` or `!` in the text.
+Add `work: true` only for real work that warrants waking an eligible idle owner once.
+Neither form requests a reply, grants authority, supplies Park proof or releases a wait.
+On `duplicate: true`, the first text and `work` setting stand. Return without new state so the next run can derive missing lines again.
 
 `mail/tui.tsx` shows only open items: unread mail here, an ask owed, mail waiting in the target, or a sent ask with no reply yet.
 Delivered info and answered asks leave the sidebar.
-An answer counts when its `from` and `to` reverse the ask's endpoints and its `replyTo` names that ask or a later ask from the same sender, since one reply often answers a run of asks.
+An answer reverses the ask's endpoints and names that ask in `replyTo`. Only legacy history allows a later ask to cover an earlier one.
 Owed asks and delivered sent asks also leave when the peer is closed, `REFUSALS`, or deleted.
 The section hides when nothing is open.
 Incoming rows show the kind glyph and age; sent rows have a closed envelope while waiting in the target and an open envelope while awaiting an ask's reply.
 Urgent incoming glyphs and waiting sent envelopes are red; Byline mail bars show urgent glyphs in red and start their right side with `urgent`.
-Rows open the peer session when clicked.
-The sidebar refreshes on inbox enqueue, delivery, and cancellation, `session.deleted`, `server.connected`, and successful `mail` calls, debounced by 300 ms.
+Peer rows open the peer session when clicked.
+`mail/live.ts` refreshes on mail, inbox and session changes, debounced by 300 ms.
 
-`mail/rpc.ts` exposes `ledger`, `parked`, and `field`; `mail/store.ts` reads the OpenCode DB read-only because the TUI initially loads only the newest 20 messages per session.
-The question plugin reads this parked-mail store for its withdrawal check.
+`mail/rpc.ts` exposes `ledger`, `parked` and `status` (unread and urgent counts and possible conflicts by form ID).
+Mail views in the TUI and Lab are read-only. Viewing mail does not consume it, and no external route can send mail or trigger a mail wake.
+`mail/store.ts` reads the host database read-only.
 The queries depend on host tables `session_v2`, `session_message`, `session_part`, and `session_inbox`, including their JSON message and metadata shapes; review these after host updates.
-`field` takes up to 100 root IDs and a time, and counts mail delivered between those roots in the 7 days ending at that time, including the end time.
-For each pair it returns counts and latest times in each direction and the number of UTC dates with mail in both directions, capped at 400 pairs with a `truncated` flag.
-It drops closed, archived, hidden, automation, and tagged-state roots, and returns no mail text, kinds, or titles.
 Received history is filtered by `to` and sent history by `from`, so forks do not inherit a parent's mail.
-This plugin has no key or separate state file.
 See [Byline](#byline) for transcript boxes and [Hyprd](#hyprd) for desktop notices.
 
 ## Question
@@ -206,7 +210,7 @@ If Cullyn sets a card aside, don't ask again unless he raises it.
 `question/server.ts` wraps the built-in `question` tool to store one queued form per session and return at once.
 It queues only calls in the process-global set in `question/asked.ts`, which its `execute.before` hook fills for every call OpenCode runs, [agy](#agy)'s bridged calls included.
 The agent then writes its full reply as final text and ends the turn.
-An `experimental.idle` hook opens the real form below that reply, raced against the [Mail](#mail) parked-mail deadline.
+An `experimental.idle` hook opens the real form below that reply. [Mail](#mail) waits for the form to settle.
 Each question gives enough context to answer later; the reply above the form carries the explanation.
 A call with more than 2 questions fails with `Ask at most 2 questions per turn` unless the session's context since its last compaction shows `recommended` loaded, through a completed skill tool call, a skill message, or a user skill attachment.
 A refused call leaves the queued set, so it never opens a form.
@@ -228,18 +232,17 @@ At that boundary the session follows **Standby** in [COLLAB.md](../COLLAB.md#tur
 The hook admits one internal correction with `resume: false`: the runner reads it before going idle, without a separate wake.
 A new user message or user answer allows another check, even within the same execution; an automation prompt does not.
 An answer does not settle a workflow step.
+After compaction, the next eligible step restates open cards in the session's subtree without waking it.
+Restated cards, automation notices and routine `info` delivered at a step without `replyTo` do not by themselves trigger an `Ask check`.
+Independent work, outstanding decisions and matching deadlines still count.
 Dismissals and `Keep open` protect the held decision without parking the session or suppressing later checks for independent work or a matching deadline.
 A pending [Publish](#publish) offer protects the decision the same way while its call is the response's last tool, and so does its **Not now**.
 If the handoff still looks unresolved after the correction, the plugin logs a warning instead of retrying.
 
 ### Legacy form outcomes
 
-`question/tui.ts` reports keypresses and pastes in a focused question form through `question.typed` RPC, at most once a second per session.
-The server's typing hold uses `store.patience.normal`, survives hot reloads in process-global state, and clears when the form settles.
-
 Answers resume the session as the next message and remain visible in the transcript.
 Dismissal does not resume it; the user can answer in chat.
-Mail withdrawal applies only while the session is mailable and resumes it with instructions to read the mail first.
 Interrupts and errors clear the stored form so it cannot open later.
 The `terminal` tool's popup stays synchronous.
 
@@ -1073,7 +1076,8 @@ Root turns skip completion notices when no user message started the turn and all
 User turns, turns woken by failed or cancelled lanes, and turns woken only by other notices still send completion notices.
 Root turns also skip the completion notice while a question or permission in the session's family is still waiting.
 Titles and details use the first line containing a letter or digit, skipping Markdown rules such as `---`.
-Mail sends a `lane` notice whose title is the recipient and whose detail is the mail-kind glyph, sender, and subject, unless the target is displayed and focused.
+Enqueuing mail in the host inbox sends a `lane` notice unless the target is displayed and focused.
+The title is the recipient and the detail is the mail-kind glyph, sender, and subject. Saving a receipt alone sends no desktop notice.
 Only TUIs with both Kitty pane identifiers claim `$XDG_RUNTIME_DIR/opencode-mail/<mailID>` with an exclusive file create so at most one sends the notice; without `XDG_RUNTIME_DIR`, the directory is under the system temp directory.
 Claim errors count as not claimed and suppress that TUI's notice.
 Other notification deduplication and timers live in memory.
@@ -1163,7 +1167,7 @@ If the title write fails, identical input can retry removing only `ISSUES` while
 A newer event invalidates the retry, even if the title looks unchanged.
 
 `sessions/server.ts` also exposes `tools.opencode.session_model` to switch a top-level session's stored model to a `provider/model#variant` ref.
-It validates the ref against available models and starts no turn; send mail to wake the session.
+It validates the ref against available models and starts no turn. [Mail](#mail) has separate wake rules.
 Only top-level sessions can call it; it refuses child sessions and other sessions flagged `REFUSALS`.
 
 PMs and Owners use `tools.opencode.session_role` to assign, change, or clear the role of a top-level session, including their own.
@@ -1228,7 +1232,7 @@ Recovery never parks or replaces a child.
 ### Parking
 
 A parked session is set aside with a reason and a wake condition; the [park skill](../skills/orchestration/park/SKILL.md) says when agents park.
-This is unrelated to parked mail in [Mail](#mail), which is mail waiting in an inbox.
+The [Mail](#mail) plugin calls unread mail “parked” even when the session itself is active.
 The Open list, `parked`, SESSION PM and the Lab bridge read `park` in top-level session metadata.
 Parking adds no title tag and leaves the states and flags in `sessions/tags.ts` unchanged.
 
@@ -1373,7 +1377,11 @@ Only Collab can set a short work `wait` on its own session, and it cannot replac
 Explicit peer holds keep their requested wake condition, such as `blocked` or `dependency`.
 `sessions/wait.ts` schedules one native alarm at the requested time (at least one minute ahead) or in 30 minutes by default.
 The `Waiting` receipt and context line give the reason, recheck time and next step.
-Earlier input, including a failed job or mail, clears the wait for reassessment and takes priority over a simultaneous alarm.
+New results, including a failed job or a peer's reply, clear the wait for reassessment and take priority over a simultaneous alarm.
+Without a matching alarm, routine `info` attached to a natural step can clear the wait on its own.
+If the alarm arrives with that `info` or its restatement after compaction, the deadline still counts.
+Neither resets the count of consecutive alarms afterward.
+Storing mail does not clear a wait. Automation notices, even with `work: true`, wait until it ends.
 Collab ignores stale alarms. An internal `Ask check` does not reset the count.
 After three consecutive alarms the tool refuses another wait and directs Collab to `questions` with `wait: true` if still blocked.
 
@@ -1381,11 +1389,12 @@ After three consecutive alarms the tool refuses another wait and directs Collab 
 
 - **Blocked:** `on` is the peer's session ID and `condition` names the exact result.
   - The server checks for cycles at proposal and registration and serializes blocked writes across roots.
-  - The server queues an `info` request through mail admission and stores its ID as `request`.
-  - The mail sweep wakes an idle peer. The request ID lives in the park rather than a sent tool row.
-  - If saving the park fails, the error names the queued request.
-  - A retry in the same plugin instance with the same input, prior hold and wake reuses that request while the peer still has it.
-  - Completion needs delivered `info` from that peer with matching `replyTo`, `completed: true` and evidence in `body`.
+  - The server stores one `info` request and saves its ID as `wake.request`.
+  - Only the current saved park can wake an eligible idle peer for that request.
+  - If the save is unconfirmed, check `parked` before retrying. Do not send a second request.
+  - The peer must receive the request and verify the exact condition before replying.
+  - Only delivered `info` from that peer with `replyTo` set to `wake.request`, `completed: true` and evidence in `body` can clear the link by mail.
+  - The server rechecks the park timestamp, condition and request ID against the current link.
   - Progress, acknowledgments and replies to older requests do not qualify.
   - A live link also allows Cullyn’s explicit release or a retraction by the blocker with evidence and no wake.
   - For a missing, closed or unreachable peer or a legacy link without `request`, verify the result before clearing.
@@ -1502,7 +1511,7 @@ If the idle timestamp is missing, both pickers use the last update for ordering,
 Recent adds a Closed group last, newest first.
 Closed titles are muted, with `RESEARCH` titles in a faint scout blue, unless selected or current; rows retain pending-input and running markers.
 In both pickers, an envelope after a session title marks parked mail for open, non-`REFUSALS` sessions.
-The marker and mail ranking share one `mail.parked` RPC request on opening, refreshed on inbox events and `server.connected`, instead of querying each session's inbox.
+The marker and mail ranking share one `mail.parked` RPC request on opening, refreshed by [Mail](#mail) instead of querying each session's inbox.
 
 In Recent, `ctrl+d` deletes and `<leader>r` renames the selected session.
 
@@ -1743,7 +1752,7 @@ Each question shows its header, text, and all options with descriptions.
 Picked options get `✓`; the recommended option gets `★`, green when picked and orange otherwise.
 Typed answers get `✎` and keep their paragraphs.
 Answered boxes use accent borders and titles.
-Outcome footers read `Dismissed`, `Withdrawn for waiting mail`, or `Not answered`.
+Outcome footers read `Dismissed` or `Not answered`. Older transcripts can also show `Withdrawn for waiting mail`.
 For those three outcomes, the border, title, and footer use the theme's muted tone.
 The live form stays native.
 Unrecognized renderer layouts leave the plain transcript in place.
@@ -1889,11 +1898,12 @@ Each non-run action grants no execution:
 `workflow/consent.ts` keeps the offer in memory and verifies the completed local tool call (`input` and `metadata`), the native form and the recorded answer.
 The tool and form carry the same `workflow` object: form ID, base revision (0 if absent), proposal card and exact delegated seats.
 Only a matching `run:<id>` or `drive:<id>` for the current offer applies its captured source (and optional temporary workflow Drive for `drive:<id>`) under the root edit lock after rechecking subagents and models.
-Routine `info` mail arrives as usual and leaves the same offer open through a text reply with no new workflow fence or tool call.
-If you answer `run:<id>` or `drive:<id>` while that mail is in progress, the server waits until the root is idle with an empty inbox and checks the form, answer, proposal and seats again before starting; if an unrelated change blocks a verified start, nothing starts, no temporary Drive is granted, and a `blocked` note reports that the approval is spent.
+[Mail](#mail) waits for the offer to settle. A receipt or conflict warning cannot withdraw or accept it.
+If routine mail was already in flight, the server waits for idle and an empty host inbox and checks the form, answer, proposal and seats again before starting.
+If an unrelated change blocks a verified start, nothing starts, no temporary Drive is granted, and a `blocked` note reports that the approval is spent.
 Verified non-run answers (`recheck`, `delay`, `dismiss`, `revise`) and user Esc wait for any active turn to finish and still record the user's intent unless superseded by user input or a newer proposal.
 A new user message or replacement proposal invalidates the offer silently so the root can propose a replacement even before the turn ends.
-An unrelated interruption before an answer (non-routine mail, failed or interrupted execution, compaction or a stored workflow change) withdraws an open offer with a non-waking `withdrawn` note rather than implying dismissal.
+An unrelated interruption before an answer (failed or interrupted execution, compaction or a stored workflow change) withdraws an open offer with a non-waking `withdrawn` note rather than implying dismissal.
 Session closure, move, deletion, revert or location shutdown/reload invalidates the offer silently.
 
 `workflow/server.ts` stores one workflow per root session in plugin KV `flow/<root>`: fence source, revision, approval ID, optional temporary Drive grant, step marks, checklist ticks, repair rounds, child links, and the revision diff.
