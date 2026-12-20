@@ -9,6 +9,7 @@ import {
   eligible,
   kind,
   naming,
+  pins,
   propose,
   recover,
   roles,
@@ -31,7 +32,7 @@ const choices = [
   ["owner", "Permanent · ONEWORD"],
   ["coordinator", "Milestone · NAME PM"],
   ["task", "Task · Title Case"],
-  ["ongoing", "Until retired · ALL CAPS"],
+  ["ongoing", "Until retired · Title Case"],
 ] as const;
 
 function shown(context: Context) {
@@ -41,9 +42,14 @@ function shown(context: Context) {
   return session && session.id === route.sessionID && eligible(session) ? session : undefined;
 }
 
+const mode = (was: boolean, now: boolean, subject: string) =>
+  was === now
+    ? ""
+    : `\n${subject} ${now ? "pins the title and enables" : "unpins the title and ends"} Orchestrator mode.`;
+
 async function scope(
   context: Context,
-  session: Pick<Session, "id" | "title">,
+  session: Pick<Session, "id" | "title"> & { standing: boolean },
   choice: Role,
   { value, description = "Enter the scope to preview the session title." }: { value: string; description?: string },
 ): Promise<{ next: Assignment; summary: string } | undefined> {
@@ -52,11 +58,9 @@ async function scope(
   const next = propose(session.id, choice, input);
   const name = naming(next, session.title ?? "");
   if (name.issue) return scope(context, session, choice, { value: input, description: name.issue });
-  let summary = `Scope: ${next.scope}\n${name.matches ? "Keep title" : "Rename to"}: ${name.proposed}`;
-  if (pinned(name.proposed) !== pinned(session.title))
-    summary += pinned(name.proposed)
-      ? "\nALL CAPS pins the title and enables Orchestrator mode."
-      : "\nTitle Case unpins the title and ends Orchestrator mode.";
+  const summary =
+    `Scope: ${next.scope}\n${name.matches ? "Keep title" : "Rename to"}: ${name.proposed}` +
+    mode(session.standing, pins(name.proposed, next), roles[choice].label);
   return { next, summary };
 }
 
@@ -195,6 +199,7 @@ async function edit(context: Context, session: Session) {
   const options = { location: { directory } };
   const current = recover(session) ?? null;
   const expected = { sessionID, title, current };
+  const was = pins(title, current ?? undefined);
   const live = () => {
     const now = shown(context);
     return now?.location.directory === directory && unchanged(now, expected);
@@ -205,8 +210,10 @@ async function edit(context: Context, session: Session) {
   if (!live()) return stale();
   const change =
     choice === "clear"
-      ? { next: null, summary: "Keep the current title." }
-      : await scope(context, { id: sessionID, title }, choice, { value: current?.scope ?? split(title ?? "").plain });
+      ? { next: null, summary: `Keep the current title.${mode(was, pinned(title), "Clearing the role")}` }
+      : await scope(context, { id: sessionID, title, standing: was }, choice, {
+          value: current?.scope ?? split(title ?? "").plain,
+        });
   if (!change) return;
   const state = await context.client
     .rpc(drive)

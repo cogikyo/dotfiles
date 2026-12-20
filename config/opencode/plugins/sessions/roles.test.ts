@@ -211,10 +211,10 @@ test("session_role assigns, changes the term and clears another root without tou
   });
   expect(recover(h.stored("ses_peer"))).toEqual(propose("ses_peer", "task", "Release Work"));
   const ongoing = await h.role({ sessionID: "ses_peer", role: "contributor", term: "ongoing", scope: "Release Work" });
-  expect(ongoing.output).toMatchObject({ term: "ongoing", title: "RELEASE WORK", renamed: true });
-  expect(h.stored("ses_peer").title).toBe("RELEASE WORK");
+  expect(ongoing.output).toMatchObject({ term: "ongoing", title: "Release Work", renamed: false });
+  expect(h.stored("ses_peer").title).toBe("Release Work");
   const cleared = await h.role({ sessionID: "ses_peer", role: null });
-  expect(cleared.output).toEqual({ sessionID: "ses_peer", role: null, title: "RELEASE WORK", renamed: false });
+  expect(cleared.output).toEqual({ sessionID: "ses_peer", role: null, title: "Release Work", renamed: false });
   expect(cleared.content).toStartWith("Cleared the role");
   expect(h.stored("ses_peer").metadata).toEqual({});
   expect(h.calls).toEqual(["update", "pending", "update", "pending", "update"]);

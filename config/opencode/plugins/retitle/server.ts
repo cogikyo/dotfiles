@@ -1,7 +1,9 @@
 import { Plugin } from "@opencode/plugin";
 import { Effect, Fiber } from "effect";
 import { located, opened } from "../mail/store.ts";
+import { active, casing, maintainer, pins } from "../sessions/roles.ts";
 import { split, tag, title as fallback } from "../sessions/tags.ts";
+import { serial } from "../sessions/writes.ts";
 import { alnum, MAX_CHARS, MAX_WORDS, MINOR, titleCase, tokens } from "./case.ts";
 import { api, pinned } from "./rpc.ts";
 
@@ -14,7 +16,7 @@ const LATEST = 3;
 const MESSAGE_CHARS = 400;
 const FIXING = Symbol.for("opencode.retitle.fixing");
 const ORCHESTRATOR =
-  "Orchestrator mode: the user gave this session an all-caps title. Keep decisions, synthesis, Git, and the user conversation here; send every edit, investigation, data pull, and check to children.";
+  "Orchestrator mode: the user made this session a Maintainer or gave it an all-caps title. Keep decisions, synthesis, Git, and the user conversation here; send every edit, investigation, data pull, and check to children.";
 
 type State = { count: number; wrote: number; running: boolean };
 
@@ -102,6 +104,13 @@ const filler = (token = "") => !alnum(token) || MINOR.has(token.toLowerCase());
 
 const count = (title: string) => tokens(title).filter(alnum).length;
 
+type Titled = Parameters<typeof active>[0];
+
+const standing = (session: Titled) => pins(session.title, active(session));
+
+const fixed = (session: Titled) =>
+  standing(session) || session.metadata?.userTitle === split(session.title ?? "").plain;
+
 function cut(title: string) {
   const all = tokens(title);
   const kept: string[] = [];
@@ -168,20 +177,15 @@ export default Plugin.define({
       current.running = true;
       try {
         const session = await ctx.session.get({ sessionID });
-        if (session.parentID || !session.title || pinned(session.title) || tag(session.title)) return;
+        if (session.parentID || !session.title || tag(session.title) || fixed(session)) return;
         current.count = 0;
         const title = await generate(sessionID, session.title);
-        if (!title) return;
-        const latest = await ctx.session.get({ sessionID });
-        if (
-          controller.signal.aborted ||
-          !latest.title ||
-          pinned(latest.title) ||
-          tag(latest.title) ||
-          latest.title.toLowerCase() === title.toLowerCase()
-        )
-          return;
-        await write(sessionID, title);
+        if (!title || session.title.toLowerCase() === title.toLowerCase()) return;
+        await serial(sessionID, async () => {
+          const latest = await ctx.session.get({ sessionID });
+          if (controller.signal.aborted || latest.title !== session.title || fixed(latest)) return;
+          await write(sessionID, title);
+        });
       } finally {
         current.running = false;
       }
@@ -195,11 +199,13 @@ export default Plugin.define({
       const title = await generate(sessionID, undefined);
       if (!title) throw new Error("retitle: the title model returned no title");
       const { prefix } = split(session.title ?? "");
+      const assignment = active(session);
+      if (maintainer(assignment)) return write(sessionID, prefix + casing(title, assignment));
       return write(sessionID, prefix + (caps ? title.toUpperCase() : title));
     };
 
     const comply = async (plain: string) => {
-      if (count(plain) <= MAX_WORDS) return pinned(plain) ? tokens(plain).join(" ") : titleCase(plain);
+      if (count(plain) <= MAX_WORDS) return plain;
       const short = await ctx.agent
         .get({ agentID: "title" })
         .then(({ data: agent }) =>
@@ -219,7 +225,7 @@ export default Plugin.define({
       if (session.parentID || !session.title) return;
       const { prefix, plain } = split(session.title);
       if (plain === fallback({ time: session.time })) return;
-      const next = await comply(plain);
+      const next = casing(await comply(plain), active(session));
       if (!next || next === plain || controller.signal.aborted) return;
       const latest = await ctx.session.get({ sessionID });
       if (latest.title === session.title) await ctx.session.update({ sessionID, title: prefix + next });
@@ -244,10 +250,17 @@ export default Plugin.define({
         return manual(sessionID, pinned(title));
       },
       caps: async ({ sessionID, on }) => {
+        const session = await ctx.session.get({ sessionID });
+        const assignment = active(session);
+        if (maintainer(assignment)) {
+          const { prefix, plain } = split(session.title ?? "");
+          if (on || !plain)
+            throw new Error("retitle: a Maintainer keeps a Title Case title; change its role to pin caps");
+          return write(sessionID, prefix + casing(plain, assignment));
+        }
         if (!on) return manual(sessionID, false);
-        const { title } = await ctx.session.get({ sessionID });
-        if (!title) throw new Error("retitle: the session has no title to pin");
-        return write(sessionID, title.toUpperCase());
+        if (!session.title) throw new Error("retitle: the session has no title to pin");
+        return write(sessionID, session.title.toUpperCase());
       },
     });
 
@@ -256,7 +269,7 @@ export default Plugin.define({
       owned.add(event.sessionID);
       try {
         const session = await ctx.session.get({ sessionID: event.sessionID });
-        if (!session.parentID && pinned(session.title)) event.system.push({ type: "text", text: ORCHESTRATOR });
+        if (!session.parentID && standing(session)) event.system.push({ type: "text", text: ORCHESTRATOR });
       } catch (error) {
         log(Effect.logError("retitle: orchestrator mode failed", { sessionID: event.sessionID, error: String(error) }));
       }

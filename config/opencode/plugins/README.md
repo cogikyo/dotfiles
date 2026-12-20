@@ -1036,7 +1036,15 @@ A client exit with no outcome, such as a crash or usage error, fails with the ex
 Auto-retitle skips any tagged title, and manual retitle refuses a `REFUSALS` title (see [Sessions](#sessions)).
 It asks the configured `title` agent's model for a two-to-four-word title naming the session's main work, keeping the current title when it still fits.
 It generates the title without a temporary child session.
-A title whose body, after any tag prefix, has capital letters and no lowercase letters stays pinned.
+Auto-retitle leaves these titles alone:
+
+- **Pinned:** the body, after any tag prefix, has capital letters and no lowercase letters.
+- **Maintainer:** the root is an assigned Maintainer; its title is Title Case, so the role pins it.
+- **User rename:** the body still equals `metadata.userTitle`, which the Sessions `setTitle` method records (see [Sessions](#sessions)).
+
+It checks the title again in the session's write queue before saving, and drops the generated title when the title changed during generation.
+A pinned title or the Maintainer role also adds the Orchestrator mode system text to the root.
+Owners and PMs get both only through their all-caps titles.
 Counters live in memory, and the resulting title lives on the session.
 
 Context comes from full stored session history, using the first two qualifying user messages, up to four spread samples, and the latest three.
@@ -1046,6 +1054,8 @@ Generated titles are Title Case, at most four words, and at most 36 characters, 
 
 Every root title must be Title Case or all caps and at most four words, not counting a tag prefix, because desktop notices show it.
 On each root creation, fork, or rename, the plugin fixes a casing-only miss in place.
+A Maintainer's title must be Title Case: the fix lowercases an all-caps title first and keeps the capitals of a mixed-case one.
+It runs only on those events, so a Maintainer titled in caps earlier keeps that title until its next rename.
 It asks the `title` model to shorten a longer title to four words, sending only the current title, so `REFUSALS` sessions qualify too.
 If that call fails, it cuts the title at four words instead.
 A shortened all-caps title stays in caps, and the tag prefix is kept as written.
@@ -1055,6 +1065,7 @@ Every plugin copy sees each rename, so the copies share one in-process claim per
 `retitle/tui.tsx` adds `<leader>s` (`/retitle`) to retitle the root now with the same stored context, omitting the current title from the prompt.
 A pinned title gets the new name in caps, and any tag prefix stays.
 `<leader>shift+r` (`/caps`) pins the title by writing it in caps, or unpins it with a fresh Title Case title.
+For a Maintainer, `/retitle` writes Title Case, and `/caps` refuses to pin; on a title still in caps it writes the same words in Title Case without the model.
 Clicking the sidebar title copies the shown session's `Title (ses_…)` to the clipboard via OSC 52.
 V2 has no sidebar-title slot, so the plugin hooks the native title node, which `retitle/title.ts` finds through private fields.
 If that lookup breaks, one warning toast appears; retitle keybinds still work.
@@ -1177,6 +1188,9 @@ Other roles reject `term`; `scope` is required unless clearing.
 It returns `{ sessionID, role, term?, scope?, title, renamed }`.
 Like `/role`, it checks the title and role again right before saving and fails as stale if either changed.
 A title that doesn't match the role's naming is renamed, and `renamed` reports it; clearing keeps the title.
+An Owner takes one joined word in caps, a PM takes `NAME PM` in caps, and a Contributor or Maintainer takes the scope in Title Case.
+Title Case keeps a word that already has a capital, so write an acronym in a mixed-case scope; a scope in all caps is lowercased first.
+A Maintainer keeps a mixed-case title that matches its scope apart from capitals.
 It never changes Drive.
 Only top-level sessions outside automation runs can call it; it refuses child, closed, archived, and research sessions, and other sessions flagged `REFUSALS`.
 
@@ -1190,6 +1204,13 @@ Its `catalog` method returns every listed model for the phone's search, with the
 It caps the list at 200 entries, replaces an invalid name with the model ID, and sends no variants for a model with more than eight.
 Its `context` method returns `{tokens, limit}` for up to 200 roots, as the statusline measures them, with `limit` set to the root model's `ladder(model).target` scale; roots with no measured turn are left out.
 `models`, `setModel`, and `catalog` read the model list of the location the request names in `location[directory]`.
+Its `setTitle` method takes `{ sessionID, expected, title }` and renames an open root for the phone without starting a turn.
+`expected` is the full current title with its tag prefix; the method refuses with `stale` when the stored title differs, or when the session is closed, archived or in research.
+`title` is one line of one to four words and at most 36 characters, with single spaces and no tag prefix.
+The method keeps the session's tag prefix, applies the [Retitle](#retitle) casing rule for the session's role, and returns the saved title as `{ title }`.
+It refuses with `invalid` when the cased title breaks those limits, and records the saved body as `metadata.userTitle`.
+It changes no role, scope, model, Drive, tag or park, and it shares the per-session write queue with role changes and auto-retitle.
+It refuses a child with `child_session` and a session hidden by `REFUSALS` with `refusals`.
 Its `providerStats` method reads the session store for rolling `24h` and `7d` usage per raw `providerID`: root sessions, subagents, assistant steps, tokens, and cost.
 It leaves out `REFUSALS` trees and their forks as `sessions/query.ts` does, and the messages a fork copied from before it was created.
 It reads one snapshot of the store, opened read-only, in a short-lived Bun subprocess killed after 8 seconds.
@@ -1540,7 +1561,7 @@ There is no persistent state, key, or TUI slot.
 Leave a root session unattached by default.
 The agent attaches without asking when the session itself owns one lasting ticket, PR or deliverable, such as a site, directory or file.
 Reading files, mentioning links and delegating work do not establish ownership.
-PMs and other cross-ticket sessions attach only an aggregate view the user explicitly chose, such as **LeadPier Kanban** for **LEADPIER ISSUES**.
+PMs and other cross-ticket sessions attach only an aggregate view the user explicitly chose, such as **LeadPier Kanban** for **LeadPier Issues**.
 
 An attached session shows one centered sidebar row under its title, an anchor glyph and the artifact name in the theme's interactive color; a click opens the first link (see [Slots](#slots)).
 While the row shows, it removes the host's blank line under the title through `retitle/title.ts`'s private-field lookup and restores it when the row goes, so a host layout change can leave the blank line in place.
@@ -1587,7 +1608,7 @@ Another ticket, PR or unrelated URL makes the match ambiguous.
 If the canonical LeadPier name already opens a different destination, the plugin skips the reminder.
 The agent still checks ownership before attaching.
 
-PMs, legacy all-caps `… PM` sessions and `LEADPIER ISSUES` get no reminders.
+PMs, legacy all-caps `… PM` sessions and the `LeadPier Issues` session, matched by title in any casing, get no reminders.
 Neither do children, archived or closed sessions, sessions with a [title tag](#sessions) state, or `REFUSALS` sessions.
 Later mentions, tool activity, workflows and regroups never trigger a reminder or suggest a switch.
 

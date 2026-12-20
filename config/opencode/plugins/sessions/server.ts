@@ -19,6 +19,7 @@ import { catalog, models, select, setModel } from "./model.ts";
 import { Asked, kinds, line, Park, parked, proofName, waitAlarm } from "./park.ts";
 import { release, settling } from "./proof.ts";
 import { recovery, terminal } from "./recovery.ts";
+import { rename } from "./rename.ts";
 import {
   active,
   appointment,
@@ -236,7 +237,7 @@ const roleDescription = [
   "Assign, change, or clear (`role: null`) a top-level session's role; PMs and Owners use it to manage roles on any session, including their own.",
   'Use `contributor` with `term: "task"` for a Contributor delivering one result or `term: "ongoing"` for a Maintainer handling recurring work until retired.',
   "Other roles reject `term`; `scope` is required unless clearing.",
-  "A title that doesn't match the role's naming rule is renamed (Owner `ONEWORD`, PM `NAME PM`, Contributor `Title Case`, Maintainer `ALL CAPS`); clearing keeps the title.",
+  "A title that doesn't match the role's naming rule is renamed (Owner `ONEWORD`, PM `NAME PM`, Contributor and Maintainer `Title Case`); clearing keeps the title.",
   "It never changes Drive. It checks the title and role again right before saving and fails as stale if either changed; read it again before retrying.",
   "Only top-level sessions can call it; refuses closed, archived, research, and other REFUSALS sessions.",
 ].join(" ");
@@ -410,6 +411,7 @@ export default Plugin.define({
       providerStats: () => readProviderStats(store, controller.signal),
       dashboard: () => readDashboard(store, controller.signal),
       park: requests(ctx, store, asks),
+      setTitle: rename(ctx, store),
     });
     await ctx.tool.transform((editor) => {
       editor.add({

@@ -16,7 +16,7 @@ export function exempt(session: Parameters<typeof eligible>[0]) {
   return (
     assignment?.role === "coordinator" ||
     (!assignment && pinned(plain) && plain.endsWith(" PM")) ||
-    plain === "LEADPIER ISSUES"
+    plain.toUpperCase() === "LEADPIER ISSUES"
   );
 }
 

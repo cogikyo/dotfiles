@@ -1,7 +1,9 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { Schema } from "effect";
 import { EnableResult, RootID } from "../drive/rpc.ts";
+import { alnum, MAX_CHARS, MAX_WORDS, tokens } from "../retitle/case.ts";
 import { Assignment } from "./roles.ts";
+import { split } from "./tags.ts";
 
 export const limits = [
   "provider.rate-limit",
@@ -181,6 +183,19 @@ const Routed = Schema.Union([
 ]);
 export type Routed = typeof Routed.Type;
 
+export function titleIssue(title: string) {
+  const words = tokens(title).filter(alnum).length;
+  if (title !== tokens(title).join(" ") || /\p{Cc}/u.test(title)) return "a title is one line with single spaces";
+  if (words < 1 || words > MAX_WORDS) return `a title has 1 to ${MAX_WORDS} words`;
+  if (title.length > MAX_CHARS) return `a title has at most ${MAX_CHARS} characters`;
+  if (split(title).prefix) return "a title takes no tag";
+}
+
+const Title = Schema.String.check(Schema.makeFilter((title) => titleIssue(title) ?? true));
+
+const Rename = Schema.Struct({ sessionID: RootID, expected: Schema.String, title: Title });
+export type Rename = typeof Rename.Type;
+
 export const api = Rpc.define({
   id: "sessions",
   methods: {
@@ -242,6 +257,11 @@ export const api = Rpc.define({
       input: Schema.toStandardSchemaV1(Request),
       output: Schema.toStandardSchemaV1(Routed),
       errors: { stale: refused, child_session: refused, refusals: refused },
+    },
+    setTitle: {
+      input: Schema.toStandardSchemaV1(Rename),
+      output: Schema.toStandardSchemaV1(Schema.Struct({ title: Schema.String })),
+      errors: { stale: refused, child_session: refused, refusals: refused, invalid: refused },
     },
   },
   events: {},

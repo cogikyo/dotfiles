@@ -173,7 +173,7 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
   - Even in Orchestrator mode, reading key discussed files is fine. Send investigations to scouts.
   - Send broad exploration, multi-file tracing, log sweeps, and reviews to subagents.
 - **Do not edit files directly** as a rule.
-  - Outside Orchestrator mode (all-caps title), direct edits fit a small one-off closing soon.
+  - Outside Orchestrator mode (Maintainer or all-caps title), direct edits fit a small one-off closing soon.
   - Direct edits are also fine when the user asks you to edit directly.
   - Load `docs` and `prose` before editing an agent prompt or skill yourself.
 - **Hand off** any in-session concern past about 10 calls.

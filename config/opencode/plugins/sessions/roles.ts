@@ -59,6 +59,20 @@ export function standsBy(assignment?: Assignment) {
   return role === "owner" || role === "coordinator" || role === "ongoing";
 }
 
+export const maintainer = (assignment?: Assignment) => !!assignment && kind(assignment) === "ongoing";
+
+export const pins = (title: string | undefined, assignment?: Assignment) => pinned(title) || maintainer(assignment);
+
+function mixed(plain: string) {
+  const name = titleCase(plain);
+  return pinned(name) ? titleCase(plain.toLowerCase()) : name;
+}
+
+export function casing(plain: string, assignment?: Assignment) {
+  if (maintainer(assignment)) return mixed(plain);
+  return pinned(plain) ? tokens(plain).join(" ") : titleCase(plain);
+}
+
 export function provider(id: string) {
   return Object.values(claudeAccounts).some((account) => account.main && account.id === id) ? pool : id;
 }
@@ -149,10 +163,10 @@ export function naming(assignment: Assignment, title: string) {
     if (!/^[\p{Lu}\p{N}]+$/u.test(name)) return { issue: "Use one word or a joined compound." };
   } else if (role === "coordinator") {
     name += " PM";
-  } else if (role === "task") {
-    name = titleCase(scope);
-    if (pinned(name)) name = titleCase(scope.toLowerCase());
-    if (pinned(name)) return { issue: "Use a longer task name so the title isn’t all caps." };
+  } else {
+    name = mixed(scope);
+    if (role === "ongoing" && plain.toLowerCase() === name.toLowerCase() && mixed(plain) === plain) name = plain;
+    if (pinned(name)) return { issue: "Use a longer name so the title isn’t all caps." };
   }
   if (name.split(" ").length > MAX_WORDS || name.length > MAX_CHARS)
     return { issue: `Use at most ${MAX_WORDS} words and ${MAX_CHARS} characters, including any PM suffix.` };

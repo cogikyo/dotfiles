@@ -44,7 +44,7 @@ Edit each repo only as its own `AGENTS.md` allows; reading the other side grants
 
 ## Mail
 
-Unless you are **COGIKYO SCRIBE**, mail decisions, measured facts, plans, and designs about cogikyo concerns to that session with `mail`, kind `info`, as each lands; do not wait for session end.
+Unless you are **Cogikyo Scribe**, mail decisions, measured facts, plans, and designs about cogikyo concerns to that session with `mail`, kind `info`, as each lands; do not wait for session end.
 Include the session ID and message seq, a date, and a tag kind: `Cullyn`, `measured`, or `inferred`.
 Use a session ID plus message seq or a repo path as the durable source; never make `/tmp` or scratch paths the home of KB material or its source.
 
@@ -52,4 +52,4 @@ For **LeadPier**, mail only durable how-to-host facts about the apps host: `cogi
 Never mail deploy records (what preview runs now or when it changed) or LeadPier decisions and approvals, _because Gitea issues and LeadPier sessions already hold them_.
 Never mail LeadPier internals: branches and SHAs, schema and DDL, data and row counts, accounts and people, product bugs or QA findings, or LeadPier feature plans.
 
-**COGIKYO SCRIBE** is the single writer for `~/cogikyo/docs/`; never edit it from another session.
+**Cogikyo Scribe** is the single writer for `~/cogikyo/docs/`; never edit it from another session.
