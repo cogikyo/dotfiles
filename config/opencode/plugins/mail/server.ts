@@ -1,250 +1,112 @@
-import { stat } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import { Plugin } from "@opencode/plugin";
-import { SessionMessage } from "@opencode/schema/session-message";
-import { Effect, Fiber } from "effect";
-import { parked } from "../sessions/park.ts";
-import { retag, tag } from "../sessions/tags.ts";
-import { sweep as receipts } from "./backstop.ts";
-import { Input, text } from "./letter.ts";
-import { confirms, flat, glyphs, type Mail, mailable, plain, source } from "./mail.ts";
+import { Effect, Fiber, Schema } from "effect";
+import { connect, type Guards } from "./host.ts";
+import { Input, Notice } from "./letter.ts";
+import { Receipts, type Request } from "./receipts.ts";
 import { api } from "./rpc.ts";
-import * as store from "./store.ts";
-
-const backstop = 10_000;
-const probe = 1_000;
-
-function span(ms: number) {
-  return ms < 60_000 ? `${ms / 1000} seconds` : `${ms / 60_000} minutes`;
-}
+import { parked, status } from "./status.ts";
+import { current, located, mailbox } from "./store.ts";
+import type { Local } from "./triage.ts";
 
 const description = [
   "Send a message to the agent in another top-level session.",
-  "Running targets read mail at their next step without interrupting tools; idle wakes are attempted immediately through safety guards.",
-  `Question popups are withdrawn after any mail waits ${span(store.patience.normal)}, or after urgent mail waits ${span(store.patience.urgent)}, unless the user is typing in the form. Permission prompts are set aside the same way, never approved.`,
-  "A successful send means the mail is queued in the target, not that the target has read it.",
-  "Use kind info for a handoff that needs no response and ask only when your work depends on the reply; answer an ask with replyTo set to its mail ID. A follow-up to mail you sent is a new send without replyTo.",
-  "Before sending, check what the target already knows or has pending, and name what it must do or decide now. Send no mail that only acknowledges or confirms receipt; read shared results instead of asking for a receipt. Settle a shared instruction once before fanning it out, and send it only to affected owners.",
-  "Only top-level sessions can send, and only to open top-level sessions; close a session only after its final handoff.",
-  "Subjects are one line of at most 80 characters; bodies are at most 4000 characters.",
+  "Routine info waits for the next natural step. An ask, urgent mail or the first reply to a blocking ask can wake an eligible idle session once.",
+  "Mail waits through open decisions and holds. A receipt confirms storage only, not delivery, reading or approval.",
+  "Use kind info for a handoff that needs no response and ask only when your work depends on the reply. Answer each ask with replyTo set to its mail ID. A follow-up to mail you sent is a new send without replyTo.",
+  "Before sending, check what the target already knows or has pending, and name what it must do or decide now. Send no mail that only acknowledges or confirms receipt. Settle a shared instruction once before fanning it out, and send it only to affected owners.",
+  "Only open top-level sessions can send or receive mail. Close a session only after its final handoff.",
+  "Subjects are one line of at most 80 characters. Bodies are at most 4000 characters.",
 ].join(" ");
 
 const CHILD =
   "Cross-session mail is for top-level sessions; if another session needs something from your work, end your report with a suggested mail: the target session and the gist.";
 
-const named = (title?: string | null) => retag(title ?? "", { flags: [] });
+const automation = Schema.is(Schema.Struct({ id: Schema.NonEmptyString }));
+const Result = Schema.Struct({ receipt: Schema.String, duplicate: Schema.Boolean });
 
-function resolve(to: string, file: string) {
-  if (to.startsWith("ses_")) return to;
-  const roots = store
-    .sessions(file)
-    .filter(mailable)
-    .map((row) => ({ id: row.id, name: named(row.title) }))
-    .filter((row) => row.name.trim());
-  const exact = roots.filter((row) => row.name === to);
-  if (exact.length === 1) return exact[0].id;
-  const needle = to.toLowerCase();
-  const close = exact.length
-    ? exact
-    : roots.filter((row) => row.name.toLowerCase().includes(needle) || needle.includes(row.name.toLowerCase()));
-  const list = close
-    .slice(0, 8)
-    .map((row) => `\n- "${flat(row.name)}" (${row.id})`)
-    .join("");
-  const reason = exact.length
-    ? `several open top-level sessions are titled "${to}"`
-    : `no open top-level session is titled "${to}"`;
-  throw new Error(`mail: ${reason}${list ? `; close matches:${list}` : ""}`);
-}
-
-function refuse(session: { id: string; parentID?: string; title?: string }, role: "caller" | "target", hint = "") {
-  if (mailable(session)) return;
-  const marked = tag(session.title);
-  if (role === "caller") {
-    if (session.parentID) throw new Error("mail: only top-level sessions can send mail");
-    throw new Error(`mail: this session is ${marked?.state ?? "refusing mail"}, so it cannot send mail`);
-  }
-  if (session.parentID) throw new Error(`mail: ${session.id} is a child session; mail its top-level session`);
-  if (marked?.flags.includes("refusals")) throw new Error(`mail: ${session.id} does not accept mail`);
-  throw new Error(`mail: ${session.id} is ${marked?.state}${hint}`);
-}
-
-function successor(name: string, place: store.Place, caller: string, file: string) {
-  if (!name.trim()) return "";
-  const [match, ...more] = store
-    .sessions(file)
-    .filter(
-      (row) =>
-        row.id !== caller &&
-        mailable(row) &&
-        row.created > place.created &&
-        row.directory === place.directory &&
-        row.workspaceID === place.workspaceID &&
-        named(row.title) === name,
-    );
-  if (!match || more.length) return "";
-  return `; possible replacement, not mailed: "${flat(name)}" (${match.id}) is a newer open session with the same title and location. Check its handoff before sending to that ID`;
-}
-
-async function reachable(id: string, place: store.Place) {
-  if (place.workspaceID !== null) return;
-  const found = await stat(place.directory).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
-    throw error;
-  });
-  if (found?.isDirectory()) return;
-  throw new Error(
-    `mail: not queued; ${id} is located at ${place.directory}, which ${found ? "is not a directory" : "does not exist"} on this host. Move that session to an existing directory, or mail a confirmed open session instead.`,
-  );
-}
-
-async function admit(ctx: Plugin.Context, file: string, caller: string, input: typeof Input.Type) {
-  const to = resolve(input.to, file);
-  if (to === caller) throw new Error("mail: a session cannot mail itself");
-  const target = await ctx.session.get({ sessionID: to }).catch(() => undefined);
-  if (!target) throw new Error(`mail: no session ${to}`);
-  const { replyTo } = input;
-  const row = store.place(target.id, file);
-  const place = row?.directory === target.location.directory ? row : undefined;
-  const marked = tag(target.title);
-  const hint =
-    place && !replyTo && !target.parentID && marked?.state === "closed" && !marked.flags.includes("refusals")
-      ? successor(named(target.title), place, caller, file)
-      : "";
-  refuse(target, "target", hint);
-  if (input.completed && !confirms(parked(target.metadata)?.wake, caller, input))
-    throw new Error(
-      "mail: completed:true requires info with proof from the current blocking peer replying to its request ID; omit completed for progress",
-    );
-  if (
-    replyTo &&
-    !store
-      .ledger(caller, file)
-      .received.some(
-        ({ mail, parked: unread }) => mail.id === replyTo && mail.from === target.id && !(input.completed && unread),
-      )
-  )
-    throw new Error(
-      `mail: ${replyTo} is not a mail this session received from ${target.id}; a follow-up to mail you sent is a new send without replyTo`,
-    );
-  if (place) await reachable(target.id, place);
-  return target;
-}
-
-export async function send(ctx: Plugin.Context, file: string, callerID: string, input: typeof Input.Type) {
-  const caller = await ctx.session.get({ sessionID: callerID });
-  refuse(caller, "caller");
-  const target = await admit(ctx, file, caller.id, input);
-  const mail: Mail = {
-    ...input,
-    source,
-    id: SessionMessage.ID.create(),
-    from: caller.id,
-    sender: flat(plain(caller)),
-    to: target.id,
-    recipient: flat(plain(target)),
-    sent: Date.now(),
-  };
-  await ctx.session.synthetic({
-    sessionID: target.id,
-    id: mail.id,
-    text: text(mail, caller.location.directory),
-    description: `${glyphs[mail.kind]} ${mail.sender}: ${mail.subject}`,
-    metadata: mail,
-    delivery: "steer",
-    resume: false,
-  });
-  return mail;
-}
-
-const children = new Map<string, Promise<boolean>>();
-
-async function hide(
-  ctx: Plugin.Context,
-  fail: (what: string, error: unknown) => void,
-  event: { sessionID: string; tools: Record<string, unknown>; system: { type: "text"; text: string }[] },
+export async function send(
+  _ctx: Plugin.Context,
+  file: string,
+  caller: string,
+  input: typeof Input.Type & { generation?: Omit<Request, "sessionID"> },
 ) {
-  const { sessionID } = event;
-  const known = children.get(sessionID) ?? ctx.session.get({ sessionID }).then((session) => !!session.parentID);
-  children.set(sessionID, known);
-  try {
-    if (!(await known)) return;
-    delete event.tools.mail;
-    event.system.push({ type: "text", text: CHILD });
-  } catch (error) {
-    children.delete(sessionID);
-    fail("child context", error);
-  }
+  const { generation } = input;
+  const box = current(file);
+  if (!box || !generation) throw new Error("mail: a Park request needs its owning generation");
+  return box.request({ sessionID: caller, ...generation }, input);
 }
 
-function sweeper(ctx: Plugin.Context, file: string, fail: (what: string, error: unknown) => void) {
-  const probing = new Set<string>();
-  const idle = async (sessionID: string) => {
-    if (probing.has(sessionID)) return false;
-    probing.add(sessionID);
-    const settled = ctx.session
-      .wait({ sessionID })
-      .then(
-        () => true,
-        () => false,
-      )
-      .finally(() => probing.delete(sessionID));
-    return Promise.race([settled, Bun.sleep(probe).then(() => false)]);
-  };
-  const waking = new Set<string>();
-  return async (before: number, target?: string) =>
-    Promise.all(
-      store
-        .stale(before, file)
-        .filter(({ sessionID }) => (target === undefined || sessionID === target) && !waking.has(sessionID))
-        .map(async ({ mail, stranded, ...input }) => {
-          waking.add(input.sessionID);
+type Fail = (stage: string, error: unknown) => void;
+export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards, local?: Local) {
+  const file = realpathSync(located(ctx.app.channel));
+  const box = new Receipts(file, mailbox(file));
+  let emit: (() => Promise<unknown>) | undefined;
+  const runtime = connect(ctx, box, { emit: async () => emit?.(), fail, guards, local });
+  try {
+    const rpc = await ctx.rpc.register(api, {
+      ledger: async ({ sessionID }) => box.ledger(sessionID),
+      parked: async () => parked(box),
+      status: ({ rootIDs }) => status(box, rootIDs, runtime.forms),
+    });
+    emit = () => rpc.events.emit("changed", {});
+    const session = ctx.session as Plugin.Context["session"] & {
+      hook(name: "experimental.step", callback: typeof runtime.step): Promise<unknown>;
+    };
+    await session.hook("experimental.step", runtime.step);
+    await Promise.all(
+      (["context", "compaction", "generate"] as const).map((name) =>
+        ctx.session.hook(name, async (event) => {
           try {
-            // Wakes are unfenced across processes; one service process hosts the sessions.
-            if (stranded && !(await idle(input.sessionID))) return;
-            await ctx.session
-              .synthetic({ ...input, metadata: mail, delivery: "steer" })
-              .catch((error: unknown) => fail(`wake ${input.sessionID}`, error));
-          } finally {
-            waking.delete(input.sessionID);
+            if (!(await ctx.session.get({ sessionID: event.sessionID })).parentID) return;
+            delete event.tools.mail;
+            event.system.push({ type: "text", text: CHILD });
+          } catch (error) {
+            fail("child context", error);
           }
         }),
+      ),
     );
-}
-
-const ASIDE =
-  "Permission prompt set aside for waiting mail; the user did not deny it, and it was not approved. Read the mail, then retry this call if still needed; it will ask the user again.";
-
-function aside(ctx: Plugin.Context, file: string, fail: (what: string, error: unknown) => void) {
-  const setAside = async (sessionID: string) => {
-    const [request] = await ctx.permission.list({ sessionID });
-    if (stopped || !request || !store.due(sessionID, file)) return;
-    await ctx.permission
-      .reply({ sessionID, requestID: request.id, decision: "reject", message: ASIDE })
-      .catch(async (error: unknown) => {
-        // The user may answer first; only a request that is still pending means the reply failed.
-        const pending = await ctx.permission.list({ sessionID });
-        if (pending.some(({ id }) => id === request.id)) throw error;
+    await ctx.tool.transform((editor) => {
+      editor.add({
+        name: "mail",
+        description,
+        input: Input,
+        options: { codemode: false },
+        execute: async (input, context) => {
+          if ("automation" in context && context.automation) throw new Error("mail: use mail_notice in an automation");
+          const mail = box.send(context, input);
+          runtime.received(mail.to);
+          return {
+            content: `Received ${mail.urgent ? "urgent " : ""}${mail.kind} mail ${mail.id} for "${mail.recipient}" (${mail.to}); ${guards ? "delivery unconfirmed" : "delivery held until decision guards are available"}.`,
+            metadata: mail,
+          };
+        },
       });
-  };
-  let stopped = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const tick = async () => {
-    try {
-      await Promise.all(
-        store
-          .inboxes(file)
-          .map((sessionID) => setAside(sessionID).catch((error: unknown) => fail(`set aside ${sessionID}`, error))),
-      );
-    } catch (error) {
-      fail("set aside", error);
-    }
-    if (!stopped) timer = setTimeout(() => void tick(), store.poll);
-  };
-  void tick();
-  return () => {
-    stopped = true;
-    clearTimeout(timer);
-  };
+      editor.add({
+        name: "mail_notice",
+        description:
+          "Code automations only. Queue one notice per run for the owning session. No reply, approval, Park proof or release.",
+        input: Notice,
+        output: Result,
+        options: { namespace: "opencode", codemode: true },
+        execute: async (input, context) => {
+          const run = "automation" in context && context.automation;
+          if (!automation(run)) throw new Error("mail_notice: only an automation may call this tool");
+          const output = box.notice(
+            { sessionID: context.sessionID, messageID: context.messageID, automation: run },
+            input,
+          );
+          runtime.received(context.sessionID);
+          return { output, content: JSON.stringify(output) };
+        },
+      });
+    });
+    return runtime.close;
+  } catch (error) {
+    await runtime.close();
+    throw error;
+  }
 }
 
 export default Plugin.define({
@@ -253,47 +115,8 @@ export default Plugin.define({
     const fiber = Fiber.getCurrent();
     if (!fiber) throw new Error("mail: setup started outside the plugin fiber");
     const log = Effect.runForkWith(fiber.context);
-    const fail = (what: string, error: unknown) =>
-      log(Effect.logError(`mail: ${what} failed`, { error: String(error) }));
-    const file = store.located(ctx.app.channel);
-    const sweep = sweeper(ctx, file, fail);
-    const wake = (before: number, target?: string) =>
-      void sweep(before, target).catch((error: unknown) => fail(target ? `wake ${target}` : "sweep", error));
-    await Promise.all(
-      (["context", "compaction", "generate"] as const).map((name) =>
-        ctx.session.hook(name, async (event) => hide(ctx, fail, event)),
-      ),
-    );
-    await ctx.rpc.register(api, {
-      ledger: async ({ sessionID }) => store.ledger(sessionID, file),
-      parked: async () => store.inboxes(file),
-    });
-    await ctx.tool.transform((editor) => {
-      editor.add({
-        name: "mail",
-        description,
-        input: Input,
-        options: { codemode: false },
-        execute: async (input, context) => {
-          const mail = await send(ctx, file, context.sessionID, input);
-          wake(Date.now(), mail.to);
-          return {
-            content: `Queued ${mail.urgent ? "urgent " : ""}${mail.kind} mail ${mail.id} for "${mail.recipient}" (${mail.to}); delivery unconfirmed.`,
-            metadata: mail,
-          };
-        },
-      });
-    });
-    const stop = aside(ctx, file, fail);
-    const tick = () => {
-      receipts();
-      wake(Date.now() - backstop);
-    };
-    tick();
-    const timer = setInterval(tick, backstop);
-    return () => {
-      clearInterval(timer);
-      stop();
-    };
+    const fail: Fail = (stage, error) =>
+      log(Effect.logError(`mail: ${stage} failed`, { error: error instanceof Error ? error.name : "unknown" }));
+    return install(ctx, fail);
   },
 });

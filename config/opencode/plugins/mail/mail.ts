@@ -25,6 +25,7 @@ export const Mail = Schema.Struct({
   replyTo: Schema.optional(Schema.String),
   completed: Schema.optional(Schema.Literal(true)),
   urgent: Schema.optional(Schema.Boolean),
+  automation: Schema.optional(Schema.Struct({ id: Schema.String, name: Schema.String, run: Schema.Int })),
 });
 
 export type Mail = typeof Mail.Type;
@@ -77,6 +78,8 @@ export function confirms(
   );
 }
 
+export const unread = (letter: Pick<Letter, "parked">) => letter.parked;
+
 export function open({ received, sent, unreachable }: Ledger): Open[] {
   const known = new Map([...received, ...sent].map((letter) => [letter.mail.id, letter]));
   const answered = (replies: readonly Letter[], { mail: ask, status }: Letter) =>
@@ -96,7 +99,7 @@ export function open({ received, sent, unreachable }: Ledger): Open[] {
   const inbound = received.flatMap((letter): Open[] => {
     const { mail, hostMessageID } = letter;
     const item = { mail, hostMessageID, peer: mail.from, name: mail.sender };
-    if (letter.parked) return [{ ...item, state: "unread" }];
+    if (unread(letter)) return [{ ...item, state: "unread" }];
     return pending(letter, mail.from, sent) ? [{ ...item, state: "owed" }] : [];
   });
   const outbound = sent.flatMap((letter): Open[] => {

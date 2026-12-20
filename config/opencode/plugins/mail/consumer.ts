@@ -4,13 +4,14 @@ import { parked } from "../sessions/park.ts";
 import { activity } from "../sessions/query.ts";
 import { tag } from "../sessions/tags.ts";
 import { serial } from "../sessions/writes.ts";
+import type { Forms } from "./advice.ts";
 import { exact, located, type Outcome, type Receipt, type Receipts, root, saved } from "./receipts.ts";
 import { place } from "./store.ts";
-import { message, type Message, waking } from "./transcript.ts";
+import { incarnation, message, type Message, waking } from "./transcript.ts";
 
-type Location = { directory: string; workspaceID?: string | null };
+export type Location = { directory: string; workspaceID?: string | null };
 type Desk = {
-  forms(root: string): Promise<readonly unknown[]>;
+  forms: Forms;
   permissions(root: string): Promise<readonly unknown[]>;
 };
 type Target = { sessionID: string; location: Location };
@@ -24,8 +25,13 @@ export type Host = {
   reserve(input: Admission): (() => void) | undefined;
   synthetic(wake: Wake): Promise<unknown>;
   outcome: Outcome;
+  hints?(id: string): ((id: string, batch: Set<string>) => string | undefined) | undefined;
+  changed?(): void;
 };
-type Step = { sessionID: string; messages: Message[] };
+type Step = {
+  sessionID: string;
+  messages: { text: string; description?: string; metadata?: Record<string, unknown> }[];
+};
 type Plan = { row: Receipt; original?: string };
 type Drain = { events: Set<string>; done: Promise<void> };
 
@@ -38,6 +44,7 @@ declare global {
 const desks = (globalThis.mailDesks ??= new Map());
 const drains = (globalThis.mailDrains ??= new Map());
 const signals = (globalThis.mailSignals ??= new Set());
+const started = incarnation(process.pid);
 const key = (box: Receipts, location: Location) => JSON.stringify([box.host, location.directory, location.workspaceID]);
 const queue = (box: Receipts, id: string) => JSON.stringify(["mail", box.host, id]);
 
@@ -49,19 +56,27 @@ export function register(box: Receipts, location: Location, desk: Desk) {
   };
 }
 
+export function deskFor(box: Receipts, id: string) {
+  const location = place(id, box.host);
+  return location && desks.get(key(box, location));
+}
+
 const handoff = `
-  WITH recent AS (
+  WITH recent AS MATERIALIZED (
     SELECT id, data FROM session_message WHERE session_id=?1 AND type='assistant'
-    AND seq > coalesce((SELECT max(seq) FROM session_message WHERE session_id = ?1 AND
-      (type = 'idle' OR (type = 'user' AND id NOT GLOB 'msg_aut_*' AND json_type(data, '$.metadata.automation') IS NULL
-        AND data ->> '$.metadata.source' IS NOT 'automation'))), -1)),
+    AND seq > max(coalesce((SELECT max(seq) FROM session_message WHERE session_id = ?1 AND type='idle'),-1),
+      coalesce((SELECT max(seq) FROM session_message WHERE session_id = ?1 AND type='user'
+        AND id NOT GLOB 'msg_aut_*' AND json_type(data, '$.metadata.automation') IS NULL
+        AND data ->> '$.metadata.source' IS NOT 'automation'),-1))
+    ORDER BY seq DESC LIMIT 513),
   parts AS (
     SELECT p.data AS item FROM recent r JOIN session_part p ON p.message_id=r.id
     WHERE p.type='tool' AND (instr(p.data,'"handoff"') OR instr(p.data,'"question"'))
     UNION ALL
     SELECT p.value FROM recent r, json_each(r.data,'$.content') p
     WHERE instr(r.data,'"handoff"') OR instr(r.data,'"question"'))
-  SELECT 1 FROM parts
+  SELECT 1 WHERE (SELECT count(*) FROM recent)>512
+  UNION ALL SELECT 1 FROM parts
   WHERE item ->> '$.type' = 'tool' AND item ->> '$.state.status' = 'completed'
     AND (item ->> '$.name' = 'question' OR item ->> '$.state.metadata.handoff' IN ('workflow','publish','done','park'))
   LIMIT 1`;
@@ -104,12 +119,8 @@ function control(db: Database, box: Receipts, row: Receipt) {
   const { on, request: id } = park.wake;
   if (!id || on !== mail.from || id !== mail.replyTo) return false;
   if (!condition || !box.issued(id, generation, condition)) return false;
-  return box
-    .view(db, mail.from)
-    .received.some(
-      ({ mail: incoming, hostMessageID }) =>
-        incoming.id === id && incoming.from === owner && incoming.kind === "info" && hostMessageID === id,
-    );
+  const request = box.correspondence(db, mail.from, owner, id).received[0];
+  return request?.mail.kind === "info" && request.hostMessageID === id;
 }
 
 function blocker(db: Database, id: string, open: boolean) {
@@ -121,8 +132,8 @@ function blocker(db: Database, id: string, open: boolean) {
   return peer && (open || closure === "closed" || closure === "research");
 }
 
-const priority = ({ row }: Plan) =>
-  exact(row) ? 0 : row.mail.urgent ? 1 : row.route === "reply" ? 2 : row.route === "ask" ? 3 : 4;
+const rank = { request: 0, completion: 0, urgent: 1, reply: 2, ask: 3, info: 4, notice: 5 };
+const priority = ({ row }: Plan) => (row.mail.urgent && !exact(row) ? rank.urgent : rank[row.route]);
 
 function batch(plans: Plan[]) {
   const chosen: Plan[] = [];
@@ -152,6 +163,7 @@ function select(row: Receipt, step: boolean, held: boolean, user: number): Plan 
 
 function claim(box: Receipts, plan: Plan, floor: number, wake?: string) {
   const { row, original } = plan;
+  box.db.run("INSERT OR IGNORE INTO audit(host,root,through) VALUES(?,?,?)", [box.host, row.mail.to, floor]);
   const attempt = wake ?? crypto.randomUUID();
   const result = original
     ? box.db.run("UPDATE receipt SET repeat=? WHERE seq=? AND status='delivered' AND repeat IS NULL", [
@@ -159,8 +171,17 @@ function claim(box: Receipts, plan: Plan, floor: number, wake?: string) {
         row.seq,
       ])
     : box.db.run(
-        "UPDATE receipt SET status=?, mode=?, attempt=?, floor=?,claimant=? WHERE seq=? AND status='pending'",
-        [wake ? "waking" : "step", wake ? "wake" : "step", attempt, floor, wake ? process.pid : null, row.seq],
+        "UPDATE receipt SET status=?, mode=?, attempt=?, floor=?,claimant=?, started=?,note=? WHERE seq=? AND status='pending'",
+        [
+          wake ? "waking" : "step",
+          wake ? "wake" : "step",
+          attempt,
+          floor,
+          wake ? process.pid : null,
+          wake ? started : null,
+          row.note,
+          row.seq,
+        ],
       );
   if (!result.changes) throw new Error("mail: claim no longer current");
   return message(row, attempt, original);
@@ -173,10 +194,10 @@ export class Consumer {
     readonly host: Host,
   ) {}
 
-  step(event: Step, location: Location) {
+  step(event: Step, location: Location): Promise<void | { error: unknown }> {
     return serial(queue(this.box, event.sessionID), async () => {
       if (!this.box.ready(event.sessionID)) return;
-      this.box.recover(event.sessionID, this.host.outcome, true);
+      if (this.box.recover(event.sessionID, this.host.outcome, true)) this.host.changed?.();
       await this.drain({ sessionID: event.sessionID, location }, event);
     }).catch((error: unknown) => ({ error }));
   }
@@ -193,7 +214,7 @@ export class Consumer {
     const events = new Set(id ? [id] : []);
     const done = serial(name, async () => {
       drains.delete(name);
-      this.box.recover(sessionID, this.host.outcome);
+      if (this.box.recover(sessionID, this.host.outcome)) this.host.changed?.();
       const location = this.box.active(sessionID) && place(sessionID, this.box.host);
       if (location) await this.drain({ sessionID, location });
       for (const event of events) {
@@ -205,10 +226,13 @@ export class Consumer {
     return done;
   }
 
-  async sweep() {
+  async sweep(visit?: (id: string) => void) {
     const { roots, after } = this.box.targets(this.after);
     this.after = after;
-    await Promise.all(roots.map((id) => this.signal(id)));
+    const results = await Promise.allSettled(roots.map((id) => this.signal(id)));
+    if (visit) roots.forEach(visit);
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) throw failure.reason;
   }
 
   private plans(db: Database, target: Target, desk: Desk | undefined, step: boolean) {
@@ -264,16 +288,19 @@ export class Consumer {
     const desk = desks.get(key(box, location));
     if (desk && !(await clear(desk, sessionID))) return;
     if (step) {
+      const hint = host.hints?.(sessionID);
       const ready = box.atomic((db) => {
         const plans = this.plans(db, target, desk, true);
         if (!plans) return [];
         const messages = [];
         const chosen = batch(plans.candidates);
+        const batchIDs = new Set(chosen.filter((plan) => !plan.original).map((plan) => plan.row.mail.id));
         box.reconcile(
           db,
           chosen.filter((plan) => !plan.original).map((plan) => plan.row),
         );
         for (const plan of chosen) {
+          if (!plan.original) plan.row.note = hint?.(plan.row.mail.id, batchIDs) ?? null;
           if (plan.row.status === (plan.original ? "delivered" : "pending"))
             messages.push(claim(box, plan, plans.here.floor));
         }
@@ -309,10 +336,11 @@ export class Consumer {
         await host.synthetic(wake);
       } finally {
         waking.delete(attempt);
-        box.atomic((db) => {
-          const row = box.find(wake.id)!;
-          box.reconcile(db, [row], host.outcome);
+        const changed = box.atomic((db) => {
+          const row = box.find(wake.id, db)!;
+          return box.reconcile(db, [row], host.outcome);
         });
+        if (changed) host.changed?.();
       }
     } finally {
       release();

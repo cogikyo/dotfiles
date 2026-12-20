@@ -1,11 +1,25 @@
 import { Database } from "bun:sqlite";
+import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { content } from "../sessions/query.ts";
 import { type Ledger, type Letter, mailable, read, source } from "./mail.ts";
+import type { Receipts } from "./receipts.ts";
 
 const data = path.join(process.env.XDG_DATA_HOME || path.join(homedir(), ".local", "share"), "opencode");
 const releases = new Set(["latest", "dev", "beta", "next", "prod"]);
+export const historyLimit = 8192;
+export const recent = 128;
+const transcriptLimit = 65536;
+
+export function mailbox(file: string) {
+  return `${realpathSync(file)}.mail.db`;
+}
+
+export function bounded<T>(rows: T[]) {
+  if (rows.length > historyLimit) throw new Error("mail: history exceeds the safe read limit");
+  return rows;
+}
 
 /** Mirrors packages/cli/src/database-path.ts so mail reads the host's selected database. */
 export function located(channel: string) {
@@ -27,28 +41,35 @@ export function opened<T>(file: string, run: (db: Database) => T) {
 }
 
 // Query host tables so unanswered asks do not depend on the TUI's loaded history window.
+const pending = `
+  SELECT json_extract(payload, '$.metadata') AS meta, 1 AS parked, NULL AS delivered FROM session_inbox
+  WHERE session_id = ?1 AND type = 'synthetic' AND json_extract(payload, '$.metadata.source') = ?2
+    AND json_extract(payload, '$.metadata.id') = id AND json_type(payload, '$.metadata.intake') IS NULL
+    AND json_extract(payload, '$.metadata.to') = ?1`;
+
 const received = `
   SELECT json_extract(data, '$.metadata') AS meta, 0 AS parked, time_created AS delivered FROM session_message
-  WHERE session_id = ?1 AND type = 'synthetic' AND json_extract(data, '$.metadata.source') = ?2
+  WHERE rowid IN (
+    SELECT rowid FROM session_message WHERE session_id=?1 AND type='synthetic' AND seq<=?3
+    UNION SELECT rowid FROM session_message WHERE id IN (SELECT value FROM json_each(?5)) AND session_id=?1 AND type='synthetic'
+  ) AND json_extract(data, '$.metadata.source') = ?2
     AND json_extract(data, '$.metadata.id') = id AND json_type(data, '$.metadata.intake') IS NULL
     AND json_extract(data, '$.metadata.to') = ?1
     AND EXISTS (SELECT 1 FROM session_v2 WHERE id = json_extract(data, '$.metadata.from'))
   UNION ALL
-  SELECT json_extract(payload, '$.metadata'), 1, NULL FROM session_inbox
-  WHERE session_id = ?1 AND type = 'synthetic' AND json_extract(payload, '$.metadata.source') = ?2
-    AND json_extract(payload, '$.metadata.id') = id AND json_type(payload, '$.metadata.intake') IS NULL`;
+  ${pending}`;
 
 const sent = `
   WITH calls AS (
     SELECT json_extract(part.value, '$.state.metadata') AS meta FROM session_message message, json_each(message.data, '$.content') part
-    WHERE message.session_id = ?1 AND message.type = 'assistant' AND instr(message.data, '"name":"' || ?2 || '"') > 0
+    WHERE message.session_id = ?1 AND message.type = 'assistant' AND message.seq<=?3 AND instr(message.data, '"name":"' || ?2 || '"') > 0
       AND json_type(message.data, '$.content') = 'array'
       AND json_extract(part.value, '$.type') = 'tool' AND json_extract(part.value, '$.name') = ?2
       AND json_extract(part.value, '$.state.status') = 'completed'
     UNION ALL
-    SELECT json_extract(data, '$.state.metadata') FROM session_part
-    WHERE session_id = ?1 AND type = 'tool' AND instr(data, '"name":"' || ?2 || '"') > 0
-      AND json_extract(data, '$.name') = ?2 AND json_extract(data, '$.state.status') = 'completed'
+    SELECT json_extract(p.data, '$.state.metadata') FROM session_message m CROSS JOIN session_part p ON p.message_id=m.id
+    WHERE m.session_id=?1 AND m.type='assistant' AND m.seq<=?3 AND p.session_id = ?1 AND p.type = 'tool' AND instr(p.data, '"name":"' || ?2 || '"') > 0
+      AND json_extract(p.data, '$.name') = ?2 AND json_extract(p.data, '$.state.status') = 'completed'
   )
   SELECT meta, EXISTS (SELECT 1 FROM session_inbox WHERE id = json_extract(meta, '$.id')
     AND session_id = meta ->> '$.to' AND json_type(payload, '$.metadata.intake') IS NULL) AS parked FROM calls
@@ -56,10 +77,6 @@ const sent = `
     AND EXISTS (SELECT 1 FROM session_v2 WHERE id = json_extract(meta, '$.to'))
     AND (parked OR EXISTS (SELECT 1 FROM session_message WHERE id = json_extract(meta, '$.id')
       AND session_id = meta ->> '$.to' AND type = 'synthetic' AND json_type(data, '$.metadata.intake') IS NULL))`;
-
-const parked = `
-  SELECT DISTINCT session_id AS id FROM session_inbox
-  WHERE type = 'synthetic' AND json_extract(payload, '$.metadata.source') = ?1`;
 
 // The host treats dismissal or decline as shutdown and keeps the claim; it must release these claims upstream.
 const dismissed = `
@@ -73,49 +90,15 @@ const dismissed = `
           AND json_extract(part.value, '$.state.error.message')
             IN ('The user dismissed this question', 'The user declined this tool call')))`;
 
-const overdue = `
-  SELECT inbox.id, inbox.session_id AS sessionID, session.parent_id AS parentID, session.title,
-    json_extract(inbox.payload, '$.text') AS text, json_extract(inbox.payload, '$.description') AS description,
-    json_extract(inbox.payload, '$.metadata') AS meta, session.time_suspended IS NOT NULL AS stranded
-  FROM session_inbox inbox JOIN session_v2 session ON session.id = inbox.session_id
-  WHERE inbox.type = 'synthetic' AND json_extract(inbox.payload, '$.metadata.source') = ?1
-    AND inbox.time_created <= ?2 AND (session.time_suspended IS NULL OR ${dismissed})
-    AND NOT (session.idle_outcome IS 'failed' AND session.time_idle >= inbox.time_created)
-  ORDER BY inbox.enqueued_seq`;
-
-const blocking = `
-  SELECT session.parent_id AS parentID, session.title
-  FROM session_inbox inbox JOIN session_v2 session ON session.id = inbox.session_id
-  WHERE inbox.session_id = ?1 AND inbox.type = 'synthetic' AND json_extract(inbox.payload, '$.metadata.source') = ?2
-    AND inbox.time_created <= iif(json_extract(inbox.payload, '$.metadata.urgent'), ?3, ?4)
-  LIMIT 1`;
-
-const roots = `
-  SELECT id, parent_id AS parentID, title, directory, workspace_id AS workspaceID, time_created AS created
-  FROM session_v2 WHERE parent_id IS NULL`;
-
 const peers = "SELECT id, parent_id AS parentID, title FROM session_v2 WHERE id IN (SELECT value FROM json_each(?1))";
 
 type Session = { id: string; parentID: string | null; title: string | null };
 
 export type Place = { directory: string; workspaceID: string | null; created: number };
 
-export type Root = Session & Place;
-
 const placed = "SELECT directory, workspace_id AS workspaceID, time_created AS created FROM session_v2 WHERE id = ?1";
 
 type Row = { meta: string | null; parked: number; delivered?: number | null };
-
-type Overdue = {
-  id: string;
-  sessionID: string;
-  parentID: string | null;
-  title: string | null;
-  text: string;
-  description: string | null;
-  meta: string | null;
-  stranded: number;
-};
 
 const letters = (rows: Row[]): Letter[] =>
   rows.flatMap((row) => {
@@ -125,56 +108,88 @@ const letters = (rows: Row[]): Letter[] =>
       : [];
   });
 
-export function history(sessionID: string, db: Database): Ledger {
-  const inbound = letters(db.query<Row, [string, string]>(received).all(sessionID, source));
-  const outbound = letters(db.query<Row, [string, string]>(sent).all(sessionID, source));
+export type Cutover = { through: number; carried: string };
+
+const legacy = (sql: string) => `
+  WITH ranked AS (
+    SELECT *, row_number() OVER (ORDER BY meta ->> '$.sent' DESC) AS rank,
+      row_number() OVER (PARTITION BY meta ->> '$.to' ORDER BY meta ->> '$.sent' DESC) AS peer
+    FROM (${sql})
+  )
+  SELECT * FROM ranked WHERE parked OR rank<=${recent} OR peer=1 OR meta ->> '$.kind'='ask'
+    OR meta ->> '$.replyTo' IS NOT NULL OR meta ->> '$.id'=?4
+  LIMIT ${historyLimit + 1}`;
+
+export function history(sessionID: string, db: Database, cutover?: Cutover | null, handoff?: string): Ledger {
+  const through = cutover?.through ?? Number.MAX_SAFE_INTEGER;
+  const over = db.query(
+    `SELECT 1 FROM session_message WHERE session_id=? AND type=? AND seq<=? LIMIT 1 OFFSET ${transcriptLimit}`,
+  );
+  if (
+    over.get(sessionID, "synthetic", through) ||
+    over.get(sessionID, "assistant", through) ||
+    db
+      .query(`SELECT 1 FROM session_message m CROSS JOIN session_part p ON p.message_id=m.id
+      WHERE m.session_id=? AND m.type='assistant' AND m.seq<=? LIMIT 1 OFFSET ${transcriptLimit}`)
+      .get(sessionID, through)
+  )
+    throw new Error("mail: legacy transcript exceeds the safe read limit");
+  const inbound = letters(
+    bounded(
+      db
+        .query<Row, [string, string, number, string | null, string]>(legacy(received))
+        .all(sessionID, source, through, handoff ?? null, cutover?.carried ?? "[]"),
+    ),
+  );
+  const outbound = letters(
+    bounded(
+      db
+        .query<Row, [string, string, number, string | null]>(legacy(sent))
+        .all(sessionID, source, through, handoff ?? null),
+    ),
+  );
   const ids = [...new Set([...inbound.map(({ mail }) => mail.from), ...outbound.map(({ mail }) => mail.to)])];
   const found = db.query<Session, [string]>(peers).all(JSON.stringify(ids));
   const reachable = new Set(found.filter(mailable).map((session) => session.id));
   return { received: inbound, sent: outbound, unreachable: ids.filter((id) => !reachable.has(id)) };
 }
 
-export const ledger = (sessionID: string, file: string) => opened(file, (db) => history(sessionID, db));
+export const waiting = (db: Database, id: string) =>
+  letters(bounded(db.query<Row, [string, string]>(`${pending} LIMIT ${historyLimit + 1}`).all(id, source)));
 
-export const inboxes = (file: string) =>
-  opened(file, (db) =>
-    db
-      .query<{ id: string }, [string]>(parked)
-      .all(source)
-      .map((row) => row.id),
-  );
+declare global {
+  var mailStores: Map<string, Set<Receipts>> | undefined;
+}
+const stores = (globalThis.mailStores ??= new Map());
 
-export const stale = (before: number, file: string) =>
-  opened(file, (db) => {
-    const pending = db
-      .query<Overdue, [string, number]>(overdue)
-      .all(source, before)
-      .flatMap(({ sessionID, id, text, description, meta, stranded, ...session }) => {
-        const mail = meta ? read(JSON.parse(meta)) : undefined;
-        return mail && mailable(session)
-          ? [{ sessionID, id, text, description: description ?? undefined, mail, stranded: stranded === 1 }]
-          : [];
-      });
-    return [...Map.groupBy(pending, (item) => item.sessionID).values()].map(([oldest]) => oldest);
-  });
+export function attach(box: Receipts) {
+  const group = stores.get(box.host) ?? new Set<Receipts>();
+  stores.set(box.host, group);
+  group.add(box);
+  return () => {
+    group.delete(box);
+    if (!group.size) stores.delete(box.host);
+  };
+}
 
-export const sessions = (file: string) => opened(file, (db) => db.query<Root, []>(roots).all());
+export function current(file: string): Receipts | undefined {
+  return stores.get(realpathSync(file))?.values().next().value;
+}
+
+export function ledger(sessionID: string, file: string): Ledger {
+  const box = current(file);
+  if (box) return box.ledger(sessionID);
+  if (existsSync(mailbox(file))) throw new Error("mail: inbox unavailable");
+  return opened(file, (db) => history(sessionID, db));
+}
 
 export const place = (id: string, file: string) =>
   opened(file, (db) => db.query<Place, [string]>(placed).get(id) ?? undefined);
 
-/** Parked-mail age in milliseconds before a blocking prompt can be withdrawn or set aside. */
-export const patience = { urgent: 5_000, normal: 5 * 60_000 };
+export const patience = { normal: 5 * 60_000 };
 export const poll = 2_000;
 
-export const due = (sessionID: string, file: string) =>
-  opened(file, (db) => {
-    const now = Date.now();
-    const session = db
-      .query<Omit<Session, "id">, [string, string, number, number]>(blocking)
-      .get(sessionID, source, now - patience.urgent, now - patience.normal);
-    return !!session && mailable(session);
-  });
+export const due = (_sessionID: string, _file: string) => false;
 
 const claim = `
   SELECT session.time_suspended IS NOT NULL AND NOT ${dismissed} AS held FROM session_v2 session WHERE session.id = ?1`;
