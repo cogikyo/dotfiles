@@ -1,10 +1,10 @@
 import type { Plugin } from "@opencode/plugin/effect";
-import { Deferred, Effect, Schema, Semaphore } from "effect";
+import { Deferred, Effect, Option, Schema, Semaphore } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { opened } from "../mail/store.ts";
-import { conceal, type Link } from "../sessions/query.ts";
-import { history, valid } from "./history.ts";
-import { candidate, type Decision, type Input } from "./offer.ts";
+import { conceal, content, type Link } from "../sessions/query.ts";
+import { history, matches, strict, valid } from "./history.ts";
+import { candidate, type Decision, deployBrief, type Input } from "./offer.ts";
 import { type Entry, offers } from "./pending.ts";
 import { active, Reason, type Row, State } from "./rpc.ts";
 
@@ -342,4 +342,74 @@ function project(file: string, rows: Release[]) {
     releases.push(row);
   }
   return { releases, omitted };
+}
+
+const completed = `
+  SELECT p.value AS part FROM session_message m, json_each(${content("m")}) p
+  WHERE m.session_id = ?1 AND m.id = ?2 AND m.type = 'assistant' AND m.data ->> '$.agent' = 'collab'
+    AND p.value ->> '$.id' = ?3
+    AND NOT EXISTS (SELECT 1 FROM session_part t WHERE t.message_id = m.id AND t.session_id IS NOT m.session_id)
+  LIMIT 2`;
+
+function sentence(row: Release, part: string) {
+  const call = JSON.parse(part);
+  const input = Option.getOrUndefined(strict(call.state?.input));
+  if (!input || !matches(row.callID, input, call)) return;
+  const effect = input.effects[row.index];
+  if (
+    effect?.type !== "deploy" ||
+    effect.target !== row.target ||
+    (candidate(input)?.index === row.index) !== row.local
+  )
+    return;
+  const { lead } = deployBrief(effect.target, effect.body);
+  const text = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ,'’()+&–—-]*[.!?](?= |$)/u.exec(lead)?.[0];
+  if (!text || Buffer.byteLength(text) > 200 || /^(?:details|master|revision)\b|\b[a-f0-9]{7,}\b/iu.test(text)) return;
+  return text;
+}
+
+function same(row: Release, view: Row) {
+  return (
+    row.sessionID === view.sessionID &&
+    row.target === view.target &&
+    row.local === view.local &&
+    row.state === view.state &&
+    row.reason === view.reason &&
+    row.startedAt === view.startedAt &&
+    row.updatedAt === view.updatedAt
+  );
+}
+
+const identity = (row: Release) => JSON.stringify([row.sessionID, row.messageID, row.callID, row.index]);
+
+export function summaries(file: string, releases: readonly Row[]) {
+  const store = stores.get(file);
+  if (!store?.committed || store.unavailable || releases.length > 64) return [];
+  const now = Date.now();
+  const rows = decode(store.committed);
+  const calls = Map.groupBy(rows, identity);
+  const byID = new Map(rows.map((row) => [row.id, row]));
+  const final: Release[] = [];
+  for (const [id, views] of Map.groupBy(releases, (view) => view.id)) {
+    const row = byID.get(id);
+    if (!row || views.length !== 1 || !same(row, views[0]) || calls.get(identity(row))?.length !== 1) continue;
+    if (!active(row) && row.updatedAt >= now - week && row.updatedAt <= now) final.push(row);
+  }
+  if (!final.length) return [];
+  const titles = visible(file, final);
+  return opened(file, (db) => {
+    const query = db.query<{ part: string }, [string, string, string]>(completed);
+    const changes = [];
+    for (const row of final) {
+      if (!titles.has(row.sessionID)) continue;
+      try {
+        const parts = query.all(row.sessionID, row.messageID, row.callID);
+        const summary = parts.length === 1 && sentence(row, parts[0].part);
+        if (summary) changes.push({ release_id: row.id, session_id: row.sessionID, summary });
+      } catch {
+        continue;
+      }
+    }
+    return changes;
+  });
 }
