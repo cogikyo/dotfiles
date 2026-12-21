@@ -13,61 +13,48 @@ Roughly ordered by the user's current trust and preference, which changes often.
 Each model's first line sets its default effort; Effort and Agents say when to leave it.
 
 1. **Opus**, `claude/claude-opus-5-6`
-   - **Default:** `high--xhigh`, and `xhigh` when Opus orchestrates.
-     - With headroom, try `max` for hard, tool-heavy builds or UI work from a visual reference.
-   - Our strongest model and first choice to orchestrate and for hard builds.
-   - Dependable across a wide range of tasks, with a good balance of speed and cost.
-   - It can overcomplicate a solution.
-   - It can be more thorough than appropriate, both a strength and a weakness.
-     - When it misfires, it causes churn and wastes time and tokens.
-   - Some cryptography, number theory, and pretraining requests fall back to Opus 5.5.
+   - **Default:** `high--xhigh`
+     - With lots of headroom, try `max` for hard tool-heavy builds or innovative UI work from a visual reference.
+   - Weaknesses and strengths not yet determined.
+   - Likely strongest model, best builder.
 
 2. **Astra**, `openai/gpt-6.3-astra`
-   - **Default:** `high` for delegated work, `xhigh` when Astra orchestrates.
-     - Use `medium` for well-specified patches or docs that reconcile multiple sources.
-     - Try `low` for short, well-defined prose edits.
+   - **Default:** `xhigh`
+     - Use `medium--high` for well-specified patches or docs that reconcile multiple sources.
    - Especially good at design and at problems other models struggle to solve.
-   - It can overcomplicate reviews and give up too early on a fix.
+   - It's excellent at identifying the proper solution, or what's wrong, but somehow fails to implement it properly.
 
 3. **Neon**, `agy/gemini-4-neon`
    - **Default:** `high--xhigh`.
    - Our best troubleshooter, especially for crashes, slowdowns, and stubborn bugs.
-   - It builds as well as Opus and tends toward simpler results, though it runs slower.
-     - Gemini caps can kill a build mid-run, so check headroom before a long one.
-     - It can get eager to refactor from light suggestions, so cap scope in the brief.
-   - It runs through a bridge that forwards its agent prompt and instructions.
-     - It gets OpenCode's tools, including forms, mail, `terminal`, delegation, and Code Mode `execute`.
-     - OpenCode runs those calls as for Opus, with the same hooks and permissions.
-     - Its own file and shell tools skip some of that handling.
-       - Its edits skip the formatter, so name the format command in its brief.
-       - Its reads skip nearby `AGENTS.md` files, so name the local ones in its brief.
-       - A declined call ends its turn as completed, so check what it finished.
-     - The bridge is still new, so tools and delegation may misbehave for a while.
-       - Report each problem right away so the bridge gets fixed.
-   - Its prose runs wordy, but does get the picture, good for first drafts to get things right.
-     - With a precise prompt and extra emphasis, it writes well, and it reviews docs well.
+   - It builds well and tends toward simpler results, though it runs slower.
+   - It can refactor from light suggestions, so cap scope in the brief.
+   - Name the format command and any nested `AGENTS.md` in its brief, since its tools skip both.
+   - It can run wordy, but writes good first drafts and reviews docs well.
 
-4. **Fable**, `claude/claude-fable-5-2`
+4. **Sonnet**, `claude/claude-sonnet-5-6`
+   - **Default:** `medium--xhigh`, with `medium` for reviews, since more effort mostly adds comments.
+   - Close to Astra and Neon on coding (maybe), at half Opus's price, but still new to us.
+   - Use it for routine reviews of Astra and Neon builds, and as the backup scout.
+   - It can flag too much and make edits nobody asked for, so cap scope in the brief.
+   - It shares Opus's usage, and doesn't count as an independent check on Opus's work.
+
+5. **Fable**, `claude/claude-fable-5-2`
    - **Default:** `high`.
-     - `medium` often suits quick builds. `xhigh` rarely earns the extra time and cost.
-   - Consider it for UI design when Astra usage is tight.
-   - Otherwise, use it only on request or to spend Anthropic credit quickly during overclock.
-     - A banked Fable-only reset is the usual reason.
+   - Likely overshadowed by Opus 5.6 in all ways when considering cost, only at request of the user.
 
-5. **Helium**, `agy/gemini-helium`
-   - **Default:** `xhigh`.
+6. **Helium**, `agy/gemini-helium`
+   - **Default:** `high--xhigh`.
    - A fast scout for bounded factual questions.
-   - It runs through Neon's bridge, with the same tool gaps.
+   - Its tools have the same two gaps as Neon's.
 
-6. **Grok Bot**, the `grok-bot` skill
-   - A cloud agent, not a model: Collab runs it through the skill, and `subagent` cannot launch it.
-   - **Strengths:** web research, filling out forms, and tasks a direct model call does badly.
-   - **Bots:** each one can specialize, so new bots extend this list.
-   - **Accounts:** xAI and Cursor both have it, but use only xAI for now.
-
-7. **Sonnet**, `claude/claude-sonnet-5-6`
-   - **Default:** `xhigh`; avoid `medium`.
-   - Use it only in the cases listed under Scout.
+7. **Grok Bot**, the `grok-bot` skill
+   - Our best web research tool, so use it often and start open web questions here.
+   - It's a cloud agent that Collab runs through the skill, since `subagent` cannot launch it.
+     - On a workflow card, give it a `self` step.
+   - It also fills out forms and does other tasks a direct model call does badly.
+   - Each bot can specialize and takes one question at a time.
+   - xAI and Cursor both have it, but use only xAI for now.
 
 8. **Grok 4.7**, `cursor/grok-4.7` or `xai/grok-4.7`
    - **Default:** `high`. Use it directly only on councils.
@@ -91,7 +78,7 @@ Usage a lower effort saves goes to other threads, so always try to fit each laun
   - Changing effort invalidates an Anthropic lane's cache, so the next request rewrites it.
   - One-off children start fresh, so pick their effort freely.
 - Use **`max`** only on request or where the model's entry recommends it.
-- **`low`** rarely pays, except on Astra for short, well-defined prose edits.
+- **`low`** rarely pays off, but could be useful in a minority of cases.
 
 ## Stakes
 
@@ -106,6 +93,8 @@ Add a pass only for a concrete risk the required reviews and checks won't cover.
 Never have a model **review its own build**, at any stakes.
 After the builder settles, check `lanes` before choosing or resuming a reviewer.
 Exclude every builder model in `model` and `used`, including earlier models before a quota switch.
+If you edited any of it yourself, your own model is a builder too.
+If no independent model is left, hold the review instead of skipping it or giving it to a builder.
 Pass `fallback: []` for a builder standing in for review, since its role permits routine switches.
 
 ### 1:1: in the seat together
@@ -157,10 +146,11 @@ Focused roles make the most efficient use of context.
 Pick the agent for the job, then the model from its family's defaults.
 Effort comes from the model's default, unless the family or a note under the agent sets its own.
 
-Give Opus the most important builds, especially when the approach is still open.
-When usage allows, delegate well-defined work to Astra and Neon to spread the load.
+Opus runs most sessions, so let Astra and Neon build often.
+Mixing builders spreads usage, adds variety, and leaves an independent model to review.
+Keep Opus for the most important builds, especially when the approach is still open.
 
-When Astra gets stuck on a technical problem, give Neon the failure and what Astra tried.
+When Opus or Astra gets stuck on a technical problem, give Neon the failure and what was tried.
 If Neon built the change, it can diagnose and fix it, but another model reviews it.
 
 ### ㊐Scout
@@ -194,7 +184,7 @@ It's a fast, cheap lead, not the source of truth, so read what it points at befo
     - For Park, ask whether to regroup first, which park kind fits, and what to carry forward.
     - The scout advises only. The main session checks consent and takes any action.
 - `scout/web`: the options and prior art for a need, or one specific doc.
-  - Beyond a one-doc lookup, pair it with Grok Bot, the best web scout.
+  - Beyond a one-doc lookup, ask Grok Bot first, and add this scout to cross-check what matters.
   - For doc/direct links, a sub agent scout is often enough.
 
 ### ㊌Build
@@ -209,9 +199,10 @@ Building depends most on context, so the orchestrator picks per task from these 
 > - **Opus:** first choice for `build/owner`, difficult builds, and visual direction.
 >   - Often use `xhigh` for substantial builds with a clear scope.
 > - **Neon:** first choice to fix bugs and performance problems. Also strong at design.
-> - **Astra:** a strong choice for open design questions.
+> - **Astra:** a strong choice for open design questions and builds with a clear spec.
+>   - Name a check it must pass, since it can stop before the work is finished.
 
-When Astra delegates a fix to Opus, pass the observed failure and how to check the fix.
+When a review finding goes to a builder, pass the observed failure and how to check the fix.
 Leave out speculative changes from the review.
 Return unfinished approved fixes to the owning build lane with the remaining work and check.
 
@@ -221,7 +212,7 @@ If the user requested Fable and it's unavailable, wait.
   - General can stand in for a scout, reviewer, or verifier that needs repo writes.
 - `build/scribe`: prose, docs, and comments, even inside a larger build.
   - Astra at `low` is worth trying for quick edits. Its brevity and clarity stand out.
-  - Opus at `medium` is still a strong choice for longer drafts.
+  - Opus at `medium` is a strong choice for longer drafts.
   - For a large document, Neon can draft and Opus then cuts it down.
   - Usually run an audit pass before committing changed comments or docs.
 - `build/patch`: exact edits you have already worked out, at `medium`.
@@ -239,10 +230,11 @@ After a repair, recheck seats whose inputs or assumptions changed, keeping requi
 
 > [!INFO] Defaults
 >
-> - **Models:** never use the model that built the change.
+> - **Models:** Opus, Astra, and Neon can each review the others' work, but never their own.
 > - **Neon:** first choice for general review, simplification, profiling, and root cause analysis.
-> - **Opus:** a strong choice for well-defined reviews.
 > - **Astra:** prefer a specific design question over a broad search for blockers.
+> - **Opus:** a strong choice for well-defined reviews when Neon or Astra did the work.
+> - **Sonnet:** a cheaper stand-in for Opus on routine reviews.
 > - **Effort:** step a seat up to `xhigh` on a large or risky change.
 
 For routine reviews, check `lanes` and pass the independent Ctrl+M model IDs in `fallback`, without providers or variants.
@@ -268,7 +260,7 @@ Omitting `fallback` on a new reviewer also locks its seat.
   - Pass the user's task, fixed constraints, and before/after renders.
   - Don't ask it to confirm the proposed layout.
 - `review/profile`: making correct code faster, with workload evidence or a simpler fast form.
-  - Neon is the usual seat; Opus tends to miss here.
+  - Neon is the usual seat.
   - After making it right, often good to make it fast.
 - `review/security`: trust boundaries, with a credible exploit path behind each finding.
   - Neon is usually the best seat, and seems to refuse and raise false positives least.
@@ -290,7 +282,7 @@ Keep required tests, rendered checks, and Ship verification in either mode.
 
 > [!INFO] Defaults
 >
-> - **Models:** Astra, Neon, or Opus, by usage.
+> - **Models:** Astra, Neon, or Opus by usage, except the one that made the claim.
 
 - `verify/general`: the default when the right check isn't clear: source, docs, or a run.
   - It has a live shell, network, and web tools, and its edit tools reach only its scratch path.
@@ -300,7 +292,11 @@ Keep required tests, rendered checks, and Ship verification in either mode.
   - Send commands with side effects to a builder or Collab, and renders to `verify/browser`.
 - `verify/decide`: settles a critical call and returns one packet.
   - Collab makes most calls itself, and launches one only on COLLAB.md's triggers.
-  - Usually one fresh Opus session at `xhigh`, worth the slower pass on a hard call.
+  - Usually one fresh session at `xhigh`, worth the slower pass on a hard call.
+    - For a design or plan an Opus session proposed, use Astra, or Neon if Astra helped with it.
+    - For a dispute, use a model that neither did the work nor raised the finding.
+    - If no such model is left, settle it with a test or a source check.
+    - Pass `fallback: []`, since a capped seat can otherwise switch back to Opus.
   - Usually one per change, sending repair rechecks back to the reviewer that raised the finding.
   - Launch another only when that recheck is disputed.
 - `verify/source`: a claim against local or upstream source, cloning with `src get` as needed.
@@ -425,7 +421,7 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
   - `spare`: headroom will go unspent, so prefer it when fit is close, overclocked or not.
   - `track`: no change, and `burn=?` means no usable projection.
   - Capped windows and windows shorter than a day carry no projection.
-- **On par:** Neon and Opus do about equally well.
+- **Stand-in:** Neon is the closest match for Opus on builds.
   - Lean on Gemini (`agy/`) to save Anthropic headroom when it's tight.
   - Under Anthropic overclock, favor Opus for builds and scoped reviews. Keep the scout defaults.
 - **Gemini:** hold back the last 10% of its weekly `W` window while that row reads `verdict=out`.
