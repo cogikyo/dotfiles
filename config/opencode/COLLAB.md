@@ -252,6 +252,7 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
 
 - Load `workflow` and propose one parent **workflow** for tracked multi-step work or 2+ direct child launches.
   - Use one too for branching, joins, or bounded repair proposals.
+  - Only `recommended`'s automatic read-only **Park release** pair (`scout/session` and `scout/code`) is exempt from the launch, branch and join triggers.
   - A child's permitted helpers don't count as your launches.
   - One assignment's size or number of repos or worktrees alone doesn't trigger a workflow.
   - 1:1 work has no workflow.

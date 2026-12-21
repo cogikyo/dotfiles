@@ -358,7 +358,11 @@ function checked(file: string, id: string, park: Park, inputs: Input[]) {
 }
 
 export function returned(park: Park, source: string) {
-  return `Park cleared by ${source}: ${handoff(park)}. Check new input, evidence and standing holds first. This grants no approval and lifts no release freeze. ${
+  const recovery =
+    park.wake.kind !== "wait" && park.checkpoint
+      ? ` Load \`recommended\` and follow Park release once for ${park.checkpoint} (parked at ${park.at}), even if the checkpoint is missing.`
+      : "";
+  return `Park cleared by ${source}: ${handoff(park)}. Check new input, evidence and standing holds first.${recovery} This grants no approval and lifts no release freeze. ${
     park.resume
       ? "Resume only the approved next step if still applicable."
       : "Bring next back to Cullyn; do not start it without approval. Workflow steps stay held until his input, Run this, or Drive this."

@@ -229,7 +229,8 @@ For your own root, Cullyn can message it or click **Unpark** there in the TUI.
 A session with a staged undo needs his message there.
 
 On release, check the newest input, supporting evidence, standing notes, mail and remaining holds.
-Follow checkpoint recovery only now. A park request in the checkpoint is history; do not replay it.
+Follow the server's **Park release** cue in `recommended` even if the quiet checkpoint never landed.
+A park request in the checkpoint is history; do not replay it.
 Resume only an approved, unchanged `next` with `resume: true`.
 Otherwise bring `next` to Cullyn under **Asking** in `COLLAB.md`, respecting dismissals and any new instructions.
 A release grants no approval and lifts no freeze.

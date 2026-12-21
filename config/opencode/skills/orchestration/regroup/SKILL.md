@@ -14,7 +14,10 @@ A focus argument narrows Findings and Open as it does for `recommended`.
 
 ## Order
 
-Run the phases in order, with the first turn ending at compaction and the wake resuming at Phase 2.
+On the server's **Park release** cue, load `recommended` if needed and go straight to Phase 2 without compacting.
+For a valid `phase: apply` marker, run only its **Park release** checks before Phase 4 instead.
+
+Otherwise run the phases in order, with the first turn ending at compaction and the wake resuming at Phase 2.
 
 - **Skip compaction** when the session just compacted or the user says so, such as "no compact" or "already compacted".
   - Run Phase 1 without the standing-file write and compaction, then continue to Phase 2 in the same turn.
@@ -47,25 +50,26 @@ Ignore a stale marker when a later user request superseded its request, Cullyn a
 ## Phase 2: Grounded audit
 
 On wake, run the audit before restating anything.
-Launch one-shot `scout/session` bounded to this session ID and ask for both checks:
+On **Park release**, use `recommended`'s parallel scouts and **Verification gate**, adding past concerns to the same `scout/session` brief.
+Otherwise launch one-shot `scout/session` bounded to this session ID and ask for both checks:
 
 - **Checkpoint verification:** with a current checkpoint, pass its **Boundary**, **Standing**, and **Mail** sections.
-  - Ask for the four checks under `recommended`'s **Rebuild**.
+  - Ask for the four checks under `recommended`'s **Checkpoint verification**.
   - Without a checkpoint, brief the scout from live session history, standing notes, and open mail.
 - **Past concerns:** each concern, bug, question, or requirement in the user's messages across the session, classified as one of:
   - **Addressed**, with the evidence that shows it.
   - **Unaddressed or dropped.**
   - **Side concern** that distracts from the thesis, as a spin-off candidate.
 
-Without a checkpoint, read live `git status` yourself.
-Launch one-shot `scout/code` as well only when repo, worktree, or dirty-tree state is tangled or drifted past what the checkpoint's **Git** section or live status settles.
-Wait for these read-only scouts before loading `recommended` or calling `questions`, so the user gets one grounded restatement.
-If a launch is refused, a scout ends without a report, or `lanes` still shows it running about 15 minutes after launch, run the checks yourself with `sessions` and Git.
+Outside **Park release**, read live `git status` yourself if there's no checkpoint.
+In that ordinary audit, add one-shot `scout/code` only when repo, worktree, or dirty-tree state is tangled or drifted past what the checkpoint's **Git** section or live status settles.
+Wait for these read-only scouts before Phase 3 or calling `questions`, so the user gets one grounded restatement.
+If a launch is refused, a scout ends without a report, or `lanes` still shows it running about 15 minutes after launch, run that scout's checks yourself with `sessions` and Git.
 
 ## Phase 3: Restate and ask
 
-Load `recommended` and restate from the audit.
-This audit covers its regroup handoff and background checkpoint scout, so skip both.
+Use `recommended` (load it now if needed) to restate from the audit.
+Skip its regroup handoff and any recovery checks the audit covered.
 
 - Rebuild **Thesis** from the user's own words.
 - List every unaddressed past concern under **Findings** or **Open**, so none is dropped silently.
