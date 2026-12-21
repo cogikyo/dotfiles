@@ -10,12 +10,13 @@ import { argv, enter, type Launch, launches, literalPath } from "../guard/shell.
 import { opened } from "../mail/store.ts";
 import { frozen } from "../sessions/hold.ts";
 import { api as workflow } from "../workflow/rpc.ts";
-import { lab, Replays } from "./replay.ts";
+import { dotfiles, lab, proofFile, type Rebase, Replays } from "./replay.ts";
 import { forget, prepare, resources } from "./resources.ts";
 import { members } from "./state.ts";
 import {
   type Checkout,
   checkoutFiles,
+  committed,
   destination,
   type Git,
   inspect,
@@ -323,11 +324,50 @@ async function discarded(git: Git, { main, list }: { main: string; list: string[
   return `Removed checkout ${source} left edits to ${files.join(", ")} with no recorded commit; no directory, worktree registration or local branch ${branches.join(" or ")} remains.`;
 }
 
+function resolution(previous: Commit, event: Commit, patches: Observation[]) {
+  const from = previous.kind === "conflict" ? previous.prefix : previous.next;
+  if (!from || event.kind !== "continue" || event.row.command !== "GIT_EDITOR=true git rebase --continue") return;
+  const lines = previous.row.output!.split("\n");
+  const conflicts = lines.filter((line) => line.startsWith("CONFLICT "));
+  if (conflicts.length !== 1 || conflicts[0] !== `CONFLICT (content): Merge conflict in ${proofFile}`) return;
+  const errors = lines.filter((line) => line.startsWith("error: could not apply "));
+  if (errors.length !== 1 || !errors[0].startsWith(`error: could not apply ${from}... `)) return;
+  const edits = patches.filter((row) => before(previous.row, row) && before(row, event.row));
+  if (edits.length !== 1 || edits[0].session !== previous.row.session || edits[0].tool !== "patch") return;
+  return { from, to: event.prefix };
+}
+
+function resolutions({ source, commits, files }: Work): Rebase | undefined {
+  const index = commits.findIndex(({ kind }) => kind === "conflict");
+  if (index < 1 || index > 16) return;
+  const start = commits[index];
+  const onto = /^git rebase --no-rebase-merges --onto ([0-9a-f]{40}) ([0-9a-f]{40})$/u.exec(start.row.command!);
+  const branch = path.basename(source);
+  if (!onto || !start.row.output!.startsWith(`Rebasing (1/${index})\r`)) return;
+  if (commits.some(({ row }) => row.session !== start.row.session || row.workdir !== source || row.tool !== "shell"))
+    return;
+  const originals = commits.slice(0, index);
+  for (const { row } of originals) {
+    const saved = committed(row.command!, row.output!);
+    if (!saved || saved.branch !== branch || !before(row, start.row)) return;
+  }
+  const stops: Rebase["stops"] = [];
+  for (let i = index + 1; i < commits.length; i++) {
+    const stop = resolution(commits[i - 1], commits[i], files.get(proofFile) ?? []);
+    if (!stop) return;
+    stops.push(stop);
+  }
+  if (commits.at(-1)!.branch !== branch) return;
+  return { onto: onto[1], base: onto[2], commits: originals.map(({ prefix }) => prefix), stops };
+}
+
 function replayFor(git: Git, work: Work, target: Awaited<ReturnType<typeof destination>>, proofs: Replays) {
   const { main, refs, branch } = target;
   const { source, dir, receipt } = work;
-  if (main !== lab || dir !== main || path.dirname(source) !== `${lab}/.worktrees`) return;
+  if (dir !== main || path.dirname(source) !== `${main}/.worktrees`) return;
   if (branch !== "master" || !refs.includes("refs/remotes/origin/master")) return;
+  const rebase = main === dotfiles ? resolutions(work) : undefined;
+  if (main !== lab && !rebase) return;
   const branches = [path.basename(source), ...work.commits.flatMap((event) => event.branch ?? [])];
   if (receipt) branches.push(receipt.branch);
   const removed = async () => {
@@ -339,7 +379,7 @@ function replayFor(git: Git, work: Work, target: Awaited<ReturnType<typeof desti
       !(await lingers(git, current.list, { main, dir: source }, branches))
     );
   };
-  return { proofs, removed };
+  return { proofs, removed, rebase };
 }
 
 async function verify(signal: AbortSignal, work: Work, proofs: Replays) {

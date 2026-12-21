@@ -7,6 +7,14 @@ import { promisify } from "node:util";
 import type { Git } from "./worktree.ts";
 
 export const lab = "/home/cullyn/apps/lab.cogikyo.com";
+export const dotfiles = "/home/cullyn/dotfiles";
+export const proofFile = "config/opencode/plugins/sessions/proof.ts";
+export type Rebase = {
+  base: string;
+  onto: string;
+  commits: string[];
+  stops: { from: string; to: string }[];
+};
 const modules = "/home/cullyn/.go/pkg/mod";
 const templ = "github.com/a-h/templ@v0.3.1100";
 const css = "views/static/css/main.min.css";
@@ -15,23 +23,24 @@ const generated = (file: string) => file === css || (input.test(file) && file.en
 const oid = /^[0-9a-f]{40}$/u;
 const run = promisify(execFile);
 type Repo = { dir: string; signal: AbortSignal; git: Git; env: NodeJS.ProcessEnv };
-type Commit = { hash: string; parent: string; identity: string };
+type Commit = { hash: string; tree: string; parent: string; identity: string };
 type Tree = Map<string, string>;
 
 function requireProof(ok: unknown): asserts ok {
-  if (!ok) throw new Error("Incomplete Lab replay");
+  if (!ok) throw new Error("Incomplete Git replay");
 }
 
-async function clean({ dir, git }: Repo, target: string) {
+async function clean({ dir, git }: Repo, main: string, target: string) {
   await Array.fromAsync([".git/index", ".git/objects", ".worktrees"], async (file) => {
-    const name = `${lab}/${file}`;
+    const name = `${main}/${file}`;
     requireProof((await realpath(name)) === name);
   });
-  requireProof((await git(lab, "rev-parse", "--verify", "HEAD")) === target);
-  await copyFile(`${lab}/.git/index`, `${dir}/index`);
-  const check = (...args: string[]) => git(dir, `--work-tree=${lab}`, ...args);
+  requireProof((await git(main, "rev-parse", "--verify", "HEAD")) === target);
+  await copyFile(`${main}/.git/index`, `${dir}/index`);
+  const check = (...args: string[]) => git(dir, `--work-tree=${main}`, ...args);
   requireProof(!(await check("ls-files", "-v", "-z")).split("\0").some((line) => line && !line.startsWith("H ")));
-  requireProof(!(await check("ls-files", "--others", "--exclude-standard", "--exclude=/.worktrees/", "-z")));
+  const cache = main === dotfiles ? ["--exclude=**/__pycache__/*.pyc"] : [];
+  requireProof(!(await check("ls-files", "--others", "--exclude-standard", "--exclude=/.worktrees/", ...cache, "-z")));
   await Array.fromAsync([[], ["--cached"]], (args) =>
     check("diff-index", "--quiet", "--no-ext-diff", "--no-textconv", ...args, target, "--"),
   );
@@ -74,22 +83,22 @@ async function history(repo: Repo, limit: number, ...refs: string[]): Promise<Co
     const raw = new TextDecoder("utf-8", { fatal: true }).decode(data);
     const end = raw.indexOf("\n\n");
     const header =
-      /^tree [a-f0-9]{40}\n(?:parent ([a-f0-9]{40})\n)?(author .+ <[^>]*> \d+ [+-]\d{4})\ncommitter /u.exec(raw);
+      /^tree ([a-f0-9]{40})\n(?:parent ([a-f0-9]{40})\n)?(author .+ <[^>]*> \d+ [+-]\d{4})\ncommitter /u.exec(raw);
     requireProof(end > 0 && header && !raw.includes("\0"));
-    const [, parent = "", author] = header;
+    const [, tree, parent = "", author] = header;
     if (i + 1 < hashes.length) requireProof(parent === hashes[i + 1]);
-    return { hash: hashes[i], parent, identity: author + raw.slice(end) };
+    return { hash: hashes[i], tree, parent, identity: author + raw.slice(end) };
   });
 }
 
-async function pairs(repo: Repo, tip: string, target: string) {
+async function pairs(repo: Repo, tip: string, target: string, onto?: string) {
   const missing = await history(repo, 16, tip, `^${target}`);
   const base = missing.at(-1)!.parent;
   requireProof(oid.test(base));
   const landed = await history(repo, 1024, target, `^${base}`);
   requireProof(landed.at(-1)?.parent === base);
   let position = -1;
-  return missing
+  const chain = missing
     .map((old) => {
       const candidates = landed.filter((item) => item.identity === old.identity);
       requireProof(candidates.length === 1);
@@ -99,16 +108,19 @@ async function pairs(repo: Repo, tip: string, target: string) {
       return { old, current: candidates[0] };
     })
     .toReversed();
+  if (onto) requireProof(chain.every(({ current }, i) => current.parent === (i ? chain[i - 1].current.hash : onto)));
+  return chain;
 }
 
-async function tree({ git, dir }: Repo, hash: string) {
+async function entriesOf({ git, dir }: Repo, hash: string, main: string) {
   const result: Tree = new Map();
   const entries = (await git(dir, "ls-tree", "-rlz", hash)).split("\0");
   requireProof(entries.pop() === "" && entries.length <= 4096);
   for (const entry of entries) {
-    const match = /^(100644|100755) blob ([0-9a-f]{40}) +\d+\t([\w@./-]+)$/u.exec(entry);
+    const match = /^(100644|100755|120000) blob ([0-9a-f]{40}) +\d+\t([\w@.,/-]+)$/u.exec(entry);
     requireProof(match);
     const [, mode, id, file] = match;
+    if (main !== dotfiles) requireProof(mode !== "120000" && !file.includes(","));
     requireProof(
       !result.has(file) && !file.split("/").some((part) => ["", ".", "..", ".gitattributes"].includes(part)),
     );
@@ -131,23 +143,28 @@ async function merge({ git, dir }: Repo, old: Commit, current: Commit) {
   ];
   try {
     const result = await git(dir, ...args);
-    requireProof(result.endsWith("\0") && oid.test(result.slice(0, -1)));
+    requireProof(result === `${current.tree}\0`);
     return { hash: result.slice(0, -1), conflicts: [] };
   } catch (error) {
     requireProof(error instanceof Error && "code" in error && error.code === 1 && "stderr" in error && !error.stderr);
     requireProof("stdout" in error && typeof error.stdout === "string" && error.stdout.endsWith("\0"));
     const [hash, ...conflicts] = error.stdout.slice(0, -1).split("\0");
-    requireProof(oid.test(hash) && conflicts.length && conflicts.length <= 8 && conflicts.every(generated));
+    requireProof(oid.test(hash) && conflicts.length && conflicts.length <= 8);
     return { hash, conflicts };
   }
 }
 
-async function compare(repo: Repo, old: Commit, current: Commit) {
+async function compare(repo: Repo, old: Commit, current: Commit, main: string) {
   const { hash, conflicts } = await merge(repo, old, current);
+  if (main === dotfiles) {
+    if (!conflicts.length) return;
+    requireProof(conflicts.length === 1 && conflicts[0] === proofFile);
+  } else requireProof(conflicts.every(generated));
   const [base, original, onto, landed, replay] = await Array.fromAsync(
     [old.parent, old.hash, current.parent, current.hash, hash],
-    (rev) => tree(repo, rev),
+    (rev) => entriesOf(repo, rev, main),
   );
+  if (!conflicts.length) return;
   requireProof(replay.size === landed.size);
   for (const [file, entry] of replay) requireProof(entry === landed.get(file) || conflicts.includes(file));
   const changed = (file: string) =>
@@ -155,13 +172,82 @@ async function compare(repo: Repo, old: Commit, current: Commit) {
     landed.has(file) &&
     original.get(file)?.slice(7) !== base.get(file)?.slice(7) &&
     landed.get(file)?.slice(7) !== onto.get(file)?.slice(7);
-  requireProof([...original.keys()].some((file) => input.test(file) && !generated(file) && changed(file)));
   for (const file of conflicts) {
     requireProof([base, original, onto, landed, replay].every((side) => side.get(file)?.startsWith("100644 ")));
     requireProof(changed(file) && base.get(file) !== onto.get(file));
-    if (file !== css) requireProof(changed(file.replace(/_templ\.go$/u, ".templ")));
+    if (main === lab && file !== css) requireProof(changed(file.replace(/_templ\.go$/u, ".templ")));
   }
+  if (main === dotfiles) await substitutions(repo, [base, original, onto, landed]);
+  else requireProof([...original.keys()].some((file) => input.test(file) && !generated(file) && changed(file)));
   return { original, landed, conflicts };
+}
+
+async function substitutions(repo: Repo, sides: Tree[]) {
+  const blobs = await batch(
+    repo,
+    "blob",
+    sides.map((side) => side.get(proofFile)!.slice(7)),
+  );
+  const [base, original, onto] = blobs.slice(0, 3).map((blob) => {
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(blob);
+    requireProof(!text.includes("\0") && text.endsWith("\n"));
+    return text.split("\n");
+  });
+  requireProof(base.length === onto.length);
+  const edits = new Map<string, string>();
+  for (const [i, from] of base.entries()) {
+    const to = onto[i];
+    if (from === to) continue;
+    requireProof(from.trim() && to.trim() && edits.size < 16);
+    for (const lines of [base, original]) {
+      requireProof(lines.includes(from) && lines.indexOf(from) === lines.lastIndexOf(from) && !lines.includes(to));
+    }
+    requireProof(!onto.includes(from) && onto.indexOf(to) === onto.lastIndexOf(to));
+    edits.set(from, to);
+  }
+  const rebuilt = original.map((line) => edits.get(line) ?? line).join("\n");
+  requireProof(edits.size && blobs[3].equals(Buffer.from(rebuilt)));
+}
+
+export async function resolved(
+  repo: Repo,
+  { target, tips }: { target: string; tips: string[] },
+  { base, onto, commits, stops }: Rebase,
+  removed: () => Promise<boolean>,
+) {
+  if (!(await removed())) return false;
+  await clean(repo, dotfiles, target);
+  const witnessed = await Array.fromAsync(stops, async ({ from, to }) => ({
+    from: await repo.git(repo.dir, "rev-parse", "--verify", `${from}^{commit}`),
+    to: await repo.git(repo.dir, "rev-parse", "--verify", `${to}^{commit}`),
+  }));
+  const stopped = await pairs(repo, witnessed.at(-1)!.from, target, onto);
+  requireProof(stopped[0].old.parent === base && stopped.length <= commits.length);
+  const resolutions = new Map<string, Commit>();
+  await Array.fromAsync(stopped, async ({ old, current }) => {
+    if (!(await compare(repo, old, current, dotfiles))) return;
+    const stop = witnessed[resolutions.size];
+    requireProof(stop?.from === old.hash && stop.to === current.hash);
+    resolutions.set(current.hash, old);
+  });
+  requireProof(resolutions.size === stops.length);
+  const recorded = new Set(commits);
+  requireProof(recorded.size === commits.length);
+  await Array.fromAsync(tips, async (tip) => {
+    if (resolutions.has(tip)) return;
+    const chain = await pairs(repo, tip, target, onto);
+    requireProof(chain.length <= commits.length && tip.startsWith(commits[chain.length - 1]));
+    await Array.fromAsync(chain, async ({ old, current }, i) => {
+      if (old.hash.startsWith(commits[i])) recorded.delete(commits[i]);
+      const conflict = await compare(repo, old, current, dotfiles);
+      const prior = resolutions.get(current.hash);
+      requireProof(Boolean(conflict) === Boolean(prior));
+      if (prior && old.hash !== prior.hash) requireProof(!(await merge(repo, old, prior)).conflicts.length);
+    });
+  });
+  requireProof(!recorded.size);
+  await clean(repo, dotfiles, target);
+  return removed();
 }
 
 const sandbox = [
@@ -342,16 +428,17 @@ export class Replays {
 
   async verify(repo: Repo, { target, tip }: { target: string; tip: string }, removed: () => Promise<boolean>) {
     if (!(await removed())) return false;
-    await clean(repo, target);
+    await clean(repo, lab, target);
     const chain = await pairs(repo, tip, target);
     const rebuilt = await Array.fromAsync(chain, async ({ old, current }) => {
-      const { original, landed, conflicts } = await compare(repo, old, current);
-      if (!conflicts.length) return false;
+      const result = await compare(repo, old, current, lab);
+      if (!result) return false;
+      const { original, landed, conflicts } = result;
       await this.snapshot(repo, old.hash, original, conflicts);
       await this.snapshot(repo, current.hash, landed, conflicts);
       return true;
     });
-    await clean(repo, target);
+    await clean(repo, lab, target);
     return rebuilt.some(Boolean) && removed();
   }
 }

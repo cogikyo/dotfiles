@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { Schema } from "effect";
-import { lab, type Replays } from "./replay.ts";
+import { dotfiles, lab, type Rebase, type Replays, resolved } from "./replay.ts";
 
 const name = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const oid = /^[0-9a-f]{40}$/u;
@@ -163,7 +163,7 @@ export async function destination(git: Git, dir: string) {
 type Landing = {
   tips: string[];
   bases?: Map<string, string>;
-  replay?: { proofs: Replays; removed: () => Promise<boolean> };
+  replay?: { proofs: Replays; removed: () => Promise<boolean>; rebase?: Rebase };
 };
 
 async function unchanged(git: Git, dir: string, target: string, { tip, base }: { tip: string; base?: string }) {
@@ -222,7 +222,16 @@ async function integrated(signal: AbortSignal, dir: string, target: string, land
       if (!replay || dir !== lab || change.base || objects !== `${lab}/.git/objects` || format !== "sha1") return false;
       return replay.proofs.verify({ ...context, dir: tmp }, { target, tip }, replay.removed);
     });
-    return merged.every(Boolean);
+    if (merged.every(Boolean)) return true;
+    if (
+      !replay?.rebase ||
+      dir !== dotfiles ||
+      bases?.size ||
+      objects !== `${dotfiles}/.git/objects` ||
+      format !== "sha1"
+    )
+      return false;
+    return await resolved({ ...context, dir: tmp }, { target, tips }, replay.rebase, replay.removed);
   } finally {
     await rm(tmp, { force: true, recursive: true });
   }
