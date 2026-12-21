@@ -634,7 +634,7 @@ test("preselects the recommendation without acting on it", async () => {
   const [field] = host.forms[0].fields;
   expect(field).toMatchObject({ default: "keep" });
   if (field.type !== "string") throw new Error("not a single choice");
-  expect(field.options?.find((option) => option.value === "keep")?.label).toBe("Not done (Recommended)");
+  expect(field.options?.find((option) => option.value === "keep")?.label).toBe("Continue working (Recommended)");
   expect(host.actions).toEqual([]);
   expect(host.notes).toEqual([]);
 });

@@ -7,16 +7,6 @@ const Choice = Schema.Literals(choices);
 export type Choice = typeof Choice.Type;
 export const closes = Schema.is(Schema.Literals([...states, "retro"]));
 
-const labels = {
-  closed: "Done",
-  research: "Research",
-  cleanup: "Cleanup",
-  recheck: "Double-check",
-  retro: "Retro",
-  keep: "Not done",
-  archived: "Archive",
-} satisfies Record<Choice, string>;
-
 export const Input = Schema.Struct({
   recommend: Schema.Literals(choices.filter((value) => value !== "retro")),
   flags: Schema.Array(Schema.Literals(["fix", "issues", "reviewme", "todo"])).check(Schema.isUnique()),
@@ -33,8 +23,18 @@ export function form(
   { sessionID, messageID, id }: { sessionID: string; messageID: string; id: string },
   { recommend, summary }: Input,
   formID = Form.ID.create(),
+  keep: "Continue working" | "Not done" = "Continue working",
 ): Form.Info {
   const title = "Finished";
+  const labels = {
+    closed: "Done",
+    research: "Research",
+    cleanup: "Cleanup",
+    recheck: "Double-check",
+    retro: "Retro",
+    keep,
+    archived: "Archive",
+  } satisfies Record<Choice, string>;
   const options = choices.map((value) => ({
     value,
     label: labels[value] + (value === recommend ? " (Recommended)" : ""),

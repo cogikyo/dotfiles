@@ -294,10 +294,10 @@ The form carries `metadata.kind: "done"` and the tool reference so the phone bri
 
 The TUI highlights the recommendation.
 Use the numbered choices, Enter to confirm the highlight or Esc to dismiss.
-Lab marks the recommendation and puts Done and Research above the three work actions.
-Long summaries scroll without moving the dismissal control.
+Lab marks the recommendation with a star.
+Tap **Continue working** beside the split button to dismiss the offer.
+Use the chevron to choose Done, Research or Archive, then tap the selected action to close.
 Lab clears stale errors on the next Finished submission.
-Hold Done or use **Show Archive** to reveal Archive, then select it to close.
 
 The bridge checks this order. Collab can recommend any choice except Retro:
 
@@ -306,10 +306,10 @@ The bridge checks this order. Collab can recommend any choice except Retro:
 3. **Cleanup** (`cleanup`) asks Collab to remove this session's leftovers and close.
 4. **Double-check** (`recheck`) asks Collab to scout for unfinished work and offer again if ready.
 5. **Retro** (`retro`) closes the session and requests a fresh review in `~/dotfiles`.
-6. **Not done** (`keep`) leaves the session open.
+6. **Continue working** (`keep`) returns to message input without starting a turn.
 7. **Archive** (`archived`) shelves the session.
 
-The `keep` choice (**Continue working** in Lab), Esc and cancellation dismiss silently.
+Continue working, Esc and cancellation dismiss silently.
 After dismissal, Collab can offer again on request or when materially updated work finishes.
 A plugin reload keeps queued and open offers when the new plugin takes over within five seconds.
 New input can withdraw an unconfirmed offer without a Done note or an extra turn.

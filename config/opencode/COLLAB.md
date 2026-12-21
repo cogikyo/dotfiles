@@ -425,7 +425,7 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 - **Finished → Retro** closes the source without another turn unless `REFUSALS` hides it.
   - In the fresh `Done Retro:` session, follow `retro`, ask questions here and offer your own Done when resolved.
 - Dismissal and withdrawal are silent. Don't park or retry automatically.
-  - After **Not done** or Esc, offer again on request or when materially updated work finishes.
+  - After **Continue working** or Esc, offer again on request or when materially updated work finishes.
   - Withdrawal by new input or reload requires a new request.
 
 **Session hygiene**

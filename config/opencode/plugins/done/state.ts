@@ -102,8 +102,12 @@ export function confirmed(
   if (!row) return;
   const input: unknown = JSON.parse(row.input);
   if (!Schema.is(Input)(input)) return;
-  const expected = form({ sessionID, messageID: tool.messageID, id: note.callID }, input, note.formID);
-  if (isDeepStrictEqual(info, expected)) return { formID: note.formID, flags: input.flags };
+  const call = { sessionID, messageID: tool.messageID, id: note.callID };
+  if (
+    isDeepStrictEqual(info, form(call, input, note.formID)) ||
+    isDeepStrictEqual(info, form(call, input, note.formID, "Not done"))
+  )
+    return { formID: note.formID, flags: input.flags };
 }
 
 const is = activity("s");
