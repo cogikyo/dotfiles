@@ -66,6 +66,17 @@ func (f *fake) Output(_ context.Context, _ string, name string, args ...string) 
 
 func quiet() *ui.UI { return ui.New(ui.Options{JSON: true}) }
 
+func TestSteps(t *testing.T) {
+	steps := Steps(quiet(), paths.Root{}, &fake{t: t}, false, false, nil, nil)
+	got, err := Select(steps, []string{"rust", "aur"})
+	if err != nil || len(got) != 2 || got[0].Name != "aur" || got[1].Name != "rust" {
+		t.Fatalf("select %v %v", got, err)
+	}
+	if _, err := Select(steps, []string{"pip"}); err == nil {
+		t.Error("unknown step accepted")
+	}
+}
+
 func TestNoconfirm(t *testing.T) {
 	root := paths.Root{Dotfiles: t.TempDir()}
 	for _, rel := range []string{"base.lst", "aur.lst", "extra.lst", "cogikyo.lst", "amd.lst", "intel.lst", "eww/PKGBUILD", "yubikey-tools/PKGBUILD"} {

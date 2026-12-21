@@ -3,6 +3,7 @@ package system
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -267,7 +268,8 @@ func TestUsers(t *testing.T) {
 }
 
 type systemctl struct {
-	calls []string
+	active bool
+	calls  []string
 }
 
 func (s *systemctl) Run(ctx context.Context, dir, name string, args ...string) error {
@@ -276,6 +278,32 @@ func (s *systemctl) Run(ctx context.Context, dir, name string, args ...string) e
 }
 
 func (s *systemctl) Output(_ context.Context, _, name string, args ...string) (string, error) {
-	s.calls = append(s.calls, strings.Join(append([]string{name}, args...), " "))
+	cmd := strings.Join(append([]string{name}, args...), " ")
+	s.calls = append(s.calls, cmd)
+	switch {
+	case cmd == "systemctl start sshd.service":
+		s.active = true
+	case cmd == "systemctl is-active sshd.service" && !s.active:
+		return "inactive", errors.New("exit status 3")
+	case cmd == "systemctl is-active sshd.service":
+		return "active", nil
+	}
 	return "", nil
+}
+
+func TestRunning(t *testing.T) {
+	s := &systemctl{}
+	if err := checkRunning(t.Context(), s); err == nil || !strings.Contains(err.Error(), "sshd.service (inactive)") {
+		t.Fatalf("inactive: %v", err)
+	}
+	if err := start(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkRunning(t.Context(), s); err != nil {
+		t.Fatalf("after start: %v", err)
+	}
+	want := []string{"systemctl is-active sshd.service", "systemctl start sshd.service", "systemctl is-active sshd.service"}
+	if !slices.Equal(s.calls, want) {
+		t.Errorf("calls %q, want %q", s.calls, want)
+	}
 }

@@ -13,12 +13,23 @@ import (
 
 func TestCatalog(t *testing.T) {
 	stages := catalog(nil, paths.Root{})
+	var names, root []string
 	for i, s := range stages {
+		names = append(names, s.Name)
+		if s.Root {
+			root = append(root, s.Name)
+		}
 		for _, need := range s.Needs {
 			if j := slices.IndexFunc(stages, func(t setup.Stage) bool { return t.Name == need }); j < 0 || j >= i {
 				t.Errorf("%s needs %s, which is not an earlier stage", s.Name, need)
 			}
 		}
+	}
+	if want := []string{"machine", "system", "network", "packages", "home", "extra", "secrets", "bridge", "ssh", "repos", "firefox", "certs", "vpn", "luks", "secureboot", "totp"}; !slices.Equal(names, want) {
+		t.Errorf("stages %v, want %v", names, want)
+	}
+	if want := []string{"machine", "system", "packages", "luks", "secureboot", "totp"}; !slices.Equal(root, want) {
+		t.Errorf("root stages %v, want %v", root, want)
 	}
 }
 
