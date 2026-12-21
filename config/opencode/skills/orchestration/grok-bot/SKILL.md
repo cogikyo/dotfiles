@@ -1,6 +1,6 @@
 ---
 name: grok-bot
-description: Use when the user asks to talk to Grok Bot or one of its bots by name, or to hand work to Grok Bot's cloud agents.
+description: Use for web research beyond looking up one doc (options, prior art, comparisons, news, what people say), for forms and browser tasks that suit a cloud agent, or when the user names Grok Bot or one of its bots.
 ---
 
 # Grok Bot
@@ -86,7 +86,9 @@ He plans to retire the Trend-side bots and keep the same bots on both accounts; 
 - **Fetch:** run `--pool x file tendril <attachment-name>` with the name from the reply, and redirect it to a file.
 - **One question per bot:** a run takes 5–10 minutes, and a bot works one question at a time.
   - For parallel questions, create more research bots on `x`.
-- **Fanout:** send a web research question to Tendril and to a DeepSeek `scout/web` seat, then compare their sources.
+  - Opening another bot's chat, even with `read`, stops `ask` from tracking the first one.
+    - The first bot keeps working, so collect its answer later with `read`.
+- **Fanout:** when the answer matters, also send the question to a `scout/web` child, then compare their sources.
 
 ## Judge
 
