@@ -290,7 +290,7 @@ The bridge checks this order. Collab can recommend any choice except Retro:
 2. **Research** (`research`) closes with findings.
 3. **Cleanup** (`cleanup`) asks Collab to remove this session's leftovers and close.
 4. **Double-check** (`recheck`) asks Collab to scout for unfinished work and offer again if ready.
-5. **Retro** (`retro`) requests a live retro and another offer afterward.
+5. **Retro** (`retro`) closes the session and requests a fresh review in `~/dotfiles`.
 6. **Not done** (`keep`) leaves the session open.
 7. **Archive** (`archived`) shelves the session.
 
@@ -302,7 +302,7 @@ Withdrawal requires a new request.
 The reply event, if received, must match the stored answer, and `done/settle.ts` checks that the offer still belongs to the same successful turn.
 New input or a newer execution can invalidate the offer or stop remaining steps.
 
-Cleanup, Double-check and Retro each send one note with `resume: true`.
+Cleanup and Double-check each send one note with `resume: true`.
 Only Cleanup lets Collab skip the next form by calling `done` with `recommend: "closed"` in the turn it starts.
 The server verifies the note against the original call and answered form at queue time and again at successful idle.
 The host retains settled forms for 10 minutes.
@@ -310,10 +310,19 @@ The server skips automatic closure if proof expires or input, mail, compaction o
 At tagging, a verified automatic close combines flags from both calls and removes duplicates.
 An eligible call without proof queues an ordinary offer and inherits no flags from the original call.
 
-Done, Research and Archive close immediately without a new model turn.
+Done, Research, Retro and Archive close without another turn in the source session.
 Done rechecks the session and active work before tagging, preserves existing flags, then turns off Drive and closes eligible successful direct lanes.
 The close has a 15-second timeout. Failure or interruption can leave the tag or part of the cleanup in place.
 Close receipts use `resume: false` and can stay in the inbox. Check actual state before retrying.
+
+For **Finished → Retro** in the TUI or Lab, the server checks the source and `~/dotfiles` before closing.
+If `REFUSALS` hides the source (including forks) or the directory is inaccessible, the source stays open without a review.
+After closing the source, the server creates a top-level Collab with the default model for new sessions.
+Its title starts with `Retro:` and uses up to three words from the source title.
+Only the new session gets the `Done Retro:` inbox note with `resume: true`.
+The source gets a close receipt with `state: "closed"` and `resume: false`.
+The new session reviews the closed ID and its children, asks its own questions and offers its own Done.
+If launch fails, the source stays closed. Check for a review session before starting another.
 
 `done/resources.ts` tracks observed paths by root. A path alone never proves ownership.
 Automatic removal needs a witnessed worktree creation and commit chain, a clean exclusive checkout and a landed tip.

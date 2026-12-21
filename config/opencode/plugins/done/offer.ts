@@ -5,7 +5,7 @@ import { states } from "../sessions/tags.ts";
 const choices = ["closed", "research", "cleanup", "recheck", "retro", "keep", "archived"] as const;
 const Choice = Schema.Literals(choices);
 export type Choice = typeof Choice.Type;
-export const closes = Schema.is(Schema.Literals(states));
+export const closes = Schema.is(Schema.Literals([...states, "retro"]));
 
 const labels = {
   closed: "Done",

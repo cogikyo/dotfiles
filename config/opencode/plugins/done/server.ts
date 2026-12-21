@@ -347,7 +347,7 @@ export default Plugin.define({
         editor.add({
           name: "done",
           description:
-            "Offer Finished after reviewing commits, worktrees and scratch. Cleanup, Double-check and Retro resume work. Use issues to suggest a retro. After Cleanup, recommend closed in the same turn to close without another offer.",
+            "Offer Finished after reviewing commits, worktrees and scratch. Cleanup and Double-check resume here. Retro closes and starts a fresh review in ~/dotfiles unless REFUSALS protects this session. Use issues to suggest a retro. After Cleanup, recommend closed in the same turn to close without another offer.",
           input: Input,
           options: { codemode: false, permission: "question" },
           execute: queue(run),

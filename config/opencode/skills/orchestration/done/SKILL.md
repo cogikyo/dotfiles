@@ -22,12 +22,14 @@ It detaches an unchanged artifact binding without deleting the artifact.
 
 ## After a selection
 
-Done, Research and Archive close without another turn.
+Done, Research, Retro and Archive close without another turn in this session.
 Not done, Esc and cancellation dismiss silently. Offer again only on request or after materially updated work finishes.
 If new input or a reload withdraws the offer, wait for a new request.
 
 - **Double-check:** scout for unfinished work against the original ask, then offer again if ready.
-- **Retro:** follow `retro` in live mode, then offer again when finished.
+- **Retro:** the server starts a fresh Collab in `~/dotfiles` after closing this session.
+  - If `REFUSALS` hides this session, it stays open and no review starts.
+  - The new Collab follows `retro`, asks its own questions and offers its own Done.
 - **Cleanup:** remove only this session's verified leftovers under **Scratch** and `worktrees`.
   - Include only eligible processes, worktrees and local branches. Preserve unrelated work.
   - Ask instead of closing if approval is missing, a sensitive push needs consent or dirty or unlanded work is at risk.

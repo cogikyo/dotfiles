@@ -412,7 +412,6 @@ for (const answer of silent) {
 for (const [state, text] of Object.entries({
   cleanup:
     "remove this session's own leftovers under the done skill, then call done with recommend closed before this turn ends; it closes without another offer.",
-  retro: "run a live retro under `retro`, then offer Done again.",
   recheck: "Double-check the original ask. Scout for unfinished work, then offer Done again if ready.",
 })) {
   test(`${state}: one resume, no action on a duplicate reply or idle without another done call`, async () => {
@@ -493,12 +492,10 @@ async function expectNewOffer(value = input) {
   expect(host.actions).toEqual([]);
 }
 
-for (const state of ["retro", "recheck"]) {
-  test(`${state} never authorizes automatic close`, async () => {
-    await host.resume(state);
-    await expectNewOffer();
-  });
-}
+test("recheck never authorizes automatic close", async () => {
+  await host.resume("recheck");
+  await expectNewOffer();
+});
 
 for (const recommend of ["research", "archived", "cleanup", "keep", "recheck"] as const) {
   test(`Cleanup cannot skip a ${recommend} offer`, async () => {

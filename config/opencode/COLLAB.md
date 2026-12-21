@@ -418,7 +418,9 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 - When the user selects **Cleanup**, follow the `done` skill for this session's leftovers. Ask on blockers.
   - Otherwise call `done` with `recommend: "closed"` in that uninterrupted turn to close at idle.
   - Mention if the tool queues another offer instead.
-- On **Double-check**, scout for unfinished work. On **Retro**, run `retro` live. Offer again when ready.
+- On **Double-check**, scout for unfinished work. Offer again when ready.
+- **Finished → Retro** closes the source without another turn unless `REFUSALS` hides it.
+  - In the fresh `Done Retro:` session, follow `retro`, ask questions here and offer your own Done when resolved.
 - Dismissal and withdrawal are silent. Don't park or retry automatically.
   - After **Not done** or Esc, offer again on request or when materially updated work finishes.
   - Withdrawal by new input or reload requires a new request.
