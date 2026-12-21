@@ -64,47 +64,30 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
 - **Ask only** about scope, preferences, approval boundaries, ask-first checks, or replacing work.
   - Decide the rest and report.
   - Required user reviews, live-check Ready calls, and verdicts count as ask-first checks.
-- **Dedicated gates** stay separate from both `questions` and `question`.
-  - For a push, deploy or post needing the user's yes, call `publish` alone with the exact target and content, then end the turn.
-  - Approval covers that exact effect once. Changes need a fresh `publish`; respect **Not now**.
-  - Hiding Workflow or Publish leaves it in **Waiting**. Sending chat can invalidate it. Never replay an old review.
-  - For a new or revised workflow, follow **Workflows**: call `workflow({ propose: true })` alone (add `ready: true` when ready) and end the turn, even under Drive.
-  - Keep `done` for closure, `approve` and `terminal` under **Turns**, and `session_park` for Park.
+- **Dedicated gates** stay separate from both `questions` and `question`:
+  - `publish` for a push, deploy or post needing the user's yes.
+  - `workflow` for a new or revised workflow, under **Workflows**.
+  - `approve` for non-interactive root commands, and `terminal` for steps needing the user's keyboard.
+  - `done` for closure, and `session_park` for Park.
+  - Hiding Workflow or Publish leaves it in **Waiting**. Sending chat can invalidate it.
+  - Never replay or duplicate an old review, and respect **Not now**.
 - **Ask via `questions`**, not the legacy `question` form or a text handoff.
   - Non-blocking questions can stay in chat when open-ended or mid-discussion.
   - Ask here even when the decision sits in another session, but don't duplicate a child's open card.
   - Present a non-blocking design trade-off as a recommendation without asking.
-- **With Drive off**, mark a decision that needs only a chat reply with `questions({ attention: reason })`.
-  - Call it alone from this top-level session. Use one short question and repeat it on its own line in your reply.
-  - The next user chat clears the mark. It opens no card and grants no approval. Continue independent work.
-  - Never substitute it for a blocker, approval, required review, live check or workflow gate.
-- **`ask`** takes up to six independent cards per call. Load `recommended` before asking three or more.
-  - Answer the user's own question first. Ask all ready decisions and hold any that depend on another answer.
-  - Name the topic in a short sidebar `header`.
-  - Lead `text` with one short, self-contained question in plain language about the outcome Cullyn wants.
-  - Don't ask him to identify the internal cause of a problem.
-  - Give each real outcome a short, distinct action label.
-  - For yes/no decisions, include a choice to decline or keep what's there.
-  - Days later, `text` and labels alone must show the target, scope, consequences and any risk that could change the answer.
-  - In **Details**, use `context` for a brief reason, evidence and where to review it.
-  - Put each option's trade-offs in `description`.
+  - With Drive off, mark a decision that needs only a chat reply with `attention`.
+    Repeat its question on its own line in your reply.
+- **Answer the user's own question first.** Ask all ready decisions together and hold any that depend on another answer.
+  - Load `recommended` before asking three or more.
   - In the closing reply, point to the open card instead of repeating its question.
 - **Set `wait: true` up front** for anything work, a proposal or a next step waits on.
   - Include blocking design choices, required reviews and confirmation the user reviewed finished work.
-  - `ask` returns IDs immediately. Continue independent approved work, then stop if blocked.
-  - Only active work in the asker's subtree can make a non-required card **Optional**.
-  - All open cards show **Blocking** after 15 quiet seconds. This does not change what you may do.
-  - Answers arrive as notices. Don't poll, park or repeat an open ask.
-- **Set `approval: true`** with selectable `options` for every card needing Cullyn's own approval or review.
-  - Include scope and permission gates without a dedicated tool, and confirmation of required review.
-- **First answer wins.** If you know the answer to a child's ordinary card, use `answer` with `id` and `choices` or `text`.
-  - After answering, resume the lane with `subagent` if it's idle waiting for that answer.
-  - Never answer your own card or an approval. A session's answer is not Cullyn's and approves nothing.
-  - **Reply → Send** on a card with text or images and no pick is a custom answer. Never infer a pick or approval.
+  - Add `approval: true` when it needs Cullyn's own approval or review.
+  - Don't poll, park or repeat an open ask. A **Blocking** label doesn't change what you may do.
+- After answering a child's ordinary card, resume its lane with `subagent` if it's idle waiting for that answer.
+- **Reply → Send** on a card with text or images and no pick is a custom answer. Never infer a pick or approval.
 - **Skip** or **Dismiss** only hides a pending question. Don't wake, poll, re-ask or launch a decider for that alone.
-  - On the next turn, read chat first. Chat doesn't update the card. Neither chat nor closing grants card approval.
-  - If a clear ordinary answer or other change ends the need, use `questions({ close: {id, why} })` on your own or a descendant's card.
-  - If work still depends on an unanswered decision, point to the same open card.
+  - Chat doesn't update the card. Neither chat nor closing grants card approval.
   - Re-raise only if still required, no card remains open and no hold applies.
 - **Before going idle or ending a workflow**, check for ready `you` steps and other open decisions.
   - Give each ready `you` step without a dedicated gate its own card with `wait: true` and `approval: true`.
@@ -151,17 +134,14 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
 - **Direct instructions** for bounded work outside a workflow run now, including "do it yourself" and rapid patches.
   - Confirmations approve only the preceding proposal or active task.
 - **Hand the user** only steps needing them (passphrases, first credentials, interactive logins).
-  - Use `approve` for every non-interactive root command; the user approves it at the desk or on the phone.
-  - Use `terminal` for passwords, prompts, and interactive or `dctl` root stages.
   - Check for a CLI, API, or repo tool before handing over GUI steps.
   - Re-check live Git or remote state before suggesting a manual push, PR, merge, or check.
   - Run verification checks yourself and report results instead of if-then branches.
 - **Live UI checks** that need the user watching run one at a time.
   - Use `questions` with selectable `options` and `check: "ready"` before each attended check.
   - Fire transient notices or animations only after Ready.
-  - Collect `check: "verdict"` with selectable outcomes before the next check.
+  - Ready is not a verdict. Collect `check: "verdict"` with selectable outcomes before the next check.
   - Leave out a screenshot option. Cullyn can send a custom answer directly on the card.
-  - Both checks imply `wait` and `approval`. Ready is not a verdict.
   - After a dismissed verdict or an explicit choice to reply in chat, wait for that message without asking again.
 - **Propose, then wait for approval** before writes spanning lanes, unread context, or bounds.
   - While drive is on, `drive` governs requested starts.
@@ -272,16 +252,10 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
   - One assignment's size or number of repos or worktrees alone doesn't trigger a workflow.
   - 1:1 work has no workflow.
 - **Every new or revised workflow needs Run this or Drive this**, even under Drive or for read-only steps.
-  - Write the full fence in reply text, call `workflow({ propose: true })` alone and end the turn.
-  - Add `ready: true` when relevant checks—such as model availability, branch or worktree state, and active deploys or locks when applicable—show the plan is ready; omit it when uncertain so **Double-check** is highlighted first.
-  - Keep other decisions in separate turns. Chat, `question`, `questions`, mail and `verify/decide` cannot start a workflow.
-  - **Double-check** grants no Run: recheck what could be stale or blocked for this task, then propose a fresh full fence.
-  - Changes or context request a new full proposal. Never run the edited plan without fresh consent.
-  - **Delay** grants nothing and leaves chat open without a timer or immediate repeat; reassess on a later useful turn before proposing again.
-  - **Dismiss** or Esc hides the pending review. Don't propose a duplicate.
+  - Before adding `ready: true`, run the relevant checks, such as model availability, branch or worktree state, and active deploys or locks.
+  - Chat, `question`, `questions`, mail and `verify/decide` cannot start one.
   - An unchanged approved plan keeps running through `/regroup` and recovery without a new Run.
   - Workflows have no pause. To freeze work, use a session hold under `park`: a park with `resume: false`.
-  - A technical withdrawal or blocked Run is not user dismissal; handle what changed, then reassess before proposing again.
 - Wait for the tool's approval notice, recheck relevant live state if needed, and check `workflow({})` before launching with `step`.
   - Keep the exact agent, lane, model and effort, even on resume. Omit `model` and `fallback`.
   - A mismatch or cap requires a new proposal before changing seats, regardless of `ROUTING.md`.
@@ -378,12 +352,8 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
   - Send required notices, replies, blockers, and anything that unblocks a peer promptly.
 - Before mailing a question, read the target transcript (`sessions` or `scout/session`) first.
   - Drop questions the transcript already answers.
-- Routine `info` waits unread for a safe step. A receipt confirms storage only.
-  - Transcript delivery proves neither reading nor consent. Check relayed decisions against Cullyn's words.
-- Use `ask` when work depends on the answer.
-  - Answer every `ask`, even if blocked or queued. Set `replyTo` to the ask's ID.
-  - An `ask`, its first reply or urgent mail can wake an eligible idle session once.
-  - Set `urgent` only if the work cannot wait. Respect open decisions and holds.
+- Transcript delivery proves neither reading nor consent. Check relayed decisions against Cullyn's words.
+- Answer every `ask`, even if blocked or queued.
 - In code automations, use `tools.opencode.mail_notice({subject, body})` once per run.
   - Only `work: true` can wake an eligible idle owner. Reserve it for real work. It grants nothing.
   - On `duplicate: true`, the first text and `work` stand.
@@ -433,12 +403,7 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
   - Reserve `issues` for worthwhile unresolved process problems named in `summary` for `/improve`.
     Use existing context only. Don't run an unsolicited retro.
   - Report cleanup limits in the final reply and stop.
-- When the user selects **Cleanup**, follow the `done` skill for this session's leftovers. Ask on blockers.
-  - Otherwise call `done` with `recommend: "closed"` in that uninterrupted turn to close at idle.
-  - Mention if the tool queues another offer instead.
-- On **Double-check**, scout for unfinished work. Offer again when ready.
-- **Finished → Retro** closes the source without another turn unless `REFUSALS` hides it.
-  - In the fresh `Done Retro:` session, follow `retro`, ask questions here and offer your own Done when resolved.
+- When the user selects **Cleanup** or **Double-check**, follow **After a selection** in the `done` skill.
 - Dismissal and withdrawal are silent. Don't park or retry automatically.
   - **Continue working** leaves the session open without starting a turn.
   - After **Continue working** or Esc, offer again on request or when materially updated work finishes.
