@@ -57,6 +57,12 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("a capped pooled launch uses the first open pick and reports the actual seat", async () => {
+  await Promise.all(["anthropic", opus.providerID, "anthropic-cullyn"].map(cap));
+  const picked = await pick({ model: format(pooled) }, catalog);
+  expect(picked).toMatchObject({ model: format(astra), note: expect.stringContaining(format(astra)) });
+});
+
 test("resume moves a capped lane and ignores its original card on follow-up", async () => {
   await Promise.all(["anthropic", opus.providerID, "anthropic-cullyn"].map(cap));
   const card = { step: 2, token: format(pooled) };
@@ -108,6 +114,22 @@ test("direct accounts, explicit locks and running prompts never change seats", a
   expect(policy([], allowed)).toEqual([]);
   expect(policy([neon.id], allowed)).toEqual([neon.id]);
   expect(policy("bad")).toEqual([]);
+});
+
+test("only exhausted unrestricted launches suggest pools outside the queue", async () => {
+  await Promise.all([cap("openai"), cap("agy"), cap(opus.providerID)]);
+  const models = [...catalog, { ...catalog[0], providerID: "local", id: "other" }];
+  const model = format(astra);
+  expect(await pick({ model }, models)).toMatchObject({
+    error: expect.stringContaining("Pools with headroom:\n- local/other"),
+  });
+  for (const result of await Promise.all([
+    pick({ model, fallback: [] }, models),
+    pick({ model, fallback: allowed }, models),
+    pick({ model: format(opus) }, models),
+    pick({ resume: { current: astra } }, models),
+  ]))
+    expect(result).toMatchObject({ error: expect.not.stringContaining("Pools with headroom") });
 });
 
 function builder(...models: Ref[]) {

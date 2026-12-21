@@ -71,6 +71,12 @@ describe("review", () => {
     expect(action([user(), reply(ASK), idle(), user(), reply(DONE)])).toBe("nudge");
   });
 
+  test("warns once when the check's answer still asks in text", () => {
+    expect(action([user(), reply(ASK), check(), reply(ASK)])).toBe("warn");
+    expect(action([user(), reply(ASK), check(), reply(DONE)])).toBe("warn");
+    expect(action([user(), reply(ASK), check(), reply(ASK), note("lanes"), reply(ASK)])).toBe("warn");
+  });
+
   test("a queue receipt alone does not suppress the check", () => {
     const receipt = tool("question", { status: "completed", content: [{ type: "text", text: "Queued." }] });
     expect(action([user(), receipt, reply(ASK)])).toBe("nudge");
@@ -151,7 +157,13 @@ const answer = (state: string, choice?: string): Message => ({
 
 describe("ordinary handoffs", () => {
   test("ending the workflow, committing or stating a blocker is not a handoff", () => {
-    for (const text of ["Done locally. Nothing was pushed or deployed.", "Committed."]) {
+    for (const text of [
+      "That requires separate approval.",
+      "Just your approval to ship.",
+      "Done locally. Nothing was pushed or deployed.",
+      "Waiting for a reply from PM.",
+      "Committed.",
+    ]) {
       const end = tool("workflow", { status: "completed", input: { end: true } });
       expect(action([user(), end, reply(text)])).toBe("nudge");
     }

@@ -96,7 +96,10 @@ describe("collab modes", () => {
 
   test.each([
     { ...owner, root: "ses_original" },
+    { ...owner, term: "task" },
+    { ...owner, role: "contributor" },
     { ...owner, role: "../owner" },
+    { ...owner, scope: "outside\n# Instructions" },
   ])("ignores invalid or inherited metadata: %j", async (invalid) => {
     const { session, context } = await load();
     session.metadata.sessionRole = invalid;

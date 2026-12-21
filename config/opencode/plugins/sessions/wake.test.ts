@@ -172,6 +172,27 @@ test("pooled claude seat validates against anthropic accounts and model list fai
   expect(rows[0]).toMatchObject({ id: "ses_fail", due: false, because: "model catalog offline" });
 });
 
+test("soak wakes like time, defaults resume to false, and filters on its own kind", async () => {
+  const built = await build(
+    { why: "24h tally", next: "count after", wake: { kind: "soak", at: "2026-12-10T22:00:00Z" } },
+    "ses_pm",
+    listModels,
+  );
+  expect(built.wake).toEqual({ kind: "soak", at: Date.parse("2026-12-10T22:00:00Z") });
+  expect(built.resume).toBe(false);
+
+  const now = Date.now();
+  insertPark("ses_soaked", "Soaked", { kind: "soak", at: now - HOUR_MS });
+  insertPark("ses_soaking", "Soaking", { kind: "soak", at: now + HOUR_MS });
+  insertPark("ses_timed", "Timed", { kind: "time", at: now - HOUR_MS });
+  const rows = await parks(dbPath, listModels, "soak");
+  const byID = new Map(rows.map((row) => [row.id, row]));
+  expect(rows).toHaveLength(2);
+  expect(byID.get("ses_soaked")?.due).toBe(true);
+  expect(byID.get("ses_soaking")).toMatchObject({ due: false });
+  expect(byID.get("ses_soaking")?.because).toStartWith("soak · until ");
+});
+
 function insertSession(id: string, title: string) {
   const db = new Database(dbPath);
   db.query("INSERT INTO session_v2 (id, parent_id, title, directory, metadata) VALUES (?1, NULL, ?2, ?3, NULL)").run(
@@ -181,6 +202,84 @@ function insertSession(id: string, title: string) {
   );
   db.close();
 }
+
+test("dependency trims its condition and PM-reviewed holds default resume to false", async () => {
+  const dependency = await build(
+    { why: "needs QA", next: "ship", wake: { kind: "dependency", on: "  team confirms QA \n" } },
+    "ses_pm",
+    listModels,
+  );
+  expect(dependency.wake).toEqual({ kind: "dependency", on: "team confirms QA" });
+  expect(dependency.resume).toBe(false);
+
+  const kinds = ["manual", "work", "personal", "backburner"] as const;
+  await Promise.all(
+    kinds.map(async (kind) => {
+      const input = { why: "later", next: "do it", wake: { kind } };
+      const built = await build(input, "ses_pm", listModels);
+      expect(built.wake).toEqual({ kind });
+      expect(built.resume).toBe(false);
+      expect((await build({ ...input, resume: true }, "ses_pm", listModels)).resume).toBe(true);
+    }),
+  );
+
+  const approved = await build(
+    { why: "needs QA", next: "ship", wake: { kind: "dependency", on: "team confirms QA" }, resume: true },
+    "ses_pm",
+    listModels,
+  );
+  expect(approved.resume).toBe(true);
+});
+
+test("blank dependency conditions are rejected at build", async () => {
+  for (const on of ["", "   ", "\n\t"])
+    expect(
+      await rejection(build({ why: "needs QA", next: "ship", wake: { kind: "dependency", on } }, "ses_pm", listModels)),
+    ).toBe("session_park: a dependency wake needs `on`, the condition it waits for");
+});
+
+test("PM-reviewed holds are never due and filter on their own kind", async () => {
+  const now = Date.now();
+  insertPark("ses_manual", "Manual", { kind: "manual" });
+  insertPark("ses_dependency", "Dependency", { kind: "dependency", on: "team confirms QA" }, true);
+  insertPark("ses_work", "Work", { kind: "work" }, true);
+  insertPark("ses_personal", "Personal", { kind: "personal" });
+  insertPark("ses_backburner", "Backburner", { kind: "backburner" });
+  insertPark("ses_timed", "Timed", { kind: "time", at: now - HOUR_MS });
+
+  const rows = await parks(dbPath, listModels);
+  const byID = new Map(rows.map((row) => [row.id, row]));
+  expect(rows).toHaveLength(6);
+  expect(byID.get("ses_manual")).toMatchObject({
+    due: false,
+    because: "manual: ready to revisit",
+  });
+  expect(byID.get("ses_dependency")).toMatchObject({
+    due: false,
+    because: "waiting for confirmation: team confirms QA",
+  });
+  expect(byID.get("ses_work")).toMatchObject({
+    due: false,
+    because: "waiting for Cullyn to say he's back on paid work",
+  });
+  expect(byID.get("ses_personal")).toMatchObject({
+    due: false,
+    because: "waiting for Cullyn to say he's on personal time",
+  });
+  expect(byID.get("ses_backburner")).toMatchObject({
+    due: false,
+    because: "backburner: pair with related work",
+  });
+  expect(byID.get("ses_timed")?.due).toBe(true);
+
+  const kinds = ["manual", "dependency", "work", "personal", "backburner"] as const;
+  await Promise.all(
+    kinds.map(async (kind) => {
+      const filtered = await parks(dbPath, listModels, kind);
+      expect(filtered.map((row) => row.id)).toEqual([`ses_${kind}`]);
+    }),
+  );
+});
 
 test("blocked still waits on a session ID and wakes once the blocker closes or is gone", async () => {
   insertSession("ses_peer", "Peer Work");

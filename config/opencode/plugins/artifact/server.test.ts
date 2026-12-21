@@ -62,6 +62,8 @@ test("role and title changes suppress even a previously anchored reminder", asyn
 const task = "LeadPier #88: fix status";
 test.each([
   { type: "synthetic", id: "m0", text: task },
+  { type: "skill", id: "m0", text: task },
+  { type: "shell", id: "m0", text: task },
   { type: "user", id: "m0", text: "hello" },
   { type: "user", id: "other", text: task },
 ])("only original user text counts, not %j", async (original) => {

@@ -104,6 +104,23 @@ describe("approve outcomes", () => {
     ]);
   });
 
+  test("denied", async () => {
+    const { exit } = await run(`echo '${pending}'; echo '{"event":"denied","id":"${id}"}'`);
+    expect(content(exit)).toBe("denied");
+  });
+
+  test("expired", async () => {
+    const { exit } = await run(`echo '${pending}'; echo '{"event":"expired","id":"${id}"}'`);
+    expect(content(exit)).toBe("expired after 15 min");
+  });
+
+  test("error event", async () => {
+    const { exit } = await run(`echo '{"event":"error","error":"cooldown","detail":"until 14:32"}'; exit 1`);
+    expect(content(exit)).toBe(
+      "turnkey error: cooldown until 14:32; recent denials started a cooldown; wait it out and ask the user before retrying",
+    );
+  });
+
   test("a lost connection always leaves the outcome unknown", async () => {
     const running = JSON.stringify({ event: "running", id, unit });
     const stopping = `echo '{"event":"error","error":"stopping"}'`;

@@ -315,7 +315,12 @@ test("co-delivered results beat a deadline in either order", async () => {
 
 test.each([
   { type: "user", metadata: {} },
+  { type: "synthetic", metadata: {} },
+  { type: "synthetic", metadata: { source: "mail" } },
   { type: "synthetic", metadata: { source: "subagent", childID: "ses_child", state: "completed" } },
+  { type: "synthetic", metadata: { source: "question", state: "answered" } },
+  { type: "synthetic", metadata: { source: "terminal" } },
+  { type: "synthetic", metadata: { source: "shell", state: "error" } },
 ])("injected instructions cannot consume a wait or displace input: %j", async ({ type, metadata }) => {
   await using h = await harness();
   h.deliver("synthetic", instructions);

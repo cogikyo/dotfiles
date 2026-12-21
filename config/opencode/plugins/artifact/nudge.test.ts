@@ -1,11 +1,44 @@
 import { describe, expect, test } from "bun:test";
 import { ISSUE } from "./harness.ts";
-import { opening } from "./targets.ts";
+import { opening, ticket } from "./targets.ts";
 
 const pull = "https://git.linecode.dev/LeadPier/statistics/pulls/88";
 const github = "https://github.com/org/management/pull/88";
 
+describe("ticket identity", () => {
+  test.each([
+    "web#88",
+    "Other/management#88",
+    "LeadPier/statistics#88",
+    "#88",
+    `${ISSUE}extra`,
+    `${ISSUE}/files`,
+    "https://localhost:3000",
+    "/repo/code",
+  ])("does not infer a ticket from %s", (value) => expect(ticket(value)).toBeUndefined());
+});
+
 describe("opening", () => {
+  test.each([
+    ["#88: fix status", "#88 Status"],
+    ["Fix #88", "LeadPier #88"],
+    ["#88: see LeadPier #88", "Status"],
+    ["Fix LeadPier #88", "Status #88"],
+    ["Fix LeadPier #88", "[FIX] #89 Status"],
+    ["Fix #89 and LeadPier #88", "#88 Status"],
+    ["Fix LeadPier #88", "web#88 Status"],
+    ["Fix LeadPier #88 and Other/management#88", "#88 Status"],
+    ["Fix LeadPier #88 and LeadPier/statistics #88", "#88 Status"],
+    ["Fix LeadPier #88 and PR #88", "#88 Status"],
+    [`Fix LeadPier #88 and ${pull}`, "#88 Status"],
+    [`Fix ${github}`, "#88 Status"],
+    [`${pull}: review #88`, "Status"],
+    [`Fix ${ISSUE.replace("management", "statistics")}`, "#88 Status"],
+    ["Fix LeadPier #88 and https://example.org/88", "#88 Status"],
+  ])("does not infer scope from %s with title %s", (text, title) => {
+    expect(opening(text, title)).toBeUndefined();
+  });
+
   test.each([
     ISSUE,
     `See ${ISSUE}.`,

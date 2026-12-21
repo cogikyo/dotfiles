@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { Effect } from "effect";
-import { api } from "./rpc.ts";
+import { api, MAX_ROOT_IDS } from "./rpc.ts";
 import plugin, { driveKey, readDriveStates } from "./server.ts";
 
 function validate<T>(schema: StandardSchemaV1<unknown, T>, value: unknown) {
@@ -16,6 +16,23 @@ function expectValid<T>(schema: StandardSchemaV1<unknown, T>, value: unknown): T
   if (result.issues) throw new Error(result.issues.map((issue) => issue.message).join("; "));
   return result.value;
 }
+
+test("drive.states input schema screens rootIDs and enforces the 100-ID bound", () => {
+  expectValid(api.methods.states.input, { rootIDs: [] });
+  expectValid(api.methods.states.input, {
+    rootIDs: Array.from({ length: MAX_ROOT_IDS }, (_, index) => `ses_root_${index}`),
+  });
+  expectValid(api.methods.states.input, { rootIDs: ["ses_0123456789abcdefghijklmnop"] });
+
+  expect(
+    validate(api.methods.states.input, {
+      rootIDs: Array.from({ length: MAX_ROOT_IDS + 1 }, (_, index) => `ses_root_${index}`),
+    }).issues,
+  ).toBeDefined();
+  for (const bad of ["", "root_1", "ses_", "ses_../escape", "ses_a/b", "ses_a b", `ses_${"a".repeat(61)}`]) {
+    expect(validate(api.methods.states.input, { rootIDs: [bad] }).issues).toBeDefined();
+  }
+});
 
 test("readDriveStates rejects unscreened root IDs before reading KV", async () => {
   const reads: string[] = [];

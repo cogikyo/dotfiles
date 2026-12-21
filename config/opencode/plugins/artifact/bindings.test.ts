@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { Schema } from "effect";
 import { harness, ISSUE, root, run, send, user } from "./harness.ts";
+import { api } from "./rpc.ts";
 
 const slot = { snapshot: "work", tab: 2 };
 
@@ -21,6 +22,9 @@ test("new names fit by display cells after trimming and overflow fails without w
     for (const bad of ["LeadPier #74 Payment Settings Scope", "界".repeat(17) + "x", "\u200B"]) {
       const result = await bind(bad).catch(String);
       expect(result).toContain("1 to 34 display cells");
+    }
+    for (const name of ["", "  ", "A/B", "A\nB", "A\u0085B", "A\u2028B"]) {
+      expect(() => decode({ attach: name })).toThrow();
     }
     expect([...h.kv]).toEqual(before);
   });
@@ -99,5 +103,18 @@ test("bindings reflects detach and rebind without stale names", async () => {
     expect(await lookup()).toEqual({ ses_root: "New" });
     await h.tools.artifact?.execute({ attach: "Old" }, { sessionID: "ses_root" });
     expect(await lookup()).toEqual({ ses_root: "Old" });
+  });
+});
+
+test("bindings accepts zero through 200 root IDs and rejects 201 at the RPC boundary", async () => {
+  const { validate } = api.methods.bindings.input["~standard"];
+  const roots = Array.from({ length: 200 }, (_, i) => `ses_${i}`);
+  expect(await validate({ roots: [] })).not.toHaveProperty("issues");
+  expect(await validate({ roots })).not.toHaveProperty("issues");
+  expect(await validate({ roots: [...roots, "ses_200"] })).toHaveProperty("issues");
+  const h = harness({ "bind/ses_199": "Last", "artifact/Last": { links: [ISSUE] } });
+  await run(h, async () => {
+    expect(await h.rpc.bindings?.({ roots: [] })).toEqual({});
+    expect(await h.rpc.bindings?.({ roots })).toEqual({ ses_199: "Last" });
   });
 });

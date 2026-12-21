@@ -490,6 +490,7 @@ describe("idle hook", () => {
     expect(checks(world)[0]?.text).toContain("Ready unstarted steps: 2.");
     expect(checks(world)[0]?.text).toContain("Returned results to check: 1.");
     expect(checks(world)[0]?.text).toContain("Ready `you` steps: 3.");
+    expect(checks(world)[0]?.text).toContain("authorize nothing");
     world.deliver();
     world.messages.push(reply(DONE));
     await instance.idle();
@@ -560,6 +561,15 @@ describe("idle hook", () => {
     await next.idle();
     expect(states(world)).toEqual([marker.state, "answered"]);
   });
+
+  test("skips a natively archived session", async () => {
+    const world = host("archived");
+    const instance = await load(world);
+    world.archived = true;
+    world.messages.push(user(), reply(ASK));
+    await instance.idle();
+    expect(world.notes).toEqual([]);
+  });
 });
 
 describe("question cap", () => {
@@ -587,10 +597,12 @@ describe("question cap", () => {
     expect(states(world)).toEqual(["answered"]);
   });
 
-  test("allows 3+ questions when recommended loaded via skill tool, legacy MCP, or skill message", async () => {
+  test("allows 3+ questions when recommended loaded via skill tool, legacy native metadata, user attachment, or skill message", async () => {
     const cases: [string, Message][] = [
       ["skill-tool", skillCall("recommended")],
+      ["skill-native", skillCall("recommended", { via: "native" })],
       ["legacy-mcp", skillCall("recommended", { tool: "mcp_opencode_skill", via: "native" })],
+      ["user-skills", { id: id(), type: "user", skills: [{ id: "recommended", name: "recommended" }] }],
       ["skill-message", { id: id(), type: "skill", skill: "recommended", name: "recommended" }],
     ];
     for (const [label, message] of cases) {

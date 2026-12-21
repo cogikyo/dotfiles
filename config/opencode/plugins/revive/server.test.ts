@@ -515,8 +515,11 @@ test("a failed recovery cannot arm another recovery, even with a later child rep
 
 for (const error of [
   { ...auth, status: 403, message: "token has expired" },
+  { ...auth, message: "Usage limit" },
   { ...auth, type: "provider.quota", status: 429 },
   { type: "provider.auth", message: "unknown" },
+  { type: "provider.auth", message: "Some other token has expired" },
+  { type: "provider.unknown", message: "expired token" },
   { type: "provider.content-filter", message: "Your authentication token has expired. Please try refreshing it." },
 ])
   test(`ignore ${JSON.stringify(error)}`, async () => {
@@ -603,7 +606,9 @@ for (const statement of [
   `UPDATE session_message SET type='synthetic', data='{"metadata":{"source":"question","state":"dismissed"}}' WHERE type='user'`,
   `UPDATE session_message SET data=json_set(data,'$.model.providerID','other') WHERE seq=4`,
   `UPDATE session_message SET data=json_set(data,'$.content[0].name','question') WHERE seq=3`,
+  `UPDATE session_message SET data=json_set(data,'$.content[0].state.status','error') WHERE seq=3`,
   `UPDATE session_message SET data=json_set(data,'$.content[0].state.metadata.choice','manual') WHERE seq=3`,
+  `UPDATE session_message SET data=json_set(data,'$.content[0].name','mcp_opencode_approve','$.content[0].native.metadata.outcome','expired') WHERE seq=3`,
   `UPDATE session_message SET data=json_set(data,'$.content[0].name','read','$.content[0].state.status','error','$.content[0].state.error.type','permission.rejected') WHERE seq=3`,
 ])
   test(`hold before reconnect: ${statement}`, async () => {

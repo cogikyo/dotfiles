@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { askedQuestion, runningChildren, shouldConclude, type ChildInfo, type TurnMessage } from "./guard.ts";
+import {
+  askedQuestion,
+  checkCompact,
+  runningChildren,
+  shouldConclude,
+  type ChildInfo,
+  type TurnMessage,
+} from "./guard.ts";
 import { ladder } from "./limits.ts";
 import { nudge } from "./nudge.ts";
 
@@ -99,6 +106,61 @@ describe("askedQuestion", () => {
         assistantTool("shell", "completed", "s1"),
       ]),
     ).toBe(false);
+  });
+});
+
+describe("checkCompact", () => {
+  test("refuses root compaction with running lane, unnamed one-shot, or unsettled question", () => {
+    const now = Date.now();
+    const laneMsg = checkCompact({
+      root: true,
+      tokens: 400_000,
+      model: CLAUDE,
+      children: [child({ id: "ses_lane", agent: "build/general", lane: "api", busy: now })],
+      messages: [],
+    });
+    expect(laneMsg).toContain("api");
+    expect(laneMsg).toContain("ses_lane");
+
+    const oneshotMsg = checkCompact({
+      root: true,
+      tokens: 400_000,
+      model: CLAUDE,
+      children: [child({ id: "ses_one", agent: "scout/code", busy: now })],
+      messages: [],
+    });
+    expect(oneshotMsg).toContain("scout/code");
+    expect(oneshotMsg).toContain("ses_one");
+
+    const questionMsg = checkCompact({
+      root: true,
+      tokens: 400_000,
+      model: CLAUDE,
+      children: [],
+      messages: [{ type: "idle" }, { type: "user" }, assistantTool("question", "completed", "q1")],
+    });
+    expect(questionMsg).toContain("question");
+
+    expect(
+      checkCompact({
+        root: true,
+        tokens: 400_000,
+        model: CLAUDE,
+        children: [],
+        messages: [{ type: "user" }, assistantTool("question", "completed", "q1"), settledQuestion("q1", "answered")],
+      }),
+    ).toBeUndefined();
+
+    expect(
+      checkCompact({
+        root: true,
+        requested: true,
+        tokens: 400_000,
+        model: CLAUDE,
+        children: [child({ id: "ses_one", agent: "scout/code", busy: now })],
+        messages: [assistantTool("question", "completed", "q1")],
+      }),
+    ).toBeUndefined();
   });
 });
 

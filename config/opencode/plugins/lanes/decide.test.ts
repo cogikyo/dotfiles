@@ -9,7 +9,15 @@ import { DateTime, Effect, Exit, Logger, Schema, Scope, Stream } from "effect";
 import { writeProviderCache } from "../usage/cache.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { start } from "../workflow/state.ts";
-import { DECIDER, formatRepo, readRepo, turnStarters, type ContextMessage, type GitExec } from "./decide.ts";
+import {
+  DECIDER,
+  formatRepo,
+  parseRevParse,
+  readRepo,
+  turnStarters,
+  type ContextMessage,
+  type GitExec,
+} from "./decide.ts";
 import plugin from "./server.ts";
 
 type Progress = { progress: (input: { sessionID: string }) => Effect.Effect<void> };
@@ -45,7 +53,52 @@ function runGit(dir: string, ...args: string[]) {
 }
 
 describe("repo detection", () => {
-  test("reports git timeout as unavailable", async () => {
+  test("parses main repo, linked worktree, detached HEAD, non-git, and git errors", async () => {
+    expect(parseRevParse("/repo/sub", "/repo\n/repo/.git\n/repo/.git\n")).toEqual({
+      directory: "/repo/sub",
+      toplevel: "/repo",
+      linked: false,
+      mainRepo: undefined,
+    });
+
+    const linkedExec: GitExec = async (args) => {
+      if (args[0] === "rev-parse" && args.includes("--show-toplevel"))
+        return { stdout: "/repo/.worktrees/wt\n/repo/.git/worktrees/wt\n/repo/.git\n" };
+      if (args[0] === "branch") return { stdout: "feature/x\n" };
+      throw new Error("unexpected");
+    };
+    const linked = await readRepo("/repo/.worktrees/wt", linkedExec);
+    expect(formatRepo(linked)).toEqual([
+      "Repo:",
+      "  directory: /repo/.worktrees/wt",
+      "  toplevel: /repo/.worktrees/wt",
+      "  worktree: linked (main repo: /repo)",
+      "  branch: feature/x",
+    ]);
+
+    const detachedExec: GitExec = async (args) => {
+      if (args[0] === "rev-parse" && args.includes("--show-toplevel"))
+        return { stdout: "/repo\n/repo/.git\n/repo/.git\n" };
+      if (args[0] === "branch") return { stdout: "\n" };
+      if (args[0] === "rev-parse" && args.includes("--short")) return { stdout: "1be98e8f\n" };
+      throw new Error("unexpected");
+    };
+    const detached = await readRepo("/repo", detachedExec);
+    expect(formatRepo(detached)).toEqual([
+      "Repo:",
+      "  directory: /repo",
+      "  toplevel: /repo",
+      "  worktree: no",
+      "  branch: detached (1be98e8f)",
+    ]);
+
+    const plainExec: GitExec = async () => {
+      throw Object.assign(new Error("exit 128"), {
+        stderr: "fatal: not a git repository (or any of the parent directories): .git\n",
+      });
+    };
+    expect(formatRepo(await readRepo("/tmp/plain", plainExec))).toEqual(["Repo: /tmp/plain (not a git repo)"]);
+
     const timeoutExec: GitExec = async () => {
       throw Object.assign(new Error("killed"), { killed: true });
     };

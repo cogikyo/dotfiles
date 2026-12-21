@@ -35,6 +35,8 @@ const missing: [string, string][] = [
   ["git push --tags --no-tags origin", "git push"],
   ["git push --repo=origin", "git push"],
   ["git push --repo origin main", "git push"],
+  ["git push --repo= main", "git push"],
+  ["git push --repo= --tags", "git push"],
   ["git push --repo=origin --no-repo --tags", "git push"],
   ["git push --recurse-submodules check origin", "git push"],
   ["git push -o --repo=origin --tags", "git push"],
@@ -54,6 +56,7 @@ const invalidOptions: [string, string][] = [
   ["git push --tags=1 origin", "unrecognized or ambiguous option `--tags=1`"],
   ["git push -z origin main", "unrecognized option `-z`"],
   ["git push --repo", "requires a value"],
+  ["git push -o", "requires a value"],
   ["git send-pack origin --tags", "unrecognized or ambiguous option `--tags`"],
 ];
 
@@ -109,6 +112,8 @@ const merges: [string, string][] = [
   ["git merge -m --abort feat", "git merge"],
   ["git merge --continue", "git merge"],
   ["sh -c 'git merge feat'", "git merge"],
+  ["env git merge topic", "git merge"],
+  ["command git merge topic", "git merge"],
   ["/usr/lib/git-core/git-merge feat", "git merge"],
   ["git pull --ff-only", "git pull"],
   ["git rebase -r main", "git rebase -r"],

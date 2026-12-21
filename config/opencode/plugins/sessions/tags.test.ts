@@ -70,6 +70,11 @@ async function setupTagTool(initial: MockSession[]) {
 }
 
 describe("sessions/tags", () => {
+  test("never parses [OPEN] as a title tag", () => {
+    expect(tag("[OPEN] Probe")).toBeUndefined();
+    expect(tag("[CLOSED,FIX] Probe")).toEqual({ state: "closed", flags: ["fix"] });
+  });
+
   test("reopens closed sessions while preserving flags and sticky refusals", () => {
     expect(retag("[CLOSED,FIX,REFUSALS] Probe", revise(tag("[CLOSED,FIX,REFUSALS] Probe"), { state: "open" }))).toBe(
       "[FIX,REFUSALS] Probe",
@@ -91,6 +96,12 @@ describe("sessions/tags", () => {
   test("leaves archived and research sessions closed and rejects reopening them", () => {
     expect(() => revise(tag("[ARCHIVED] Probe"), { state: "open" })).toThrow(/only reopens closed sessions.*archived/i);
     expect(() => revise(tag("[RESEARCH] Probe"), { state: "open" })).toThrow(/only reopens closed sessions.*research/i);
+  });
+
+  test("treats reopening an open session as a no-op and rejects empty changes", () => {
+    expect(retag("Probe", revise(tag("Probe"), { state: "open" }))).toBe("Probe");
+    expect(retag("[FIX] Probe", revise(tag("[FIX] Probe"), { state: "open" }))).toBe("[FIX] Probe");
+    expect(() => revise(tag("[CLOSED] Probe"), {})).toThrow(/pass state, flags, or add/i);
   });
 });
 
