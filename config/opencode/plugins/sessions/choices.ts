@@ -38,7 +38,7 @@ const local = Schema.decodeUnknownSync(
   ),
 );
 
-export const supported = (app: Pick<App, "version">) => app.version === "2.6.6-turn-selection.bb455f039.r7";
+export const supported = (app: Pick<App, "version">) => app.version === "2.6.6-turn-selection.268f6d9cc.r8";
 
 function read<T>(name: string, parse: (text: string) => T) {
   try {
