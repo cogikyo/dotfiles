@@ -10,7 +10,8 @@ import { ACTIVITY_BINS, type Activity, Free, FreeOutcome, Time } from "./rpc.ts"
 import { HOUR_MS } from "./types.ts";
 
 export const deepseek = "opencode/deepseek-v4.1-flash-free";
-const pinned = new Set([deepseek, "opencode-go/subq-savant-1.4-free"]);
+export const subq = "opencode-go/subq-savant-1.4-free";
+export const freeRoutes: ReadonlySet<string> = new Set([deepseek, subq]);
 const root = path.join(process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"), "opencode");
 const file = path.join(root, "usage-free.json");
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Free));
@@ -93,9 +94,9 @@ export async function readFree(now = Date.now()) {
   }
 }
 
-export function freeBlock(free: Free | undefined) {
+export function freeBlock(free: Free | undefined, route: string) {
   if (!free) return "Free history is unavailable";
-  const reset = free[deepseek]?.resetAt;
+  const reset = free[route]?.resetAt;
   if (reset !== undefined) return `observed cooldown until ${new Date(reset).toISOString()}`;
 }
 
@@ -103,7 +104,7 @@ function merge(history: History, outcome: FreeOutcome) {
   const id = key(outcome);
   const previous = history[id];
   if (outcome.resetAt === undefined) {
-    if (!pinned.has(id) && !previous?.resetAt) return false;
+    if (!freeRoutes.has(id) && !previous?.resetAt) return false;
     if (previous && previous.at >= outcome.at) return false;
   } else if (previous?.resetAt !== undefined) {
     if (previous.at >= outcome.at && previous.resetAt >= outcome.resetAt) return false;
@@ -120,7 +121,7 @@ function merge(history: History, outcome: FreeOutcome) {
 async function save(outcome: FreeOutcome) {
   const id = key(outcome);
   if (outcome.resetAt) merge(pending, outcome);
-  else if (!pinned.has(id) && !(await readFree())?.[id]?.resetAt) return false;
+  else if (!freeRoutes.has(id) && !(await readFree())?.[id]?.resetAt) return false;
   return withExclusiveLock("free", async () => {
     const staged = pending[id];
     const history = await readFree();

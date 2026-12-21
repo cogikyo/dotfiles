@@ -1,6 +1,6 @@
 import { exempt, formatDaily, verdict } from "./burn.ts";
 import { inspectProviderCache, type ProviderCacheView } from "./cache.ts";
-import { deepseek, freeBlock, readFree } from "./free.ts";
+import { deepseek, freeBlock, freeRoutes, readFree, subq } from "./free.ts";
 import { isTarget, overclocked } from "./overclock.ts";
 import { usageProviderList, type UsageProviderSpec } from "./providers.ts";
 import type {
@@ -125,17 +125,24 @@ function isoTime(ms: number | undefined) {
   return new Date(ms).toISOString();
 }
 
+const freeLabels: readonly (readonly [string, string])[] = [
+  [deepseek, "DeepSeek Free"],
+  [subq, "SubQ"],
+];
+
 export async function renderUsageStatus(now = Date.now()) {
   const providers = await inspectAll(now);
   const free = await readFree(now);
-  const block = freeBlock(free);
 
   return [
     "Cached provider headroom (read-only; stale/error/unknown values are not current):",
     ...providers.map(({ provider, view, overclock }) => renderProviderStatus(provider.label, view, now, overclock)),
-    `DeepSeek Free (${deepseek}): ${block ? `${block}; skip the optional seat. No paid fallback.` : "no observed cooldown; an attempt may still fail."}`,
+    ...freeLabels.map(([route, label]) => {
+      const block = freeBlock(free, route);
+      return `${label} (${route}): ${block ? `${block}; skip the optional seat. No paid fallback.` : "no observed cooldown; an attempt may still fail."}`;
+    }),
     ...Object.entries(free ?? {}).flatMap(([id, outcome]) =>
-      id !== deepseek && outcome.resetAt
+      !freeRoutes.has(id) && outcome.resetAt
         ? [`${id}: observed cooldown until ${new Date(outcome.resetAt).toISOString()}`]
         : [],
     ),

@@ -8,7 +8,7 @@ import { survey as codex } from "../openai/pool.ts";
 import { missing } from "../sessions/model.ts";
 import { picks, pool } from "../sessions/picks.ts";
 import { inspectProviderCache, type ProviderCacheView } from "../usage/cache.ts";
-import { deepseek, freeBlock, readFree } from "../usage/free.ts";
+import { freeBlock, freeRoutes, readFree } from "../usage/free.ts";
 import { usageProviders, type UsageProviderSpec } from "../usage/providers.ts";
 import { Time } from "../usage/rpc.ts";
 import { formatProximity } from "../usage/status.ts";
@@ -52,7 +52,9 @@ export const format = (ref: Ref) => `${ref.providerID}/${ref.id}${ref.variant ? 
 
 const accounts = new Set<string>(Object.values(claudeAccounts).map(({ id }) => id));
 
-const free = (ref?: Ref) => ref && `${ref.providerID}/${ref.id}` === deepseek;
+const route = (ref: Ref) => `${ref.providerID}/${ref.id}`;
+
+const free = (ref?: Ref) => Boolean(ref && freeRoutes.has(route(ref)));
 
 const pinned = (ref?: Ref) => ref && (accounts.has(ref.providerID) || free(ref));
 
@@ -207,7 +209,7 @@ export async function spent(seat: string, models: Parameters<typeof missing>[0])
   const ref = Model.Ref.parse(seat);
   const why = unavailable(models, ref);
   if (why) return why;
-  if (free(ref)) return freeBlock(await readFree());
+  if (free(ref)) return freeBlock(await readFree(), route(ref));
   const providerID = pooled(ref.providerID);
   const reading = await readers[providerID]?.({ ...ref, providerID });
   return reading?.spent ?? reading?.unsure;
@@ -322,7 +324,7 @@ async function choose(
   fallback: Policy,
 ): Promise<Pick<Resolved, "model" | "note"> | { error: string }> {
   if (free(ref)) {
-    const block = freeBlock(await readFree());
+    const block = freeBlock(await readFree(), route(ref));
     return block
       ? { error: `lanes: ${format(ref)} not dispatched: ${block}. Skip only if optional. No paid fallback.` }
       : { model: format(ref) };
@@ -395,8 +397,7 @@ export async function pick(launch: Launch, models: readonly Listed[]): Promise<R
   const { resume } = launch;
   if (resume) {
     if (resume.running) return { model: format(ref), fallback };
-    if (free(resume.stored) && !free(ref))
-      return { error: `lanes: cannot resume a DeepSeek Free lane on ${format(ref)}.` };
+    if (free(resume.stored) && !free(ref)) return { error: `lanes: cannot resume a free lane on ${format(ref)}.` };
     const why = unavailable(listed, ref);
     if (why) return { error: `lanes: cannot resume ${format(ref)}: ${why}.` };
   }

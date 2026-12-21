@@ -46,6 +46,7 @@ The picker reports headroom to the admission limit for the ranked login, or note
 For other providers, a fresh window at 100% caps the pool until reset; missing, stale, or unusable usage counts as open and adds a note.
 Cursor's `composer-*`, `grok-*`, `auto`, and `default` use its `C` window, and other models use `O`.
 Gemini checks its 5-hour `H` and weekly `W` windows, and xAI checks its credit window `W` and monthly window `M`.
+Free routes (`opencode/deepseek-v4.1-flash-free` and `opencode-go/subq-savant-1.4-free`) check their own cooldown in `usage/free.ts` instead of the paid OpenCode Go plan and never fall back to a paid model.
 The launch note shows the tightest window's headroom and reset time.
 
 The `claude` pool picks an Anthropic account from usage caches and live cap marks.

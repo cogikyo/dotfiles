@@ -219,7 +219,7 @@ export default Plugin.define({
       editor.add({
         name: "usage_status",
         description:
-          "Read the local usage-sidebar cache and report per-provider remaining headroom, freshness, reset timing, burn-rate projection to reset, overclock state, and the observed DeepSeek Free cooldown before launch. Stale or unknown values are never presented as current capacity.",
+          "Read the local usage-sidebar cache and report per-provider remaining headroom, freshness, reset timing, burn-rate projection to reset, overclock state, and the observed DeepSeek Free and SubQ cooldowns before launch. Stale or unknown values are never presented as current capacity.",
         input: { type: "object", properties: {}, additionalProperties: false },
         execute: async () => ({ content: await renderUsageStatus() }),
       }),
