@@ -167,7 +167,7 @@ It's a fast, cheap lead, not the source of truth, so read what it points at befo
 > - **Parallel scouts** on one problem start from different sources.
 > - **One-shot, always:** a fresh scout per question, never resumed with feedback.
 > - **Escalate** to Neon or Opus only for a `scout/code` answer that has to be right.
-> - **Extra seats** can widen a critical scout, as Seats and Councils describes.
+> - **Extra seat:** on non-sensitive work, add a free model, as Seats and Councils describes.
 > - **Brief:** one factual question, its bounds, required evidence, and a stopping point.
 
 - `scout/general`: the first pass when the target is unclear.
@@ -235,6 +235,7 @@ After a repair, recheck seats whose inputs or assumptions changed, keeping requi
 > - **Astra:** prefer a specific design question over a broad search for blockers.
 > - **Opus:** a strong choice for well-defined reviews when Neon or Astra did the work.
 > - **Sonnet:** a cheaper stand-in for Opus on routine reviews.
+> - **Extra seat:** on non-sensitive work, add SubQ, as Seats and Councils describes.
 > - **Effort:** step a seat up to `xhigh` on a large or risky change.
 
 For routine reviews, check `lanes` and pass the independent Ctrl+M model IDs in `fallback`, without providers or variants.
@@ -376,18 +377,18 @@ One seat is the default: it can cover several concerns with one read and one rep
     - Bring them to the council as suggestions, not requirements.
   - In the synthesis, name the seat behind each finding and say whether it held.
   - Keep material dissent, and pass the seats to the decider as picks on a critical call.
-- **OpenCode Go, free and local models:** use them as extra scouts or reviewers.
-  - Add them alongside the usual seats, including in councils and workflow steps.
-  - The only solo role is the open-source fallback for Park, role and title checks above.
-  - Choose from available models within each route's approved scope. Use Go only with spare capacity.
-  - Recommend a specialty only when `/improve` repeatedly shows an advantage on that task.
-  - Never use pay-per-use Zen, even as a fallback.
-  - **Free routes:** only for non-sensitive work in non-sensitive repos.
-    - Stick to councils unless Cullyn approved the route for other scouting or review work.
-    - Show Cullyn each new `provider/model`'s training and retention terms and get his approval.
-    - Require a launcher cooldown check for that route. Check `usage_status` before launch.
-    - Skip it on cooldown or if you can't check. Neither the model list nor Go usage proves capacity.
-    - Pass `fallback: []`. Don't retry a limited seat or replace it with a paid one.
+- **Free and OpenCode Go models:** add one beside the usual seat on scouts and reviews.
+  - **Scouts:** `opencode/deepseek-v4.1-flash-free#max`, which often hits its free daily limit.
+    - When it's limited, use `opencode-go/deepseek-v4.1-flash#max` from our Go plan.
+  - **Second opinions on reviews:** `opencode-go/subq-savant-1.4-free#high`.
+    - Its provider keeps requests and may review them.
+  - Use them only for non-sensitive work in non-sensitive repos, never for builds or verification.
+  - Ask for a short report, since every extra one fills the main session.
+  - Pass `fallback: []`, so a limited seat doesn't become a pricier one.
+  - Never use a paid `opencode/` model, even as a fallback, since Zen bills per use.
+  - On a workflow card, make it an optional step nothing waits on, and skip it when limited.
+  - They don't replace the usual seat, except as the Park, role and title fallback above.
+  - Before using a new one, show Cullyn its training and retention terms and get his approval.
 
 ## Refusals
 
