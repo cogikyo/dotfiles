@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { Effect, Logger } from "effect";
 import { block, mode, slot } from "../collab/rules.ts";
 import { propose, type Role } from "../sessions/roles.ts";
@@ -221,30 +223,40 @@ describe("collab model rules", () => {
 describe("sent model files", () => {
   test("a warm request freezes only the model, never the assignment, term or scope", () => {
     const { shared, freeze } = watched();
-    const stage = (role: Role, scope: string, at: number) => {
-      const request = ruled(at === NOW ? rules("original") : slot);
-      const entry = mode(propose("ses_a", role, scope));
-      if (!entry) throw new Error(`Missing ${role} mode`);
-      request.system.push({ type: "text", text: entry.text });
-      const result = freeze(request, turn("prompt"), at);
-      expect(texts(result.draft)).toContain(rules("original"));
-      expect(prefix(result.draft)).toContain(scope);
-      expect(prefix(result.draft)).toContain(entry.label);
-      result.commit(at);
-      expect(shared.at(-1)).toEqual(["collab/opus.md", entry.label]);
-      return result.draft;
-    };
-    stage("owner", "Original domain", NOW);
-    const task = stage("task", "First task", NOW + 1);
-    expect(prefix(task)).not.toContain("Original domain");
-    const ongoing = stage("ongoing", "First task", NOW + 2);
-    expect(prefix(ongoing)).not.toContain("contributor.md#task");
-    const updated = stage("ongoing", "Other work", NOW + 3);
-    expect(prefix(updated)).not.toContain("First task");
-    const cleared = freeze(ruled(slot), turn("prompt"), NOW + 4);
-    expect(prefix(cleared.draft)).not.toContain("Collab mode:");
-    cleared.commit(NOW + 4);
-    expect(shared.at(-1)).toEqual(["collab/opus.md"]);
+    mkdirSync("/tmp/opencode", { recursive: true });
+    const root = mkdtempSync("/tmp/opencode/freeze-modes-test.");
+    try {
+      mkdirSync(path.join(root, "modes"), { recursive: true });
+      writeFileSync(path.join(root, "modes/owner.md"), "# Owner\n");
+      writeFileSync(path.join(root, "modes/contributor.md"), "# Contributor\n");
+      writeFileSync(path.join(root, "modes/maintainer.md"), "# Maintainer\n");
+      const stage = (role: Role, scope: string, at: number) => {
+        const request = ruled(at === NOW ? rules("original") : slot);
+        const entry = mode(propose("ses_a", role, scope), root);
+        if (!entry) throw new Error(`Missing ${role} mode`);
+        request.system.push({ type: "text", text: entry.text });
+        const result = freeze(request, turn("prompt"), at);
+        expect(texts(result.draft)).toContain(rules("original"));
+        expect(prefix(result.draft)).toContain(scope);
+        expect(prefix(result.draft)).toContain(entry.label);
+        result.commit(at);
+        expect(shared.at(-1)).toEqual(["collab/opus.md", entry.label]);
+        return result.draft;
+      };
+      stage("owner", "Original domain", NOW);
+      const task = stage("task", "First task", NOW + 1);
+      expect(prefix(task)).not.toContain("Original domain");
+      const ongoing = stage("ongoing", "First task", NOW + 2);
+      expect(prefix(ongoing)).not.toContain("contributor.md");
+      const updated = stage("ongoing", "Other work", NOW + 3);
+      expect(prefix(updated)).not.toContain("First task");
+      const cleared = freeze(ruled(slot), turn("prompt"), NOW + 4);
+      expect(prefix(cleared.draft)).not.toContain("Collab mode:");
+      cleared.commit(NOW + 4);
+      expect(shared.at(-1)).toEqual(["collab/opus.md"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test("only the winning attempt reports its mode, including a cold failover without model rules", () => {

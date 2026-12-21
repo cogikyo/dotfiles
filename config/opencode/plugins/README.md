@@ -2112,10 +2112,9 @@ The directory is read on each request, so adding, editing, or removing a file ne
 Anthropic sessions see these edits only after their next cold point; see [Anthropic](#anthropic).
 
 On each Collab `context` request, the hook also checks the root's [assigned role](#sessions).
-An open root with a valid assignment gets one separate system entry from `collab/modes/owner.md`, `collab/modes/contributor.md`, or `collab/modes/coordinator.md`.
+An open root with a valid assignment gets one separate system entry from `collab/modes/owner.md`, `collab/modes/contributor.md`, `collab/modes/maintainer.md`, or `collab/modes/coordinator.md`.
 The hook omits the entry if the mode file is missing or blank.
-Contributors and Maintainers share `contributor.md`, so the entry names the assigned role for those sessions.
-The entry names the mode file and quotes the scope as a label only.
+The entry names the mode file, states the assigned role for Contributors and Maintainers, and quotes the scope as a label only.
 It shows the role's default model and effort and whether the request uses them.
 It grants no permissions.
 An automation wake keeps the assigned root's mode.
@@ -2125,7 +2124,7 @@ Reassignment, clearing the role, and edits to the mode file or `role-defaults.js
 
 The plugin records the files each session last sent as a list of labels in plugin KV `sent/<sessionID>`.
 Model labels are `collab/<family>.md`.
-The optional mode label is its file path, with `#task` appended for Contributors or `#ongoing` for Maintainers.
+The optional mode label is its file path.
 For Claude accounts, only the `sent` RPC in `collab/rpc.ts` writes it; `anthropic/index.ts` calls it when `anthropic/freeze.ts` commits the winning attempt after a successful response, so a failed attempt on another account never leaves its list behind.
 For other providers, the `context` hook records the model and mode labels directly.
 A Collab session's first turn stores a list even when it is empty, so a turn that sent no file differs from no turn yet; other agents get a key only to clear an earlier list.
@@ -2139,7 +2138,6 @@ If the `collab` RPC is missing, Anthropic logs `anthropic: collab model files no
 Collab's [model files](#collab-model-files) come first, with distinct icons for Astra, Neon, Opus, and Fable.
 The next row shows the last sent mode's icon and label even after reassignment.
 When the list collapses, the icon moves to the heading.
-For Contributors and Maintainers, the row opens the shared `contributor.md`.
 Other agents keep their prompt row.
 Skills follow, then nested instructions and other Markdown reads, newest first within each group.
 The list and count exclude temporary files and footer shortcuts.

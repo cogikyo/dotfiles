@@ -15,12 +15,11 @@ const tag = header + folder;
 const modelLabel = /^collab\/[^/\\\p{Cc}]+\.md$/u;
 const skipped = new Set(["ENOENT", "ENOTDIR", "EISDIR"]);
 const modeHeader = "Collab mode: ";
-const contributor = "collab/modes/contributor.md";
 const modes: Record<Role, string> = {
   owner: "collab/modes/owner.md",
   coordinator: "collab/modes/coordinator.md",
-  task: `${contributor}#task`,
-  ongoing: `${contributor}#ongoing`,
+  task: "collab/modes/contributor.md",
+  ongoing: "collab/modes/maintainer.md",
 };
 const byLabel = new Map(Records.toEntries(modes).map(([role, label]) => [label, roles[role]]));
 
@@ -41,7 +40,7 @@ export function sentMode(label: string) {
 export function mode(assignment: Assignment, root = dir, current?: Ref) {
   const role = kind(assignment);
   const label = modes[role];
-  const text = read(modeFile(label, root))?.trim();
+  const text = read(path.join(root, label.slice(folder.length)))?.trim();
   if (!text) return;
   const assigned = assignment.role === "contributor" ? `Your role: ${roles[role].label}. ` : "";
   const target = defaultModel(role);
@@ -86,12 +85,7 @@ export function labels(system: readonly { text?: string }[]) {
 }
 
 export function file(label: string, root = dir) {
-  if (byLabel.has(label)) return modeFile(label, root);
-  return modelLabel.test(label) ? path.join(root, label.slice(folder.length)) : undefined;
-}
-
-function modeFile(label: string, root: string) {
-  return path.join(root, label.slice(folder.length).split("#", 1)[0]);
+  return isLabel(label) ? path.join(root, label.slice(folder.length)) : undefined;
 }
 
 function files(root: string) {
