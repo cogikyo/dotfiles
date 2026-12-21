@@ -6,7 +6,7 @@ import { connect, decisions, type Guards } from "./host.ts";
 import { Input, Notice } from "./letter.ts";
 import { Receipts, type Request } from "./receipts.ts";
 import { api } from "./rpc.ts";
-import { parked, status } from "./status.ts";
+import { parked, preview, status } from "./status.ts";
 import { current, located, mailbox } from "./store.ts";
 import type { Local } from "./triage.ts";
 
@@ -50,6 +50,8 @@ export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards, 
         field(file, input, context.signal).catch(() => context.error("unavailable", "mail: field unavailable", {})),
       ledger: async ({ sessionID }) => box.ledger(sessionID),
       parked: async () => parked(box),
+      preview: ({ sessionID, receipt }, context) =>
+        preview(box, sessionID, receipt).catch(() => context.error("unavailable", "mail: preview unavailable", {})),
       status: ({ rootIDs }) => status(box, rootIDs, runtime.forms),
     });
     emit = () => rpc.events.emit("changed", {});

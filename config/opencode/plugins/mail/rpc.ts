@@ -1,9 +1,9 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { Schema } from "effect";
 import { MAX_ROOT_IDS, RootID } from "../drive/rpc.ts";
-import { Ledger } from "./mail.ts";
+import { kinds, Ledger } from "./mail.ts";
 
-export const caps = { roots: MAX_ROOT_IDS, pairs: 400, conflicts: 200, unread: 256 } as const;
+export const caps = { roots: MAX_ROOT_IDS, pairs: 400, conflicts: 200, unread: 256, preview: 50 } as const;
 
 const Roots = Schema.Array(RootID).check(Schema.isMaxLength(caps.roots), Schema.isUnique());
 const Whole = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
@@ -42,6 +42,26 @@ export const Status = Schema.Struct({
   ),
 });
 export type Status = typeof Status.Type;
+
+const ReceiptID = Schema.String.check(Schema.isPattern(/^msg_[A-Za-z0-9_-]{1,60}$/u));
+const Header = Schema.Struct({
+  id: ReceiptID,
+  from: Schema.String,
+  sender: Schema.String,
+  subject: Schema.String,
+  kind: Schema.Literals([...kinds, "notice"]),
+  urgent: Schema.Boolean,
+  sent: Whole,
+  state: Schema.Literals(["waiting", "moving", "uncertain"]),
+});
+export const Preview = Schema.Struct({
+  total: Count,
+  urgent: Count,
+  letters: Schema.Array(Header).check(Schema.isMaxLength(caps.preview)),
+  body: Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(4000))),
+});
+export type Preview = typeof Preview.Type;
+
 const empty = Schema.toStandardSchemaV1(Schema.Struct({}));
 
 export const api = Rpc.define({
@@ -59,6 +79,11 @@ export const api = Rpc.define({
     parked: {
       input: empty,
       output: Schema.toStandardSchemaV1(Schema.Array(Schema.String)),
+    },
+    preview: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: RootID, receipt: Schema.optional(ReceiptID) })),
+      output: Schema.toStandardSchemaV1(Preview),
+      errors: { unavailable: empty },
     },
     status: {
       input: Schema.toStandardSchemaV1(Schema.Struct({ rootIDs: Roots })),

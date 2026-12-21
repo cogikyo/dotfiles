@@ -163,6 +163,10 @@ Peer rows open the peer session when clicked.
 `mail/live.ts` refreshes on mail, inbox and session changes, debounced by 300 ms.
 
 `mail/rpc.ts` exposes `ledger`, `parked` and `status` (unread and urgent counts and possible conflicts by form ID).
+`mail.preview({ sessionID, receipt? })` returns the same unread and urgent counts as `total` and `urgent`, plus up to 50 incoming `letters`, urgent first and newest first within each group.
+Each entry gives the sender, subject, kind, urgency, `sent` time in epoch milliseconds and delivery state (`waiting`, `moving` or `uncertain`).
+The reply includes a plain-text `body` only when `receipt` matches a listed ID.
+An unavailable or incomplete inbox returns an error.
 Mail views in the TUI and Lab are read-only. Viewing mail does not consume it, and no external route can send mail or trigger a mail wake.
 `mail/store.ts` reads the host database read-only.
 The queries depend on host tables `session_v2`, `session_message`, `session_part`, and `session_inbox`, including their JSON message and metadata shapes; review these after host updates.

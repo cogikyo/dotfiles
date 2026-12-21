@@ -7,7 +7,7 @@ import { parked, proofName, waitName } from "../sessions/park.ts";
 import { active as assigned, standsBy } from "../sessions/roles.ts";
 import { retag, tag } from "../sessions/tags.ts";
 import { classify, Input, matchesInput, Notice, type Route, type Routing } from "./letter.ts";
-import { flat, type Ledger, type Letter, type Mail, plain, read, source, type Status } from "./mail.ts";
+import { flat, type Ledger, type Letter, type Mail, plain, read, source, Status } from "./mail.ts";
 import { bounded, exists, history, historyLimit, opened, rollbackReplies } from "./store.ts";
 import { caps } from "./rpc.ts";
 import { bodyHash, late, observe, reconcile, restore } from "./transcript.ts";
@@ -574,18 +574,33 @@ export class Receipts {
     ).map(unpack);
   }
 
-  unread(db: Database, id: string, hidden: ReadonlySet<string>) {
+  unread(db: Database, id: string, hidden: ReadonlySet<string>, mode: "snapshot" | "preview" = "snapshot") {
     const rows = bounded(
       this.db
-        .query<Row, [string, string]>(`SELECT * FROM receipt WHERE host=? AND recipient=?
+        .query<
+          Row & { id: string; sender: string },
+          [string, string]
+        >(`SELECT * FROM receipt WHERE host=? AND recipient=?
       AND status NOT IN ('delivered','abandoned') LIMIT ${historyLimit + 1}`)
         .all(this.host, id),
-    ).map(unpack);
+    ).map((row) => {
+      const item = unpack(row);
+      if (
+        mode === "preview" &&
+        (!read(item.mail) ||
+          !Schema.is(Status)(item.status) ||
+          item.mail.id !== row.id ||
+          item.mail.from !== row.sender ||
+          item.mail.to !== id)
+      )
+        throw new Error("mail: incomplete receipt");
+      return item;
+    });
     this.reconcile(
       db,
       rows.filter((row) => row.status !== "pending"),
       undefined,
-      false,
+      mode,
     );
     return rows.flatMap((row) => {
       if (hidden.has(row.mail.from) || (row.route === "request" && row.status === "pending" && !saved(db, row)))
@@ -594,10 +609,10 @@ export class Receipts {
     });
   }
 
-  reconcile(db: Database, rows: Receipt[], outcome?: Outcome, persist = true) {
+  reconcile(db: Database, rows: Receipt[], outcome?: Outcome, mode: "persist" | "snapshot" | "preview" = "persist") {
     let changed = false;
     const candidates = rows.filter((row) => row.status !== "abandoned" && (row.status !== "ambiguous" || row.late));
-    const evidence = observe(db, candidates, this);
+    const evidence = observe(db, candidates, this, mode !== "preview");
     for (const row of candidates) {
       const found = evidence.get(row);
       if (found === "deferred") {
@@ -616,7 +631,7 @@ export class Receipts {
       const archive = row.status === "delivered" && !row.bodyHash;
       if (!updated && !archive) continue;
       changed = true;
-      if (!persist) continue;
+      if (mode !== "persist") continue;
       if (archive) row.bodyHash = bodyHash(row.mail.body);
       this.db.run(
         `UPDATE receipt SET status=?,hostID=?,hostSeq=?,delivered=?,repeat=?,repeatID=?,unseen=?,late=?,claimant=NULL,started=NULL,
@@ -701,7 +716,7 @@ export class Receipts {
       db,
       rows.filter((row) => row.status !== "pending"),
       undefined,
-      persist,
+      persist ? "persist" : "snapshot",
     );
     const ids = new Set(rows.map(({ mail }) => mail.id));
     const received = old.received.filter(({ mail }) => !hidden.has(mail.from) && !ids.has(mail.id)).map(legacy);

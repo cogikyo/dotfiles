@@ -41,11 +41,14 @@ export function opened<T>(file: string, run: (db: Database) => T) {
 }
 
 // Query host tables so unanswered asks do not depend on the TUI's loaded history window.
-const pending = `
-  SELECT json_extract(payload, '$.metadata') AS meta, 1 AS parked, NULL AS delivered FROM session_inbox
+const inboxRows = `
+  FROM session_inbox
   WHERE session_id = ?1 AND type = 'synthetic' AND json_extract(payload, '$.metadata.source') = ?2
-    AND json_extract(payload, '$.metadata.id') = id AND json_type(payload, '$.metadata.intake') IS NULL
     AND json_extract(payload, '$.metadata.to') = ?1`;
+
+const pending = `
+  SELECT json_extract(payload, '$.metadata') AS meta, 1 AS parked, NULL AS delivered ${inboxRows}
+    AND json_extract(payload, '$.metadata.id') = id AND json_type(payload, '$.metadata.intake') IS NULL`;
 
 const prefix = (type: string) => `
   SELECT rowid FROM session_message WHERE session_id=?1 AND type='${type}' AND seq<=?3
@@ -199,6 +202,18 @@ export function history(sessionID: string, db: Database, cutover?: Cutover | nul
 
 export const waiting = (db: Database, id: string) =>
   letters(bounded(db.query<Row, [string, string]>(`${pending} LIMIT ${historyLimit + 1}`).all(id, source)));
+
+export function verifyInbox(db: Database, id: string, hidden: ReadonlySet<string>, items: Letter[]) {
+  db.query("SELECT id,session_id,type,seq,time_created,data FROM session_message LIMIT 0").get();
+  const ids = new Set(items.map(({ mail }) => mail.id));
+  if (ids.size !== items.length) throw new Error("mail: duplicate receipt");
+  const queued = db.query<{ id: string; sender: string }, [string, string]>(
+    `SELECT id,payload ->> '$.metadata.from' AS sender ${inboxRows} LIMIT ${historyLimit + 1}`,
+  );
+  for (const row of bounded(queued.all(id, source))) {
+    if (!hidden.has(row.sender) && !ids.has(row.id)) throw new Error("mail: incomplete inbox");
+  }
+}
 
 declare global {
   var mailStores: Map<string, Set<Receipts>> | undefined;

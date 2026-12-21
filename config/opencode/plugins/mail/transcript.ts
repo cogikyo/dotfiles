@@ -111,7 +111,7 @@ function repetition(entry: Receipt, found: Evidence | undefined, row: Row | unde
   return { ...found, repeatID: row.id };
 }
 
-function floors(host: Database, receipts: Receipt[], box: Receipts) {
+function floors(host: Database, receipts: Receipt[], box: Receipts, backfill: boolean) {
   const roots = new Map<string, number>();
   const cursors = new Map<string, number>();
   for (const { mail, attempt, floor, hostID, repeat, repeatID } of receipts) {
@@ -131,6 +131,7 @@ function floors(host: Database, receipts: Receipt[], box: Receipts) {
   for (const [root, start] of roots) {
     const gap = boundary.get(root, start);
     if (!gap) continue;
+    if (!backfill) throw new Error("mail: incomplete evidence");
     roots.set(root, gap.seq);
     behind.set(root, gap.seq);
     box.backlog.add(root);
@@ -180,10 +181,10 @@ function observations(host: Database, receipts: Receipt[], input: string) {
   return { evidence, extra };
 }
 
-export function observe(host: Database, receipts: Receipt[], box: Receipts) {
+export function observe(host: Database, receipts: Receipt[], box: Receipts, backfill: boolean) {
   const results = new Map<Receipt, Evidence | "deferred">();
   if (!receipts.length) return results;
-  const { input, behind } = floors(host, receipts, box);
+  const { input, behind } = floors(host, receipts, box, backfill);
   const { evidence, extra } = observations(host, receipts, input);
   for (const entry of receipts) {
     const result = repetition(entry, evidence.get(entry), extra.get(entry));
