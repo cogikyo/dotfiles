@@ -23,7 +23,8 @@ It detaches an unchanged artifact binding without deleting the artifact.
 ## After a selection
 
 Done, Research, Retro and Archive close without another turn in this session.
-Continue working, Esc and cancellation dismiss silently. Offer again only on request or after materially updated work finishes.
+Continue working, Esc and cancellation dismiss silently without starting a turn.
+Offer again only on request or after materially updated work finishes.
 If new input or a reload withdraws the offer, wait for a new request.
 
 - **Double-check:** scout for unfinished work against the original ask, then offer again if ready.
@@ -56,7 +57,8 @@ Otherwise require separate authorization before these steps:
 ## Tags
 
 Recommend Done for landed work, Research for findings or Archive for shelved work.
-Recommend Cleanup for session leftovers, Double-check for uncertainty about completion or Continue working to stay open.
+Recommend Cleanup for session leftovers or Double-check for uncertainty about completion.
+For **Continue working** (`keep`), follow **Done requests** under **Finishing**.
 Pass `flags: []` or add applicable flags once:
 
 - `fix`: repaired a bug or regression.

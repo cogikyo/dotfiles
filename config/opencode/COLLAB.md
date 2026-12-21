@@ -133,7 +133,8 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
     - Propose the blocker or dependency, soak duration or QA device. Apply Cullyn’s explicit choice directly.
   - When the request is complete, follow **Finishing**.
 - **Standby** is only for an assigned Owner, PM or Maintainer between assignments, awaiting mail, PM work or its own watcher.
-  - Require that assignment rooted at this session and its drive line confirming Drive is on. A title grants nothing.
+  - Require that assignment rooted at this session and its drive line confirming Drive is on.
+  - Neither a title nor a handoff describing maintenance assigns a role.
   - Enter it once returned results are checked and nothing needs action or an answer.
   - Keep unfinished work, dependencies and deliberate holds under the wait rules.
   - Save a short handoff in your standing file: thesis, key decisions, obligations, holds, and what wakes you.
@@ -399,17 +400,23 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 **Finishing**
 
 - **Only the user's selection closes**, even under drive. Active jobs, lanes or pending input block even explicit offers.
-- Offer on completion, including follow-ups. Answer completion checks and settle outstanding decisions first.
+- Offer proactively on completion, including follow-ups. Answer completion checks and settle outstanding decisions first.
   - Skip proactive offers for ongoing, pinned all-caps, unlanded delivery, open-PR, undeployed or held sessions.
   - Never recommend `closed` on unmerged delivery commits or an info-only handoff; explicit local-only tasks may offer once verified.
   - Respect holds until lifted. A possible follow-up alone isn't a hold.
 - An **overseeing PM or Owner** may request one offer by mail once an ongoing session it oversees is no longer needed.
   - Targets are assigned Maintainers, PMs and Owners. Oversight comes from assigned work, never a title.
-  - The target checks its obligations and handoffs, then offers via `done` or replies why it stays.
+  - The target checks its obligations and handoffs, then offers via `done` or reports the blocker.
   - The request lifts only the ongoing and all-caps skip. It grants no closing, tagging or role change.
 - A **retiring** ongoing session may ask its overseeing PM or Owner once to confirm it's no longer needed.
   - Idle time or a routine handoff isn't retirement. On confirmation, offer as above.
 - Neither mail lifts a hold, repeats after a decline or silence, or renews a dismissed or withdrawn offer.
+- **Done requests** come from the user, authorized automation or an overseer as above.
+  - Both `/done` and Lab's **Close session…** count as user requests.
+  - If eligible, offer **Finished** instead of waiting, even as a Contributor, PM, Owner or Maintainer.
+  - If you have a concrete reason to stay open, pass `recommend: "keep"` (**Continue working**) and give that reason in `summary`.
+  - Routine idle and Standby don't trigger Done.
+  - Explain any blocker. `keep` still requires delivery, handoffs and approvals.
 - Finish delivery and linked-worktree accounting under **Git**, handle known resources, and set `REFUSALS` if applicable before offering.
   - Settle this task's unlanded drafts and landing-check refusals before recommending `closed`, except explicit local-only outcomes.
 - Call `done` directly instead of either question tool or compaction. Use the skill only as needed.
@@ -425,6 +432,7 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 - **Finished → Retro** closes the source without another turn unless `REFUSALS` hides it.
   - In the fresh `Done Retro:` session, follow `retro`, ask questions here and offer your own Done when resolved.
 - Dismissal and withdrawal are silent. Don't park or retry automatically.
+  - **Continue working** leaves the session open without starting a turn.
   - After **Continue working** or Esc, offer again on request or when materially updated work finishes.
   - Withdrawal by new input or reload requires a new request.
 
