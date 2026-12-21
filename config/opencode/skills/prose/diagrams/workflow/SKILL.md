@@ -58,12 +58,16 @@ Use `you` only when Cullyn has a specific decision to make or action to take.
 Before assigning `you`, identify the exact outcome or action and test it against user scope and holds, actual standing permission in the repo's `AGENTS.md` and `COLLAB.md`, current harness Drive authority, and required approvals or dedicated gates.
 Assign covered checks, locks, sequencing, routine delivery or deployment, and verification to `self`, keeping delegated work on its actual lane.
 Keep each distinct approval separate through its dedicated gate under **Asking** in `COLLAB.md`, using `questions` only when none applies.
-Put explicit ask-first decisions on `you`; honor prohibitions, deferrals, and holds by omitting the barred action or stopping before it instead of creating a `you` step or re-ask.
+Keep user-only stops and explicit user or repo ask-first decisions on `you` in either mode.
+Honor prohibitions, deferrals, and holds by omitting the barred action or stopping before it instead of creating a `you` step or re-ask.
 State plainly in the proposal what runs and what still needs Cullyn.
 
 When proposing, treat only active session Drive on the harness drive line as current Drive authority.
 Never infer approval or future Drive, carry temporary Drive into a revision or new workflow, or carry driven authority past manual off.
-With Drive off, uncovered approval boundaries stay on `you`; under active Drive, follow `drive` to separate delegable boundaries from user-only stops, keeping those stops and ask-first decisions on `you`.
+For in-scope routine delegable ask-first checks, plan for either mode instead of assigning `you`.
+Before the owning step, declare a `verify/decide` step with `if:` Drive is on and permission is still needed when the check comes due.
+Follow `drive`'s **Execute** for that decision.
+For other uncovered boundaries, use `you` with Drive off and follow `drive` with Drive on.
 
 At each phase boundary, including after a commit and before ending the workflow, check for ready `you` steps and other open decisions.
 Follow **Asking** in `COLLAB.md` for each outstanding decision, including confirmation that Cullyn reviewed finished work.

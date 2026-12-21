@@ -33,6 +33,17 @@ Changing an agent, lane, model or effort needs a fresh workflow proposal and Run
 Return to the user when a condition has no approved next step, a repair limit runs out, or evidence breaks a design assumption.
 For driven runs, use the stop rules in **Driven runs** below.
 
+For routine delegable checks in scope, confirm permission before running the check or dispatching its owner.
+This includes builds and release checks over ~10 minutes or using networked or shared services, not rewrites.
+If standing permission does not cover an ask-first check, read the current harness drive line:
+
+- **On:** launch the planned `verify/decide` step and follow **Who answers**.
+- **Off:** apply `COLLAB.md`'s **Boundaries**, **Asking** and **Checks**. Ask only if permission is still missing.
+
+Skip an unused decider step only once routing is settled.
+If Drive changes, keep open questions and holds, recheck authority before acting and never relaunch a skipped step.
+Check approval does not cover publishing, remote changes or restarts.
+
 ## Driven runs
 
 Attended work stays the default; `COLLAB.md`'s Boundaries define how to read the harness drive line.
