@@ -141,7 +141,7 @@ test("usage.status enforces exact stale and reset boundaries consistently with r
   expect(await renderUsageStatus(BASE + staleAfter + 1)).toContain("OpenAI [Cogikyo] [stale]");
 });
 
-test("usage.status tracks auto-overclock 7-day window and manual expiry boundaries", async () => {
+test("usage.status ignores held resets and drops a legacy choice at its expiry", async () => {
   const expiry = BASE + WEEK_MS;
   const until = new Date(BASE + HOUR_MS).toISOString();
   const overrideFile = path.join(cacheDir(), "overclock", "openai.json");
@@ -162,24 +162,20 @@ test("usage.status tracks auto-overclock 7-day window and manual expiry boundari
     source: "none",
   });
   expect((await readUsageStatus(BASE)).providers.find((p) => p.id === "openai")?.overclock).toEqual({
-    on: true,
-    source: "auto",
-    auto: { kind: "fable", count: 1, expiresAt: new Date(expiry).toISOString() },
+    on: false,
+    source: "none",
   });
 
   await fs.mkdir(path.dirname(overrideFile), { recursive: true });
-  await fs.writeFile(overrideFile, JSON.stringify({ on: false, until }), "utf8");
+  await fs.writeFile(overrideFile, JSON.stringify({ on: true, until }), "utf8");
 
   expect((await readUsageStatus(BASE + HOUR_MS - 1)).providers.find((p) => p.id === "openai")?.overclock).toEqual({
-    on: false,
+    on: true,
     source: "manual",
-    until,
-    auto: { kind: "fable", count: 1, expiresAt: new Date(expiry).toISOString() },
   });
   expect((await readUsageStatus(BASE + HOUR_MS)).providers.find((p) => p.id === "openai")?.overclock).toEqual({
-    on: true,
-    source: "auto",
-    auto: { kind: "fable", count: 1, expiresAt: new Date(expiry).toISOString() },
+    on: false,
+    source: "none",
   });
   const afterExpiry = (await readUsageStatus(expiry)).providers.find((p) => p.id === "openai");
   expect(afterExpiry?.resets?.held).toEqual([]);

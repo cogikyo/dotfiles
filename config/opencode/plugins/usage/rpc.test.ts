@@ -120,7 +120,7 @@ function mockAdapters(
   return { adapters, calls };
 }
 
-test("usage.setOverclock is idempotent on repeated set without drifting expiry or rewriting file", async () => {
+test("usage.setOverclock is idempotent on repeated set without rewriting file", async () => {
   const start = Date.now();
   let now = start;
   const emitted: Snapshot[] = [];
@@ -143,7 +143,7 @@ test("usage.setOverclock is idempotent on repeated set without drifting expiry o
     await service.handlers.setOverclock({ providerID: "cursor", on: true }, callContext()),
   );
   const cursorFirst = first.providers.find((p) => p.id === "cursor")?.overclock;
-  expect(cursorFirst).toEqual({ on: true, source: "manual", until: new Date(start + WEEK_MS).toISOString() });
+  expect(cursorFirst).toEqual({ on: true, source: "manual" });
   const statAfterFirst = await fs.stat(overridePath("cursor"));
   const callsAfterFirst = calls.cursor;
 
@@ -175,7 +175,7 @@ test("usage.setOverclock is idempotent on repeated set without drifting expiry o
   expect(offAgain.providers.find((p) => p.id === "cursor")?.overclock).toEqual({ on: false, source: "none" });
 });
 
-test("usage.setOverclock removes override when returning to active auto-overclock and preserves refresh", async () => {
+test("usage.setOverclock ignores held resets and preserves refresh", async () => {
   const start = Date.now();
   const expiry = new Date(start + 2 * 24 * HOUR_MS).toISOString();
   const wReset = new Date(start + 4 * 24 * HOUR_MS).toISOString();
@@ -196,29 +196,20 @@ test("usage.setOverclock removes override when returning to active auto-overcloc
     Definition.methods.refresh.output,
     await service.handlers.refresh({ providerID: "openai" }, callContext()),
   );
-  expect(refreshed.overclock).toEqual(["openai"]);
+  expect(refreshed.overclock).toEqual([]);
 
   const off = expectValid(
     Definition.methods.setOverclock.output,
     await service.handlers.setOverclock({ providerID: "openai", on: false }, callContext()),
   );
-  expect(off.providers.find((p) => p.id === "openai")?.overclock).toEqual({
-    on: false,
-    source: "manual",
-    until: wReset,
-    auto: { kind: "full", count: 1, expiresAt: expiry },
-  });
+  expect(off.providers.find((p) => p.id === "openai")?.overclock).toEqual({ on: false, source: "none" });
 
   const backOn = expectValid(
     Definition.methods.setOverclock.output,
     await service.handlers.setOverclock({ providerID: "openai", on: true }, callContext()),
   );
-  expect(backOn.providers.find((p) => p.id === "openai")?.overclock).toEqual({
-    on: true,
-    source: "auto",
-    auto: { kind: "full", count: 1, expiresAt: expiry },
-  });
-  expect(await fs.stat(overridePath("openai")).catch(() => undefined)).toBeUndefined();
+  expect(backOn.providers.find((p) => p.id === "openai")?.overclock).toEqual({ on: true, source: "manual" });
+  expect(JSON.parse(await fs.readFile(overridePath("openai"), "utf8"))).toEqual({ on: true });
 });
 
 test("usage.setOverclock rejects unsupported targets without polling or writing", async () => {
@@ -290,10 +281,10 @@ test("usage.setOverclock serializes concurrent desktop overclock flips", async (
   expectValid(Definition.methods.setOverclock.output, turnedOff);
   expect(
     expectValid(Definition.methods.setOverclock.output, turnedOn).providers.find((p) => p.id === "openai")?.overclock,
-  ).toEqual({ on: true, source: "manual", until: wReset });
+  ).toEqual({ on: true, source: "manual" });
 
   const finalList = expectValid(Definition.methods.list.output, await service.handlers.list({}, callContext()));
   expect(finalList.overclock).toEqual(["openai"]);
   expect(emitted.at(-1)?.overclock).toEqual(["openai"]);
-  expect(openaiLoads).toBe(2);
+  expect(openaiLoads).toBe(1);
 });

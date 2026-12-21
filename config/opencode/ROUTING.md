@@ -404,8 +404,8 @@ A cap is a fact to weigh against the task's stakes and the reset time.
 >
 > - Prefer its models when fit is close, at the role's usual effort and seat count.
 
-The user overclocks a provider whose usage would otherwise be lost.
-A banked reset expiring within 7 days turns overclock on by itself.
+Only Cullyn turns overclock on or off.
+Banked resets and quota windows never change it.
 The line uses launch names: `claude` for every Anthropic account, or the IDs that pin one.
 
 - **Tight usage** moves the job to a fit model on another provider.

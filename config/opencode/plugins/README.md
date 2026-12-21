@@ -664,14 +664,17 @@ It also fails on a `POST`, `PUT`, `PATCH`, or `DELETE` string, or on a `method` 
 Cursor's dashboard reads are Connect RPC POSTs, so only `cursor.ts` may POST.
 
 Overclock tells agents to spend a provider's usage hard.
-A provider is overclocked automatically while it holds a banked reset that expires within 7 days.
-Right-click a provider heading to flip its state until its next `W` reset, or for 7 days when no upcoming `W` reset is known; providers with `overclock: false` (OpenAI Trend, Gemini and Colab) omit overclock state and ignore right-clicks.
-When no usage has been read or the cached `W` reset has passed, the right-click refreshes that provider first.
-A flip back to the automatic state removes the override instead of storing one.
+It is off by default, and only Cullyn turns it on or off; banked resets and quota windows never change it.
+Right-click a provider heading to flip it, and the choice holds across refreshes, restarts and resets until he changes it.
+Providers with `overclock: false` (OpenAI Trend, Gemini and Colab) omit overclock state and ignore right-clicks.
 An overclocked heading gets a flame glyph and its name in the theme's error color, except the active account's name, which stays orange.
-Only the server writes overrides, through the `overclock` RPC method, one file per provider at `overclock/<provider>.json` in the cache directory, as `{ "on": true, "until": "<ISO time>" }`; expired files are ignored.
+Only the server writes the choice, through the `overclock` RPC method for right-clicks and `setOverclock` for Lab.
+A provider is on while `overclock/<provider>.json` in the cache directory holds `{ "on": true }`, and turning it off removes the file.
+A legacy file that also holds an `until` time means on only before that time.
+Any other content, or a file that fails to read, means off.
+At startup the server rewrites a legacy file that still means on as `{ "on": true }` and leaves every other file untouched.
 While any provider is overclocked, each session request gets one system line naming them by launch name, with `claude` in place of the Anthropic accounts when all are on.
-`usage_status` reports each provider's overclock state and whether it is automatic or manual.
+`usage_status` reports each provider's overclock state as `on` or `off`.
 
 ## OpenAI guard
 

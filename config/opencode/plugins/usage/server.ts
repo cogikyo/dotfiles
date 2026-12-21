@@ -5,14 +5,13 @@ import { located } from "../mail/store.ts";
 import { report } from "../openai/pool.ts";
 import { readStats } from "../sessions/stats.ts";
 import { anthropicCullynUsage, anthropicPersonalUsage, anthropicUsage } from "./anthropic.ts";
-import { readProviderCache } from "./cache.ts";
 import { cursorUsage } from "./cursor.ts";
 import { readFree, seedFree, watchFree } from "./free.ts";
 import { opencodeGoUsage } from "./opencode-go.ts";
 import { openaiUsage } from "./openai.ts";
 import { agyUsage } from "./agy.ts";
 import { colabUsage } from "./colab.ts";
-import { end, isTarget, line, overclocked, readClocks, setOverclock, toggle } from "./overclock.ts";
+import { isTarget, line, migrate, overclocked, setOverclock, toggle } from "./overclock.ts";
 import { refresh } from "./poll.ts";
 import { usageProvider } from "./providers.ts";
 import { Effect, Fiber, Schema } from "effect";
@@ -71,10 +70,6 @@ function unavailable(adapter: ProviderAdapter) {
   };
 }
 
-function findProvider(snapshot: Snapshot, providerID: string) {
-  return snapshot.providers.find(({ id }) => id === providerID);
-}
-
 export function createUsageService(
   sources: readonly Source[],
   emit: (snapshot: Snapshot) => Promise<void>,
@@ -89,7 +84,7 @@ export function createUsageService(
   const publish = (rows?: Snapshot["providers"]) =>
     enqueuePublish(async () => {
       const providers = rows ?? latest?.providers ?? [];
-      const overclock = overclocked(await readClocks(now()), now());
+      const overclock = await overclocked(now());
       const free = await readFree(now());
       latest = Schema.decodeUnknownSync(Snapshot)(
         JSON.parse(JSON.stringify({ providers, overclock, free, activity: activity() })),
@@ -115,22 +110,21 @@ export function createUsageService(
     return task;
   };
 
-  const resolveUsage = async (providerID: string) => {
-    const known = latest ?? (await poll());
-    const current = (await readProviderCache(providerID)).usage ?? findProvider(known, providerID);
-    if (end(current?.windows ?? [], now())) return current;
-    const fresh = await poll(providerID);
-    return (await readProviderCache(providerID)).usage ?? findProvider(fresh, providerID);
+  const republish = async () => {
+    if (!latest) await poll();
+    return publish();
   };
 
-  const list = async () => (latest ? { ...latest, free: await readFree(now()), activity: activity() } : poll());
+  const list = async () =>
+    latest
+      ? { ...latest, overclock: await overclocked(now()), free: await readFree(now()), activity: activity() }
+      : poll();
   const handlers: RpcHandlers<typeof Definition> = {
     list,
     refresh: async ({ providerID }) => poll(providerID),
     overclock: async ({ providerID }) => {
-      if (!isTarget(providerID)) throw new Error(`usage: no overclock for ${providerID}`);
-      await toggle(providerID, () => resolveUsage(providerID), now);
-      return publish();
+      await toggle(providerID, now);
+      return republish();
     },
     status: async () => readUsageStatus(now()),
     free: async () => {
@@ -159,8 +153,8 @@ export function createUsageService(
       if (!isTarget(providerID)) {
         return context.error("unsupported_target", `usage: no overclock for ${providerID}`, { providerID });
       }
-      await setOverclock(providerID, on, () => resolveUsage(providerID), now);
-      await publish();
+      await setOverclock(providerID, on, now);
+      await republish();
       return readUsageStatus(now());
     },
   };
@@ -171,7 +165,7 @@ export function createUsageService(
       enqueuePublish(async () => {
         if (latest) await emit(await list());
       }),
-    contextLine: async () => line(overclocked(await readClocks(now()), now())),
+    contextLine: async () => line(await overclocked(now())),
     handlers,
   };
 }
@@ -200,6 +194,9 @@ export default Plugin.define({
       opencodeGoUsage(credentials),
     ];
 
+    await migrate().catch((error: unknown) =>
+      log(Effect.logError("usage: overclock migration failed", { error: String(error) })),
+    );
     await seedFree(ctx.app.channel).catch(fail);
 
     let emit: ((snapshot: Snapshot) => Promise<void>) | undefined;

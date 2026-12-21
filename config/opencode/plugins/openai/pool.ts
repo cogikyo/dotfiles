@@ -461,7 +461,7 @@ export async function survey(logins: { spec: Spec; account?: string }[] = [{ spe
         ...room,
         account,
         label: state.spec.label,
-        pace: await pace(state.spec.id, matched ? view.resets : undefined, weekly, now),
+        pace: await pace(state.spec.id, weekly, now),
       };
     }),
   );

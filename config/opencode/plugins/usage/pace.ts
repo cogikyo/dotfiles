@@ -1,11 +1,10 @@
-import { isTarget, overclock, readOverride } from "./overclock.ts";
-import { WEEK_MS, type Resets } from "./types.ts";
+import { isOverclocked } from "./overclock.ts";
+import { WEEK_MS } from "./types.ts";
 
 export type Pace = { overclock: boolean; behind: number };
 
 export async function pace(
   id: string,
-  resets: Resets | undefined,
   weekly: { usedPercent?: number; reset?: number } | undefined,
   now: number,
 ): Promise<Pace | undefined> {
@@ -13,7 +12,7 @@ export async function pace(
     return;
   const elapsed = 100 * Math.max(0, 1 - (weekly.reset - now) / WEEK_MS);
   return {
-    overclock: isTarget(id) && overclock(resets, await readOverride(id, now), now).on,
+    overclock: await isOverclocked(id, now),
     behind: elapsed - weekly.usedPercent,
   };
 }

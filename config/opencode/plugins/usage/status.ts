@@ -1,7 +1,7 @@
 import { exempt, formatDaily, verdict } from "./burn.ts";
 import { inspectProviderCache, type ProviderCacheView } from "./cache.ts";
 import { deepseek, freeBlock, readFree } from "./free.ts";
-import { describe, isTarget, overclock, readOverrides, type Overclock } from "./overclock.ts";
+import { isTarget, overclocked } from "./overclock.ts";
 import { usageProviderList, type UsageProviderSpec } from "./providers.ts";
 import type {
   Projection,
@@ -21,12 +21,12 @@ const MAX_HELD_RESETS = 32;
 const SAFE_RESET_NOTE = /^unread(?:: [a-z0-9_-]{1,32})?$/;
 
 async function inspectAll(now: number) {
-  const overrides = await readOverrides(now);
+  const on = await overclocked(now);
   return Promise.all(
     usageProviderList.map(async (provider) => {
       const view = await inspectProviderCache(provider.id, provider.staleAfterMS, now);
-      const clock = isTarget(provider.id) ? overclock(view.resets, overrides[provider.id], now) : undefined;
-      return { provider, view, clock };
+      const overclock = isTarget(provider.id) ? on.includes(provider.id) : undefined;
+      return { provider, view, overclock };
     }),
   );
 }
@@ -35,7 +35,7 @@ export async function readUsageStatus(now = Date.now()): Promise<Status> {
   const providers = await inspectAll(now);
   return {
     observedAt: isoTime(now) ?? new Date().toISOString(),
-    providers: providers.map(({ provider, view, clock }) => providerStatus(provider, view, now, clock)),
+    providers: providers.map(({ provider, view, overclock }) => providerStatus(provider, view, now, overclock)),
   };
 }
 
@@ -43,12 +43,12 @@ export function providerStatus(
   provider: UsageProviderSpec,
   view: ProviderCacheView,
   now = Date.now(),
-  clock?: Overclock,
+  overclock?: boolean,
 ): StatusProvider {
   const fetchedAt = isoTime(view.fetchedAt);
   const staleAt = view.fetchedAt !== undefined ? isoTime(view.fetchedAt + provider.staleAfterMS) : undefined;
   const resets = view.resets ? statusResets(view.resets, now) : undefined;
-  const effective = clock ? statusOverclock(clock) : undefined;
+  const effective = overclock === undefined ? undefined : statusOverclock(overclock);
   return {
     id: provider.id,
     label: provider.label,
@@ -116,16 +116,8 @@ function statusResets(resets: Resets, now: number): StatusResets {
   return { held, ...(fetchedAt ? { fetchedAt } : {}) };
 }
 
-function statusOverclock(clock: Overclock): StatusOverclock {
-  const until = clock.until ? isoTime(Date.parse(clock.until)) : undefined;
-  const auto = clock.auto ? statusHeldReset(clock.auto) : undefined;
-  const source = clock.until ? "manual" : clock.auto ? "auto" : "none";
-  return {
-    on: clock.on,
-    source,
-    ...(until ? { until } : {}),
-    ...(auto ? { auto } : {}),
-  };
+function statusOverclock(on: boolean): StatusOverclock {
+  return on ? { on, source: "manual" } : { on, source: "none" };
 }
 
 function isoTime(ms: number | undefined) {
@@ -140,7 +132,7 @@ export async function renderUsageStatus(now = Date.now()) {
 
   return [
     "Cached provider headroom (read-only; stale/error/unknown values are not current):",
-    ...providers.map(({ provider, view, clock }) => renderProviderStatus(provider.label, view, now, clock)),
+    ...providers.map(({ provider, view, overclock }) => renderProviderStatus(provider.label, view, now, overclock)),
     `DeepSeek Free (${deepseek}): ${block ? `${block}; skip the optional seat. No paid fallback.` : "no observed cooldown; an attempt may still fail."}`,
     ...Object.entries(free ?? {}).flatMap(([id, outcome]) =>
       id !== deepseek && outcome.resetAt
@@ -150,14 +142,14 @@ export async function renderUsageStatus(now = Date.now()) {
   ].join("\n");
 }
 
-export function renderProviderStatus(label: string, view: ProviderCacheView, now = Date.now(), clock?: Overclock) {
+export function renderProviderStatus(label: string, view: ProviderCacheView, now = Date.now(), overclock?: boolean) {
   const fetched = view.fetchedAt ? new Date(view.fetchedAt).toISOString() : "?";
   const windows = view.windows.length
     ? view.windows.map((window) => renderWindow(view, window, now)).join("; ")
     : "windows=?";
   const resets = view.resets ? ` | resets: ${renderResets(view.resets, now)}` : "";
-  const overclocked = clock ? ` | overclock: ${describe(clock)}` : "";
-  return `${label} [${providerState(view)}] fetched=${fetched} age=${formatAge(view.ageMS)} | ${windows}${resets}${overclocked}`;
+  const clock = overclock === undefined ? "" : ` | overclock: ${overclock ? "on" : "off"}`;
+  return `${label} [${providerState(view)}] fetched=${fetched} age=${formatAge(view.ageMS)} | ${windows}${resets}${clock}`;
 }
 
 function renderResets(resets: Resets, now: number) {

@@ -93,7 +93,7 @@ async function availability(id: string, modelID: string, now = Date.now(), hourl
     capped: live === undefined ? full : [...full, live],
     reset: !issue && reset >= (live ?? now) ? reset : undefined,
     weekly: weekly?.reset ?? Infinity,
-    pace: complete ? await pace(id, view.resets, weekly, now) : undefined,
+    pace: complete ? await pace(id, weekly, now) : undefined,
     headroom: tightest && { label: tightest.label, left: Math.max(0, tightest.left!), reset: tightest.reset },
   };
 }
