@@ -95,49 +95,59 @@ Usage a lower effort saves goes to other threads, so always try to fit each laun
 
 ## Stakes
 
-Pick a tier per task before picking agents.
-It sets how much review and verification run.
+Pick 1:1, Draft, Land, or Ship before picking agents, since it sets how much process the work gets.
+
+- Open every workflow summary with `Draft · `, `Land · ` or `Ship · `, and say what could go wrong.
+- Check the stakes again before the work reaches anyone new or starts having real effects.
 
 In workflows, put effort into the build and its checks before adding optional reviews.
 Add a pass only for a concrete risk the required reviews and checks won't cover.
 
-Never have a model **review its own build**, in any tier.
+Never have a model **review its own build**, at any stakes.
 After the builder settles, check `lanes` before choosing or resuming a reviewer.
 Exclude every builder model in `model` and `used`, including earlier models before a quota switch.
 Pass `fallback: []` for a builder standing in for review, since its role permits routine switches.
 
-### Draft: build fast, the user reviews
+### 1:1: in the seat together
 
-It covers reversible work nobody else depends on yet:
-UI drafts, preview pages, design rounds, and read-only tools.
+The user steers each round, often on an experiment.
 
-Reversible internal UI stays in Draft through live feedback, including on Lab.
-Deploying solely for private review doesn't raise the stakes.
-All other Land and Ship rules still apply, including those for auth and schema changes.
+- Make the change, show it, and take the next note.
+- Edit directly or keep one builder, and skip the workflow, reviews, and decider.
+- Run only the check that shows it works.
+- It sets only the **pace**.
+  - Before risky work goes live, run its Land or Ship checks, even with the user watching.
+
+### Draft: make it work
+
+It has to work, but it doesn't have to be perfect, and it will likely be simplified later.
+Nobody depends on it yet: UI drafts, preview pages, design rounds, and read-only tools.
 
 - **One builder** runs the smallest check and renders visual work before handoff.
-- For internal UI, commit and push before feedback if the authorized deployment requires it.
+- No review or design decider runs before the **user has seen it**.
+- The user's feedback goes back to the **lane that built it**.
+- Once the user wants to keep it, run **one review seat**, mostly to simplify it.
+  - Run another round only if the user asks or the first finds a blocker.
+- A private deploy for the user's feedback stays in Draft, including on Lab.
+  - Commit and push first if the authorized deployment requires it.
   - Keep all required checks, safeguards, and push approvals.
   - Deployment approval alone doesn't authorize a sensitive push.
-- No review or decider runs before the **user has seen it**.
-- The user's feedback goes back to the **lane that built it**.
-- Once the user says it works, run **one review seat**, then commit any remaining changes.
-  - Run another round only if the user asks or the first finds a blocker.
+  - Auth and schema changes still follow Land or Ship.
 
-### Land: settle with standard review
+### Land: unlikely to break anything
 
-It covers recoverable changes to persistent or shared state:
-deploys, databases, schemas, and background services.
-It also covers auth and network edges, and boot or startup paths that can lock the user out.
+A mistake here is easy to notice, contain, and undo.
+Most work that goes live belongs here, especially when little depends on it:
+routine deploys, databases, schemas, background services, and auth or network edges.
 
 - Run **one review seat** before landing.
 
-### Ship: the full process
+### Ship: hard to take back
 
-It covers work that must be absolutely correct:
-public production, other people's data, money, and secrets.
+A mistake here could cost money, expose secrets, damage other people's data, or be hard to reverse.
+It also covers deploys that are hard to stop once they fail, and boot or sign-in changes that could lock the user out.
 
-- Run more **review/** seats on different models, and **verify/** before it ships.
+- Run **two review seats** on different models, and **verify/** before it ships.
 - Code quality, maintainability, and dryness matter more here.
 
 ## Agents Scopes
@@ -254,7 +264,7 @@ Omitting `fallback` on a new reviewer also locks its seat.
   - It reads the user's words, tries to falsify each finding, cuts noise, and names holes.
   - Pass it the parent session ID and the review session IDs.
 - `review/simplify`: deep cuts, from dead code and slop to UI words and clutter.
-  - Run it on UI changes (in Draft, after the user sees it), since builders usually add too much.
+  - Run it on UI changes (in Draft, once the user wants to keep it), since builders usually add too much.
   - Pass the user's task, fixed constraints, and before/after renders.
   - Don't ask it to confirm the proposed layout.
 - `review/profile`: making correct code faster, with workload evidence or a simpler fast form.
@@ -274,7 +284,7 @@ Omitting `fallback` on a new reviewer also locks its seat.
 Verifiers check a stated claim, or run the real thing.
 A separate QA seat is mainly for drive mode, when the user may be away.
 With drive off, the user judges the interaction after the builder's own checks.
-Add one when a failure is hard to reproduce, a call needs independent evidence, or the tier asks.
+Add one when a failure is hard to reproduce, a call needs independent evidence, or the stakes call for it.
 Use one before implementation when an open external claim decides the design.
 Keep required tests, rendered checks, and Ship verification in either mode.
 
