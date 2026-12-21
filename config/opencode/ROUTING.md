@@ -3,8 +3,9 @@
 ## Precedence
 
 **The user's picks** of model, effort, or account override this page.
-Pass `fallback: []` to `subagent` for a user pick, even when the pick is on a workflow card.
-Otherwise `model` and the `step` card name preferences, in that order, for a new child.
+Pass `fallback: []` to `subagent` for a user pick.
+A workflow step's seat is fixed by its approved card, so omit `model` and `fallback`.
+Otherwise, `model` names the preferred seat for a new child.
 Omit `model` on follow-ups to keep the lane's actual seat.
 
 ## Models
@@ -351,8 +352,8 @@ Resume a lane when the work needs what it already knows, and start fresh when it
   - Quick fixes go to `build/patch` or a small fresh lane, not a large lane with an old cache.
 - **Mind a lane's size** before resuming it, since a big lane often does better as a fresh one.
   - Past roughly 200K, prefer a fresh lane with a brief over compacting the old one.
-- **Quota switches** keep the lane, its context, and its workflow step.
-  - The card does not switch a resumed lane back.
+- **Quota switches** keep the lane and its context.
+  - A workflow step's lane never switches, so propose a revised card if its seat is capped.
   - Steer a running lane without changing its agent, model, or fallback.
   - Lanes on the retired `gemini/` provider can't resume, so close them and brief a fresh `agy/` lane.
 
