@@ -15,6 +15,7 @@ import {
   type Receipts,
   type Recovery,
 } from "./receipts.ts";
+import type { Load, Loaded, Refusal } from "./rpc.ts";
 import { place } from "./store.ts";
 import { incarnation, message, type Message, waking } from "./transcript.ts";
 
@@ -30,7 +31,7 @@ type Guard = "clear" | "registering" | "open" | "settling" | "grant" | "terminal
 type Wake = Message & { sessionID: string; id: string; delivery: "queue" | "steer"; resume: true };
 export type Host = {
   cold(target: Target): Promise<boolean> | boolean | undefined;
-  clearOfCards(id: string): Promise<boolean>;
+  clearOfCards(id: string, scope?: "tree"): Promise<boolean>;
   guard(target: Target, metadata: Record<string, unknown>, owned: boolean): Guard;
   authorize(input: Admission, db: Database, row: Receipt): boolean | undefined;
   reserve(input: Admission): (() => void) | undefined;
@@ -130,7 +131,7 @@ const passive = `type='synthetic' AND delivery='steer' AND wake_on_restart=0 AND
         AND NOT EXISTS (SELECT 1 FROM json_each(payload,'$.metadata.decisions') WHERE value IS NOT 'hold'))
   END`;
 
-const state = `
+const projection = `
   SELECT directory, workspace_id AS workspaceID, metadata,
     EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND type = 'user') AS user,
     EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND type <> 'user' AND (${passive}) IS NOT TRUE) AS other,
@@ -140,6 +141,8 @@ const state = `
     coalesce((SELECT max(seq) FROM session_message WHERE session_id=?1),-1) AS floor,
     coalesce((SELECT seq FROM event_sequence WHERE aggregate_id=?1),-1) AS through,
     coalesce((SELECT max(seq) FROM session_message WHERE session_id=?1 AND type='assistant'),-1) AS assistant
+`;
+const state = `${projection}
   FROM session_v2 s WHERE id = ?1 AND (${activity("s").busy}) = ?2 AND revert IS NULL AND time_compacting IS NULL
     AND json_type(metadata, '$.parkAsk') IS NULL AND json_type(metadata, '$.automation') IS NULL`;
 type State = Location & {
@@ -183,6 +186,36 @@ function batch(plans: Plan[]) {
 async function clear(desk: Desk, sessionID: string) {
   const [forms, permissions] = await Promise.all([desk.forms(sessionID), desk.permissions(sessionID)]);
   return forms.length === 0 && permissions.length === 0;
+}
+
+const descendants = `
+  WITH RECURSIVE tree(id) AS (
+    SELECT ?1 UNION SELECT s.id FROM session_v2 s JOIN tree ON s.parent_id=tree.id
+  )
+  SELECT id, directory, workspace_id AS workspaceID FROM session_v2 WHERE id IN tree AND id<>?1`;
+
+function children(db: Database, box: Receipts, sessionID: string) {
+  const loaded = new Map<string, Desk>();
+  for (const child of db.query<Location & { id: string }, [string]>(descendants).iterate(sessionID)) {
+    const desk = owner(box, child);
+    if (desk) loaded.set(child.id, desk);
+    else if (desks.has(key(box, child))) return;
+  }
+  return loaded;
+}
+
+async function clearTree({ host, box }: Consumer, sessionID: string, desk: Desk) {
+  try {
+    if (!(await host.clearOfCards(sessionID, "tree"))) return;
+    if (deskFor(box, sessionID) !== desk) return;
+    const loaded = box.snapshot((db) => children(db, box, sessionID));
+    if (!loaded) return;
+    const checks = [clear(desk, sessionID)];
+    for (const [id, child] of loaded) checks.push(clear(child, id));
+    if ((await Promise.all(checks)).every(Boolean)) return loaded;
+  } catch {
+    return;
+  }
 }
 
 function workWait(id: string, metadata: Record<string, unknown>) {
@@ -238,12 +271,104 @@ function claim(box: Receipts, plan: Plan, floor: number, wake?: string) {
   return message(row, attempt, original);
 }
 
+function claimWake(
+  box: Receipts,
+  { row, here }: { row: Receipt; here: State },
+  attempt: string,
+  input: Pick<Admission, "sessionID" | "receipt">,
+): Wake {
+  return {
+    ...claim(box, { row }, here.floor, attempt),
+    sessionID: input.sessionID,
+    id: input.receipt,
+    delivery: here.notes && !here.user ? "steer" : "queue",
+    resume: true,
+  };
+}
+
+const loading = `${projection}, (${activity("s").busy}) OR time_compacting IS NOT NULL AS busy,
+  revert IS NOT NULL AS reverting, json_type(metadata, '$.automation') IS NOT NULL AS automation
+  FROM session_v2 s WHERE id = ?1`;
+const refused = (reason: Refusal): Loaded => ({ result: "refused", reason });
+
+function loadGuard(db: Database, host: Host, here: State, row: Receipt): Refusal | undefined {
+  const sessionID = row.mail.to;
+  const metadata: Record<string, unknown> = JSON.parse(here.metadata ?? "{}");
+  const guard = host.guard({ sessionID, location: here }, metadata, true);
+  const waiting = workWait(sessionID, metadata);
+  if (guard === "held" || (metadata.park !== undefined && !waiting)) return "mail_held";
+  if (guard === "unknown") return "mail_unready";
+  if (guard !== "clear" || metadata.parkAsk !== undefined || db.query(handoff).get(sessionID)) return "mail_decision";
+  if (waiting && row.route === "notice") return "mail_notice";
+}
+
 export class Consumer {
   private after = "";
   constructor(
     readonly box: Receipts,
     readonly host: Host,
   ) {}
+
+  load(input: Load, location: Location): Promise<Loaded> {
+    const { box, host } = this;
+    const { sessionID, receipt, notAfter } = input;
+    let committed: Loaded | undefined;
+    return serial(queue(box, sessionID), async (): Promise<Loaded> => {
+      const plan = box.snapshot((db) => this.loadPlan(db, input, location));
+      if (typeof plan === "string") return refused(plan);
+      const { desk, row } = plan;
+      if (!(await clearTree(this, sessionID, desk))) return refused("mail_decision");
+      const release = host.reserve({ sessionID, receipt, location, route: row.route, generation: row.generation });
+      if (!release) return refused("mail_decision");
+      try {
+        const loaded = await clearTree(this, sessionID, desk);
+        if (!loaded) return refused("mail_decision");
+        const attempt = crypto.randomUUID();
+        const wake = box.atomic((db) => {
+          const next = this.loadPlan(db, input, location);
+          if (typeof next === "string") return next;
+          if (next.desk !== desk) return "mail_unready";
+          const current = children(db, box, sessionID);
+          if (!current) return "mail_decision";
+          for (const [id, child] of current) if (loaded.get(id) !== child) return "mail_decision";
+          box.reconcile(db, [next.row]);
+          if (next.row.status !== "pending") return "mail_uncertain";
+          if (Date.now() >= notAfter) return "mail_expired";
+          return claimWake(box, next, attempt, input);
+        });
+        if (typeof wake === "string") return refused(wake);
+        committed = { result: "unknown" };
+        waking.add(attempt);
+        try {
+          await host.synthetic(wake);
+        } finally {
+          committed = this.settle(wake, attempt);
+        }
+        return committed;
+      } finally {
+        release();
+      }
+    }).catch(() => committed ?? refused("mail_unready"));
+  }
+
+  private loadPlan(db: Database, input: Load, location: Location) {
+    const { box, host } = this;
+    const { sessionID, notAfter } = input;
+    if (Date.now() >= notAfter) return "mail_expired";
+    const { roots, hidden } = screen(db);
+    if (!roots.has(sessionID)) return "mail_gone";
+    const here = db
+      .query<State & { busy: number; reverting: number; automation: number }, [string]>(loading)
+      .get(sessionID);
+    if (!here || here.automation) return "mail_gone";
+    const row = box.loadable(input, hidden);
+    if (typeof row === "string") return row;
+    const desk = owner(box, here);
+    if (!desk || !located(here) || key(box, here) !== key(box, location)) return "mail_unready";
+    if (here.busy || here.claimed || here.other || here.user) return "mail_busy";
+    if (here.reverting || !here.settled) return "mail_unsettled";
+    return loadGuard(db, host, here, row) ?? { row, here, desk };
+  }
 
   step(event: Step, location: Location): Promise<void | { error: unknown }> {
     return serial(queue(this.box, event.sessionID), async () => {
@@ -394,28 +519,28 @@ export class Consumer {
         if (!plans || !plan || (exact(plan.row) && host.authorize(input, db, plan.row) !== true)) return;
         box.reconcile(db, [plan.row]);
         if (plan.row.status !== "pending") return;
-        return {
-          ...claim(box, plan, plans.here.floor, attempt),
-          sessionID,
-          id: input.receipt,
-          delivery: plans.here.notes && !plans.here.user ? "steer" : "queue",
-          resume: true,
-        };
+        return claimWake(box, { row: plan.row, here: plans.here }, attempt, input);
       });
       if (!wake) return;
       waking.add(attempt);
       try {
         await host.synthetic(wake);
       } finally {
-        waking.delete(attempt);
-        const changed = box.atomic((db) => {
-          const row = box.find(wake.id, db)!;
-          return box.reconcile(db, [row], host.outcome);
-        });
-        if (changed) host.changed?.();
+        this.settle(wake, attempt);
       }
     } finally {
       release();
     }
+  }
+
+  private settle(wake: Wake, attempt: string): Loaded {
+    const { box, host } = this;
+    waking.delete(attempt);
+    const { changed, status } = box.atomic((db) => {
+      const row = box.find(wake.id, db)!;
+      return { changed: box.reconcile(db, [row], host.outcome), status: row.status };
+    });
+    if (changed) host.changed?.();
+    return { result: status === "queued" || status === "delivered" ? "admitted" : "unknown" };
   }
 }

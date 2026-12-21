@@ -9,7 +9,7 @@ import { retag, tag } from "../sessions/tags.ts";
 import { classify, Input, matchesInput, Notice, type Route, type Routing } from "./letter.ts";
 import { flat, type Ledger, type Letter, type Mail, plain, read, source, Status } from "./mail.ts";
 import { bounded, exists, history, historyLimit, opened, rollbackReplies } from "./store.ts";
-import { caps } from "./rpc.ts";
+import { caps, type Load, type Refusal } from "./rpc.ts";
 import { bodyHash, late, observe, reconcile, restore } from "./transcript.ts";
 import { audit, capture, previous, windowed } from "./archive.ts";
 
@@ -442,6 +442,26 @@ export class Receipts {
       else opened(this.host, (host) => restore(host, item));
     }
     return item;
+  }
+
+  loadable({ sessionID, receipt }: Load, hidden: ReadonlySet<string>): Receipt | Refusal {
+    const stored = this.db
+      .query<Row & { sender: string }, [string, string, string]>(`SELECT * FROM receipt
+        WHERE host=? AND id=? AND recipient=? AND status NOT IN ('delivered','abandoned')`)
+      .get(this.host, receipt, sessionID);
+    if (!stored || hidden.has(stored.sender)) return "mail_gone";
+    const row = unpack(stored);
+    if (!read(row.mail) || row.mail.id !== receipt || row.mail.to !== sessionID || row.mail.from !== stored.sender)
+      return "mail_unready";
+    if (row.status === "ambiguous") return "mail_uncertain";
+    if (
+      row.status !== "pending" ||
+      this.db
+        .query("SELECT 1 FROM receipt WHERE host=? AND recipient=? AND status IN ('waking','queued')")
+        .get(this.host, sessionID)
+    )
+      return "mail_moving";
+    return exact(row) ? "mail_control" : row;
   }
 
   correspondence(db: Database, recipient: string, sender: string, id: string): Ledger {

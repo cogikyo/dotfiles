@@ -10,6 +10,7 @@ import { sweep } from "./backstop.ts";
 import { Consumer, deskFor, type Host, register } from "./consumer.ts";
 import { read } from "./mail.ts";
 import { type Receipts, root as endpoint } from "./receipts.ts";
+import type { Load } from "./rpc.ts";
 import { attach, current, located } from "./store.ts";
 import type { Local } from "./triage.ts";
 
@@ -99,7 +100,7 @@ export function decisions(ctx: Plugin.Context): Guards {
       return "clear";
     },
     reserve: ({ sessionID }) => reserve(file, sessionID),
-    clearOfCards: (id) => clearOfCards(file, id),
+    clearOfCards: (id, scope) => clearOfCards(file, id, scope),
     authorize: (input, db, row) => {
       const owner = input.route === "request" ? row.mail.from : input.sessionID;
       const park = parked(endpoint(db, owner).metadata);
@@ -222,7 +223,7 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
   const { unregister, forms, detach } = desk(ctx, box, reconsider);
   const consumer = new Consumer(box, {
     cold: (target) => !signal.aborted && guards?.cold(target),
-    clearOfCards: async (id) => !signal.aborted && !!guards && guards.clearOfCards(id),
+    clearOfCards: async (id, scope) => !signal.aborted && !!guards && guards.clearOfCards(id, scope),
     guard: (target, metadata, owned) =>
       signal.aborted ? "unknown" : (guards?.guard(target, metadata, owned) ?? "unknown"),
     authorize: (input, db, row) => !signal.aborted && guards?.authorize(input, db, row),
@@ -294,5 +295,10 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
     for (const [id, entry] of publishing) if (entry.box === box) publishing.delete(id);
     box.db.close();
   };
-  return { step, received, forms, close };
+  const load = (input: Load) => {
+    const task = consumer.load(input, ctx.location);
+    tasks.add(task);
+    return task.finally(() => tasks.delete(task));
+  };
+  return { step, received, forms, load, close };
 }

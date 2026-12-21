@@ -14,18 +14,20 @@ declare global {
 const decisions = (globalThis.mailDecisions ??= new Map());
 const listeners = (globalThis.mailReleased ??= new Set());
 const cards = (globalThis.mailCards ??= new Map<string, Set<Cards>>());
+const cardKey = (file: string, scope?: "tree") => (scope ? JSON.stringify([file, scope]) : file);
 
-export function questions(file: string, waiting: Cards) {
-  const owners = cards.get(file) ?? new Set<Cards>();
+export function questions(file: string, waiting: Cards, scope?: "tree") {
+  const key = cardKey(file, scope);
+  const owners = cards.get(key) ?? new Set<Cards>();
   owners.add(waiting);
-  cards.set(file, owners);
+  cards.set(key, owners);
   return () => {
-    if (owners.delete(waiting) && !owners.size) cards.delete(file);
+    if (owners.delete(waiting) && !owners.size) cards.delete(key);
   };
 }
 
-export async function clearOfCards(file: string, id: string) {
-  const owners = cards.get(file);
+export async function clearOfCards(file: string, id: string, scope?: "tree") {
+  const owners = cards.get(cardKey(file, scope));
   if (!owners) return false;
   const waiting = owners.values().next().value;
   return !!waiting && !(await waiting(id)) && owners.has(waiting);

@@ -167,7 +167,10 @@ Peer rows open the peer session when clicked.
 Each entry gives the sender, subject, kind, urgency, `sent` time in epoch milliseconds and delivery state (`waiting`, `moving` or `uncertain`).
 The reply includes a plain-text `body` only when `receipt` matches a listed ID.
 An unavailable or incomplete inbox returns an error.
-Mail views in the TUI and Lab are read-only. Viewing mail does not consume it, and no external route can send mail or trigger a mail wake.
+Viewing mail in the TUI or Lab never delivers it, and no external route can send new mail.
+With **Load now** enabled, Lab can call `mail.load({ sessionID, receipt, notAfter })` to start a turn with the opened letter, even a quiet update, while the session is idle or on its own short work wait.
+Automation notices can start a turn only when idle. Park requests and completions follow their own rules.
+An `unknown` result does not confirm delivery. Check for the letter in a fresh preview before trying again.
 `mail/store.ts` reads the host database read-only.
 The queries depend on host tables `session_v2`, `session_message`, `session_part`, and `session_inbox`, including their JSON message and metadata shapes; review these after host updates.
 Received history is filtered by `to` and sent history by `from`, so forks do not inherit a parent's mail.

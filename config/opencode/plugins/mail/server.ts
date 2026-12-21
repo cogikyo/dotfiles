@@ -49,6 +49,7 @@ export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards, 
       field: (input, context) =>
         field(file, input, context.signal).catch(() => context.error("unavailable", "mail: field unavailable", {})),
       ledger: async ({ sessionID }) => box.ledger(sessionID),
+      load: runtime.load,
       parked: async () => parked(box),
       preview: ({ sessionID, receipt }, context) =>
         preview(box, sessionID, receipt).catch(() => context.error("unavailable", "mail: preview unavailable", {})),

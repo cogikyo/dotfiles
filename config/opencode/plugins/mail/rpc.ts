@@ -62,6 +62,28 @@ export const Preview = Schema.Struct({
 });
 export type Preview = typeof Preview.Type;
 
+const Load = Schema.Struct({ sessionID: RootID, receipt: ReceiptID, notAfter: Whole });
+export type Load = typeof Load.Type;
+const Refusal = Schema.Literals([
+  "mail_expired",
+  "mail_gone",
+  "mail_moving",
+  "mail_uncertain",
+  "mail_busy",
+  "mail_decision",
+  "mail_held",
+  "mail_unsettled",
+  "mail_control",
+  "mail_notice",
+  "mail_unready",
+]);
+export type Refusal = typeof Refusal.Type;
+const Loaded = Schema.Union([
+  Schema.Struct({ result: Schema.Literals(["admitted", "unknown"]) }),
+  Schema.Struct({ result: Schema.Literal("refused"), reason: Refusal }),
+]);
+export type Loaded = typeof Loaded.Type;
+
 const empty = Schema.toStandardSchemaV1(Schema.Struct({}));
 
 export const api = Rpc.define({
@@ -84,6 +106,10 @@ export const api = Rpc.define({
       input: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: RootID, receipt: Schema.optional(ReceiptID) })),
       output: Schema.toStandardSchemaV1(Preview),
       errors: { unavailable: empty },
+    },
+    load: {
+      input: Schema.toStandardSchemaV1(Load, { parseOptions: { onExcessProperty: "error" } }),
+      output: Schema.toStandardSchemaV1(Loaded),
     },
     status: {
       input: Schema.toStandardSchemaV1(Schema.Struct({ rootIDs: Roots })),

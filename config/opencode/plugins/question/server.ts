@@ -446,6 +446,12 @@ export default Plugin.define({
         (await core.book.all()).some((question) => question.asker === id && waiting(question)),
       );
       yield* Effect.addFinalizer(() => Effect.sync(detach));
+      const detachTree = observe(
+        file,
+        async (id) => (await core.book.all()).some((question) => question.root === id && waiting(question)),
+        "tree",
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(detachTree));
       const rpc = yield* ctx.rpc
         .register(api, { typed: () => Effect.succeed({}), ...rpcHandlers(core) })
         .pipe(Effect.orDie);
