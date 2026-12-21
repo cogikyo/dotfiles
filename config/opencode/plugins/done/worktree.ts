@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { Schema } from "effect";
+import { lab, type Replays } from "./replay.ts";
 
 const name = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const oid = /^[0-9a-f]{40}$/u;
@@ -87,29 +88,22 @@ function identity({ main, dir, branch }: Creation) {
     .join("/");
 }
 
-function commands(signal: AbortSignal, extra: Record<string, string> = {}) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+function commands(signal: AbortSignal, isolated?: Record<string, string>) {
+  const env = {
+    ...(isolated ?? Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")))),
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_OPTIONAL_LOCKS: "0",
+    GIT_NO_REPLACE_OBJECTS: "1",
+    GIT_NO_LAZY_FETCH: "1",
+  };
   const invoke = async (cwd: string, bin: string, args: string[]) => {
     signal.throwIfAborted();
-    const result = await run(bin, args, {
-      cwd,
-      signal,
-      timeout: 30_000,
-      maxBuffer: 4 * 1024 * 1024,
-      env: {
-        ...env,
-        GIT_TERMINAL_PROMPT: "0",
-        GIT_OPTIONAL_LOCKS: "0",
-        GIT_NO_REPLACE_OBJECTS: "1",
-        GIT_NO_LAZY_FETCH: "1",
-        ...extra,
-      },
-    });
+    const result = await run(bin, args, { cwd, signal, timeout: 30_000, maxBuffer: 4 * 1024 * 1024, env });
     if (result.stderr && !args.includes("fetch") && !args.includes("remove")) throw new Error("Git reported a warning");
     return result.stdout.replace(/\n$/u, "");
   };
   const git = (cwd: string, ...args: string[]) => invoke(cwd, "git", ["-c", "core.fsmonitor=false", ...args]);
-  return { git, invoke };
+  return { git, invoke, env, signal };
 }
 
 export type Git = ReturnType<typeof commands>["git"];
@@ -166,7 +160,11 @@ export async function destination(git: Git, dir: string) {
   return { main, branch, list, refs: [origin] };
 }
 
-type Landing = { tips: string[]; bases?: Map<string, string> };
+type Landing = {
+  tips: string[];
+  bases?: Map<string, string>;
+  replay?: { proofs: Replays; removed: () => Promise<boolean> };
+};
 
 async function unchanged(git: Git, dir: string, target: string, { tip, base }: { tip: string; base?: string }) {
   const tree = await git(dir, "rev-parse", "--verify", `${target}^{tree}`);
@@ -174,23 +172,27 @@ async function unchanged(git: Git, dir: string, target: string, { tip, base }: {
     const options = base ? [`--merge-base=${base}`] : [];
     return (await git(dir, "merge-tree", "--write-tree", "--no-messages", ...options, target, tip)) === tree;
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === 1) return false;
+    if (error instanceof Error && "code" in error && error.code === 1 && "stderr" in error && !error.stderr)
+      return false;
     throw error;
   }
 }
 
-async function integrated(signal: AbortSignal, dir: string, target: string, { tips: revisions, bases }: Landing) {
+async function integrated(signal: AbortSignal, dir: string, target: string, landing: Landing) {
+  const { tips: revisions, bases, replay } = landing;
   const git = inspect(signal);
   if (!(await git(dir, "rev-list", "--max-count=1", ...revisions, `^${target}`, "--"))) return true;
   const tips = (await git(dir, "merge-base", "--independent", ...revisions)).split("\n");
   const objects = await git(dir, "rev-parse", "--path-format=absolute", "--git-path", "objects");
   const format = await git(dir, "rev-parse", "--show-object-format");
-  const isolated = commands(signal, {
+  const context = commands(signal, {
+    PATH: "/usr/bin:/bin",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_ATTR_NOSYSTEM: "1",
     GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(objects),
-  }).git;
+  });
+  const isolated = context.git;
   const tmp = await mkdtemp(path.join(tmpdir(), "done-merge-"));
   try {
     await isolated(
@@ -216,7 +218,9 @@ async function integrated(signal: AbortSignal, dir: string, target: string, { ti
       );
       const matches = log.split("\n").filter((line) => line.startsWith("="));
       const ancestors = await Array.fromAsync(matches, (line) => unchanged(isolated, tmp, line.slice(1), change));
-      return ancestors.some(Boolean);
+      if (ancestors.some(Boolean)) return true;
+      if (!replay || dir !== lab || change.base || objects !== `${lab}/.git/objects` || format !== "sha1") return false;
+      return replay.proofs.verify({ ...context, dir: tmp }, { target, tip }, replay.removed);
     });
     return merged.every(Boolean);
   } finally {
@@ -232,7 +236,8 @@ export async function verifyLanding(signal: AbortSignal, dir: string, ref: strin
       throw new Error(`Verify ${ref} exists in ${dir} and refresh the ref if necessary.`);
     });
   const target = await resolve();
-  const proved = await integrated(signal, dir, target, landing).catch(() => {
+  const replay = ref === "refs/heads/master" || ref === "refs/remotes/origin/master" ? landing.replay : undefined;
+  const proved = await integrated(signal, dir, target, { ...landing, replay }).catch(() => {
     throw new Error(`Git could not compare ${revisions[0]} to ${ref} in ${dir}. Check the commit objects and history.`);
   });
   if (!proved)
