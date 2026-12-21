@@ -39,7 +39,7 @@ declare global {
 const readers = (globalThis.doneReaders ??= new Map());
 const decode = Schema.decodeUnknownEffect(Stored);
 const key = ({ sessionID, messageID, callID }: Ref) => `outcome/${sessionID}/${messageID}/${callID}`;
-const kept = (answer?: Form.Answer) => !!answer && Object.keys(answer).length === 1 && answer.q0 === "keep";
+export const kept = (answer?: Form.Answer) => !!answer && Object.keys(answer).length === 1 && answer.q0 === "keep";
 export const system = (cause?: string): cause is Cause => causes.some((known) => known === cause);
 const settling = { times: 3, schedule: Schedule.spaced("10 millis") };
 

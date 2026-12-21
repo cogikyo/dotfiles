@@ -8,7 +8,7 @@ import { atCall, follows, protect } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
 import { delivery } from "./delivery.ts";
 import { choice, closes, form, Input } from "./offer.ts";
-import { keep, type Offer as Opened, readback, register, system, withdraw } from "./outcome.ts";
+import { keep, kept, type Offer as Opened, readback, register, system, withdraw } from "./outcome.ts";
 import { track } from "./resources.ts";
 import { binding, type Offer, settle } from "./settle.ts";
 import { cleanupNote, confirmed, ineligible, valid } from "./state.ts";
@@ -127,10 +127,15 @@ const queue = (run: Run) =>
 const close = Effect.fn("done.close")(
   function* (run: Run, entry: Entry, { info, signal, events }: NonNullable<Entry["open"]>) {
     const offer: Opened = { ctx: run.ctx, api: run.api, context: entry.context, info, events };
-    if (Deferred.isDoneUnsafe(signal)) return yield* keep(offer, yield* Deferred.await(signal));
+    const replied = Deferred.isDoneUnsafe(signal);
+    const reply = replied ? yield* Deferred.await(signal) : undefined;
+    if (replied && (!reply || kept(reply))) return yield* keep(offer, reply);
     const ref = { sessionID: info.sessionID, formID: info.id };
     const { state, ...stored } = yield* run.api.get(ref);
-    if (state.status !== "pending" || !isDeepStrictEqual(info, stored)) return;
+    if (!isDeepStrictEqual(info, stored)) return;
+    if (state.status === "answered" && !replied) return yield* keep(offer, state.answer);
+    if (state.status !== "pending") return;
+    if (replied) return yield* run.api.cancel(ref);
     const stop = Deferred.isDoneUnsafe(entry.stop) ? yield* Deferred.await(entry.stop) : undefined;
     yield* system(stop) ? withdraw(offer, stop) : run.api.cancel(ref);
   },
