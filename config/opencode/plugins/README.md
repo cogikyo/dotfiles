@@ -169,6 +169,7 @@ The reply includes a plain-text `body` only when `receipt` matches a listed ID.
 An unavailable or incomplete inbox returns an error.
 Viewing mail in the TUI or Lab never delivers it, and no external route can send new mail.
 With **Load now** enabled, Lab can call `mail.load({ sessionID, receipt, notAfter })` to start a turn with the opened letter, even a quiet update, while the session is idle or on its own short work wait.
+A pending [decision in chat](#decisions-in-chat) blocks **Load now**.
 Automation notices can start a turn only when idle. Park requests and completions follow their own rules.
 An `unknown` result does not confirm delivery. Check for the letter in a fresh preview before trying again.
 `mail/store.ts` reads the host database read-only.

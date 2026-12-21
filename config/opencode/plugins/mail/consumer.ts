@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { attention } from "../sessions/attention.ts";
 import { screen } from "../sessions/inventory.ts";
 import { parked, waitInput } from "../sessions/park.ts";
 import { activity } from "../sessions/query.ts";
@@ -298,6 +299,7 @@ function loadGuard(db: Database, host: Host, here: State, row: Receipt): Refusal
   const waiting = workWait(sessionID, metadata);
   if (guard === "held" || (metadata.park !== undefined && !waiting)) return "mail_held";
   if (guard === "unknown") return "mail_unready";
+  if (attention({ id: sessionID, metadata, time: {} })) return "mail_decision";
   if (guard !== "clear" || metadata.parkAsk !== undefined || db.query(handoff).get(sessionID)) return "mail_decision";
   if (waiting && row.route === "notice") return "mail_notice";
 }
