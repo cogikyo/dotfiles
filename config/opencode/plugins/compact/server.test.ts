@@ -327,6 +327,7 @@ test("defers unrequested compact and workflow end to turn end and clears pending
       { type: "assistant", content: [{ type: "tool", id: "q1", name: "question", state: { status: "completed" } }] },
     ]);
     await h.push(stepEnded("ses_root", 360_000, "stop"));
+    await h.push({ type: "session.execution.succeeded", data: { sessionID: "ses_root" } });
     expect(h.compacts).toHaveLength(1);
 
     h.contexts.set("ses_root", [
@@ -334,13 +335,13 @@ test("defers unrequested compact and workflow end to turn end and clears pending
       { type: "assistant", content: [{ type: "tool", id: "q1", name: "question", state: { status: "completed" } }] },
       { type: "synthetic", metadata: { source: "question", callID: "q1", state: "answered" } },
     ]);
-    await h.tool().execute({}, { sessionID: "ses_root" });
-    await h.push({ type: "session.execution.succeeded", data: { sessionID: "ses_root" } });
     await h.push(stepEnded("ses_root", 360_000, "stop"));
+    await h.push({ type: "session.execution.succeeded", data: { sessionID: "ses_root" } });
     expect(h.compacts).toHaveLength(1);
 
     await h.tool().execute({}, { sessionID: "ses_root" });
     await h.push(stepEnded("ses_root", 360_000, "length"));
+    await h.push({ type: "session.execution.succeeded", data: { sessionID: "ses_root" } });
     expect(h.compacts).toHaveLength(2);
   } finally {
     stop();
@@ -416,6 +417,7 @@ test("skips workflow-end auto-compaction on closed session tags while keeping op
       result: { content: "ended" },
     });
     await h.push(stepEnded("ses_root", 450_000, "stop"));
+    await h.push({ type: "session.execution.succeeded", data: { sessionID: "ses_root" } });
     expect(h.compacts).toHaveLength(0);
 
     h.sessions.set("ses_root", {
@@ -433,6 +435,7 @@ test("skips workflow-end auto-compaction on closed session tags while keeping op
       result: { content: "ended" },
     });
     await h.push(stepEnded("ses_root", 450_000, "stop"));
+    await h.push({ type: "session.execution.succeeded", data: { sessionID: "ses_root" } });
     expect(h.compacts).toHaveLength(1);
   } finally {
     stop();

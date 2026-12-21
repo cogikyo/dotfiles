@@ -13,7 +13,11 @@ export type TurnMessage = {
     readonly type: string;
     readonly id?: string;
     readonly name?: string;
-    readonly state?: { readonly status: string };
+    readonly state?: {
+      readonly status: string;
+      readonly input?: unknown;
+      readonly metadata?: Readonly<Record<string, unknown>>;
+    };
   }[];
 };
 
@@ -27,9 +31,14 @@ function describeChild(child: ChildInfo) {
   return `${child.agent ?? "child"} (${child.id})`;
 }
 
+function latestTurn(messages: readonly TurnMessage[]) {
+  const end = messages.at(-1)?.type === "idle" ? messages.length - 1 : messages.length;
+  const start = messages.slice(0, end).findLastIndex((message) => message.type === "idle");
+  return messages.slice(start + 1, end);
+}
+
 export function askedQuestion(messages: readonly TurnMessage[]) {
-  const start = messages.findLastIndex((message) => message.type === "idle");
-  const turn = messages.slice(start + 1);
+  const turn = latestTurn(messages);
   const settled = new Set<string>();
   for (const message of turn) {
     if (message.type !== "synthetic") continue;
@@ -44,6 +53,32 @@ export function askedQuestion(messages: readonly TurnMessage[]) {
           part.type === "tool" &&
           part.name === "question" &&
           part.state?.status !== "error" &&
+          (part.id === undefined || !settled.has(part.id)),
+      ),
+  );
+}
+
+function isProposeInput(input: unknown) {
+  return typeof input === "object" && input !== null && "propose" in input && input.propose === true;
+}
+
+export function proposedWorkflow(messages: readonly TurnMessage[]) {
+  const turn = latestTurn(messages);
+  const settled = new Set<string>();
+  for (const message of turn) {
+    if (message.type !== "synthetic") continue;
+    if (message.metadata?.source === "workflow" && typeof message.metadata.callID === "string")
+      settled.add(message.metadata.callID);
+  }
+  return turn.some(
+    (message) =>
+      message.type === "assistant" &&
+      (message.content ?? []).some(
+        (part) =>
+          part.type === "tool" &&
+          part.name === "workflow" &&
+          part.state?.status !== "error" &&
+          (part.state?.metadata?.handoff === "workflow" || isProposeInput(part.state?.input)) &&
           (part.id === undefined || !settled.has(part.id)),
       ),
   );
@@ -75,6 +110,8 @@ function checkWork(children: readonly ChildInfo[], messages: readonly TurnMessag
     return `compact: refused while running children are in flight (${active.map(describeChild).join(", ")}). Wait for them to finish before compacting.`;
   if (askedQuestion(messages))
     return "compact: refused because a `question` form is queued for the user on this turn. Finish the turn so the user can answer before compacting.";
+  if (proposedWorkflow(messages))
+    return "compact: refused because a `workflow` review is pending for the user. Finish the turn so the user can review before compacting.";
   if (openQuestions > 0)
     return "compact: refused while open questions are waiting. Resolve or wait for answers before compacting.";
   return undefined;

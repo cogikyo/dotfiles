@@ -7,6 +7,7 @@ import { TokenUsage } from "@opencode/schema/token-usage";
 import { Effect, Fiber, Schema } from "effect";
 import { members } from "../done/state.ts";
 import { api as drive } from "../drive/rpc.ts";
+import { deciding } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
 import { review } from "../question/check.ts";
 import { api as question } from "../question/rpc.ts";
@@ -85,10 +86,41 @@ type ContextEvent<M extends HookMessage = HookMessage> = {
 };
 type Info = Awaited<ReturnType<Context["session"]["get"]>>;
 type Message = Awaited<ReturnType<Context["session"]["context"]>>[number];
-type Request = { id: string; halted: boolean; steered: boolean };
+type Queued = { readonly id: string; halted: boolean };
+type Running = { readonly id: string; halted: boolean; steered: boolean; readonly quiet: boolean };
+type Wake = { readonly id: string; halted: boolean; steered: boolean };
+type Attempt = { cancelled: boolean };
 type Guard = <T>(what: string, work: Promise<T>, fallback?: T) => Promise<T | undefined>;
 type Fail = (what: string, error: unknown) => void;
 type State = ReturnType<typeof createState>;
+
+function busy(state: State, sessionID: string) {
+  return state.queued.has(sessionID) || state.compacting.has(sessionID);
+}
+
+function freshlyCompacted(messages: readonly Message[]) {
+  if (messages.some((message) => message.type === "compaction" && message.status === "running")) return true;
+  const [first, ...rest] = messages;
+  return (
+    first?.type === "compaction" && !rest.some((message) => message.type === "user" || message.type === "assistant")
+  );
+}
+
+function sameExecution(session: Info, since?: number) {
+  if (session.outcome !== undefined && session.outcome !== "succeeded") return false;
+  if (session.time.busy !== undefined && (session.time.idle === undefined || session.time.idle < session.time.busy))
+    return false;
+  if (since !== undefined && session.time.idle !== undefined && session.time.idle !== since) return false;
+  return true;
+}
+
+function cancelConcluding(state: State, sessionID: string) {
+  const activeAttempt = state.concluding.get(sessionID);
+  if (activeAttempt) {
+    activeAttempt.cancelled = true;
+    state.concluding.delete(sessionID);
+  }
+}
 
 function nudged(sessionID = "") {
   return `nudged/${sessionID}`;
@@ -125,25 +157,20 @@ async function reconcile(ctx: Context) {
   );
 }
 
-async function resume(state: State, sessionID: string, request: Request, since: number) {
-  const { ctx, primary, requests } = state;
+async function resume(state: State, sessionID: string, wake: Wake, since: number) {
+  const { ctx, primary, wakes } = state;
   try {
-    if (request.id.startsWith("msg_park_") || !(await primary(sessionID))) return;
+    if (wake.id.startsWith("msg_park_") || !(await primary(sessionID))) return;
     await ctx.session.wait({ sessionID });
     const session = await ctx.session.get({ sessionID });
-    if (
-      request.halted ||
-      parked(session.metadata) ||
-      session.outcome !== "succeeded" ||
-      (session.time.idle ?? 0) < since
-    )
+    if (wake.halted || parked(session.metadata) || session.outcome !== "succeeded" || (session.time.idle ?? 0) < since)
       return;
     const [marker, ...after] = await ctx.session.context({ sessionID });
     const continued = after.some((message) => message.type === "user" || message.type === "assistant");
-    if (marker?.id !== request.id || request.steered || continued || requests.get(sessionID) !== request) return;
+    if (marker?.id !== wake.id || wake.steered || continued || wakes.get(sessionID) !== wake) return;
     await ctx.session.synthetic({ sessionID, text: WAKE, delivery: "queue" });
   } finally {
-    if (requests.get(sessionID) === request) requests.delete(sessionID);
+    if (wakes.get(sessionID) === wake) wakes.delete(sessionID);
   }
 }
 
@@ -152,40 +179,58 @@ async function pendingQuestions(ctx: Context, sessionID: string) {
   return listed.questions.length + listed.omitted;
 }
 
-async function conclude(state: State, sessionID: string, mode: ConcludeMode) {
-  const { ctx, compacting, primary, measureFrom } = state;
-  if (compacting.has(sessionID) || !(await primary(sessionID))) return false;
-  const [session, children, messages, openQuestions] = await Promise.all([
-    ctx.session.get({ sessionID }),
-    live.list(ctx, sessionID),
-    ctx.session.context({ sessionID }),
-    pendingQuestions(ctx, sessionID),
-  ]);
-  const { total, model } = measureFrom(sessionID, session, messages);
-  if (parked(session.metadata)) return false;
-  if (
-    !shouldConclude({
-      root: true,
-      compacting: false,
-      title: session.title,
-      tokens: total,
-      model,
-      mode,
-      children,
-      messages,
-      openQuestions,
-    })
-  )
-    return false;
-  await ctx.session.compact({ sessionID, delivery: "queue" });
-  return true;
+async function conclude(state: State, sessionID: string, mode: ConcludeMode, since?: number) {
+  const { ctx, primary, measureFrom } = state;
+  if (busy(state, sessionID) || deciding(undefined, sessionID) || !(await primary(sessionID))) return false;
+  cancelConcluding(state, sessionID);
+  const attempt: Attempt = { cancelled: false };
+  state.concluding.set(sessionID, attempt);
+  try {
+    const [session, children, messages, openQuestions] = await Promise.all([
+      ctx.session.get({ sessionID }),
+      live.list(ctx, sessionID),
+      ctx.session.context({ sessionID }),
+      pendingQuestions(ctx, sessionID),
+    ]);
+    if (
+      attempt.cancelled ||
+      !state.mine(session.location) ||
+      !sameExecution(session, since) ||
+      busy(state, sessionID) ||
+      deciding(undefined, sessionID) ||
+      freshlyCompacted(messages) ||
+      parked(session.metadata) ||
+      Boolean(session.revert)
+    )
+      return false;
+    const { total, model } = measureFrom(sessionID, session, messages);
+    if (
+      !shouldConclude({
+        root: true,
+        compacting: false,
+        title: session.title,
+        tokens: total,
+        model,
+        mode,
+        children,
+        messages,
+        openQuestions,
+      })
+    )
+      return false;
+    await ctx.session.compact({ sessionID, delivery: "queue" });
+    return true;
+  } finally {
+    if (state.concluding.get(sessionID) === attempt) state.concluding.delete(sessionID);
+  }
 }
 
 async function standby(state: State, sessionID: string, messageID: string) {
   const { ctx, file } = state;
   const session = await ctx.session.get({ sessionID });
   if (!standsBy(active(session))) return "Standby needs an assigned Owner, PM or Maintainer at this root.";
-  if (state.compacting.has(sessionID)) return "Compaction is already running.";
+  if (busy(state, sessionID)) return "Compaction is already running.";
+  if (deciding(undefined, sessionID)) return "Finish or resolve the pending review before standby.";
   const [status, { flow }, goal, children, messages, notes, openQuestions] = await Promise.all([
     ctx.rpc(drive).state({ sessionID }),
     ctx.rpc(workflow).state({ sessionID }),
@@ -210,6 +255,7 @@ async function quiet(state: State, sessionID: string, messageID: string) {
   const ready = await standby(state, sessionID, messageID);
   if (!ready || typeof ready === "string") return;
   if (review({ sessionID, ...ready, standby: true, background: [] }).action !== "skip") return;
+  if (busy(state, sessionID) || deciding(undefined, sessionID)) return;
   const id = SessionMessage.ID.create();
   const admitted = await state.ctx.session.compact({ sessionID, id, delivery: "queue" });
   if (admitted.id === id) state.quiet.set(sessionID, id);
@@ -223,8 +269,8 @@ async function annotate<M extends HookMessage>(state: State, event: ContextEvent
   let stored = await state.record(sessionID, current);
   const tail = event.messages.at(-1);
   const anchorable =
-    !state.compacting.has(sessionID) &&
-    !state.requests.has(sessionID) &&
+    !busy(state, sessionID) &&
+    !state.wakes.has(sessionID) &&
     event.messages.length > 1 &&
     tail?.role === "user" &&
     typeof tail.id === "string";
@@ -252,8 +298,10 @@ async function annotate<M extends HookMessage>(state: State, event: ContextEvent
 }
 
 function resetLocation(state: State, sessionID: string) {
+  cancelConcluding(state, sessionID);
   for (const cache of [
-    state.requests,
+    state.queued,
+    state.wakes,
     state.quiet,
     state.compacting,
     state.tokens,
@@ -274,94 +322,129 @@ async function forget(state: State, sessionID: string) {
 }
 
 async function track(state: State, event: OpenCodeEvent) {
-  const { models, owned, armed, pendingCompact, requests } = state;
+  const { models, owned, armed, pendingCompact, queued, compacting, wakes, guard } = state;
   switch (event.type) {
     case "session.deleted":
       return forget(state, event.data.sessionID);
     case "session.moved":
       resetLocation(state, event.data.sessionID);
       return;
+    case "session.revert.staged":
+      cancelConcluding(state, event.data.sessionID);
+      return;
     case "session.model.selected":
     case "session.step.started":
       models.set(event.data.sessionID, event.data.model);
       return;
+    case "session.execution.started":
+      cancelConcluding(state, event.data.sessionID);
+      return;
     case "session.inbox.enqueued": {
       const { sessionID, inboxID, item } = event.data;
-      if (item.type === "compaction") requests.set(sessionID, { id: inboxID, halted: false, steered: false });
-      const request = requests.get(sessionID);
-      if (item.type === "user" && request) request.steered = true;
+      cancelConcluding(state, sessionID);
+      if (item.type === "compaction" && queued.get(sessionID)?.id !== inboxID)
+        queued.set(sessionID, { id: inboxID, halted: false });
+      if (item.type === "user") {
+        const running = compacting.get(sessionID);
+        if (running) running.steered = true;
+        const wake = wakes.get(sessionID);
+        if (wake) {
+          wake.steered = true;
+          wakes.delete(sessionID);
+        }
+      }
       return;
     }
-    case "session.inbox.cancelled":
-      if (requests.get(event.data.sessionID)?.id === event.data.inboxID) requests.delete(event.data.sessionID);
-      if (state.quiet.get(event.data.sessionID) === event.data.inboxID) state.quiet.delete(event.data.sessionID);
+    case "session.inbox.cancelled": {
+      const { sessionID, inboxID } = event.data;
+      if (queued.get(sessionID)?.id === inboxID) queued.delete(sessionID);
+      if (state.quiet.get(sessionID) === inboxID) state.quiet.delete(sessionID);
       return;
+    }
     case "session.execution.succeeded": {
       const { sessionID } = event.data;
+      const pending = pendingCompact.get(sessionID);
       pendingCompact.delete(sessionID);
-      if (owned.delete(sessionID)) armed.add(sessionID);
+      const wasOwned = owned.delete(sessionID);
+      if (wasOwned) armed.add(sessionID);
+      if (typeof pending === "string" && wasOwned)
+        void guard(
+          pending === "compact" ? "deferred compact" : "compact at workflow end",
+          conclude(state, sessionID, pending, event.created),
+        );
       return;
     }
     case "session.execution.failed":
     case "session.execution.interrupted": {
       const { sessionID } = event.data;
+      cancelConcluding(state, sessionID);
       pendingCompact.delete(sessionID);
       if (event.type === "session.execution.interrupted" && event.data.reason === "shutdown") return;
       owned.delete(sessionID);
       armed.delete(sessionID);
-      const request = requests.get(sessionID);
-      if (request) request.halted = true;
+      const pending = queued.get(sessionID);
+      if (pending) pending.halted = true;
+      const running = compacting.get(sessionID);
+      if (running) running.halted = true;
+      const wake = wakes.get(sessionID);
+      if (wake) {
+        wake.halted = true;
+        wakes.delete(sessionID);
+      }
       return;
     }
   }
 }
 
 async function act(state: State, event: OpenCodeEvent) {
-  const { tokens, compacting, owned, armed, pendingCompact, epochs, records, requests, guard } = state;
+  const { tokens, compacting, queued, wakes, owned, armed, pendingCompact, epochs, records, guard } = state;
   if (event.type === "session.step.ended") {
     const { sessionID } = event.data;
     tokens.set(sessionID, TokenUsage.total(event.data.tokens));
     owned.add(sessionID);
-    if (event.data.finish !== "tool-calls") {
-      const mode = pendingCompact.get(sessionID);
-      if (typeof mode === "string") {
-        pendingCompact.delete(sessionID);
-        await guard(
-          mode === "compact" ? "deferred compact" : "compact at workflow end",
-          conclude(state, sessionID, mode),
-        );
-      }
-    }
     return;
   }
   if (event.type === "session.compaction.started") {
     const { sessionID } = event.data;
+    cancelConcluding(state, sessionID);
     const id = event.data.inputID ?? SessionMessage.ID.fromEvent(Event.ID.make(event.id));
-    const prior = requests.get(sessionID);
-    if (state.quiet.get(sessionID) === id) {
-      state.quiet.delete(sessionID);
-      requests.delete(sessionID);
-    } else
-      requests.set(sessionID, prior?.id === id ? { ...prior, steered: false } : { id, halted: false, steered: false });
-    compacting.set(sessionID, id);
+    const pending = queued.get(sessionID);
+    if (pending?.id === id) queued.delete(sessionID);
+    const isQuiet = state.quiet.get(sessionID) === id;
+    if (isQuiet) state.quiet.delete(sessionID);
+    compacting.set(sessionID, {
+      id,
+      halted: pending?.id === id ? pending.halted : false,
+      steered: false,
+      quiet: isQuiet,
+    });
     pendingCompact.delete(sessionID);
   }
   if (event.type === "session.compaction.ended") {
     const { sessionID } = event.data;
-    const id = compacting.get(sessionID);
+    const current = compacting.get(sessionID);
     tokens.delete(sessionID);
     compacting.delete(sessionID);
     epochs.delete(sessionID);
     records.delete(sessionID);
     owned.delete(sessionID);
     armed.delete(sessionID);
-    const request = requests.get(sessionID);
-    if (request && request.id === id)
-      void guard("follow up after compaction", resume(state, sessionID, request, event.created));
+    if (current) {
+      if (current.quiet) wakes.delete(sessionID);
+      else {
+        const wake: Wake = { id: current.id, halted: current.halted, steered: current.steered };
+        wakes.set(sessionID, wake);
+        void guard("follow up after compaction", resume(state, sessionID, wake, event.created));
+      }
+    }
   }
   if (event.type === "session.compaction.failed") {
     const { sessionID } = event.data;
-    requests.delete(sessionID);
+    const id = event.data.inputID ?? compacting.get(sessionID)?.id;
+    if (id) {
+      if (queued.get(sessionID)?.id === id) queued.delete(sessionID);
+      if (state.quiet.get(sessionID) === id) state.quiet.delete(sessionID);
+    }
     compacting.delete(sessionID);
   }
 }
@@ -414,12 +497,14 @@ function createState(ctx: Context, fail: Fail) {
     primaries,
     epochs,
     records,
-    compacting: new Map<string, string>(),
+    concluding: new Map<string, Attempt>(),
+    queued: new Map<string, Queued>(),
+    compacting: new Map<string, Running>(),
+    wakes: new Map<string, Wake>(),
     quiet: new Map<string, string>(),
     owned: new Set<string>(),
     armed: new Set<string>(),
     pendingCompact: new Map<string, ConcludeMode | { messageID: string }>(),
-    requests: new Map<string, Request>(),
     mine: (location?: { directory: string; workspaceID?: string }) =>
       location?.directory === ctx.location.directory && location.workspaceID === ctx.location.workspaceID,
     primary: (sessionID: string) =>
@@ -462,6 +547,8 @@ export default Plugin.define({
           }
           const root = await state.primary(context.sessionID);
           if (!root || input.requested) {
+            cancelConcluding(state, context.sessionID);
+            state.pendingCompact.delete(context.sessionID);
             await ctx.session.compact({ sessionID: context.sessionID, delivery: "queue" });
             return {
               content: "Compaction queued. It runs when this turn ends; finish the turn without starting new work.",
@@ -485,7 +572,11 @@ export default Plugin.define({
             openQuestions,
           });
           if (reason) throw new Error(reason);
-          state.pendingCompact.set(context.sessionID, "compact");
+          if (deciding(undefined, context.sessionID))
+            throw new Error(
+              "compact: refused because a pending review or decision is open for the user. Finish the turn so the user can respond before compacting.",
+            );
+          if (!busy(state, context.sessionID)) state.pendingCompact.set(context.sessionID, "compact");
           return {
             content:
               "Compaction queued. It runs when this turn ends if no children are running and no question is open; finish the turn without starting new work.",
@@ -526,7 +617,8 @@ export default Plugin.define({
     await ctx.tool.hook("execute.after", async (event) => {
       if (event.tool !== "workflow" || event.status !== "completed" || !Schema.is(Ends)(event.input)) return;
       if (!(await state.guard("workflow end session lookup", state.primary(event.sessionID), false))) return;
-      if (!state.pendingCompact.has(event.sessionID)) state.pendingCompact.set(event.sessionID, "workflow");
+      if (!state.pendingCompact.has(event.sessionID) && !busy(state, event.sessionID))
+        state.pendingCompact.set(event.sessionID, "workflow");
     });
 
     const controller = new AbortController();
@@ -535,9 +627,14 @@ export default Plugin.define({
         // Inbox and execution events can lack a location; filtering them would bypass follow-up suppression.
         await track(state, event);
         if (state.mine(event.location)) await act(state, event);
-        else if (event.type === "session.compaction.ended" || event.type === "session.compaction.failed") {
-          state.requests.delete(event.data.sessionID);
+        else if (event.type === "session.compaction.started") {
+          const { sessionID } = event.data;
+          const id = event.data.inputID ?? SessionMessage.ID.fromEvent(Event.ID.make(event.id));
+          if (state.queued.get(sessionID)?.id === id) state.queued.delete(sessionID);
+        } else if (event.type === "session.compaction.ended" || event.type === "session.compaction.failed") {
+          state.queued.delete(event.data.sessionID);
           state.compacting.delete(event.data.sessionID);
+          state.wakes.delete(event.data.sessionID);
         }
       }
     };
