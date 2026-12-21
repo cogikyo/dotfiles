@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import { Plugin } from "@opencode/plugin";
 import { Effect, Fiber, Schema } from "effect";
+import { field } from "./field.ts";
 import { connect, decisions, type Guards } from "./host.ts";
 import { Input, Notice } from "./letter.ts";
 import { Receipts, type Request } from "./receipts.ts";
@@ -45,6 +46,8 @@ export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards, 
   const runtime = connect(ctx, box, { emit: async () => emit?.(), fail, guards, local });
   try {
     const rpc = await ctx.rpc.register(api, {
+      field: (input, context) =>
+        field(file, input, context.signal).catch(() => context.error("unavailable", "mail: field unavailable", {})),
       ledger: async ({ sessionID }) => box.ledger(sessionID),
       parked: async () => parked(box),
       status: ({ rootIDs }) => status(box, rootIDs, runtime.forms),

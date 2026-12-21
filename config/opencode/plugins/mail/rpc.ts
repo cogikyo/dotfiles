@@ -8,6 +8,9 @@ export const caps = { roots: MAX_ROOT_IDS, pairs: 400, conflicts: 200, unread: 2
 const Roots = Schema.Array(RootID).check(Schema.isMaxLength(caps.roots), Schema.isUnique());
 const Whole = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
 
+export const Window = Schema.Struct({ roots: Roots, at: Whole });
+export type Window = typeof Window.Type;
+
 export const Pair = Schema.Struct({
   a: RootID,
   b: RootID,
@@ -44,6 +47,11 @@ const empty = Schema.toStandardSchemaV1(Schema.Struct({}));
 export const api = Rpc.define({
   id: "mail",
   methods: {
+    field: {
+      input: Schema.toStandardSchemaV1(Window),
+      output: Schema.toStandardSchemaV1(Field),
+      errors: { unavailable: empty },
+    },
     ledger: {
       input: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: Schema.String })),
       output: Schema.toStandardSchemaV1(Ledger),
