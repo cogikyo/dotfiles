@@ -44,6 +44,13 @@ Evidence keeps you from paying for caches, pools, and workers without a real pro
 - Treat caches, pools, workers, and single-use strategy abstractions as costs to justify.
 - Include invalidation, synchronization, memory, and failure handling in those costs.
 
+## Measurements
+
+- Identify the **limiting resource** or path during the run.
+  - Keep it with the number, run count, spread, and supporting evidence.
+- **Rule out** cached or skipped work, errors, noise, and unequal settings.
+  - Also rule out a measurement too narrow for the claim.
+
 ## Boundaries
 
 - Run profilers or benchmarks **only when the brief names them**.

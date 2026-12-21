@@ -16,7 +16,7 @@ Command details: [dctl](cmd/dctl/README.md), [hyprd](cmd/hyprd/README.md#rebuild
 
 ## Working here
 
-Apply `converge` before changing state-mutating commands or setup stages.
+Keep state-changing commands and setup stages safe to rerun, even after a crash halfway through.
 
 - Run `gofmt`/`goimports`, `go fix`, `go vet`, and targeted `go test` from `cmds/` after non-trivial edits.
 - Verify with a scratch build into `/tmp/opencode/bin/`, then install per the root [Working here](../AGENTS.md#working-here) rules; never copy a `/tmp` binary into place.

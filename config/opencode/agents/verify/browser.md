@@ -49,6 +49,9 @@ Headless browsers older than **3 hours** are killed; the next tool call can repl
   - Identify the page state and viewport for each image.
 - Inspect **console messages and network requests** to trace browser-visible failures.
 - Use **Chromium traces or Lighthouse** only when the parent requests performance evidence.
+- Use the **GPU for heavy renders** unless the check targets software rendering.
+  - Check the active renderer in that browser session before the full run.
+  - Stop and report it if you can't confirm hardware acceleration.
 
 ## Viewports
 
