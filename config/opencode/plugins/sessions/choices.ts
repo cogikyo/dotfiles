@@ -1,7 +1,7 @@
 import type { Plugin } from "@opencode/plugin";
 import { Model } from "@opencode/schema/model";
 import { Schema } from "effect";
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { isCollab } from "../collab/rules.ts";
@@ -28,7 +28,7 @@ const stamp = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ pick: Schema.optional(Schema.String.check(Schema.isUUID(4))), selectedAt })),
 );
 
-export const supported = (app: Pick<App, "version">) => app.version === "2.6.6-turn-selection.939f33dba.r6";
+export const supported = (app: Pick<App, "version">) => app.version === "2.6.6-turn-selection.bb455f039.r7";
 
 function read<T>(name: string, parse: (text: string) => T) {
   try {
@@ -48,6 +48,15 @@ function write(name: string, data: unknown) {
 
 export function current(app: App) {
   if (supported(app)) return read(file, decode);
+}
+
+export function follow(changed: () => void) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const watcher = watch(dir, { recursive: true }, (_, name) => {
+    if (name && !name.endsWith(".tmp")) changed();
+  });
+  watcher.unref();
+  return watcher;
 }
 
 export function replace(app: App, ref: Ref) {
