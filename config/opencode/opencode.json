@@ -1,7 +1,7 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "update": "disable",
-  "model": "anthropic-personal/claude-opus-5-5",
+  "model": "anthropic-personal/claude-opus-5-6",
   "default_agent": "collab",
   "share": "manual",
   "snapshots": true,
@@ -256,12 +256,20 @@
         "apiKey": "oauth-required"
       },
       "models": {
-        "claude-opus-5-5": {
+        "claude-opus-5-6": {
           "name": "Opus",
           "limit": { "input": 625000 }
         },
-        "claude-sonnet-5-5": {
+        "claude-sonnet-5-6": {
           "name": "Sonnet",
+          "limit": { "input": 625000 }
+        },
+        "claude-opus-5-5": {
+          "name": "Opus 5.5",
+          "limit": { "input": 625000 }
+        },
+        "claude-sonnet-5-5": {
+          "name": "Sonnet 5.5",
           "limit": { "input": 625000 }
         },
         "claude-fable-5-2": {
@@ -277,12 +285,20 @@
         "apiKey": "oauth-required"
       },
       "models": {
-        "claude-opus-5-5": {
+        "claude-opus-5-6": {
           "name": "Opus",
           "limit": { "input": 625000 }
         },
-        "claude-sonnet-5-5": {
+        "claude-sonnet-5-6": {
           "name": "Sonnet",
+          "limit": { "input": 625000 }
+        },
+        "claude-opus-5-5": {
+          "name": "Opus 5.5",
+          "limit": { "input": 625000 }
+        },
+        "claude-sonnet-5-5": {
+          "name": "Sonnet 5.5",
           "limit": { "input": 625000 }
         },
         "claude-fable-5-2": {
@@ -305,12 +321,20 @@
         "apiKey": "oauth-required"
       },
       "models": {
-        "claude-opus-5-5": {
+        "claude-opus-5-6": {
           "name": "Opus",
           "limit": { "input": 625000 }
         },
-        "claude-sonnet-5-5": {
+        "claude-sonnet-5-6": {
           "name": "Sonnet",
+          "limit": { "input": 625000 }
+        },
+        "claude-opus-5-5": {
+          "name": "Opus 5.5",
+          "limit": { "input": 625000 }
+        },
+        "claude-sonnet-5-5": {
+          "name": "Sonnet 5.5",
           "limit": { "input": 625000 }
         },
         "claude-fable-5-2": {

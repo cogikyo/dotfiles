@@ -741,8 +741,8 @@ Look for `openai: guard blocked` and `openai: account switched` for routing deci
 It uses local credential refresh and vendored request-shaping modules from `opencode-claude-auth` 2.2.1.
 See [account state and login](anthropic/README.md) before changing auth code.
 
-`anthropic/tui.ts` binds `ctrl+m` to cycle through the `picks` in `sessions/picks.ts`: Astra, Neon, then Opus, all at `xhigh`.
-From any other model, including a manually selected Fable, `ctrl+m` switches to Astra.
+`anthropic/tui.ts` binds `ctrl+m` to cycle through the `picks` in `sessions/picks.ts`: Opus, Astra, then Neon, all at `xhigh`.
+From any other model, including a manually selected Fable or Opus 5.5, `ctrl+m` switches to Opus.
 For Opus, `pool.ts` picks Cogikyo or Cullyn from usage caches, falling back to Trend when both are capped.
 On the home screen, `ctrl+m` ranks the main accounts by weekly pace.
 Inside a session, it keeps the manual preference for fresh usage and the soonest weekly reset.

@@ -10,7 +10,7 @@ import { picks } from "./picks.ts";
 
 const astra = { providerID: "openai", id: "gpt-6.3-astra", variant: "xhigh" };
 const neon = { providerID: "agy", id: "gemini-4-neon", variant: "xhigh" };
-const opus = { providerID: "anthropic-personal", id: "claude-opus-5-5", variant: "xhigh" };
+const opus = { providerID: "anthropic-personal", id: "claude-opus-5-6", variant: "xhigh" };
 const fable = { ...opus, id: "claude-fable-5-2" };
 const pooled = { ...fable, providerID: "claude" };
 const allowed = picks.map(({ modelID }) => modelID);
@@ -94,10 +94,10 @@ test("the queue skips missing variants, deprecated models and caps; Opus resolve
   await cap("openai");
   const models = [...catalog, { ...catalog[2], providerID: "anthropic", variants: [] }];
   const launch = { model: format(astra) };
-  expect(await pick(launch, models)).toMatchObject({ model: format(neon) });
-  models[1] = { ...models[1], status: "deprecated" };
   expect(await pick(launch, models)).toMatchObject({ model: format(opus) });
   await cap(opus.providerID);
+  expect(await pick(launch, models)).toMatchObject({ model: format(neon) });
+  models[1] = { ...models[1], status: "deprecated" };
   expect(await pick(launch, models)).toHaveProperty("error");
 });
 
@@ -205,16 +205,16 @@ test("a failed primary switches in place and exhausts the queue without parking 
     Effect.gen(function* () {
       expect(yield* retry()).toEqual({ retry: true, delay: 0 });
       expect(yield* retry(3)).toEqual({ retry: true, delay: 0 });
+      expect(yield* retry(4)).toEqual({ retry: true, delay: 0 });
       expect(
-        yield* retry(4, {
+        yield* retry(5, {
           type: "provider.rate-limit",
           message: `agy agent gave up on ${neon.id}: ⚠ RESOURCE_EXHAUSTED (code 429): quota`,
         }),
-      ).toEqual({ retry: true, delay: 0 });
-      expect(yield* retry(5)).toEqual({ retry: false });
+      ).toEqual({ retry: false });
     }),
   );
-  expect(switched).toEqual([astra, neon, opus]);
+  expect(switched).toEqual([opus, astra, neon]);
   expect(
     api.settle({ type: "session.execution.failed", data: { sessionID: "child", error: quota } } as never),
   ).toBeUndefined();
@@ -311,5 +311,5 @@ test("Collab roots retain their own queue, pin behavior and exclusion of Trend",
   expect(await Effect.runPromise(retry())).toEqual({ retry: true, delay: 0 });
   ctx.model.list = async () => ({ data: [{ ...catalog[2], providerID: "anthropic" }] });
   expect(await Effect.runPromise(retry())).toEqual({ retry: false });
-  expect(switched).toEqual([astra]);
+  expect(switched).toEqual([opus]);
 });
