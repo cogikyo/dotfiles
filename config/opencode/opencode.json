@@ -536,6 +536,7 @@
   },
   "experimental": {
     "subagent_depth": 2,
+    "location_idle_timeout": false,
     "policies": [
       { "action": "provider.use", "resource": "*", "effect": "deny" },
       { "action": "provider.use", "resource": "anthropic", "effect": "allow" },
