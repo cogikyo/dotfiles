@@ -4,7 +4,7 @@ import { Goal } from "@opencode/schema/goal";
 import { Session } from "@opencode/schema/session";
 import type { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
-import { Cause, DateTime, Effect, Exit, Fiber, Option, Predicate, Schema, Scope, Stream } from "effect";
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Option, Predicate, Schema, Scope, Stream } from "effect";
 import { api as drive } from "../drive/rpc.ts";
 import {
   atCall,
@@ -38,13 +38,13 @@ const QUEUED =
 const TWICE = "A form is already queued for this turn; ask every question in one call.";
 
 const DISMISSED =
-  "The user closed the form without answering; no answer was recorded, and none is promised in chat. Do not re-ask on this alone. If they return to the decision or later work still waits on it, ask or decide as usual, unless they declined, deferred, or chose to answer in chat. A dismissed live-check verdict still waits for their chat reply.";
+  "The legacy form ended without an answer. Cancellation alone is no decision. Check chat first. Re-ask only if still blocked and no request remains open. Honor refusals, deferrals and chat choices. A dismissed live-check verdict waits for chat.";
 
 const instructions = (hold: boolean) =>
   [
     "Ask check: a status update, commit or ended workflow is not a handoff. Resolve the next step now.",
-    "- Handle newer input first. Honor answers, dismissals, declines, deferrals, chat choices, manual handoffs and /goal holds. A new result or deadline does not reopen a held decision. Never repeat an offer or request. A dismissed live-check verdict waits for chat.",
-    "- Check what still needs an answer. An answer settles only what it covers. Ready for a live check is not its verdict. Do not duplicate an open question or poll for answers.",
+    "- Read newer chat first. Honor answers, declines, deferrals, chat choices, manual handoffs and /goal holds. A new result or deadline does not reopen a held decision. A dismissed live-check verdict waits for chat. Ready is not a verdict.",
+    "- Hiding a card alone calls for no action. Close an ordinary `questions` card with `id` and `why` if chat clearly answered it. Chat never grants card approval. If still blocked, point to the same open request. Never duplicate or poll. Re-raise only if still required and not on hold.",
     hold
       ? "- A resume:false park holds this session until Cullyn's input or Run this version. Start no approved work and relaunch no jobs. Check returned results, then ask for his go on the next step unless a request for it is open, answered or dismissed."
       : "- Continue already-approved work now, including independent steps and post-commit work. During /regroup or recovery, start nothing that depends on a required audit or unresolved scope decision until it settles. Check returned results before updating the workflow. Do not relaunch jobs.",
@@ -52,7 +52,7 @@ const instructions = (hold: boolean) =>
     "- For a suspected blocker, dependency, soak or QA hold, load `park` and use `session_park` with `ask: true`. A user turn alone does not authorize a park.",
     "- An explicit peer-control hold needs `blocked`, `dependency` or the requested deliberate park, not a wait alarm. Only an assigned Owner, PM or Maintainer with Drive on may stand by between assignments for mail, PM work or its own watcher.",
     "- If finished, run `done` under the Finishing rules. Do not reopen a settled decision or offer closure during a hold.",
-    "- For a new or revised workflow, show the full fence, call workflow({ propose: true }) alone (add `ready: true` when relevant checks show it is ready; omit when uncertain) and end the turn. Only Run this version starts it, even under Drive. Never substitute `question`, `questions` or `verify/decide`. Respect Dismiss; after Delay, reassess on a later useful turn without repeating immediately or setting a timer.",
+    "- For a new or revised workflow, show the full fence, call workflow({ propose: true }) alone (add `ready: true` when relevant checks show it is ready; omit when uncertain) and end the turn. Only Run this version starts it, even under Drive. Never substitute `question`, `questions` or `verify/decide`. After Delay, reassess on a later useful turn without repeating immediately or setting a timer.",
     "- For a push, deploy or post that still needs the user's yes, call `publish` alone with the exact target and content and end the turn. Never use `question` or `questions` for that approval.",
     "- Otherwise, if the decision meets a `verify/decide` trigger and a packet would help, launch the decider; your drive line and approval limits still apply.",
     "- Keep `approve` for non-interactive root commands and `terminal` for steps needing the user's keyboard.",
@@ -81,6 +81,7 @@ const pending = `
 const SWEEP = 60_000;
 
 const watched = [
+  "session.inbox.enqueued",
   "session.execution.started",
   "session.execution.succeeded",
   "session.execution.failed",
@@ -107,6 +108,7 @@ type Queued = {
   readonly sequence: number;
   readonly messageSeq: number;
   readonly release: () => void;
+  chat?: Deferred.Deferred<void>;
 };
 type State = "answered" | "dismissed" | "failed";
 
@@ -376,8 +378,14 @@ function subscribe(
       Effect.sync(() => {
         const { sessionID } = event.data;
         const entry = queued.get(sessionID);
+        if (event.type === "session.inbox.enqueued") {
+          if (entry?.chat && event.data.item?.type === "user" && follows(event, entry.sequence))
+            Deferred.doneUnsafe(entry.chat, Effect.void);
+          return;
+        }
         if (
           entry &&
+          !entry.chat &&
           (event.type.startsWith("session.execution.") || event.type === "session.deleted") &&
           follows(event, entry.sequence)
         ) {
@@ -579,8 +587,25 @@ export default Plugin.define({
           sessionID,
           Effect.gen(function* () {
             const entry = queued.get(sessionID);
-            queued.delete(sessionID);
-            if (entry) return yield* open(entry).pipe(Effect.ensuring(Effect.sync(entry.release)));
+            if (entry?.chat) return;
+            if (entry) {
+              entry.chat = Deferred.makeUnsafe();
+              const form = yield* open(entry).pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    queued.delete(sessionID);
+                    entry.release();
+                  }),
+                ),
+                Effect.catchCause((cause) =>
+                  Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError("question: form failed", cause),
+                ),
+                Effect.forkIn(scope, { startImmediately: true }),
+              );
+              return yield* Effect.raceFirst(Fiber.join(form), Deferred.await(entry.chat)).pipe(
+                Effect.onInterrupt(() => Fiber.interrupt(form)),
+              );
+            }
             const session = yield* ctx.session.get({ sessionID }).pipe(Effect.orDie);
             yield* check(ctx, core, file, { session, background });
           }),

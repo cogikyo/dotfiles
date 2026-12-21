@@ -3,6 +3,7 @@ import { CliRenderEvents, isEditBufferRenderable, type Renderable, type TextRend
 import { Portal } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
 import { leaves, Ledger, owned } from "../byline/ledger.ts";
+import { activeForm } from "../question/native.ts";
 import { framed } from "../statusline/prompt.ts";
 import { deployBrief, headers, type DeployBrief } from "./offer.ts";
 import { openQueue } from "./queue.tsx";
@@ -40,7 +41,7 @@ function find(
 }
 
 function publishInfo(context: Context, sessionID: string) {
-  const form = context.data.session.form.list(sessionID)?.[0];
+  const form = activeForm(context.data.session.form, sessionID);
   if (form?.metadata?.kind !== "publish") return;
   const fields = form.fields.flatMap((field): Field[] => {
     if (field.type !== "string" || !field.description) return [];

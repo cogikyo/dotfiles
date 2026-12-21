@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin/tui";
 import { BoxRenderable, CodeRenderable, TextRenderable, type Renderable } from "@opentui/core";
+import { native } from "../question/native.ts";
 import { card } from "./card.ts";
 import { live } from "./live.ts";
 import { parse, type Workflow } from "./parse.ts";
@@ -32,12 +33,12 @@ export default Plugin.define({
     });
 
     const store = live(context);
-    const restore = attachForms(context);
+    const forms = native(context, promptDelay);
     const session = () => {
       const route = context.ui.router.current();
       return route.type === "session" ? route.sessionID : undefined;
     };
-    const overlay = view(context, store);
+    const overlay = view(context, store, forms);
     const toggle = () => {
       const id = session();
       if (!id) return context.ui.toast.show({ variant: "warning", message: "Open a session to show its workflow" });
@@ -62,7 +63,7 @@ export default Plugin.define({
     }));
 
     return () => {
-      restore();
+      forms.dispose();
       store.dispose();
     };
   },
@@ -104,20 +105,6 @@ function frame(context: Plugin.Context, flow: Workflow, room: Room) {
   return box;
 }
 
-type Reply = Plugin.Context["data"]["session"]["form"]["reply"];
-type Cancel = Plugin.Context["data"]["session"]["form"]["cancel"];
-type Listed = NonNullable<ReturnType<Plugin.Context["data"]["session"]["form"]["list"]>>[number];
-
-function offers(listed: Listed | undefined, target: string) {
-  return (
-    listed?.metadata?.kind === "workflow" &&
-    listed.fields.some(
-      (field) =>
-        field.key === "q0" && field.type === "string" && field.options?.some((option) => option.value === target),
-    )
-  );
-}
-
 async function promptDelay(
   context: Plugin.Context,
   formID: string,
@@ -151,41 +138,4 @@ async function promptDelay(
   if (!reason.isWellFormed() || reason.includes("\0") || Buffer.byteLength(encoded) > MAX_DELAY_BYTES)
     return promptDelay(context, formID, entered, "Use a shorter reason without NUL characters.");
   return encoded;
-}
-
-function attachForms(context: Plugin.Context) {
-  const forms = context.data.session.form as { reply?: Reply; cancel?: Cancel };
-  const native = forms?.reply;
-  const cancel = forms?.cancel;
-  if (typeof native !== "function" || typeof cancel !== "function") return () => {};
-  const dismiss: Cancel = (input, ref) => {
-    const target = `dismiss:${input.formID}`;
-    const listed = context.data.session.form.list(input.sessionID, ref)?.find((item) => item.id === input.formID);
-    if (input.message !== undefined || !offers(listed, target)) return cancel.call(forms, input, ref);
-    return native.call(forms, { sessionID: input.sessionID, formID: input.formID, answer: { q0: target } }, ref);
-  };
-  const active = new Set<string>();
-  const wrapped: Reply = async (input, ref) => {
-    const target = `delay:${input.formID}`;
-    const listed = context.data.session.form.list(input.sessionID, ref)?.find((item) => item.id === input.formID);
-    if (!offers(listed, target) || Object.keys(input.answer).length !== 1 || input.answer.q0 !== target)
-      return native.call(forms, input, ref);
-    if (active.has(input.formID)) return;
-    active.add(input.formID);
-    try {
-      const answer = await promptDelay(context, input.formID);
-      if (answer === undefined) return;
-      const still = context.data.session.form.list(input.sessionID, ref)?.some((item) => item.id === input.formID);
-      if (!still) return;
-      return native.call(forms, answer === target ? input : { ...input, answer: { q0: answer } }, ref);
-    } finally {
-      active.delete(input.formID);
-    }
-  };
-  forms.reply = wrapped;
-  forms.cancel = dismiss;
-  return () => {
-    if (forms.reply === wrapped) forms.reply = native;
-    if (forms.cancel === dismiss) forms.cancel = cancel;
-  };
 }

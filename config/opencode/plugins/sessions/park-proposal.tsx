@@ -4,6 +4,7 @@ import { Option, Schema } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { createMemo, createSignal, onCleanup, Show } from "solid-js";
 import { leaves, Ledger, textual } from "../byline/ledger.ts";
+import { activeForm } from "../question/native.ts";
 import { colors } from "../statusline/palette.ts";
 import { framed } from "../statusline/prompt.ts";
 import { Ask, feedback, form } from "./decision.ts";
@@ -37,7 +38,7 @@ function peer(context: Context, id: string) {
 
 function proposal(context: Context, sessionID: string) {
   const data = context.data.session;
-  const first = data.form.list(sessionID)?.[0];
+  const first = activeForm(data.form, sessionID);
   if (first?.metadata?.kind !== "park" || first.metadata.version !== 2) return;
   const ask = Option.getOrUndefined(decode(data.get(sessionID)?.metadata?.parkAsk));
   if (!ask?.version || ask.form !== first.id || ask.park.by !== ask.by || ask.park.at !== ask.at) return;
@@ -103,7 +104,7 @@ function attach(anchor: Renderable, context: Context, description: string, show:
 
 export function Proposal(props: { context: Context; sessionID: string }) {
   const id = createMemo(() => {
-    const first = props.context.data.session.form.list(props.sessionID)?.[0];
+    const first = activeForm(props.context.data.session.form, props.sessionID);
     return first?.metadata?.kind === "park" && first.metadata.version === 2 ? first.id : undefined;
   });
   return (
@@ -180,7 +181,7 @@ function review(
     if (!active()) return;
     try {
       const value = await revise(context, info.id, wake);
-      if (!value || !active() || data.form.list(info.sessionID)?.[0]?.id !== info.id) return;
+      if (!value || !active() || activeForm(data.form, info.sessionID)?.id !== info.id) return;
       await data.form.reply({ sessionID: info.sessionID, formID: info.id, answer: { q0: value } }, location);
     } catch (error) {
       context.ui.toast.show({ title: "Couldn’t request changes", message: message(error), variant: "error" });

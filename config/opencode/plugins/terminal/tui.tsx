@@ -6,6 +6,7 @@ import { approver, command as quoted, Waiting } from "../approve/record.ts";
 import { leaves, Ledger, owned, textual, type Text } from "../byline/ledger.ts";
 import { load as language } from "../code-blocks/parsers.ts";
 import { load, type Vagari } from "../code-blocks/vagari.ts";
+import { activeForm } from "../question/native.ts";
 import { framed } from "../statusline/prompt.ts";
 
 type Context = Plugin.Context;
@@ -88,7 +89,7 @@ function Tint(props: { context: Context; shell: Shell; sessionID?: string }) {
 
 function locate({ data }: Context, anchor: Renderable, sessionID?: string) {
   if (sessionID === undefined) return;
-  const form = data.session.form.list(sessionID)?.[0];
+  const form = activeForm(data.session.form, sessionID);
   const commands = form && call(data, sessionID, form.metadata);
   if (!commands) return;
   for (const frame of anchor.parent?.getChildren() ?? []) {

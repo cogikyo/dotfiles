@@ -25,7 +25,8 @@ Do not bundle a proposal with `question`, `questions` or `done`, or accept a cha
 For edits or context, apply the requested choices to a new full fence and propose again.
 Explain any unavailable choice instead of substituting a model or effort.
 **Delay** grants nothing and leaves chat open with an optional reason; do not repeat immediately or set a timer, and reassess on a later useful turn before proposing again.
-**Dismiss** and Esc stop automatic re-offers unless the user returns to the workflow; a technical withdrawal or blocked Run is not user dismissal.
+**Dismiss** or Esc leaves the same review in **Waiting**. Don't offer a duplicate.
+Chat can invalidate the review. Never replay consent or treat a technical withdrawal or blocked Run as a refusal.
 After the approval notice, recheck relevant live state if needed and check `workflow({})` before dispatch.
 
 - **Owners:** `self` for Collab's work, `gate` only for Collab's own decisions, and `you` for user actions and approvals, including route changes.
@@ -69,7 +70,8 @@ Follow **Asking** in `COLLAB.md` for each outstanding decision, including confir
 Use a separate `questions` card with `wait: true` and `approval: true` for each ready user decision without a dedicated gate.
 Name what to review, where to find it, and what the answer decides.
 An answer covers only the decision asked about. Check what remains on that step and the others.
-Honor dismissals, declines, deferrals, chat choices, and manual handoffs without asking again.
+Check chat first and return to the same open card only if work still needs the answer.
+Honor declines, deferrals, chat choices, and manual handoffs without asking again.
 
 Continue independent approved steps even while another lane runs.
 Check returned results before marking steps done.

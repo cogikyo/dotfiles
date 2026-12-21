@@ -2,6 +2,7 @@ import type { Plugin } from "@opencode/plugin/tui";
 import type { ScrollBoxRenderable } from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/solid";
 import { batch, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
+import { activeForm, showForm } from "../question/native.ts";
 import { active, api, type Row } from "./rpc.ts";
 
 type Context = Plugin.Context;
@@ -12,7 +13,7 @@ function reviewable(context: Context, row: Row) {
   const owner = session.get(row.sessionID);
   if (owner?.id !== row.sessionID || owner.parentID || session.status(row.sessionID) !== "idle") return false;
   if ([row.sessionID, ...session.family(row.sessionID)].some((id) => session.permission.list(id)?.length)) return false;
-  const form = session.form.list(row.sessionID)?.[0];
+  const form = activeForm(session.form, row.sessionID, row.formID);
   return (
     form?.sessionID === row.sessionID &&
     form.id === row.formID &&
@@ -46,11 +47,13 @@ function watch(context: Context) {
     const fresh = result?.releases?.find((row) => row.id === review.id);
     if (
       fresh?.sessionID !== review.sessionID ||
+      !fresh.formID ||
       fresh.formID !== review.formID ||
       fresh.target !== review.target ||
       !reviewable(context, fresh)
     )
       return;
+    showForm(context.data.session.form, fresh.formID);
     context.ui.dialog.clear();
     context.ui.router.navigate({ type: "session", sessionID: fresh.sessionID });
   };

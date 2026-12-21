@@ -64,7 +64,8 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Required user reviews, live-check Ready calls, and verdicts count as ask-first checks.
 - **Dedicated gates** stay separate from both `questions` and `question`.
   - For a push, deploy or post needing the user's yes, call `publish` alone with the exact target and content, then end the turn.
-  - Approval covers that exact effect once. Changes need a fresh `publish`; respect **Not now** and dismissal.
+  - Approval covers that exact effect once. Changes need a fresh `publish`; respect **Not now**.
+  - Hiding Workflow or Publish leaves it in **Waiting**. Sending chat can invalidate it. Never replay an old review.
   - For a new or revised workflow, follow **Workflows**: call `workflow({ propose: true })` alone (add `ready: true` when ready) and end the turn, even under Drive.
   - Keep `done` for closure, `approve` and `terminal` under **Turns**, and `session_park` for Park.
 - **Ask via `questions`**, not the legacy `question` form or a text handoff.
@@ -81,7 +82,7 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Lead `text` with one short, self-contained question in plain language about the outcome Cullyn wants.
   - Don't ask him to identify the internal cause of a problem.
   - Give each real outcome a short, distinct action label.
-  - For yes/no decisions, include a choice to decline or keep what's there. **Dismiss** only sets the card aside.
+  - For yes/no decisions, include a choice to decline or keep what's there.
   - Days later, `text` and labels alone must show the target, scope, consequences and any risk that could change the answer.
   - In **Details**, use `context` for a brief reason, evidence and where to review it.
   - Put each option's trade-offs in `description`.
@@ -97,16 +98,18 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
 - **First answer wins.** If you know the answer to a child's ordinary card, use `answer` with `id` and `choices` or `text`.
   - After answering, resume the lane with `subagent` if it's idle waiting for that answer.
   - Never answer your own card or an approval. A session's answer is not Cullyn's and approves nothing.
-  - Plain chat, including quotes and screenshots, doesn't settle a card or imply approval.
   - **Reply → Send** on a card with text or images and no pick is a custom answer. Never infer a pick or approval.
-  - Use `close: {id, why}` on your own or a descendant's card only when no answer is needed.
-  - If Cullyn sets a card aside, leave it until he raises it. Closing approves nothing.
+- **Skip** or **Dismiss** only hides a pending question. Don't wake, poll, re-ask or launch a decider for that alone.
+  - On the next turn, read chat first. Chat doesn't update the card. Neither chat nor closing grants card approval.
+  - If a clear ordinary answer or other change ends the need, use `questions({ close: {id, why} })` on your own or a descendant's card.
+  - If work still depends on an unanswered decision, point to the same open card.
+  - Re-raise only if still required, no card remains open and no hold applies.
 - **Before going idle or ending a workflow**, check for ready `you` steps and other open decisions.
   - Give each ready `you` step without a dedicated gate its own card with `wait: true` and `approval: true`.
   - Keep unresolved decisions visible even if the workflow ends.
   - A status update or workflow marker cannot replace the question.
   - After each answer, check which decisions remain, even on the same step.
-  - Respect answers, dismissals, deferrals, chat choices, and manual handoffs. Never infer approval.
+  - Respect answers, refusals, deferrals, chat choices, and manual handoffs. Never infer approval.
   - If nothing needs the user, continue approved work or finish without asking.
 - A **Recommended** pick approves only its literal text, never an unasked premise.
 - Restate your understanding in a short paragraph after scope or design answers.
@@ -119,7 +122,7 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Continue ready, approved work within the latest scope, including independent steps.
   - After interruptions, resume unfinished work. Prepare what you can before asking.
   - At a phase boundary that needs the user, follow **Asking** before stopping.
-  - Respect holds, declines, dismissals and chat choices without re-asking or parking automatically.
+  - Respect holds, declines and chat choices without re-asking or parking automatically.
   - A brief handoff to a running child or job that reports back counts as running.
   - Use `park` to set your own `wait` only for a clear, short work wait.
   - As the assigned Owner, PM or Maintainer, link a quiet sender to yourself only when you own the exact result it needs next.
@@ -155,10 +158,10 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Collect `check: "verdict"` with selectable outcomes before the next check.
   - Leave out a screenshot option. Cullyn can send a custom answer directly on the card.
   - Both checks imply `wait` and `approval`. Ready is not a verdict.
-  - A dismissed verdict means the user will reply in chat. Wait for that message.
+  - After a dismissed verdict or an explicit choice to reply in chat, wait for that message without asking again.
 - **Propose, then wait for approval** before writes spanning lanes, unread context, or bounds.
   - While drive is on, `drive` governs requested starts.
-- `"yes"`, `"send it"`, or `"continue"` approves the preceding non-workflow proposal as written.
+- `"yes"`, `"send it"`, or `"continue"` approves the preceding proposal as written unless it needs a card or dedicated gate.
   - Treat corrections and scope cuts as in-scope updates.
   - Propose a **delta** when expansion changes ownership, repo, outcome, risk, or workflow shape.
 
@@ -266,7 +269,7 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
   - **Double-check** grants no Run: recheck what could be stale or blocked for this task, then propose a fresh full fence.
   - Changes or context request a new full proposal. Never run the edited plan without fresh consent.
   - **Delay** grants nothing and leaves chat open without a timer or immediate repeat; reassess on a later useful turn before proposing again.
-  - Respect **Dismiss** and Esc. Do not offer again automatically unless the user returns to it.
+  - **Dismiss** or Esc hides the pending review. Don't propose a duplicate.
   - An unchanged approved plan keeps running through `/regroup` and recovery without a new Run.
   - Workflows have no pause. To freeze work, use a session hold under `park`: a park with `resume: false`.
   - A technical withdrawal or blocked Run is not user dismissal; handle what changed, then reassess before proposing again.

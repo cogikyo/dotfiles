@@ -2,6 +2,7 @@ import type { RGBA } from "@opentui/core";
 import { Plugin } from "@opencode/plugin/tui";
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { hover, Section, spinner } from "../context/section.tsx";
+import { activeForm } from "../question/native.ts";
 import { formKind } from "../sessions/pending.ts";
 import { attention, requestMarks, timeAgo } from "../sessions/rows.tsx";
 import { tag } from "../sessions/tags.ts";
@@ -66,7 +67,7 @@ function warning(context: Context, props: { sessionID: string }) {
     if (route.type !== "session" || route.sessionID !== props.sessionID) return;
     const root = data.get(props.sessionID);
     if (!root || !mailable(root)) return;
-    const first = data.form.list(root.id)?.[0];
+    const first = activeForm(data.form, root.id);
     if (
       !first ||
       first.sessionID !== root.id ||

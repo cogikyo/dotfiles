@@ -17,6 +17,8 @@ type Composer = {
   drafts: Record<string, Draft>;
 };
 
+const replyID = (row: Row) => (row.reopened === undefined ? row.id : `${row.id}:${row.reopened}`);
+
 function read(editor: TextareaRenderable, header: string): Draft {
   return { header, text: editor.plainText, cursor: editor.cursorOffset, marks: editor.extmarks.getAll() };
 }
@@ -82,8 +84,10 @@ function drafts(context: Context, store: LiveStore, sessionID: string, pending: 
   const [explicit, setExplicit] = createSignal<string>();
   const active = () => store.active(sessionID).row;
   const open = createMemo(() => store.open(sessionID));
-  const orphan = createMemo(() => Object.keys(state.drafts).find((id) => id && !open().some((row) => row.id === id)));
-  const attached = (row: Row) => state.owner?.id === row.id;
+  const orphan = createMemo(() =>
+    Object.keys(state.drafts).find((id) => id && !open().some((row) => replyID(row) === id)),
+  );
+  const attached = (row: Row) => state.owner?.id === replyID(row);
   const stale = () => (state.owner && !open().some((row) => attached(row)) ? state.owner : undefined);
 
   const switchTo = (input: TextareaRenderable, target?: Target) => {
@@ -106,11 +110,14 @@ function drafts(context: Context, store: LiveStore, sessionID: string, pending: 
       setEditor(input);
       if (!usable(input) || pending() || !store.loaded(sessionID)) return;
       const row = active();
-      if (explicit() && explicit() !== row?.id) setExplicit(undefined);
+      const id = row && replyID(row);
+      if (explicit() !== id) setExplicit(undefined);
       if (stale() && input.plainText) return;
       switchTo(
         input,
-        row && (required(row) || explicit() === row.id || (attached(row) && input.plainText)) ? row : undefined,
+        row && id && (required(row) || explicit() === id || (attached(row) && input.plainText))
+          ? { id, header: row.header }
+          : undefined,
       );
     };
     context.renderer.registerLifecyclePass(anchor);
@@ -126,7 +133,7 @@ function drafts(context: Context, store: LiveStore, sessionID: string, pending: 
     attached,
     attach,
     stale,
-    waiting: createMemo(() => open().filter(required)),
+    waiting: createMemo(() => open().filter((row) => required(row) && !store.aside(row))),
     owner: () => state.owner,
     detach: () => {
       const input = editor();
@@ -135,7 +142,7 @@ function drafts(context: Context, store: LiveStore, sessionID: string, pending: 
     reply: (row: Row) => {
       const input = editor();
       if (!usable(input)) return context.ui.toast.show({ message: "Chat input is not active.", variant: "warning" });
-      const target = attached(row) ? undefined : row;
+      const target = attached(row) ? undefined : { id: replyID(row), header: row.header };
       if (target) store.select(sessionID, row.id);
       setExplicit(target?.id);
       switchTo(input, target);
@@ -177,16 +184,33 @@ export function replies(context: Context, store: LiveStore, sessionID: string) {
     }
   };
 
-  const skip = async (row: Row) => {
-    if (pending()) return;
-    setPending(true);
-    try {
-      if ((await store.dismiss(sessionID, row)) && draft.attached(row)) draft.detach();
-    } finally {
-      setPending(false);
-      context.renderer.requestRender();
-    }
+  const skip = (row: Row) => {
+    if (pending() || store.busy(row.id) || draft.active()?.id !== row.id) return;
+    if (draft.attached(row)) draft.detach();
+    store.skip(sessionID, row);
   };
+
+  context.keymap.layer(() => ({
+    target: draft.editor,
+    enabled: () => !!draft.active() && !!draft.editor() && !draft.stale(),
+    priority: 1,
+    commands: [
+      {
+        id: "question.skip",
+        bind: "escape,ctrl+c",
+        run: (_, event) => {
+          const input = draft.editor();
+          const row = draft.active();
+          if (!row || !usable(input) || (event?.ctrl && (input.plainText || context.renderer.getSelection())))
+            return false;
+          if (!event?.ctrl && context.data.session.status(sessionID) === "running") return false;
+          if (event?.repeated) return;
+          if (!required(row) && draft.attached(row)) return draft.reply(row);
+          skip(row);
+        },
+      },
+    ],
+  }));
 
   context.keymap.layer(() => ({
     target: draft.editor,

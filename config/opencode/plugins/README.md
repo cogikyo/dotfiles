@@ -191,7 +191,22 @@ The sidebar uses `header` to identify each card.
 The composer leads with `text` and short choices, so keep the scope and any decision-critical risk in the question.
 **Details** shows `context` (a short reason first, then specifics) and option descriptions.
 An answer advances to the next open card or clears the dock, even when it came from the phone.
-Dismissal leaves a **Reopen** action. A lost race shows who settled the card.
+A lost race shows who settled the card.
+
+In the TUI, **Skip** hides a question locally. At idle, Esc does the same unless it first exits an optional reply.
+While the session runs, Esc passes through to interrupt even on a required question.
+On native Workflow, Publish and legacy question forms, Esc hides the form locally.
+`workflow/tui.ts` installs `question/native.ts` once so hiding these forms doesn't cancel them on the server.
+Use **Show** or `<leader>k` to return. **Show** names the first hidden question.
+
+In Lab, **Dismiss** or folding hides the request locally. Use **Review** to return.
+If a reply is still quoted in the draft, use **×** to remove it and return to chat.
+Hiding leaves blockers in **Waiting** without waking the agent. Sending chat can invalidate Workflow and Publish reviews.
+
+Done and Park disappear immediately on dismissal and give you five seconds to **Undo**.
+Sending can end that window early in either client, as can navigating away in Lab.
+The TUI offers **Show** while withdrawal is pending.
+If Park expires during a Lab send and Lab says **Prompt not sent**, check the thread and send again.
 
 Collab loads `recommended` before asking three or more.
 Set `wait: true` at creation for required answers and continue independent work.
@@ -210,7 +225,7 @@ Set `approval: true` for Cullyn's approval or required review, including scope a
 For attended checks, `check: "ready"` and `check: "verdict"` each imply both approval and wait.
 Both approvals and checks require selectable `options`.
 Ready is not a verdict. A dismissed verdict waits for chat without another ask.
-Plain chat, including quotes and images, does not settle a card or imply approval.
+Plain chat never updates a card automatically or grants approval.
 On Lab, **Reply → Send** with text or images and no pick records a custom answer without selecting an option.
 In the TUI, required cards take replies directly in the composer. Use **Reply** for an optional card.
 Leave screenshot choices out of verdicts.
@@ -218,8 +233,8 @@ Leave screenshot choices out of verdicts.
 Answers arrive as notices. First answer wins.
 A parent can `answer` a child's ordinary card by ID with `choices` or `text`.
 Sessions cannot answer their own cards or approvals, and a session's answer grants no approval.
-Use `close` with `id` and `why` for your own or a descendant's obsolete card.
-If Cullyn sets a card aside, don't ask again unless he raises it.
+Read chat first on the next turn. If it clearly answers an ordinary question, use `close` with `id` and `why` on your own or a descendant's card.
+If work still needs the answer, point to the same open card. Honor refusals, deferrals and choices to answer in chat.
 
 ### Legacy form
 
@@ -251,15 +266,15 @@ An answer does not settle a workflow step.
 After compaction, the next eligible step restates open cards in the session's subtree without waking it.
 Restated cards, automation notices and routine `info` delivered at a step without `replyTo` do not by themselves trigger an `Ask check`.
 Independent work, outstanding decisions and matching deadlines still count.
-Dismissals and `Keep open` protect the held decision without parking the session or suppressing later checks for independent work or a matching deadline.
+Recorded dismissals and `Keep open` protect the held decision without parking the session or suppressing later checks for independent work or a matching deadline.
 A pending [Publish](#publish) offer protects the decision the same way while its call is the response's last tool, and so does its **Not now**.
 If the handoff still looks unresolved after the correction, the plugin logs a warning instead of retrying.
 
 ### Legacy form outcomes
 
 Answers resume the session as the next message and remain visible in the transcript.
-Dismissal does not resume it; the user can answer in chat.
-Interrupts and errors clear the stored form so it cannot open later.
+Chat can start a turn while a hidden legacy `question` still needs a native answer. It has no ledger card to `close`.
+An older client's cancellation can record `Dismissed` without resuming. Host interruption or failure can clear the form without a decision.
 The `terminal` tool's popup stays synchronous.
 
 Outcome descriptions use `Answered`, `Dismissed`, `Withdrew`, or `Dropped` plus the question count.
@@ -280,7 +295,7 @@ The form carries `metadata.kind: "done"` and the tool reference so the phone bri
 The TUI highlights the recommendation.
 Use the numbered choices, Enter to confirm the highlight or Esc to dismiss.
 Lab marks the recommendation and puts Done and Research above the three work actions.
-Long summaries scroll without moving Not done, which dismisses directly.
+Long summaries scroll without moving the dismissal control.
 Lab clears stale errors on the next Finished submission.
 Hold Done or use **Show Archive** to reveal Archive, then select it to close.
 
@@ -294,7 +309,7 @@ The bridge checks this order. Collab can recommend any choice except Retro:
 6. **Not done** (`keep`) leaves the session open.
 7. **Archive** (`archived`) shelves the session.
 
-Not done, Esc and cancellation dismiss silently.
+The `keep` choice (**Continue working** in Lab), Esc and cancellation dismiss silently.
 After dismissal, Collab can offer again on request or when materially updated work finishes.
 A plugin reload keeps queued and open offers when the new plugin takes over within five seconds.
 New input can withdraw an unconfirmed offer without a Done note or an extra turn.
@@ -358,7 +373,7 @@ It finds the description node by its exact text and assumes the session pane's o
 Each effect gets its own answer: only its exact approval value approves it, `hold` holds it, and other nonblank text requests changes.
 The terminal sends typed reserved values as picks; Lab rejects them.
 The server checks the stored form, the recorded answer and the offer before sending one note.
-Dismissal approves nothing and sends nothing.
+Hiding the form leaves every effect pending. **Not now** holds the selected effect.
 An answer that leaves an effect undecided approves nothing and leaves a note without resuming.
 The note restates each decision with its exact target and content, and resumes the session only for an approval or a change request.
 Its `metadata.decisions` lists `approved`, `hold` or `changes` per effect for the [Ask check](#question).
@@ -1378,7 +1393,7 @@ New input, a new turn, a move or closure withdraws the offer without recording a
 - **Change** sends feedback for a revised proposal. **Double-check** asks whether the hold is still needed.
   Both resume the session without granting permission and require fresh confirmation to park.
 - **Continue** skips the hold, resumes only approved work and suppresses another offer.
-- **Dismiss** or Esc records the refusal without resuming.
+- **Dismiss** or Esc hides the offer with a brief **Undo** before declining silently.
 
 Both clients reserve the form’s exact action values for picks. Plain `park` and `decline` are feedback.
 Unversioned offers keep their original **Confirm** and **Don’t park** buttons and edit rules.
@@ -1947,8 +1962,8 @@ Each non-run action grants no execution:
 - **Double-check** (`recheck:<id>`) resumes the root to recheck relevant repo, deploy and model state, then propose a fresh full fence.
 - **Delay** (`delay:<id>` or compact `{"delay":"<id>","reason":"…"}`) records a non-waking note (`resume: false`), leaves chat open with no timer or immediate repeat, and lets later useful turns reassess before proposing again.
   - In the TUI, `workflow/tui.ts` opens an optional reason prompt on `delay:<id>`; Enter empty delays without a reason, typed text sends the compact JSON payload, and Esc returns to the form.
-- **Dismiss** (`dismiss:<id>`) records a non-waking dismissal and stops automatic re-offers unless the user returns.
-  - Esc on the TUI form sends the same answer. An unmarked host cancellation does not mean Dismiss.
+- **Dismiss** or Esc leaves the review pending in **Waiting**.
+  - An older client can submit `dismiss:<id>` to end the review without waking the root. Unmarked host cancellation is not that answer.
 - Custom answers and Lab seat edits request changes (`revise`) and wake the root to propose the full replacement for a fresh Run.
 
 `workflow/consent.ts` saves the latest review in plugin KV `review/<root>` before exposing the form.
@@ -1977,7 +1992,7 @@ A missing marker says nothing about approval or whether a form is open.
 [Mail](#mail) waits for the offer to settle. A receipt or conflict warning cannot withdraw or accept it.
 If routine mail was already in flight, the server waits for idle and an empty host inbox and checks the form, answer, proposal and seats again before starting.
 If the approved seats are unavailable, nothing starts, no temporary Drive is granted, and a `blocked` note reports that the approval is spent.
-The server records verified non-run answers (`recheck`, `delay`, `dismiss`, `revise`) and user Esc before waiting for an active turn to finish.
+The server records verified non-run answers (`recheck`, `delay`, `dismiss`, `revise`) before waiting for an active turn to finish.
 Routine mail cannot replace a review while that answer settles.
 A new user message or replacement proposal invalidates the offer silently so the root can propose a replacement even before the turn ends.
 An unrelated interruption before an answer (failed or interrupted execution, compaction or a stored workflow change) withdraws an open offer with a non-waking `withdrawn` note rather than implying dismissal.

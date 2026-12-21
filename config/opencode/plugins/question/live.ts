@@ -102,14 +102,6 @@ function mergeSelection(prev: TreeState, incoming: Row[], root: string) {
   return { selection: next && { id: next.id, manual: false }, receipt };
 }
 
-function selectRow(tree: TreeState, root: string, id?: string) {
-  const current = tree.selection;
-  if (id) return { id, manual: true };
-  if (activeFromTree(tree).row) return current;
-  const first = leading(flatOpen(tree.rows, root))[0];
-  return first && { id: first.id, manual: false };
-}
-
 type StoreEnv = {
   readonly context: Context;
   readonly rpc: ReturnType<typeof rpcClient>;
@@ -165,7 +157,7 @@ function createActions(env: StoreEnv) {
     return true;
   };
 
-  const update = async (sessionID: string, row: Row, action: "answer" | "close" | "reopen", reply?: Reply) => {
+  const update = async (sessionID: string, row: Row, action: "answer" | "reopen", reply?: Reply) => {
     if (row.state !== (action === "reopen" ? "closed" : "open") || !guardTap(row.id)) return false;
     const root = env.rootOf(sessionID);
     try {
@@ -186,7 +178,6 @@ function createActions(env: StoreEnv) {
   return {
     busy: (id: string) => !!busy[id],
     answer: (sessionID: string, row: Row, reply: Reply) => update(sessionID, row, "answer", reply),
-    dismiss: (sessionID: string, row: Row) => update(sessionID, row, "close"),
     reopen: (sessionID: string, row: Row) => update(sessionID, row, "reopen"),
   };
 }
@@ -255,28 +246,62 @@ function replaceRow(current: readonly Row[], updated: Row) {
     : [...current, updated];
 }
 
-function applyLoaded(
-  setTrees: SetStoreFunction<Record<string, TreeState>>,
-  trees: Record<string, TreeState>,
-  root: string,
-  incoming: Row[],
-) {
-  batch(() => {
-    const current = trees[root] ?? { rows: [], picked: {} };
-    if (!trees[root]) setTrees(root, current);
-    const next = mergeSelection(current, incoming, root);
-    for (const id of Object.keys(current.picked)) {
-      if (!incoming.some((row) => row.id === id && row.state === "open")) setTrees(root, "picked", id, undefined);
-    }
-    setTrees(root, "rows", reconcile(incoming, { key: "id" }));
-    setTrees(root, "selection", next.selection);
-    setTrees(root, "receipt", next.receipt);
-  });
+function cards(context: Context, rootOf: StoreEnv["rootOf"]) {
+  const [trees, setTrees] = createStore<Record<string, TreeState>>({});
+  const [hidden, update] = context.storage.memory<Record<string, number>>("aside", { initial: {} });
+  const aside = (row: Row) => hidden[row.id] === (row.reopened ?? row.at);
+  const visible = (rows: Row[]) => rows.filter((row) => !aside(row));
+
+  const apply = (root: string, incoming: Row[]) => {
+    batch(() => {
+      const current = trees[root] ?? { rows: [], picked: {} };
+      if (!trees[root]) setTrees(root, current);
+      update((ids) => {
+        for (const row of incoming) if (row.state !== "open") delete ids[row.id];
+      });
+      const next = mergeSelection(current, visible(incoming), root);
+      for (const id of Object.keys(current.picked)) {
+        const prior = current.rows.find((row) => row.id === id);
+        if (!incoming.some((row) => row.id === id && row.state === "open" && row.reopened === prior?.reopened))
+          setTrees(root, "picked", id, undefined);
+      }
+      setTrees(root, "rows", reconcile(incoming, { key: "id" }));
+      setTrees(root, "selection", next.selection);
+      setTrees(root, "receipt", next.receipt);
+    });
+  };
+
+  const select = (sessionID: string, id?: string) => {
+    const root = rootOf(sessionID);
+    const tree = trees[root];
+    if (!tree) return;
+    batch(() => {
+      if (id)
+        update((ids) => {
+          delete ids[id];
+        });
+      const first = id ?? activeFromTree(tree).row?.id ?? leading(flatOpen(visible(tree.rows), root))[0]?.id;
+      setTrees(root, { selection: first ? { id: first, manual: !!id } : undefined, receipt: undefined });
+    });
+  };
+
+  const skip = (sessionID: string, row: Row) => {
+    const root = rootOf(sessionID);
+    const tree = trees[root];
+    if (activeFromTree(tree).row?.id !== row.id) return;
+    batch(() => {
+      update((ids) => {
+        ids[row.id] = row.reopened ?? row.at;
+      });
+      setTrees(root, mergeSelection(tree, visible(tree.rows), root));
+    });
+  };
+
+  return { trees, setTrees, apply, select, skip, aside };
 }
 
 export function live(context: Context) {
   const rpc = rpcClient(context);
-  const [trees, setTrees] = createStore<Record<string, TreeState>>({});
   const asked = new Set<string>();
   const tickets = new Map<string, number>();
   const loading = new Map<string, number>();
@@ -296,7 +321,7 @@ export function live(context: Context) {
       if (tickets.get(root) !== ticket || watcher.signal.aborted) return;
       failures.clear();
       const incoming = [...result.questions];
-      applyLoaded(setTrees, trees, root, incoming);
+      apply(root, incoming);
     } catch (error) {
       if (tickets.get(root) !== ticket || watcher.signal.aborted) return;
       reportLoadError(context, failures, error);
@@ -316,12 +341,13 @@ export function live(context: Context) {
     return root;
   };
 
+  const { trees, setTrees, apply, select, skip, aside } = cards(context, rootOf);
   const splice = (root: string, updated: Row) => {
     const superseded = loading.has(root);
     nextTicket(root);
     const next = replaceRow(trees[root]?.rows ?? [], updated);
     batch(() => {
-      applyLoaded(setTrees, trees, root, next);
+      apply(root, next);
       if (updated.state === "open") {
         setTrees(root, "selection", { id: updated.id, manual: true });
         setTrees(root, "receipt", undefined);
@@ -331,12 +357,6 @@ export function live(context: Context) {
   };
 
   const actions = createActions({ context, rpc, setTrees, load, splice, rootOf });
-
-  const select = (sessionID: string, id?: string) => {
-    const root = rootOf(sessionID);
-    const tree = trees[root];
-    if (tree) setTrees(root, { selection: selectRow(tree, root, id), receipt: undefined });
-  };
 
   return {
     loaded: (sessionID: string) => !!trees[rootOf(sessionID)],
@@ -354,6 +374,8 @@ export function live(context: Context) {
       setTrees(root, "picked", id, next);
     },
     select,
+    skip,
+    aside,
     ...actions,
     dispose: watcher.stop,
   };

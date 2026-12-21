@@ -5,6 +5,8 @@ import { createMemo, createRenderEffect, createSignal, onCleanup, Show } from "s
 import { createStore } from "solid-js/store";
 import { locate } from "../byline/scroll.ts";
 import { spinner } from "../context/section.tsx";
+import { activeForm, type Native } from "../question/native.ts";
+import { NativeActions } from "../question/return.tsx";
 import { card, proposal } from "./card.ts";
 import { INTERRUPTED_NOTICE } from "./offer.ts";
 import { Proposal } from "./rpc.ts";
@@ -20,12 +22,20 @@ const pane = "session-pane";
 const stored = Symbol("stored");
 const UNCONFIRMED_NOTICE = "Workflow start unconfirmed. Do not retry.";
 
-export function view(context: Context, live: Live) {
+export function view(context: Context, live: Live, forms: Native) {
   const [shown, setShown] = createStore<Record<string, string | typeof stored | undefined>>({});
   const pending = (id: string) => {
-    const form = context.data.session.form.list(id)?.[0];
+    const form = activeForm(context.data.session.form, id);
     const value = form?.metadata?.workflow;
     if (form?.metadata?.kind === "workflow" && Schema.is(Proposal)(value) && form.id === value.id) return value;
+  };
+  const target = (id: string) => {
+    const hidden = forms.cards(id).find((form) => form.sessionID === id && form.metadata?.kind === "workflow");
+    if (hidden) {
+      forms.show(hidden.id);
+      setShown(id, undefined);
+    }
+    return pending(id)?.id ?? stored;
   };
   context.ui.slot({
     append: "session.composer.top",
@@ -40,6 +50,7 @@ export function view(context: Context, live: Live) {
       });
       return (
         <>
+          <NativeActions context={context} forms={forms} sessionID={input.sessionID} />
           <Show when={!offer() && !unconfirmedFallback() && review()}>
             {(status) => (
               <box paddingLeft={3} flexShrink={0}>
@@ -65,10 +76,10 @@ export function view(context: Context, live: Live) {
     },
   });
   return {
-    open: (sessionID: string) => setShown(sessionID, pending(sessionID)?.id ?? stored),
+    open: (sessionID: string) => setShown(sessionID, target(sessionID)),
     toggle: (sessionID: string) => {
-      const target = pending(sessionID)?.id ?? stored;
-      setShown(sessionID, shown[sessionID] === target ? undefined : target);
+      const next = target(sessionID);
+      setShown(sessionID, shown[sessionID] === next ? undefined : next);
     },
   };
 }

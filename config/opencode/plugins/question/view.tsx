@@ -2,6 +2,7 @@ import { useTerminalDimensions } from "@opentui/solid";
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { live, required, winnerLabel, type LiveStore, type Receipt } from "./live.ts";
 import { replies, type Replies } from "./quote.ts";
+import { ReturnActions } from "./return.tsx";
 import type { Row } from "./rpc.ts";
 import {
   Action,
@@ -179,7 +180,7 @@ function Dock(props: { context: Context; store: LiveStore; sessionID: string; ro
             label="× Skip"
             quiet
             disabled={props.replies.pending() || props.store.busy(props.row.id)}
-            run={() => void props.replies.skip(props.row)}
+            run={() => props.replies.skip(props.row)}
           />
         </box>
       </box>
@@ -238,6 +239,16 @@ function ReceiptView(props: { context: Context; store: LiveStore; sessionID: str
 }
 
 function ComposerTop(props: { context: Context; store: LiveStore; sessionID: string }) {
+  const actions = createMemo(() => {
+    const aside = props.store.open(props.sessionID).find(props.store.aside);
+    if (!aside) return [];
+    return [
+      {
+        label: `Show · ${aside.header}`,
+        run: () => props.store.select(props.sessionID, aside.id),
+      },
+    ];
+  });
   const reply = untrack(() => replies(props.context, props.store, props.sessionID));
   const theme = () => props.context.theme;
   const current = createMemo(() => props.store.active(props.sessionID));
@@ -248,6 +259,7 @@ function ComposerTop(props: { context: Context; store: LiveStore; sessionID: str
 
   return (
     <box ref={reply.attach} flexDirection="column" flexShrink={0}>
+      <ReturnActions context={props.context} items={actions()} />
       <Show when={current().row || current().receipt || reply.stale() || reply.unsent()}>
         <box marginBottom={target() ? 0 : 1} flexShrink={0}>
           <Show when={current().row} keyed>
