@@ -1205,10 +1205,10 @@ Editing only the scope, assigning a Contributor, or clearing a role never change
 Clearing a role keeps the title.
 If Drive cannot be confirmed after the role saves, check its state before toggling it.
 
-Changing roles with `/role` or `session_role` sets the model and effort: Opus `xhigh` for PMs and Astra `xhigh` for Owners, Contributors and Maintainers.
-Optional `${XDG_STATE_HOME:-~/.local/state}/opencode/role-defaults.json` overrides those baselines live without a reload.
+Changing roles with `/role` or `session_role` sets the model and effort to the first Ctrl+M pick in `sessions/picks.ts` for every role.
+Optional `${XDG_STATE_HOME:-~/.local/state}/opencode/role-defaults.json` overrides that baseline per role live without a reload.
 It holds a partial JSON object mapping role keys (`owner`, `coordinator`, `task`, `ongoing`) to pick names from `sessions/picks.ts` (`astra`, `neon`, `opus`), deriving the model, effort, and pool from those picks.
-A missing, unreadable, malformed, or non-object file falls back to the static defaults, and unknown keys or invalid values are ignored per role without failing the session.
+A missing, unreadable, malformed, or non-object file falls back to the first Ctrl+M pick, and unknown keys or invalid values are ignored per role without failing the session.
 
 Existing unsettled role sessions get their first check at the next prompt or idle inbox input, while settled sessions keep their current model even if role defaults change.
 Automatic role routing and quota recovery exclude Anthropic Trend, but manually selected Trend Opus `xhigh` still counts as using the Opus default.

@@ -7,7 +7,7 @@ import { RootID } from "../drive/rpc.ts";
 import type { Ref } from "../lanes/pick.ts";
 import { MAX_CHARS, MAX_WORDS, titleCase, tokens } from "../retitle/case.ts";
 import { pinned } from "../retitle/rpc.ts";
-import { astra, opus, picks, pool } from "./picks.ts";
+import { picks, pool } from "./picks.ts";
 import { split, tag } from "./tags.ts";
 
 const Scope = Schema.String.check(
@@ -26,28 +26,24 @@ export type Assignment = typeof Assignment.Type;
 export const roles = {
   owner: {
     label: "Owner",
-    model: astra,
     icon: "\u{f01a5}",
     lifetime: "indefinite",
     behavior: "Keep domain context across compactions.",
   },
   coordinator: {
     label: "PM",
-    model: opus,
     icon: "\u{f066c}",
     lifetime: "milestone",
     behavior: "Checkpoint at pauses and hand off at completion.",
   },
   task: {
     label: "Contributor",
-    model: astra,
     icon: "\u{f0431}",
     lifetime: "task",
     behavior: "Report the result, then finish.",
   },
   ongoing: {
     label: "Maintainer",
-    model: astra,
     icon: "\u{f06e4}",
     lifetime: "until retired",
     behavior: "Report each handoff and retain context.",
@@ -95,11 +91,11 @@ export function defaultModel(role: Role): RoleDefault {
   try {
     raw = readFileSync(overridesFile(), "utf8");
   } catch {
-    return roles[role].model;
+    return picks[0];
   }
   const overrides = Option.getOrUndefined(decodeOverrides(raw));
   const choice = overrides && Object.hasOwn(overrides, role) ? overrides[role] : undefined;
-  return (typeof choice === "string" ? picksByName.get(choice) : undefined) ?? roles[role].model;
+  return (typeof choice === "string" ? picksByName.get(choice) : undefined) ?? picks[0];
 }
 
 export function provider(id: string) {
