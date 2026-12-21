@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { Option, Schema } from "effect";
 import { attention } from "./attention.ts";
-import { holds } from "./hold.ts";
+import { holds, humanInput } from "./hold.ts";
 import { told, type Notice } from "./ledger.ts";
 import { decided, landing, noted, settlers } from "./notes.ts";
 import { parked } from "./park.ts";
@@ -75,7 +75,7 @@ export type Input = {
   seq: number;
   created: number;
   type: string;
-  automation: number;
+  human: number;
   source: string | null;
   state: string | null;
   call: unknown;
@@ -140,7 +140,7 @@ const calls = `
 
 const inputs = `
   SELECT id, seq, time_created AS created, type,
-    json_type(data, '$.metadata.automation') IS NOT NULL AS automation,
+    (${humanInput("data")}) AS human,
     json_extract(data, '$.metadata.source') AS source,
     json_extract(data, '$.metadata.state') AS state,
     json_extract(data, '$.metadata.callID') AS call,
@@ -212,7 +212,7 @@ const owner = (draft: Draft) =>
 
 function kind(input: Input, own?: number) {
   if (input.seq === own) return;
-  if (input.type === "user") return input.automation ? "automation" : "user";
+  if (input.type === "user") return input.human ? "user" : "automation";
   if (input.type === "compaction") return "compaction";
   if (input.type === "location-switched") return "moved";
   if (input.type !== "synthetic") return;
@@ -276,7 +276,7 @@ function episodes(db: Database, id: string) {
       after,
     };
   };
-  const spoke = messages.findLast((input) => input.type === "user" && !input.automation);
+  const spoke = messages.findLast((input) => input.human);
   const user = spoke?.seq ?? -1;
   const latest = (found: Draft | undefined, draft: Draft) =>
     !found || draft.at > found.at || (draft.at === found.at && draft.seq > found.seq) ? draft : found;
