@@ -2,13 +2,15 @@ import path from "node:path";
 import type { DialogSelectOption, DialogSelectOptions } from "@opencode/plugin/tui/context";
 import { createEffect, createMemo, createRoot, createSignal, onCleanup, untrack } from "solid-js";
 import { desks, show, type Desks } from "../hyprd/open.ts";
-import { colors } from "../statusline/palette.ts";
+import { glyphs } from "../lanes/label.ts";
+import { colors, roles } from "../statusline/palette.ts";
 import { attention } from "./attention.ts";
-import { flows } from "./flows.ts";
+import { flows, reviews } from "./flows.ts";
 import { browse, links } from "./links.ts";
 import { detail } from "./park-detail.ts";
 import { glyph, parked, tone } from "./park.ts";
 import { kinds, lead, pending, tally, total, watchLedger, type Kind as Decision } from "./pending.ts";
+import { eligible } from "./roles.ts";
 import {
   idle,
   inbox,
@@ -36,6 +38,7 @@ import { cycle, summary, words } from "./triage.ts";
 import { tag, title } from "./tags.ts";
 
 const WEEK = 7 * 1440 * 60_000;
+const review = { tag: { text: glyphs("review").role!, color: roles.review! }, notice: "Workflow review interrupted" };
 const groups = ["Waiting", "Running", "Idle", "Parked", "Stale"] as const;
 type Group = (typeof groups)[number];
 
@@ -248,6 +251,11 @@ export async function open(picker: Picker, kind: Kind) {
     const rank = seated?.rank ?? (() => fallback);
     const limits = limited(context, () => live().map((session) => session.id));
     const marker = flows(context, () => live().map((session) => session.id));
+    const interrupted = reviews(context, () =>
+      live()
+        .filter(eligible)
+        .map((session) => session.id),
+    );
     const stops = stopped(context, () => live().map((session) => session.id));
     const halted = (session: Session) =>
       !parked(session.metadata) && context.data.session.status(session.id) !== "running" && !!stops(session.id);
@@ -277,7 +285,11 @@ export async function open(picker: Picker, kind: Kind) {
     const option = (
       category: string,
       session: Session,
-      more: Partial<Pick<Footer, "footerColor" | "tag" | "detail" | "ageWidth">> & { mark?: string; age?: string } = {},
+      more: Partial<Pick<Footer, "footerColor" | "tag" | "detail" | "ageWidth">> & {
+        mark?: string;
+        age?: string;
+        notice?: string;
+      } = {},
     ): Option<string> => {
       const age = more.age ?? timeAgo(session.time.updated);
       const note: Footer = here ? local(context, session, age) : place(context, session, count(session.id), age);
@@ -285,15 +297,15 @@ export async function open(picker: Picker, kind: Kind) {
       const { first, label, badge, details } = summary(found, filter(), opened().has(session.id));
       const mark = attention(session);
       const chat = mark && `Chat: ${mark.reason}`;
-      const request = [label, badge].filter(Boolean).join(" ");
-      const compact = more.detail || chat || request;
+      const caption = [label, badge, more.notice].filter(Boolean).join(" ");
+      const compact = more.detail || chat || caption;
       const { prefix = [] } = note;
       return {
         ...row(context, session, session.id === current, {
           footer: compact ? age : note.footer,
           ageWidth: more.ageWidth,
-          expanded: request && !chat ? note.footer : undefined,
-          prefix: [request || undefined, more.mark, ...prefix].filter((part) => part !== undefined),
+          expanded: caption && !chat ? note.footer : undefined,
+          prefix: [caption || undefined, more.mark, ...prefix].filter((part) => part !== undefined),
           waiting: !!compact,
           detail: more.detail,
           chat,
@@ -303,6 +315,7 @@ export async function open(picker: Picker, kind: Kind) {
           tag: more.tag,
           searchText: [
             category,
+            more.notice,
             more.detail?.search,
             chat,
             ...(compact ? [...prefix, note.footer] : []),
@@ -335,12 +348,16 @@ export async function open(picker: Picker, kind: Kind) {
     const options = stable(() => {
       const now = Date.now();
       const by = rank();
+      const reviewing = new Set<string>();
       const sort = (session: Session): Group => {
         if (needs(session.id) || halted(session) || attention(session)) return "Waiting";
         if (running(context, session.id)) return "Running";
         const wake = parked(session.metadata)?.wake;
         if (wake) return kind === "open" && wake.kind === "qa" && wake.on === "desk" ? "Waiting" : "Parked";
-        return now - session.time.updated < WEEK ? "Idle" : "Stale";
+        if (now - session.time.updated >= WEEK) return "Stale";
+        if (!interrupted(session.id)) return "Idle";
+        reviewing.add(session.id);
+        return "Waiting";
       };
       const sorted = Map.groupBy(live().filter(keep), sort);
       const closed = list().filter((session) => tag(session.title)?.state && keep(session));
@@ -379,7 +396,7 @@ export async function open(picker: Picker, kind: Kind) {
               : ranked;
           return listed.map((session) =>
             option(group, session, {
-              ...parkNote(group, session),
+              ...(reviewing.has(session.id) ? review : parkNote(group, session)),
               age: timeAgo(session.time.updated, now),
               ageWidth,
             }),
