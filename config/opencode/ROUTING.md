@@ -12,15 +12,24 @@ Omit `model` on follow-ups to keep the lane's actual seat.
 Roughly ordered by the user's current trust and preference, which changes often.
 Each model's first line sets its default effort; Effort and Agents say when to leave it.
 
-1. **Astra**, `openai/gpt-6.3-astra`
+1. **Opus**, `claude/claude-opus-5-6`
+   - **Default:** `high--xhigh`, and `xhigh` when Opus orchestrates.
+     - With headroom, try `max` for hard, tool-heavy builds or UI work from a visual reference.
+   - Our strongest model and first choice to orchestrate and for hard builds.
+   - Dependable across a wide range of tasks, with a good balance of speed and cost.
+   - It can overcomplicate a solution.
+   - It can be more thorough than appropriate, both a strength and a weakness.
+     - When it misfires, it causes churn and wastes time and tokens.
+   - Some cryptography, number theory, and pretraining requests fall back to Opus 5.5.
+
+2. **Astra**, `openai/gpt-6.3-astra`
    - **Default:** `high` for delegated work, `xhigh` when Astra orchestrates.
      - Use `medium` for well-specified patches or docs that reconcile multiple sources.
      - Try `low` for short, well-defined prose edits.
-   - Our strongest model and first choice to orchestrate.
    - Especially good at design and at problems other models struggle to solve.
    - It can overcomplicate reviews and give up too early on a fix.
 
-2. **Neon**, `agy/gemini-4-neon`
+3. **Neon**, `agy/gemini-4-neon`
    - **Default:** `high--xhigh`.
    - Our best troubleshooter, especially for crashes, slowdowns, and stubborn bugs.
    - It builds as well as Opus and tends toward simpler results, though it runs slower.
@@ -37,14 +46,6 @@ Each model's first line sets its default effort; Effort and Agents say when to l
        - Report each problem right away so the bridge gets fixed.
    - Its prose runs wordy, but does get the picture, good for first drafts to get things right.
      - With a precise prompt and extra emphasis, it writes well, and it reviews docs well.
-
-3. **Opus**, `claude/claude-opus-5-5`
-   - **Default:** `high--xhigh`.
-     - With headroom, try `max` for hard, tool-heavy builds or UI work from a visual reference.
-   - Dependable across a wide range of tasks, with a good balance of speed and cost.
-   - It can overcomplicate a solution.
-   - It can be more thorough than appropriate, both a strength and a weakness.
-     - When it misfires, it causes churn and wastes time and tokens.
 
 4. **Fable**, `claude/claude-fable-5-2`
    - **Default:** `high`.
@@ -64,7 +65,7 @@ Each model's first line sets its default effort; Effort and Agents say when to l
    - **Bots:** each one can specialize, so new bots extend this list.
    - **Accounts:** xAI and Cursor both have it, but use only xAI for now.
 
-7. **Sonnet**, `claude/claude-sonnet-5-5`
+7. **Sonnet**, `claude/claude-sonnet-5-6`
    - **Default:** `xhigh`; avoid `medium`.
    - Use it only in the cases listed under Scout.
 
@@ -146,8 +147,8 @@ Focused roles make the most efficient use of context.
 Pick the agent for the job, then the model from its family's defaults.
 Effort comes from the model's default, unless the family or a note under the agent sets its own.
 
-Give Astra the most important builds, especially when the approach is still open.
-When usage allows, delegate well-defined work to Neon and Opus to spread the load.
+Give Opus the most important builds, especially when the approach is still open.
+When usage allows, delegate well-defined work to Astra and Neon to spread the load.
 
 When Astra gets stuck on a technical problem, give Neon the failure and what Astra tried.
 If Neon built the change, it can diagnose and fix it, but another model reviews it.
@@ -195,9 +196,10 @@ Building depends most on context, so the orchestrator picks per task from these 
 > [!INFO] Defaults
 >
 > - **Any eligible model** can build, and the agent below sets the effort.
-> - **Astra:** first choice for `build/owner`, difficult builds, and visual direction.
+> - **Opus:** first choice for `build/owner`, difficult builds, and visual direction.
+>   - Often use `xhigh` for substantial builds with a clear scope.
 > - **Neon:** first choice to fix bugs and performance problems. Also strong at design.
-> - **Opus:** often use `xhigh` for substantial builds with a clear scope.
+> - **Astra:** a strong choice for open design questions.
 
 When Astra delegates a fix to Opus, pass the observed failure and how to check the fix.
 Leave out speculative changes from the review.
@@ -433,7 +435,7 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
   - The HTTP hook can still move a request. If the user forbids that, stop before launching.
 - For a capped routine seat, the plugins try the same Claude model on Cursor after account failover.
   - Cursor keeps the variant if it has it.
-  - Next comes the Ctrl+M queue: Astra, Neon, then Opus, at `xhigh`.
+  - Next comes the Ctrl+M queue: Opus, Astra, then Neon, at `xhigh`.
   - `fallback` narrows that queue without reordering it, and `[]` locks the seat.
 - This applies to launches, idle resumes, and confirmed limits before a step emits text or tools.
   - If it stops, check the lane's work before continuing only what remains.
