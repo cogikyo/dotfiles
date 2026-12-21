@@ -13,6 +13,7 @@ import (
 
 const (
 	cpuCores     = 0.5
+	serverCores  = 1.0
 	memoryGrowth = 1 << 30
 	memoryRatio  = 1.5
 	memorySteady = 0.7
@@ -63,6 +64,14 @@ func span(buckets []minute) (int64, time.Duration) {
 	return secs, (time.Duration(secs) * time.Second).Round(time.Minute)
 }
 
+// cpuLimit is higher for the OpenCode server, which runs every session from the home directory.
+func cpuLimit(group string) float64 {
+	if home, err := os.UserHomeDir(); err == nil && group == "/usr/bin/opencode in "+home {
+		return serverCores
+	}
+	return cpuCores
+}
+
 func cpuFindings(buckets []minute, procs []proc) []Finding {
 	secs, over := span(buckets)
 	if secs == 0 {
@@ -78,7 +87,7 @@ func cpuFindings(buckets []minute, procs []proc) []Finding {
 	for _, group := range slices.Sorted(maps.Keys(ticks)) {
 		cpuSecs := float64(ticks[group]) / userHZ
 		cores := cpuSecs / float64(secs)
-		if cores < cpuCores {
+		if cores < cpuLimit(group) {
 			continue
 		}
 		var busy []string

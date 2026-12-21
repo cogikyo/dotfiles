@@ -373,6 +373,7 @@ The [TUI plugin](../../../config/opencode/plugins/README.md#hyprd) owns reminder
 
 The daemon records process and systemd samples only on its minute timer, preserves that schedule across restarts, and evaluates health hourly.
 It watches CPU use grouped by executable and working directory, steady memory growth, sustained system RAM use, per-user tmpfs quota, restart loops, failed system and user units, zombies, and journal noise.
+A `cpu` finding opens when a group averages 0.5 cores over the hour, or 1 core for the shared OpenCode server.
 `hyprd health` evaluates recorded history, up to a minute old, without sampling; failed units and quotas are queried live.
 After a restart, it errors until the first sample.
 A zombie counts after two consecutive samples find it unreaped.
