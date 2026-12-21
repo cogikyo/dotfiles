@@ -42,14 +42,25 @@ function shown(context: Context) {
   return session && session.id === route.sessionID && eligible(session) ? session : undefined;
 }
 
-const mode = (was: boolean, now: boolean, subject: string) =>
-  was === now
-    ? ""
-    : `\n${subject} ${now ? "pins the title and enables" : "unpins the title and ends"} Orchestrator mode.`;
+type Flags = { pinned: boolean; orchestrator: boolean };
+
+const flags = (title: string | undefined, assignment?: Assignment): Flags => ({
+  pinned: pins(title, assignment),
+  orchestrator: pinned(title),
+});
+
+function mode(was: Flags, now: Flags, subject: string) {
+  const effects = [
+    was.pinned !== now.pinned && (now.pinned ? "pins the title" : "unpins the title"),
+    was.orchestrator !== now.orchestrator &&
+      (now.orchestrator ? "enables Orchestrator mode" : "ends Orchestrator mode"),
+  ].filter((effect): effect is string => Boolean(effect));
+  return effects.length ? `\n${subject} ${effects.join(" and ")}.` : "";
+}
 
 async function scope(
   context: Context,
-  session: Pick<Session, "id" | "title"> & { standing: boolean },
+  session: Pick<Session, "id" | "title"> & { was: Flags },
   choice: Role,
   { value, description = "Enter the scope to preview the session title." }: { value: string; description?: string },
 ): Promise<{ next: Assignment; summary: string } | undefined> {
@@ -60,7 +71,7 @@ async function scope(
   if (name.issue) return scope(context, session, choice, { value: input, description: name.issue });
   const summary =
     `Scope: ${next.scope}\n${name.matches ? "Keep title" : "Rename to"}: ${name.proposed}` +
-    mode(session.standing, pins(name.proposed, next), roles[choice].label);
+    mode(session.was, flags(name.proposed, next), roles[choice].label);
   return { next, summary };
 }
 
@@ -199,7 +210,7 @@ async function edit(context: Context, session: Session) {
   const options = { location: { directory } };
   const current = recover(session) ?? null;
   const expected = { sessionID, title, current };
-  const was = pins(title, current ?? undefined);
+  const was = flags(title, current ?? undefined);
   const live = () => {
     const now = shown(context);
     return now?.location.directory === directory && unchanged(now, expected);
@@ -210,8 +221,8 @@ async function edit(context: Context, session: Session) {
   if (!live()) return stale();
   const change =
     choice === "clear"
-      ? { next: null, summary: `Keep the current title.${mode(was, pinned(title), "Clearing the role")}` }
-      : await scope(context, { id: sessionID, title, standing: was }, choice, {
+      ? { next: null, summary: `Keep the current title.${mode(was, flags(title), "Clearing the role")}` }
+      : await scope(context, { id: sessionID, title, was }, choice, {
           value: current?.scope ?? split(title ?? "").plain,
         });
   if (!change) return;

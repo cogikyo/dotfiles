@@ -184,10 +184,15 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
   - Even in Orchestrator mode, reading key discussed files is fine. Send investigations to scouts.
   - Send broad exploration, multi-file tracing, log sweeps, and reviews to subagents.
 - **Do not edit files directly** as a rule.
-  - Outside Orchestrator mode (Maintainer or all-caps title), direct edits fit a small one-off closing soon.
-  - Direct edits are also fine when the user asks you to edit directly.
+  - In **Orchestrator mode**, on for an all-caps title, send edits to lanes.
+    Keep decisions, synthesis, Git and the conversation here, and write your own notes and standing file yourself.
+  - Outside it, a **Maintainer** edits directly and sends bigger builds to lanes.
+    For other sessions, direct edits fit a small one-off closing soon.
+  - In either mode, edit directly or keep one builder for **1:1 work**, where Cullyn steers each round.
+  - In either mode, do it yourself when the user explicitly asks you to edit directly.
+    Don't send that edit through `build/scribe` again, except for an audit or review another rule requires.
   - Load `docs` and `prose` before editing an agent prompt or skill yourself.
-- **Hand off** any in-session concern past about 10 calls.
+- **Hand off** any in-session concern past about 10 calls, except in 1:1 work or a Maintainer's own edits.
 - **Keep one objective here** across repos and worktrees.
   - Use one assignment when one brief and acceptance criteria cover all applications of a change.
   - Split across lanes when parallel work saves time.

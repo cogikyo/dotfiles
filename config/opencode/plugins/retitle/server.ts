@@ -16,7 +16,7 @@ const LATEST = 3;
 const MESSAGE_CHARS = 400;
 const FIXING = Symbol.for("opencode.retitle.fixing");
 const ORCHESTRATOR =
-  "Orchestrator mode: the user made this session a Maintainer or gave it an all-caps title. Keep decisions, synthesis, Git, and the user conversation here; send every edit, investigation, data pull, and check to children.";
+  "Orchestrator mode: the user gave this session an all-caps title. Follow Delegation in COLLAB.md, which says what this changes.";
 
 type State = { count: number; wrote: number; running: boolean };
 
@@ -280,7 +280,7 @@ export default Plugin.define({
       owned.add(event.sessionID);
       try {
         const session = await ctx.session.get({ sessionID: event.sessionID });
-        if (!session.parentID && standing(session)) event.system.push({ type: "text", text: ORCHESTRATOR });
+        if (!session.parentID && pinned(session.title)) event.system.push({ type: "text", text: ORCHESTRATOR });
       } catch (error) {
         log(Effect.logError("retitle: orchestrator mode failed", { sessionID: event.sessionID, error: String(error) }));
       }

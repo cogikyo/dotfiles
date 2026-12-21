@@ -1120,8 +1120,8 @@ Auto-retitle leaves these titles alone:
 - **User rename:** the body still equals `metadata.userTitle`, which the Sessions `setTitle` method records (see [Sessions](#sessions)).
 
 It checks the title again in the session's write queue before saving, and drops the generated title when the title changed during generation.
-A pinned title or the Maintainer role also adds the Orchestrator mode system text to the root.
-Owners and PMs get both only through their all-caps titles.
+An all-caps pinned title also adds the Orchestrator mode system text to the root; Maintainers keep title protection without Orchestrator mode.
+Owners and PMs get both through their all-caps titles.
 Counters live in memory, and the resulting title lives on the session.
 
 Context comes from full stored session history, using the first two qualifying user messages, up to four spread samples, and the latest three.
