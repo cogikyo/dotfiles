@@ -210,6 +210,7 @@ If the user requested Fable and it's unavailable, wait.
 
 - `build/general`: the default, for a bounded task you already understand, usually at `high`.
   - General can stand in for a scout, reviewer, or verifier that needs repo writes.
+  - For the same steps across many files, ask one lane for a script instead of several doing it by hand.
 - `build/scribe`: prose, docs, and comments, even inside a larger build.
   - Astra at `low` is worth trying for quick edits. Its brevity and clarity stand out.
   - Opus at `medium` is a strong choice for longer drafts.
@@ -325,15 +326,19 @@ Native reads stay off hidden secrets.
 
 ## Lanes
 
-A lane is a named child that keeps its context, so a follow-up costs less than a fresh brief.
+A lane is a temporary session inside yours: a named child that keeps its context between rounds.
+It also puts Astra or Neon on repeated work, since Opus runs most sessions.
 A one-shot is an unnamed child that reports once.
 
-**Lane or one-shot:**
+**Lane, one-shot, or session:**
 
-- **Lane:** every writing child, plus read-only work with follow-ups or its own concern.
-  - That includes a review seat, so its recheck after a repair tests its own findings.
-- **One-shot:** scouts, verifiers, `review/critic`, and other reviewers whose independence matters.
+- **Lane:** every writing child, plus read-only work you'll come back to.
+  - Make a review a lane only when it will recheck repairs in a build and review loop.
+- **One-shot:** scouts, verifiers, and most reviews, including `review/critic`.
+  - If a one-shot review finds a blocker, resume it by session ID to recheck the fix.
   - A scout is never a lane, since stale context bends its next answer.
+- **Session:** work that needs its own owner and its own conversation with the user.
+  - When you aren't sure yet, start with a lane, and spin it off if its report shows it needs one.
 
 ### Resume or start fresh
 
