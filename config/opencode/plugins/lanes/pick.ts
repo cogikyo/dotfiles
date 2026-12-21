@@ -17,13 +17,14 @@ import type { Card } from "./step.ts";
 export type Ref = { providerID: string; id: string; variant?: string };
 
 const ids = picks.map(({ modelID }) => modelID);
+const known = new Set<string>(ids);
 export const Fallback = Schema.Array(Schema.Literals(ids));
 export type Policy = readonly string[];
 
-const validPolicy = Schema.is(Fallback);
 export const policy = (value: unknown, allowed?: Policy): Policy => {
-  if (!validPolicy(value)) return [];
-  return allowed ? value.filter((id) => allowed.includes(id)) : value;
+  if (!Array.isArray(value) || !value.every((id): id is string => typeof id === "string")) return [];
+  const kept = value.filter((id) => known.has(id));
+  return allowed ? kept.filter((id) => allowed.includes(id)) : kept;
 };
 
 export type Resolved = { model: string; note?: string; anchor?: Ref; fallback: Policy };

@@ -62,6 +62,7 @@ A running child takes steering input without a model override.
 Pass `[]` for user picks and councils to block lane switches, including Cursor. Linked steps always use `[]`.
 A direct `anthropic*` account also locks the lane route; the [HTTP account hook](anthropic/README.md#usage-caps-and-failover) still handles request failover separately.
 The wrapper stores allowed IDs in `laneFallback` in child metadata before the first prompt.
+Unknown or retired model IDs in a saved `laneFallback` are dropped while keeping the rest in order; an empty or all-retired list stays empty and never widens into the default queue.
 Resumes can narrow this list. A temporary session pin suspends fallback without changing the list.
 Reviewers need explicit alternatives and recorded builder history.
 It excludes models that `build/` agents used in the parent or its direct children, including earlier models in the same lane.
