@@ -11,7 +11,7 @@ import { events, proposals } from "./ask.ts";
 import { type Shaped, survey } from "./backlog.ts";
 import { measure } from "./context.ts";
 import { readDashboard } from "./dashboard.ts";
-import { requested, requestedClear } from "./decision.ts";
+import { admitted, requestedClear } from "./decision.ts";
 import { applyDefault, modelChanged, newRole } from "./defaults.ts";
 import { opener } from "./handoff.ts";
 import { waits } from "./inventory.ts";
@@ -259,7 +259,8 @@ function proposal({ sessionID, role, term, scope }: typeof RoleInput.Type) {
 const ParkInput = Schema.Struct({
   ask: Schema.optional(
     Schema.Literal(true).annotate({
-      description: "Propose a hold for confirmation in the target's Waiting list. Required for any inferred park.",
+      description:
+        "Propose a hold for Cullyn's review in the target's Waiting list. Required unless this root parks itself on `blocked`, `time` or `soak`.",
     }),
   ),
   sessionID: Schema.optional(
@@ -316,9 +317,9 @@ function validateHandoff(input: typeof ParkInput.Type, caller: string) {
 const parkDescription = [
   "Park a top-level session with a reason, the exact next step, and a wake condition, or unpark it with `clear: true`.",
   "Collab may set its own `wait` for a result when no approved work can proceed. Set `wake.at` if known and relay the receipt. It schedules its own alarm; do not schedule another. After three deadlines, ask via `questions` with `wait: true` only if still blocked.",
-  "A wait cannot replace a deliberate park. For explicit peer-control holds use `blocked`, `dependency` or the requested deliberate park, not `wait`.",
-  "Load park. Use ask:true for any inferred hold, even during a user turn or a PM sweep. Propose the blocker or dependency, soak duration or QA device. Use plain words without paths, IDs or commands. Never register a script for a proposal.",
-  "Omit ask only for Collab’s own short work wait, Cullyn's explicit park request in this turn, an accepted handoff or a verified clear. A proposal neither parks nor arms a wake. Do not repeat a pending or dismissed offer.",
+  "A wait cannot replace a deliberate park. For peer-control holds use `blocked` or `dependency`, not `wait`.",
+  "Load park. A root may park itself without review only on `blocked` (another open root's result; sends the completion request) or `time` or `soak` (1 minute to 366 days ahead), and only when no work, hold, open decision, dismissal or pending Park card stands in the way.",
+  "Every other hold, and any park of another session, needs ask:true, even when Cullyn says park; the Park menu, an accepted handoff, Collab's own work wait and a verified clear are the exceptions. Propose the blocker or dependency, soak duration or QA device in plain words without paths, IDs or commands. Never register a script for a proposal. A proposal neither parks nor arms a wake. Do not repeat a pending or dismissed offer.",
   "As the assigned Owner, PM or Maintainer, read the direct handoff and the sender’s history before accepting the exact next result with handoff. Assignment and status mail alone never qualify. Leave freezes (resume:false parks) intact. A cleared freeze holds the session until Cullyn’s input or Run this version; use resume:false while it holds.",
   "Live blocked links need matching completed info mail, a non-waking retraction by the blocker with expectedAt and evidence, or Cullyn’s explicit release. Clearing grants no approval.",
   "Only top-level sessions can call it; refuses closed, archived, research, and other REFUSALS sessions.",
@@ -611,19 +612,14 @@ export default Plugin.define({
                 throw new Error("session_park: only open roots may propose a park");
               return asks.offer(session, { ...draft, wake: draft.wake }, open);
             }
-            if (draft.wake.kind !== "wait") {
-              const direct = requested(store, context, session, draft.wake);
-              if (direct && input.handoff !== undefined)
-                throw new Error("session_park: omit handoff for Cullyn's explicit park request");
-              if (!direct && input.handoff === undefined)
-                throw new Error(
-                  "session_park: no explicit park request for this session in the current user turn. Load park and use ask:true for an inferred hold.",
-                );
-            }
             const park = await parking.set(
               session,
               draft,
-              input.handoff === undefined ? "direct" : { handoff: input.handoff },
+              input.handoff !== undefined
+                ? { handoff: input.handoff }
+                : draft.wake.kind === "wait"
+                  ? "direct"
+                  : admitted(store, context, sessionID, draft.wake),
             );
             const receipt = line(park);
             if (park.wake.kind === "wait") return { output: { sessionID, park, receipt }, content: receipt };
@@ -700,6 +696,9 @@ export default Plugin.define({
         if (reason === "stop") return parking.stop(session);
         await parking.clear(session, reason);
       }).catch(fail);
+    const rearm = (sessionID?: string) => {
+      if (ctx.location) void parking.adopt(ctx.location, sessionID).catch(fail);
+    };
     const reconcile = (sessionID: string, event?: Admission) =>
       writeMark(
         store,
@@ -722,6 +721,7 @@ export default Plugin.define({
           "session.revert.committed",
           "session.archived",
           "session.renamed",
+          "session.unarchived",
           ...terminal,
         ],
         signal: controller.signal,
@@ -760,6 +760,11 @@ export default Plugin.define({
           void reconcile(event.data.sessionID);
           if (event.type !== "session.renamed" || tag(event.data.title)?.state)
             void unpark(event.data.sessionID, "stop");
+          else rearm(event.data.sessionID);
+          continue;
+        }
+        if (event.type === "session.unarchived") {
+          rearm(event.data.sessionID);
           continue;
         }
         if (event.type !== "session.inbox.enqueued") {
@@ -788,6 +793,7 @@ export default Plugin.define({
       }
     })().catch(fail);
     asks.start();
+    rearm();
     if (ctx.location) for (const { id } of marked(store, ctx.location)) void reconcile(id);
     return () => {
       controller.abort();

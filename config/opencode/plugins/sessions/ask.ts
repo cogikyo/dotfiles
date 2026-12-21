@@ -14,9 +14,10 @@ import { api as question } from "../question/rpc.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { parse } from "../workflow/parse.ts";
 import type { Flow } from "../workflow/state.ts";
-import { Ask, edit, followup, form } from "./decision.ts";
+import { attention } from "./attention.ts";
+import { Ask, followup, form } from "./decision.ts";
 import { loaded, waiting, type opener } from "./handoff.ts";
-import { frozen } from "./hold.ts";
+import { frozen, humanInput } from "./hold.ts";
 import { Asked, line, parked, Park } from "./park.ts";
 import { blocker, type Handoff } from "./proof.ts";
 import { eligible } from "./roles.ts";
@@ -104,7 +105,7 @@ const holding = (data: string) => `CASE ${data} ->> '$.metadata.source'
 const hold = `
   SELECT seq, time_created AS at, type
   FROM session_message WHERE session_id = ?1 AND (
-    (type = 'user' AND id NOT GLOB 'msg_aut_*' AND json_type(data, '$.metadata.automation') IS NULL)
+    (${humanInput("data", "lab")})
     OR (type = 'synthetic' AND ${holding("data")}))
   ORDER BY seq DESC LIMIT 1`;
 
@@ -145,7 +146,7 @@ function valid(session: Session) {
   );
 }
 
-type Review = { offering?: number; own?: Form.Info; accepted?: Handoff; resume?: boolean };
+type Review = { offering?: number; own?: Form.Info; accepted?: Handoff; resume?: boolean; self?: boolean };
 
 const locations = `
   SELECT id, directory, workspace_id AS workspaceID FROM session_v2
@@ -176,7 +177,8 @@ async function asking(
 
 async function quiet(ctx: Plugin.Context, file: string, session: Session, { offering, own }: Review) {
   const tree = members(file, session.id, offering);
-  return !tree.some(occupied) && !(await asking(ctx, file, session, { tree, own }));
+  if (tree.some(occupied) || (await asking(ctx, file, session, { tree, own }))) return false;
+  return offering === undefined || !askedQuestion(await ctx.session.context({ sessionID: session.id }));
 }
 
 export type Obstacle = "closed" | "decision" | "hold" | "work" | "busy";
@@ -193,12 +195,17 @@ export async function obstacle(ctx: Plugin.Context, file: string, session: Sessi
   return { blocker: veto ?? (tree.some(({ active }) => active) ? "busy" : undefined), flow };
 }
 
-async function held(ctx: Plugin.Context, file: string, session: Session, { accepted }: Review = {}): Promise<Held> {
+async function held(
+  ctx: Plugin.Context,
+  file: string,
+  session: Session,
+  { accepted, self }: Review = {},
+): Promise<Held> {
   const sessionID = session.id;
   const last = opened(file, (db) =>
     db
       .query<{ type: string; seq: number; at: number }, [string, number | null]>(hold)
-      .get(sessionID, accepted?.seq ?? null),
+      .get(sessionID, accepted?.seq ?? (self ? 0 : null)),
   );
   if (last && (last.type !== "user" || (accepted && (accepted.sent <= last.at || accepted.seq <= last.seq))))
     return { blocker: "hold" };
@@ -233,10 +240,15 @@ async function held(ctx: Plugin.Context, file: string, session: Session, { accep
   return { flow };
 }
 
+function deciding(session: Session) {
+  const { parkAsk, parkReturn } = session.metadata ?? {};
+  return parkAsk !== undefined || parkReturn !== undefined || attention(session) !== undefined;
+}
+
 export async function available(ctx: Plugin.Context, file: string, session: Session, review: Review = {}) {
   if (!valid(session)) return false;
-  const { offering, accepted, resume } = review;
-  if (accepted && (session.metadata?.parkAsk !== undefined || session.metadata?.parkReturn !== undefined)) return false;
+  const { offering, accepted, resume, self } = review;
+  if ((accepted || self) && deciding(session)) return false;
   if (resume && frozen(file, session)) return false;
   const sessionID = session.id;
   if (!(await quiet(ctx, file, session, review)) || (await held(ctx, file, session, review)).blocker) return false;
@@ -317,10 +329,7 @@ export function proposals(
       throw new Error("session_park: no active turn for review");
     if (session.metadata?.parkAsk !== undefined || pending.has(sessionID))
       throw new Error("session_park: a Park decision is pending");
-    if (
-      !(await available(ctx, file, session, { offering: self ? busy : undefined, resume: park.resume })) ||
-      (self && askedQuestion(await ctx.session.context({ sessionID })))
-    )
+    if (!(await available(ctx, file, session, { offering: self ? busy : undefined, resume: park.resume })))
       throw new Error("session_park: leave active work, existing holds, open decisions and dismissals alone");
     if (park.wake.kind === "blocked") await blocker(ctx, file, sessionID, park.wake.on);
     const ask = { form: Form.ID.create(), park, by: park.by, at: park.at, version: 2 } as const;
@@ -392,7 +401,6 @@ export function proposals(
         return await parking.set(session, { ...entry.ask.park, at: Date.now() }, "confirmed");
       const declined = value === `decline${suffix}`;
       if (!declined && typeof value === "string" && value.trim()) {
-        if (!entry.ask.version) return edit(entry.info, entry.ask.park.wake, value);
         const action = followup(entry.info, entry.ask.park.wake, value);
         if (!action) return;
         await ctx.session.synthetic({
@@ -443,10 +451,6 @@ export function proposals(
     try {
       const result = await parkWrite(sessionID, entry.ask.park.wake, () => answer(entry, event));
       if (!result) return;
-      if (typeof result === "string") {
-        await ctx.session.prompt({ sessionID, text: result, metadata: { origin: "park" }, delivery: "queue" });
-        return;
-      }
       await confirm(sessionID, result, formID);
     } finally {
       release();

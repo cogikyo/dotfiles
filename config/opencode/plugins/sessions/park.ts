@@ -7,8 +7,9 @@ const Wait = Schema.Struct({
   timer: Schema.String,
   lapses: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
 });
-const Time = Schema.Struct({ kind: Schema.Literal("time"), at: Schema.Finite });
-const Soak = Schema.Struct({ kind: Schema.Literal("soak"), at: Schema.Finite });
+const alarm = { at: Schema.Finite, timer: Schema.optional(Schema.String) };
+const Time = Schema.Struct({ kind: Schema.Literal("time"), ...alarm });
+const Soak = Schema.Struct({ kind: Schema.Literal("soak"), ...alarm });
 const Usage = Schema.Struct({ kind: Schema.Literal("usage"), provider: Schema.String });
 const Council = Schema.Struct({ kind: Schema.Literal("council"), seats: Schema.mutable(Schema.Array(Schema.String)) });
 const Blocking = { kind: Schema.Literal("blocked"), on: Schema.String };
@@ -159,7 +160,9 @@ export function parked(metadata?: Readonly<Record<string, unknown>> | null): Par
 
 export const waitName = "Collab wait recheck";
 export const proofName = "Park proof";
+export const timeName = "Park time";
 export const waitAlarm = Schema.is(Schema.Struct({ name: Schema.Literal(waitName), id: Schema.String }));
+export const parkAlarm = Schema.is(Schema.Struct({ name: Schema.Literals([waitName, timeName]), id: Schema.String }));
 export const waitInput = Schema.is(Schema.Struct({ id: Schema.String, notice: Schema.optional(Schema.String) }));
 
 const DAY = 24 * 60 * 60_000;

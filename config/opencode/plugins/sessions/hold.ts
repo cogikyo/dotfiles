@@ -11,8 +11,14 @@ const recorded = Schema.is(Hold);
 
 const automation = "msg_aut_";
 const origins = ["automation", "source", "replay", "origin", "sessionOrigin"];
-export const humanInput = (column: "data" | "payload") =>
-  `type = 'user' AND id NOT GLOB '${automation}*' AND ${origins.map((key) => `json_type(${column}, '$.metadata.${key}') IS NULL`).join(" AND ")}`;
+export const humanInput = (column: "data" | "payload", client?: "lab") =>
+  `type = 'user' AND id NOT GLOB '${automation}*' AND ${origins
+    .map((key) =>
+      key === "origin" && client
+        ? `(json_type(${column}, '$.metadata.origin') IS NULL OR ${column} ->> '$.metadata.origin' = '${client}')`
+        : `json_type(${column}, '$.metadata.${key}') IS NULL`,
+    )
+    .join(" AND ")}`;
 
 export function humanUser(id: string, metadata?: Record<string, unknown>) {
   return !id.startsWith(automation) && !origins.some((key) => Object.hasOwn(metadata ?? {}, key));

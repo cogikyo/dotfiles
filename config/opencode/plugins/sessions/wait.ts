@@ -3,15 +3,16 @@ import { isDeepStrictEqual } from "node:util";
 import { protect, reconsider } from "../mail/admission.ts";
 import { current as receipts, opened } from "../mail/store.ts";
 import { available } from "./ask.ts";
-import { line, parked, proofName, waitInput, waitName, type Park } from "./park.ts";
+import { line, parked, proofName, timeName, waitInput, waitName, type Park, type Wake } from "./park.ts";
 import { hold, owns } from "./hold.ts";
 import { accept, activeProof, blocker, cutoff, register, returned, settling, verified } from "./proof.ts";
 import { active, eligible, standsBy } from "./roles.ts";
+import { serial } from "./writes.ts";
 import type { build } from "./wake.ts";
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
 type Draft = Awaited<ReturnType<typeof build>>;
-type Admission = "direct" | "confirmed" | { handoff: string };
+type Admission = "direct" | "self" | "confirmed" | { handoff: string };
 type Automation = {
   create(input: {
     directory: string;
@@ -23,7 +24,7 @@ type Automation = {
 };
 
 const prompt =
-  "Automatic wait recheck, not a user message. This authorizes nothing. Only recheck on a matching deadline notice in system context; otherwise ignore this alarm. Never restart jobs or repeat a request on this signal.";
+  "Automatic park alarm, not a user message. This authorizes nothing. Act only on a matching wait or park notice in system context; otherwise ignore this alarm. Never restart jobs or repeat a request on this signal.";
 const stale = "Ignore this stale alarm. It authorizes nothing and needs no response.";
 
 const routine = (row: string) => `${row}.type='synthetic' AND ${row}.data ->> '$.metadata.source'='mail'
@@ -34,7 +35,7 @@ const routine = (row: string) => `${row}.type='synthetic' AND ${row}.data ->> '$
 const inputs = `
   WITH anchor AS (SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2)
   SELECT id, seq, CASE WHEN (type = 'user' OR data ->> '$.metadata.source' = 'automation')
-    AND json_extract(data, '$.metadata.automation.name') IN (?3, ?4)
+    AND json_extract(data, '$.metadata.automation.name') IN (?3, ?4, ?5)
     THEN json_extract(data, '$.metadata.automation.id') END AS timer,
     type = 'user' AND json_extract(data, '$.metadata.automation') IS NULL
       AND json_type(data, '$.metadata.sessionOrigin') IS NULL AS human,
@@ -59,6 +60,13 @@ const inputs = `
   ORDER BY seq DESC LIMIT iif(EXISTS (SELECT 1 FROM anchor), -1, 1)`;
 
 const position = "SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2";
+const aimed = `
+  SELECT id, CASE status WHEN 'active' THEN next_due_at END AS due FROM automation
+  WHERE name = ?1 AND session_id IS NULL AND action ->> '$.to.session' = ?2 ORDER BY id`;
+const adoptable = `
+  SELECT id FROM session_v2 WHERE parent_id IS NULL AND directory = ?1 AND workspace_id IS ?2 AND (?4 IS NULL OR id = ?4)
+    AND (metadata ->> '$.park.wake.kind' IN ('time', 'soak') OR id IN (
+      SELECT action ->> '$.to.session' FROM automation WHERE name = ?3 AND session_id IS NULL))`;
 
 type Input = {
   id: string;
@@ -68,6 +76,13 @@ type Input = {
   routine: number | null;
   completion: string | null;
 };
+
+const timed = (wake?: Wake): wake is Extract<Wake, { kind: "time" | "soak" }> =>
+  wake?.kind === "time" || wake?.kind === "soak";
+
+const timerOf = (park?: Park) => (park && "timer" in park.wake ? park.wake.timer : undefined);
+
+const owned = (id: string, park: Park) => !!park.checkpoint?.startsWith(`msg_park_${id}_`);
 
 const allowed = (session: Session) => eligible(session) && !session.revert;
 
@@ -92,17 +107,39 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
   const experimental = ctx.experimental as typeof ctx.experimental & { automation: Automation };
   const read = (id: string, since: string | null = null) =>
     opened(store, (db) =>
-      db.query<Input, [string, string | null, string, string]>(inputs).all(id, since, waitName, proofName),
+      db
+        .query<Input, [string, string | null, string, string, string]>(inputs)
+        .all(id, since, waitName, proofName, timeName),
     );
 
-  const remove = async (id: string, park?: Park) => {
+  const alarms = (id: string) =>
+    opened(store, (db) => db.query<{ id: string; due: number | null }, [string, string]>(aimed).all(timeName, id));
+
+  const drop = (automationID: string) => experimental.automation.delete({ automationID }).catch(fail);
+
+  const sweep = async (id: string, keep?: string) => {
+    for (const alarm of alarms(id)) if (alarm.id !== keep) await drop(alarm.id);
+  };
+
+  const remove = async (id: string, park?: Park, keep?: string) => {
     if (!park) return;
     const { wake } = park;
     if (wake.kind === "blocked" && wake.request && wake.condition)
       receipts(store)?.abandon({ sessionID: id, at: park.at, condition: wake.condition }, wake.request);
-    const automationID =
-      park.wake.kind === "wait" && park.by === id ? park.wake.timer : activeProof(store, id, park.wake);
-    if (automationID) await experimental.automation.delete({ automationID }).catch(fail);
+    if (timed(wake)) return sweep(id, keep);
+    const automationID = wake.kind === "wait" && park.by === id ? wake.timer : activeProof(store, id, wake);
+    if (automationID) await drop(automationID);
+  };
+
+  const arm = async (session: Session, wake: Wake): Promise<Wake> => {
+    if (!timed(wake)) return wake;
+    const { id: timer } = await experimental.automation.create({
+      directory: session.location.directory,
+      name: timeName,
+      trigger: { type: "at", at: new Date(Math.ceil(wake.at)).toISOString() },
+      action: { type: "prompt", prompt, to: { session: session.id } },
+    });
+    return { ...wake, timer };
   };
 
   const stop = async (session: Session) => {
@@ -112,7 +149,16 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
       const { park, waitInput: anchor, lapsed, ...metadata } = session.metadata ?? {};
       await remove(session.id, current);
       await ctx.session.update({ sessionID: session.id, metadata });
-    } else if (!eligible(session)) await remove(session.id, current);
+    } else if (!eligible(session)) {
+      await remove(session.id, current);
+      if (current && timed(current.wake) && current.wake.timer) {
+        const { timer: _, ...wake } = current.wake;
+        await ctx.session.update({
+          sessionID: session.id,
+          metadata: { ...session.metadata, park: { ...current, wake } },
+        });
+      }
+    }
     return true;
   };
 
@@ -137,10 +183,11 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
       }
       await ctx.session.update({ sessionID, metadata, title });
     } catch (error) {
-      if (next?.wake.kind === "wait") await remove(sessionID, next);
+      const timer = timerOf(next);
+      if (timer && timer !== timerOf(previous)) await remove(sessionID, next, timerOf(previous)).catch(fail);
       throw error;
     }
-    await remove(sessionID, previous).catch(fail);
+    await remove(sessionID, previous, timerOf(next)).catch(fail);
   };
 
   const schedule = async (session: Session, draft: Draft, admission: Admission): Promise<Park> => {
@@ -161,15 +208,16 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
         typeof admission === "object"
           ? await accept(ctx, receipts(store), session, { by: draft.by, ...admission })
           : undefined;
-      const review = { accepted, resume: draft.resume };
+      const self = admission === "self";
+      const review = { accepted, resume: draft.resume, ...(self && { self, offering: session.time.busy }) };
       const ready = async () => (await available(ctx, store, session, review)) && read(session.id)[0]?.id === input?.id;
-      if (accepted && !(await ready()))
+      if ((accepted || self) && !(await ready()))
         throw new Error("session_park: leave active work, existing holds, open decisions and dismissals intact");
       const at = Math.max(draft.at, (previous?.at ?? 0) + 1);
       const park = {
         ...draft,
         at,
-        wake: await register(ctx, store, session.id, { wake, at }),
+        wake: await arm(session, await register(ctx, store, session.id, { wake, at })),
         checkpoint: `msg_park_${session.id}_${crypto.randomUUID()}`,
       };
       try {
@@ -298,13 +346,14 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
       )
     )
       return "New input queued. Wait for delivery before resuming.";
-    if (!park && latest && typeof parkReturn === "string" && latest.id !== anchor?.id) {
+    const real = pending.find(({ id, timer }) => id !== anchor?.id && !timer);
+    if (!park && real && latest && typeof parkReturn === "string") {
       await write(session, { ...rest, waitInput: { id: latest.id, notice: parkReturn } });
       return parkReturn;
     }
     if (!latest || latest.id === anchor?.id) return park ? line(park) : latest && anchor?.notice;
     const fresh = pending.filter(({ id }) => id !== anchor?.id);
-    if (park && park.wake.kind !== "wait" && park.checkpoint?.startsWith(`msg_park_${session.id}_`)) {
+    if (park && park.wake.kind !== "wait" && owned(session.id, park)) {
       const human = fresh.filter((input) => input.human).map((input) => input.seq);
       const source = human.length ? "user input" : allowed(session) && verified(store, session.id, park, fresh);
       if (source === settling) return settling;
@@ -335,5 +384,27 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
     return change.waitInput.notice;
   };
 
-  return { set, clear, context, stop };
+  const reconcile = async (id: string) => {
+    const session = await ctx.session.get({ sessionID: id });
+    const park = parked(session.metadata);
+    if (!park || !timed(park.wake) || !owned(id, park) || !eligible(session)) return sweep(id);
+    const { wake } = park;
+    if (wake.at <= Date.now()) return sweep(id, wake.timer);
+    const due = alarms(id).filter((alarm) => alarm.due === Math.ceil(wake.at));
+    const timer = (due.find((alarm) => alarm.id === wake.timer) ?? due[0])?.id;
+    if (timer && timer === wake.timer) return sweep(id, timer);
+    const armed = timer ? { ...wake, timer } : await arm(session, wake);
+    await write(session, { ...session.metadata, park: { ...park, wake: armed } });
+  };
+
+  const adopt = async (location: { directory: string; workspaceID?: string | null }, only?: string) => {
+    const rows = opened(store, (db) =>
+      db
+        .query<{ id: string }, [string, string | null, string, string | null]>(adoptable)
+        .all(location.directory, location.workspaceID ?? null, timeName, only ?? null),
+    );
+    await Promise.all(rows.map(({ id }) => serial(id, () => reconcile(id)).catch(fail)));
+  };
+
+  return { set, clear, context, stop, adopt };
 }

@@ -129,8 +129,9 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
     - If routine mail arrives during your own Workflow offer, wait for the decision before using tools.
     - To accept a direct handoff, load `park` and use `session_park` with `handoff` and `blocked`.
     - Leave session holds, release freezes and user decisions intact. A link or release grants no approval.
-  - For inferred holds, use `session_park` with `ask: true` on the affected session, even during a user turn.
-    - Propose the blocker or dependency, soak duration or QA device. Apply Cullyn’s explicit choice directly.
+  - Load `park` to park yourself without review on another root's result or a set time.
+  - Any other hold, or a park of another session, needs `session_park` with `ask: true`, even when Cullyn says park.
+    - Propose the blocker or dependency, soak duration or QA device. Apply a Park menu pick directly.
   - When the request is complete, follow **Finishing**.
 - **Standby** is only for an assigned Owner, PM or Maintainer between assignments, awaiting mail, PM work or its own watcher.
   - Require that assignment rooted at this session and its drive line confirming Drive is on.

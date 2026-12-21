@@ -1357,8 +1357,8 @@ type Park = {
 type Wake =
   | { kind: "manual" }
   | { kind: "wait"; at: number; timer: string; lapses: number }
-  | { kind: "time"; at: number } // ms epoch
-  | { kind: "soak"; at: number } // ms epoch
+  | { kind: "time"; at: number; timer?: string } // ms epoch; timer: alarm ID
+  | { kind: "soak"; at: number; timer?: string } // ms epoch; timer: alarm ID
   | { kind: "usage"; provider: string }
   | { kind: "council"; seats: string[] } // provider/model
   | { kind: "blocked"; on: string; condition?: string; request?: string }
@@ -1385,10 +1385,13 @@ The tool accepts `at` as an ISO string or epoch ms and stores it as ms.
 It rejects an unknown usage provider ID or one with no weekly window, a council seat that is not an available chat `provider/model` ref, a blank `dependency.on`, and a `blocked.on` that is not another existing top-level session or is flagged `REFUSALS`.
 Only top-level sessions can call it or be parked; it refuses closed, archived, and research sessions, and other sessions flagged `REFUSALS`.
 
-Use `ask: true` for any inferred hold, including a PM suggestion, named dependency, soak duration or QA device.
-Without `ask`, a deliberate park needs an explicit request in the caller’s current turn or an accepted handoff.
-`sessions/decision.ts` checks the latest input against the calling assistant message, the target and the request.
-It accepts direct instructions and Park menu choices, and rejects automation, proposal feedback, old prompts, mail and child results.
+Without `ask`, a root may park only itself, on `blocked` or on `time` or `soak` 1 minute to 366 days ahead.
+Cullyn wants to stay in the loop for any hold that another task or a clock will not clear.
+Every other kind, and any park of another session, needs `ask: true` or an accepted handoff, even when Cullyn types park.
+`sessions/decision.ts` also admits a Park menu pick on the caller's own session.
+It checks that Cullyn's own latest message, just before the calling assistant message, carries the pick with a matching kind.
+Only a pick the TUI or Lab menu sent with `metadata.parkMenu` counts; pasted picker text does not.
+Automation, peer prompts, proposal feedback, mail and child results never count.
 The agent must still verify that Cullyn chose the exact terms.
 The [quota recovery](#quota-recovery) path checks its own evidence separately.
 
@@ -1402,8 +1405,10 @@ The handoff must follow the last consumed handoff, user input, decision, release
 The target’s `metadata.parkHandoff` records the send time and assistant sequence.
 Clearing a deliberate park advances that cutoff so an earlier mail cannot restore it. Forks drop the cutoff.
 Another open Owner, PM or Maintainer addressed in the same or a later message, or an unanswered ask in either direction with another open peer, requires review.
-Proposals and accepted links share the quiet-tree, decision and workflow checks.
-They leave deliberate holds, dismissals, delayed workflows, Publish holds and unfinished goals alone.
+Proposals, self-parks and accepted links share the quiet-tree, decision and workflow checks.
+A self-park also fails after a dismissal, decline, Change, Double-check or Continue answer since Cullyn's last message.
+It fails while a chat-reply decision marked with `questions({ attention })` is unanswered.
+All three leave deliberate holds, dismissals, delayed workflows, Publish holds and unfinished goals alone.
 A ready `you` step in an active workflow is progress, not a pending decision, so it does not block a park.
 A park leaves the workflow's state unchanged.
 
@@ -1434,7 +1439,7 @@ New input, a new turn, a move or closure withdraws the offer without recording a
 Both clients reserve the form’s exact action values for picks. Plain `park` and `decline` are feedback.
 Unversioned offers keep their original **Confirm** and **Don’t park** buttons and edit rules.
 On those forms only, the terminal treats typed `park` and `decline` as picks and Lab rejects them as edits.
-Other legacy edits arrive as user prompts with `metadata.origin: "park"`.
+Other legacy edits arrive as synthetic `change` notices, like v2 Change feedback.
 
 The TUI and Lab menus call the `sessions` RPC's `park` method with `{ sessionID, kind, detail?, note?, at }` in the target location, where `at` is the submission time in epoch ms.
 `sessions/request.ts` checks the pick twice under the session writer and acts only if both checks agree:
@@ -1538,6 +1543,11 @@ Due rules by kind:
 - **check:** never due here; PM reviews the authorized read-only test and runs it through the guarded shell.
 
 A user message without `metadata.automation`, including `/regroup`, clears only that session's park.
+A `time` or `soak` park arms one native `Park time` alarm at `wake.at` in `sessions/wait.ts`.
+When the plugin verifies that alarm's delivery at or after `at` by its own clock, the park clears as "time reached" and the session gets a turn; `resume: false` leaves a session hold.
+An earlier Run now is ignored.
+On startup, reopen and unarchive, the plugin checks the host's alarm records: a park still ahead keeps or adopts its matching alarm or gets a new one, and the session's extra `Park time` alarms are deleted.
+It never re-arms an overdue park, which stays parked for PM.
 A fork drops `park` from the new session.
 Except on retraction, PM mails only after a successful clear receipt, with the evidence and next step.
 Release grants no approval and leaves release freezes intact.

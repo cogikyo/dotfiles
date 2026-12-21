@@ -1,7 +1,7 @@
 import { type DateTime, Predicate, Schema } from "effect";
 import { awaiting as publishing } from "../publish/server.ts";
 import { attention } from "../sessions/attention.ts";
-import { parked, waitAlarm, waitInput } from "../sessions/park.ts";
+import { parkAlarm, parked, waitInput } from "../sessions/park.ts";
 import { tag } from "../sessions/tags.ts";
 import { awaiting as proposing } from "../workflow/consent.ts";
 import { parse } from "../workflow/parse.ts";
@@ -248,10 +248,10 @@ function alarm(period: readonly Message[], session: Turn["session"]) {
   if (!inputs.length) return;
   if (
     waitInput(anchor) &&
-    inputs.some((message) => message.id === anchor.id && waitAlarm(message.metadata?.automation))
+    inputs.some((message) => message.id === anchor.id && parkAlarm(message.metadata?.automation))
   )
     return session.metadata?.lapsed ? "deadline" : undefined;
-  if (inputs.every((message) => waitAlarm(message.metadata?.automation))) return "stale";
+  if (inputs.every((message) => parkAlarm(message.metadata?.automation))) return "stale";
 }
 
 function work({ flow, lanes, hold }: Turn, jobs: readonly Background[], wait: boolean) {

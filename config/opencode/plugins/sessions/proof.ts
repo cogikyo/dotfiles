@@ -315,17 +315,26 @@ export function problem(file: string, id: string, park: Park) {
   if (!inFlight) return "proof recorded but handoff not received";
 }
 
+function answered(file: string, id: string, park: Park, inputs: Input[]) {
+  const box = current(file);
+  if (!box) return;
+  const reply = inputs.find((input) => {
+    const mail = input.completion && read(JSON.parse(input.completion));
+    return mail && mail.id === input.id && mail.to === id && proven(box, park, mail);
+  });
+  return reply && `completion mail ${reply.id}`;
+}
+
 export function verified(file: string, id: string, park: Park, inputs: Input[]) {
   const { wake } = park;
-  if (wake.kind === "blocked") {
-    const box = current(file);
-    if (!box) return;
-    const reply = inputs.find((input) => {
-      const mail = input.completion && read(JSON.parse(input.completion));
-      return mail && mail.id === input.id && mail.to === id && proven(box, park, mail);
-    });
-    return reply && `completion mail ${reply.id}`;
-  }
+  if (wake.kind === "blocked") return answered(file, id, park, inputs);
+  if (wake.kind === "dependency") return checked(file, id, park, inputs);
+  if (wake.kind === "time" || wake.kind === "soak")
+    return Date.now() >= wake.at && inputs.some((input) => input.timer === wake.timer) ? "time reached" : undefined;
+}
+
+function checked(file: string, id: string, park: Park, inputs: Input[]) {
+  const { wake } = park;
   if (wake.kind !== "dependency" || !wake.automation) return;
   const deliveries = inputs.filter((input) => input.timer === wake.automation);
   if (!deliveries.length) return;

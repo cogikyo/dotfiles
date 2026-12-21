@@ -1,7 +1,9 @@
 import { Form } from "@opencode/schema/form";
 import { Option, Schema } from "effect";
 import { opened } from "../mail/store.ts";
+import { humanInput } from "./hold.ts";
 import { Park, validReason, when } from "./park.ts";
+import { ahead } from "./terms.ts";
 
 const prompt = `
   WITH latest AS (
@@ -11,10 +13,8 @@ const prompt = `
         OR json_type(data, '$.metadata.instruction.paths') IS NOT 'array')))
     ORDER BY seq DESC LIMIT 1
   )
-  SELECT data ->> '$.text' AS text, data ->> '$.metadata.origin' AS origin
-  FROM latest WHERE type = 'user' AND id NOT GLOB 'msg_aut_*'
-    AND json_type(data, '$.metadata.automation') IS NULL AND json_type(data, '$.metadata.source') IS NULL
-    AND json_type(data, '$.metadata.replay') IS NULL
+  SELECT data ->> '$.text' AS text, json_type(data, '$.metadata.parkMenu') = 'true' AS menu
+  FROM latest WHERE ${humanInput("data", "lab")}
     AND (SELECT id FROM session_message WHERE session_id = ?1 AND type = 'assistant'
       AND seq > latest.seq ORDER BY seq DESC LIMIT 1) = ?2
     AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1)
@@ -24,73 +24,49 @@ const prompt = `
 
 export const picker = "Load the `park` skill and follow it. Park this session using these choices:\n";
 const pick = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ kind: Schema.String })));
-const change =
-  "Load the `park` skill. Review my edit. This does not confirm the original proposal. Use ask:true for revised terms unless I explicitly request a different park.\n";
-const changed = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ proposal: Schema.String, wake: Schema.String, edit: Schema.String })),
-);
 type Root = { id: string; title?: string };
 type Turn = { sessionID: string; messageID: string };
 
 function instruction(file: string, { sessionID, messageID }: Turn) {
   if (!messageID) return;
   return opened(file, (db) =>
-    db.query<{ text: string | null; origin: string | null }, [string, string]>(prompt).get(sessionID, messageID),
+    db.query<{ text: string | null; menu: number | null }, [string, string]>(prompt).get(sessionID, messageID),
   );
 }
 
 export function requestedClear(file: string, turn: Turn, target: Root) {
-  const row = instruction(file, turn);
-  if (!row?.text || (row.origin && row.origin !== "lab")) return false;
-  const name = /^(?:(?:can|could|would) you )?(?:please )?unpark\b\s*(.*?)[.!?]?$/iu.exec(row.text.trim())?.[1];
+  const text = instruction(file, turn)?.text?.trim();
+  if (!text) return false;
+  const name = /^(?:(?:can|could|would) you )?(?:please )?unpark\b\s*(.*?)[.!?]?$/iu.exec(text)?.[1];
   if (name === undefined) return false;
   if (turn.sessionID === target.id && /^(?:this(?: session| one)?|it|us|me)?$/iu.test(name)) return true;
   return [target.id, target.title].some((n) => n && name.toLowerCase() === n.toLowerCase());
 }
 
-export function requested(file: string, turn: Turn, target: Root, wake: Park["wake"]) {
-  const row = instruction(file, turn);
-  if (!row?.text || (row.origin && !["lab", "park"].includes(row.origin))) return false;
-  const text = row.text.trim();
-  const self = turn.sessionID === target.id;
-  if (row.origin === "park") {
-    if (!self || !text.startsWith(change)) return false;
-    const update = Option.getOrUndefined(changed(text.slice(change.length)));
-    return !!update && update.wake !== terms(wake) && direct(update.edit.trim(), self, target, wake);
-  }
-  if (text.startsWith(picker)) {
-    const choice = Option.getOrUndefined(pick(text.slice(picker.length)));
-    const kind = wake.kind === "qa" ? `qa-${wake.on}` : wake.kind;
-    return (
-      self &&
-      (choice?.kind === kind || choice?.kind === "custom" || (choice?.kind === "check" && wake.kind === "dependency"))
-    );
-  }
-  return direct(text, self, target, wake);
+const refusal =
+  "session_park: only a self-park on another session's result or a set time skips review; use ask:true for this hold.";
+
+function picked(row: ReturnType<typeof instruction>, wake: Park["wake"]) {
+  const text = row?.text;
+  if (!row?.menu || !text?.startsWith(picker)) return false;
+  const choice = Option.getOrUndefined(pick(text.slice(picker.length)))?.kind;
+  const kind = wake.kind === "qa" ? `qa-${wake.on}` : wake.kind;
+  return choice === kind || choice === "custom" || (choice === "check" && wake.kind === "dependency");
 }
 
-function direct(text: string, self: boolean, target: Root, wake: Park["wake"]) {
-  const request = /^(?:(?:can|could|would) you )?(?:please )?park\b\s*(.*)$/iu.exec(text)?.[1];
-  if (request === undefined) return false;
-  const name = self
-    ? (/^(?:this(?: session| one)?|it|us|me)\b/iu.exec(request)?.[0] ?? "")
-    : [target.id, target.title].find((n) => n && request.toLowerCase().startsWith(n.toLowerCase()));
-  if (name === undefined) return false;
-  const detail = request.slice(name.length).trim();
-  if (!detail || /^[.!?]$/u.test(detail)) return wake.kind === "manual";
-  if (wake.kind === "qa" && !detail.toLowerCase().includes(wake.on)) return false;
-  if (/^manually\b/iu.test(detail)) return wake.kind === "manual";
-  return /^(?:for|until|on|as|with|to|back|in)\b/iu.test(detail);
+export function admitted(file: string, turn: Turn, target: string, wake: Park["wake"]) {
+  if (turn.sessionID !== target) throw new Error(refusal);
+  const timed = wake.kind === "time" || wake.kind === "soak";
+  if (timed && !ahead(wake.at)) throw new Error("session_park: set a park time 1 minute to 366 days ahead.");
+  if (picked(instruction(file, turn), wake)) return "direct";
+  if (timed || wake.kind === "blocked") return "self";
+  throw new Error(refusal);
 }
 
 function terms(wake: Park["wake"]) {
   if (wake.kind === "qa") return `qa-${wake.on}`;
   if (wake.kind === "soak" || wake.kind === "time") return `${wake.kind} until ${new Date(wake.at).toISOString()}`;
   return wake.kind;
-}
-
-export function edit(info: Form.Info, wake: Park["wake"], text: string) {
-  return change + JSON.stringify({ proposal: info.fields[0].description, wake: terms(wake), edit: text });
 }
 
 const unsafe = /[\\/`$|;&<>]|\b(?:ses|frm|aut|msg)_[\w-]+|\p{Cc}/u;

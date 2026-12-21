@@ -56,7 +56,8 @@ export async function build(input: Ask, by: string, models: () => Promise<Catalo
       if (problem) throw new Error(`session_park: council seat "${seat}" is unusable: ${problem}`);
     }
   }
-  return { ...park, at: Date.now(), by };
+  const wake = "at" in settled ? { ...settled, at: Math.ceil(settled.at) } : settled;
+  return { ...park, wake, at: Date.now(), by };
 }
 
 function settle(wake: typeof Asked.Type): Exclude<Wake, { kind: "wait" }> | { kind: "wait"; at: number } {

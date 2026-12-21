@@ -5,6 +5,7 @@ import { Effect, Schema } from "effect";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { picker } from "./decision.ts";
 import { parked, waitName, type Park } from "./park.ts";
 import { propose } from "./roles.ts";
 import plugin from "./server.ts";
@@ -39,6 +40,9 @@ function fixture() {
     "CREATE TABLE session_message (session_id TEXT, id TEXT PRIMARY KEY, seq INTEGER, type TEXT, data TEXT, time_created INTEGER)",
   );
   db.run("CREATE TABLE session_inbox (session_id TEXT, id TEXT)");
+  db.run(
+    "CREATE TABLE automation (id TEXT, session_id TEXT, name TEXT, status TEXT, next_due_at INTEGER, action TEXT)",
+  );
   db.run(
     "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, metadata TEXT, time_busy INTEGER, time_idle INTEGER, workspace_id TEXT)",
   );
@@ -136,7 +140,7 @@ function fixture() {
     deliver,
     request: () => {
       db.run("UPDATE session_v2 SET time_busy = ? WHERE id = ?", [Date.now(), root]);
-      deliver("user", {}, "msg_request", "Park this session manually.");
+      deliver("user", { parkMenu: true }, "msg_request", `${picker}{"kind":"manual"}`);
       deliver("assistant", {}, "msg_call");
       return { messageID: "msg_call" };
     },

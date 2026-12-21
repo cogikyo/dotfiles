@@ -18,6 +18,8 @@ const span = new RegExp(
 );
 const date = /^(\d{4})-(\d{2})-(\d{2})(?:[t ](\d{2}):(\d{2}))?$/u;
 
+export const ahead = (at: number, now = Date.now()) => at >= now + MINUTE && at <= now + 366 * DAY;
+
 const picked: Partial<Record<Menu, string>> = {
   manual: "Manual",
   work: "Work",
@@ -46,7 +48,7 @@ export function terms(kind: Menu, detail: string | undefined, at: number, now = 
     case "time":
     case "soak": {
       const found = detail === undefined ? undefined : when(detail, at);
-      if (!found || found.at < now + MINUTE || found.at > now + 366 * DAY) return;
+      if (!found || !ahead(found.at, now)) return;
       return { wake: { kind, at: found.at }, exact: found.exact, why };
     }
     default:
@@ -66,7 +68,7 @@ export function when(text: string, base: number) {
   if (length) {
     const [, digits, word, unit] = length;
     const count = digits ? Number(digits) : word.startsWith("a") ? 1 : words.indexOf(word) + 1;
-    return { at: base + count * scale[unit[0]], exact: true };
+    return { at: Math.ceil(base + count * scale[unit[0]]), exact: true };
   }
   const found = date.exec(said);
   if (!found) return;
