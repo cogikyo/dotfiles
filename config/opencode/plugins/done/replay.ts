@@ -22,15 +22,17 @@ const input = /^views\/(?:[\w-]+\/)*[\w-]+(?:\.[\w-]+)*\.(?:go|css|templ)$/u;
 const generated = (file: string) => file === css || (input.test(file) && file.endsWith("_templ.go"));
 const oid = /^[0-9a-f]{40}$/u;
 const run = promisify(execFile);
-type Repo = { dir: string; signal: AbortSignal; git: Git; env: NodeJS.ProcessEnv };
+type Repo = { dir: string; signal: AbortSignal; git: Git; checkout: Git; env: NodeJS.ProcessEnv };
 type Commit = { hash: string; tree: string; parent: string; identity: string };
 type Tree = Map<string, string>;
 
+export class Incomplete extends Error {}
+
 function requireProof(ok: unknown): asserts ok {
-  if (!ok) throw new Error("Incomplete Git replay");
+  if (!ok) throw new Incomplete("Incomplete Git replay");
 }
 
-async function clean({ dir, git }: Repo, main: string, target: string) {
+async function clean({ dir, git, checkout }: Repo, main: string, target: string) {
   await Array.fromAsync([".git/index", ".git/objects", ".worktrees"], async (file) => {
     const name = `${main}/${file}`;
     requireProof((await realpath(name)) === name);
@@ -39,8 +41,10 @@ async function clean({ dir, git }: Repo, main: string, target: string) {
   await copyFile(`${main}/.git/index`, `${dir}/index`);
   const check = (...args: string[]) => git(dir, `--work-tree=${main}`, ...args);
   requireProof(!(await check("ls-files", "-v", "-z")).split("\0").some((line) => line && !line.startsWith("H ")));
-  const cache = main === dotfiles ? ["--exclude=**/__pycache__/*.pyc"] : [];
-  requireProof(!(await check("ls-files", "--others", "--exclude-standard", "--exclude=/.worktrees/", ...cache, "-z")));
+  const cache = main === lab ? [] : ["--exclude=**/__pycache__/*.pyc"];
+  const others = ["ls-files", "--others", "--exclude-standard", "--exclude=/.worktrees/", "-z"];
+  requireProof(!(await check(...others, ...cache)));
+  if (main !== lab && main !== dotfiles) requireProof(!(await checkout(main, ...others)));
   await Array.fromAsync([[], ["--cached"]], (args) =>
     check("diff-index", "--quiet", "--no-ext-diff", "--no-textconv", ...args, target, "--"),
   );
@@ -120,11 +124,13 @@ async function entriesOf({ git, dir }: Repo, hash: string, main: string) {
     const match = /^(100644|100755|120000) blob ([0-9a-f]{40}) +\d+\t([\w@.,/-]+)$/u.exec(entry);
     requireProof(match);
     const [, mode, id, file] = match;
-    if (main !== dotfiles) requireProof(mode !== "120000" && !file.includes(","));
+    if (main === lab) {
+      requireProof(mode !== "120000" && !file.includes(","));
+      if (/^views\/.*\.(?:go|css|templ)$/u.test(file)) requireProof(input.test(file));
+    }
     requireProof(
       !result.has(file) && !file.split("/").some((part) => ["", ".", "..", ".gitattributes"].includes(part)),
     );
-    if (/^views\/.*\.(?:go|css|templ)$/u.test(file)) requireProof(input.test(file));
     result.set(file, `${mode} ${id}`);
   }
   return result;
@@ -132,6 +138,8 @@ async function entriesOf({ git, dir }: Repo, hash: string, main: string) {
 
 async function merge({ git, dir }: Repo, old: Commit, current: Commit) {
   const args = [
+    "-c",
+    "merge.conflictStyle=diff3",
     "merge-tree",
     "--write-tree",
     "-z",
@@ -154,12 +162,17 @@ async function merge({ git, dir }: Repo, old: Commit, current: Commit) {
   }
 }
 
-async function compare(repo: Repo, old: Commit, current: Commit, main: string) {
+async function compare(
+  repo: Repo,
+  old: Commit,
+  current: Commit,
+  { main, witnessed }: { main: string; witnessed?: true },
+) {
   const { hash, conflicts } = await merge(repo, old, current);
-  if (main === dotfiles) {
+  if (witnessed) {
     if (!conflicts.length) return;
     requireProof(conflicts.length === 1 && conflicts[0] === proofFile);
-  } else requireProof(conflicts.every(generated));
+  } else if (main === dotfiles) requireProof(!conflicts.includes(proofFile));
   const [base, original, onto, landed, replay] = await Array.fromAsync(
     [old.parent, old.hash, current.parent, current.hash, hash],
     (rev) => entriesOf(repo, rev, main),
@@ -172,28 +185,67 @@ async function compare(repo: Repo, old: Commit, current: Commit, main: string) {
     landed.has(file) &&
     original.get(file)?.slice(7) !== base.get(file)?.slice(7) &&
     landed.get(file)?.slice(7) !== onto.get(file)?.slice(7);
-  for (const file of conflicts) {
+  const outputs = main === lab ? conflicts.filter(generated) : [];
+  await Array.fromAsync(conflicts, async (file) => {
     requireProof([base, original, onto, landed, replay].every((side) => side.get(file)?.startsWith("100644 ")));
     requireProof(changed(file) && base.get(file) !== onto.get(file));
-    if (main === lab && file !== css) requireProof(changed(file.replace(/_templ\.go$/u, ".templ")));
-  }
-  if (main === dotfiles) await substitutions(repo, [base, original, onto, landed]);
-  else requireProof([...original.keys()].some((file) => input.test(file) && !generated(file) && changed(file)));
-  return { original, landed, conflicts };
+    if (!outputs.includes(file))
+      await reconstruct(repo, [base, original, onto, landed], file, witnessed ? undefined : replay);
+    else if (file !== css) requireProof(changed(file.replace(/_templ\.go$/u, ".templ")));
+  });
+  if (outputs.length)
+    requireProof([...original.keys()].some((file) => input.test(file) && !generated(file) && changed(file)));
+  return { original, landed, outputs };
 }
 
-async function substitutions(repo: Repo, sides: Tree[]) {
+function readLines(blob: Buffer) {
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(blob);
+  requireProof(!text.includes("\0") && text.endsWith("\n"));
+  return text.split("\n");
+}
+
+function uniqueBlock(source: string[], block: string[]) {
+  const start = source.indexOf(block[0]);
+  requireProof(block.length <= 16 && block[0]?.trim() && start >= 0 && start === source.lastIndexOf(block[0]));
+  requireProof(block.every((line, i) => source[start + i] === line));
+}
+
+function preserves(before: string[], after: string[]) {
+  let matched = 0;
+  for (const line of after) if (line === before[matched]) matched++;
+  return matched === before.length;
+}
+
+function insertions(base: string[], original: string[], onto: string[], merged: string[]) {
+  const extra = onto.length - base.length;
+  requireProof(extra > 0 && extra <= 16 && preserves(base, onto));
+  const marker = /^(?:<{7}|\|{7}|={7}|>{7})/u;
+  requireProof([base, original, onto].every((side) => !side.some((line) => marker.test(line))));
+  const marks = merged.flatMap((line, i) => (marker.test(line) ? [i] : []));
+  const [start, ancestor, divider, end] = marks;
+  requireProof(marks.length === 4 && divider === ancestor + 1);
+  requireProof(merged[ancestor].startsWith("||||||| ") && merged[divider] === "=======");
+  requireProof(!base.includes(merged[start + 1]) && !original.includes(merged[start + 1]));
+  uniqueBlock(onto, merged.slice(start + 1, ancestor));
+  uniqueBlock(original, merged.slice(divider + 1, end));
+  const rebuilt = merged.filter((_, i) => !marks.includes(i));
+  requireProof(rebuilt.length === original.length + extra && preserves(original, rebuilt));
+  return rebuilt.join("\n");
+}
+
+async function reconstruct(repo: Repo, sides: Tree[], file: string, replay?: Tree) {
   const blobs = await batch(
     repo,
     "blob",
-    sides.map((side) => side.get(proofFile)!.slice(7)),
+    sides.map((side) => side.get(file)!.slice(7)),
   );
-  const [base, original, onto] = blobs.slice(0, 3).map((blob) => {
-    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(blob);
-    requireProof(!text.includes("\0") && text.endsWith("\n"));
-    return text.split("\n");
-  });
-  requireProof(base.length === onto.length);
+  const [base, original, onto] = blobs.slice(0, 3).map(readLines);
+  if (base.length !== onto.length) {
+    requireProof(replay);
+    const [merged] = await batch(repo, "blob", [replay.get(file)!.slice(7)]);
+    requireProof(blobs[3].equals(Buffer.from(insertions(base, original, onto, readLines(merged)))));
+    return;
+  }
   const edits = new Map<string, string>();
   for (const [i, from] of base.entries()) {
     const to = onto[i];
@@ -224,8 +276,9 @@ export async function resolved(
   const stopped = await pairs(repo, witnessed.at(-1)!.from, target, onto);
   requireProof(stopped[0].old.parent === base && stopped.length <= commits.length);
   const resolutions = new Map<string, Commit>();
+  const proof = { main: dotfiles, witnessed: true } as const;
   await Array.fromAsync(stopped, async ({ old, current }) => {
-    if (!(await compare(repo, old, current, dotfiles))) return;
+    if (!(await compare(repo, old, current, proof))) return;
     const stop = witnessed[resolutions.size];
     requireProof(stop?.from === old.hash && stop.to === current.hash);
     resolutions.set(current.hash, old);
@@ -239,7 +292,7 @@ export async function resolved(
     requireProof(chain.length <= commits.length && tip.startsWith(commits[chain.length - 1]));
     await Array.fromAsync(chain, async ({ old, current }, i) => {
       if (old.hash.startsWith(commits[i])) recorded.delete(commits[i]);
-      const conflict = await compare(repo, old, current, dotfiles);
+      const conflict = await compare(repo, old, current, proof);
       const prior = resolutions.get(current.hash);
       requireProof(Boolean(conflict) === Boolean(prior));
       if (prior && old.hash !== prior.hash) requireProof(!(await merge(repo, old, prior)).conflicts.length);
@@ -426,19 +479,24 @@ export class Replays {
     await regenerate(repo, files, conflicts, binary);
   }
 
-  async verify(repo: Repo, { target, tip }: { target: string; tip: string }, removed: () => Promise<boolean>) {
+  async verify(
+    repo: Repo,
+    { main, target, tip }: { main: string; target: string; tip: string },
+    removed: () => Promise<boolean>,
+  ) {
     if (!(await removed())) return false;
-    await clean(repo, lab, target);
+    await clean(repo, main, target);
     const chain = await pairs(repo, tip, target);
-    const rebuilt = await Array.fromAsync(chain, async ({ old, current }) => {
-      const result = await compare(repo, old, current, lab);
-      if (!result) return false;
-      const { original, landed, conflicts } = result;
-      await this.snapshot(repo, old.hash, original, conflicts);
-      await this.snapshot(repo, current.hash, landed, conflicts);
-      return true;
+    await Array.fromAsync(chain, async ({ old, current }) => {
+      const result = await compare(repo, old, current, { main });
+      if (!result) return;
+      const { original, landed, outputs } = result;
+      if (outputs.length) {
+        await this.snapshot(repo, old.hash, original, outputs);
+        await this.snapshot(repo, current.hash, landed, outputs);
+      }
     });
-    await clean(repo, lab, target);
-    return rebuilt.some(Boolean) && removed();
+    await clean(repo, main, target);
+    return removed();
   }
 }

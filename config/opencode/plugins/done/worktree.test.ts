@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { advance, committed, creation, observe, remove, type Checkout } from "./worktree.ts";
+import { Replays } from "./replay.ts";
+import { advance, committed, creation, observe, remove, verifyLanding, type Checkout } from "./worktree.ts";
 
 const signal = new AbortController().signal;
 let root: string;
@@ -63,6 +64,25 @@ test("verified landed work removes only the owned checkout and named local branc
   expect(existsSync(dir)).toBe(false);
   expect(git(main, "branch", "--list", "feature")).toBe("");
   expect(git(main, "rev-parse", "HEAD")).toBe(tree.tip);
+});
+
+test("a rebased edit keeps the unique upstream substitution on the adjacent line", async () => {
+  const save = (cwd: string, text: string, ...args: string[]) => {
+    writeFileSync(`${cwd}/file`, text);
+    git(cwd, "add", "file");
+    git(cwd, "commit", ...args);
+  };
+  git(main, "branch", "-m", "master");
+  save(main, "title\nmail\n", "-m", "base");
+  git(dir, "merge", "--ff-only", "master");
+  save(dir, "rename\nmail\n", "-m", "work");
+  const tip = git(dir, "rev-parse", "HEAD");
+  save(main, "title\nfield\n", "-m", "upstream");
+  save(main, "rename\nfield\n", "-C", tip);
+  git(main, "worktree", "remove", dir);
+  git(main, "branch", "-D", "feature");
+  const replay = { proofs: new Replays(new Set()), removed: async () => !existsSync(dir) };
+  await verifyLanding(signal, main, "refs/heads/master", { tips: [tip], replay });
 });
 
 test("fetches origin and refuses a locally landed tip absent upstream", async () => {

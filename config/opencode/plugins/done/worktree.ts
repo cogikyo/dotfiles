@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { Schema } from "effect";
-import { dotfiles, lab, type Rebase, type Replays, resolved } from "./replay.ts";
+import { dotfiles, Incomplete, lab, type Rebase, type Replays, resolved } from "./replay.ts";
 
 const name = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const oid = /^[0-9a-f]{40}$/u;
@@ -203,6 +203,7 @@ async function integrated(signal: AbortSignal, dir: string, target: string, land
   });
   const isolated = context.git;
   const tmp = await mkdtemp(path.join(tmpdir(), "done-merge-"));
+  const repo = { ...context, dir: tmp, checkout: git };
   try {
     await isolated(
       tmp,
@@ -228,8 +229,13 @@ async function integrated(signal: AbortSignal, dir: string, target: string, land
       const matches = log.split("\n").filter((line) => line.startsWith("="));
       const ancestors = await Array.fromAsync(matches, (line) => unchanged(isolated, tmp, line.slice(1), change));
       if (ancestors.some(Boolean)) return true;
-      if (!replay || dir !== lab || change.base || objects !== `${lab}/.git/objects` || format !== "sha1") return false;
-      return replay.proofs.verify({ ...context, dir: tmp }, { target, tip }, replay.removed);
+      if (!replay || replay.rebase || objects !== `${dir}/.git/objects` || format !== "sha1") return false;
+      try {
+        return await replay.proofs.verify(repo, { main: dir, target, tip }, replay.removed);
+      } catch (error) {
+        if (dir !== lab && error instanceof Incomplete) return false;
+        throw error;
+      }
     });
     if (merged.every(Boolean)) return true;
     if (
@@ -240,7 +246,7 @@ async function integrated(signal: AbortSignal, dir: string, target: string, land
       format !== "sha1"
     )
       return false;
-    return await resolved({ ...context, dir: tmp }, { target, tips }, replay.rebase, replay.removed);
+    return await resolved(repo, { target, tips }, replay.rebase, replay.removed);
   } finally {
     await rm(tmp, { force: true, recursive: true });
   }
@@ -254,7 +260,7 @@ export async function verifyLanding(signal: AbortSignal, dir: string, ref: strin
       throw new Error(`Verify ${ref} exists in ${dir} and refresh the ref if necessary.`);
     });
   const target = await resolve();
-  const replay = ref === "refs/heads/master" || ref === "refs/remotes/origin/master" ? landing.replay : undefined;
+  const replay = /^refs\/(?:heads|remotes\/origin)\/(?:main|master)$/u.test(ref) ? landing.replay : undefined;
   const proved = await integrated(signal, dir, target, { ...landing, replay }).catch(() => {
     throw new Error(`Git could not compare ${revisions[0]} to ${ref} in ${dir}. Check the commit objects and history.`);
   });

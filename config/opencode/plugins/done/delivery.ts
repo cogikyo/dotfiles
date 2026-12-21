@@ -261,7 +261,7 @@ async function replaced(git: Git, main: string, current: Saved, successor?: Save
 
 async function lineage(git: Git, main: string, work: Work, changesets: Revision[]) {
   const tips = new Set<string>();
-  if (work.receipt) tips.add(work.receipt.tip);
+  if (work.receipt && work.receipt.tip !== work.receipt.base) tips.add(work.receipt.tip);
   const saves: Saved[] = [];
   let stopped: Saved | undefined;
   for (const event of work.commits.toSorted((a, b) => a.row.finished - b.row.finished)) {
@@ -367,9 +367,8 @@ function replayFor(git: Git, work: Work, target: Awaited<ReturnType<typeof desti
   const { main, refs, branch } = target;
   const { source, dir, receipt } = work;
   if (dir !== main || path.dirname(source) !== `${main}/.worktrees`) return;
-  if (branch !== "master" || !refs.includes("refs/remotes/origin/master")) return;
+  if ((branch !== "master" && branch !== "main") || !refs.includes(`refs/remotes/origin/${branch}`)) return;
   const rebase = main === dotfiles ? resolutions(work) : undefined;
-  if (main !== lab && !rebase) return;
   const branches = [path.basename(source), ...work.commits.flatMap((event) => event.branch ?? [])];
   if (receipt) branches.push(receipt.branch);
   const removed = async () => {
@@ -470,6 +469,8 @@ async function verify(signal: AbortSignal, work: Work, proofs: Replays, scope: S
   const { main, refs, branch, list } = target;
   if (receipt && (receipt.main !== main || receipt.target !== branch))
     throw new Error(`Restore ${receipt.main} to ${receipt.target}.`);
+  if (receipt && receipt.tip === receipt.base)
+    await Promise.all(refs.map((ref) => verifyLanding(signal, main, ref, { tips: [receipt.base] })));
   const prefixes = new Set(work.commits.filter(({ kind }) => kind !== "conflict").map(({ prefix }) => prefix));
   const changesets = await readCommits(git, main, prefixes);
   const revisions = await lineage(git, main, work, changesets);
