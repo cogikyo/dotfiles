@@ -536,7 +536,7 @@ const decisions = Effect.fn("done.decisions")(function* ({ ctx, file, session }:
   const sessionID = session.id;
   if (frozen(file, session))
     return yield* wait(
-      "A resume:false park holds this session until Cullyn's input or Run this version. Bring the next step to him first.",
+      "A resume:false park holds this session until Cullyn's input, Run this, or Drive this. Bring the next step to him first.",
     );
   const hold = opened(file, (db) =>
     db

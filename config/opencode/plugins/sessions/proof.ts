@@ -361,6 +361,6 @@ export function returned(park: Park, source: string) {
   return `Park cleared by ${source}: ${handoff(park)}. Check new input, evidence and standing holds first. This grants no approval and lifts no release freeze. ${
     park.resume
       ? "Resume only the approved next step if still applicable."
-      : "Bring next back to Cullyn; do not start it without approval. Workflow steps stay held until his input or Run this version."
+      : "Bring next back to Cullyn; do not start it without approval. Workflow steps stay held until his input, Run this, or Drive this."
   }`;
 }

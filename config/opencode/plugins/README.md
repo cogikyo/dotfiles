@@ -1565,11 +1565,11 @@ A park with `resume: false` is a **session hold**, the only way to freeze a work
 While a hold applies, `subagent` admission and step links refuse `step` launches, and automatic revive stays off.
 The [Ask check](#idle-check) drops only its ready and `you` step nudges; workflow status still shows progress, and real requests still count.
 One-shot children still launch.
-The hold outlasts the clear until Cullyn's next own input or an approved **Run this version**.
+The hold outlasts the clear until Cullyn's next own input or an approved **Run this** or **Drive this**.
 His input includes a message, a card he answers and a real Publish approval or change.
 Mail, automation, dismissals, **Not now**, restarts, `sessionOrigin` peer prompts and incidental wakes do not end it.
 Scope-specific holds and authorizations stay as they were, and a wake or clear alone grants nothing.
-The session acts within the actual scope of Cullyn's instruction, answer or Run, asks under **Asking** only about a `next` that is still unapproved, and respects his decisions and deferrals.
+The session acts within the actual scope of Cullyn's instruction, answer, **Run this**, or **Drive this**, asks under **Asking** only about a `next` that is still unapproved, and respects his decisions and deferrals.
 
 Open and Recent sort sessions without a tag state into groups; the first match wins:
 
@@ -2013,7 +2013,7 @@ Each non-run action grants no execution:
   - In the TUI, `workflow/tui.ts` opens an optional reason prompt on `delay:<id>`; Enter empty delays without a reason, typed text sends the compact JSON payload, and Esc returns to the form.
 - **Dismiss** or Esc leaves the review pending in **Waiting**.
   - An older client can submit `dismiss:<id>` to end the review without waking the root. Unmarked host cancellation is not that answer.
-- Custom answers and Lab seat edits request changes (`revise`) and wake the root to propose the full replacement for a fresh Run.
+- Custom answers and Lab seat edits request changes (`revise`) and wake the root to propose the full replacement for a fresh **Run this** or **Drive this**.
 
 `workflow/consent.ts` saves the latest review in plugin KV `review/<root>` before exposing the form.
 The review is separate from approved progress. `workflow({})` shows its status even when no workflow is stored.
