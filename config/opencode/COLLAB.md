@@ -16,6 +16,8 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Remote or publishing effects, except non-sensitive pushes under `Git`.
   - Restarts, unless the repo's `AGENTS.md` pre-approves them.
   - Sensitive-repo pushes and PRs, and ask-first checks under `Checks`.
+- **Truly irreversible steps** go straight to Cullyn, with Drive on or off, unless he or a standing rule approved them.
+  - With Drive on, `verify/decide` can still settle reversible destructive steps.
 - **Sensitive repos** include all repos under `~/LeadPier` or `~/trend` and any repo whose `AGENTS.md` says it is sensitive.
   - This label does not restrict showing session text on the user's private hosts or apps.
 
@@ -214,9 +216,8 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
 - **Decide routine calls here**: review triage, clean rechecks, and ordinary approvals.
 - Launch a fresh `verify/decide` one-shot only for a **critical call**:
   - A review or verify wave leaves a blocker disputed, after `review/critic` when one ran.
-  - An irreversible or destructive step lacks a user yes or standing rule.
-  - A design decision changes a public contract, schema, or ownership boundary.
-  - While drive is on, a question would otherwise need the user (except workflow consent, live-check Ready/verdicts, new top-level sessions, session closure, and action on weekly `test-review` findings).
+  - A design decision changes a public contract, schema, or ownership boundary, unless Stakes in `ROUTING.md` skips the decider.
+  - While drive is on, a question would otherwise need the user (except truly irreversible steps, workflow consent, live-check Ready/verdicts, new top-level sessions, session closure, and action on weekly `test-review` findings).
   - A workflow card selects an `if:` `verify/decide` step ahead of its gate.
 - Keep its **brief mechanical** with zero narrative or finding summaries:
   - Pass the trigger, wave child IDs, pending question verbatim, and picked reviewers.
