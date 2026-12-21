@@ -9,6 +9,7 @@ import { dotfiles, lab, type Rebase, type Replays, resolved } from "./replay.ts"
 
 const name = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const oid = /^[0-9a-f]{40}$/u;
+const tree = /^\/[\w./-]+$/u;
 const add = /^git worktree add -b ([A-Za-z0-9][\w.-]*) -- (\/[\w./-]+) ([0-9a-f]{40})$/u;
 const commit = /^git commit -F - <<'EOF'\n(?:(?!EOF\n)[^\n]*\n)+EOF\n?$/u;
 const run = promisify(execFile);
@@ -29,6 +30,14 @@ export const Checkout = Schema.Struct({
   tip: Schema.String.check(Schema.isPattern(oid)),
 });
 export type Checkout = typeof Checkout.Type;
+
+export function trackable(branch: string, dir: string) {
+  if (!name.test(branch) || !name.test(path.basename(dir))) return false;
+  const parent = path.dirname(dir);
+  if (path.basename(parent) !== ".worktrees") return false;
+  if (path.isAbsolute(dir)) return tree.test(dir) && path.dirname(parent) !== "/";
+  return tree.test(`/${dir}`);
+}
 
 export function creation(command: string, main: string): Creation | undefined {
   const match = add.exec(command);

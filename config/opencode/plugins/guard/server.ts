@@ -2,10 +2,12 @@ import { Plugin } from "@opencode/plugin/effect";
 import type { Permission } from "@opencode/schema/permission";
 import { Tool } from "@opencode/schema/tool";
 import { Effect, Option, Schema } from "effect";
+import { lstatSync } from "node:fs";
 import path from "node:path";
+import { creation, trackable } from "../done/worktree.ts";
 import { check, fetchPublic, formats, type Request } from "./fetch.ts";
 import { screen, temp } from "./paths.ts";
-import { publicWeb, redeemReason, redeemRequest } from "./policy.ts";
+import { publicWeb, redeemReason, redeemRequest, type WorktreeAdd } from "./policy.ts";
 import { finished, guard } from "./release.ts";
 import { review, text } from "./review.ts";
 
@@ -15,6 +17,26 @@ const fetches = new WeakSet<object>();
 const searchLimit = 100;
 const searchRounds = 3;
 const searchBudget = 30_000;
+const checkoutHint =
+  "Done only tracks new `.worktrees/` checkouts from a standalone foreground `shell` call. Retry without asking the user: verify the approved repo's main checkout (`git worktree list --porcelain`), set `workdir` to it, run `git worktree add -b <branch> -- <absolute-path> <full-base-OID>` alone in foreground, and run checks in a separate shell call.";
+
+function checkoutProblem(command: string, input: Record<string, unknown>, worktrees: WorktreeAdd[], directory: string) {
+  if (!worktrees.some(({ branch, dir }) => trackable(branch, dir))) return undefined;
+  const workdir = typeof input.workdir === "string" ? input.workdir : directory;
+  const foreground = !input.background && !input.persistent;
+  const matched = foreground ? creation(command, workdir) : undefined;
+  if (
+    matched &&
+    matched.main === path.normalize(matched.main) &&
+    matched.dir === path.normalize(matched.dir) &&
+    !matched.main.endsWith("/") &&
+    !matched.dir.endsWith("/") &&
+    lstatSync(path.join(matched.main, ".git"), { throwIfNoEntry: false })?.isDirectory()
+  ) {
+    return undefined;
+  }
+  return checkoutHint;
+}
 
 const FetchInput = Schema.Struct({
   url: Schema.String.annotate({ description: "Public HTTP or HTTPS URL on the default port" }),
@@ -142,11 +164,8 @@ export default Plugin.define({
   id: "guard",
   effect: (ctx) =>
     Effect.gen(function* () {
-      const directory = (sessionID: Parameters<typeof ctx.session.get>[0]["sessionID"]) =>
-        ctx.session.get({ sessionID }).pipe(
-          Effect.map((session) => session.location.directory as string),
-          Effect.orDie,
-        );
+      const session = (sessionID: Parameters<typeof ctx.session.get>[0]["sessionID"]) =>
+        ctx.session.get({ sessionID }).pipe(Effect.orDie);
 
       const assert = (ctx.permission as unknown as { assert?: Assert }).assert;
 
@@ -231,13 +250,13 @@ export default Plugin.define({
 
       yield* ctx.tool.hook("execute.before", (event) =>
         Effect.gen(function* () {
-          const base = yield* directory(event.sessionID);
+          const owner = yield* session(event.sessionID);
           const result = yield* Effect.promise(() =>
             review({
               tool: event.tool,
               input: event.input,
               agent: event.agent,
-              directory: base,
+              directory: owner.location.directory,
             }),
           );
           if ("problem" in result) return yield* new Tool.Error({ message: result.problem });
@@ -245,6 +264,15 @@ export default Plugin.define({
           if (event.tool !== "shell") return;
           const command = text(event.input, "command");
           if (!command) return;
+          if (result.worktrees?.length && !owner.parentID && !owner.location.workspaceID) {
+            const problem = checkoutProblem(
+              command,
+              event.input as Record<string, unknown>,
+              result.worktrees,
+              owner.location.directory,
+            );
+            if (problem) return yield* new Tool.Error({ message: problem });
+          }
           if (result.merges?.length) {
             const problem = yield* guard(event, result.merges, command, !!ctx.location.workspaceID);
             if (problem) return yield* new Tool.Error({ message: problem });
