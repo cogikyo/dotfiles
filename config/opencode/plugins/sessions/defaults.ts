@@ -1,6 +1,6 @@
 import type { Plugin } from "@opencode/plugin";
 import { candidate, format, type Ref } from "../lanes/pick.ts";
-import { active, type Assignment, kind, onDefault, provider, roles } from "./roles.ts";
+import { active, type Assignment, defaultModel, kind, onDefault, provider } from "./roles.ts";
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
 
@@ -38,11 +38,12 @@ export async function applyDefault(ctx: Plugin.Context, session: Session) {
   if (!role) return;
   const fallback = session.metadata?.roleModel;
   const current = selected(session);
-  if (onDefault(role, session.model) || (fallback !== undefined && fallback !== current))
+  const target = defaultModel(role);
+  if (onDefault(target, session.model) || (fallback !== undefined && fallback !== current))
     return record(ctx, session, true);
 
   const { data } = await ctx.model.list({ types: ["chat"] });
-  const { open } = await candidate(data, roles[role].model, "root");
+  const { open } = await candidate(data, target, "root");
   if (!open && fallback !== undefined) return;
 
   const sessionID = session.id;

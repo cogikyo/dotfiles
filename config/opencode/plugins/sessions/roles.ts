@@ -1,10 +1,13 @@
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
 import { Option, Schema } from "effect";
 import { claudeAccounts } from "../anthropic/accounts.ts";
 import { RootID } from "../drive/rpc.ts";
 import type { Ref } from "../lanes/pick.ts";
 import { MAX_CHARS, MAX_WORDS, titleCase, tokens } from "../retitle/case.ts";
 import { pinned } from "../retitle/rpc.ts";
-import { astra, pool } from "./picks.ts";
+import { astra, opus, picks, pool } from "./picks.ts";
 import { split, tag } from "./tags.ts";
 
 const Scope = Schema.String.check(
@@ -30,7 +33,7 @@ export const roles = {
   },
   coordinator: {
     label: "PM",
-    model: { ...astra, variant: "high" },
+    model: opus,
     icon: "\u{f066c}",
     lifetime: "milestone",
     behavior: "Checkpoint at pauses and hand off at completion.",
@@ -73,13 +76,42 @@ export function casing(plain: string, assignment?: Assignment) {
   return pinned(plain) ? tokens(plain).join(" ") : titleCase(plain);
 }
 
+export type RoleDefault = (typeof picks)[number];
+
+const picksByName = new Map<string, RoleDefault>(picks.map((pick) => [pick.label.toLowerCase(), pick]));
+const claude = new Set<string>(Object.values(claudeAccounts).map((account) => account.id));
+const decodeOverrides = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
+
+function overridesFile() {
+  return path.join(
+    process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"),
+    "opencode",
+    "role-defaults.json",
+  );
+}
+
+export function defaultModel(role: Role): RoleDefault {
+  let raw: string;
+  try {
+    raw = readFileSync(overridesFile(), "utf8");
+  } catch {
+    return roles[role].model;
+  }
+  const overrides = Option.getOrUndefined(decodeOverrides(raw));
+  const choice = overrides && Object.hasOwn(overrides, role) ? overrides[role] : undefined;
+  return (typeof choice === "string" ? picksByName.get(choice) : undefined) ?? roles[role].model;
+}
+
 export function provider(id: string) {
   return Object.values(claudeAccounts).some((account) => account.main && account.id === id) ? pool : id;
 }
 
-export function onDefault(role: Role, model?: Ref) {
-  const { providerID, modelID, variant } = roles[role].model;
-  return model?.id === modelID && model.variant === variant && provider(model.providerID) === providerID;
+export function onDefault(target: Role | RoleDefault, model?: Ref) {
+  const { providerID, modelID, variant } = typeof target === "string" ? defaultModel(target) : target;
+  if (!model || model.id !== modelID || model.variant !== variant) return false;
+  return providerID === pool
+    ? model.providerID === pool || claude.has(model.providerID)
+    : model.providerID === providerID;
 }
 
 type Session = {

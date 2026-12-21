@@ -1129,8 +1129,13 @@ Editing only the scope, assigning a Contributor, or clearing a role never change
 Clearing a role keeps the title.
 If Drive cannot be confirmed after the role saves, check its state before toggling it.
 
-Changing roles with `/role` or `session_role` sets the model and effort: Astra `high` for PMs and Astra `xhigh` for Owners, Contributors and Maintainers.
-Existing role sessions get their first check at the next prompt or idle inbox input.
+Changing roles with `/role` or `session_role` sets the model and effort: Opus `xhigh` for PMs and Astra `xhigh` for Owners, Contributors and Maintainers.
+Optional `${XDG_STATE_HOME:-~/.local/state}/opencode/role-defaults.json` overrides those baselines live without a reload.
+It holds a partial JSON object mapping role keys (`owner`, `coordinator`, `task`, `ongoing`) to pick names from `sessions/picks.ts` (`astra`, `neon`, `opus`), deriving the model, effort, and pool from those picks.
+A missing, unreadable, malformed, or non-object file falls back to the static defaults, and unknown keys or invalid values are ignored per role without failing the session.
+
+Existing unsettled role sessions get their first check at the next prompt or idle inbox input, while settled sessions keep their current model even if role defaults change.
+Automatic role routing and quota recovery exclude Anthropic Trend, but manually selected Trend Opus `xhigh` still counts as using the Opus default.
 The plugin skips pinned sessions (`metadata.pinned: true`) and waits for a capped default to reopen.
 Scope edits leave the model alone, and later model or effort changes from Ctrl+M, Lab, or `session_model` stick.
 
@@ -2007,7 +2012,7 @@ It grants no permissions.
 An automation wake keeps the assigned root's mode.
 Children, `ses_aut_` sessions, inherited fork assignments, and closed, archived, or research sessions get none.
 Titles do not assign modes.
-Reassignment, clearing the role, and edits to the mode file take effect on the next request, even while Claude keeps the model block warm.
+Reassignment, clearing the role, and edits to the mode file or `role-defaults.json` take effect on the next request, even while Claude keeps the model block warm.
 
 The plugin records the files each session last sent as a list of labels in plugin KV `sent/<sessionID>`.
 Model labels are `collab/<family>.md`.

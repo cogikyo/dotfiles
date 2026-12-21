@@ -2,7 +2,7 @@ import { Record as Records } from "effect";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Ref } from "../lanes/pick.ts";
-import { type Assignment, kind, onDefault, type Role, roles, scopeNote } from "../sessions/roles.ts";
+import { type Assignment, defaultModel, kind, onDefault, type Role, roles, scopeNote } from "../sessions/roles.ts";
 
 export const dir = path.resolve(import.meta.dirname, "..", "..", "collab");
 
@@ -44,8 +44,9 @@ export function mode(assignment: Assignment, root = dir, current?: Ref) {
   const text = read(modeFile(label, root))?.trim();
   if (!text) return;
   const assigned = assignment.role === "contributor" ? `Your role: ${roles[role].label}. ` : "";
-  const { label: name, modelID, variant } = roles[role].model;
-  const status = !current ? "" : onDefault(role, current) ? " In use." : " Current model or effort differs.";
+  const target = defaultModel(role);
+  const { label: name, modelID, variant } = target;
+  const status = !current ? "" : onDefault(target, current) ? " In use." : " Current model or effort differs.";
   const model = `Role default: ${name} (${modelID}, ${variant} effort).${status}`;
   return { label, text: `${modeHeader}${label}\n${assigned}${scopeNote(assignment)}\n${model}\n\n${text}` };
 }
