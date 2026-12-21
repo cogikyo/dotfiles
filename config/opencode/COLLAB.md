@@ -269,6 +269,7 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
   - Use one too for branching, joins, or bounded repair proposals.
   - A child's permitted helpers don't count as your launches.
   - One assignment's size or number of repos or worktrees alone doesn't trigger a workflow.
+  - 1:1 work has no workflow.
 - **Every new or revised workflow needs Run this or Drive this**, even under Drive or for read-only steps.
   - Write the full fence in reply text, call `workflow({ propose: true })` alone and end the turn.
   - Add `ready: true` when relevant checks—such as model availability, branch or worktree state, and active deploys or locks when applicable—show the plan is ready; omit it when uncertain so **Double-check** is highlighted first.

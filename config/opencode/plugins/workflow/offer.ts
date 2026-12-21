@@ -74,6 +74,8 @@ function draft(messages: readonly Message[]) {
   }
 }
 
+const stake = /^(?:Draft|Land|Ship) · \S/u;
+
 export function latest(messages: readonly Message[], prior?: Offer) {
   const found = draft(messages);
   if (!found) throw new Error("Write a complete ```workflow fence in your reply before proposing it.");
@@ -84,7 +86,12 @@ export function latest(messages: readonly Message[], prior?: Offer) {
     if (call < 0 || call >= found.index || (!edit && found.text === prior.after.source))
       throw new Error("A workflow is already pending.");
   }
-  for (const { n, line, owner } of parse(found.text).steps) {
+  const parsed = parse(found.text);
+  if (!parsed.summary || !stake.test(parsed.summary))
+    throw new Error(
+      "The workflow summary line (right after the title) must open with `Draft · `, `Land · `, or `Ship · ` followed by what could go wrong and what the work achieves (for example, `Land · A bad rule would reach every session, but one revert undoes it.`). `1:1` work has no workflow card. Show the full revised fence and call workflow({ propose: true }) again.",
+    );
+  for (const { n, line, owner } of parsed.steps) {
     if (owner.kind === "lane" && owner.lane && /[[\]]/.test(owner.lane))
       throw new Error(
         `Step ${n} (line ${line}): lane name cannot contain brackets. Use a bare lane name without brackets before the model, or omit it for a one-shot.`,

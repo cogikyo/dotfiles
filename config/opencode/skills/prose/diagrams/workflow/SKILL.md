@@ -7,7 +7,11 @@ description: Use to write workflow fences for proposals with parallel lanes, con
 
 ## Declare the work
 
-Every `workflow` fence has a title, then a required summary of one to three sentences on what the work achieves and why it matters to the user; never restate the title or describe scope, constraints, shape, or step interactions.
+Every `workflow` fence has a title, then a required summary of one to three sentences.
+Open the summary with `Draft · `, `Land · ` or `Ship · ` and what could go wrong; the tool refuses a summary without that opening.
+Pick the word from **Stakes** in `/home/cullyn/dotfiles/config/opencode/ROUTING.md`.
+1:1 never appears on a card, because 1:1 work has no workflow.
+Then say what the work achieves and why it matters to the user; never restate the title or describe scope, constraints, shape, or step interactions.
 The transcript wraps the summary; the approval view wraps the entire proposal.
 Blank lines are ignored; the renderer supplies the graph and styling.
 It flags invalid declarations inline, including unknown keys or step numbers, duplicate numbers, and missing child models.

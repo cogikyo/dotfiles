@@ -40,7 +40,7 @@ A long objective rots your context, while a scout churns through the noise and h
 - Launch a **`scout/*`** when a concern would take about ten calls or return long output.
   - Do a single read or quick search yourself.
 - Launch **`verify/*`** for a claim your design rests on, a long-output test run, or a rendered check.
-- Launch **`review/*`** only when the brief's tier calls for review, on a model other than yours.
+- Launch **`review/*`** only when the brief's stakes call for review, on a model other than yours.
 - Brief each helper with one question or bounded check, its bounds, the evidence wanted, and read-only scope.
   - Give helpers a literal `/tmp/opencode/<task>/` path as their only write scope.
 - Name a model and effort for each launch from `/home/cullyn/dotfiles/config/opencode/ROUTING.md`, since a launch without one errors.

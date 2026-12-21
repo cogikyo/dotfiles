@@ -1994,6 +1994,7 @@ A log that takes over 5 seconds to draw stays open without the jump, and a missi
 Call it alone (optionally with `ready: true` when relevant checks show the plan is ready, or omit `ready` when uncertain to highlight **Double-check** first) and end the turn. See the [workflow skill](../skills/prose/diagrams/workflow/SKILL.md) for fence rules.
 Every new or revised workflow needs **Run this** or **Drive this**, even under Drive or for read-only work.
 The tool refuses incomplete or clipped cards, more than 40 steps, cards over 32 KiB and unavailable agents or models.
+New proposals also require a summary line opening with `Draft · `, `Land · `, or `Ship · ` followed by text (`1:1` work has no workflow card); already-pending and stored workflows without a stake still open, run, and finish.
 
 At idle, the native Workflow form opens below the chat with one custom `q0` field and no `default` key, never showing **Not now**.
 When `ready: true`, the options are `run:<id>` (**Run this (Recommended)**), `drive:<id>` (**Drive this**), `recheck:<id>` (**Double-check**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**), so Enter immediately approves that exact version.
