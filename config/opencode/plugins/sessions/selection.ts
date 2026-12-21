@@ -3,7 +3,7 @@ import { createSignal, type Signal } from "solid-js";
 import { mains } from "../anthropic/pool.ts";
 import { isCollab } from "../collab/rules.ts";
 import type { Ref } from "../lanes/pick.ts";
-import { chosen, current, draft, follow, openRoot, remember, supported } from "./choices.ts";
+import { current, draft, follow, openRoot, remember, resolved, supported } from "./choices.ts";
 import { missing } from "./model.ts";
 import { pool } from "./picks.ts";
 import { provider } from "./roles.ts";
@@ -62,7 +62,9 @@ function homePick(id: string | undefined, revision: string) {
 type Choice = NonNullable<ReturnType<typeof current>>;
 
 function intended(choice: Choice, scope: { sessionID?: string; pickID?: string }) {
-  return (scope.sessionID ? chosen(choice, scope.sessionID) : homePick(scope.pickID, choice.revision)) ?? choice.model;
+  return scope.sessionID
+    ? resolved(choice, scope.sessionID).model
+    : (homePick(scope.pickID, choice.revision) ?? choice.model);
 }
 
 function picked(event: Extract<Selection, { type: "pick" }>, previous: Ref) {

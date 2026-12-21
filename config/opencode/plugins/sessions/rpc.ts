@@ -43,14 +43,28 @@ const Entry = Schema.Struct({
   variants: Schema.Array(Schema.String),
 });
 
-export const Choice = Schema.Struct({
-  sessionID: Schema.String,
+const model = {
   providerID: Schema.String,
   modelID: Schema.String,
   variant: Schema.optional(Schema.String),
+};
+
+export const Choice = Schema.Struct({
+  ...model,
+  sessionID: Schema.String,
+  expectedRevision: Schema.optional(Schema.String),
 });
 
+const Next = Schema.Struct({ ...model, revision: Schema.String.check(Schema.isUUID(4)) });
+const Active = Schema.Struct({
+  active: Schema.Literal(true),
+  ...Next.fields,
+  next: Schema.Record(Schema.String, Next),
+});
+export const Apply = Schema.Struct({ ...Next.fields, expectedRevision: Schema.String });
+
 const refused = Schema.toStandardSchemaV1(Schema.Struct({ sessionID: Schema.String }));
+const rejected = Schema.toStandardSchemaV1(Schema.Struct({}));
 
 const Fill = Schema.Struct({ tokens: Schema.Finite, limit: Schema.optional(Schema.Finite) });
 
@@ -227,12 +241,30 @@ export const api = Rpc.define({
       input: Schema.toStandardSchemaV1(Schema.Struct({})),
       output: Schema.toStandardSchemaV1(Schema.Array(Entry)),
     },
+    orchestratorDefault: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({ roots: Schema.Array(Schema.String) })),
+      output: Schema.toStandardSchemaV1(
+        Schema.NullOr(Schema.Union([Schema.Struct({ active: Schema.Literal(false) }), Active])),
+      ),
+    },
+    setOrchestratorDefault: {
+      input: Schema.toStandardSchemaV1(Apply),
+      output: Schema.toStandardSchemaV1(Active),
+      errors: {
+        stale: rejected,
+        unsupported: rejected,
+        provider_refused: rejected,
+        model_unavailable: rejected,
+        variant_unavailable: rejected,
+      },
+    },
     setModel: {
       input: Schema.toStandardSchemaV1(Choice),
       output: Schema.toStandardSchemaV1(
         Schema.Struct({ providerID: Schema.String, id: Schema.String, variant: Schema.optional(Schema.String) }),
       ),
       errors: {
+        stale: refused,
         child_session: refused,
         refusals: refused,
         model_unavailable: refused,

@@ -10,20 +10,20 @@ import { claudeAccounts } from "../anthropic/accounts.ts";
 import { all, mains, pick } from "../anthropic/pool.ts";
 import {
   candidate,
-  chosen,
-  collab,
+  candidates,
   current,
-  explicit,
   hiddenRoot,
   managed,
   ready,
   remember,
   replace,
+  resolved,
   revision,
   supported,
 } from "./choices.ts";
 import { picks, pool } from "./picks.ts";
-import type { api, Choice } from "./rpc.ts";
+import type { api, Apply, Choice } from "./rpc.ts";
+import { tag } from "./tags.ts";
 import { serial } from "./writes.ts";
 
 type Listed = {
@@ -36,14 +36,9 @@ type Named = Listed & { readonly name: string };
 
 type Ref = { providerID: string; id: string; variant?: string };
 
-type Refusal = {
-  reason: "child_session" | "refusals" | "model_unavailable" | "variant_unavailable";
-  text: string;
-};
+type Target = { ref: Ref; intent?: Ref } | NonNullable<ReturnType<typeof lacks>>;
 
-type Target = { ref: Ref; intent?: Ref } | Refusal;
-
-const refuse = (reason: Refusal["reason"], text: string): Refusal => ({ reason, text });
+const refuse = <T extends string>(reason: T, text: string) => ({ reason, text });
 
 const most = 8;
 
@@ -81,20 +76,60 @@ export async function available(ctx: Plugin.Context, tool: string, text: string)
   return ref;
 }
 
-function validate(list: readonly Named[], ref: Ref) {
-  const why = missing(ref.providerID === pool ? pooled(list) : list, ref);
-  if (why) throw new Error(`sessions: ${why}`);
-}
+const unavailable = (list: readonly Named[], ref: Ref) => lacks(ref.providerID === pool ? pooled(list) : list, ref);
 
-export async function apply(ctx: Plugin.Context, ref: Ref) {
-  if (!supported(ctx.app)) throw new Error("sessions: this host cannot select a model before each reply");
-  if (ref.providerID === claudeAccounts.trend.id) throw new Error("sessions: Trend cannot be a root default");
+async function checkDefault(ctx: Plugin.Context, ref: Ref) {
+  if (!supported(ctx.app)) return refuse("unsupported", "this host cannot select a model before each reply");
+  if (ref.providerID === claudeAccounts.trend.id) return refuse("provider_refused", "Trend cannot be a root default");
   const { data } = await ctx.model.list({ types: ["chat"] });
-  validate(
+  return unavailable(
     data.filter((info) => info.status !== "deprecated"),
     ref,
   );
+}
+
+export async function apply(ctx: Plugin.Context, ref: Ref) {
+  const why = await checkDefault(ctx, ref);
+  if (why) throw new Error(`sessions: ${why.text}`);
   return replace(ctx.app, ref);
+}
+
+function next({ model, revision: token }: { model: Ref; revision: string }) {
+  return {
+    providerID: model.providerID,
+    modelID: model.id,
+    ...(model.variant ? { variant: model.variant } : {}),
+    revision: token,
+  };
+}
+
+export async function orchestratorDefault(ctx: Plugin.Context, store: string, roots: readonly string[]) {
+  if (!supported(ctx.app)) return null;
+  let choice = current(ctx.app);
+  let ids: string[] = [];
+  if (choice && roots.length) {
+    ids = await candidates(ctx, store, roots);
+    choice = current(ctx.app);
+  }
+  if (!choice) return { active: false } as const;
+  return {
+    active: true as const,
+    ...next(choice),
+    next: Object.fromEntries(ids.map((id) => [id, next(resolved(choice, id))])),
+  };
+}
+
+export async function setOrchestratorDefault(
+  ctx: Plugin.Context,
+  { providerID, modelID, variant, expectedRevision, revision: generation }: typeof Apply.Type,
+  context: RpcCallContext<(typeof api)["methods"]["setOrchestratorDefault"]>,
+) {
+  const ref = { providerID, id: modelID, ...(variant ? { variant } : {}) };
+  const why = await checkDefault(ctx, ref);
+  if (why) return context.error(why.reason, `sessions: ${why.text}`, {});
+  if (expectedRevision !== (current(ctx.app)?.revision ?? "") || generation === expectedRevision)
+    return context.error("stale", "sessions: the root default changed", {});
+  return { active: true as const, ...next(replace(ctx.app, ref, generation)), next: {} };
 }
 
 const runSelection = Rpc.define({
@@ -202,41 +237,52 @@ export async function replies(ctx: Plugin.Context) {
     await serial(sessionID, async () => {
       const root = await ctx.session.get({ sessionID });
       if (!(await managed(ctx, root, choice))) return;
-      const pin = chosen(choice, sessionID);
-      if (!pin && !ready(ctx.app, root)) return;
-      const ref = pin ?? choice.model;
+      const { model: ref, pinned } = resolved(choice, sessionID);
+      if (!pinned && !ready(ctx.app, root)) return;
       const { data: list } = await ctx.model.list({ types: ["chat"] });
-      validate(list, ref);
+      const why = unavailable(list, ref);
+      if (why) throw new Error(`sessions: ${why.text}`);
       if (ref.providerID !== pool) return ctx.session.switchModel({ sessionID, model: ref });
       const eligible = mains.filter((account) => !missing(list, { ...ref, providerID: account.id }));
       const fresh = root.time.idle === undefined && TokenUsage.total(root.tokens) === 0;
-      const previous = (!fresh || pin) && root.model?.id === ref.id ? root.model.providerID : undefined;
-      const { account } = await pick(ref.id, eligible, pin && !fresh ? "manual" : "launch", previous);
+      const previous = (!fresh || pinned) && root.model?.id === ref.id ? root.model.providerID : undefined;
+      const { account } = await pick(ref.id, eligible, pinned && !fresh ? "manual" : "launch", previous);
       await ctx.session.switchModel({ sessionID, model: { ...ref, providerID: account.id } });
     });
   });
+}
+
+type Source = { caller: string } | { store: string; expectedRevision: string };
+
+function hidden(source: Source, session: { id: string; title?: string }) {
+  return "caller" in source
+    ? session.id !== source.caller && tag(session.title)?.flags.includes("refusals")
+    : hiddenRoot(source.store, session.id);
 }
 
 export async function select(
   ctx: Plugin.Context,
   sessionID: string,
   target: (list: readonly Named[]) => Target | Promise<Target>,
-  hidden: (session: { id: string; title?: string }) => boolean,
+  source: Source,
 ) {
-  const choice = current(ctx.app);
   return serial(sessionID, async () => {
     const session = await ctx.session.get({ sessionID });
     if (session.parentID) return refuse("child_session", `${sessionID} is a child session; lanes route child models`);
-    if (hidden(session)) return refuse("refusals", `${sessionID} is hidden from agents by the refusals flag`);
+    if (hidden(source, session)) return refuse("refusals", `${sessionID} is hidden from agents by the refusals flag`);
     const list = (await ctx.model.list()).data;
     const selected = await target(list);
     if ("reason" in selected) return selected;
     const { ref, intent = ref } = selected;
     const refusal = lacks(list, ref);
     if (refusal) return refusal;
-    if (choice && explicit(ctx.app, choice, session, intent)) {
+    const choice = current(ctx.app) && (await candidate(ctx, session)) ? current(ctx.app) : undefined;
+    if ("expectedRevision" in source && source.expectedRevision !== (choice ? revision(choice, sessionID) : ""))
+      return refuse("stale", `${sessionID} has a different model choice now`);
+    if (choice) {
+      remember(choice, sessionID, intent);
       const { busy, idle } = session.time;
-      if (busy !== undefined && busy > (idle ?? -1) && (await collab(ctx, session))) return { session, ref };
+      if (busy !== undefined && busy > (idle ?? -1)) return { session, ref };
     }
     await ctx.session.switchModel({ sessionID: session.id, model: ref });
     return { session, ref };
@@ -287,7 +333,7 @@ export async function catalog(ctx: Plugin.Context) {
 export async function setModel(
   ctx: Plugin.Context,
   store: string,
-  { sessionID, providerID, modelID, variant }: typeof Choice.Type,
+  { sessionID, providerID, modelID, variant, expectedRevision = "" }: typeof Choice.Type,
   context: RpcCallContext<(typeof api)["methods"]["setModel"]>,
 ) {
   const ref = { providerID, id: modelID, ...(variant ? { variant } : {}) };
@@ -302,7 +348,7 @@ export async function setModel(
       const { account } = await pick(modelID, eligible);
       return { ref: { ...ref, providerID: account.id }, intent: account.main ? ref : undefined };
     },
-    (session) => hiddenRoot(store, session.id),
+    { store, expectedRevision },
   );
   if ("reason" in result) return context.error(result.reason, `sessions: ${result.text}`, { sessionID });
   return result.ref;

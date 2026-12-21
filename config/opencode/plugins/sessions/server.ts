@@ -16,7 +16,7 @@ import { opener } from "./handoff.ts";
 import { waits } from "./inventory.ts";
 import { Resolution, Resolve, resolve } from "./issues.ts";
 import { marked, writeMark, type Admission } from "./marks.ts";
-import { catalog, models, replies, select, setModel } from "./model.ts";
+import { catalog, models, orchestratorDefault, replies, select, setModel, setOrchestratorDefault } from "./model.ts";
 import { Asked, kinds, line, Park, parked, proofName, waitAlarm } from "./park.ts";
 import { release, settling } from "./proof.ts";
 import { recovery, terminal } from "./recovery.ts";
@@ -407,6 +407,8 @@ export default Plugin.define({
       waits: async () => waits(store),
       catalog: () => catalog(ctx),
       models: () => models(ctx),
+      orchestratorDefault: ({ roots }) => orchestratorDefault(ctx, store, roots),
+      setOrchestratorDefault: (input, context) => setOrchestratorDefault(ctx, input, context),
       setModel: (input, context) => setModel(ctx, store, input, context),
       context: async ({ roots }) => measure(store, roots),
       providerStats: () => readProviderStats(store, controller.signal),
@@ -484,12 +486,9 @@ export default Plugin.define({
           const caller = await ctx.session.get({ sessionID: context.sessionID });
           if (caller.parentID) throw new Error("session_model: only top-level sessions can switch models");
           const model = input.model.trim();
-          const result = await select(
-            ctx,
-            input.sessionID,
-            () => ({ ref: Model.Ref.parse(model) }),
-            (session) => session.id !== caller.id && tag(session.title)?.flags.includes("refusals") === true,
-          );
+          const result = await select(ctx, input.sessionID, () => ({ ref: Model.Ref.parse(model) }), {
+            caller: caller.id,
+          });
           if ("reason" in result) throw new Error(`session_model: ${result.text}`);
           const { session } = result;
           return {
