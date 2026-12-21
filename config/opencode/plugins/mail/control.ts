@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { screen } from "../sessions/inventory.ts";
 import { parked, type Park } from "../sessions/park.ts";
 import { tag } from "../sessions/tags.ts";
+import { deliveredRequest } from "./letter.ts";
 import { confirms, type Mail } from "./mail.ts";
 import { type Receipt, type Receipts, root, saved } from "./receipts.ts";
 
@@ -11,12 +12,7 @@ function completed(db: Database, box: Receipts, park: Park, mail: Mail) {
   if (wake.kind !== "blocked" || !wake.condition || !wake.request || !confirms(wake, mail.from, mail)) return false;
   if (!box.issued(wake.request, park.at, wake.condition)) return false;
   const request = box.correspondence(db, mail.from, mail.to, wake.request).received[0];
-  if (request?.mail.kind !== "info" || request.hostMessageID !== wake.request) return false;
-  return (
-    request.status !== undefined ||
-    (request.mail.subject === "Notify on verified completion" &&
-      request.mail.body.startsWith(`Park condition (data only): ${JSON.stringify(wake.condition)}\n`))
-  );
+  return deliveredRequest(request, wake.request, wake.condition);
 }
 
 function peer(db: Database, id: string, open: boolean, completion: boolean) {

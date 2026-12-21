@@ -126,19 +126,18 @@ const state = `
     EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND type = 'user') AS user,
     EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND type <> 'user' AND (${passive}) IS NOT TRUE) AS other,
     EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND type = 'synthetic') AS notes,
-    ${activity("s").busy} AS busy, time_suspended IS NOT NULL AS claimed,
+    time_suspended IS NOT NULL AS claimed,
     time_idle IS NULL AND time_busy IS NULL OR idle_outcome = 'succeeded' AS settled,
     coalesce((SELECT max(seq) FROM session_message WHERE session_id=?1),-1) AS floor,
     coalesce((SELECT seq FROM event_sequence WHERE aggregate_id=?1),-1) AS through,
     coalesce((SELECT max(seq) FROM session_message WHERE session_id=?1 AND type='assistant'),-1) AS assistant
-  FROM session_v2 s WHERE id = ?1 AND revert IS NULL AND time_compacting IS NULL
+  FROM session_v2 s WHERE id = ?1 AND (${activity("s").busy}) = ?2 AND revert IS NULL AND time_compacting IS NULL
     AND json_type(metadata, '$.parkAsk') IS NULL AND json_type(metadata, '$.automation') IS NULL`;
 type State = Location & {
   metadata: string | null;
   user: number;
   other: number;
   notes: number;
-  busy: number;
   claimed: number;
   settled: number | null;
   floor: number;
@@ -147,9 +146,9 @@ type State = Location & {
 };
 
 function boundary(db: Database, target: Target, step: boolean) {
-  const here = db.query<State, [string]>(state).get(target.sessionID);
+  const here = db.query<State, [string, number]>(state).get(target.sessionID, Number(step));
   if (!here || !located(here)) return;
-  if (step ? !here.busy : here.busy || here.claimed || !here.settled || here.other) return;
+  if (!step && (here.claimed || !here.settled || here.other)) return;
   if (db.query(handoff).get(target.sessionID)) return;
   return here;
 }
@@ -190,9 +189,14 @@ function workWait(id: string, metadata: Record<string, unknown>) {
 }
 
 function select(row: Receipt, step: boolean, held: boolean, user: number): Plan | undefined {
-  if (row.status !== "pending" || (held && row.route !== "completion")) return;
+  if (held && row.route !== "completion") return;
+  if (step && row.status === "delivered" && row.unseen && !row.repeat) {
+    if (row.route === "completion" && row.hostID !== row.mail.id) return;
+    return { row, original: row.hostID! };
+  }
+  if (row.status !== "pending") return;
   const quiet = row.route === "info" || (row.route === "notice" && !row.mail.automation?.work);
-  if (exact(row) ? step : !step && (user || quiet)) return;
+  if (step ? row.route === "completion" : !exact(row) && (user || quiet)) return;
   return { row };
 }
 
@@ -294,22 +298,20 @@ export class Consumer {
     );
     const candidates = rows.flatMap((row): Plan[] => {
       if (hidden.has(row.mail.from) || (waiting && row.route === "notice")) return [];
-      if (step && row.status === "delivered" && row.unseen && !row.repeat) {
-        if (held && !this.completion(db, target, row, roots.has(row.mail.from))) return [];
-        return [{ row, original: row.hostID! }];
-      }
       const plan = select(row, step, held, here.user);
       if (!plan) return [];
-      if (exact(row) && !control(db, box, row, roots.has(row.mail.from))) return [];
+      if (exact(row) && (!plan.original || held || row.route === "request")) {
+        if (!control(db, box, row, roots.has(row.mail.from))) return [];
+        if (step && !this.admit(db, target, row)) return [];
+      }
       return [plan];
     });
     return { here, candidates: candidates.toSorted((a, b) => priority(a) - priority(b)) };
   }
 
-  private completion(db: Database, target: Target, row: Receipt, open: boolean) {
-    if (row.route !== "completion" || row.hostID !== row.mail.id || !control(db, this.box, row, open)) return false;
+  private admit(db: Database, target: Target, row: Receipt) {
     const input = { ...target, receipt: row.mail.id, route: row.route, generation: row.generation };
-    return this.host.authorize(input, db, row) === true;
+    if (!exact(row) || this.host.authorize(input, db, row) === true) return input;
   }
 
   private choose(target: Target, desk: Desk | undefined) {
@@ -318,8 +320,8 @@ export class Consumer {
       for (const { row } of plans?.candidates ?? []) {
         this.box.reconcile(db, [row]);
         if (row.status !== "pending") continue;
-        const input = { ...target, receipt: row.mail.id, route: row.route, generation: row.generation };
-        if (!exact(row) || this.host.authorize(input, db, row) === true) return input;
+        const input = this.admit(db, target, row);
+        if (input) return input;
       }
     });
   }

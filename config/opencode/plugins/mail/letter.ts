@@ -73,6 +73,16 @@ export function classify(ledger: Ledger | undefined, mail: Mail, metadata: Recor
   return { route: mail.urgent ? "urgent" : mail.kind };
 }
 
+export function deliveredRequest(request: Letter | undefined, id: string | undefined, condition: string) {
+  if (request?.mail.kind !== "info" || request.mail.id !== id || request.parked || !request.hostMessageID) return false;
+  if (request.status !== undefined) return request.status === "delivered";
+  return (
+    request.hostMessageID === id &&
+    request.mail.subject === "Notify on verified completion" &&
+    request.mail.body.startsWith(`Park condition (data only): ${JSON.stringify(condition)}\n`)
+  );
+}
+
 function completion(reply: Letter | undefined, mail: Mail, metadata: Record<string, unknown>): Routing {
   const park = parked(metadata);
   if (
@@ -80,8 +90,7 @@ function completion(reply: Letter | undefined, mail: Mail, metadata: Record<stri
     park.wake.kind !== "blocked" ||
     !park.wake.condition ||
     !confirms(park.wake, mail.from, mail) ||
-    reply?.mail.kind !== "info" ||
-    reply.hostMessageID !== mail.replyTo
+    !deliveredRequest(reply, mail.replyTo, park.wake.condition)
   )
     throw new Error("mail: not a current delivered Park request");
   return { route: "completion", at: park.at, condition: park.wake.condition };

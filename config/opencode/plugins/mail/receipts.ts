@@ -481,7 +481,7 @@ export class Receipts {
     if (
       this.db
         .query(`SELECT 1 FROM receipt WHERE host=?1 AND recipient=?2 AND status IN ('step','waking','queued')
-      UNION ALL SELECT 1 FROM receipt WHERE host=?1 AND recipient=?2 AND status='pending' AND route NOT IN ('request','completion')
+      UNION ALL SELECT 1 FROM receipt WHERE host=?1 AND recipient=?2 AND status='pending' AND route <> 'completion'
       UNION ALL SELECT 1 FROM receipt WHERE host=?1 AND recipient=?2 AND unseen=1 LIMIT 1`)
         .get(this.host, id)
     )
