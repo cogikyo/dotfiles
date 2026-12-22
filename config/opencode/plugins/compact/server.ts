@@ -88,7 +88,7 @@ type ContextEvent<M extends HookMessage = HookMessage> = {
 type Info = Awaited<ReturnType<Context["session"]["get"]>>;
 type Message = Awaited<ReturnType<Context["session"]["context"]>>[number];
 type Queued = { readonly id: string; halted: boolean };
-type Running = { readonly id: string; halted: boolean; steered: boolean; readonly quiet: boolean };
+type Running = { readonly id: string; halted: boolean; steered: boolean };
 type Wake = { readonly id: string; halted: boolean; steered: boolean };
 type Attempt = { cancelled: boolean };
 type Guard = <T>(what: string, work: Promise<T>, fallback?: T) => Promise<T | undefined>;
@@ -161,7 +161,7 @@ async function reconcile(ctx: Context) {
 async function resume(state: State, sessionID: string, wake: Wake, since: number) {
   const { ctx, primary, wakes } = state;
   try {
-    if (wake.id.startsWith("msg_park_") || !(await primary(sessionID))) return;
+    if (wake.id.startsWith("msg_park_") || wake.id.startsWith(STANDBY_ID) || !(await primary(sessionID))) return;
     await ctx.session.wait({ sessionID });
     const session = await ctx.session.get({ sessionID });
     if (wake.halted || parked(session.metadata) || session.outcome !== "succeeded" || (session.time.idle ?? 0) < since)
@@ -259,8 +259,7 @@ async function quiet(state: State, sessionID: string, messageID: string) {
   if (review({ sessionID, ...ready, standby: true, background: [] }).action !== "skip") return;
   if (busy(state, sessionID) || deciding(undefined, sessionID)) return;
   const id = `${STANDBY_ID}${sessionID}_${crypto.randomUUID()}`;
-  const admitted = await state.ctx.session.compact({ sessionID, id, delivery: "queue" });
-  if (admitted.id === id) state.quiet.set(sessionID, id);
+  await state.ctx.session.compact({ sessionID, id, delivery: "queue" });
 }
 
 async function runningStandby(ctx: Context, sessionID: string) {
@@ -310,7 +309,6 @@ function resetLocation(state: State, sessionID: string) {
   for (const cache of [
     state.queued,
     state.wakes,
-    state.quiet,
     state.compacting,
     state.tokens,
     state.epochs,
@@ -366,7 +364,6 @@ async function track(state: State, event: OpenCodeEvent) {
     case "session.inbox.cancelled": {
       const { sessionID, inboxID } = event.data;
       if (queued.get(sessionID)?.id === inboxID) queued.delete(sessionID);
-      if (state.quiet.get(sessionID) === inboxID) state.quiet.delete(sessionID);
       return;
     }
     case "session.execution.succeeded": {
@@ -418,13 +415,10 @@ async function act(state: State, event: OpenCodeEvent) {
     const id = event.data.inputID ?? SessionMessage.ID.fromEvent(Event.ID.make(event.id));
     const pending = queued.get(sessionID);
     if (pending?.id === id) queued.delete(sessionID);
-    const isQuiet = state.quiet.get(sessionID) === id;
-    if (isQuiet) state.quiet.delete(sessionID);
     compacting.set(sessionID, {
       id,
       halted: pending?.id === id ? pending.halted : false,
       steered: false,
-      quiet: isQuiet,
     });
     pendingCompact.delete(sessionID);
   }
@@ -438,21 +432,15 @@ async function act(state: State, event: OpenCodeEvent) {
     owned.delete(sessionID);
     armed.delete(sessionID);
     if (current) {
-      if (current.quiet) wakes.delete(sessionID);
-      else {
-        const wake: Wake = { id: current.id, halted: current.halted, steered: current.steered };
-        wakes.set(sessionID, wake);
-        void guard("follow up after compaction", resume(state, sessionID, wake, event.created));
-      }
+      const wake: Wake = { id: current.id, halted: current.halted, steered: current.steered };
+      wakes.set(sessionID, wake);
+      void guard("follow up after compaction", resume(state, sessionID, wake, event.created));
     }
   }
   if (event.type === "session.compaction.failed") {
     const { sessionID } = event.data;
     const id = event.data.inputID ?? compacting.get(sessionID)?.id;
-    if (id) {
-      if (queued.get(sessionID)?.id === id) queued.delete(sessionID);
-      if (state.quiet.get(sessionID) === id) state.quiet.delete(sessionID);
-    }
+    if (id && queued.get(sessionID)?.id === id) queued.delete(sessionID);
     compacting.delete(sessionID);
   }
 }
@@ -509,7 +497,6 @@ function createState(ctx: Context, fail: Fail) {
     queued: new Map<string, Queued>(),
     compacting: new Map<string, Running>(),
     wakes: new Map<string, Wake>(),
-    quiet: new Map<string, string>(),
     owned: new Set<string>(),
     armed: new Set<string>(),
     pendingCompact: new Map<string, ConcludeMode | { messageID: string }>(),
