@@ -42,9 +42,11 @@ function boundary(entries: readonly Entry[]) {
   return entries.findLast((entry): entry is Spoke => entry.kind === "assistant" && entry.parts.some(isWorkflowEnd));
 }
 
-export function recovery(sessionID: string, park?: Park) {
+export function recovery(sessionID: string, park?: Park, standby = false) {
   if (park)
     return `Quiet checkpoint for \`${sessionID}\`. This is not a wake or approval. Follow the current hold and new input, not the saved park. Only on real release load \`recommended\` and verify standing, mail, evidence and approvals before resuming.`;
+  if (standby)
+    return `Standby checkpoint for \`${sessionID}\`: handle the new input first, working from the saved handoff under Standing. Before acting, read any mail listed under Open mail or Mail since, and check what you act on against live state. Skip the recap and background scout; load \`recommended\` only if the handoff and live state disagree.`;
   return `Compaction finished. This session is \`${sessionID}\`. Load the \`recommended\` skill and follow it.`;
 }
 
@@ -61,6 +63,7 @@ type Facts = {
   notes: Notes | string;
   hasImages?: boolean;
   park?: Park;
+  standby?: boolean;
 };
 
 function renderHead(facts: Facts, found: Spoke | string | undefined, unreportedEnd: boolean) {
@@ -87,7 +90,7 @@ function renderHead(facts: Facts, found: Spoke | string | undefined, unreportedE
 }
 
 export function render(facts: Facts) {
-  const intro = recovery(facts.sessionID, facts.park);
+  const intro = recovery(facts.sessionID, facts.park, facts.standby);
   if (typeof facts.history === "string") {
     const head = renderHead(facts, facts.history, false);
     return folded(intro, [head, `## User words\n\n${facts.history}`, `## Last reply\n\n${facts.history}`]);

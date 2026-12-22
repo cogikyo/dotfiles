@@ -11,18 +11,20 @@ import { deciding } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
 import { review } from "../question/check.ts";
 import { api as question } from "../question/rpc.ts";
+import { frozen } from "../sessions/hold.ts";
 import { parked } from "../sessions/park.ts";
 import { active, standsBy } from "../sessions/roles.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { Ends, recovery } from "./checkpoint.ts";
 import { checkCompact, checkStandby, shouldConclude, type ConcludeMode } from "./guard.ts";
-import { due, ladder, type Ref } from "./limits.ts";
+import { due, ladder, STANDBY, type Ref } from "./limits.ts";
 import * as live from "./live.ts";
 import {
   applyNotes,
   CHILD,
   decodeRecord,
   description,
+  label,
   nudge,
   SUMMARY,
   WAKE,
@@ -38,13 +40,12 @@ const CompactInput = Schema.Struct({
   ),
   standby: Schema.optionalKey(
     Schema.Boolean.annotate({
-      description:
-        "Assigned Owner, PM or Maintainer with Drive on only: compact quietly between assignments at 100K+ tokens.",
+      description: `Assigned Owner, PM or Maintainer with Drive on only: compact quietly between assignments at ${label(STANDBY)}+ tokens.`,
     }),
   ),
 });
 
-const STANDBY = 100_000;
+const STANDBY_ID = "msg_standby_";
 
 const MediaPart = Schema.Struct({
   type: Schema.Literal("media"),
@@ -244,6 +245,7 @@ async function standby(state: State, sessionID: string, messageID: string) {
   if (flow || (goal && goal.status !== "complete")) return "Standby must wait for the workflow or goal to finish.";
   const work = checkStandby({ session, children, messages, messageID, openQuestions });
   if (work) return work;
+  if (frozen(file, session)) return "Standby must wait for the session hold to be released.";
   const tree = members(file, sessionID, session.time.busy);
   if (!tree.some((member) => member.id === sessionID) || tree.some((member) => member.active))
     return "Handle pending input and finish active jobs and lanes before standby.";
@@ -256,9 +258,15 @@ async function quiet(state: State, sessionID: string, messageID: string) {
   if (!ready || typeof ready === "string") return;
   if (review({ sessionID, ...ready, standby: true, background: [] }).action !== "skip") return;
   if (busy(state, sessionID) || deciding(undefined, sessionID)) return;
-  const id = SessionMessage.ID.create();
+  const id = `${STANDBY_ID}${sessionID}_${crypto.randomUUID()}`;
   const admitted = await state.ctx.session.compact({ sessionID, id, delivery: "queue" });
   if (admitted.id === id) state.quiet.set(sessionID, id);
+}
+
+async function runningStandby(ctx: Context, sessionID: string) {
+  const messages = await ctx.session.context({ sessionID });
+  const running = messages.findLast((message) => message.type === "compaction" && message.status === "running");
+  return running?.id.startsWith(STANDBY_ID);
 }
 
 async function annotate<M extends HookMessage>(state: State, event: ContextEvent<M>) {
@@ -541,7 +549,7 @@ export default Plugin.define({
             const { sessionID, messageID } = context;
             const ready = await standby(state, sessionID, messageID);
             if (typeof ready === "string") throw new Error(ready);
-            if (!ready) return { content: "Below 100K. End the turn without retrying." };
+            if (!ready) return { content: `Below ${label(STANDBY)}. End the turn without retrying.` };
             state.pendingCompact.set(sessionID, { messageID });
             return { content: "End the turn. If still eligible at idle, standby compacts without a follow-up." };
           }
@@ -600,13 +608,16 @@ export default Plugin.define({
       const root = await state.guard("compaction session lookup", state.primary(event.sessionID));
       if (root) {
         const images = hasImages(event.messages);
-        const session = await state.guard("checkpoint hold", ctx.session.get({ sessionID: event.sessionID }));
+        const [session, isStandby] = await Promise.all([
+          state.guard("checkpoint hold", ctx.session.get({ sessionID: event.sessionID })),
+          state.guard("checkpoint standby", runningStandby(ctx, event.sessionID)),
+        ]);
         const park = parked(session?.metadata);
         const summary = await live
-          .build(ctx, event.sessionID, state.file, fail, images, park)
+          .build(ctx, event.sessionID, state.file, fail, images, park, isStandby)
           .catch((error: unknown) => {
             fail("checkpoint", error);
-            return `${recovery(event.sessionID, park)}\n\nThe checkpoint could not be built: ${explain(error)}`;
+            return `${recovery(event.sessionID, park, isStandby)}\n\nThe checkpoint could not be built: ${explain(error)}`;
           });
         event.result = { summary, metadata: { keepID: null } };
         return;

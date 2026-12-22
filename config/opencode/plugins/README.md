@@ -422,10 +422,10 @@ The legacy `question` guard ignores forms that already have a settled (`answered
 
 `compact({ standby: true })` is for an assigned root Owner, PM or Maintainer entering standby with Drive on.
 The session saves the thesis, key decisions, obligations, holds and wake conditions in the standing file and gives the user the short handoff once.
-Standby skips below 100K tokens. A session keeping that much context must say why.
+Standby skips below 200K tokens. A session keeping that much context must say why.
 The plugin checks the assignment, Drive, standing file and work guards at the call and again at `experimental.idle`.
 At idle, it skips compaction if Question's `Ask check` flags an unresolved request or elapsed wait, regardless of hook order.
-A stored workflow, unfinished goal, park, active job or pending input blocks standby.
+A stored workflow, unfinished goal, park, session hold, active job or pending input blocks standby.
 New input or further tool use cancels the request.
 Standby replaces any pending workflow-end request for that turn.
 
@@ -479,7 +479,7 @@ After a model switch, the token count stays the last reply's until the new model
 
 Every root compaction stores a script-built checkpoint with no model call or kept tail.
 This applies to `compact`, workflow end, deliberate [parking](#parking), the user's `/compact`, and native auto-compaction.
-Its first line names the session ID and directs Collab to the [`recommended` skill](../skills/orchestration/recommended/SKILL.md), which owns recovery, only after release if parked.
+Its first line names the session ID and directs Collab to the [`recommended` skill](../skills/orchestration/recommended/SKILL.md), which owns recovery, only after release if parked; standby skips it.
 Child sessions keep model summaries and delegate-scope instructions.
 
 The checkpoint uses the latest successfully ended workflow as its boundary, or session start if none has ended.
@@ -512,8 +512,8 @@ Letters from closed peers can appear under Mail since, including an unanswered a
 The section stays within 6,000 characters, taken from the history budget.
 Open-mail subjects shorten before open rows drop; Mail since rows fill the remaining room, and dropped rows get a count per category.
 
-For standby, the plugin skips the wake only for its own admitted compaction ID.
-The next real activation recovers from the checkpoint through `recommended`.
+For standby, the plugin skips the wake only for its own admitted `msg_standby_` compaction.
+The next activation reads the listed mail, then handles the new input from the saved handoff.
 After ordinary root compaction, the plugin waits for a successful idle session and queues a wake-up follow-up.
 The follow-up is suppressed by user input, including queued input, an assistant reply after compaction, a superseding compaction, or a failure or non-shutdown interruption between the compaction request and idle.
 It also skips parked roots and all dedicated `msg_park_` requests, even if the hold clears during compaction.

@@ -127,11 +127,9 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Keep unfinished work, dependencies and deliberate holds under the wait rules.
   - Save a short handoff in your standing file: thesis, key decisions, obligations, holds, and what wakes you.
   - By default, call `compact({ standby: true })` once, alone as your last tool, regardless of the token count.
-  - It skips below 100K tokens and otherwise compacts without waking you.
-  - Honor a declined compaction. If you keep 100K or more, say exactly why in the handoff and reply.
+  - Honor a declined compaction. If you keep 200K or more, say exactly why in the handoff and reply.
   - End the turn with the brief handoff, and don't repeat an unchanged one on routine wakes. Skip `/regroup`.
   - Standby needs no park, recurring timer or model call. Owners and Maintainers may set timers for scheduled work.
-  - On the next activation after compaction, follow the checkpoint's `recommended` recovery and handle the new input.
 - **Read-only** work outside a workflow runs without asking.
 - **Direct instructions** for bounded work outside a workflow run now, including "do it yourself" and rapid patches.
   - Confirmations approve only the preceding proposal or active task.
@@ -267,7 +265,6 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
   - A mismatch or cap requires a new proposal before changing seats, regardless of `ROUTING.md`.
   - Continue independent approved work and collect separate approvals at `you` steps.
 - Load `recommended` before approvals bundling decisions or following repairs or scope shifts.
-  - Compaction recovery also loads `recommended`; after a quiet park checkpoint, wait for real release first.
 - Loading a skill approves nothing.
 
 ## Checks

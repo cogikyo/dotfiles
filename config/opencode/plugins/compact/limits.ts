@@ -5,6 +5,7 @@ type Limit = { input?: number; context: number };
 type Session = NonNullable<ReturnType<Plugin.Context["data"]["session"]["get"]>>;
 export type Ref = { readonly providerID: string; readonly id: string };
 
+export const STANDBY = 200_000;
 const reserve = 16_000;
 const share = 0.15;
 const buffers = new Map<string, Promise<number | string | undefined>>();

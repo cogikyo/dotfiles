@@ -149,6 +149,7 @@ export async function build(
   fail: (what: string, error: unknown) => void,
   hasImages = false,
   park?: Park,
+  standby = false,
 ) {
   const section = <T>(what: string, work: () => Promise<T>): Promise<T | string> =>
     within(5000, work()).catch((error: unknown) => {
@@ -179,6 +180,7 @@ export async function build(
     notes: standingNotes,
     hasImages,
     park,
+    standby,
   });
 }
 
