@@ -20,18 +20,16 @@ describe("ladder precedence", () => {
 });
 
 describe("due", () => {
-  test("escalates by severity rank across note, target, and urge", () => {
-    expect(due(349_999, undefined, CLAUDE)).toBeUndefined();
-    expect(due(350_000, undefined, CLAUDE)).toEqual({ tokens: 350_000, kind: "note" });
-    expect(due(399_999, "note", CLAUDE)).toBeUndefined();
-    expect(due(400_000, "note", CLAUDE)).toEqual({ tokens: 400_000, kind: "target" });
-    expect(due(520_000, "note", CLAUDE)).toEqual({ tokens: 500_000, kind: "urge" });
+  test("escalates by severity rank across target and urge", () => {
+    expect(due(399_999, undefined, CLAUDE)).toBeUndefined();
+    expect(due(400_000, undefined, CLAUDE)).toEqual({ tokens: 400_000, kind: "target" });
+    expect(due(520_000, undefined, CLAUDE)).toEqual({ tokens: 500_000, kind: "urge" });
     expect(due(550_000, "urge", CLAUDE)).toBeUndefined();
   });
 
   test("escalates across model switches using severity rank rather than raw token numbers", () => {
-    expect(due(360_000, "note", OPENAI)).toEqual({ tokens: 350_000, kind: "target" });
-    expect(due(380_000, "note", OPENAI)).toEqual({ tokens: 375_000, kind: "urge" });
+    expect(due(360_000, undefined, OPENAI)).toEqual({ tokens: 350_000, kind: "target" });
+    expect(due(380_000, undefined, OPENAI)).toEqual({ tokens: 375_000, kind: "urge" });
     expect(due(410_000, "target", CLAUDE)).toBeUndefined();
     expect(due(500_000, "target", CLAUDE)).toEqual({ tokens: 500_000, kind: "urge" });
   });
@@ -39,7 +37,7 @@ describe("due", () => {
 
 describe("decodeRecord legacy cutover", () => {
   test("maps confirmed legacy numeric level records and ignores unconfirmed pending ids", () => {
-    expect(decodeRecord({ epoch: "e1", level: 250_000 }, "e1")).toEqual({ epoch: "e1", highest: "note", notes: [] });
+    expect(decodeRecord({ epoch: "e1", level: 250_000 }, "e1")).toEqual({ epoch: "e1", notes: [] });
     expect(decodeRecord({ epoch: "e1", level: 300_000 }, "e1")).toEqual({ epoch: "e1", highest: "target", notes: [] });
     expect(decodeRecord({ epoch: "e1", level: 350_000 }, "e1")).toEqual({ epoch: "e1", highest: "target", notes: [] });
     expect(decodeRecord({ epoch: "e1", level: 400_000 }, "e1")).toEqual({ epoch: "e1", highest: "urge", notes: [] });

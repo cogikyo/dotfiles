@@ -34,22 +34,17 @@ export type RecordState = {
   readonly notes: readonly Anchor[];
 };
 
-const ORDER: Record<Level["kind"], number> = { note: 1, target: 2, urge: 3 };
-
-function maxKind(notes: readonly Anchor[]): Level["kind"] | undefined {
-  let top: Level["kind"] | undefined;
-  for (const item of notes) if (!top || ORDER[item.kind] > ORDER[top]) top = item.kind;
-  return top;
+function highest(notes: readonly Anchor[]) {
+  return (["urge", "target"] as const).find((kind) => notes.some((item) => item.kind === kind));
 }
 
-function legacyKind(level?: number): Level["kind"] {
-  if (level !== undefined && level >= 400_000) return "urge";
-  if (level !== undefined && level >= 300_000) return "target";
-  return "note";
+function legacyKind(level = 0): Level["kind"] | undefined {
+  if (level >= 400_000) return "urge";
+  if (level >= 300_000) return "target";
 }
 
 export function decodeRecord(raw: unknown, epoch: string): RecordState {
-  if (Schema.is(Stored)(raw) && raw.epoch === epoch) return { epoch, highest: maxKind(raw.notes), notes: raw.notes };
+  if (Schema.is(Stored)(raw) && raw.epoch === epoch) return { epoch, highest: highest(raw.notes), notes: raw.notes };
   if (Schema.is(Legacy)(raw) && raw.epoch === epoch && raw.id === undefined)
     return { epoch, highest: legacyKind(raw.level), notes: [] };
   return { epoch, notes: [] };
@@ -88,7 +83,7 @@ export const CHILD =
 export const WAKE =
   "Compaction finished while the session was idle; follow the recovery line in the checkpoint summary.";
 
-export const description = `Queue compaction after this turn. A follow-up resumes the session unless an assigned Owner, PM or Maintainer with Drive on uses \`standby: true\` between assignments (${label(STANDBY)} minimum, no follow-up). Pass \`requested: true\` only when the user explicitly asked to compact; otherwise wait for the applicable threshold (this model's context note unless entering standby) and a clear finished-work point: a commit landed or the task is done, no running children, edits, or repairs are in flight, and no question is open, including an unanswered user question. Ask via \`questions\` only if that point is unclear and the tool is available. When a turn finishes the session's original ask and is closing via \`done\`, \`done\` replaces compaction. Before calling it, a root session entering standby or owing anything past this turn updates its standing file, \`${standing("<session ID>")}\`.`;
+export const description = `Queue compaction after this turn. A follow-up resumes the session unless an assigned Owner, PM or Maintainer with Drive on uses \`standby: true\` between assignments (${label(STANDBY)} minimum, no follow-up). Pass \`requested: true\` only when the user explicitly asked to compact; otherwise wait for the applicable threshold (this model's minimum for unrequested compaction, unless entering standby) and a clear finished-work point: a commit landed or the task is done, no running children, edits, or repairs are in flight, and no question is open, including an unanswered user question. Ask via \`questions\` only if that point is unclear and the tool is available. When a turn finishes the session's original ask and is closing via \`done\`, \`done\` replaces compaction. Before calling it, a root session entering standby or owing anything past this turn updates its standing file, \`${standing("<session ID>")}\`.`;
 
 const SILENT = "Do not reply to, acknowledge, or mention this note to the user.";
 
@@ -102,8 +97,6 @@ const BREAK =
   "a clean step boundary (no children in flight, no repair pending, and no open question, including an unanswered user question)";
 
 const NATIVE = "Native auto-compaction runs mid-turn if context keeps growing.";
-
-const DRIFT = "If focus drifts, check the original ask and evidence directly rather than forcing a full reset.";
 
 function resume(target: number) {
   return `ending an active workflow at ${BREAK} auto-compacts when the turn finishes at or above ${label(target)}, and \`recommended\` resumes unfinished steps`;
@@ -122,12 +115,6 @@ export function nudge(sessionID: string, level: Level, bounds: Ladder, running =
   const tail = standingNote(sessionID);
   const keep = declined(bounds.urge);
   const after = resume(bounds.target);
-  if (level.kind === "note") {
-    const body = running
-      ? `Informational only: no action needed while work is active; ${after} if a natural break comes up. ${DRIFT} ${keep}`
-      : `Informational only: no action needed while work is active; compacting without asking at ${POINT} is fine if one comes up, rather than mid-task or while delivering findings, a proposal, or open choices. ${DRIFT} ${keep}`;
-    return `${head} ${body} ${CLOSING} ${tail}`;
-  }
   if (level.kind === "target") {
     const body = running
       ? `Model target reached (${label(bounds.target)}): a good point to compact once current work naturally reaches a clean boundary; ${after}. ${keep}`

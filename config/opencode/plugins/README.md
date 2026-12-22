@@ -483,7 +483,7 @@ A stored workflow, unfinished goal, park, session hold, active job or pending in
 New input or further tool use cancels the request.
 Standby replaces any pending workflow-end request for that turn.
 
-Ordinary unrequested root calls require the model's `note` threshold.
+Ordinary unrequested root calls require the model's `floor` threshold, which sends no nudge.
 These calls and root `workflow end` auto-compaction finalize admission when the turn ends (`session.step.ended` with `finish !== "tool-calls"`), skipping compaction if a running child, legacy `question`, or open `questions` card appeared in the meantime.
 `requested: true` and ordinary child calls queue compaction immediately.
 For `workflow end`, auto-compaction queues without asking when context is at or above the model's `target` threshold.
@@ -491,26 +491,25 @@ The tool result tells the agent to end the turn without starting new work.
 The tool description and root nudges also remind a root session that owes anything past the turn to update its standing file first.
 Both also say that `done` replaces compaction when a turn finishes the session's original ask and is closing.
 
-Root compaction thresholds come from per-model ladders (`note`, `target`, `urge`) owned by `ladder()` in `compact/limits.ts`:
+Root compaction thresholds come from per-model ladders (`floor`, `target`, `urge`) owned by `ladder()` in `compact/limits.ts`:
 
-| Family       | Models                                  | Note | Target | Urge |
-| ------------ | --------------------------------------- | ---- | ------ | ---- |
-| OpenAI Astra | `openai/*astra*` (e.g. `gpt-6.3-astra`) | 250K | 350K   | 360K |
-| 400K         | Other `openai/*`, `xai/*`, `grok-*`     | 300K | 350K   | 375K |
-| Claude       | `anthropic*` (default)                  | 350K | 400K   | 500K |
-| Gemini       | `agy/*`                                 | 400K | 500K   | 600K |
-| Small        | `cursor/*`, `neumann/*`                 | 120K | 150K   | 165K |
+| Family       | Models                                  | Floor | Target | Urge |
+| ------------ | --------------------------------------- | ----- | ------ | ---- |
+| OpenAI Astra | `openai/*astra*` (e.g. `gpt-6.3-astra`) | 250K  | 350K   | 360K |
+| 400K         | Other `openai/*`, `xai/*`, `grok-*`     | 300K  | 350K   | 375K |
+| Claude       | `anthropic*` (default)                  | 350K  | 400K   | 500K |
+| Gemini       | `agy/*`                                 | 400K  | 500K   | 600K |
+| Small        | `cursor/*`, `neumann/*`                 | 120K  | 150K   | 165K |
 
-Root sessions receive three escalating advisory nudges tracked by severity rank (`note` < `target` < `urge`) per compaction epoch, so switching model families still delivers stronger tiers; crossing several levels delivers only the highest.
+Root sessions receive two escalating advisory nudges tracked by severity rank (`target` < `urge`) per compaction epoch, so switching model families still delivers the stronger tier; crossing both levels delivers only `urge`.
 New nudges arm only after a turn finishes cleanly (`session.execution.succeeded` on the owning location) and anchor via the `context` hook onto the next incoming `role: "user"` message, so mid-turn steers or background completions during active work never trigger a new tier prematurely.
 Each anchored nudge stays pinned to that message ID for the rest of the epoch, keeping prompt caches intact with zero inbox items and zero unprompted standalone turns.
-All three tiers use passive, advisory wording stating the threshold and eligible boundary without commanding commits or workflow ends, instruct models never to acknowledge or mention them, and omit the old `"Name that point in one line"` instruction.
+Both tiers use passive, advisory wording stating the threshold and eligible boundary without commanding commits or workflow ends, instruct models never to acknowledge or mention them, and omit the old `"Name that point in one line"` instruction.
 A good spot means a commit landed or the task is done, with no lanes, edits, or repairs in flight and no open question, including an unanswered user question.
 With a running workflow, the matching spot is a step boundary where the workflow can end and re-scope the rest; the plugin compacts after the turn that ends it.
 
 | Level    | Advisory note                                                                                              |
 | -------- | ---------------------------------------------------------------------------------------------------------- |
-| `note`   | Notes `note` reached, the good-spot boundary, and checking the original ask and evidence on drift.         |
 | `target` | Notes `target` reached for wrapping up current work at the next good spot before starting new work.        |
 | `urge`   | Notes `urge` reached for the first good spot (letting a critical deploy, migration, push, or wave finish). |
 
@@ -521,11 +520,30 @@ Thresholds use the last step's `input + output + reasoning + cache.read + cache.
 The nudges are advice; native auto-compaction still runs at the model's host compaction point and can come first, at 375K on OpenAI `Astra` (`min(425K, 400K) - 25K`).
 Lanes get no nudges and run to that host point.
 
+Every session, root or lane, also gets a **context reading** after each model step.
+It states facts only, so it never suggests compacting:
+
+- **Root sessions** see their target, as in `Context 123K (+46K) as of your last reply, target 400K.`
+- **Lanes** see the host point instead, as in `compacts automatically at 407K`.
+- The first reading of an epoch also explains itself once and says it needs no reply or mention.
+- A drop shows as it is, such as `(-40K)`, without naming a cause.
+- After a model switch, the reading names the model that each count came from.
+- A step with no stored prompt tokens gets no reading.
+
+`compact/reading.ts` adds readings in the `context` hook, so they exist only in the model request and never in session history.
+Each one is a `system` message after that step's tool results, where clearing old results cannot remove it.
+The plugin saves the text under `reading/<sessionID>/<messageID>` and resends it unchanged, which keeps the prompt cache intact.
+It loads a session's readings once and keeps them in memory for every location, so a later storage failure cannot drop them from a request.
+It never adds readings to older steps, and it deletes a session's saved readings after compaction or when the session is deleted.
+At startup it also deletes readings of sessions that are gone or have not run for 7 days, since no prompt cache lasts that long, but it skips any session still in memory.
+That sweep lists one `reader/<sessionID>` row per session, because paging through every reading slows down as the table grows.
+The lane limit uses `compaction.buffer` from the `opencode.json` beside the plugins, so it misses a project-level override.
+
 Context readouts measure each session against one scale, chosen by `scale()` in `compact/limits.ts`:
 
 - **Root sessions** use `ladder(model).target` as the 100% root scale.
 - **Lanes** use `threshold()`: the smaller of the model's input and context limits, minus `compaction.buffer`.
-  - That is the host's auto-compaction point, such as about 600K on Claude, 1.02M on Gemini, or 375K on OpenAI Astra.
+  - That is the host's auto-compaction point, such as 407K on Claude, 1.02M on Gemini, or 375K on OpenAI Astra.
   - The model is the session's `model` field, or the last reply's model when that field is unset.
 
 The statusline gauge and footer percentage, `workflow` headroom, `sessions` context RPC, Lanes sidebar sizes, and Byline lane stats all use this scale.

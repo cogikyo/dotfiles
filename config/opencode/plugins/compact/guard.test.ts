@@ -228,8 +228,8 @@ describe("nudge nativeClose gate", () => {
   test("gates native auto-compaction warning on nativeClose", () => {
     const claude = ladder(CLAUDE);
     const gemini = ladder(GEMINI);
-    const claudeUrge = nudge("ses_root", claude.levels[2], claude, false);
-    const geminiUrge = nudge("ses_root", gemini.levels[2], gemini, false);
+    const claudeUrge = nudge("ses_root", claude.levels[1], claude, false);
+    const geminiUrge = nudge("ses_root", gemini.levels[1], gemini, false);
     expect(claudeUrge).toContain("Native auto-compaction runs mid-turn if context keeps growing.");
     expect(geminiUrge).not.toContain("Native auto-compaction runs mid-turn if context keeps growing.");
   });

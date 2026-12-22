@@ -105,8 +105,8 @@ export function checkCompact(facts: {
   if (state !== undefined)
     return `compact: refused because this session is tagged ${state}. Closed, archived, and research sessions use \`done\` rather than unrequested compaction (pass \`requested: true\` only if the user explicitly asked).`;
   const bounds = ladder(facts.model);
-  if (facts.tokens < bounds.note)
-    return `compact: refused at ${label(facts.tokens)} tokens; this model's context note threshold is ${label(bounds.note)}. Do not compact early unless the user explicitly asked (pass \`requested: true\` only if they did).`;
+  if (facts.tokens < bounds.floor)
+    return `compact: refused at ${label(facts.tokens)} tokens; unrequested compaction on this model starts at ${label(bounds.floor)}. Do not compact early unless the user explicitly asked (pass \`requested: true\` only if they did).`;
   return checkWork(facts.children, facts.messages, facts.openQuestions);
 }
 
@@ -160,7 +160,7 @@ export function shouldConclude(facts: {
   if (facts.compacting || !facts.root) return false;
   if (tag(facts.title)?.state !== undefined) return false;
   const bounds = ladder(facts.model);
-  const min = facts.mode === "compact" ? bounds.note : bounds.target;
+  const min = facts.mode === "compact" ? bounds.floor : bounds.target;
   if (facts.tokens < min) return false;
   return !checkWork(facts.children, facts.messages, facts.openQuestions);
 }

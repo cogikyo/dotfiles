@@ -10,27 +10,25 @@ const reserve = 16_000;
 const share = 0.15;
 const buffers = new Map<string, Promise<number | string | undefined>>();
 
-export type Level = { readonly tokens: number; readonly kind: "note" | "target" | "urge" };
+export type Level = { readonly tokens: number; readonly kind: "target" | "urge" };
 export type Ladder = {
   readonly levels: readonly [
-    { readonly tokens: number; readonly kind: "note" },
     { readonly tokens: number; readonly kind: "target" },
     { readonly tokens: number; readonly kind: "urge" },
   ];
-  readonly note: number;
+  readonly floor: number;
   readonly target: number;
   readonly urge: number;
   readonly nativeClose: boolean;
 };
 
-function make(note: number, target: number, urge: number, nativeClose: boolean): Ladder {
+function make(floor: number, target: number, urge: number, nativeClose: boolean): Ladder {
   return {
     levels: [
-      { tokens: note, kind: "note" },
       { tokens: target, kind: "target" },
       { tokens: urge, kind: "urge" },
     ],
-    note,
+    floor,
     target,
     urge,
     nativeClose,
@@ -43,7 +41,7 @@ const FOUR_HUNDRED = make(300_000, 350_000, 375_000, true);
 const GEMINI = make(400_000, 500_000, 600_000, false);
 const DEFAULT = make(350_000, 400_000, 500_000, true);
 
-const RANK: Record<Level["kind"], number> = { note: 1, target: 2, urge: 3 };
+const RANK: Record<Level["kind"], number> = { target: 1, urge: 2 };
 const ASTRA_ID = /(?:^|[/.:-])astra(?:[/.:-]|$)/iu;
 
 export function ladder(ref?: Ref): Ladder {

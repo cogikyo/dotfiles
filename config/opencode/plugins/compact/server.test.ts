@@ -194,7 +194,7 @@ test("arms context notes only after session.execution.succeeded and replays cach
   try {
     const claude = { providerID: "anthropic", id: "claude-opus-5-5" };
     const openai = { providerID: "openai", id: "gpt-5.4" };
-    await h.push(stepEnded("ses_root", 360_000, "tool-calls"));
+    await h.push(stepEnded("ses_root", 410_000, "tool-calls"));
 
     const midTurnSteer: ContextEvent = {
       sessionID: "ses_root",
@@ -217,7 +217,7 @@ test("arms context notes only after session.execution.succeeded and replays cach
     };
     await h.contextHook()(turn1);
     const anchored = partText(turn1.messages[1], 1);
-    expect(anchored).toContain("Context note: 350K tokens.");
+    expect(anchored).toContain("Model target reached (400K)");
 
     const midTurn: ContextEvent = {
       sessionID: "ses_root",
@@ -227,7 +227,7 @@ test("arms context notes only after session.execution.succeeded and replays cach
     await h.contextHook()(midTurn);
     expect(partText(midTurn.messages[1], 1)).toBe(anchored);
 
-    await h.push(stepEnded("ses_root", 360_000, "stop"));
+    await h.push(stepEnded("ses_root", 410_000, "stop"));
     await h.push({ type: "session.execution.succeeded", data: { sessionID: "ses_root" } });
     const switched: ContextEvent = {
       sessionID: "ses_root",
@@ -236,7 +236,7 @@ test("arms context notes only after session.execution.succeeded and replays cach
     };
     await h.contextHook()(switched);
     expect(partText(switched.messages[1], 1)).toBe(anchored);
-    expect(partText(switched.messages[2], 1)).toContain("Model target reached (350K)");
+    expect(partText(switched.messages[2], 1)).toContain("High context (375K)");
   } finally {
     stop();
   }
@@ -258,7 +258,7 @@ test("clears stale cross-location requests on session.moved and foreign compacti
       data: { sessionID: "ses_root", inboxID: "inb_1", item: { type: "compaction" } },
     });
     await h.push({ type: "session.moved", data: { sessionID: "ses_root" } });
-    await h.push(stepEnded("ses_root", 360_000, "stop"));
+    await h.push(stepEnded("ses_root", 410_000, "stop"));
     await h.push({ type: "session.execution.succeeded", data: { sessionID: "ses_root" } });
 
     const evt: ContextEvent = {
@@ -267,7 +267,7 @@ test("clears stale cross-location requests on session.moved and foreign compacti
       messages: [userMsg("m0", "hi"), userMsg("m1", "after move")],
     };
     await h.contextHook()(evt);
-    expect(partText(evt.messages[1], 1)).toContain("Context note: 350K tokens.");
+    expect(partText(evt.messages[1], 1)).toContain("Model target reached (400K)");
 
     await h.push({
       type: "session.inbox.enqueued",
@@ -279,7 +279,7 @@ test("clears stale cross-location requests on session.moved and foreign compacti
       created: now,
       data: { sessionID: "ses_root" },
     });
-    await h.push(stepEnded("ses_root", 410_000, "stop"));
+    await h.push(stepEnded("ses_root", 510_000, "stop"));
     await h.push({ type: "session.execution.succeeded", data: { sessionID: "ses_root" } });
 
     const evt2: ContextEvent = {
@@ -288,7 +288,7 @@ test("clears stale cross-location requests on session.moved and foreign compacti
       messages: [userMsg("m0", "hi"), userMsg("m1", "after move"), userMsg("m2", "target")],
     };
     await h.contextHook()(evt2);
-    expect(partText(evt2.messages[2], 1)).toContain("Model target reached (400K)");
+    expect(partText(evt2.messages[2], 1)).toContain("High context (500K)");
   } finally {
     stop();
   }

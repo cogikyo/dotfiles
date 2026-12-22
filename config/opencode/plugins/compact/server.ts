@@ -1,5 +1,6 @@
 import type { OpenCodeEvent } from "@opencode/client/promise";
 import { Plugin } from "@opencode/plugin";
+import type { SessionContext } from "@opencode/plugin/promise/session";
 import { Event } from "@opencode/schema/event";
 import { Goal } from "@opencode/schema/goal";
 import { SessionMessage } from "@opencode/schema/session-message";
@@ -31,6 +32,7 @@ import {
   type HookMessage,
   type RecordState,
 } from "./nudge.ts";
+import { read, reader, readings, recent, type Readings } from "./reading.ts";
 
 const CompactInput = Schema.Struct({
   requested: Schema.optionalKey(
@@ -46,6 +48,8 @@ const CompactInput = Schema.Struct({
 });
 
 const STANDBY_ID = "msg_standby_";
+const WEEK = 7 * 86_400_000;
+const READINGS = Symbol.for("opencode.compact.readings");
 
 const MediaPart = Schema.Struct({
   type: Schema.Literal("media"),
@@ -146,7 +150,36 @@ async function scan(ctx: Context, prefix: string, after?: string): Promise<{ key
   return page.next ? [...page.entries, ...(await scan(ctx, prefix, page.next))] : [...page.entries];
 }
 
-async function reconcile(ctx: Context) {
+function shared() {
+  const host = globalThis as typeof globalThis & { [READINGS]?: Map<string, Promise<Readings>> };
+  return (host[READINGS] ??= new Map());
+}
+
+async function discard({ ctx, saved }: State, sessionID: string) {
+  const clear = async (): Promise<Readings> => {
+    const entries = await scan(ctx, readings(sessionID));
+    await Promise.all(entries.map(({ key }) => ctx.storage.remove(key)));
+    await ctx.storage.remove(reader(sessionID));
+    return new Map();
+  };
+  const cleared = clear();
+  saved.set(sessionID, cleared);
+  try {
+    await cleared;
+  } finally {
+    if (saved.get(sessionID) === cleared) saved.delete(sessionID);
+  }
+}
+
+async function sweep(state: State) {
+  const entries = await scan(state.ctx, reader());
+  const sessions = entries.map(({ key }) => key.slice(reader().length));
+  const keep = recent(state.file, sessions, Date.now() - WEEK);
+  for (const id of sessions) if (!keep.has(id) && !state.saved.has(id)) await discard(state, id);
+}
+
+async function reconcile(state: State) {
+  const { ctx } = state;
   const entries = await scan(ctx, nudged());
   await Promise.all(
     entries.map((entry) =>
@@ -156,6 +189,7 @@ async function reconcile(ctx: Context) {
       ),
     ),
   );
+  await sweep(state);
 }
 
 async function resume(state: State, sessionID: string, wake: Wake, since: number) {
@@ -282,9 +316,7 @@ async function annotate<M extends HookMessage>(state: State, event: ContextEvent
     tail?.role === "user" &&
     typeof tail.id === "string";
   if (anchorable && state.armed.delete(sessionID)) {
-    const total = await state.size(sessionID);
-    const bounds = ladder(model);
-    const next = total >= bounds.note ? due(total, stored.highest, model) : undefined;
+    const next = due(await state.size(sessionID), stored.highest, model);
     if (next) {
       const running = await state.guard(
         "workflow status",
@@ -294,7 +326,7 @@ async function annotate<M extends HookMessage>(state: State, event: ContextEvent
           .then(({ flow }) => flow?.status === "active"),
         false,
       );
-      const text = nudge(sessionID, next, bounds, running);
+      const text = nudge(sessionID, next, ladder(model), running);
       const notes = [...stored.notes, { kind: next.kind, anchorID: tail.id, text }];
       await state.ctx.storage.set(nudged(sessionID), { epoch: current, notes });
       stored = { epoch: current, highest: next.kind, notes };
@@ -302,6 +334,12 @@ async function annotate<M extends HookMessage>(state: State, event: ContextEvent
     }
   }
   if (stored.notes.length) event.messages = applyNotes(event.messages, stored.notes);
+}
+
+async function measure(state: State, event: SessionContext) {
+  const { sessionID, model, messages } = event;
+  const [root, saved] = await Promise.all([state.primary(sessionID), state.reading(sessionID)]);
+  event.messages = await read(state, { sessionID, root, model, messages, saved });
 }
 
 function resetLocation(state: State, sessionID: string) {
@@ -325,6 +363,7 @@ async function forget(state: State, sessionID: string) {
   state.models.delete(sessionID);
   state.primaries.delete(sessionID);
   await state.guard("clear session state", state.ctx.storage.remove(nudged(sessionID)));
+  await state.guard("clear context readings", discard(state, sessionID));
 }
 
 async function track(state: State, event: OpenCodeEvent) {
@@ -402,7 +441,7 @@ async function track(state: State, event: OpenCodeEvent) {
 }
 
 async function act(state: State, event: OpenCodeEvent) {
-  const { tokens, compacting, queued, wakes, owned, armed, pendingCompact, epochs, records, guard } = state;
+  const { tokens, compacting, queued, wakes, owned, armed, pendingCompact, epochs, records, saved, guard } = state;
   if (event.type === "session.step.ended") {
     const { sessionID } = event.data;
     tokens.set(sessionID, TokenUsage.total(event.data.tokens));
@@ -429,6 +468,7 @@ async function act(state: State, event: OpenCodeEvent) {
     compacting.delete(sessionID);
     epochs.delete(sessionID);
     records.delete(sessionID);
+    saved.delete(sessionID);
     owned.delete(sessionID);
     armed.delete(sessionID);
     if (current) {
@@ -451,6 +491,7 @@ function createState(ctx: Context, fail: Fail) {
   const primaries = new Map<string, Promise<boolean>>();
   const epochs = new Map<string, Promise<string>>();
   const records = new Map<string, Promise<RecordState>>();
+  const saved = shared();
   const guard: Guard = (what, work, fallback) =>
     work.catch((error: unknown) => {
       fail(what, error);
@@ -483,6 +524,14 @@ function createState(ctx: Context, fail: Fail) {
     }
     return remember(records, sessionID, async () => decodeRecord(await ctx.storage.get(nudged(sessionID)), current));
   };
+  const reading = (sessionID: string) =>
+    remember(saved, sessionID, async () => {
+      const prefix = readings(sessionID);
+      const entries = await scan(ctx, prefix);
+      return new Map(
+        entries.flatMap(({ key, value }) => (typeof value === "string" ? [[key.slice(prefix.length), value]] : [])),
+      );
+    });
   return {
     ctx,
     file: located(ctx.app.channel),
@@ -493,6 +542,7 @@ function createState(ctx: Context, fail: Fail) {
     primaries,
     epochs,
     records,
+    saved,
     concluding: new Map<string, Attempt>(),
     queued: new Map<string, Queued>(),
     compacting: new Map<string, Running>(),
@@ -509,6 +559,7 @@ function createState(ctx: Context, fail: Fail) {
         ctx.session.context({ sessionID }).then(([first]) => (first?.type === "compaction" ? first.id : "none")),
       ),
     record,
+    reading,
     size,
     seedTokens,
     measureFrom,
@@ -582,6 +633,7 @@ export default Plugin.define({
 
     await ctx.session.hook("context", async (event) => {
       await state.guard("context nudge", annotate(state, event));
+      await state.guard("context readings", measure(state, event));
     });
 
     await ctx.session.hook("experimental.idle", async ({ sessionID, background }) => {
@@ -639,7 +691,7 @@ export default Plugin.define({
     watch().catch((error: unknown) => {
       if (!controller.signal.aborted) fail("event stream", error);
     });
-    void state.guard("reconcile nudges", reconcile(ctx));
+    void state.guard("reconcile saved state", reconcile(state));
 
     return () => controller.abort();
   },
