@@ -1,4 +1,5 @@
 import { realpathSync } from "node:fs";
+import { setTimeout } from "node:timers/promises";
 import { Plugin } from "@opencode/plugin";
 import { Effect, Fiber, Schema } from "effect";
 import { field } from "./field.ts";
@@ -38,14 +39,27 @@ export async function send(
   return box.request({ sessionID: caller, ...generation }, input);
 }
 
+const patience = 5_000;
+
+async function attached<T>(file: string, call: { readonly signal: AbortSignal }, save: (box: Receipts) => T) {
+  const until = Date.now() + patience;
+  for (;;) {
+    const box = current(file);
+    if (box) return save(box);
+    if (Date.now() >= until) throw new Error("mail: unavailable; nothing was saved");
+    await setTimeout(50, undefined, { signal: call.signal });
+  }
+}
+
 type Fail = (stage: string, error: unknown) => void;
 export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards, local?: Local) {
   const file = realpathSync(located(ctx.app.channel));
   const box = new Receipts(file, mailbox(file));
-  let emit: (() => Promise<unknown>) | undefined;
-  const runtime = connect(ctx, box, { emit: async () => emit?.(), fail, guards, local });
+  let rpc: ReturnType<typeof ctx.rpc.register<typeof api>> | undefined;
+  const emit = async () => (await rpc)?.events.emit("changed", {});
+  const runtime = connect(ctx, box, { emit, fail, guards, local });
   try {
-    const rpc = await ctx.rpc.register(api, {
+    rpc = ctx.rpc.register(api, {
       field: (input, context) =>
         field(file, input, context.signal).catch(() => context.error("unavailable", "mail: field unavailable", {})),
       ledger: async ({ sessionID }) => box.ledger(sessionID),
@@ -55,7 +69,7 @@ export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards, 
         preview(box, sessionID, receipt).catch(() => context.error("unavailable", "mail: preview unavailable", {})),
       status: ({ rootIDs }) => status(box, rootIDs, runtime.forms),
     });
-    emit = () => rpc.events.emit("changed", {});
+    await rpc;
     const session = ctx.session as Plugin.Context["session"] & {
       hook(name: "experimental.step", callback: typeof runtime.step): Promise<unknown>;
     };
@@ -81,8 +95,11 @@ export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards, 
         options: { codemode: false },
         execute: async (input, context) => {
           if ("automation" in context && context.automation) throw new Error("mail: use mail_notice in an automation");
-          const mail = box.send(context, input);
-          runtime.received(mail.to);
+          const mail = await attached(file, context, (box) => {
+            const saved = box.send(context, input);
+            box.received?.(saved.to);
+            return saved;
+          });
           return {
             content: `Received ${mail.urgent ? "urgent " : ""}${mail.kind} mail ${mail.id} for "${mail.recipient}" (${mail.to}); ${guards ? "delivery unconfirmed" : "delivery held until decision guards are available"}.`,
             metadata: mail,
@@ -102,11 +119,12 @@ export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards, 
         execute: async (input, context) => {
           const run = "automation" in context && context.automation;
           if (!automation(run)) throw new Error("mail_notice: only an automation may call this tool");
-          const output = box.notice(
-            { sessionID: context.sessionID, messageID: context.messageID, automation: run },
-            input,
-          );
-          if (!output.duplicate) runtime.received(context.sessionID, !!input.work);
+          const { sessionID, messageID } = context;
+          const output = await attached(file, context, (box) => {
+            const saved = box.notice({ sessionID, messageID, automation: run }, input);
+            if (!saved.duplicate) box.received?.(sessionID, !!input.work);
+            return saved;
+          });
           return { output, content: JSON.stringify(output) };
         },
       });

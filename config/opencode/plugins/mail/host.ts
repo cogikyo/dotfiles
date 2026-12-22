@@ -258,6 +258,7 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
     changed();
     if (wake) reconsider(id);
   }
+  box.received = received;
   const release = guards?.released((id) => {
     if (!signal.aborted && current(box.host) === box) reconsider(id);
   });
@@ -300,5 +301,5 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
     tasks.add(task);
     return task.finally(() => tasks.delete(task));
   };
-  return { step, received, forms, load, close };
+  return { step, forms, load, close };
 }

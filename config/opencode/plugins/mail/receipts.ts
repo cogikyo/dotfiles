@@ -211,6 +211,7 @@ export class Receipts {
   readonly backlog = new Set<string>();
   readonly host: string;
   readonly db: Database;
+  received?: (id: string, wake?: boolean) => void;
 
   constructor(host: string, file: string) {
     this.host = realpathSync(host);
