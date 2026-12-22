@@ -382,7 +382,7 @@ It leaves scratch and its processes to Collab under the [Cleanup rules](../skill
 
 Collab calls `publish` when a push, deploy or post needs the user's yes under [Asking](../COLLAB.md#asking).
 `publish/server.ts` takes 1–4 `effects`, each `{ type, target, body }` with `type` `push`, `deploy` or `post`, and queues one **Publish** form per session for idle.
-Push bodies list the commits, Deploy bodies follow the [shape below](#deploy-body), and Post bodies give the exact draft.
+Push and Deploy bodies follow the [shape below](#deploy-and-push-bodies), and Post bodies give the exact draft.
 The target is one nonblank line of at most 200 bytes.
 The body is nonblank, allows only newlines and tabs as control characters, and fits with the target in 4000 bytes.
 Invalid input fails instead of being trimmed or clipped, and an `execute.before` hook rejects extra properties before the tool runs.
@@ -413,12 +413,12 @@ Its `metadata.decisions` lists `approved`, `hold` or `changes` per effect for th
 The server finishes every wait before its last check of the offer, then claims it and sends the note, so input that arrives meanwhile cancels the decision.
 An approval covers that exact effect once; changes need a fresh offer, and the plugin runs no remote action.
 
-### Deploy body
+### Deploy and push bodies
 
-A new Deploy request must use these headings in this order, with one blank line between sections:
+A new Deploy or Push request must use these headings in this order, with one blank line between sections:
 
 ```text
-<Ship, Rocket or Package>: <name, 1–40 characters>
+<type>: <name, 1–40 characters>
 <one or two plain sentences saying what changes for the user>
 
 Steps:
@@ -428,10 +428,11 @@ Risks:
 - <each material risk>
 
 Details:
-<exact revision, then optional background>
+<exact revision or push line, then optional background>
 ```
 
-The first word is the deploy type, in that exact case:
+The first word is the type, in that exact case.
+A push is always **Ship**, and a deploy uses one of these:
 
 - **Ship** is several changes going out together, even when they also reach production.
 - **Rocket** is one change reaching production.
@@ -446,11 +447,24 @@ The rest of the shape follows these rules:
 - **Risks** is always present. With none, the single line `Risks: none known` replaces the list.
 - **Details** can hold any text, including lines that look like headings.
 
-`sections` in `publish/offer.ts` is the only parser for this shape.
+The first Details line of a push names the exact push, and each effect holds one push:
+
+```text
+<repo path> <remote> <branch> <full commit>[ force]
+```
+
+- Single spaces separate the fields, and no field contains whitespace.
+- The **repo path** is absolute or starts with `~/`.
+- The **branch** is its name on the remote, and the **commit** is what it will point to.
+  - The commit is 40 lowercase hex characters.
+- The word `force` marks a force push, which always adds its own first risk, even under `Risks: none known`.
+
+`sections` in `publish/offer.ts` is the only parser for this shape, and `pushBrief` adds the push as typed `{ repo, remote, branch, commit, force }`.
 The tool's `Offer` schema uses it to refuse a wrong body before anything is queued, and the error names what is wrong in the first bad section and shows the shape.
 Stored requests decode with the looser `Input` schema, so older ones stay readable; `deployBrief` reads their first line as the title and the text before `Details:` as a note.
+`pushBrief` returns nothing for an older push, so the terminal shows its text unchanged.
 
-The terminal shows the type, name, context, target, Steps and Risks, and `d` opens Details with any local revision lines.
+The terminal shows the type, name, context, target, Steps and Risks, and `d` opens Details with the push line or any local revision lines.
 
 ## Compact
 

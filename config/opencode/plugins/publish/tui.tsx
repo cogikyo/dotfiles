@@ -5,13 +5,14 @@ import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-j
 import { leaves, Ledger, owned } from "../byline/ledger.ts";
 import { activeForm } from "../question/native.ts";
 import { framed } from "../statusline/prompt.ts";
-import { deployBrief, headers, type DeployBrief, type Kind } from "./offer.ts";
+import { deployBrief, headers, pushBrief, type DeployBrief, type Kind, type PushBrief } from "./offer.ts";
 import { openQueue } from "./queue.tsx";
 
 type Context = Plugin.Context;
+type Review = DeployBrief | PushBrief;
 type Window = { first: number; last: number; total: number };
-type Field = { key: string; title: string; description: string; deploy?: DeployBrief };
-type Active = { id: string; brief: DeployBrief; extra: string; descBox: Renderable; frame: Renderable };
+type Field = { key: string; title: string; description: string; brief?: Review };
+type Active = { id: string; brief: Review; extra: string; descBox: Renderable; frame: Renderable };
 
 const REACH = 8;
 const PADDING = 1;
@@ -20,10 +21,10 @@ const titles = new Set<string>(Object.values(headers));
 
 const isText = (node: Renderable): node is TextRenderable => "plainText" in node && "scrollHeight" in node;
 const isAnswer = (node: Renderable) => isEditBufferRenderable(node) && node.traits.status === "ANSWER";
-const detailsText = (brief: DeployBrief) => [brief.details, brief.refs].filter(Boolean).join("\n\n");
+const detailsText = (brief: Review) => [brief.details, brief.refs].filter(Boolean).join("\n\n");
 const list = (heading: string, items: string[]) =>
   `${heading}:${items.length > 0 ? items.map((item) => `\n- ${item}`).join("") : " none known"}`;
-const layout = (brief: DeployBrief) =>
+const layout = (brief: Review) =>
   "name" in brief
     ? {
         kind: brief.kind,
@@ -62,14 +63,15 @@ function publishInfo(context: Context, sessionID: string) {
   const fields = form.fields.flatMap((field): Field[] => {
     if (field.type !== "string" || !field.description) return [];
     const cut = field.description.indexOf("\n\n");
-    const deploy =
+    const target = cut < 0 ? field.description : field.description.slice(0, cut);
+    const body = cut < 0 ? "" : field.description.slice(cut + 2);
+    const brief =
       field.title === headers.deploy
-        ? deployBrief(
-            cut < 0 ? field.description : field.description.slice(0, cut),
-            cut < 0 ? "" : field.description.slice(cut + 2),
-          )
-        : undefined;
-    return [{ key: field.key, title: field.title ?? "", description: field.description, deploy }];
+        ? deployBrief(target, body)
+        : field.title === headers.push
+          ? pushBrief(target, body)
+          : undefined;
+    return [{ key: field.key, title: field.title ?? "", description: field.description, brief }];
   });
   return { id: form.id, title: form.title, fields };
 }
@@ -103,8 +105,7 @@ function locate(anchor: Renderable, info: NonNullable<ReturnType<typeof publishI
     const label = labelNode && isText(labelNode) ? readText(labelNode) : undefined;
     const field = info.fields.find((item) => item.description === raw && (!label || item.title === label));
     if (!field) continue;
-    const deploy = label === headers.deploy && field.title === headers.deploy ? field.deploy : undefined;
-    return { ...host, descBox, text, field, deploy };
+    return { ...host, descBox, text, field, brief: label === field.title ? field.brief : undefined };
   }
 }
 
@@ -112,7 +113,7 @@ type Located = NonNullable<ReturnType<typeof locate>>;
 type State = {
   ledger: Ledger;
   anchor?: Renderable;
-  deployText?: TextRenderable;
+  briefText?: TextRenderable;
   fixed?: TextRenderable;
   content: string;
   end: boolean;
@@ -144,7 +145,7 @@ function clearAll(s: State) {
   releaseScroll(s);
   unpad(s);
   s.ledger.clear();
-  s.deployText = undefined;
+  s.briefText = undefined;
   s.setExpanded(false);
   s.setActive(undefined);
 }
@@ -174,9 +175,9 @@ function paneSpace(container: Renderable, occupied: number, barExtra: number) {
 
 function roomFor(s: State, host: Located, text: TextRenderable, details: boolean) {
   const space = paneSpace(host.container, text.height, !details && s.shown() ? 1 : 0);
-  const reclaimed = host.deploy && s.padded?.node === host.inner ? s.padded.rows : 0;
+  const reclaimed = host.brief && s.padded?.node === host.inner ? s.padded.rows : 0;
   const normal = space - reclaimed;
-  if (!host.deploy || text.scrollHeight <= normal) {
+  if (!host.brief || text.scrollHeight <= normal) {
     if (reclaimed > 0) unpad(s);
     return normal;
   }
@@ -191,7 +192,7 @@ function roomFor(s: State, host: Located, text: TextRenderable, details: boolean
 function syncHost(s: State, info: ReturnType<typeof publishInfo>) {
   const host = info && s.anchor && !s.anchor.isDestroyed ? locate(s.anchor, info) : undefined;
   if (!info || !host) return clearAll(s);
-  if (!host.deploy) {
+  if (!host.brief) {
     if (s.active()) clearAll(s);
     return host;
   }
@@ -199,7 +200,7 @@ function syncHost(s: State, info: ReturnType<typeof publishInfo>) {
   const prev = s.active();
   if (!prev || prev.id !== id || prev.descBox !== host.descBox || prev.frame !== host.frame) {
     clearAll(s);
-    s.setActive({ id, brief: host.deploy, extra: detailsText(host.deploy), descBox: host.descBox, frame: host.frame });
+    s.setActive({ id, brief: host.brief, extra: detailsText(host.brief), descBox: host.descBox, frame: host.frame });
   }
   s.ledger.hide(host.titleBox);
   s.ledger.hide(host.text);
@@ -209,10 +210,10 @@ function syncHost(s: State, info: ReturnType<typeof publishInfo>) {
 function fitHost(s: State, info: ReturnType<typeof publishInfo>) {
   const host = syncHost(s, info);
   if (!host) return;
-  const text = host.deploy ? s.deployText : host.text;
+  const text = host.brief ? s.briefText : host.text;
   if (!text || text.isDestroyed) return;
-  const raw = host.deploy ? "" : readText(text);
-  if (text !== s.fixed || (!host.deploy && raw !== s.content)) releaseScroll(s);
+  const raw = host.brief ? "" : readText(text);
+  if (text !== s.fixed || (!host.brief && raw !== s.content)) releaseScroll(s);
   const total = text.scrollHeight;
   const details = !!s.active()?.extra;
   const avail = roomFor(s, host, text, details);
@@ -340,7 +341,7 @@ function Draft(props: { context: Context; sessionID: string }) {
     <box ref={(node: Renderable) => (state.anchor = node)} flexShrink={0}>
       <Show when={active()} keyed>
         {(cur) => (
-          <Brief context={props.context} active={cur} expanded={expanded()} onRef={(n) => (state.deployText = n)} />
+          <Brief context={props.context} active={cur} expanded={expanded()} onRef={(n) => (state.briefText = n)} />
         )}
       </Show>
       <Show when={hasDetails() || shown()}>
