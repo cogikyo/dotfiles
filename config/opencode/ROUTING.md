@@ -34,7 +34,6 @@ Each model's first line sets its default effort; Effort and Agents say when to l
    - Our best troubleshooter, especially for crashes, slowdowns, and stubborn bugs.
    - It builds well and tends toward simpler results, though it runs slower.
    - It can refactor from light suggestions, so cap scope in the brief.
-   - Name the format command and any nested `AGENTS.md` in its brief, since its tools skip both.
    - It can run wordy, but writes good first drafts and reviews docs well.
 
 4. **Sonnet**, `claude/claude-sonnet-5-6`
@@ -47,7 +46,6 @@ Each model's first line sets its default effort; Effort and Agents say when to l
 5. **Helium**, `agy/gemini-helium`
    - **Default:** `high--xhigh`.
    - A fast scout for bounded factual questions.
-   - Its tools have the same two gaps as Neon's.
 
 6. **Fable**, `claude/claude-fable-5-2`
    - **Default:** `high`.
