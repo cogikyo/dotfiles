@@ -1425,18 +1425,35 @@ Inbox types and job kinds outside the host's fixed sets read as `other`; titles,
 An empty first page means only that the visible tree is quiet, and an unknown session ID is an error.
 It does not mean Done is eligible: Done has its own checks and still waits on hidden `REFUSALS` descendants.
 `sessions/query.ts` owns these conditions, and Done's member check reuses them.
-Only this fixed query reads the host's `session_inbox` and `job` tables; raw `sql` still cannot.
+Raw `sql` can read `session_inbox`, but only the fixed activity checks can read `job`.
 Assistant item addresses are `<message ID>#<index>`; bare message IDs read non-assistant text.
 The index follows the host's order: `session_part` rows by `ordinal`, then any inline `data.content[]` items.
-Raw queries accept one bound `SELECT` or `WITH` over `session_v2`, `session_message`, `session_part`, `project`, and `sqlite_schema`, with `json_each` and `json_tree` allowed.
-Message and part reads must use a bounded index seek, such as on `session_id` or a part's `message_id`.
+Raw `sql` and `opencode-db` accept one bound `SELECT` or `WITH` over `session_v2`, `session_message`, `session_part`, `session_inbox`, `event_sequence`, `automation`, `kv` and `project`.
+`sqlite_schema` shows only the allowed schema. The only table-valued functions are `json_each` and `json_tree`.
+Both readers limit `kv` to plugin storage, excluding core data such as the machine key and push devices.
+
+For bulk reads, `dctl setup home` on Linux links `opencode-db` into `~/.local/bin`.
+Run it from any directory with `opencode-db [--scan] [--timeout 2m] "<SELECT or WITH>" [value…]`.
+Use `-` for SQL on stdin. Each `?` takes the next argument as text.
+Message and part reads require a bounded index seek, such as on `session_id` or a part's `message_id`, unless you pass `--scan` to the command.
+
+```bash
+opencode-db --scan 'SELECT session_id, data FROM session_message WHERE type = ?' user
+```
+
+The command streams one JSON object per row, without clipping strings, limiting rows or converting timestamps.
+The deadline defaults to 2 minutes and accepts up to 10 minutes in `ms`, `s` or `m`.
+Check the exit status before using the results: a timeout or query error can leave partial output and exits nonzero with a message on stderr.
+Closing the pipe early with `head` stops the command quietly.
 
 A title tag is an uppercase prefix such as `[CLOSED,FIX] ` or `[REFUSALS] `, defined in `sessions/tags.ts`.
 It holds an optional state (`CLOSED`, `ARCHIVED`, or `RESEARCH`) first, then flags (`FIX`, `ISSUES`, `REVIEWME`, `TODO`, or `REFUSALS`), with at least one name.
 Only tags with a state count as closed; unknown names or misplaced states make a prefix unrecognized.
 Writes deduplicate flags in the order above; see [done's tag criteria](../skills/orchestration/done/SKILL.md#tags) to choose them.
 
-`sessions/query.ts` filters session and message views to omit `REFUSALS` sessions and their descendants through child or fork links; the TUI still shows them.
+`sessions/query.ts` hides `REFUSALS` sessions and their children and forks at every depth from both readers; the TUI still shows them.
+The same filter covers messages, parts, queued input and event counters.
+Both readers omit any automation or plugin storage row that mentions a hidden session ID.
 Successful Code Mode queries return the store-wide `hidden` count; rendered text appends it when nonzero.
 Direct session and part lookups refuse hidden targets.
 Visible text results and query errors replace exact hidden-title copies with `[hidden by refusals]` before clipping or paging.

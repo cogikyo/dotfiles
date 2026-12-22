@@ -1,21 +1,30 @@
 import { constants, Database, type SQLQueryBindings } from "bun:sqlite";
+import { writeFileSync } from "node:fs";
 import type { Query } from "./server.ts";
 import { retag, tag, title } from "./tags.ts";
 
 const excerpt = 800;
 const ceiling = 50_000;
 const sizes: Partial<Record<Query["query"], Record<string, number>>> = { tools: { input: 160 } };
-const tables = ["session_v2", "session_message", "session_part", "project"];
 const store = `s_${crypto.randomUUID().replaceAll("-", "")}`;
-const filters: Record<string, string> = { session_v2: "id", session_message: "session_id", session_part: "session_id" };
+const filters: Record<string, string> = {
+  session_v2: "id",
+  session_message: "session_id",
+  session_part: "session_id",
+  session_inbox: "session_id",
+  event_sequence: "aggregate_id",
+};
+const tables = [...Object.keys(filters), "project", "automation", "kv"];
+export const readable = [...tables, "sqlite_schema"].join(", ");
 const huge: Record<string, string> = { session_message: "m", session_part: "p" };
 const scans = new Set(["Last", "Count"]);
 const seeks = new Set(["SeekGE", "SeekGT", "SeekLE", "SeekLT"]);
 const bounds = new Set(["IdxGE", "IdxGT", "IdxLE", "IdxLT"]);
+const fixedErrors = new Set(["malformed JSON", "integer overflow", "string or blob too big", "database is locked"]);
 const harness = ["synthetic", "system", "skill", "compaction"];
 const marker = "[hidden by refusals]";
 const hint = (table: string) =>
-  `${table} is huge, so filter it by the indexed session_id, such as ${huge[table]}.session_id = ? or ${huge[table]}.session_id IN (SELECT id FROM session_v2 WHERE …)`;
+  `${table} is huge, so filter it by the indexed session_id, such as ${huge[table]}.session_id = ? or ${huge[table]}.session_id IN (SELECT id FROM session_v2 WHERE …), or use opencode-db --scan`;
 
 /** SQL for one message's content as a JSON array: split `session_part` rows, then inline items, as withParts() in packages/core/src/session/history.ts orders them. */
 export const content = (message: string) => `(
@@ -122,7 +131,10 @@ const queries: Record<Exclude<Query["query"], "idle">, Reader> = {
   },
   activity: live,
   sql: (db, args) =>
-    select(db, required(args.sql, "sql"), [...(args.params ?? [])], { limit: args.limit, offset: args.offset ?? 0 }),
+    select(db, required(args.sql, "sql"), [...(args.params ?? [])], false)
+      .drop(args.offset ?? 0)
+      .take(args.limit)
+      .toArray(),
 };
 
 function live(db: Database, args: Query) {
@@ -205,21 +217,28 @@ function detail(item: Item, whole: boolean, from: number) {
   };
 }
 
-function select(db: Database, source: string, params: SQLQueryBindings[], page: { limit: number; offset: number }) {
+function rowError(error: unknown) {
+  if (error instanceof Error && fixedErrors.has(error.message)) return new Error(error.message);
+  return new Error("query failed while reading rows; check expressions such as JSON paths built from column values");
+}
+
+function* select(db: Database, source: string, params: SQLQueryBindings[], scan: boolean) {
   const sql = source.trim().replace(/;\s*$/u, "");
   if (!/^(select|with)\b/iu.test(sql)) throw new Error("sql must be one SELECT or WITH statement");
   if (sql.includes(";")) throw new Error("sql must be one statement; bind values that contain `;` through params");
-  const ops = db.query<Op, SQLQueryBindings[]>(`EXPLAIN ${sql}`).all(...params);
-  guardScans(ops, inspect(db, ops));
-
-  const rows: Row[] = [];
-  let skip = page.offset;
-  for (const row of db.query<Row, SQLQueryBindings[]>(sql).iterate(...params)) {
-    if (skip-- > 0) continue;
-    rows.push(row);
-    if (rows.length >= page.limit) break;
+  if (sql.toLowerCase().includes(store)) throw new Error("sql must not name the attached database");
+  const plan = db.query<Op, SQLQueryBindings[]>(`EXPLAIN ${sql}`);
+  if (plan.paramsCount !== params.length)
+    throw new Error(`sql expects ${plan.paramsCount} values, got ${params.length}`);
+  const ops = plan.all(...params);
+  const cursors = inspect(db, ops);
+  if (!scan) guardScans(ops, cursors);
+  const statement = db.query<Row, SQLQueryBindings[]>(sql);
+  try {
+    yield* statement.iterate(...params);
+  } catch (error) {
+    throw rowError(error);
   }
-  return rows;
 }
 
 function inspect(db: Database, ops: Op[]) {
@@ -248,10 +267,7 @@ function inspect(db: Database, ops: Op[]) {
     if (op.opcode !== "OpenRead" && op.opcode !== "ReopenIdx") continue;
     if (op.p3 === 0) continue;
     const cursor = op.p3 === attached ? roots.get(op.p2) : undefined;
-    if (!cursor)
-      throw new Error(
-        `sql may read only ${[...tables, "sqlite_schema"].join(", ")}; it reads root page ${String(op.p2)}`,
-      );
+    if (!cursor) throw new Error(`sql may read only ${readable}; it reads root page ${String(op.p2)}`);
     if (cursor.table in huge) opened.set(op.p1, cursor);
   }
   return opened;
@@ -342,7 +358,9 @@ function redactor(titles: string[]) {
   const forms = [...new Set(titles.flatMap((text) => [text, encode(text), encode(encode(text))]))].toSorted(
     (a, b) => b.length - a.length,
   );
-  return (text: string) => forms.reduce((out, form) => out.replaceAll(form, marker), text);
+  if (!forms.length) return (text: string) => text;
+  const pattern = new RegExp(forms.map((form) => RegExp.escape(form)).join("|"), "gu");
+  return (text: string) => text.replace(pattern, marker);
 }
 
 function specific(text: string) {
@@ -367,25 +385,43 @@ export function conceal(sessions: readonly Link[]) {
   return hidden;
 }
 
+function visibility(db: Database, table: string, hidden: Set<string>) {
+  const column = filters[table];
+  if (column && hidden.size) return ` WHERE ${column} NOT IN (${list(hidden)})`;
+  if (table !== "kv" && table !== "automation") return "";
+  const conditions = [];
+  if (table === "kv") {
+    const id = "substr(key, 8, instr(substr(key, 8), ':') - 1)";
+    conditions.push(
+      `key GLOB 'plugin:*:*' AND length(${id}) > 0 AND length(${id}) % 4 = 0 AND ${id} NOT GLOB '*[^0-9a-f]*'`,
+    );
+  }
+  if (hidden.size) {
+    const columns = table === "kv" ? ["key", "value"] : db.query("SELECT * FROM main.automation").columnNames;
+    const mentions = columns.map((name) => `instr(${table}."${name.replaceAll('"', '""')}", h.value)`).join(" OR ");
+    conditions.push(`NOT EXISTS (SELECT 1 FROM json_each(${list([JSON.stringify([...hidden])])}) h WHERE ${mentions})`);
+  }
+  return conditions.length ? ` WHERE ${conditions.join(" AND ")} LIMIT -1 OFFSET 0` : "";
+}
+
 function shield(db: Database, path: string) {
   db.run(`ATTACH DATABASE ?1 AS ${store}`, [`file:${path}?mode=ro`]);
   db.run("BEGIN");
-  for (const { sql } of db
-    .query<{ sql: string }, []>(
-      `SELECT sql FROM ${store}.sqlite_schema WHERE type IN ('table', 'index') AND sql IS NOT NULL AND tbl_name IN (${list(tables)})`,
+  const schema = db
+    .query<{ type: string; tbl_name: string; sql: string }, []>(
+      `SELECT type, tbl_name, sql FROM ${store}.sqlite_schema WHERE type IN ('table', 'index') AND sql IS NOT NULL AND tbl_name IN (${list(tables)})`,
     )
-    .all())
-    db.run(sql);
+    .all();
+  for (const { sql } of schema) db.run(sql);
   const sessions = db
     .query<Link & { created: number }, []>(
       `SELECT id, parent_id AS parent, fork_session_id AS fork, title, time_created AS created FROM ${store}.session_v2`,
     )
     .all();
   const hidden = conceal(sessions);
-  for (const table of tables) {
-    const column = filters[table];
-    const where = column && hidden.size ? ` WHERE ${column} NOT IN (${list(hidden)})` : "";
-    db.run(`CREATE TEMP VIEW ${table} AS SELECT * FROM ${store}.${table}${where}`);
+  for (const { type, tbl_name: table } of schema) {
+    if (type !== "table") continue;
+    db.run(`CREATE TEMP VIEW ${table} AS SELECT * FROM ${store}.${table}${visibility(db, table, hidden)}`);
   }
   const titles = sessions.flatMap((session) => {
     if (!hidden.has(session.id) || !session.title) return [];
@@ -413,22 +449,45 @@ function stamp(name: string, value: unknown) {
     : value;
 }
 
-export function run(path: string, args: Query, read: Reader) {
+function guarded<T>(path: string, read: (db: Database, hidden: Set<string>, redact: (text: string) => string) => T) {
   const db = new Database(":memory:", constants.SQLITE_OPEN_READWRITE | constants.SQLITE_OPEN_URI);
   try {
     db.run("PRAGMA busy_timeout=200");
     const { hidden, redact } = shield(db, path);
     try {
-      refuse(db, hidden, args);
       db.run("PRAGMA query_only=ON");
-      const rows = read(db, args, store).map((row) => shape(row, redact));
-      return { rows, hidden: hidden.size, content: render(rows, hidden.size, sizes[args.query]) };
+      return read(db, hidden, redact);
     } catch (error) {
       throw new Error(redact(error instanceof Error ? error.message : String(error)), { cause: error });
     }
   } finally {
     db.close();
   }
+}
+
+export function run(path: string, args: Query, read: Reader) {
+  return guarded(path, (db, hidden, redact) => {
+    refuse(db, hidden, args);
+    const rows = read(db, args, store).map((row) => shape(row, redact));
+    return { rows, hidden: hidden.size, content: render(rows, hidden.size, sizes[args.query]) };
+  });
+}
+
+export function stream(path: string, sql: string, params: string[], scan: boolean) {
+  guarded(path, (db, _hidden, redact) => {
+    for (const row of select(db, sql, params, scan)) {
+      const fields = Object.entries(row).map(([name, value]) => [
+        redact(name),
+        typeof value === "string" ? redact(value) : value,
+      ]);
+      try {
+        writeFileSync(1, JSON.stringify(Object.fromEntries(fields)) + "\n");
+      } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "EPIPE") return;
+        throw error;
+      }
+    }
+  });
 }
 
 if (import.meta.main) {
