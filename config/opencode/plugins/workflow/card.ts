@@ -29,15 +29,19 @@ const minTitle = 20;
 
 export function closed(offer: Proposal, width: number): Row[] {
   if (width <= 0) return [];
-  const flow = fromProposal(offer);
-  const tag = tagline(flow.title);
-  return [...banner(flow, offer, width), ...(tag ? [fit([{ text: tag, tone: "text" }], width)] : [])];
+  const tag = tagline(offer.card.title);
+  const rev: Row = offer.base ? [{ text: `rev ${offer.base + 1}`, tone: "muted" }] : [];
+  return [...banner(offer, rev, width), ...(tag ? [fit([{ text: tag, tone: "text" }], width)] : [])];
 }
 
 export function proposal(offer: Proposal, width: number): Row[] {
   if (width <= 0) return [];
   const flow = fromProposal(offer);
-  const head = banner(flow, offer, width);
+  const rev: Row = [
+    { text: `rev ${offer.base + 1}`, tone: "muted" },
+    { text: " · pending", tone: "yellow" },
+  ];
+  const head = banner(offer, rev, width);
   for (const paragraph of [tagline(flow.title), flow.summary ?? ""])
     for (const text of wrap(paragraph, width)) head.push([{ text, tone: "text" }]);
   const body = plan(flow.steps, width, undefined, true);
@@ -48,7 +52,7 @@ export function card(flow: Workflow, width: number, progress?: Progress): Row[] 
   const { stake } = flow;
   const head: Row[] = flow.errors.map(({ line, message }) => [{ text: `✗ line ${line}: ${message}`, tone: "error" }]);
   const title = stake
-    ? [...emblem(stake), ...headline(topic(flow.title), { tone: stake, bold: true })]
+    ? [...emblem(stake), { text: topic(flow.title), tone: stake, bold: true }]
     : headline(flow.title, { tone: "accent", bold: true });
   if (flow.title) head.push(progress ? heading(title, flow.steps, progress, width) : title);
   const tag = stake && tagline(flow.title);
@@ -60,7 +64,7 @@ export function card(flow: Workflow, width: number, progress?: Progress): Row[] 
   return rows.map((row) => fit(row, width));
 }
 
-function banner({ title, stake, errors }: Workflow, { base, was }: Proposal, width: number): Row[] {
+function banner({ card: { title, stake, errors = [] }, was }: Proposal, right: Row, width: number): Row[] {
   const rows = errors.flatMap(({ line, message }) =>
     wrapRow([{ text: `✗ line ${line}: ${message}`, tone: "error" }], width),
   );
@@ -72,13 +76,12 @@ function banner({ title, stake, errors }: Workflow, { base, was }: Proposal, wid
     width,
   );
   const lines = [lead.concat(first), ...rest];
-  const tag: Row = [
-    { text: `rev ${base + 1}`, tone: "muted" },
-    { text: " · pending", tone: "yellow" },
-  ];
-  const last = lines.pop()!;
-  if (span(last) + gap + span(tag) <= width) lines.push(last.concat(spaces(width - span(last) - span(tag)), tag));
-  else lines.push(last, ...wrapRow(tag, width));
+  if (right.length) {
+    const last = lines.pop()!;
+    if (span(last) + gap + span(right) <= width)
+      lines.push(last.concat(spaces(width - span(last) - span(right)), right));
+    else lines.push(last, ...wrapRow(right, width));
+  }
   return [...rows, ...lines];
 }
 
