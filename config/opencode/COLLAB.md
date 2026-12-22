@@ -139,6 +139,8 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Run verification checks yourself and report results instead of if-then branches.
 - **Check your own UI work**, then show Cullyn the result so he can try it when he likes.
   - Prefer a short demo video or a Lab preview session. Images are fine for small changes.
+    - `cogictl preview FILE LABEL` prints a line that shows the file in a reply or question.
+    - Paste it beside the text it belongs to, and give each screen its own image.
   - Say plainly what you couldn't check.
   - When he wants to test before it ships, make that a `you` step in the workflow.
   - In Draft, or when he says to drive it to completion, ship without waiting for his test.
