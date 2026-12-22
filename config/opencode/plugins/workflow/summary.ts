@@ -10,7 +10,7 @@ type Sized = { summary: Summary; size: number };
 const edges = new RegExp(`^[${space}]+|[${space}]+$`, "gu");
 
 export function summarize(root: string, flow: Flow, lanes: Readonly<Record<string, Child>>): Sized {
-  const { title, steps } = parse(flow.source);
+  const { title, stake, steps } = parse(flow.source);
   const phased = phases(flow, steps, ready(flow, steps), (id) => lanes[id]?.lane);
   const rows = steps.map((step) => {
     const listed = items(step);
@@ -29,6 +29,7 @@ export function summarize(root: string, flow: Flow, lanes: Readonly<Record<strin
     root,
     rev: flow.rev,
     title: shorten(clean(title), caps.title),
+    ...(stake && { stake }),
     status: flow.status,
     done: complete(phased),
     total: steps.length,
@@ -114,9 +115,10 @@ export function detail(flow: Flow, lanes: Readonly<Record<string, Child>>): Deta
   return bytes(tracked) > caps.card.bytes ? undefined : Schema.decodeUnknownSync(Detail)(tracked);
 }
 
-function draw({ title, summary, errors, steps }: Workflow, partial: boolean): Card {
+function draw({ title, stake, summary, errors, steps }: Workflow, partial: boolean): Card {
   return {
     title: shorten(clean(title), caps.title),
+    ...(stake && { stake }),
     ...(summary === undefined ? {} : { summary: shorten(clean(summary), caps.card.summary) }),
     partial,
     ...(errors.length

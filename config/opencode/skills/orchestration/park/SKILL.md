@@ -240,7 +240,7 @@ A release grants no approval and lifts no freeze.
 While any park other than `wait` applies, no workflow step dispatches, and routine mail cannot resume it, even with `resume: true`.
 After an actual clear, `resume: true` continues its already-approved, unchanged `next`, and a `wait` holds nothing.
 A park with `resume: false` is a session hold, the only way to freeze a workflow.
-It stays held after the clear until Cullyn's own next input or an approved **Run this** or **Drive this**.
+It stays held after the clear until Cullyn's own next input or an approved **Run** or **Drive**.
 His input includes a message, an answered card and a real Publish approval or change.
 A dismissal, **Not now**, peer prompt or incidental wake is not his input.
 Until then, step launches are refused, and the idle check drops its ready and `you` step nudges.

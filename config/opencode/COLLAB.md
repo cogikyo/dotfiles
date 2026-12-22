@@ -256,7 +256,7 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
   - A child's permitted helpers don't count as your launches.
   - One assignment's size or number of repos or worktrees alone doesn't trigger a workflow.
   - 1:1 work has no workflow.
-- **Every new or revised workflow needs Run this or Drive this**, even under Drive or for read-only steps.
+- **Every new or revised workflow needs Cullyn to choose Run or Drive**, even under Drive or for read-only steps.
   - Before adding `ready: true`, run the relevant checks, such as model availability, branch or worktree state, and active deploys or locks.
   - Chat, `question`, `questions`, mail and `verify/decide` cannot start one.
   - An unchanged approved plan keeps running through `/regroup` and recovery without a new Run.

@@ -1,9 +1,10 @@
 import { clip } from "../byline/notice.ts";
 import { family } from "../lanes/label.ts";
 import { draw, type Graph } from "./graph.ts";
-import { plain, roles, topic, type Detail, type Owner, type Step, type Workflow } from "./parse.ts";
+import { plain, roles, tagline, topic, type Detail, type Owner, type Step, type Workflow } from "./parse.ts";
 import type { Proposal } from "./rpc.ts";
 import { complete, symbols, type Progress } from "./progress.ts";
+import { emblem } from "./stake.ts";
 import { entries, type Diff } from "./state.ts";
 import { icon, ink, pill, shades, type Row, type Segment } from "./style.ts";
 
@@ -26,33 +27,32 @@ const seen: Segment = { text: "◉ ", tone: "success" };
 const gap = 2;
 const minTitle = 20;
 
+export function closed(offer: Proposal, width: number): Row[] {
+  if (width <= 0) return [];
+  const flow = fromProposal(offer);
+  const tag = tagline(flow.title);
+  return [...banner(flow, offer, width), ...(tag ? [fit([{ text: tag, tone: "text" }], width)] : [])];
+}
+
 export function proposal(offer: Proposal, width: number): Row[] {
   if (width <= 0) return [];
   const flow = fromProposal(offer);
-  const head: Row[] = flow.errors.flatMap(({ line, message }) =>
-    wrapRow([{ text: `✗ line ${line}: ${message}`, tone: "error" }], width),
-  );
-  if (flow.title) {
-    const tag: Row = [
-      { text: `rev ${offer.base + 1}`, tone: "muted" },
-      { text: " · pending", tone: "yellow" },
-    ];
-    const lines = wrapRow(headline(flow.title, { tone: "accent", bold: true }), width);
-    const last = lines.at(-1);
-    if (last && span(last) + gap + span(tag) <= width)
-      lines[lines.length - 1] = last.concat(spaces(width - span(last) - span(tag)), tag);
-    else lines.push(...wrapRow(tag, width));
-    head.push(...lines);
-  }
-  for (const text of wrap(flow.summary ?? "", width)) head.push([{ text, tone: "text" }]);
+  const head = banner(flow, offer, width);
+  for (const paragraph of [tagline(flow.title), flow.summary ?? ""])
+    for (const text of wrap(paragraph, width)) head.push([{ text, tone: "text" }]);
   const body = plan(flow.steps, width, undefined, true);
   return head.length && body.length ? [...head, [], ...body] : [...head, ...body];
 }
 
 export function card(flow: Workflow, width: number, progress?: Progress): Row[] {
+  const { stake } = flow;
   const head: Row[] = flow.errors.map(({ line, message }) => [{ text: `✗ line ${line}: ${message}`, tone: "error" }]);
-  const title = headline(flow.title, { tone: "accent", bold: true });
+  const title = stake
+    ? [...emblem(stake), ...headline(topic(flow.title), { tone: stake, bold: true })]
+    : headline(flow.title, { tone: "accent", bold: true });
   if (flow.title) head.push(progress ? heading(title, flow.steps, progress, width) : title);
+  const tag = stake && tagline(flow.title);
+  if (tag) head.push([{ text: tag, tone: "text" }]);
   for (const text of wrap(flow.summary ?? "", width)) head.push([{ text, tone: "text" }]);
   if (progress?.diff) head.push(...(head.length ? [[]] : []), ...revision(progress.diff));
   const body = plan(flow.steps, width, progress, false);
@@ -60,10 +60,33 @@ export function card(flow: Workflow, width: number, progress?: Progress): Row[] 
   return rows.map((row) => fit(row, width));
 }
 
+function banner({ title, stake, errors }: Workflow, { base, was }: Proposal, width: number): Row[] {
+  const rows = errors.flatMap(({ line, message }) =>
+    wrapRow([{ text: `✗ line ${line}: ${message}`, tone: "error" }], width),
+  );
+  if (!title) return rows;
+  const lead = stake ? emblem(stake, was) : [];
+  const [first = [], ...rest] = wrapRow(
+    [{ text: topic(title), tone: stake ?? "accent", bold: true }],
+    width - span(lead),
+    width,
+  );
+  const lines = [lead.concat(first), ...rest];
+  const tag: Row = [
+    { text: `rev ${base + 1}`, tone: "muted" },
+    { text: " · pending", tone: "yellow" },
+  ];
+  const last = lines.pop()!;
+  if (span(last) + gap + span(tag) <= width) lines.push(last.concat(spaces(width - span(last) - span(tag)), tag));
+  else lines.push(last, ...wrapRow(tag, width));
+  return [...rows, ...lines];
+}
+
 function fromProposal({ card: draft, seats }: Proposal): Workflow {
   const byStep = new Map(seats.map((seat) => [seat.n, seat]));
   return {
     title: draft.title,
+    stake: draft.stake,
     summary: draft.summary,
     errors: draft.errors ? [...draft.errors] : [],
     steps: draft.steps.map((step): Step => {
@@ -254,7 +277,7 @@ function wrappedNote(note: Row, indentWidth: number, width: number): Row[] {
 }
 
 function same(a: Segment, b: Segment) {
-  return a.tone === b.tone && a.bg === b.bg && a.bold === b.bold && a.italic === b.italic;
+  return a.tone === b.tone && a.bg === b.bg && a.bold === b.bold && a.italic === b.italic && a.dim === b.dim;
 }
 
 function push(row: Row, segment: Segment) {

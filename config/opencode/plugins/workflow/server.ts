@@ -40,7 +40,7 @@ const Steps = Schema.Array(Schema.Int);
 const Input = Schema.Struct({
   propose: Schema.optionalKey(Schema.String).annotate({
     description:
-      'The whole plan, starting with its title line and then its summary line: "<title line>\\n<summary line>\\n1 …". Text in your reply is not read. Call alone (optionally with `ready`) and end the turn. Only the user\'s Run this or Drive this starts it.',
+      'The whole plan, starting with its title line and then its summary line: "<title line>\\n<summary line>\\n1 …". Text in your reply is not read. Call alone (optionally with `ready`) and end the turn. Only the user choosing Run or Drive starts it.',
   }),
   ready: Schema.optionalKey(Schema.Boolean).annotate({
     description:
@@ -66,13 +66,13 @@ type Input = typeof Input.Type;
 const description = [
   "Read or update this session tree's stored workflow, which keeps step state across compaction.",
   "Call with {} to show status.",
-  'For every new or revised workflow, even read-only or under Drive, pass the whole plan as a string in a lone workflow({propose:"…"}) call (add ready:true when relevant checks show it is ready; omit when uncertain) and end the turn. Only Run this or Drive this starts it. Never substitute `question`, `questions` or `verify/decide`.',
+  'For every new or revised workflow, even read-only or under Drive, pass the whole plan as a string in a lone workflow({propose:"…"}) call (add ready:true when relevant checks show it is ready; omit when uncertain) and end the turn. Only the user choosing Run or Drive starts it. Never substitute `question`, `questions` or `verify/decide`.',
   "Progress fields apply in order: done/skip/fail, repair, check, end.",
   "A lane linked to a step may only show status and `check` items on its own step.",
 ].join(" ");
 
 const NONE =
-  "No workflow is stored. Pass the whole plan as the `propose` string of a lone workflow call (with ready: true when ready) and end the turn for Run this or Drive this.";
+  "No workflow is stored. Pass the whole plan as the `propose` string of a lone workflow call (with ready: true when ready) and end the turn for the user to choose Run or Drive.";
 
 const BARE =
   '`propose: true` was replaced: text in your reply is no longer read, so nothing was proposed. Pass the whole plan as the `propose` string, alone (add ready: true when relevant checks show it is ready), and end the turn: workflow({ propose: "Fix Login: stop the redirect loop\\nLand · A bad check could lock users out, but one revert undoes it.\\n1 self: Fix Check: compare the session first" })';
@@ -439,11 +439,11 @@ export default Plugin.define({
             const lead =
               mode === "drive"
                 ? driveGrant(top, after)
-                  ? `Drive this approved. Started rev ${after.rev}. Temporary Drive is active for this workflow run only; follow the harness drive line for current authority.`
+                  ? `Drive approved. Started rev ${after.rev}. Temporary Drive is active for this workflow run only; follow the harness drive line for current authority.`
                   : driveRevoked
                     ? `Workflow approved. Started rev ${after.rev} with temporary Drive already turned off; follow the harness drive line.`
-                    : `Drive this approved. Started rev ${after.rev}.`
-                : `Run this approved. Started rev ${after.rev}.`;
+                    : `Drive approved. Started rev ${after.rev}.`
+                : `Run approved. Started rev ${after.rev}.`;
             return [lead, prepared].filter(Boolean).join("\n");
           },
         },

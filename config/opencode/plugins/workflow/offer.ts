@@ -3,9 +3,10 @@ import type { Tool } from "@opencode/schema/tool";
 import { Option, Schema } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { read } from "../mail/mail.ts";
-import { fences, parse, titled, topic } from "./parse.ts";
+import { fences, parse, tagged, tagline, titled, topic } from "./parse.ts";
 import type { Draft } from "./review.ts";
 import { Choice, Proposal } from "./rpc.ts";
+import { looks } from "./stake.ts";
 import { start, type Flow } from "./state.ts";
 import { proposal } from "./summary.ts";
 
@@ -77,8 +78,6 @@ function draft(messages: readonly Message[]) {
 
 const proposes = Schema.is(Schema.Struct({ propose: Schema.String }));
 
-const stake = /^(?:Draft|Land|Ship) · \S/u;
-
 function unwrap(plan: string) {
   return fences(plan).at(-1) ?? { text: plan, partial: false };
 }
@@ -95,9 +94,15 @@ export function latest(plan: string, messageID: string, messages: readonly Messa
       throw new Error("A workflow is already pending.");
   }
   const parsed = parse(text);
-  if (!parsed.summary || !stake.test(parsed.summary))
+  if (!parsed.stake)
     throw new Error(
-      "The workflow summary line (right after the title) must open with `Draft · `, `Land · `, or `Ship · ` followed by what could go wrong and what the work achieves (for example, `Land · A bad rule would reach every session, but one revert undoes it.`). `1:1` work has no workflow card. Call workflow again with the full revised plan as the `propose` string.",
+      "The workflow summary line (right after the title) must open with `Focus · `, `Draft · `, `Land · `, or `Ship · ` followed by what could go wrong and what the work achieves (for example, `Land · A bad rule would reach every session, but one revert undoes it.`). `1:1` work has no workflow card. Call workflow again with the full revised plan as the `propose` string.",
+    );
+  const tag = tagline(parsed.title);
+  const size = Bun.stringWidth(tag);
+  if (size > tagged)
+    throw new Error(
+      `The workflow tagline "${tag}" is ${size} cells; the limit is ${tagged}. Keep only the main idea (for example, "stop the redirect loop"), move the rest to the summary, and call workflow again with the full plan.`,
     );
   for (const { n, line, owner } of parsed.steps) {
     if (owner.kind === "lane" && owner.lane && /[[\]]/.test(owner.lane))
@@ -190,7 +195,8 @@ export function trace(entry: Offer, messages: readonly Message[], busy: number, 
 export function offer(before: Flow | undefined, source: string, id = Form.ID.create()) {
   const next = start(before, source);
   const parsed = parse(source);
-  const { title, steps } = parsed;
+  const { title, stake, steps } = parsed;
+  const prior = before && parse(before.source).stake;
   for (const headline of [title, ...steps.map((step) => step.headline)]) {
     if (topic(headline) === headline && Bun.stringWidth(headline) > titled)
       throw new Error(`Give "${headline}" a short title of at most ${titled} cells before ": ".`);
@@ -204,15 +210,23 @@ export function offer(before: Flow | undefined, source: string, id = Form.ID.cre
       return [{ n, provider_id, model_id, ...(owner.variant && { variant: owner.variant }) }];
     })
     .toSorted((a, b) => a.n - b.n);
-  const workflow = Schema.decodeUnknownSync(Proposal)({ id, base: before?.rev ?? 0, card, seats });
+  const workflow = Schema.decodeUnknownSync(Proposal)({
+    id,
+    base: before?.rev ?? 0,
+    ...(stake && prior && prior !== stake && { was: prior }),
+    card,
+    seats,
+  });
   if (!Number.isSafeInteger(next.rev) || (before && before.rev < 1)) throw new Error("Invalid base revision.");
   return { before, after: { ...next, approval: id }, workflow };
 }
 
 export function form({ sessionID, messageID, id }: Offer["context"], workflow: Proposal, ready = false): Form.Info {
   const title = "Workflow";
-  const run = { value: `run:${workflow.id}`, label: ready ? "Run this (Recommended)" : "Run this" };
-  const drive = { value: `drive:${workflow.id}`, label: "Drive this" };
+  const { stake } = workflow.card;
+  const go = stake ? looks[stake].action : "Run this";
+  const run = { value: `run:${workflow.id}`, label: ready ? `${go} (Recommended)` : go };
+  const drive = { value: `drive:${workflow.id}`, label: stake ? "Drive" : "Drive this" };
   const recheck = { value: `recheck:${workflow.id}`, label: ready ? "Double-check" : "Double-check (Recommended)" };
   const delay = { value: `delay:${workflow.id}`, label: "Delay" };
   const dismiss = { value: `dismiss:${workflow.id}`, label: "Dismiss" };
@@ -286,7 +300,7 @@ export function interruptedNote(): Note {
   return {
     state: "interrupted",
     description: INTERRUPTED_NOTICE,
-    text: "The workflow review was interrupted. No start was confirmed. Do not repeat the offer automatically. If the user returns to it, propose the full plan again for a fresh Run this or Drive this.",
+    text: "The workflow review was interrupted. No start was confirmed. Do not repeat the offer automatically. If the user returns to it, propose the full plan again for a fresh Run or Drive.",
     resume: false,
   };
 }
@@ -295,7 +309,7 @@ export function blockedNote(reason: string): Note {
   return {
     state: "blocked",
     description: "Workflow not started",
-    text: `Workflow not started: ${reason} Tell the user why. This approval is spent. Pass any corrected plan in full as the propose string of a lone workflow call and end the turn for a fresh Run this or Drive this.`,
+    text: `Workflow not started: ${reason} Tell the user why. This approval is spent. Pass any corrected plan in full as the propose string of a lone workflow call and end the turn for a fresh Run or Drive.`,
   };
 }
 
@@ -313,8 +327,8 @@ export function withdrawnNote(message?: string): Note {
     state: "withdrawn",
     description: INTERRUPTED_NOTICE,
     text: message
-      ? `The pending workflow offer was cancelled by the client (${JSON.stringify(message)}), not dismissed by the user. Nothing started. Reassess before proposing again for a fresh Run this or Drive this.`
-      : "The pending workflow offer was withdrawn before it could settle because another event intervened (not user dismissal). Nothing started. Handle what changed first, then reassess before proposing again for a fresh Run this or Drive this.",
+      ? `The pending workflow offer was cancelled by the client (${JSON.stringify(message)}), not dismissed by the user. Nothing started. Reassess before proposing again for a fresh Run or Drive.`
+      : "The pending workflow offer was withdrawn before it could settle because another event intervened (not user dismissal). Nothing started. Handle what changed first, then reassess before proposing again for a fresh Run or Drive.",
     resume: false,
   };
 }
@@ -324,15 +338,15 @@ export function choiceNote(choice: Exclude<Decision, { readonly kind: Start }>):
     return {
       state: "recheck",
       description: "Double-check workflow",
-      text: "The user asked to double-check before running this workflow. Nothing started and this grants no approval. Recheck what could make this plan stale or blocked—such as branch or worktree state, active deploys or locks when relevant, and model availability for pinned seats—then pass the full plan as the propose string of a lone workflow call (with ready: true if ready; omit it if still uncertain) and end the turn for a fresh Run this or Drive this.",
+      text: "The user asked to double-check before running this workflow. Nothing started and this grants no approval. Recheck what could make this plan stale or blocked—such as branch or worktree state, active deploys or locks when relevant, and model availability for pinned seats—then pass the full plan as the propose string of a lone workflow call (with ready: true if ready; omit it if still uncertain) and end the turn for a fresh Run or Drive.",
     };
   if (choice.kind === "delay")
     return {
       state: "delayed",
       description: "Delayed workflow",
       text: choice.reason
-        ? `The user delayed this workflow proposal. Nothing started. Reason: ${JSON.stringify(choice.reason)}. Leave chat open without repeating immediately or setting a timer. Reassess on a later useful turn before proposing again for a fresh Run this or Drive this.`
-        : "The user delayed this workflow proposal without a reason. Nothing started. Leave chat open without repeating immediately or setting a timer. Reassess on a later useful turn before proposing again for a fresh Run this or Drive this.",
+        ? `The user delayed this workflow proposal. Nothing started. Reason: ${JSON.stringify(choice.reason)}. Leave chat open without repeating immediately or setting a timer. Reassess on a later useful turn before proposing again for a fresh Run or Drive.`
+        : "The user delayed this workflow proposal without a reason. Nothing started. Leave chat open without repeating immediately or setting a timer. Reassess on a later useful turn before proposing again for a fresh Run or Drive.",
       resume: false,
     };
   if (choice.kind === "dismiss") return dismissedNote();
@@ -343,7 +357,7 @@ export function choiceNote(choice: Exclude<Decision, { readonly kind: Start }>):
   return {
     state: "revise",
     description: "Workflow changes requested",
-    text: `The user requested changes, not execution. Explain any unavailable choice to the user. Apply the requested changes, pass the full revised plan as the propose string of a lone workflow call (with ready: true when ready) and end the turn for a fresh Run this or Drive this. Request: ${JSON.stringify(request)}`,
+    text: `The user requested changes, not execution. Explain any unavailable choice to the user. Apply the requested changes, pass the full revised plan as the propose string of a lone workflow call (with ready: true when ready) and end the turn for a fresh Run or Drive. Request: ${JSON.stringify(request)}`,
   };
 }
 

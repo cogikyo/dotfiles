@@ -4,9 +4,11 @@ import { glyphs } from "../lanes/label.ts";
 import { colors, roles } from "../statusline/palette.ts";
 import type { Owner, Role } from "./parse.ts";
 import type { Phase } from "./progress.ts";
+import { looks, type Stake } from "./stake.ts";
 
 export type Tone =
   | Role
+  | Stake
   | "accent"
   | "text"
   | "muted"
@@ -18,7 +20,7 @@ export type Tone =
   | "sky"
   | "card";
 
-export type Segment = { text: string; tone: Tone; bg?: Tone; bold?: boolean; italic?: boolean };
+export type Segment = { text: string; tone: Tone; bg?: Tone; bold?: boolean; italic?: boolean; dim?: boolean };
 
 export type Row = Segment[];
 
@@ -62,6 +64,10 @@ export function palette(theme: Plugin.Context["theme"], mode: Plugin.Context["th
   const role = (name: Role) => roles[name] ?? theme.text.muted;
   // The theme types only accent, interactive, and neutral hues; read `purple` by name when it exists, as accent did on 2.3.2.
   const hues: Partial<Record<string, typeof theme.hue.accent>> = theme.hue;
+  const stake = (name: Stake) => {
+    const [ramp, step] = looks[name].hue;
+    return (hues[ramp] ?? theme.hue.accent)[step];
+  };
   return {
     accent: (hues.purple ?? theme.hue.accent)[mode === "light" ? 300 : 200],
     text: theme.text.base,
@@ -77,6 +83,10 @@ export function palette(theme: Plugin.Context["theme"], mode: Plugin.Context["th
     review: role("review"),
     scout: role("scout"),
     verify: role("verify"),
+    focus: stake("focus"),
+    draft: stake("draft"),
+    land: stake("land"),
+    ship: stake("ship"),
   };
 }
 
@@ -84,12 +94,13 @@ export function styled(rows: readonly Row[], tones: Record<Tone, RGBA>) {
   return new StyledText(
     rows.flatMap((row, index): TextChunk[] => [
       ...(index ? [{ __isChunk: true as const, text: "\n" }] : []),
-      ...row.map(({ text, tone, bg, bold, italic }) => ({
+      ...row.map(({ text, tone, bg, bold, italic, dim }) => ({
         __isChunk: true as const,
         text,
         fg: tones[tone],
         bg: bg && tones[bg],
-        attributes: (bold ? TextAttributes.BOLD : 0) | (italic ? TextAttributes.ITALIC : 0),
+        attributes:
+          (bold ? TextAttributes.BOLD : 0) | (italic ? TextAttributes.ITALIC : 0) | (dim ? TextAttributes.DIM : 0),
       })),
     ]),
   );

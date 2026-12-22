@@ -582,7 +582,7 @@ Work waits and automatic quota recovery do not request checkpoints.
 ## Drive
 
 `drive/server.ts` stores one persistent session drive state per root session in plugin KV `root/<root>`: `{ on, at }`, with `at` as a UTC time without milliseconds.
-Effective Drive for a root is persistent session Drive OR an active, unrevoked temporary workflow grant stored on the root's `flow/<root>` record by [Workflow](#workflow) **Drive this** (bound to `root` and `Flow.approval`, not revision number).
+Effective Drive for a root is persistent session Drive OR an active, unrevoked temporary workflow grant stored on the root's `flow/<root>` record by choosing **Drive** on a [Workflow](#workflow) (bound to `root` and `Flow.approval`, not revision number).
 The user flips it in the TUI with `<leader>d`, `/drive`, or Toggle drive in the palette.
 The user can also enable Drive when [assigning a session role](#sessions).
 No agent tool turns it on.
@@ -1761,11 +1761,11 @@ A park with `resume: false` is a **session hold**, the only way to freeze a work
 While a hold applies, `subagent` admission and step links refuse `step` launches, and automatic revive stays off.
 The [Ask check](#idle-check) drops only its ready and `you` step nudges; workflow status still shows progress, and real requests still count.
 One-shot children still launch.
-The hold outlasts the clear until Cullyn's next own input or an approved **Run this** or **Drive this**.
+The hold outlasts the clear until Cullyn's next own input or an approved **Run** or **Drive**.
 His input includes a message, a card he answers and a real Publish approval or change.
 Mail, automation, dismissals, **Not now**, restarts, `sessionOrigin` peer prompts and incidental wakes do not end it.
 Scope-specific holds and authorizations stay as they were, and a wake or clear alone grants nothing.
-The session acts within the actual scope of Cullyn's instruction, answer, **Run this**, or **Drive this**, asks under **Asking** only about a `next` that is still unapproved, and respects his decisions and deferrals.
+The session acts within the actual scope of Cullyn's instruction, answer, **Run** or **Drive** choice, asks under **Asking** only about a `next` that is still unapproved, and respects his decisions and deferrals.
 
 Open and Recent sort sessions without a tag state into groups; the first match wins:
 
@@ -2193,21 +2193,27 @@ A log that takes over 5 seconds to draw stays open without the jump, and a missi
 ## Workflow
 
 `workflow({ propose: "<title line>\n<summary line>\n1 …" })` offers the plan in that string; the tool never reads one from reply text.
-A string wrapped in a `workflow` fence is unwrapped, and `propose: true`, the older form, is refused with the new call.
+A string wrapped in a `workflow` fence is unwrapped.
 Call it alone (optionally with `ready: true` when relevant checks show the plan is ready, or omit `ready` when uncertain to highlight **Double-check** first) and end the turn. See the [workflow skill](../skills/prose/diagrams/workflow/SKILL.md) for the plan format.
-Every new or revised workflow needs **Run this** or **Drive this**, even under Drive or for read-only work.
+Every new or revised workflow needs the user to choose **Run** or **Drive**, even under Drive or for read-only work.
 The tool refuses incomplete or clipped cards, more than 40 steps, cards over 32 KiB and unavailable agents or models.
+It also refuses a new plan whose tagline, the heading's text after the first `: `, is over 32 display cells; stored plans keep longer ones.
 New proposals also require a summary line opening with `Draft · `, `Land · `, or `Ship · ` followed by text (`1:1` work has no workflow card); already-pending and stored workflows without a stake still open, run, and finish.
 
 At idle, the native Workflow form opens below the chat with one custom `q0` field and no `default` key, never showing **Not now**.
-When `ready: true`, the options are `run:<id>` (**Run this (Recommended)**), `drive:<id>` (**Drive this**), `recheck:<id>` (**Double-check**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**), so Enter immediately approves that exact version.
-Otherwise, the options lead with `recheck:<id>` (**Double-check (Recommended)**), followed by `run:<id>` (**Run this**), `drive:<id>` (**Drive this**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**).
-**Drive this** is never recommended; it runs the same verified start checks and records optional temporary workflow Drive on `flow/<root>` bound to `root`, `Flow.approval`, and the admitted approval synthetic notice in host inbox or history, with manual Off staying monotonic.
-The proposed card sits between the conversation and the form while that form is showing, with the exact provider, model, effort and dependencies.
-It takes at most half the pane and only rows the form leaves free, keeping the end of the reply visible when there is room.
-A longer card scrolls with PgUp/PgDn or the mouse, and a muted line says how much shows; a very short pane gets only the `<leader>w` hint, or no card.
+The **Run** option's label comes from the plan's stake: **Lock in** for Focus, **Build it** for Draft, **Land it** or **Ship it**.
+When `ready: true`, the options are `run:<id>` (such as **Land it (Recommended)**), `drive:<id>` (**Drive**), `recheck:<id>` (**Double-check**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**), so Enter immediately approves that exact version.
+Otherwise, the options lead with `recheck:<id>` (**Double-check (Recommended)**), followed by `run:<id>` (such as **Land it**), `drive:<id>` (**Drive**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**).
+A review saved without a stake keeps the labels **Run this** and **Drive this**.
+**Drive** is never recommended; it runs the same verified start checks and records optional temporary workflow Drive on `flow/<root>` bound to `root`, `Flow.approval`, and the admitted approval synthetic notice in host inbox or history, with manual Off staying monotonic.
+The closed card sits between the conversation and the form while that form is showing.
+It shows the stake icon and short title in the stake's color, the revision, the tagline on one line and the `<leader>w` hint.
+A revision that changes the stake shows the old icon dimmed, an arrow and the new icon.
+Parse errors stay above the title.
+It takes at most half the pane and only rows the form leaves free.
+If it still doesn't fit, it scrolls with PgUp/PgDn or the mouse and the hint says how much shows; a one-row card keeps the title and drops the hint, and a shorter pane gets no card.
 The tool call itself is an ordinary row, folded into `+ N tools` at low verbosity.
-Press `<leader>w` to open the full card over the conversation.
+Press `<leader>w` to open the full plan over the conversation, with the summary, steps, dependencies and exact provider, model and effort.
 Scroll with PgUp/PgDn or the mouse. Press `<leader>w` again to return to chat.
 
 Each non-run action grants no execution:
@@ -2217,12 +2223,12 @@ Each non-run action grants no execution:
   - In the TUI, `workflow/tui.ts` opens an optional reason prompt on `delay:<id>`; Enter empty delays without a reason, typed text sends the compact JSON payload, and Esc returns to the form.
 - **Dismiss** or Esc leaves the review pending in **Waiting**.
   - An older client can submit `dismiss:<id>` to end the review without waking the root. Unmarked host cancellation is not that answer.
-- Custom answers and Lab seat edits request changes (`revise`) and wake the root to propose the full replacement for a fresh **Run this** or **Drive this**.
+- Custom answers and Lab seat edits request changes (`revise`) and wake the root to propose the full replacement for a fresh **Run** or **Drive**.
 
 `workflow/consent.ts` saves the latest review in plugin KV `review/<root>` before exposing the form.
 The review is separate from approved progress. `workflow({})` shows its status even when no workflow is stored.
 After a plugin update, the server keeps the original form only if it is still pending in the same directory and workspace and matches the saved review, eligible root, completed local tool call, plan and base workflow.
-Reviews saved before `propose` took the plan have `propose: true`, and `submittedPlan` in `workflow/offer.ts` still checks those against the fence in the reply.
+A review saved with the older `propose: true` still decodes, so recovery can settle it as interrupted instead of failing every `workflow` call in that session.
 It never rebuilds a review from history or opens a replacement form.
 
 The tool and form carry the same `workflow` object: form ID, base revision (0 if absent), proposal card and exact delegated seats.
@@ -2271,7 +2277,7 @@ Workflows have no pause; to stop step dispatch, park the session as a [session h
 A record stored as `paused` by an older build reads as active, and the Lab Bridge still receives `active`.
 The [regroup skill](../skills/orchestration/regroup/SKILL.md) owns `/regroup`: it reviews lanes, compacts and audits while the approved revision keeps running, and proposes a new revision only when the plan changes.
 
-The sidebar shows the heading's short title and progress count, groups done steps into a `✓ 1, 2, 3` row, and lists remaining steps with agent icons and colors.
+The sidebar shows the stake icon and short title in the stake's color with the progress count, groups done steps into a `✓ 1, 2, 3` row, and lists remaining steps with agent icons and colors.
 Click the section or press `<leader>w` to replace only the chat with the full card, including checklists, repair rounds, and revision diff; the sidebar and prompt stay visible.
 Press `<leader>w` again to return to chat.
 
@@ -2296,6 +2302,8 @@ Files under `workflow/` divide the work by role:
   - Card and page byte caps count Go's JSON escaping, so ganglia and lab measure the same size.
 - `tui.ts` registers fence rendering, the workflow view command, and the optional Delay reason prompt.
 - `sidebar.tsx` shows compact progress; `view.tsx` shows a pending card above its form and swaps the chat for the full card.
+- `stake.ts` owns each stake's name, button label, icon and color.
+  `parse.ts` moves the stake out of the summary's opening word into its own field, so older stored plans show theirs too.
 - `card.ts`, `graph.ts`, and `style.ts` draw cards; `preview.ts` prints them for inspection.
 
 ## Bullets

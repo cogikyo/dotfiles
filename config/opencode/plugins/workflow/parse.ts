@@ -1,3 +1,5 @@
+import { looks, stakes, type Stake } from "./stake.ts";
+
 export const roles = ["build", "review", "scout", "verify"] as const;
 export const plain = ["self", "gate", "you"] as const;
 const texts = ["done", "if"] as const;
@@ -5,10 +7,15 @@ const texts = ["done", "if"] as const;
 export type Role = (typeof roles)[number];
 
 export const titled = 20;
+export const tagged = 32;
 
 export function topic(text: string) {
   const at = text.indexOf(": ");
   return at === -1 ? text : text.slice(0, at);
+}
+
+export function tagline(title: string) {
+  return title.slice(topic(title).length + 2);
 }
 
 export type Owner =
@@ -31,7 +38,7 @@ export type Step = {
 
 export type Issue = { line: number; message: string };
 
-export type Workflow = { title: string; summary?: string; steps: Step[]; errors: Issue[] };
+export type Workflow = { title: string; stake?: Stake; summary?: string; steps: Step[]; errors: Issue[] };
 
 type Lane = Extract<Owner, { kind: "lane" }>;
 
@@ -126,7 +133,7 @@ function unindented(reader: Reader, text: string, line: number, fail: Fail) {
   const { flow, drafts } = reader;
   const match = /^(\d+) (.+?):(?: (.*)|$)/.exec(text);
   if (!match && flow.summary === undefined && !drafts.length) {
-    flow.summary = text;
+    Object.assign(flow, opening(text));
     return;
   }
   const step = match ? head(match, line) : "expected `N owner: headline`";
@@ -142,6 +149,11 @@ function unindented(reader: Reader, text: string, line: number, fail: Fail) {
   if (reader.dropped) fail(`duplicate step ${step.draft.n}`);
   reader.current = reader.dropped ? undefined : step.draft;
   if (reader.current) drafts.push(reader.current);
+}
+
+function opening(text: string): Pick<Workflow, "stake" | "summary"> {
+  const stake = stakes.find((name) => text.startsWith(`${looks[name].label} · `));
+  return stake ? { stake, summary: text.slice(`${looks[stake].label} · `.length).trimStart() } : { summary: text };
 }
 
 function short(headline: string, fail: Fail) {

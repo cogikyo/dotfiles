@@ -91,7 +91,7 @@ On a `phase: apply` wake, first check the checkpoint's latest user words and **M
    - On a resumed `phase: apply`, first check recent sessions with `sessions` and reuse any spin-off this regroup already created.
 2. Close lanes with a **close** verdict through `lanes_close`.
 3. When the answers change the plan or no workflow is stored, pass the full revised plan as the `propose` string of a lone `workflow` call and end the turn.
-   - Only **Run this** or **Drive this** starts a changed or new plan. Edits or context need a fresh full plan and proposal.
+   - Only choosing **Run** or **Drive** starts a changed or new plan. Edits or context need a fresh full plan and proposal.
    - When the plan is unchanged, keep the running revision and continue its approved steps without proposing.
    - When nothing remains and a workflow is stored, call `workflow({ end: true })`; with none stored, make no workflow call.
 4. After the approval notice, or when the plan is unchanged or nothing remains, remove the marker from the standing file.

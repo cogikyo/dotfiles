@@ -6,6 +6,7 @@ import { hover, spinner } from "../context/section.tsx";
 import type { Live } from "./live.ts";
 import { roles, topic, type Step } from "./parse.ts";
 import { complete, symbols, type Phase } from "./progress.ts";
+import { sigil } from "./stake.ts";
 import { icon, ink, palette, shades, type Row, type Segment, type Tone } from "./style.ts";
 
 type Context = Plugin.Context;
@@ -27,6 +28,7 @@ function Sidebar(props: { context: Context; live: Live; sessionID: string; open:
   const shown = createMemo(() => props.live.shown(props.sessionID));
   const frame = spinner(() => Object.values(shown()?.progress.phases ?? {}).includes("running"));
   const theme = () => props.context.theme.text;
+  const tones = createMemo(() => palette(props.context.theme, props.context.themeMode));
   const digits = () => Math.max(1, ...(shown()?.workflow.steps.map(({ n }) => String(n).length) ?? []));
 
   return (
@@ -37,7 +39,13 @@ function Sidebar(props: { context: Context; live: Live; sessionID: string; open:
         const done = () => steps().flatMap(({ n }) => (states()[n] === "done" ? [n] : []));
         const count = () => ` ${complete(states())}/${steps().length}`;
         const title = () => topic(current().workflow.title) || "Workflow";
-        const lines = () => fold(title(), room(), Bun.stringWidth(count()));
+        const stake = () => current().workflow.stake;
+        const lead = () => {
+          const name = stake();
+          return name ? sigil(name) : "";
+        };
+        const hue = () => tones()[stake() ?? "text"];
+        const lines = () => fold(title(), room(), Bun.stringWidth(lead() + count()));
         return (
           <box flexDirection="column">
             <box flexDirection="row">
@@ -53,13 +61,14 @@ function Sidebar(props: { context: Context; live: Live; sessionID: string; open:
                   setRoom(this.width);
                 }}
               >
-                <text fg={theme().base} wrapMode="none">
+                <text fg={hue()} wrapMode="none">
+                  {lead()}
                   <b>{lines()[0]}</b>
                   <span style={{ fg: theme().muted }}>{count()}</span>
                 </text>
                 <For each={lines().slice(1)}>
                   {(text) => (
-                    <text fg={theme().base} wrapMode="none">
+                    <text fg={hue()} wrapMode="none">
                       <b>{text}</b>
                     </text>
                   )}

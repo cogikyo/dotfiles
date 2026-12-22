@@ -28,8 +28,8 @@ console.log(blocks.map(({ text, partial }) => paint(card(parse(text, partial), w
 function paint(rows: readonly Row[]) {
   const inner = width - 2 * inset;
   const body = rows.map((row) => {
-    const painted = row.map(({ text, tone, bg, bold, italic }) => {
-      const style = `${color(tones[tone], 38)}${bg ? color(tones[bg], 48) : ""}${bold ? "\x1b[1m" : ""}${italic ? "\x1b[3m" : ""}`;
+    const painted = row.map(({ text, tone, bg, bold, italic, dim }) => {
+      const style = `${color(tones[tone], 38)}${bg ? color(tones[bg], 48) : ""}${bold ? "\x1b[1m" : ""}${italic ? "\x1b[3m" : ""}${dim ? "\x1b[2m" : ""}`;
       return `${style}${text}\x1b[22;23m${bg ? ground : ""}`;
     });
     return `${painted.join("")}${pad(inner - Bun.stringWidth(row.map((segment) => segment.text).join("")))}`;

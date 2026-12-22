@@ -185,7 +185,7 @@ function instruction(row: Result, marker: ReviewMarker | undefined) {
   if (row.state === "delayed") return "Do not repeat immediately. Reassess on a later useful turn.";
   if (row.interrupted || row.state === "dismissed" || marker)
     return "Do not repeat automatically. Wait for the user to return before a fresh review.";
-  return "A fresh Run this or Drive this is required.";
+  return "A fresh Run or Drive is required.";
 }
 
 export function reviewStatus(row: Review | undefined, marker: ReviewMarker | undefined) {

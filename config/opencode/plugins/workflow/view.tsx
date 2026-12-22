@@ -9,7 +9,7 @@ import { spinner } from "../context/section.tsx";
 import { activeForm, type Native } from "../question/native.ts";
 import { NativeActions } from "../question/return.tsx";
 import { framed } from "../statusline/prompt.ts";
-import { card, proposal } from "./card.ts";
+import { card, closed, proposal } from "./card.ts";
 import { INTERRUPTED_NOTICE } from "./offer.ts";
 import { Proposal } from "./rpc.ts";
 import type { Live } from "./live.ts";
@@ -176,8 +176,12 @@ function Card(props: {
   const tones = createMemo(() => palette(props.context.theme, props.context.themeMode));
   const fit = (width: number) => Math.trunc(width) - (props.inline ? 2 * indent : 0);
   const frame = spinner(() => Object.values(shown()?.progress.phases ?? {}).includes("running"));
-  const plan = createMemo(() => (props.proposal && room() > 0 ? proposal(props.proposal, room()) : []));
-  const clipped = () => plan().length > height();
+  const plan = createMemo(() => {
+    if (!props.proposal || room() <= 0) return [];
+    return props.inline ? closed(props.proposal, room()) : proposal(props.proposal, room());
+  });
+  const lines = () => plan().length + (props.inline ? 1 : 0);
+  const clipped = () => lines() > height();
   const content = createMemo(() => {
     if (room() <= 0) return;
     if (props.proposal) return styled(plan(), tones());
@@ -205,7 +209,7 @@ function Card(props: {
         const below = this.parent;
         if (!below) return;
         if (room() <= 0 && this.width > 0) setRoom(fit(this.width));
-        if (props.inline) return void setHeight(Math.min(plan().length, limit(this, below)));
+        if (props.inline) return void setHeight(Math.min(lines(), limit(this, below)));
         const form = props.proposal && hosted(this, title());
         setBottom(form ? below.y + below.height - form.y : "100%");
         setHeight(Math.max(0, (form ?? below).y - top(below)));
@@ -239,12 +243,12 @@ function Card(props: {
           )}
         </Show>
       </Show>
-      <Show when={props.inline && clipped() && height() > 0}>
+      <Show when={props.inline && height() > 1}>
         <text fg={props.context.theme.text.muted} wrapMode="none" flexShrink={0}>
           {[
-            height() > 1 && `Showing ${height() - 1} of ${plan().length} lines`,
+            clipped() && `Showing ${height() - 1} of ${plan().length} lines`,
             `${props.context.keymap.shortcuts("workflow.view")[0] ?? "<leader>w"} full plan`,
-            height() > 1 && "PgUp/PgDn scroll",
+            clipped() && "PgUp/PgDn scroll",
           ]
             .filter(Boolean)
             .join(" · ")}

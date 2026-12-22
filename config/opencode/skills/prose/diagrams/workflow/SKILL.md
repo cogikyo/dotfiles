@@ -19,12 +19,14 @@ Start each step at column zero as `number owner: headline`, with a unique positi
 Write **every headline**, including the workflow heading, as **`Title: context`**.
 Use a **Title Case** title of **2–4 words** and at most **20 display cells**; the renderer emphasizes it.
 The tool refuses colon-less headlines over 20 cells.
+Keep the workflow heading's context, its tagline, to at most **32 display cells**; the tool refuses a longer one.
 Keep checklist items under about 70 characters, with no trailing periods.
 Pass the whole plan as the **`propose` string** of a lone `workflow` call (add `ready: true` when relevant checks show it is ready; omit when uncertain so **Double-check** is highlighted first) and end the turn.
 The string starts at the title line and needs no fence markers; the tool never reads a plan from reply text.
 Only the root session can propose.
-Every version needs **Run this** or **Drive this**, even under Drive or for read-only work.
-**Drive this** enables temporary Drive for that approved workflow run only; it ends automatically at completion, end, replacement, or manual off, and never covers revisions, `you` steps, or other nondelegable decisions.
+Every version needs the user to choose **Run** or **Drive**, even under Drive or for read-only work.
+**Run** is the button labeled **Lock in**, **Build it**, **Land it** or **Ship it** to match the stake, and it starts the plan without temporary Drive.
+**Drive** enables temporary Drive for that approved workflow run only; it ends automatically at completion, end, replacement, or manual off, and never covers revisions, `you` steps, or other nondelegable decisions.
 Do not bundle a proposal with `question`, `questions` or `done`, or accept a chat reply as approval.
 **Double-check** authorizes no start: recheck relevant repo, deploy and model state, then pass a fresh full plan as the `propose` string of a lone `workflow` call.
 For edits or context, apply the requested choices to a new full plan and propose again.

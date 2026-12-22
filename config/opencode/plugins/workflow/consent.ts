@@ -1086,7 +1086,7 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
         }),
       ).pipe(Effect.uninterruptible);
       return {
-        content: `Queued Workflow review with ${ready ? "Run this" : "Double-check"} recommended. End the turn now. Nothing starts until the user selects Run this or Drive this. Do not ask a separate question or repeat the plan.`,
+        content: `Queued Workflow review with ${ready ? "Run" : "Double-check"} recommended. End the turn now. Nothing starts until the user selects Run or Drive. Do not ask a separate question or repeat the plan.`,
         metadata: { handoff: "workflow", workflow: structuredClone(entry.workflow) },
       };
     }).pipe(

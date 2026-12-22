@@ -3,12 +3,14 @@ import { Schema } from "effect";
 import { DriveAt, DriveStatus, MAX_ROOT_IDS, RootID } from "../drive/rpc.ts";
 import { plain, roles } from "./parse.ts";
 import { Phase } from "./progress.ts";
+import { stakes } from "./stake.ts";
 import { Flow } from "./state.ts";
 
 export const State = Schema.Struct({ flow: Schema.optionalKey(Flow) });
 export type State = typeof State.Type;
 
 const Owner = Schema.Literals([...plain, ...roles] as const);
+const Stake = Schema.optionalKey(Schema.Literals(stakes));
 
 export const caps = {
   roots: MAX_ROOT_IDS,
@@ -64,6 +66,7 @@ export const Summary = Schema.Struct({
   root: RootID,
   rev: Positive,
   title: Text(caps.title).check(Schema.isPattern(new RegExp(`[^${space}]`, "u"), { expected: "a nonblank title" })),
+  stake: Stake,
   status: Flow.fields.status,
   done: Count,
   total: Positive,
@@ -111,6 +114,7 @@ const Tracked = Schema.Struct({
 
 const heading = {
   title: Text(caps.title),
+  stake: Stake,
   summary: Schema.optionalKey(Text(caps.card.summary)),
   partial: Schema.Boolean,
   errors: Schema.optionalKey(
@@ -148,6 +152,7 @@ export type Choice = typeof Choice.Type;
 export const Proposal = Schema.Struct({
   id: Schema.NonEmptyString,
   base: Count,
+  was: Stake,
   card: Card,
   seats: Schema.Array(Choice),
 }).check(Schema.makeFilter((offer) => bytes(offer) <= 64 * 1024 || "Workflow exceeds 64 KiB"));
