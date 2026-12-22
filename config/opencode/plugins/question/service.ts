@@ -89,10 +89,11 @@ export type Settled =
   | { readonly refuse: Refusal }
   | { readonly gone: true };
 
-const wakes = (question: Question, item: Notice, target: Info) =>
-  item.to === question.asker
-    ? item.state === "answered" && !target.parentID
-    : item.state === "asked" || item.state === "answered";
+function wakes(question: Question, item: Notice, target: Info) {
+  if (item.state === "asked") return item.to !== question.asker;
+  if (item.to === question.asker && target.parentID) return false;
+  return item.state === "answered" || (item.state === "closed" && item.by === "user" && question.wait);
+}
 
 const cleanTitle = (value: string, fallback: string) => {
   const text = Array.from(value.replaceAll(/\p{Cc}+/gu, " ").trim())

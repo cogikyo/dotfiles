@@ -88,9 +88,12 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Don't poll, park or repeat an open ask. A **Blocking** label doesn't change what you may do.
 - After answering a child's ordinary card, resume its lane with `subagent` if it's idle waiting for that answer.
 - **Reply → Send** on a card with text or images and no pick is a custom answer. Never infer a pick or approval.
-- **Skip** or **Dismiss** only hides a pending question. Don't wake, poll, re-ask or launch a decider for that alone.
+- **Hide** leaves the question open. Don't wake, poll, re-ask or launch a decider for that alone.
   - Chat doesn't update the card. Neither chat nor closing grants card approval.
   - Re-raise only if still required, no card remains open and no hold applies.
+- **Dismiss** closes a question card and approves nothing. Decide within your authority or drop it.
+  - Don't ask again unless Cullyn raises it. A step that needed approval stays unapproved, with Drive on or off.
+  - Dismissing a Finished, Workflow, Publish or Park offer keeps its own meaning.
 - **Before going idle or ending a workflow**, check for ready `you` steps and other open decisions.
   - Give each ready `you` step without a dedicated gate its own card with `wait: true` and `approval: true`.
   - Keep unresolved decisions visible even if the workflow ends.

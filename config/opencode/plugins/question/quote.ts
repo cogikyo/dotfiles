@@ -184,10 +184,10 @@ export function replies(context: Context, store: LiveStore, sessionID: string) {
     }
   };
 
-  const skip = (row: Row) => {
+  const hide = (row: Row) => {
     if (pending() || store.busy(row.id) || draft.active()?.id !== row.id) return;
     if (draft.attached(row)) draft.detach();
-    store.skip(sessionID, row);
+    store.hide(sessionID, row);
   };
 
   context.keymap.layer(() => ({
@@ -196,7 +196,7 @@ export function replies(context: Context, store: LiveStore, sessionID: string) {
     priority: 1,
     commands: [
       {
-        id: "question.skip",
+        id: "question.hide",
         bind: "escape,ctrl+c",
         run: (_, event) => {
           const input = draft.editor();
@@ -206,7 +206,7 @@ export function replies(context: Context, store: LiveStore, sessionID: string) {
           if (!event?.ctrl && context.data.session.status(sessionID) === "running") return false;
           if (event?.repeated) return;
           if (!required(row) && draft.attached(row)) return draft.reply(row);
-          skip(row);
+          hide(row);
         },
       },
     ],
@@ -225,13 +225,13 @@ export function replies(context: Context, store: LiveStore, sessionID: string) {
         if (pending() || event?.repeated) return;
         const row = draft.active();
         if (row && draft.attached(row)) void send(row);
-        else if (draft.waiting().length) warn("Reply to or skip the required questions first.");
+        else if (draft.waiting().length) warn("Reply to or hide the required questions first.");
         else warn("This question is no longer open. Clear the reply to return to chat.");
       },
     })),
   }));
 
-  return { ...draft, send, skip, pending };
+  return { ...draft, send, hide, pending };
 }
 
 export type Replies = ReturnType<typeof replies>;

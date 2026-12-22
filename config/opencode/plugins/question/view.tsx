@@ -1,6 +1,6 @@
 import { useTerminalDimensions } from "@opentui/solid";
-import { createMemo, createSignal, For, Show, untrack } from "solid-js";
-import { live, required, winnerLabel, type LiveStore, type Receipt } from "./live.ts";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
+import { live, required, TAP_GUARD_MS, winnerLabel, type LiveStore, type Receipt } from "./live.ts";
 import { replies, type Replies } from "./quote.ts";
 import { ReturnActions } from "./return.tsx";
 import type { Row } from "./rpc.ts";
@@ -136,10 +136,46 @@ function DockChoices(props: {
   );
 }
 
-function Dock(props: { context: Context; store: LiveStore; sessionID: string; row: Row; replies: Replies }) {
+type DockProps = { context: Context; store: LiveStore; sessionID: string; row: Row; replies: Replies };
+
+function dismissal(props: DockProps) {
+  const [armedAt, arm] = createSignal<number>();
+  const disarm = () => arm(undefined);
+  const press = () => {
+    const at = armedAt();
+    const now = Date.now();
+    if (at === undefined) return arm(now);
+    if (now - at < TAP_GUARD_MS) return;
+    disarm();
+    void props.store.dismiss(props.sessionID, props.row);
+  };
+  createEffect(() => {
+    if (armedAt() === undefined) return;
+    const timer = setTimeout(disarm, 2_000);
+    const { keyInput } = props.context.renderer;
+    keyInput.prependListener("keypress", disarm);
+    keyInput.prependListener("paste", disarm);
+    onCleanup(() => {
+      clearTimeout(timer);
+      keyInput.off("keypress", disarm);
+      keyInput.off("paste", disarm);
+    });
+  });
+  return { armed: () => armedAt() !== undefined, disarm, press };
+}
+
+function Dock(props: DockProps) {
   const dimensions = useTerminalDimensions();
   const [details, show] = createSignal(false);
   const height = () => dimensions().height;
+  const busy = () => props.replies.pending() || props.store.busy(props.row.id);
+  const dismiss = dismissal(props);
+  createEffect(
+    on(
+      [details, busy, () => props.replies.attached(props.row), () => props.store.picked(props.sessionID, props.row.id)],
+      dismiss.disarm,
+    ),
+  );
 
   return (
     <box flexDirection="column" gap={1} paddingY={height() >= 30 ? 1 : 0}>
@@ -161,7 +197,7 @@ function Dock(props: { context: Context; store: LiveStore; sessionID: string; ro
         <DockMeta context={props.context} sessionID={props.sessionID} row={props.row} />
         <Pager context={props.context} store={props.store} sessionID={props.sessionID} row={props.row} />
         <box flexGrow={1} />
-        <box flexDirection="row" gap={3}>
+        <box flexDirection="row" flexWrap="wrap" columnGap={3}>
           <Action
             context={props.context}
             label={details() ? "Details ▴" : "Details ▾"}
@@ -177,11 +213,22 @@ function Dock(props: { context: Context; store: LiveStore; sessionID: string; ro
           </Show>
           <Action
             context={props.context}
-            label="× Skip"
+            label="Hide"
             quiet
-            disabled={props.replies.pending() || props.store.busy(props.row.id)}
-            run={() => props.replies.skip(props.row)}
+            disabled={busy()}
+            run={() => props.replies.hide(props.row)}
           />
+          <box flexShrink={0} onMouseOut={dismiss.disarm} onMouseScroll={dismiss.disarm}>
+            <Action
+              context={props.context}
+              label={dismiss.armed() ? "× Confirm" : "× Dismiss"}
+              quiet
+              primary={dismiss.armed()}
+              tone={dismiss.armed() ? props.context.theme.text.feedback.warning.base : undefined}
+              disabled={busy()}
+              run={dismiss.press}
+            />
+          </box>
         </box>
       </box>
     </box>

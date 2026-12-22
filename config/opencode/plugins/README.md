@@ -206,15 +206,21 @@ The composer leads with `text` and short choices, so keep the scope and any deci
 An answer advances to the next open card or clears the dock, even when it came from the phone.
 A lost race shows who settled the card.
 
-In the TUI, **Skip** hides a question locally. At idle, Esc does the same unless it first exits an optional reply.
+In the TUI, **Hide** leaves the question open but out of view. At idle, Esc does the same unless it first exits an optional reply.
 While the session runs, Esc passes through to interrupt even on a required question.
 On native Workflow, Publish and legacy question forms, Esc hides the form locally.
 `workflow/tui.ts` installs `question/native.ts` once so hiding these forms doesn't cancel them on the server.
 Use **Show** or `<leader>k` to return. **Show** names the first hidden question.
 
-In Lab, **Dismiss** or folding hides the request locally. Use **Review** to return.
+In Lab, the down arrow hides a question locally. **Dismiss** on a Workflow card also hides it locally.
+Folding the drawer hides Workflow and Publish reviews without settling them. Use **Review** to return.
 If a reply is still quoted in the draft, use **×** to remove it and return to chat.
 Hiding leaves blockers in **Waiting** without waking the agent. Sending chat can invalidate Workflow and Publish reviews.
+
+To close a question, press **× Dismiss** then **× Confirm** in the TUI, or hold **×** in Lab.
+Dismissal records no answer and grants no approval.
+It tells the asker to decide if allowed, otherwise leave it, and not to ask again.
+Only dismissal of a card stored with `wait: true` wakes the asker, or the parent if the asker is an idle child.
 
 Done and Park disappear immediately on dismissal and give you five seconds to **Undo**.
 Sending can end that window early in either client, as can navigating away in Lab.

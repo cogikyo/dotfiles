@@ -10,7 +10,10 @@ export const required = (row: Row) => row.wait || row.blocking;
 
 const DAY = 24 * 60 * 60_000;
 const RETRY_MS = 5_000;
-const TAP_GUARD_MS = 350;
+export const TAP_GUARD_MS = 350;
+const dismissal = {
+  why: "Not important to Cullyn. Decide it yourself if you're allowed to, otherwise leave it. Don't ask again.",
+};
 
 export type Group = {
   readonly asker: string;
@@ -157,12 +160,12 @@ function createActions(env: StoreEnv) {
     return true;
   };
 
-  const update = async (sessionID: string, row: Row, action: "answer" | "reopen", reply?: Reply) => {
+  const update = async (sessionID: string, row: Row, action: "answer" | "close" | "reopen", reply?: Reply) => {
     if (row.state !== (action === "reopen" ? "closed" : "open") || !guardTap(row.id)) return false;
     const root = env.rootOf(sessionID);
     try {
       const { question } = await env.rpc[action](
-        { ...reply, id: row.id, session: row.asker, via: "tui" },
+        { ...(action === "close" ? dismissal : reply), id: row.id, session: row.asker, via: "tui" },
         locationOf(env.context, root),
       );
       env.splice(root, question);
@@ -178,6 +181,7 @@ function createActions(env: StoreEnv) {
   return {
     busy: (id: string) => !!busy[id],
     answer: (sessionID: string, row: Row, reply: Reply) => update(sessionID, row, "answer", reply),
+    dismiss: (sessionID: string, row: Row) => update(sessionID, row, "close"),
     reopen: (sessionID: string, row: Row) => update(sessionID, row, "reopen"),
   };
 }
@@ -285,7 +289,7 @@ function cards(context: Context, rootOf: StoreEnv["rootOf"]) {
     });
   };
 
-  const skip = (sessionID: string, row: Row) => {
+  const hide = (sessionID: string, row: Row) => {
     const root = rootOf(sessionID);
     const tree = trees[root];
     if (activeFromTree(tree).row?.id !== row.id) return;
@@ -297,7 +301,7 @@ function cards(context: Context, rootOf: StoreEnv["rootOf"]) {
     });
   };
 
-  return { trees, setTrees, apply, select, skip, aside };
+  return { trees, setTrees, apply, select, hide, aside };
 }
 
 export function live(context: Context) {
@@ -341,7 +345,7 @@ export function live(context: Context) {
     return root;
   };
 
-  const { trees, setTrees, apply, select, skip, aside } = cards(context, rootOf);
+  const { trees, setTrees, apply, select, hide, aside } = cards(context, rootOf);
   const splice = (root: string, updated: Row) => {
     const superseded = loading.has(root);
     nextTicket(root);
@@ -374,7 +378,7 @@ export function live(context: Context) {
       setTrees(root, "picked", id, next);
     },
     select,
-    skip,
+    hide,
     aside,
     ...actions,
     dispose: watcher.stop,

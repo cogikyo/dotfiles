@@ -45,8 +45,17 @@ function release({ settled, unpark }: Question, name: Name) {
   return [`Unpark: ${result} Don't clear the park yourself.`];
 }
 
-const caveat = (question: Question) =>
-  question.settled?.by === "user" ? [] : ["These are not Cullyn's words, and they approve nothing."];
+function caveat(question: Question) {
+  if (question.settled?.by !== "user") return ["These are not Cullyn's words, and they approve nothing."];
+  return question.state === "closed" ? ["Nothing was answered or approved."] : [];
+}
+
+function dismissedApproval(question: Question) {
+  if (!question.approval || question.state !== "closed" || question.settled?.by !== "user") return [];
+  return [
+    "The step this card asked about isn't approved, even with Drive on. Drop it or choose an alternative within your authority.",
+  ];
+}
 
 export function answered(question: Question, name: Name): Text {
   const who = speaker(question, name);
@@ -70,6 +79,7 @@ export function forwarded(question: Question, name: Name): Text {
       ...release(question, name),
       ...answer(question),
       ...(question.settled?.why ? [`Why: ${question.settled.why}`] : []),
+      ...dismissedApproval(question),
       "The child's own notice waits until it runs again; resume that lane with `subagent` if it waits on this.",
     ].join("\n"),
     description: `${question.state === "answered" ? "Answered" : "Closed"} for ${name(question.asker)}: ${question.header}`,
@@ -81,10 +91,11 @@ export function closed(question: Question, name: Name): Text {
   if (question.settled?.by === "user")
     return {
       text: [
-        `Cullyn set aside question ${quoted(question)}; nothing was answered. Don't re-ask unless he raises it.`,
+        `Cullyn dismissed question ${quoted(question)}. Nothing was answered or approved.`,
         ...(why ? [`His note: ${why}`] : []),
+        ...dismissedApproval(question),
       ].join("\n"),
-      description: `Set aside by Cullyn: ${question.header}`,
+      description: `Dismissed by Cullyn: ${question.header}`,
     };
   const who = speaker(question, name);
   return {
