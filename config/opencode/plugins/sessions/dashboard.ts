@@ -1,22 +1,8 @@
-import type { Database } from "bun:sqlite";
 import { Schema } from "effect";
-import { opened } from "../mail/store.ts";
 import { pricing } from "./pricing.ts";
 import { Dashboard, modelLimit, seriesLimit } from "./rpc.ts";
-import {
-  add,
-  amount,
-  bucket,
-  empty,
-  inventory,
-  links,
-  order,
-  parse,
-  readStats,
-  tokens,
-  type Session,
-  type Step,
-} from "./stats.ts";
+import { add, bucket, empty, inventory, order, priced, readStats, tokens, type Step } from "./stats.ts";
+import { Building, current, native, overlapping, stepsFile, type Row, type Session } from "./steps.ts";
 
 const minute = 60_000;
 const periods = [
@@ -28,7 +14,6 @@ const periods = [
   ["30d", 43200, 1440],
 ] as const;
 
-type Row = { id: string; session: string; created: number; data: string };
 type Model = ReturnType<typeof empty> & { provider_id: string; model_id: string; series: number[] };
 
 const approved = [
@@ -40,31 +25,10 @@ const approved = [
   /^opencode-go\/(deepseek-v4\.1-flash|glm-5\.4)$/u,
 ];
 
-function modelKey(step: Step) {
-  const id = step.data.model?.id;
-  if (typeof id !== "string" || id.length > 64) return;
-  const key = `${step.provider === "gemini" ? "agy" : step.provider}/${id}`;
+function modelKey({ provider, model }: Step) {
+  if (model === null || model.length > 64) return;
+  const key = `${provider === "gemini" ? "agy" : provider}/${model}`;
   if (approved.some((pattern) => pattern.test(key))) return key;
-}
-
-const earlier = `
-  SELECT id, session_id AS session, time_created AS created, data
-  FROM session_message
-  WHERE session_id IN (SELECT id FROM session_v2 WHERE parent_id IS NULL AND time_updated >= ?1)
-    AND type = 'assistant' AND time_created < ?1 AND time_updated >= ?1
-  ORDER BY time_created`;
-const recent = `
-  SELECT id, session_id AS session, time_created AS created, data
-  FROM session_message
-  WHERE time_created >= ?1 AND time_created < ?2 AND type = 'assistant'
-  ORDER BY time_created`;
-const firstTool = `
-  SELECT min(time_created) AS started
-  FROM session_part WHERE message_id = ?1 AND type = 'tool'`;
-
-function* rows(db: Database, from: number, now: number) {
-  yield* db.query<Row, [number]>(earlier).iterate(from);
-  yield* db.query<Row, [number, number]>(recent).iterate(from, now);
 }
 
 function span([period, minutes, size]: (typeof periods)[number], now: number) {
@@ -126,56 +90,35 @@ function finish(s: Span) {
   };
 }
 
-function stop(step: Step, created: number, now: number, tool: () => number | null) {
-  const { streamed, completed } = step.data.time ?? {};
-  if (streamed === undefined || completed === undefined) return;
-  if (!Number.isSafeInteger(streamed) || !Number.isSafeInteger(completed)) return;
+function stop({ created, streamed, completed, tool, inline_tool }: Step, now: number) {
+  if (streamed === null || completed === null) return;
   if (streamed < created || streamed > completed || completed > now) return;
-  const end = Math.min(streamed, tool() ?? Infinity, inlineTool(step));
+  const end = Math.min(streamed, tool ?? Infinity, inline_tool ?? Infinity);
   if (Number.isSafeInteger(end) && end >= created) return end;
 }
 
-function inlineTool(step: Step) {
-  let first = Infinity;
-  for (const part of step.data.content ?? []) {
-    if (part.type === "tool") first = Math.min(first, part.time?.created ?? -1);
-  }
-  return first;
-}
-
-function coverage({ data, usage, native }: Step) {
-  const counts = [usage.input, usage.output, usage.reasoning, usage.cache?.read, usage.cache?.write];
-  if (counts.some((v) => typeof v === "number" && Number.isFinite(v) && v >= 0)) return "reported";
-  if (native && data.finish === "tool-calls") return "deferred";
-  if (data.time && !data.time.completed && !data.finish) return "deferred";
-  if (native && !data.native?.usage && data.finish === "stop" && Number.isSafeInteger(data.time?.completed))
-    return "recovered";
-  return "unreported";
-}
-
-function recover(step: Step, estimate: ReturnType<typeof pricing>): Step {
-  const { output, reasoning, cache } = step.data.tokens ?? {};
+function recover(row: Row, estimate: ReturnType<typeof pricing>): Step {
   const counts = {
     input_tokens: 0,
-    output_tokens: amount(output),
-    reasoning_tokens: amount(reasoning),
-    cache_read_tokens: amount(cache?.read),
+    output_tokens: row.recovered_output,
+    reasoning_tokens: row.recovered_reasoning,
+    cache_read_tokens: row.recovered_cache_read,
     cache_write_tokens: 0,
   };
-  return { ...step, ...counts, ...estimate(step.provider, step.data.model?.id, counts) };
+  return { ...row, ...counts, ...estimate(row.provider, row.model, counts) };
 }
 
-type Interval = { created: number; start: number; end?: number; usage: ReturnType<typeof coverage>; key?: string };
+type Interval = { start: number; end?: number; key?: string };
 
-function recordUsage(s: Span, step: Step, { created, usage, key }: Interval) {
-  const index = Math.floor((created - s.from) / s.width);
+function recordUsage(s: Span, step: Step, key?: string) {
+  const index = Math.floor((step.created - s.from) / s.width);
   const bin = s.bins[index];
-  if (usage === "deferred") {
+  if (step.coverage === "deferred") {
     bin.deferred_steps++;
     return;
   }
-  if (usage !== "reported") bin.unreported_steps++;
-  if (usage === "unreported" && (step.native || !step.cost_usd)) return;
+  if (step.coverage !== "reported") bin.unreported_steps++;
+  if (step.coverage === "unreported" && (native(step.provider) || !step.cost_usd)) return;
   add(bin, step);
   if (!key) return;
   const model = s.models.getOrInsertComputed(key, () => {
@@ -187,10 +130,11 @@ function recordUsage(s: Span, step: Step, { created, usage, key }: Interval) {
 }
 
 function record(s: Span, step: Step, session: Session, interval: Interval) {
-  const { created, start, end } = interval;
+  const { created } = step;
+  const { start, end, key } = interval;
   const { id, parent } = session;
   if (created >= s.from) {
-    recordUsage(s, step, interval);
+    recordUsage(s, step, key);
     (parent === null ? s.roots : s.children).add(id);
     s.steps++;
     if (parent === null && end === undefined) s.untimed++;
@@ -220,48 +164,41 @@ function fit(output: Dashboard): Dashboard {
   return { ...output, windows: windows.map(({ models: _, ...w }) => w) };
 }
 
-export const dashboard = (file: string, now = Date.now()): Dashboard =>
-  opened(file, (db) => {
+export const dashboard = (file: string, steps: string, now = Date.now()): Dashboard =>
+  current(file, steps, now, (source, table, sessions) => {
     const observed_at = new Date(now).toISOString();
     const spans = periods.map((period) => span(period, now));
     const from = Math.min(...spans.map((s) => s.from));
-    db.run("BEGIN");
-    try {
-      const { known } = inventory(db.query<Session, []>(links).all());
-      const estimate = pricing(db, observed_at.slice(0, 10));
-      const tool = db.query<{ started: number | null }, [string]>(firstTool);
-      const until = new Map<string, number>();
-      for (const row of rows(db, from, now)) {
-        const { session: id, created } = row;
-        const session = known.get(id);
-        if (!session || (session.fork !== null && created < session.created)) continue;
-        const parsed = parse(row.data, estimate);
-        if (!parsed) continue;
-        const usage = coverage(parsed);
-        const step = usage === "recovered" ? recover(parsed, estimate) : parsed;
-        const root = session.parent === null;
-        const end = root ? stop(step, created, now, () => tool.get(row.id)?.started ?? null) : undefined;
-        const start = Math.max(created, until.get(id) ?? created);
-        if (end !== undefined && end > start) until.set(id, end);
-        const interval = { created, start, end, usage, key: modelKey(step) } as const;
-        for (const s of spans) record(s, step, session, interval);
-      }
-      return fit({ observed_at, windows: spans.map(finish) });
-    } finally {
-      db.run("ROLLBACK");
+    const { known } = inventory(sessions);
+    const estimate = pricing(source, observed_at.slice(0, 10));
+    const until = new Map<string, number>();
+    for (const row of overlapping(table, from, now)) {
+      const { session: id, created } = row;
+      const session = known.get(id);
+      if (!session || (session.fork !== null && created < session.created)) continue;
+      if (created < from && Math.min(session.updated, row.updated) < from) continue;
+      const step = (row.coverage === "recovered" ? recover : priced)(row, estimate);
+      const end = session.parent === null ? stop(step, now) : undefined;
+      const start = Math.max(created, until.get(id) ?? created);
+      if (end !== undefined && end > start) until.set(id, end);
+      const interval = { start, end, key: modelKey(step) };
+      for (const s of spans) record(s, step, session, interval);
     }
+    return fit({ observed_at, windows: spans.map(finish) });
   });
 
 const Reply = Schema.Union([Dashboard, Schema.Struct({ error: Schema.String })]);
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Reply));
 
-export const readDashboard = (store: string, signal: AbortSignal) =>
-  readStats<Dashboard>(store, signal, { name: "dashboard", url: import.meta.url, timeout: 30_000, decode });
+export const readDashboard = (store: string, signal: AbortSignal, steps = stepsFile) =>
+  readStats<Dashboard>(store, signal, { name: "dashboard", url: import.meta.url, timeout: 30_000, steps, decode });
 
 if (import.meta.main) {
   try {
-    process.stdout.write(JSON.stringify(dashboard(process.argv[2])));
-  } catch {
-    process.stdout.write(JSON.stringify({ error: "dashboard query failed" }));
+    process.stdout.write(JSON.stringify(dashboard(process.argv[2], process.argv[3])));
+  } catch (error) {
+    process.stdout.write(
+      JSON.stringify({ error: error instanceof Building ? error.message : "dashboard query failed" }),
+    );
   }
 }

@@ -1528,10 +1528,11 @@ It refuses with `invalid` when the cased title breaks those limits, and records 
 It also refuses with `invalid` when the cased title would leave an active Maintainer in all caps, as `X` or `V2` would.
 It changes no role, scope, model, Focus, tag or park, and it shares the per-session write queue with role changes and auto-retitle.
 It refuses a child with `child_session` and a session hidden by `REFUSALS` with `refusals`.
-Its `providerStats` method reads the session store for rolling `24h` and `7d` usage per raw `providerID`: root sessions, subagents, assistant steps, tokens, and cost.
+Its `providerStats` method reads the [step table](#step-table) for rolling `24h` and `7d` usage per raw `providerID`: root sessions, subagents, assistant steps, tokens, and cost.
 It leaves out `REFUSALS` trees and their forks as `sessions/query.ts` does, and the messages a fork copied from before it was created.
-It reads one snapshot of the store, opened read-only, in a short-lived Bun subprocess killed after 8 seconds.
+It runs in a short-lived Bun subprocess killed after 8 seconds.
 Each window keeps at most the 16 providers with the most tokens, sorted by ID.
+Its `dashboard` method reads the same table for Lab's six periods, with a 30-second limit.
 Its `messages` method takes `{ sessionID, limit, cursor, steps }` and returns a session's messages newest first, as `GET /api/session/{id}/message` does, with only what ganglia reads.
 It leaves out files, reasoning and provider data, and every tool's output except the text of `questions`.
 It keeps tool input only for `questions` and `workflow`, and tool metadata only for those two and `mail`.
@@ -1540,6 +1541,32 @@ A page holds at most 25 messages whatever `limit` asks, since the read runs on O
 With `steps: true` it holds up to 200, each with only its status, outcome, times, model and tokens, plus the metadata of a subagent's notice.
 `live: true` marks a newest reply that is still being written; the store can lag behind it, so read it from `GET /api/session/{id}/message/{messageID}`.
 It refuses an unknown session with `missing`, and one hidden by `REFUSALS` or with a deleted ancestor with `refusals`.
+
+### Step table
+
+`sessions/steps.ts` keeps one row per assistant step in `${XDG_STATE_HOME:-~/.local/state}/opencode/steps.db`, so `providerStats` and `dashboard` don't reread old messages.
+The file holds IDs, times, models, token counts and cost, with no titles, directories or message text.
+It is safe to delete: the next runs rebuild it from the session store, which is only ever opened read-only.
+
+Every run takes the write lock, brings the table up to date from one snapshot of the store, then answers from that same snapshot:
+
+- **Changed sessions** are those whose event `seq` or `time_updated` moved.
+  - Their steps are compared by ID and `time_updated`, and a root's first tool times are read again.
+- **Vanished sessions** lose their rows.
+- **Unfinished steps** are read again on every run.
+- **Every session** is compared again once a day, a couple of thousand steps per run.
+  - Sessions still due when a run stops wait for the next one, and the run still answers.
+
+Hidden sessions, forks and prices are worked out when the table is read, so a later `REFUSALS` flag or price change also applies to old steps.
+
+A run stops updating after 4 seconds and saves what it has, even partway through a session.
+If changed sessions are still left, or the daily check stopped partway through one, it fails with `step table still building` instead of returning partial numbers.
+The next run continues with the sessions that have waited longest.
+A build from scratch takes about eight runs.
+
+> [!IMPORTANT] Raise `version` in `steps.ts` when a change alters what a row holds
+>
+> Stored rows keep the old meaning until the version changes, which rebuilds the table.
 
 ### Default model
 

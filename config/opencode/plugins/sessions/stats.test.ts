@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Schema } from "effect";
 import { ProviderStats } from "./rpc.ts";
-import { providerStats, readProviderStats, usage } from "./stats.ts";
+import { providerStats, readProviderStats } from "./stats.ts";
 
 const hour = 3_600_000;
 const day = 24 * hour;
@@ -14,6 +14,7 @@ const now = Date.parse("2026-12-10T12:00:00.000Z");
 
 const root = mkdtempSync(path.join(tmpdir(), "sessions-stats-"));
 let file = "";
+let steps = "";
 let cases = 0;
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -21,6 +22,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 beforeEach(() => {
   cases += 1;
   file = path.join(root, `case-${cases}.db`);
+  steps = path.join(root, `case-${cases}.steps.db`);
   const db = new Database(file);
   db.run(`CREATE TABLE session_v2 (
     id TEXT PRIMARY KEY, parent_id TEXT, fork_session_id TEXT, title TEXT, metadata TEXT, time_archived INTEGER,
@@ -29,6 +31,10 @@ beforeEach(() => {
   db.run(`CREATE TABLE session_message (
     id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, seq INTEGER NOT NULL,
     time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL)`);
+  db.run(`CREATE TABLE session_part (
+    message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL, type TEXT NOT NULL,
+    time_created INTEGER NOT NULL, PRIMARY KEY (message_id, ordinal))`);
+  db.run("CREATE TABLE event_sequence (aggregate_id TEXT PRIMARY KEY, seq INTEGER NOT NULL)");
   db.run("CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message (session_id, seq)");
   db.run("CREATE INDEX session_message_session_type_seq_idx ON session_message (session_id, type, seq)");
   db.run("CREATE INDEX session_message_session_time_created_id_idx ON session_message (session_id, time_created, id)");
@@ -72,7 +78,7 @@ const step = (providerID: unknown, tokens: Tokens = { input: 1 }, cost = 0) => (
   cost,
 });
 
-const stats = () => providerStats(file, now);
+const stats = () => providerStats(file, steps, now);
 
 const window = (label: string) => {
   const found = stats().windows.find((entry) => entry.label === label);
@@ -271,38 +277,14 @@ test("readProviderStats runs the query in a subprocess and relays its errors", a
     message("ses_a", live - hour, step("openai", { input: 3 }, 0.25));
   });
   const signal = new AbortController().signal;
-  const result = await readProviderStats(file, signal);
+  const result = await readProviderStats(file, signal, steps);
   expect(result.windows.map((entry) => entry.label)).toEqual(["24h", "7d"]);
   for (const entry of result.windows)
     expect(entry.providers).toEqual([expect.objectContaining({ provider_id: "openai", steps: 1, input_tokens: 3 })]);
   expect(Date.parse(result.observed_at)).toBeGreaterThanOrEqual(live);
-  const missing = await readProviderStats(path.join(root, "missing", "opencode.db"), signal).then(
+  const missing = await readProviderStats(path.join(root, "missing", "opencode.db"), signal, steps).then(
     () => undefined,
     (error: unknown) => (error instanceof Error ? error.message : String(error)),
   );
   expect(missing).toMatch(/unable to open/u);
-});
-
-test("range-scans session_message through its time_created index even when stats favor session_id indexes", () => {
-  const db = new Database(file);
-  try {
-    db.run("ANALYZE");
-    db.run("DELETE FROM sqlite_stat1");
-    db.run(`INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES
-      ('session_message', 'session_message_session_seq_idx', '2000000 400 1'),
-      ('session_message', 'session_message_session_type_seq_idx', '2000000 400 150 1'),
-      ('session_message', 'session_message_session_time_created_id_idx', '2000000 400 1 1'),
-      ('session_message', 'session_message_time_created_idx', '2000000 1'),
-      ('session_v2', NULL, '500')`);
-    db.run("ANALYZE sqlite_schema");
-    const plan = db
-      .query<{ detail: string }, [number, number]>(`EXPLAIN QUERY PLAN ${usage}`)
-      .all(now - week, now)
-      .map((row) => row.detail);
-    expect(plan).toEqual([
-      "SEARCH session_message USING INDEX session_message_time_created_idx (time_created>? AND time_created<?)",
-    ]);
-  } finally {
-    db.close();
-  }
 });
