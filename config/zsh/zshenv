@@ -3,3 +3,6 @@
 
 # Agent shells: pass unmatched globs through literally, as bash does.
 [[ -n $OPENCODE ]] && setopt NO_NOMATCH
+
+# Agent shells: cap Go at 8 threads per process, so one test can't take the whole CPU.
+[[ -n $OPENCODE ]] && export GOMAXPROCS=8
