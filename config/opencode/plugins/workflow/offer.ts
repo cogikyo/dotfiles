@@ -4,6 +4,7 @@ import { Option, Schema } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { read } from "../mail/mail.ts";
 import { fences, parse, titled, topic } from "./parse.ts";
+import type { Draft } from "./review.ts";
 import { Choice, Proposal } from "./rpc.ts";
 import { start, type Flow } from "./state.ts";
 import { proposal } from "./summary.ts";
@@ -35,7 +36,7 @@ export type Offer = ReturnType<typeof offer> & {
   context: Pick<Tool.Context, "sessionID" | "messageID" | "id" | "agent">;
   fenceID: string;
   busy: number;
-  input: Propose;
+  input: Draft["input"];
 };
 
 export type Start = "run" | "drive";

@@ -27,7 +27,10 @@ const Draft = Schema.Struct({
   source: Schema.NonEmptyString,
   before: Schema.optionalKey(Flow),
   busy: Schema.Int,
-  input: Schema.Struct({ propose: Schema.Literal(true), ready: Schema.optionalKey(Schema.Boolean) }),
+  input: Schema.Struct({
+    propose: Schema.Union([Schema.Literal(true), Schema.String]),
+    ready: Schema.optionalKey(Schema.Boolean),
+  }),
   opened: Schema.optionalKey(Schema.Struct({ idle: SessionMessage.ID, at: Schema.Int })),
   choice: Schema.optionalKey(Schema.NonEmptyString),
 });
