@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { Schema } from "effect";
 import { admission, onPublishReleased, publishPending, tryReserveAdmission } from "../publish/pending.ts";
-import { Question, releasing } from "../question/ledger.ts";
+import { dismissed, Question, releasing } from "../question/ledger.ts";
 import { reviewing } from "../workflow/review.ts";
 import { opened } from "./store.ts";
 
@@ -18,7 +18,10 @@ const listeners = (globalThis.mailReleased ??= new Set());
 export const waiting = (question: Question, scope?: "tree") =>
   releasing(question) ||
   question.notices.some(
-    ({ to, state, delivered }) => to === question.asker && !delivered && (!scope || state === "answered"),
+    (notice) =>
+      notice.to === question.asker &&
+      !notice.delivered &&
+      (!scope || notice.state === "answered" || (dismissed(question, notice) && !notice.forwarded)),
   );
 
 const ledger = `plugin:${Buffer.from("question", "utf16le").swap16().toString("hex")}:q/*`;

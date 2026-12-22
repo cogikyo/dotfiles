@@ -129,6 +129,8 @@ export const releasing = ({ state, settled, unpark }: Question) =>
   settled?.by === "user" &&
   !!settled.choices?.includes(unpark.choice);
 
+export const dismissed = ({ wait }: Question, { state, by }: Notice) => state === "closed" && by === "user" && wait;
+
 const user = (actor: Actor): actor is Extract<Actor, { by: "user" }> => actor.by === "user";
 
 function stamp(actor: Actor, ref: string | undefined) {

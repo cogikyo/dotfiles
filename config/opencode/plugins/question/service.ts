@@ -11,6 +11,7 @@ import { deadlines } from "./calm.ts";
 import { flowSnapshot } from "./check.ts";
 import {
   create,
+  dismissed,
   fits,
   order,
   previewRow,
@@ -92,7 +93,7 @@ export type Settled =
 function wakes(question: Question, item: Notice, target: Info) {
   if (item.state === "asked") return item.to !== question.asker;
   if (item.to === question.asker && target.parentID) return false;
-  return item.state === "answered" || (item.state === "closed" && item.by === "user" && question.wait);
+  return item.state === "answered" || dismissed(question, item);
 }
 
 const cleanTitle = (value: string, fallback: string) => {
