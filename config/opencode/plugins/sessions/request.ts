@@ -26,7 +26,9 @@ const budget = 20_000;
 const skew = 5 * 60_000;
 const clipped = 8_000;
 const chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-const missing = Schema.is(Schema.Struct({ _tag: Schema.Literals(["Session.NotFoundError", "SessionNotFoundError"]) }));
+export const missing = Schema.is(
+  Schema.Struct({ _tag: Schema.Literals(["Session.NotFoundError", "SessionNotFoundError"]) }),
+);
 const main = { route: "queued" } as const;
 
 const newer = `

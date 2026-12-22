@@ -64,6 +64,8 @@ const Active = Schema.Struct({
 export const Apply = Schema.Struct({ ...Next.fields, expectedRevision: Schema.String });
 
 const refused = Schema.toStandardSchemaV1(Schema.Struct({ sessionID: Schema.String }));
+const refusals = { stale: refused, child_session: refused, refusals: refused };
+export const refusal = Schema.is(Schema.Struct({ type: Schema.Literals(["stale", "child_session", "refusals"]) }));
 const rejected = Schema.toStandardSchemaV1(Schema.Struct({}));
 
 const Fill = Schema.Struct({ tokens: Schema.Finite, limit: Schema.optional(Schema.Finite) });
@@ -197,6 +199,9 @@ const Routed = Schema.Union([
 ]);
 export type Routed = typeof Routed.Type;
 
+const Unpark = Schema.Struct({ sessionID: RootID, parkedAt: Schema.Finite });
+export type Unpark = typeof Unpark.Type;
+
 export function titleIssue(title: string) {
   const words = tokens(title).filter(alnum).length;
   if (title !== tokens(title).join(" ") || /\p{Cc}/u.test(title)) return "a title is one line with single spaces";
@@ -288,7 +293,12 @@ export const api = Rpc.define({
     park: {
       input: Schema.toStandardSchemaV1(Request),
       output: Schema.toStandardSchemaV1(Routed),
-      errors: { stale: refused, child_session: refused, refusals: refused },
+      errors: refusals,
+    },
+    unpark: {
+      input: Schema.toStandardSchemaV1(Unpark),
+      output: Schema.toStandardSchemaV1(Schema.Struct({ held: Schema.Boolean })),
+      errors: refusals,
     },
     setTitle: {
       input: Schema.toStandardSchemaV1(Rename),

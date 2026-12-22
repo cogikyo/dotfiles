@@ -7,6 +7,7 @@ import { line, parked, proofName, timeName, waitInput, waitName, type Park, type
 import { hold, owns } from "./hold.ts";
 import { accept, activeProof, blocker, cutoff, register, returned, settling, verified } from "./proof.ts";
 import { active, eligible, standsBy } from "./roles.ts";
+import type { Wake as Release } from "./unpark.ts";
 import { serial } from "./writes.ts";
 import type { build } from "./wake.ts";
 
@@ -56,7 +57,7 @@ const inputs = `
     AND NOT (type = 'synthetic' AND json_type(data, '$.metadata.automation') IS NOT NULL
       AND json_extract(data, '$.metadata.source') IN ('mail', 'mail-repeat'))
     AND NOT (type = 'synthetic' AND json_extract(data, '$.metadata.source') IS 'park'
-      AND coalesce(json_extract(data, '$.metadata.state'), '') NOT IN ('change', 'recheck', 'continued'))
+      AND coalesce(json_extract(data, '$.metadata.state'), '') NOT IN ('change', 'recheck', 'continued', 'released'))
   ORDER BY seq DESC LIMIT iif(EXISTS (SELECT 1 FROM anchor), -1, 1)`;
 
 const position = "SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2";
@@ -279,7 +280,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
 
   const clear = async (
     session: Session,
-    options: { fork?: boolean; user?: string; title?: string; evidence?: string } = {},
+    options: { fork?: boolean; user?: string; title?: string; evidence?: string; wake?: Release } = {},
   ) => {
     const { park, lapsed, waitInput: anchor, parkReturn, ...rest } = session.metadata ?? {};
     if (park === undefined && !options.fork) return;
@@ -322,6 +323,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
         if (input) rest.waitInput = { id: input.id };
       }
     }
+    if (options.wake) rest.parkWake = options.wake;
     await write(session, rest, options.title);
   };
 

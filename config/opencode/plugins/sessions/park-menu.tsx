@@ -1,12 +1,10 @@
-import { Schema } from "effect";
 import { feedback } from "./decision.ts";
-import { validReason, type Wake } from "./park.ts";
+import { parked, validReason, type Wake } from "./park.ts";
 import { eligible } from "./roles.ts";
-import { api } from "./rpc.ts";
+import { api, refusal } from "./rpc.ts";
 import type { Context, Session } from "./source.ts";
 import { tag } from "./tags.ts";
 
-const refused = Schema.is(Schema.Struct({ type: Schema.Literals(["stale", "child_session", "refusals"]) }));
 const unavailable = { message: "This session can’t be parked", variant: "warning" } as const;
 const notices = {
   parked: { message: "Parked without waking the session", variant: "success" },
@@ -20,6 +18,16 @@ const notices = {
     message: "Check the session before trying again.",
     variant: "error",
   },
+} as const;
+
+const unparkable = { message: "This session can’t be unparked", variant: "warning" } as const;
+const releases = {
+  released: { message: "Session unparked", variant: "success" },
+  held: { message: "Unparked. Work stays on hold until you reply here.", variant: "info" },
+  stale: { message: "Not unparked. The session changed or its park ended.", variant: "warning" },
+  child_session: unparkable,
+  refusals: unparkable,
+  failed: { title: "Couldn’t confirm unpark", message: "Check the session before trying again.", variant: "error" },
 } as const;
 
 const choices = [
@@ -94,21 +102,33 @@ export async function revise(context: Context, id: string, wake: Wake) {
   return ask();
 }
 
-function available(session: Session) {
+function reachable(session: Session) {
   return (
     eligible(session) &&
     !session.id.startsWith("ses_aut_") &&
     !session.revert &&
-    !tag(session.title)?.flags.includes("refusals") &&
-    session.metadata?.park === undefined
+    !tag(session.title)?.flags.includes("refusals")
   );
 }
 
-function shown(context: Context) {
+const available = (session: Session) => reachable(session) && session.metadata?.park === undefined;
+
+function viewed(context: Context) {
   const route = context.ui.router.current();
   if (route.type !== "session") return;
   const session = context.data.session.get(route.sessionID);
-  return session?.id === route.sessionID && available(session) ? session : undefined;
+  return session?.id === route.sessionID && reachable(session) ? session : undefined;
+}
+
+function shown(context: Context) {
+  const session = viewed(context);
+  return session?.metadata?.park === undefined ? session : undefined;
+}
+
+function held(context: Context) {
+  const session = viewed(context);
+  const at = parked(session?.metadata)?.at;
+  return session && at !== undefined ? { session, parkedAt: at } : undefined;
 }
 
 function field(context: Context, title: string, question?: string) {
@@ -163,7 +183,7 @@ async function request(context: Context, session: Session) {
     .rpc(api)
     .park({ sessionID, kind, detail, note: note || undefined, at: Date.now() }, { location: { directory } })
     .catch((error: unknown) => {
-      if (!refused(error)) throw error;
+      if (!refusal(error)) throw error;
       return error;
     });
   const notice = notices["type" in result ? result.type : result.route];
@@ -187,6 +207,31 @@ export function park(context: Context) {
       } catch {
         context.ui.toast.show(notices.failed);
       }
+    },
+  } as const;
+}
+
+export function unpark(context: Context) {
+  return {
+    id: "sessions.unpark",
+    title: "Unpark",
+    description: "End this session’s park and wake it now",
+    group: "Session",
+    palette: true,
+    slash: { name: "unpark" },
+    enabled: () => !!held(context),
+    run: async () => {
+      const target = held(context);
+      if (!target) return;
+      const { session, parkedAt } = target;
+      const result = await context.client
+        .rpc(api)
+        .unpark({ sessionID: session.id, parkedAt }, { location: { directory: session.location.directory } })
+        .then(
+          (reply) => (reply.held ? "held" : "released"),
+          (error: unknown) => (refusal(error) ? error.type : "failed"),
+        );
+      context.ui.toast.show(releases[result]);
     },
   } as const;
 }

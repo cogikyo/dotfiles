@@ -14,6 +14,7 @@ const parks: Readonly<Record<string, State>> = {
   continued: "answered",
   recheck: "answered",
   change: "answered",
+  released: "answered",
 };
 const reviews: Readonly<Record<string, State>> = {
   dismissed: "held",

@@ -42,6 +42,7 @@ import { requests } from "./request.ts";
 import { readProviderStats } from "./stats.ts";
 import { opening, stops } from "./stops.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
+import { releases } from "./unpark.ts";
 import { timers } from "./wait.ts";
 import { build, parks } from "./wake.ts";
 import { admitting, parkWrite, serial } from "./writes.ts";
@@ -372,6 +373,7 @@ export default Plugin.define({
       );
     const parking = timers(ctx, store, fail);
     const asks = proposals(ctx, store, parking, fail);
+    const unparks = releases(ctx, store, parking, fail);
     const chatModels = () => ctx.model.list({ types: ["chat"] }).then(({ data }) => data);
     const controller = new AbortController();
     const save = async (change: Change): Promise<Saved> => {
@@ -424,6 +426,7 @@ export default Plugin.define({
       providerStats: () => readProviderStats(store, controller.signal),
       dashboard: () => readDashboard(store, controller.signal),
       park: requests(ctx, store, asks),
+      unpark: unparks.request,
       setTitle: rename(ctx, store),
     });
     await ctx.tool.transform((editor) => {
@@ -804,6 +807,7 @@ export default Plugin.define({
     })().catch(fail);
     asks.start();
     rearm();
+    void unparks.adopt().catch(fail);
     if (ctx.location) for (const { id } of marked(store, ctx.location)) void reconcile(id);
     return () => {
       controller.abort();

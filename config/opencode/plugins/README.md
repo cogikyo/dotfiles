@@ -1523,6 +1523,21 @@ The TUI shows fixed copy for any error and never the raw error or the note.
 The prompt hook skips the session writer for the message the router is admitting, so queueing from inside the writer cannot deadlock.
 Neither menu executes a command.
 
+In the TUI, `/unpark` releases the viewed session's park at once, without a confirmation, and appears only while that session is parked.
+Like `/park`, it is hidden for closed sessions, sessions with a staged undo and `REFUSALS` sessions.
+It and an `unpark` [question card](#question-cards) share the `sessions` RPC's `unpark` method, which takes `{ sessionID, parkedAt }` and returns `{ held }`.
+The method counts as Cullyn's explicit release, so it clears any kind of park, including `blocked` with its blocker still open, and reaches sessions in any directory.
+Call it only for his own action. `session_park` keeps its own clearing rules.
+
+- `parkedAt` must match the current `park.at`; a changed, ended or unreadable park returns `stale`.
+- A staged undo also returns `stale` before anything is cleared, because the host would not wake the session.
+- Children return `child_session`, and hidden sessions return `refusals`.
+- `held: true` means a session hold still applies after the release.
+
+`sessions/unpark.ts` clears the park and saves the owed wake as `metadata.parkWake` in one update, then sends one notice that gives the session a turn.
+On startup, the plugin sends any wake a crash left behind.
+Repeating a call for a park it already released returns the first result, sends nothing and leaves a newer park alone.
+
 Only Collab can set a short work `wait` on its own session, and it cannot replace a deliberate park.
 Explicit peer holds keep their requested wake condition, such as `blocked` or `dependency`.
 `sessions/wait.ts` schedules one native alarm at the requested time (at least one minute ahead) or in 30 minutes by default.
