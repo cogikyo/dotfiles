@@ -34,7 +34,7 @@ export function admit(state: { flow?: Flow } | undefined, n: number, linked: boo
     return {
       error: gated
         ? `Step ${n} is marked ${mark}. Call \`workflow\` with \`repair: [${n}]\` first to reopen it and spend a round of its gate's budget.`
-        : `Step ${n} is marked ${mark} and no gate repairs it. Propose a revised workflow if it needs another pass.`,
+        : `Step ${n} is marked ${mark} and no gate repairs it. Change the plan with workflow({ change }) if it needs another pass.`,
     };
   }
   const unmet = waits(flow, step);

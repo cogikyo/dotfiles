@@ -1,8 +1,9 @@
 import { Schema, SchemaTransformation } from "effect";
 import { ladder } from "../compact/limits.ts";
-import { DriveAt } from "../drive/rpc.ts";
+import { At } from "../focus/rpc.ts";
 import { ancestors, items, parse, topic, type Owner, type Step } from "./parse.ts";
 import { occupant, phases, symbols, type Child } from "./progress.ts";
+import { looks } from "./stake.ts";
 
 export const Mark = Schema.Literals(["done", "skipped", "failed"]);
 export type Mark = typeof Mark.Type;
@@ -28,18 +29,6 @@ const Status = Schema.Literals(["active", "paused"]).pipe(
   ),
 );
 
-export const WorkflowDrive = Schema.Struct({
-  root: Schema.String,
-  approval: Schema.String,
-  at: DriveAt,
-  notice: Schema.optionalKey(Schema.String),
-  call: Schema.optionalKey(Schema.String),
-  revoked: Schema.optionalKey(DriveAt),
-  expired: Schema.optionalKey(DriveAt),
-});
-export type WorkflowDrive = typeof WorkflowDrive.Type;
-export type AdmittedDrive = WorkflowDrive & { readonly notice: string; readonly call: string };
-
 export const Flow = Schema.Struct({
   rev: Schema.Int,
   approval: Schema.optionalKey(Schema.String),
@@ -50,9 +39,20 @@ export const Flow = Schema.Struct({
   rounds: Schema.Record(Schema.String, Schema.Int),
   links: Schema.Record(Schema.String, Schema.Int),
   diff: Schema.optionalKey(Diff),
-  drive: Schema.optionalKey(WorkflowDrive),
+  focus: Schema.optionalKey(At),
 });
 export type Flow = typeof Flow.Type;
+
+export const StoredFlow = Schema.Struct({ ...Flow.fields, drive: Schema.optionalKey(Schema.Json) }).pipe(
+  Schema.decodeTo(
+    Schema.toType(Flow),
+    SchemaTransformation.transform<Flow, Flow & { readonly drive?: Schema.Json }>({
+      decode: ({ drive: _, ...flow }) => flow,
+      encode: (flow) => flow,
+    }),
+  ),
+);
+export const readFlow = Schema.decodeUnknownSync(StoredFlow, { onExcessProperty: "error" });
 
 export function utc(at = new Date()) {
   return at.toISOString().replace(/\.\d+Z$/, "Z");
@@ -63,20 +63,12 @@ export function completed(flow: Flow) {
   return list.length > 0 && list.every(({ n }) => settled(flow, n));
 }
 
-export function driveGrant(root: string, flow: Flow | undefined): AdmittedDrive | undefined {
-  const grant = flow?.drive;
-  if (!flow || !grant || !flow.approval) return undefined;
-  if (grant.root !== root || grant.approval !== flow.approval) return undefined;
-  if (!grant.notice || !grant.call) return undefined;
-  if (grant.revoked || grant.expired || !Number.isFinite(Date.parse(grant.at))) return undefined;
-  return completed(flow) ? undefined : (grant as AdmittedDrive);
+export function involved(flow: Flow) {
+  return parse(flow.source).stake === "focus";
 }
 
-export function revokeDrive(root: string, flow: Flow, at: string): Flow {
-  const grant = flow.drive;
-  if (!grant || !flow.approval || grant.root !== root || grant.approval !== flow.approval) return flow;
-  if (grant.revoked || grant.expired || !Number.isFinite(Date.parse(grant.at)) || completed(flow)) return flow;
-  return { ...flow, drive: { ...grant, revoked: at } };
+export function since(flow: Flow, at: string): Flow {
+  return involved(flow) ? { ...flow, focus: at } : flow;
 }
 
 export type Change = {
@@ -182,11 +174,7 @@ export function update(flow: Flow, change: Change): Flow {
     delete ticks[n];
   }
   if (check) ticks[check.step] = tick(known.get(check.step)!, ticks[check.step] ?? [], check.items);
-  const next: Flow = { ...flow, marks, ticks, rounds };
-  const grant = next.drive;
-  if (grant && !grant.revoked && !grant.expired && completed(next))
-    return { ...next, drive: { ...grant, expired: utc() } };
-  return next;
+  return { ...flow, marks, ticks, rounds };
 }
 
 export function link(flow: Flow, child: string, step: number): Flow {
@@ -208,8 +196,8 @@ export function status(flow: Flow, lanes: Readonly<Record<string, Child>> = {}) 
   const open = ready(flow, list);
   const held = (id: string) => lanes[id]?.lane;
   const phased = phases(flow, list, open, held);
-  const { title } = parse(flow.source);
-  const head = `Workflow rev ${flow.rev}: ${title}`;
+  const { title, stake } = parse(flow.source);
+  const head = `Workflow rev ${flow.rev}: ${title}${stake ? ` [stake: ${looks[stake].label}]` : ""}`;
   const rows = list.map((step) => {
     const count = items(step).length;
     const phase = phased[step.n] ?? "waiting";
@@ -293,7 +281,7 @@ function phrases({ headline }: Step) {
   return parts.map((part) => part.trim().toLowerCase()).filter(Boolean);
 }
 
-function similar(a: Step, b: Step) {
+export function similar(a: Step, b: Step) {
   const mine = phrases(a);
   return phrases(b).some((phrase) => mine.includes(phrase));
 }
@@ -303,7 +291,7 @@ function kin(from: Step, to: Step) {
   return identity(from) === identity(to) && (a === undefined || b === undefined || a === b);
 }
 
-function match(old: readonly Step[], next: readonly Step[]) {
+export function match(old: readonly Step[], next: readonly Step[]) {
   const pool = new Set(old);
   const found = new Map<Step, Step>();
   const pass = (fits: (from: Step, to: Step) => boolean, sole = true) => {

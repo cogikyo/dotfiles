@@ -615,14 +615,14 @@ export default Plugin.define({
             (running && !isDeepStrictEqual(existing?.metadata?.laneFallback, []))
           )
             return yield* new Tool.Error({
-              message: `Step ${card.step} requires ${card.token} without fallback. Propose a revision to change seats.`,
+              message: `Step ${card.step} requires ${card.token} without fallback. Change seats with workflow({ change }).`,
             });
           const pinned = yield* Effect.promise(() =>
             pick({ card, model: resume && card.token, resume, fallback: [] }, data),
           );
           if ("error" in pinned)
             return yield* new Tool.Error({
-              message: `${pinned.error} Stop and propose a revised workflow before changing the seat.`,
+              message: `${pinned.error} Move the step to another seat with workflow({ change }).`,
             });
           return pinned;
         }
@@ -693,7 +693,7 @@ export default Plugin.define({
           return yield* new Tool.Error({ message: `Lane "${name}" belongs to a workflow. Supply its approved step.` });
         if (step === undefined)
           return build && flow
-            ? { nudge: "lanes: a workflow is active; does this work belong on a `step`, or in a new revision?" }
+            ? { nudge: "lanes: a workflow is active; does this work belong on a `step`, or in a `change` to the plan?" }
             : {};
         const root = yield* top(parentID);
         if (!root) return yield* new Tool.Error({ message: "Cannot read the root session. Retry before launching." });
@@ -710,7 +710,7 @@ export default Plugin.define({
           (existing && (existing.agent !== agent || laneOf(existing) !== name))
         )
           return yield* new Tool.Error({
-            message: `Use the approved agent and lane for step ${step}, or propose a revision.`,
+            message: `Use step ${step}'s own agent and lane, or change the plan first.`,
           });
         const target = { step, rev: flow.rev, ...(flow.approval && { approval: flow.approval }) };
         return { brief: linked === step ? undefined : checklist(verdict.step), target, card, step, approvedLane: name };

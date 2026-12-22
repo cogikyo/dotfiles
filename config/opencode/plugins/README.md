@@ -622,7 +622,9 @@ The first match wins:
 3. Off.
 
 A Focus plan counts only for its own root, so the sessions under it do not follow it.
-`focus/plan.ts` is where Workflow reports running Focus plans; it returns none until that is connected.
+It counts from when Cullyn started it, or from the [change](#changing-a-running-plan) that made it a Focus plan, until it ends or every step is settled.
+`focus/plan.ts` reads those plans straight from Workflow's store, without its queue, because Workflow asks for the Focus state while it handles a change.
+A plan it can't read makes the state unavailable.
 
 A flip compares the new value with what would apply without the root's own setting.
 If they match, the setting is deleted and the root follows again; otherwise it is stored.
@@ -2234,17 +2236,19 @@ A log that takes over 5 seconds to draw stays open without the jump, and a missi
 `workflow({ propose: "<title line>\n<summary line>\n1 …" })` offers the plan in that string; the tool never reads one from reply text.
 A string wrapped in a `workflow` fence is unwrapped.
 Call it alone (optionally with `ready: true` when relevant checks show the plan is ready, or omit `ready` when uncertain to highlight **Double-check** first) and end the turn. See the [workflow skill](../skills/prose/diagrams/workflow/SKILL.md) for the plan format.
-Every new or revised workflow needs the user to choose **Run** or **Drive**, even under Drive or for read-only work.
+Only the user starts a proposed workflow, even for read-only work, and starting it is the form's one start button.
+Later edits to a running plan go through [`change`](#changing-a-running-plan).
 The tool refuses incomplete or clipped cards, more than 40 steps, cards over 32 KiB and unavailable agents or models.
 It also refuses a new plan whose tagline, the heading's text after the first `: `, is over 32 display cells; stored plans keep longer ones.
-New proposals also require a summary line opening with `Draft · `, `Land · `, or `Ship · ` followed by text (`1:1` work has no workflow card); already-pending and stored workflows without a stake still open, run, and finish.
+New proposals also require a summary line opening with `Focus · `, `Draft · `, `Land · `, or `Ship · ` followed by text; already-pending and stored workflows without a stake still open, run, and finish.
 
 At idle, the native Workflow form opens below the chat with one custom `q0` field and no `default` key, never showing **Not now**.
-The **Run** option's label comes from the plan's stake: **Lock in** for Focus, **Build it** for Draft, **Land it** or **Ship it**.
-When `ready: true`, the options are `run:<id>` (such as **Land it (Recommended)**), `drive:<id>` (**Drive**), `recheck:<id>` (**Double-check**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**), so Enter immediately approves that exact version.
-Otherwise, the options lead with `recheck:<id>` (**Double-check (Recommended)**), followed by `run:<id>` (such as **Land it**), `drive:<id>` (**Drive**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**).
-A review saved without a stake keeps the labels **Run this** and **Drive this**.
-**Drive** is never recommended; it runs the same verified start checks and records optional temporary workflow Drive on `flow/<root>` bound to `root`, `Flow.approval`, and the admitted approval synthetic notice in host inbox or history, with manual Off staying monotonic.
+The start option's label comes from the plan's stake: **Lock in** for Focus, **Build it** for Draft, **Land it** or **Ship it**.
+When `ready: true`, the options are `run:<id>` (such as **Land it (Recommended)**), `recheck:<id>` (**Double-check**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**), so Enter immediately approves that exact version.
+Otherwise, the options lead with `recheck:<id>` (**Double-check (Recommended)**), followed by `run:<id>` (such as **Land it**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**).
+A review saved without a stake keeps the label **Run this**.
+A form opened while there was still a **Drive** option (`drive:<id>`) stays valid, and that option starts the plan like the normal button.
+If the host loses that form, it reopens with the four options above.
 The closed card sits between the conversation and the form while that form is showing.
 It shows the stake icon and short title in the stake's color, the revision, the tagline on one line and the `<leader>w` hint.
 A revision that changes the stake shows the old icon dimmed, an arrow and the new icon.
@@ -2262,7 +2266,7 @@ Each non-run action grants no execution:
   - In the TUI, `workflow/tui.ts` opens an optional reason prompt on `delay:<id>`; Enter empty delays without a reason, typed text sends the compact JSON payload, and Esc returns to the form.
 - **Dismiss** or Esc leaves the review pending in **Waiting**.
   - An older client can submit `dismiss:<id>` to end the review without waking the root. Unmarked host cancellation is not that answer.
-- Custom answers and Lab seat edits request changes (`revise`) and wake the root to propose the full replacement for a fresh **Run** or **Drive**.
+- Custom answers and Lab seat edits request changes (`revise`) and wake the root to propose the full replacement for the user to start.
 
 `workflow/consent.ts` saves the latest review in plugin KV `review/<root>` before exposing the form.
 The review is separate from approved progress. `workflow({})` shows its status even when no workflow is stored.
@@ -2274,17 +2278,16 @@ A review saved with the older `propose: true` still decodes, so recovery can set
 It never rebuilds a review from chat history.
 
 The tool and form carry the same `workflow` object: form ID, base revision (0 if absent), proposal card and exact delegated seats.
-Only the user's `run:<id>` or `drive:<id>` reply to that exact card starts the plan.
+Only the user's start reply to that exact card starts the plan.
 The server saves the reply, rechecks subagents and models, then applies the captured source under the root edit lock.
 If delivery stops mid-start, recovery checks the original approval notice in the inbox or history and never sends the start again.
 Without that receipt it rolls back the unconfirmed revision. If the receipt cannot be checked, the server withholds the revision.
-Turning Drive off revokes temporary Drive on both the staged revision and the revision a rollback could restore.
 
 The host keeps form answers in memory only, so the server saves each answer to the review as it arrives.
 A reload or clean shutdown first saves any answer the plugin has received.
-A saved **Run** that had not started yet starts once after a restart or reload, with the usual checks.
+A saved start reply that had not taken effect starts the plan once after a restart or reload, with the usual checks.
+The review does not save when he pressed it, so a Focus plan recovered this way counts from the recovery.
 If the server stops before an answer is saved, the card comes back and nothing starts.
-A **Drive** answer also brings the card back if the host lost the form, because the record of a later Off does not survive a restart.
 
 A review that cannot come back is **interrupted**. Ask for a fresh review to start. The interruption does not wake the root.
 Recovery records verified non-start choices without resuming the session, so ask to continue after an interrupted Double-check or change request.
@@ -2306,24 +2309,66 @@ To withdraw the plan without a replacement, the session calls `workflow({ withdr
 Neither is allowed after the user has answered, unless they have since sent a new message, which cancels the answer.
 An answer that lands just as its card is being replaced starts nothing and leaves a notice, which does not affect the new card.
 
-A **Run** chosen during a mail turn starts once the turn ends, after the server rechecks the base revision, later input, proposal and seats.
+A plan started during a mail turn begins once the turn ends, after the server rechecks the base revision, later input, proposal and seats.
 No more mail wakes the session before that.
-If the approved seats are unavailable, nothing starts, no temporary Drive is granted, and a `blocked` note reports that the approval is spent.
+If the approved seats are unavailable, nothing starts, and a `blocked` note reports that the approval is spent.
 The server records every verified answer before waiting for an active turn to finish.
 Routine mail cannot replace a review while that answer settles.
 A new user message or replacement proposal invalidates the offer silently so the root can propose a replacement even before the turn ends.
 Without urgent mail, an unrelated interruption before an answer (failed or interrupted execution, compaction or other input) withdraws an open offer with a non-waking `withdrawn` note rather than implying dismissal.
 Marks, ticks and links on the approved revision carry over to the waiting plan.
-That revision cannot be ended while the plan waits: any call with `end` is refused and changes nothing.
+That revision cannot be changed or ended while the plan waits: `change` and any call with `end` are refused and change nothing.
+A new user message retires the waiting plan first, so a `change` that quotes it goes ahead.
 Session closure, move, deletion, revert or a session hold invalidates the offer silently.
 
-`workflow/server.ts` stores one workflow per root session in plugin KV `flow/<root>`: plan source, revision, approval ID, optional temporary Drive grant, step marks, checklist ticks, repair rounds, child links, and the revision diff.
+`workflow/server.ts` stores one workflow per root session in plugin KV `flow/<root>`: plan source, revision, approval ID, step marks, checklist ticks, repair rounds, child links, and the revision diff.
+A Focus plan also stores `focus`, the time it began; a stored `drive` key from an older build is ignored and dropped at the next write.
+An older build refuses a record that has `focus`, so end running Focus plans before going back to one.
+The first line of `workflow({})` shows the revision, title and stake.
 The approval notice and `workflow({})` show root context, headroom to the model's `ladder(model).target` compact scale, and unfinished steps × 18K as a rough cost.
 A new revision matches steps by owner and headline, carries unchanged results, and reports added, renumbered, changed, and dropped steps.
 A gate's result carries only when the steps it judges, through its `after` dependencies and repair loop, are unchanged.
 Changed checklists or seats reset ticks and unlink the child; `end: true` deletes the workflow, so the next approved workflow begins at revision 1.
 While a workflow is active, the tool refuses a plan with a different short title, the heading's text before any `: `, so a new task cannot silently replace it.
 To revise it, keep the short title; to switch tasks, end it in a separate call first.
+
+### Changing a running plan
+
+`workflow({ change: "<whole plan>", said?: "msg_…" })` replaces the running plan at once, under the same lock and plan checks as a start.
+It uses the step matching above, so finished steps, ticks, repair rounds and running lanes carry over, and it keeps the approval ID.
+The [workflow skill](../skills/prose/diagrams/workflow/SKILL.md#change-a-running-plan) says when to use it.
+
+`workflow/change.ts` decides what a change needs.
+A new short title, a higher stake, or no running plan always needs a proposal, and a plan with every step settled no longer counts as running.
+
+These need `said`:
+
+- Any change while Focus is on or its state is unavailable.
+- A lower stake.
+- Loosening a protected step: a `review/`, `verify/`, `gate` or `you` step with no `if:`.
+  - That covers dropping it, adding an `if:`, moving it to another role or scope, or losing any of its checklist or `done:`.
+  - With neither of those, its headline is what it checks and must stay the same.
+  - It must still wait for everything it waited for, and steps that waited for it must still do so.
+- Skipping a protected step, or ending the plan with one neither done nor skipped.
+- Skipping a step with no `if:` in a Focus plan, or ending one with unfinished steps.
+
+Changing a gate's repair limit needs no `said` outside Focus.
+
+`said` names a message Cullyn typed, here or on Lab, or his answer to a question or Publish card, in this session and after he started the plan.
+Mail, automations, other sessions' prompts and dismissed cards don't count.
+A refusal lists his latest three, because message IDs don't show in the conversation.
+
+No change can put a `review/` or `verify/` step on a model that built work it waits for, even with `said`.
+The check compares model families, using the plan's build seats and the models that build lanes and their children ran on since the plan started.
+A build lane no longer linked to a step counts against every review.
+
+Each change adds one line to the thread with what changed and the message `said` names; so does a skip or an early end that needed `said`.
+The line never wakes the session.
+It is a synthetic message shaped like incoming mail from **Workflow**, because Lab shows no other kind of plugin text.
+Its `automation` and `intake` marks keep it out of the mail tools, idle checks and waits.
+If it can't be written, the change stands and the tool tells the agent to report it in chat.
+
+### Links, status and rendering
 
 `subagent({ …, step: n })` links a child and appends the step's checklist to its brief.
 The child can tick only its own items with `workflow({ check: [n…] })`; Collab owns step marks and repairs.
@@ -2353,9 +2398,10 @@ From `config/opencode`, run `bun plugins/workflow/preview.ts [file] --width N` t
 Files under `workflow/` divide the work by role:
 
 - `server.ts` owns storage and the tool; `state.ts` owns revisions, marks, ticks, and repair rules.
+- `change.ts` compares a changed plan with the running one, checks `said` and writes the thread line's words.
 - `consent.ts` verifies and settles offers; `review.ts` stores review identity, outcomes and notice receipts.
 - `parse.ts` reads fences and dependencies; `progress.ts` derives step phases from child state.
-- `rpc.ts` defines state, link, `summaries`, `reviews`, `parse`, `detail`, `drives`, `revokeDrive`, and change events; `live.ts` keeps the TUI state current.
+- `rpc.ts` defines state, link, `summaries`, `reviews`, `parse`, `detail`, and change events; `live.ts` keeps the TUI state current.
 - `summary.ts` builds what ganglia carries to lab.cogikyo.com: per-root summaries, deferring any past the reply cap, and cards.
   - `parse` turns message texts into fence cards; `detail` returns the stored workflow as a card with phases and ticks.
   - Card and page byte caps count Go's JSON escaping, so ganglia and lab measure the same size.

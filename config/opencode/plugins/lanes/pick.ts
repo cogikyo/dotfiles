@@ -361,7 +361,7 @@ function preference({ model, card, resume }: Launch, models: readonly Listed[]):
   const why = unavailable(models, ref);
   if (why)
     return {
-      error: `${source} \`${asked}\` is unusable: ${why}. ${model ? `${pointer}.` : "Propose a revised workflow."}`,
+      error: `${source} \`${asked}\` is unusable: ${why}. ${model ? `${pointer}.` : "Change the seat with workflow({ change })."}`,
     };
   return ref;
 }

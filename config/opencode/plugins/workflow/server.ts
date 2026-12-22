@@ -1,28 +1,34 @@
 import { Plugin } from "@opencode/plugin/effect";
 import { Session } from "@opencode/schema/session";
+import { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
 import { DateTime, Effect, Option, Schema, Stream } from "effect";
 import { ladder } from "../compact/limits.ts";
-import { activeDrive, clearDriveRevoked, consent, invalidate, marker, rebase, recordDriveRevoked } from "./consent.ts";
+import { cite, conflicted, loosened, notice, outline, unfit, unsaid, waived } from "./change.ts";
+import { check as seated, consent, invalidate, marker, rebase } from "./consent.ts";
+import { api as focus } from "../focus/rpc.ts";
 import { measured } from "../lanes/label.ts";
 import { admit } from "../lanes/step.ts";
 import { reconsider } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
 import { barred } from "../sessions/hold.ts";
+import { offer, vet } from "./offer.ts";
 import { children } from "./progress.ts";
-import { admitted, reviews, reviewStatus, unsettled } from "./review.ts";
-import { api, caps, Roots, type State, type WorkflowDriveState } from "./rpc.ts";
+import { flowKey, involvedAt, reviews, reviewStatus, unsettled } from "./review.ts";
+import { api, caps, Roots, type State } from "./rpc.ts";
 import {
   describe,
-  driveGrant,
   Flow,
   headroom,
+  involved,
   link,
+  readFlow as decodeFlow,
   ready,
-  revokeDrive,
+  since,
   status,
   unlink,
   update,
+  utc,
   type Change,
 } from "./state.ts";
 import { cards, detail, pack, summarize } from "./summary.ts";
@@ -32,11 +38,19 @@ const Steps = Schema.Array(Schema.Int);
 const Input = Schema.Struct({
   propose: Schema.optionalKey(Schema.String).annotate({
     description:
-      'The whole plan, starting with its title line and then its summary line: "<title line>\\n<summary line>\\n1 …". Text in your reply is not read. Call alone (optionally with `ready`) and end the turn. Only the user choosing Run or Drive starts it.',
+      'The whole plan, starting with its title line and then its summary line: "<title line>\\n<summary line>\\n1 …". Text in your reply is not read. Call alone (optionally with `ready`) and end the turn. Only the user starts it.',
   }),
   ready: Schema.optionalKey(Schema.Boolean).annotate({
     description:
       "With `propose`: set true when relevant checks show the plan is ready to run; omit or set false when uncertain so Double-check is highlighted first.",
+  }),
+  change: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "The whole revised plan. Replaces the running one at once, keeping finished steps and running lanes, and shows the user what changed. A new title or a higher stake needs `propose`.",
+  }),
+  said: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "ID (`msg_…`) of the user's message or card answer that asked for this, sent after the plan started. Goes with `change`, `skip` or `end`. Required for any change in Focus, to lower the stake, to loosen, skip or end without a review, verify, gate or `you` step, and to skip a step of a Focus plan or end one early.",
   }),
   done: Schema.optionalKey(Steps).annotate({ description: "Step numbers to mark done." }),
   skip: Schema.optionalKey(Steps).annotate({ description: "Step numbers to mark skipped." }),
@@ -62,13 +76,14 @@ type Input = typeof Input.Type;
 const description = [
   "Read or update this session tree's stored workflow, which keeps step state across compaction.",
   "Call with {} to show status.",
-  'For every new or revised workflow, even read-only or under Drive, pass the whole plan as a string in a lone workflow({propose:"…"}) call (add ready:true when relevant checks show it is ready; omit when uncertain) and end the turn. Only the user choosing Run or Drive starts it. Never substitute `question`, `questions` or `verify/decide`.',
+  'For every new workflow, even read-only, pass the whole plan as a string in a lone workflow({propose:"…"}) call (add ready:true when relevant checks show it is ready; omit when uncertain) and end the turn. Only the user starts it. Never substitute `question`, `questions` or `verify/decide`.',
+  'To revise the running plan as the work or the user steers it, pass the whole plan in a lone workflow({change:"…"}) call and keep working.',
   "Progress fields apply in order: done/skip/fail, repair, check, end.",
   "A lane linked to a step may only show status and `check` items on its own step.",
 ].join(" ");
 
 const NONE =
-  "No workflow is stored. Pass the whole plan as the `propose` string of a lone workflow call (with ready: true when ready) and end the turn for the user to choose Run or Drive.";
+  "No workflow is stored. Pass the whole plan as the `propose` string of a lone workflow call (with ready: true when ready) and end the turn for the user to start it.";
 
 const PAUSE =
   "`pause` was removed: workflows don't pause, and /regroup leaves the approved revision running. To hold work, park the session with `session_park`; a resume:false park brings the next step back to Cullyn. Nothing changed.";
@@ -83,7 +98,7 @@ function parseInput(input: unknown): { readonly value: Input } | { readonly erro
     return {
       error: new Tool.Error({
         message:
-          "Invalid workflow input. Propose with {propose:string} holding the whole plan (optional ready:boolean); no start.",
+          "Invalid workflow input. Propose with {propose:string} (optional ready:boolean) or revise the running plan with {change:string} (optional said:string), each holding the whole plan.",
       }),
     };
   const { value } = parsed;
@@ -93,6 +108,10 @@ function parseInput(input: unknown): { readonly value: Input } | { readonly erro
     return { error: new Tool.Error({ message: "Propose with {propose:string} (optional ready:boolean) alone." }) };
   if (value.withdraw && Object.keys(value).length > 1)
     return { error: new Tool.Error({ message: "Call workflow({ withdraw: true }) alone. Nothing changed." }) };
+  if (value.change !== undefined && Object.keys(value).some((name) => name !== "change" && name !== "said"))
+    return { error: new Tool.Error({ message: "Change with {change:string} (optional said:string) alone." }) };
+  if (value.said !== undefined && !value.change && !value.skip && !value.end)
+    return { error: new Tool.Error({ message: "`said` only applies with `change`, `skip` or `end`." }) };
   return { value };
 }
 
@@ -107,10 +126,6 @@ function unlinked(before: Flow | undefined, after: Flow) {
   const lost = Object.entries(before?.links ?? {}).filter(([child]) => !(child in after.links));
   if (!lost.length) return undefined;
   return `Unlinked, relaunch with \`step\` for a fresh checklist: ${lost.map(([child, n]) => `${child} (was step ${n})`).join(", ")}`;
-}
-
-function key(root: string) {
-  return `flow/${root}`;
 }
 
 function explain(error: unknown) {
@@ -138,9 +153,9 @@ export default Plugin.define({
         return parent ? root(parent) : sessionID;
       };
 
-      const changed = async (top: string) => {
-        await promise(rpc.events.emit("changed", { root: top })).catch((error: unknown) =>
-          fail(`publish change for ${top}`, error),
+      const changed = async (top: string, ended?: Flow) => {
+        await promise(rpc.events.emit("changed", { root: top, ...(ended && { ended: ended.links }) })).catch(
+          (error: unknown) => fail(`publish change for ${top}`, error),
         );
       };
       const records = reviews(ctx, promise, (top, row) => {
@@ -148,13 +163,13 @@ export default Plugin.define({
         return changed(top);
       });
       const readFlow = async (top: string) => {
-        const value = await promise(ctx.storage.get(key(top)));
-        return value === undefined ? undefined : Schema.decodeUnknownSync(Flow, { onExcessProperty: "error" })(value);
+        const value = await promise(ctx.storage.get(flowKey(top)));
+        return value === undefined ? undefined : decodeFlow(value);
       };
       const save = (top: string, flow: Flow | undefined) =>
         flow
-          ? promise(ctx.storage.set(key(top), Schema.encodeSync(Flow)(flow)))
-          : promise(ctx.storage.remove(key(top)));
+          ? promise(ctx.storage.set(flowKey(top), Schema.encodeSync(Flow)(flow)))
+          : promise(ctx.storage.remove(flowKey(top)));
 
       const serial = <T>(top: string, work: () => Promise<T>) => {
         const run = (queues.get(top) ?? Promise.resolve()).then(work, work);
@@ -177,33 +192,9 @@ export default Plugin.define({
           if (after === before) return { before, after, ended };
           await rebase(top, records, after);
           await save(top, after);
-          let driveEvent: "on" | "off" | undefined;
-          try {
-            const hadDrive = activeDrive(file, top, before) !== undefined;
-            const hasDrive = activeDrive(file, top, after) !== undefined;
-            if (hadDrive !== hasDrive) driveEvent = hasDrive ? "on" : "off";
-          } catch (error) {
-            fail(`drive change check for ${top}`, error);
-          }
-          await promise(
-            rpc.events.emit("changed", {
-              root: top,
-              ...(ended ? { ended: ended.links } : {}),
-              ...(driveEvent ? { drive: driveEvent } : {}),
-            }),
-          ).catch((error: unknown) => fail(`publish change for ${top}`, error));
+          await changed(top, ended);
           return { before, after, ended };
         });
-
-      const started = async (top: string, hadDrive: boolean, flow: Flow | undefined) => {
-        const hasDrive = activeDrive(file, top, flow) !== undefined;
-        await promise(
-          rpc.events.emit("changed", {
-            root: top,
-            ...(hadDrive !== hasDrive && { drive: hasDrive ? "on" : "off" }),
-          }),
-        ).catch((error: unknown) => fail(`publish change for ${top}`, error));
-      };
 
       const room = async (flow: Flow, top: string) => {
         const [info, messages] = await Promise.all([
@@ -239,29 +230,115 @@ export default Plugin.define({
         return flow ? { flow } : {};
       };
 
+      const prepare = async (top: string, before: Flow | undefined, after: Flow) =>
+        [after.diff && describe(after.diff), unlinked(before, after), await show(after), await room(after, top)]
+          .filter(Boolean)
+          .join("\n");
+
+      const post = async (top: string, rev: number, { line, body }: ReturnType<typeof notice>) => {
+        const send = async () => {
+          const { title } = await session(top);
+          await promise(
+            ctx.session.synthetic({
+              sessionID: Session.ID.make(top),
+              id: SessionMessage.ID.create(),
+              description: line,
+              text: `Shown to the user as a record of what you just did: ${line}\nThis isn't input from them and approves nothing. Don't reply to it.`,
+              metadata: {
+                source: "mail",
+                kind: "info",
+                id: `plan/${rev}`,
+                from: top,
+                sender: "Workflow",
+                to: top,
+                recipient: title ?? top,
+                subject: line,
+                body,
+                intake: "workflow",
+                automation: { id: "workflow", name: "workflow", run: rev },
+              },
+              resume: false,
+            }),
+          );
+        };
+        return send().catch((error: unknown) => {
+          fail(`plan change line for ${top}`, error);
+          return `This was done, but its line couldn't be shown (${explain(error)}). Tell the user yourself: ${line}`;
+        });
+      };
+
+      const permit = (top: string, flow: Flow, needs: readonly string[], said: string | undefined) => {
+        if (said !== undefined) return cite(file, top, flow, said);
+        if (needs.length) throw new Error(unsaid(file, top, flow, needs));
+      };
+
+      const involvement = async (top: string) => {
+        const found = await promise(ctx.rpc(focus).states({ rootIDs: [top] })).then(
+          ({ states }) => states[0]?.status,
+          (error: unknown) => fail(`focus state of ${top}`, error),
+        );
+        if (found === "off") return [];
+        return [found === "on" ? "Focus is on" : "Focus state is unavailable, which counts as on"];
+      };
+
+      const revise = async (top: string, plan: string, said: string | undefined) => {
+        const source = vet(plan);
+        const focused = said === undefined ? await involvement(top) : [];
+        let quote: ReturnType<typeof permit>;
+        const { before, after } = await edit(top, async (flow) => {
+          if (!flow) throw new Error(NONE);
+          const why = unfit(flow, source);
+          if (why)
+            throw new Error(
+              `Not changed. ${why}, so pass the whole plan as \`propose\` for the user to start instead.`,
+            );
+          if (source === flow.source) throw new Error("Not changed. This is already the running plan.");
+          const { after: next, workflow } = offer(flow, source);
+          quote = permit(top, flow, [...focused, ...loosened(flow, next)], said);
+          const step = conflicted(file, top, flow, next);
+          if (step)
+            throw new Error(
+              `Not changed. Step ${step.n} would check work its own model built. Pick a model that built none of it; if none is left, hold the step.`,
+            );
+          await promise(seated(ctx, workflow));
+          const { approval: _, ...revised } = next;
+          const at = involved(flow) ? involvedAt(file, top, flow) : utc();
+          return since({ ...revised, ...(flow.approval && { approval: flow.approval }) }, at);
+        });
+        if (!before || !after) throw new Error(NONE);
+        const record = notice(`Plan changed to rev ${after.rev}`, outline(before, after), quote);
+        const missed = await post(top, after.rev, record);
+        return [`Plan changed to rev ${after.rev}.`, missed, await prepare(top, before, after)]
+          .filter(Boolean)
+          .join("\n");
+      };
+
+      const report = async (top: string, sessionID: string) => {
+        const { flow, row } = await serial(top, async () => ({
+          flow: await verifiedFlow(top),
+          row: await records.read(top),
+        }));
+        const review = reviewStatus(row, marker(file, row));
+        if (!flow) return [review, "No workflow is stored."].filter(Boolean).join("\n");
+        const own = flow.links[sessionID];
+        return [review, await show(flow), await room(flow, top), own === undefined ? "" : `Your step: ${own}`]
+          .filter(Boolean)
+          .join("\n");
+      };
+
       const run = async (input: Input, sessionID: string) => {
         const top = await root(sessionID);
         const child = top !== sessionID;
-        const { done, skip, fail: failed, repair, check, step, end } = input;
-        const writes = [done, skip, failed, repair, end, input.withdraw].some((field) => field !== undefined);
+        const { change, said, done, skip, fail: failed, repair, check, step, end } = input;
+        const writes = [change, done, skip, failed, repair, end, input.withdraw].some((field) => field !== undefined);
         if (child && writes)
           throw new Error(
             "Only the root session changes the workflow; a lane may only `check` items on its linked step.",
           );
+        if (change !== undefined) return revise(top, change, said);
         if (step !== undefined && check === undefined)
           throw new Error("`step` only selects where `check` ticks items.");
-        if (!writes && check === undefined) {
-          const { flow, row } = await serial(top, async () => ({
-            flow: await verifiedFlow(top),
-            row: await records.read(top),
-          }));
-          const review = reviewStatus(row, marker(file, row));
-          if (!flow) return [review, "No workflow is stored."].filter(Boolean).join("\n");
-          const own = child ? flow.links[sessionID] : undefined;
-          return [review, await show(flow), await room(flow, top), own === undefined ? "" : `Your step: ${own}`]
-            .filter(Boolean)
-            .join("\n");
-        }
+        if (!writes && check === undefined) return report(top, sessionID);
         if (input.withdraw) {
           if (!(await withdraw(top))) throw new Error("No plan is waiting for the user. Nothing changed.");
           const flow = await load(top);
@@ -282,29 +359,38 @@ export default Plugin.define({
             throw new Error(`This session is linked to step ${own}; it may only tick items on that step.`);
           return own;
         };
+        let record: ReturnType<typeof notice> | undefined;
         const { before, after, ended } = await edit(top, (flow) => {
           if (!flow) throw new Error(NONE);
           let next = flow;
           if (updates) {
-            const change: Change = {
+            const marks: Change = {
               done,
               skip,
               fail: failed,
               repair,
               check: check && { step: target(next), items: check },
             };
-            next = update(next, change);
+            next = update(next, marks);
           }
+          const waives = waived(flow, next, skip, end);
+          const quote = permit(top, flow, waives, said);
+          if (waives.length) record = notice(`Plan rev ${flow.rev}`, waives, quote);
           return end ? { end: next } : next;
         });
-        if (!after)
-          return ended
-            ? `Ended rev ${ended.rev} and deleted the stored workflow; the next approved workflow begins at rev 1.`
-            : "No workflow is stored.";
-        const flow = after;
-        const open = new Set(before && before.rev === flow.rev ? ready(before) : []);
+        if (!before) throw new Error(NONE);
+        const missed = record && (await post(top, before.rev, record));
+        if (ended)
+          return [
+            `Ended rev ${ended.rev} and deleted the stored workflow; the next approved workflow begins at rev 1.`,
+            missed,
+          ]
+            .filter(Boolean)
+            .join("\n");
+        const flow = after ?? before;
+        const open = new Set(before.rev === flow.rev ? ready(before) : []);
         const fresh = ready(flow).filter((n) => !open.has(n));
-        return [fresh.length > 0 && `Now ready: ${fresh.join(", ")}`, await show(flow)]
+        return [missed, fresh.length > 0 && `Now ready: ${fresh.join(", ")}`, await show(flow)]
           .filter((line) => typeof line === "string")
           .join("\n");
       };
@@ -363,61 +449,6 @@ export default Plugin.define({
               const card = flow && detail(flow, await lanes(flow, { strict: true }));
               return card ? { card } : {};
             }),
-          drives: (input) =>
-            Effect.promise(async () => {
-              if (!Schema.is(Roots)(input)) throw new Error(`workflow: invalid rootIDs batch (max ${caps.roots})`);
-              const states = await Promise.all(
-                [...new Set(input.rootIDs)].map(async (top): Promise<WorkflowDriveState> => {
-                  try {
-                    const flow = await load(top);
-                    if (!flow) return { root: top, status: "off" };
-                    const grant = activeDrive(file, top, flow);
-                    if (grant)
-                      return { root: top, status: "on", at: grant.at, approval: grant.approval, rev: flow.rev };
-                    if (
-                      flow.drive?.root === top &&
-                      flow.drive.approval === flow.approval &&
-                      flow.drive.notice &&
-                      flow.drive.call &&
-                      flow.drive.expired &&
-                      admitted(file, top, {
-                        notice: flow.drive.notice,
-                        approval: flow.drive.approval,
-                        call: flow.drive.call,
-                      })
-                    )
-                      return { root: top, status: "off", expired: flow.drive.expired };
-                    return { root: top, status: "off" };
-                  } catch (error) {
-                    fail(`drive state of ${top}`, error);
-                    return { root: top, status: "unavailable" };
-                  }
-                }),
-              );
-              return { states };
-            }),
-          revokeDrive: ({ root: top, at }) =>
-            Effect.promise(() =>
-              serial(top, async () => {
-                let revoked = recordDriveRevoked(top, Date.now(), at);
-                const flow = await readFlow(top);
-                const next = flow && revokeDrive(top, flow, at);
-                if (next !== flow) {
-                  await save(top, next);
-                  revoked = true;
-                }
-                const row = await records.read(top);
-                if (row?.state === "starting" && row.before) {
-                  const before = revokeDrive(top, row.before, at);
-                  if (before !== row.before) {
-                    await records.save({ ...row, before });
-                    revoked = true;
-                  }
-                }
-                if (revoked) await changed(top);
-                return { revoked };
-              }),
-            ),
         })
         .pipe(Effect.orDie);
 
@@ -427,23 +458,10 @@ export default Plugin.define({
       };
       const { activate, propose, withdraw, verifiedFlow } = yield* consent(
         ctx,
-        { file, records, serial, readFlow, save, scan, promise, started },
+        { file, records, serial, readFlow, save, scan, promise, started: changed },
         {
-          prepare: async (top, before, after) =>
-            [after.diff && describe(after.diff), unlinked(before, after), await show(after), await room(after, top)]
-              .filter(Boolean)
-              .join("\n"),
-          format: (top, after, { mode, driveRevoked }, prepared) => {
-            const lead =
-              mode === "drive"
-                ? driveGrant(top, after)
-                  ? `Drive approved. Started rev ${after.rev}. Temporary Drive is active for this workflow run only; follow the harness drive line for current authority.`
-                  : driveRevoked
-                    ? `Workflow approved. Started rev ${after.rev} with temporary Drive already turned off; follow the harness drive line.`
-                    : `Drive approved. Started rev ${after.rev}.`
-                : `Run approved. Started rev ${after.rev}.`;
-            return [lead, prepared].filter(Boolean).join("\n");
-          },
+          prepare,
+          format: (after, prepared) => [`Approved. Started rev ${after.rev}.`, prepared].filter(Boolean).join("\n"),
         },
       );
 
@@ -481,16 +499,15 @@ export default Plugin.define({
 
       const forget = async (sessionID: string) => {
         parents.delete(sessionID);
-        clearDriveRevoked(sessionID);
         invalidate(sessionID, "gone");
         await serial(sessionID, async () => {
           await save(sessionID, undefined);
           await records.remove(sessionID);
         });
-        for (const entry of await scan(key(""))) {
+        for (const entry of await scan(flowKey(""))) {
           const flow = Option.getOrUndefined(Schema.decodeUnknownOption(Flow)(entry.value));
           if (!flow || !(sessionID in flow.links)) continue;
-          await edit(entry.key.slice(key("").length), (current) => current && unlink(current, sessionID));
+          await edit(entry.key.slice(flowKey("").length), (current) => current && unlink(current, sessionID));
         }
       };
 

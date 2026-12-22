@@ -7,7 +7,7 @@ import { Effect, Schema, Struct } from "effect";
 import { opened } from "../mail/store.ts";
 import type { Note } from "./offer.ts";
 import type { ReviewMarker } from "./rpc.ts";
-import { Flow } from "./state.ts";
+import { completed, involved, readFlow, StoredFlow, utc, type Flow } from "./state.ts";
 
 const identity = {
   sessionID: Session.ID,
@@ -25,7 +25,7 @@ const Draft = Schema.Struct({
   ...identity,
   state: Schema.Literal("pending"),
   source: Schema.NonEmptyString,
-  before: Schema.optionalKey(Flow),
+  before: Schema.optionalKey(StoredFlow),
   busy: Schema.Int,
   input: Schema.Struct({
     propose: Schema.Union([Schema.Literal(true), Schema.String]),
@@ -64,6 +64,7 @@ export type Result = typeof Result.Type;
 const decode = Schema.decodeUnknownSync(Review, { onExcessProperty: "error" });
 const encode = Schema.encodeSync(Review);
 export const reviewKey = (root: string) => `review/${root}`;
+export const flowKey = (root: string) => `flow/${root}`;
 const namespace = `plugin:${"workflow"
   .split("")
   .map((c) => c.charCodeAt(0).toString(16).padStart(4, "0"))
@@ -121,9 +122,42 @@ const receipt = `
       AND data ->> '$.metadata.callID' = ?4
   LIMIT 1`;
 
-export function admitted(file: string, root: string, grant: { notice: string; approval: string; call: string }) {
-  return opened(file, (db) =>
-    Boolean(db.query(receipt).get(grant.notice, root, grant.approval, grant.call, "approved")),
+const press = `
+  SELECT seq, time_created AS at FROM session_message
+  WHERE session_id = ?1 AND type = 'synthetic' AND data ->> '$.metadata.source' = 'workflow'
+    AND data ->> '$.metadata.state' = 'approved' AND data ->> '$.metadata.formID' = ?2
+  LIMIT 1`;
+
+export function pressed(file: string, root: string, { approval }: Flow) {
+  if (approval === undefined) return undefined;
+  const found = opened(file, (db) =>
+    db.query<{ seq: number; at: number }, [string, string]>(press).get(root, approval),
+  );
+  return found ?? undefined;
+}
+
+export function involvedAt(file: string, root: string, flow: Flow) {
+  if (flow.focus) return flow.focus;
+  const start = pressed(file, root, flow);
+  if (!start) throw new Error(`workflow: no start time for the Focus plan of ${root}`);
+  return utc(new Date(start.at));
+}
+
+export function focusPlans(file: string, roots: readonly string[]) {
+  const prefix = namespace + flowKey("");
+  const rows = opened(file, (db) =>
+    db
+      .query<{ key: string; value: string }, [string]>(
+        "SELECT key, value FROM kv WHERE key IN (SELECT value FROM json_each(?))",
+      )
+      .all(JSON.stringify(roots.map((root) => prefix + root))),
+  );
+  return new Map(
+    rows.flatMap(({ key, value }) => {
+      const root = key.slice(prefix.length);
+      const flow = readFlow(JSON.parse(value));
+      return involved(flow) && !completed(flow) ? [[root, { at: involvedAt(file, root, flow) }] as const] : [];
+    }),
   );
 }
 
@@ -185,7 +219,7 @@ function instruction(row: Result, marker: ReviewMarker | undefined) {
   if (row.state === "delayed") return "Do not repeat immediately. Reassess on a later useful turn.";
   if (row.interrupted || row.state === "dismissed" || marker)
     return "Do not repeat automatically. Wait for the user to return before a fresh review.";
-  return "A fresh Run or Drive is required.";
+  return "Only the user can start a fresh proposal.";
 }
 
 export function reviewStatus(row: Review | undefined, marker: ReviewMarker | undefined) {

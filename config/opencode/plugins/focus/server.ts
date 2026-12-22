@@ -5,7 +5,7 @@ import { reconcileFocus } from "../agy/turn.ts";
 import { located } from "../mail/store.ts";
 import { serial } from "../sessions/writes.ts";
 import { api as workflow } from "../workflow/rpc.ts";
-import { above, below, chain, type Links } from "./links.ts";
+import { above, below, chain, open, type Links } from "./links.ts";
 import { running } from "./plan.ts";
 import { api, type Followed, type FocusState } from "./rpc.ts";
 import { flip, line, resolve, Setting, standing, unavailable, type Facts } from "./state.ts";
@@ -195,6 +195,9 @@ export default Plugin.define({
 
     const controller = new AbortController();
     const plans = new Map<string, string>();
+    await serial(graph, async () => {
+      for (const [id, { at }] of await running(ctx, open(file))) plans.set(id, at);
+    }).catch((error: unknown) => fail("read running Focus plans", error));
     const replan = (id: string) =>
       serial(graph, async () => {
         const plan = (await running(ctx, [id])).get(id);

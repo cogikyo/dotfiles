@@ -33,10 +33,13 @@ export function chain(id: string, links: Links) {
   return [...seen].slice(1);
 }
 
+const all = (file: string) => opened(file, (db) => index(db.query<Link & { open: number }, []>(roots).all()));
+const listed = (links: ReadonlyMap<string, Link & { open: number }>) =>
+  [...links.values()].filter((row) => row.open && !tag(row.title ?? undefined)?.state).map((row) => row.id);
+
+export const open = (file: string) => listed(all(file));
+
 export function below(file: string, id: string) {
-  const links = opened(file, (db) => index(db.query<Link & { open: number }, []>(roots).all()));
-  return [...links.values()]
-    .filter((row) => row.open && row.id !== id && !tag(row.title ?? undefined)?.state)
-    .map((row) => row.id)
-    .filter((root) => chain(root, links).includes(id));
+  const links = all(file);
+  return listed(links).filter((root) => root !== id && chain(root, links).includes(id));
 }

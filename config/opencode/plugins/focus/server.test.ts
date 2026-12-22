@@ -18,6 +18,7 @@ const db = new Database(file, { create: true });
 db.run(
   "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, metadata TEXT, time_archived INTEGER)",
 );
+db.run("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)");
 const sessions: readonly Session[] = [
   { id: "ses_root" },
   { id: "ses_other" },

@@ -172,7 +172,7 @@ function clean(text: string) {
     .replace(edges, "");
 }
 
-function shorten(text: string, max: number) {
+export function shorten(text: string, max: number) {
   const points = Array.from(text);
   if (points.length <= max) return text;
   return `${points
