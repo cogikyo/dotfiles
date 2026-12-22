@@ -2,10 +2,10 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Agent } from "./acp.ts";
-import { environment, ownerEnv, profile } from "./cli.ts";
+import { environment, finishEnv, ownerEnv, profile } from "./cli.ts";
 import { Bridge, type Tools } from "./bridge.ts";
 import type { Call } from "./calls.ts";
-import type { Owner } from "./gate.ts";
+import { files, type Owner } from "./gate.ts";
 import { preface } from "./prompt.ts";
 
 export type Update = {
@@ -20,6 +20,10 @@ export type Update = {
   content?: unknown;
   used?: unknown;
 };
+
+export function closed(status: string | undefined) {
+  return status === "completed" || status === "failed";
+}
 
 export type Usage = {
   inputTokens: number;
@@ -48,6 +52,7 @@ export type Sink = {
   update: (update: Update) => void;
   permission: (call: Call & Update) => Promise<boolean>;
   tools: Tools;
+  finish: (id: string) => Promise<string>;
 };
 
 export type Start = {
@@ -89,6 +94,7 @@ const strict = `${JSON.stringify({ toolPermission: "strict" })}\n`;
 const hooks = join(profile, "config", "hooks.json");
 const grace = 5_000;
 const stall = 10 * 60_000;
+const quiet = 35 * 60_000;
 
 export class Session {
   id = "";
@@ -99,6 +105,7 @@ export class Session {
   private reply: Promise<unknown> = Promise.resolve();
   private timer: Timer | undefined;
   private asks = 0;
+  private readonly commands = new Set<string>();
   private stalled: ((error: Error) => void) | undefined;
 
   private constructor(
@@ -112,11 +119,13 @@ export class Session {
       GIT_PAGER: "cat",
       PAGER: "cat",
       [ownerEnv]: JSON.stringify(start.owner),
+      [finishEnv]: bridge.finish,
     };
     const command = [start.command, "acp", "--gemini-dir", profile];
     this.agent = new Agent(command, start.owner.directory, env, {
       notify: (method, params) => {
         if (method !== "session/update") return;
+        this.track(params.update);
         this.touch();
         sink.update(params.update);
       },
@@ -135,19 +144,32 @@ export class Session {
     const unsafe = customizations(start.owner.directory);
     if (unsafe)
       throw failure("invalid_request", `${unsafe} can run code outside OpenCode's permission checks; remove it first`);
-    const hook = {
-      type: "command",
-      command: `'${bun}' --config=/dev/null --no-env-file '${join(import.meta.dir, "hook.ts")}'`,
-      timeout: 10,
+    const hook = (matcher: string, file: string, timeout: number) => ({
+      matcher,
+      hooks: [
+        {
+          type: "command",
+          command: `'${bun}' --config=/dev/null --no-env-file '${join(import.meta.dir, file)}'`,
+          timeout,
+        },
+      ],
+    });
+    const opencode = {
+      PreToolUse: [hook("*", "hook.ts", 10)],
+      PostToolUse: [hook(Object.keys(files).join("|"), "posthook.ts", 30)],
     };
     await enforce(settings, strict);
-    await enforce(hooks, `${JSON.stringify({ opencode: { PreToolUse: [{ matcher: "*", hooks: [hook] }] } })}\n`);
+    await enforce(hooks, `${JSON.stringify({ opencode })}\n`);
     let session: Session | undefined;
     const hold = <T>(work: () => Promise<T>) => (session ? session.hold(work) : work());
-    const bridge = await Bridge.open(bun, {
-      list: () => sink.tools.list(),
-      call: (name, input) => hold(() => sink.tools.call(name, input)),
-    });
+    const bridge = await Bridge.open(
+      bun,
+      {
+        list: () => sink.tools.list(),
+        call: (name, input) => hold(() => sink.tools.call(name, input)),
+      },
+      sink.finish,
+    );
     try {
       session = new Session(start, sink, bridge);
     } catch (error) {
@@ -274,7 +296,14 @@ export class Session {
     clearTimeout(this.timer);
     if (this.asks > 0) return;
     const stalled = this.stalled;
-    this.timer = setTimeout(() => stalled(new Error(`agy agent sent no update for ${stall / 60_000} minutes`)), stall);
+    const limit = this.commands.size > 0 ? quiet : stall;
+    this.timer = setTimeout(() => stalled(new Error(`agy agent sent no update for ${limit / 60_000} minutes`)), limit);
+  }
+
+  private track({ name, status, toolCallId }: Update) {
+    if (!toolCallId) return;
+    if (closed(status)) this.commands.delete(toolCallId);
+    else if (name === "run_command") this.commands.add(toolCallId);
   }
 }
 

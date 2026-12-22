@@ -5,6 +5,7 @@
     "": {
       "name": "opencode-config",
       "dependencies": {
+        "diff": "9.0.0",
         "htmlparser2": "8.0.2",
       },
       "devDependencies": {

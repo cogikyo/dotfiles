@@ -85,6 +85,8 @@ function agent(id: string, mode: string) {
     catalog: async () => [{ name: "workflow", description: "Ticks items.", inputSchema: schema }],
     step: async () => `msg_${(steps += 1)}`,
     seen: new Map(),
+    finish: async () => "",
+    interrupt: async () => {},
   });
 }
 

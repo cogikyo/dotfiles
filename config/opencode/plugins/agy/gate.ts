@@ -1,10 +1,12 @@
 import path from "node:path";
 import type { Plugin } from "@opencode/plugin";
 import { Effect } from "effect";
+import { located } from "../guard/paths.ts";
 import type { Landing } from "../guard/policy.ts";
 import { tracked } from "../guard/release.ts";
 import { environment } from "./cli.ts";
 import { bridged, wrapped, type Call, type Need } from "./calls.ts";
+import type { Finished } from "./finish.ts";
 import type { CheckRequest, NativeCheck } from "./hook.ts";
 import { landing } from "./prompt.ts";
 import type { Update } from "./session.ts";
@@ -27,6 +29,7 @@ const declined = "The user declined this tool call";
 const unstamped =
   "OpenCode has no assistant message for this request to run tools under, as in compaction and generate requests";
 const late = `OpenCode did not report this turn's assistant message within ${stepDeadline / 1000}s, so this call did not run`;
+export const files: Record<string, Finished["tool"]> = { read_file: "read", write_file: "edit", edit_file: "edit" };
 const halts = new Set<unknown>(["Permission.DeclinedError", "QuestionTool.CancelledError"]);
 
 const unapplied = {
@@ -35,11 +38,13 @@ const unapplied = {
 };
 
 export class Gate {
+  halted: (id: string) => Promise<void> = () => Promise.resolve();
   declined = false;
   stopped = false;
   private refused: string[] = [];
   private readonly pending = new Set<string>();
   private readonly approved: { id: string; tool: string; input: Record<string, unknown> }[] = [];
+  private readonly granted = new Map<string, Finished>();
   private readonly asking = new Set<Promise<void>>();
   private readonly abort = new AbortController();
   private id: string | undefined;
@@ -78,14 +83,40 @@ export class Gate {
       await this.grant(session, source, checked.needs);
     } catch (error) {
       if (declines(error)) {
+        if (this.declined) return this.decline(call);
         this.halt();
-        return this.decline(call);
+        const ended = this.halted(call.toolCallId);
+        this.decline(call);
+        await ended;
+        return false;
       }
       return this.refuse(call, explain(error));
     } finally {
       holds.delete(key);
     }
+    const tool = files[call.name ?? ""];
+    const file = String(checked.input.path);
+    const real = tool && resolved(file);
+    if (real && lane.agent)
+      this.granted.set(call.toolCallId, {
+        tool,
+        path: file,
+        real,
+        lane: { ...lane, agent: lane.agent },
+        granted: checked.needs,
+        source,
+      });
     return true;
+  }
+
+  release(id: string) {
+    const call = this.granted.get(id);
+    this.granted.delete(id);
+    return call;
+  }
+
+  get signal() {
+    return this.abort.signal;
   }
 
   private approve(call: Call & Update) {
@@ -118,6 +149,7 @@ export class Gate {
 
   async stop() {
     this.stopped = true;
+    this.granted.clear();
     this.abort.abort();
     const session = this.owner.session;
     if (!session) return;
@@ -189,12 +221,21 @@ export class Gate {
 
   private halt() {
     this.declined = true;
+    this.granted.clear();
     this.abort.abort();
   }
 
   private decline(call: Call & Update) {
     this.transcript.settle(call.toolCallId, declined, true);
     return false;
+  }
+}
+
+function resolved(file: string) {
+  try {
+    return located(file);
+  } catch {
+    return undefined;
   }
 }
 

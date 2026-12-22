@@ -1,6 +1,7 @@
 import { Plugin, Provider } from "@opencode/plugin";
 import { Effect, Fiber } from "effect";
 import { binary } from "./cli.ts";
+import { finish, settling } from "./finish.ts";
 import { holds, type Owner } from "./gate.ts";
 import { flatten, hosted } from "./history.ts";
 import { Agy } from "./model.ts";
@@ -10,11 +11,13 @@ import { clearDrive, turns } from "./turn.ts";
 const id = Provider.ID.make("agy");
 const legacyID = "gemini";
 const STEPS = Symbol.for("opencode.agy.steps");
+const rowDeadline = 5_000;
 
 type Waiter = (message: string | undefined) => void;
 
 const watched = [
   "session.step.started",
+  "session.tool.failed",
   "session.execution.succeeded",
   "session.execution.failed",
   "session.execution.interrupted",
@@ -57,6 +60,8 @@ export default Plugin.define({
     (async () => {
       for await (const event of ctx.event.subscribe({ types: watched, signal: controller.signal })) {
         if (event.type === "session.step.started") started(event.data.sessionID, event.data.assistantMessageID);
+        else if (event.type === "session.tool.failed")
+          started(`${event.data.sessionID} ${event.data.id}`, event.data.assistantMessageID);
         else {
           clearDrive(event.data.sessionID);
           turns()
@@ -98,7 +103,12 @@ export default Plugin.define({
         }),
       ),
     );
-    await ctx.permission.hook("evaluate", (event) => {
+    await ctx.permission.hook("evaluate", async (event) => {
+      const settle = settling(event);
+      if (settle) {
+        event.effect = await settle(event);
+        return;
+      }
       const reason = event.source && holds.get(`${event.sessionID} ${event.source.messageID} ${event.source.id}`);
       if (event.action !== "shell" || !reason || event.effect !== "allow") return;
       event.effect = "ask";
@@ -123,6 +133,17 @@ export default Plugin.define({
               catalog: (owner, offered, described) => catalog(ctx, owner, offered, described),
               step,
               seen,
+              finish: (call, conversation, signal) =>
+                finish(ctx, call, conversation, signal).catch((error: unknown) => {
+                  log(
+                    Effect.logWarning("agy: finishing a file call failed", { path: call.path, error: String(error) }),
+                  );
+                  return "";
+                }),
+              interrupt: async (session, call, signal) => {
+                await step(`${session} ${call}`, AbortSignal.any([signal, AbortSignal.timeout(rowDeadline)]));
+                if (!signal.aborted) await ctx.session.interrupt({ sessionID: session });
+              },
             }),
         };
       },

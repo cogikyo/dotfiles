@@ -806,7 +806,7 @@ The append carries OpenCode's system prompt as of the turn, which sets the instr
 `AGENTS.md` edits made mid-session reach the agent as OpenCode's update messages in the turn text, so a lossy replay can drop them.
 A turn fails when `agy` does not advertise `systemPrompt.append`, since it would otherwise run without its role's instructions.
 `agy/cli.ts` strips `GOOGLE_`, `GEMINI_`, `GCLOUD_`, `CLOUDSDK_`, and `AGY_` variables, and a turn fails unless the agent reports a paid Google AI plan: Plus, Pro, or Ultra.
-A turn also fails after 10 minutes without an update from the agent, paused while a permission prompt or bridged tool call runs.
+A turn also fails after 10 minutes without an update from the agent, or 35 minutes while a `run_command` is open; the count pauses while a permission prompt or bridged tool call runs.
 `usage/agy.ts` reads the shared 5-hour and weekly windows from `agy usage --json`, and a lane launch fails and lists open pools when either window is capped.
 `agy` sums usage over every model call in a turn, so `agy/model.ts` splits its last `usage_update` context size across prompt and output tokens, which OpenCode sums against the context window.
 Output keeps the turn's summed count, capped one token below that size because OpenCode ignores zero-prompt readings.
@@ -818,7 +818,7 @@ Calls to `agy`'s own tools are stored as hosted tool rows, which other providers
 They find Gemini's assistant messages through `ctx.session.context` and leave other providers' hosted tools, such as Anthropic's `web_search`, untouched.
 
 The agent's settings live in `${XDG_STATE_HOME:-~/.local/state}/opencode/gemini/`, passed as `--gemini-dir`; the user's own `~/.gemini` is left alone.
-On every start, the plugin rewrites `antigravity-cli/settings.json` to `{"toolPermission":"strict"}` so every tool call reaches the plugin as an ACP `session/request_permission`, and rewrites `config/hooks.json` to one `PreToolUse` hook on every tool that runs `agy/hook.ts`.
+On every start, the plugin rewrites `antigravity-cli/settings.json` to `{"toolPermission":"strict"}` so every tool call reaches the plugin as an ACP `session/request_permission`, and rewrites `config/hooks.json` to a `PreToolUse` hook that runs `agy/hook.ts` on every tool and a `PostToolUse` hook that runs `agy/posthook.ts` after `read_file`, `write_file`, and `edit_file`.
 Copies of the plugin loaded from different checkouts share this folder and overwrite each other's hook path.
 It refuses to start when the session folder, or a parent up to the repository root, holds `hooks.json`, `mcp_config.json`, `plugins.json`, or `plugins/` under `.agents`, `.agent`, `_agents`, or `_agent`, because those can run code outside OpenCode's permission checks.
 
@@ -839,13 +839,34 @@ Collab sends the current approval's exact command alone to `mcp_opencode_shell` 
 If the tool is unavailable or the result is uncertain, stop and report it.
 Never retry, substitute `run_command`, or treat a matching `HEAD` as proof that Publish recorded the attempt.
 
-Calls refused at approval (such as permission-rule denials or approval-time changes the hook cannot see) are answered `reject_once`, and after `agy` ends its turn, `agy/model.ts` sends the refusal reasons back as a follow-up prompt.
+Calls refused at approval (such as permission-rule denials or approval-time changes the hook cannot see) are answered `reject_once`, and after `agy` ends its turn, `agy/turn.ts` sends the refusal reasons back as a follow-up prompt.
 At most two follow-ups run per turn, and their output adds to the turn's total; after that, the turn ends with the last reasons shown.
-A plain user decline of an `agy` tool call ends the stream as declined without a follow-up.
+A plain user decline of an `agy` tool call interrupts the session without a follow-up, as declining one of OpenCode's own calls does.
+`agy/server.ts` first waits up to 5 seconds for OpenCode to report the declined row, so the row keeps its reason.
 When guard rewrites a call (folding a leading `cd` or resolving a confined `read_file` `Path` to its realpath), `agy/hook.ts` returns that `overwrite` and writes a marker under `cages/<toolCallId>` in the profile directory.
 `agy/gate.ts` refuses a call with separate messages when guard requires a rewrite and the marker is missing, or when the marker differs from what guard requires, including a marker for a call guard no longer rewrites.
 After 8 seconds, `agy/hook.ts` falls back to `force_ask` so `agy/gate.ts` still judges the call.
 `write_file` and `edit_file` check the `edit` permission uniformly, subject to the lane agent's frontmatter rules.
+
+After `agy` runs an approved file call, `agy/posthook.ts` adds what OpenCode's own `read`, `write`, and `edit` would have done.
+It sends the call ID to a per-turn Unix socket named in `OPENCODE_AGY_FINISH`, and `agy/gate.ts` accepts each approved ID once, until the call ends or the turn stops.
+The agent's shell can reach that socket too, so `agy/finish.ts` treats an ID as a request to check, never as proof that the hook sent it.
+The bridge stops waiting for that work after 20 seconds, or at once when the turn is cancelled or the user declines a call.
+Until then an edit holds back the next approval; a read does not.
+The bridge starts no write after that, but a file operation that cannot be aborted may still finish later, including a write OpenCode had already begun.
+
+For an edit, `agy/finish.ts` passes the file's current text to OpenCode's `write`, which runs the project's formatter, and tells the agent when the file changed.
+It skips a file whose real path moved since approval or that guard now refuses.
+It also skips agents without general shell access, because a formatter can run the project's own code, such as `prettier.config.cjs`.
+That check asks for `shell` on the literal resource `*`, so rules for particular commands or file names do not affect it.
+The write reuses only the permissions granted to the approved call, so it never prompts.
+The diff in the edit's row shows the agent's own change, before formatting.
+
+For a read, `agy/finish.ts` adds nested `AGENTS.md` files to the result, from the file's folder up to the session folder, with `CLAUDE.md` standing in where OpenCode would use it.
+It checks and reads the same open file, and requires both guard's checks and the agent's own `read` permission on the written and real paths; a deny or an ask skips the file without a prompt.
+The bridge aims to send each file once per `agy` conversation, and counts it as sent when it hands the text to the hook.
+It sends a file again after a cancelled turn, a compaction, or a server restart; a fork or a rebuild starts a new conversation.
+The compaction check is a heuristic: the context size `agy` reports falls by more than half between two updates.
 
 Each turn passes one stdio MCP server, `opencode`, in ACP `session/new` and `session/resume`.
 `agy/bridge.ts` listens on a per-turn Unix socket under `bridge/` in the profile directory and requires a random token on the first line, passed to `agy/shim.ts` in the MCP server spec's environment.
@@ -874,7 +895,8 @@ Each bridged call takes its own step, and a second call made while one waits get
 When a result takes over 170 seconds, as when a prompt or `approve` waits on the user, `agy/turn.ts` cancels the `agy` turn.
 The next request resumes the `agy` session in a new process and sends the late results as text before any new user messages.
 That path also delivers results after an OpenCode restart.
-When OpenCode stops running a session whose turn still waits, as after a decline or a stop, `agy/server.ts` cancels that turn on the session's next `session.execution.*` or `session.deleted` event.
+When OpenCode stops running a session whose turn still runs or waits, as after a decline or a stop, `agy/server.ts` cancels that turn, and `agy` stops the turn's open commands.
+It acts on the session's next `session.execution.*` or `session.deleted` event.
 A request whose results do not answer the waiting call, or whose history no longer points at that `agy` session, also cancels it and starts over.
 
 Permission checks for `agy`'s own tools run under the step's assistant message ID, which `agy/server.ts` takes from the session's next `session.step.started` event after a `primary` request starts.
@@ -890,7 +912,7 @@ When the request offers Code Mode's `execute`, the bridge lists it as `mcp_openc
 The host caches each provider's SDK and language models for the server's lifetime, keyed on provider, package, and variant settings (`core/src/aisdk.ts`).
 Both native checks load `agy/hook.ts`, `agy/calls.ts`, and guard from disk, so they refuse marked commands even when a cached provider's catalog lacks `mcp_opencode_shell`.
 An older cached gate cannot check unmarked merges against the host's pending release, so do not use that variant for a release.
-The gate and the modules it imports, `agy/calls.ts`, `agy/tools.ts`, `agy/turn.ts`, and `agy/prompt.ts` included, load once per SDK, and every Gemini model with the same `effort` shares one SDK because its key leaves out the model.
+The gate and the modules it imports, `agy/calls.ts`, `agy/finish.ts`, `agy/tools.ts`, `agy/turn.ts`, and `agy/prompt.ts` included, load once per SDK, and every Gemini model with the same `effort` shares one SDK because its key leaves out the model.
 Their edits reach only an `effort` that no Gemini model has used since the server started; to reload a used one, restart the background server with `opencode service restart`.
 
 Known gaps:
@@ -898,11 +920,24 @@ Known gaps:
 - Shell permission text comes from guard's parser and drops quoting.
   - That is equal or stricter on current rules, though a rule written against a quoted form may not match.
 - A symlink retargeted between approval and file open is not caught.
-- Gemini edits appear as Gemini tool rows without a diff, and OpenCode's formatter does not run on them.
+  - Formatting shares this race: a command running at that moment can swap the file between the last check and the write.
+- `edit_file` and `write_file` check a symlink's own path, so an edit through one can reach a file the rules deny.
+- Gemini edits show their diff as plain text, without OpenCode's coloured diff view.
+  - A diff that takes over 200 ms to compute is replaced by a line saying it is too large to show.
+- A formatter that saves late or fails partway can overwrite an edit, as it can after OpenCode's own `write`.
+  - If the disk stalls for over 20 seconds during the formatting write, that write can also replace a newer edit to the same file.
+- A file that is not valid UTF-8 stays unformatted.
+- When a hook fails or runs out of time, the file may be formatted or not, and the agent is not told.
+- If the hook fails while the bridge reads a rule file or after it hands the file over, the agent misses that file until the bridge sends it again.
+- Nested rules are not added for files outside the project, and rule files over 64 KiB are skipped.
+- A rule repeated after a restart or compaction appears twice if the conversation is later replayed.
+- A command still running when a bridged call ends the step gets a row that says so.
+  - Its later output reaches the agent, but not that row.
+- A stalled turn with no command open still fails after 10 minutes.
+- OpenCode retries a step that failed on either limit, so the agent may start the same command again.
 - `agy`'s profile stores each turn's MCP config, including its token, and bridged results.
   - Guard hides and denies that profile for every agent, except `antigravity-cli/brain`, where `agy` saves overflowed tool output that lanes read back.
 - Pasted images are not resized.
-- A declined `agy` tool call ends the stream as `declined`, not as a user stop, since only calls OpenCode runs can raise one.
 - A failed bridged call reaches `agy` as a plain result, since the host lowers error results to text before the provider sees them.
 - A result that comes back after 170 seconds reaches `agy` as prompt text, while `agy`'s own history records that call as cancelled.
 - MCP cancel notifications are ignored.

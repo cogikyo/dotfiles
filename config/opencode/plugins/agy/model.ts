@@ -19,7 +19,7 @@ import { budget, plan, type Plan } from "./history.ts";
 import { failure, type Result, type Usage } from "./session.ts";
 import { late, reply, spill } from "./tools.ts";
 import type { Transcript } from "./transcript.ts";
-import { Turn, waiting } from "./turn.ts";
+import { Turn, waiting, type Opening } from "./turn.ts";
 
 export type Setup = {
   command: string;
@@ -28,6 +28,8 @@ export type Setup = {
   catalog: (owner: Owner, offered: ReadonlySet<string>, described: ReadonlyMap<string, string>) => Promise<Listed[]>;
   step: (session: string, signal: AbortSignal) => Promise<string | undefined>;
   seen: Map<string, number>;
+  finish: Opening["finish"];
+  interrupt: Opening["interrupt"];
 };
 
 const stops: Record<string, LanguageModelV3FinishReason["unified"]> = {
@@ -102,7 +104,7 @@ export class Agy implements LanguageModelV3 {
           emit(result ? await this.end(current, result) : park(current));
           controller.close();
         } catch (error) {
-          await turn?.kill();
+          await turn?.cancel();
           if (!cancelled) controller.error(error);
         } finally {
           ended.abort();
@@ -147,6 +149,8 @@ export class Agy implements LanguageModelV3 {
         resume,
         permission: this.setup.permission,
         tools,
+        finish: this.setup.finish,
+        interrupt: this.setup.interrupt,
       },
       lane,
     );

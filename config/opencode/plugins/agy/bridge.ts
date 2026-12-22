@@ -18,38 +18,62 @@ export type Tools = {
 
 export type Spec = { name: string; command: string; args: string[]; env: { name: string; value: string }[] };
 
+type Listener = { server: Server; file: string };
+
 export class Bridge {
   private constructor(
-    private readonly server: Server,
-    private readonly file: string,
+    private readonly tools: Listener,
+    private readonly finisher: Listener,
     readonly spec: Spec,
   ) {}
 
-  static async open(bun: string, tools: Tools) {
+  static async open(bun: string, tools: Tools, finish: (id: string) => Promise<string>) {
     await mkdir(bridges, { recursive: true, mode: 0o700 });
     await sweep();
-    const file = join(bridges, `${process.pid}-${randomBytes(4).toString("hex")}.sock`);
     const token = randomBytes(32).toString("hex");
-    const server = createServer((socket) => serve(socket, token, tools));
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(file, () => resolve());
-    });
-    return new Bridge(server, file, {
+    const [bridged, finisher] = await Promise.all([
+      listen((socket) => serve(socket, token, tools)),
+      listen((socket) => answerFinished(socket, finish)),
+    ]);
+    return new Bridge(bridged, finisher, {
       name: "opencode",
       command: bun,
       args: ["--config=/dev/null", "--no-env-file", join(import.meta.dir, "shim.ts")],
       env: [
-        { name: socketEnv, value: file },
+        { name: socketEnv, value: bridged.file },
         { name: tokenEnv, value: token },
       ],
     });
   }
 
-  async close() {
-    this.server.close();
-    await rm(this.file, { force: true });
+  get finish() {
+    return this.finisher.file;
   }
+
+  async close() {
+    await Promise.all(
+      [this.tools, this.finisher].map(({ server, file }) => {
+        server.close();
+        return rm(file, { force: true });
+      }),
+    );
+  }
+}
+
+async function listen(handle: (socket: Socket) => void): Promise<Listener> {
+  const file = join(bridges, `${process.pid}-${randomBytes(4).toString("hex")}.sock`);
+  const server = createServer(handle);
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(file, () => resolve());
+  });
+  return { server, file };
+}
+
+function answerFinished(socket: Socket, finish: (id: string) => Promise<string>) {
+  socket.setEncoding("utf8");
+  socket.on("error", () => socket.destroy());
+  socket.once("data", (line: string) => void finish(line.trim()).then((note) => socket.end(note)));
 }
 
 function serve(socket: Socket, token: string, tools: Tools) {

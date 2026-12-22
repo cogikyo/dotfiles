@@ -9,6 +9,7 @@ export const rewrites = join(profile, "cages");
 export const bridges = join(profile, "bridge");
 export const socketEnv = "OPENCODE_BRIDGE_SOCKET";
 export const tokenEnv = "OPENCODE_BRIDGE_TOKEN";
+export const finishEnv = "OPENCODE_AGY_FINISH";
 
 const billing = /^(GOOGLE_|GEMINI_|GCLOUD_|CLOUDSDK_|AGY_)/;
 

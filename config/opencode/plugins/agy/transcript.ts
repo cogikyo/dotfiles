@@ -1,12 +1,18 @@
 import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
+import { createPatch, FILE_HEADERS_ONLY } from "diff";
 import { bridged } from "./calls.ts";
 import type { Meta } from "./history.ts";
-import type { Update } from "./session.ts";
+import { closed, type Update } from "./session.ts";
+
+type Shown = string | { type: "text"; value: string };
+
+const running = "Still running when this step closed, so its output is not in this row.";
 
 type Block = { kind: "text" | "reasoning"; id: string };
 
 export class Transcript {
   emit: (part: LanguageModelV3StreamPart) => void = () => {};
+  compacted: () => void = () => {};
   meta: Meta | undefined;
   text = "";
   calls = 0;
@@ -26,14 +32,15 @@ export class Transcript {
     if (kind) return this.chunk(kind, update.content);
     if (update.sessionUpdate === "usage_update") {
       const used = update.used;
+      const before = this.used ?? 0;
       this.used = typeof used === "number" && Number.isInteger(used) && used > 0 ? used : undefined;
+      if (this.used && this.used < before / 2) this.compacted();
       return;
     }
     if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return;
     if (!update.toolCallId || bridged(update.name)) return;
     this.call(update);
-    if (update.status === "completed" || update.status === "failed")
-      this.settle(update.toolCallId, result(update), update.status === "failed");
+    if (closed(update.status)) this.settle(update.toolCallId, result(update), update.status === "failed");
   }
 
   say(text: string) {
@@ -41,7 +48,11 @@ export class Transcript {
   }
 
   end() {
-    for (const [id, tool] of this.tools) if (!tool.settled) this.settle(id, "The agent reported no result", true);
+    for (const [id, tool] of this.tools) {
+      if (tool.settled) continue;
+      if (tool.name === "run_command") this.settle(id, running, false);
+      else this.settle(id, "The agent reported no result", true);
+    }
     this.close();
   }
 
@@ -95,7 +106,7 @@ export class Transcript {
     });
   }
 
-  settle(id: string, value: string, error: boolean) {
+  settle(id: string, value: Shown, error: boolean) {
     const tool = this.tools.get(id);
     if (!tool || tool.settled) return;
     tool.settled = true;
@@ -113,17 +124,26 @@ export class Transcript {
   }
 }
 
-function result(update: Update) {
-  const pieces = Array.isArray(update.content)
-    ? update.content.flatMap((item: { type?: string; content?: { text?: string }; path?: string }) => {
-        if (item.type === "content" && item.content?.text) return [item.content.text];
-        if (item.type === "diff" && item.path) return [`diff of ${item.path}`];
-        return [];
-      })
-    : [];
-  if (pieces.length) return pieces.join("\n");
+function result(update: Update): Shown {
+  const items: { type?: string; content?: { text?: string }; path?: string; oldText?: string; newText?: string }[] =
+    Array.isArray(update.content) ? update.content : [];
+  const diffs = items.flatMap((item) =>
+    item.type === "diff" && item.path ? [diff(item.path, item.oldText ?? "", item.newText ?? "")] : [],
+  );
+  if (diffs.length) return { type: "text", value: diffs.join("\n") };
+  const texts = items.flatMap((item) => (item.type === "content" && item.content?.text ? [item.content.text] : []));
+  if (texts.length) return texts.join("\n");
   if (update.rawOutput !== undefined) return JSON.stringify(update.rawOutput);
   return update.status ?? "done";
+}
+
+function diff(file: string, before: string, after: string) {
+  const patch = createPatch(file, before, after, "", "", {
+    context: 3,
+    headerOptions: FILE_HEADERS_ONLY,
+    timeout: 200,
+  });
+  return patch ?? `diff of ${file}, too large to show`;
 }
 
 function object(value: unknown): value is Record<string, unknown> {

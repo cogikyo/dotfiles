@@ -1,14 +1,17 @@
 import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
 import type { Called, Listed } from "./bridge.ts";
-import { Gate, type Owner } from "./gate.ts";
+import { forget, type Finished } from "./finish.ts";
+import { Gate } from "./gate.ts";
 import type { Meta, Plan, Returned } from "./history.ts";
-import { add, Session, type Block, type Result, type Start } from "./session.ts";
+import { add, closed, Session, type Block, type Result, type Start, type Update } from "./session.ts";
 import { failed } from "./tools.ts";
 import { Transcript } from "./transcript.ts";
 
 export type Opening = Start & {
   permission: ConstructorParameters<typeof Gate>[0];
   tools: () => Promise<Listed[]>;
+  finish: (call: Finished, conversation: string, signal: AbortSignal) => Promise<string>;
+  interrupt: (session: string, call: string, signal: AbortSignal) => Promise<void>;
 };
 
 type Parked = { id: string; reply: (called: Called) => void };
@@ -22,7 +25,7 @@ const deadline = 170_000;
 
 type DriveTrack = { line: string; turn?: Turn };
 
-// Kept on globalThis like the step registry, so a reloaded plugin copy still finds and cancels parked turns.
+// Kept on globalThis like the step registry, so a reloaded plugin copy still finds and cancels running turns.
 export function turns(): Map<string, Turn> {
   const host = globalThis as typeof globalThis & { [TURNS]?: Map<string, Turn> };
   return (host[TURNS] ??= new Map());
@@ -71,25 +74,35 @@ export class Turn {
   private boundary = Promise.withResolvers<void>();
   private parked: Parked | undefined;
   private timer: Timer | undefined;
-  private done = false;
+  private readonly ended = new AbortController();
   private stopping: Promise<void> | undefined;
+  private finishing = Promise.resolve();
 
   private constructor(
-    owner: Owner,
-    permission: Opening["permission"],
+    private readonly opening: Opening,
     private readonly lane: string | undefined,
   ) {
+    const { permission, owner, interrupt } = opening;
     this.gate = new Gate(permission, owner, this.transcript, undefined);
+    this.gate.halted = async (id) => {
+      if (owner.session) await interrupt(owner.session, id, this.ended.signal);
+    };
   }
 
   static async open(opening: Opening, lane: string | undefined) {
-    const turn = new Turn(opening.owner, opening.permission, lane);
+    const turn = new Turn(opening, lane);
     turn.session = await Session.open(opening, {
-      update: (update) => turn.transcript.update(update),
-      permission: (call) => turn.gate.judge(call),
+      update: (update) => turn.update(update),
+      permission: (call) => turn.judge(call),
       tools: { list: opening.tools, call: (name, input) => turn.call(name, input) },
+      finish: (id) => turn.finish(id),
     });
+    turn.transcript.compacted = () => forget(turn.session.id);
     return turn;
+  }
+
+  private get done() {
+    return this.ended.signal.aborted;
   }
 
   attach(
@@ -103,6 +116,7 @@ export class Turn {
   }
 
   begin(prompt: Block[], seen: (users: number) => void) {
+    if (this.lane) turns().set(this.lane, this);
     this.work = this.prompt(prompt).then((first) => {
       if (this.transcript.meta) seen(this.transcript.meta.users);
       return this.follow(first);
@@ -134,7 +148,6 @@ export class Turn {
   park() {
     if (!this.lane || this.done) return false;
     this.transcript.emit = () => {};
-    turns().set(this.lane, this);
     this.timer = setTimeout(() => void this.cancel(), deadline);
     return true;
   }
@@ -158,7 +171,8 @@ export class Turn {
 
   private async halt(exit: () => Promise<unknown>, abandon: boolean) {
     const exited = exit();
-    this.done = true;
+    this.ended.abort();
+    if (abandon) forget(this.session.id);
     clearTimeout(this.timer);
     this.parked?.reply(failed(stopped));
     this.parked = undefined;
@@ -173,6 +187,25 @@ export class Turn {
     };
     void reply.then(settled, settled);
     return reply;
+  }
+
+  private async judge(call: Parameters<Gate["judge"]>[0]) {
+    await this.finishing;
+    return this.gate.judge(call);
+  }
+
+  private update(update: Update) {
+    if (update.toolCallId && closed(update.status)) this.gate.release(update.toolCallId);
+    this.transcript.update(update);
+  }
+
+  private finish(id: string) {
+    const call = this.gate.release(id);
+    if (!call) return Promise.resolve("");
+    const note = this.opening.finish(call, this.session.id, this.gate.signal);
+    const earlier = this.finishing;
+    if (call.tool === "edit") this.finishing = note.then(() => earlier);
+    return note;
   }
 
   private async call(name: string, input: Record<string, unknown>): Promise<Called> {
