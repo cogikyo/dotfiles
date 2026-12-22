@@ -396,8 +396,10 @@ A model switch doesn't.
 The form carries `metadata: { kind: "publish", tool }` so the phone bridge can verify the offer.
 It has one required custom field per effect in input order, `q0` first, titled Push, Deploy or Post.
 Each description is the target, a blank line and the body.
-The options are `hold` (**Not now**), then the approval `<type>:<formID>`, with no default.
-The terminal opens on the first option, so Enter on a fresh form holds, and its review step refuses to submit until every effect has an answer.
+The options are the approval `<type>:<formID>`, then `hold` (**Not now**), and `default` is `hold`.
+The host highlights the default, so Enter on a fresh form holds even in a terminal without `publish/tui.tsx`, and `1` approves.
+With several effects, the host submits `hold` for any effect the user skips.
+Ganglia accepts only this shape and the earlier one, **Not now** first with no default.
 
 When a draft is taller than the terminal, `publish/tui.tsx` limits the native description to the rows left and shows `PgUp/PgDn scroll · lines a–b of n` above the form.
 PgUp and PgDn page through the description, and the options stay on screen.

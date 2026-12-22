@@ -258,9 +258,10 @@ export function form(
     description: `${target}\n\n${body}`,
     custom: true,
     required: true,
+    default: "hold",
     options: [
-      { value: "hold", label: "Not now" },
       { value: `${type}:${formID}`, label: headers[type] },
+      { value: "hold", label: "Not now" },
     ],
   });
   return {

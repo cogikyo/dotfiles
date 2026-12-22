@@ -100,8 +100,7 @@ function locate(anchor: Renderable, info: NonNullable<ReturnType<typeof publishI
     const text = descBox && optionsBox ? find(descBox, isText, 1) : undefined;
     if (!text || !isText(text)) continue;
     const raw = readText(text);
-    const second = optionsBox.getChildren().filter((node) => node.visible && !owned.has(node))[1];
-    const labelNode = find(second, (n) => isText(n) && titles.has(readText(n)), 3);
+    const labelNode = find(optionsBox, (n) => isText(n) && titles.has(readText(n)), 4);
     const label = labelNode && isText(labelNode) ? readText(labelNode) : undefined;
     const field = info.fields.find((item) => item.description === raw && (!label || item.title === label));
     if (!field) continue;
