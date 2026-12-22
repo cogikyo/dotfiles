@@ -38,20 +38,20 @@ Each model's first line sets its default effort; Effort and Agents say when to l
    - It can run wordy, but writes good first drafts and reviews docs well.
 
 4. **Sonnet**, `claude/claude-sonnet-5-6`
-   - **Default:** `medium--xhigh`, with `medium` for reviews, since more effort mostly adds comments.
+   - **Default:** `medium--xhigh`.
    - Close to Astra and Neon on coding (maybe), at half Opus's price, but still new to us.
-   - Use it for routine reviews of Astra and Neon builds, and as the backup scout.
+   - Use it for routine preliminary reviews of Astra and Neon builds, and as the alternative scout.
    - It can flag too much and make edits nobody asked for, so cap scope in the brief.
    - It shares Opus's usage, and doesn't count as an independent check on Opus's work.
 
-5. **Fable**, `claude/claude-fable-5-2`
-   - **Default:** `high`.
-   - Likely overshadowed by Opus 5.6 in all ways when considering cost, only at request of the user.
-
-6. **Helium**, `agy/gemini-helium`
+5. **Helium**, `agy/gemini-helium`
    - **Default:** `high--xhigh`.
    - A fast scout for bounded factual questions.
    - Its tools have the same two gaps as Neon's.
+
+6. **Fable**, `claude/claude-fable-5-2`
+   - **Default:** `high`.
+   - Likely overshadowed by Opus 5.6 in all ways when considering cost, only at request of the user.
 
 7. **Grok Bot**, the `grok-bot` skill
    - Our best web research tool, so use it often and start open web questions here.
@@ -75,13 +75,11 @@ Usage a lower effort saves goes to other threads, so always try to fit each laun
 
 - **Step down** for well-specified work, or when speed matters more than depth.
   - Patches and other fully specified edits should almost never run above `medium`.
-  - Keep `medium` for doc edits that reconcile multiple sources.
   - Lower effort misses things and hallucinates more easily, so keep it off open questions.
 - **Step up** when a pass at the default got it wrong, or a miss would be costly.
   - Higher effort runs slower, so hold back while quick iteration is expected.
 - **Keep a lane's effort** on resume, unless the task changed enough to be worth a cache rewrite.
-  - Changing effort invalidates an Anthropic lane's cache, so the next request rewrites it.
-  - One-off children start fresh, so pick their effort freely.
+  - Changing effort invalidates a lane's cache, so the next request rewrites it.
 - Use **`max`** only on request or where the model's entry recommends it.
 - **`low`** rarely pays off, but could be useful in a minority of cases.
 
