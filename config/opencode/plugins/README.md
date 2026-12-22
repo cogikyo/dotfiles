@@ -523,7 +523,7 @@ Lanes get no nudges and run to that host point.
 Every session, root or lane, also gets a **context reading** after each model step.
 It states facts only, so it never suggests compacting:
 
-- **Root sessions** see their target, as in `Context 123K (+46K) as of your last reply, target 400K.`
+- **Root sessions** see their target, as in `Context 123K (+46K) as of your last reply, target 350K.`
 - **Lanes** see the host point instead, as in `compacts automatically at 407K`.
 - The first reading of an epoch also explains itself once and says it needs no reply or mention.
 - A drop shows as it is, such as `(-40K)`, without naming a cause.
