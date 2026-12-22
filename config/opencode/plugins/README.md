@@ -308,6 +308,24 @@ Active jobs, running lanes or pending input in the session tree block the offer.
 At idle, `done/server.ts` rechecks eligibility and the completed call's `handoff: "done"` before opening the form below the reply.
 The form carries `metadata.kind: "done"` and the tool reference so the phone bridge can verify the offer before marking it for Lab.
 
+A session's commits count as landed when the target branch contains them or already holds their changes.
+For any other tip, `done/edits.ts` checks every commit the target lacks.
+It pairs each one with the commit on the target's first-parent line that has the same author, author time and message.
+A match that only a merged side branch contains does not count, since the merge may have dropped its work.
+No match, several matches or a merge commit blocks the offer.
+A commit replaced by a recorded amend or rebase step is skipped because its replacement is checked.
+Commits beneath it are still checked.
+
+Done then compares what each pair changed, file by file.
+Every added or removed line, file mode, creation, deletion and binary file must survive; extra landed changes are fine.
+Only `*_templ.go` and `*.min.css` are ignored.
+Any other difference is an edit, and Done refuses until Collab explains each one in `edits`.
+The form lists each edit below the summary with counts Done measured and Collab's reason.
+Drafts of one landed commit with exactly the same missing changes share one entry, under the draft whose hash sorts first.
+The summary and edits share a 4000-byte limit.
+The call's result stores the counts, so Done can rebuild the exact form when it verifies Cleanup.
+The bridge accepts only the summary as form text and rejects calls with `edits`, so those forms open only in the TUI.
+
 The TUI highlights the recommendation.
 Use the numbered choices, Enter to confirm the highlight or Esc to dismiss.
 Lab marks the recommendation with a star.
@@ -336,6 +354,7 @@ New input or a newer execution can invalidate the offer or stop remaining steps.
 Cleanup and Double-check each send one note with `resume: true`.
 Only Cleanup lets Collab skip the next form by calling `done` with `recommend: "closed"` in the turn it starts.
 The server verifies the note against the original call and answered form at queue time and again at successful idle.
+It also requires that the answered form listed every current edit with the same landed commit and counts.
 The host retains settled forms for 10 minutes.
 The server skips automatic closure if proof expires or input, mail, compaction or idle intervenes.
 At tagging, a verified automatic close combines flags from both calls and removes duplicates.

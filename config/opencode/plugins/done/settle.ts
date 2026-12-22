@@ -16,7 +16,7 @@ import { api as workflow } from "../workflow/rpc.ts";
 import { delivery, type Plan } from "./delivery.ts";
 import { type Choice, closes, type Input } from "./offer.ts";
 import { cleanup, forget } from "./resources.ts";
-import { ineligible, members, valid } from "./state.ts";
+import { type confirmed, ineligible, members, valid } from "./state.ts";
 
 export type Offer = {
   context: Tool.Context;
@@ -37,7 +37,7 @@ type Run = {
   ctx: Plugin.Context;
   file: string;
   offer: Offer;
-  cleanupFlags?: Input["flags"];
+  cleanup?: ReturnType<typeof confirmed>;
   current: () => boolean;
 };
 
@@ -63,11 +63,13 @@ const retire = Effect.fn("done.retire")(function* ({ ctx, file, offer, current }
   for (const result of results) if (result.skipped) report.push(`Kept ${result.lane}: ${result.skipped}.`);
 });
 
-const ready = Effect.fn("done.ready")(function* ({ ctx, file, offer, cleanupFlags }: Run, cleaned: boolean) {
+const ready = Effect.fn("done.ready")(function* (run: Run, cleaned: boolean) {
+  const { ctx, file, offer } = run;
   const { sessionID } = offer.context;
   const session = yield* ctx.session.get({ sessionID });
   if (ineligible(session)) return "session status changed.";
-  return yield* delivery({ ctx, file, session, confirmed: !!cleanupFlags }, offer.plan, cleaned).pipe(
+  const scope = { ctx, file, session, reasons: offer.input.edits, cleanup: run.cleanup };
+  return yield* delivery(scope, offer.plan, cleaned).pipe(
     Effect.match({ onFailure: (error) => error.message, onSuccess: () => undefined }),
   );
 });
@@ -113,7 +115,7 @@ const close = Effect.fn("done.close")(function* (run: Run, choice: State | "retr
   if (!current()) return;
   const changed = check();
   if (changed) return `Not closed: ${changed}`;
-  const add = run.cleanupFlags ? [...new Set([...run.cleanupFlags, ...input.flags])] : input.flags;
+  const add = run.cleanup ? [...new Set([...run.cleanup.flags, ...input.flags])] : input.flags;
   yield* retag.execute({ state, add }, context);
   report.unshift(`Tagged ${state}.`);
   for (const tree of offer.plan.retained)

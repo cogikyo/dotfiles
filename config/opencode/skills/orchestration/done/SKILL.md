@@ -14,6 +14,11 @@ Commit reviewed work and push under **Git**. Leave unrelated work alone.
 Send any outstanding knowledge-base facts under `cogikyo`.
 Active jobs, running lanes or pending input block the offer. Explain the blocker even on an explicit request.
 
+If Done says commits landed with changes missing, compare each original with its landed commit.
+Land any lost work first. Otherwise call `done` again with one `edits` reason for each commit it named.
+Cullyn reads the reasons on the form, so say plainly what changed and why.
+`edits` cannot excuse a commit with no landed match or several.
+
 Skip resource checks when none are known.
 For worktrees outside automatic cleanup, follow `worktrees`' normal finished-task, ownership and removal rules before offering.
 Report unique paths or refusals and any unpushed commits.
@@ -36,6 +41,7 @@ If new input or a reload withdraws the offer, wait for a new request.
   - Ask instead of closing if approval is missing, a sensitive push needs consent or dirty or unlanded work is at risk.
 
 If Cleanup finishes without blockers, call `done` with `recommend: "closed"` before ending that same uninterrupted turn.
+Repeat any `edits` from the earlier call.
 Use `todo` for remaining task follow-up. Report what you removed and what you safely left.
 Only a verified Cleanup selection allows this call to close at successful idle without another offer.
 Don't carry consent across other work, user input, mail, compaction or idle.

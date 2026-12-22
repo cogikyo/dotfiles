@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 import { opened } from "../mail/store.ts";
 import { activity, content } from "../sessions/query.ts";
 import { tag } from "../sessions/tags.ts";
+import { Edit } from "./edits.ts";
 import { choice, form, Input } from "./offer.ts";
 
 export function ineligible(session: Session.Info) {
@@ -77,7 +78,7 @@ export function cleanupNote(file: string, { sessionID, messageID }: Tool.Context
 }
 
 const original = `
-  SELECT json_extract(p.value, '$.state.input') AS input FROM session_message m, json_each(${content("m")}) p
+  SELECT json_extract(p.value, '$.state.input') AS input, json_extract(p.value, '$.state.metadata.edits') AS edits FROM session_message m, json_each(${content("m")}) p
   WHERE m.session_id = ?1 AND m.id = ?3 AND m.type = 'assistant' AND m.seq < ?2 AND ${completed}
     AND (SELECT count(*) FROM session_message i WHERE i.session_id = ?1 AND i.seq > m.seq AND i.seq < ?2
       AND i.type IN ('user', 'synthetic', 'idle', 'location-switched', 'compaction')) = 1
@@ -96,18 +97,19 @@ export function confirmed(
   if (state.status !== "answered" || choice(state.answer) !== "cleanup") return;
   const row = opened(file, (db) =>
     db
-      .query<{ input: string }, [string, number, string, string]>(original)
+      .query<{ input: string; edits: string | null }, [string, number, string, string]>(original)
       .get(sessionID, note.seq, tool.messageID, note.callID),
   );
   if (!row) return;
   const input: unknown = JSON.parse(row.input);
-  if (!Schema.is(Input)(input)) return;
+  const edits: unknown = JSON.parse(row.edits ?? "[]");
+  if (!Schema.is(Input)(input) || !Schema.is(Schema.Array(Edit))(edits)) return;
   const call = { sessionID, messageID: tool.messageID, id: note.callID };
   if (
-    isDeepStrictEqual(info, form(call, input, note.formID)) ||
-    isDeepStrictEqual(info, form(call, input, note.formID, "Not done"))
+    isDeepStrictEqual(info, form(call, input, edits, note)) ||
+    isDeepStrictEqual(info, form(call, input, edits, { ...note, keep: "Not done" }))
   )
-    return { formID: note.formID, flags: input.flags };
+    return { formID: note.formID, flags: input.flags, edits };
 }
 
 const is = activity("s");

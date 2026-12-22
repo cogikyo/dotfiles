@@ -11,13 +11,13 @@ import { opened } from "../mail/store.ts";
 import { frozen } from "../sessions/hold.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { approved } from "./discard.ts";
-import { dotfiles, lab, proofFile, type Rebase, Replays } from "./replay.ts";
+import { type Edit, explained, type Found, Unlanded } from "./edits.ts";
+import type { Input } from "./offer.ts";
 import { forget, prepare, resources } from "./resources.ts";
 import { members } from "./state.ts";
 import {
   type Checkout,
   checkoutFiles,
-  committed,
   destination,
   type Git,
   inspect,
@@ -26,6 +26,8 @@ import {
   verifyFiles,
   verifyLanding,
 } from "./worktree.ts";
+
+const lab = "/home/cullyn/apps/lab.cogikyo.com";
 
 const calls = `
   WITH parts(session, seq, ordinal, provider, item) AS (
@@ -112,7 +114,8 @@ type Scope = {
   session: Session.Info;
   busy?: number;
   requestCleanup?: boolean;
-  confirmed?: boolean;
+  reasons?: Input["edits"];
+  cleanup?: { edits?: readonly Edit[] };
 };
 export type Plan = {
   candidates: Checkout[];
@@ -120,7 +123,7 @@ export type Plan = {
   records: Observation[];
   retained: Checkout[];
   discards: NonNullable<Awaited<ReturnType<typeof approved>>>[];
-  generated: Set<string>;
+  edits: Edit[];
 };
 
 function invocation({ command: [bin, ...words], dir }: Launch) {
@@ -290,7 +293,7 @@ async function lineage(git: Git, main: string, work: Work, changesets: Revision[
     const base = rewritten.has(parents) ? parents : bases.get(parents);
     if (base) bases.set(hash, base);
   }
-  return { landing: { tips: [...tips], bases }, saves };
+  return { landing: { tips: [...tips], bases, rewritten }, saves };
 }
 
 async function affected(git: Git, work: Work, changesets: Revision[]) {
@@ -326,61 +329,13 @@ async function discarded(git: Git, { main, list }: { main: string; list: string[
   return `Removed checkout ${source} left edits to ${files.join(", ")} with no recorded commit; no directory, worktree registration or local branch ${branches.join(" or ")} remains.`;
 }
 
-function resolution(previous: Commit, event: Commit, patches: Observation[]) {
-  const from = previous.kind === "conflict" ? previous.prefix : previous.next;
-  if (!from || event.kind !== "continue" || event.row.command !== "GIT_EDITOR=true git rebase --continue") return;
-  const lines = previous.row.output!.split("\n");
-  const conflicts = lines.filter((line) => line.startsWith("CONFLICT "));
-  if (conflicts.length !== 1 || conflicts[0] !== `CONFLICT (content): Merge conflict in ${proofFile}`) return;
-  const errors = lines.filter((line) => line.startsWith("error: could not apply "));
-  if (errors.length !== 1 || !errors[0].startsWith(`error: could not apply ${from}... `)) return;
-  const edits = patches.filter((row) => before(previous.row, row) && before(row, event.row));
-  if (edits.length !== 1 || edits[0].session !== previous.row.session || edits[0].tool !== "patch") return;
-  return { from, to: event.prefix };
-}
-
-function resolutions({ source, commits, files }: Work): Rebase | undefined {
-  const index = commits.findIndex(({ kind }) => kind === "conflict");
-  if (index < 1 || index > 16) return;
-  const start = commits[index];
-  const onto = /^git rebase --no-rebase-merges --onto ([0-9a-f]{40}) ([0-9a-f]{40})$/u.exec(start.row.command!);
-  const branch = path.basename(source);
-  if (!onto || !start.row.output!.startsWith(`Rebasing (1/${index})\r`)) return;
-  if (commits.some(({ row }) => row.session !== start.row.session || row.workdir !== source || row.tool !== "shell"))
-    return;
-  const originals = commits.slice(0, index);
-  for (const { row } of originals) {
-    const saved = committed(row.command!, row.output!);
-    if (!saved || saved.branch !== branch || !before(row, start.row)) return;
-  }
-  const stops: Rebase["stops"] = [];
-  for (let i = index + 1; i < commits.length; i++) {
-    const stop = resolution(commits[i - 1], commits[i], files.get(proofFile) ?? []);
-    if (!stop) return;
-    stops.push(stop);
-  }
-  if (commits.at(-1)!.branch !== branch) return;
-  return { onto: onto[1], base: onto[2], commits: originals.map(({ prefix }) => prefix), stops };
-}
-
-function replayFor(git: Git, work: Work, target: Awaited<ReturnType<typeof destination>>, proofs: Replays) {
-  const { main, refs, branch } = target;
-  const { source, dir, receipt } = work;
-  if (dir !== main || path.dirname(source) !== `${main}/.worktrees`) return;
-  if ((branch !== "master" && branch !== "main") || !refs.includes(`refs/remotes/origin/${branch}`)) return;
-  const rebase = main === dotfiles ? resolutions(work) : undefined;
-  const branches = [path.basename(source), ...work.commits.flatMap((event) => event.branch ?? [])];
+async function removed(git: Git, work: Work, main: string) {
+  const { source, dir, receipt, commits } = work;
+  if (dir !== main || path.dirname(source) !== `${main}/.worktrees`) return false;
+  const branches = [path.basename(source), ...commits.flatMap((event) => event.branch ?? [])];
   if (receipt) branches.push(receipt.branch);
-  const removed = async () => {
-    const current = await destination(git, main);
-    return (
-      current.main === main &&
-      current.branch === branch &&
-      isDeepStrictEqual(current.refs, refs) &&
-      !(await lingers(git, current.list, { main, dir: source }, branches))
-    );
-  };
-  return { proofs, removed, rebase };
+  const { list } = await destination(git, main);
+  return !(await lingers(git, list, { main, dir: source }, branches));
 }
 
 function singleTip(work: Work, { landing, saves }: Awaited<ReturnType<typeof lineage>>, root: string) {
@@ -431,57 +386,54 @@ async function discard(
 }
 
 async function verifyCommits(
-  scope: Scope & { signal: AbortSignal; git: Git; replay: ReturnType<typeof replayFor> },
+  scope: Scope & { signal: AbortSignal; git: Git },
   work: Work,
   revisions: Awaited<ReturnType<typeof lineage>>,
   target: Awaited<ReturnType<typeof destination>>,
 ) {
-  const { landing, saves } = revisions;
-  if (!landing.tips.length) return;
-  const { signal } = scope;
+  const { landing } = revisions;
+  if (!landing.tips.length) return { found: [] };
   const { main, refs } = target;
-  const recorded = landing.tips.every((tip) => saves.some(({ hash }) => hash === tip));
-  const replay = recorded ? scope.replay : undefined;
   const results = await Promise.all(
     refs.map((ref) =>
-      verifyLanding(signal, main, ref, { ...landing, replay }).catch((error: unknown) => {
-        if (
-          error instanceof Error &&
-          error.message ===
-            `Verify ${landing.tips[0]} landed on ${ref} in ${main}. Integrate or refresh the ref before retrying.`
-        )
-          return error;
+      verifyLanding(scope.signal, main, ref, landing).catch((error: unknown) => {
+        if (error instanceof Unlanded) return error;
         throw error;
       }),
     ),
   );
-  const missing = results.find(Boolean);
-  if (!missing) return;
-  const proof = results.every(Boolean) && (await discard(scope, work, revisions, target));
-  if (!proof) throw missing;
-  return proof;
+  if (results.every((result) => result instanceof Unlanded || result.length)) {
+    const discardedTip = await discard(scope, work, revisions, target);
+    if (discardedTip) return { found: [], discardedTip };
+  }
+  const found = results.flatMap((result) => {
+    if (result instanceof Unlanded) throw result;
+    return result;
+  });
+  return { found };
 }
 
-async function verify(signal: AbortSignal, work: Work, proofs: Replays, scope: Scope) {
+async function verify(signal: AbortSignal, work: Work, scope: Scope) {
   const git = inspect(signal);
   const { dir, source, files, receipt } = work;
   const target = await destination(git, receipt?.main ?? dir);
   const { main, refs, branch, list } = target;
   if (receipt && (receipt.main !== main || receipt.target !== branch))
     throw new Error(`Restore ${receipt.main} to ${receipt.target}.`);
-  if (receipt && receipt.tip === receipt.base)
-    await Promise.all(refs.map((ref) => verifyLanding(signal, main, ref, { tips: [receipt.base] })));
+  const land = async (tip: string) =>
+    (await Promise.all(refs.map((ref) => verifyLanding(signal, main, ref, { tips: [tip] })))).flat();
+  const found = receipt && receipt.tip === receipt.base ? await land(receipt.base) : [];
   const prefixes = new Set(work.commits.filter(({ kind }) => kind !== "conflict").map(({ prefix }) => prefix));
   const changesets = await readCommits(git, main, prefixes);
   const revisions = await lineage(git, main, work, changesets);
   const { saves } = revisions;
-  const replay = replayFor(git, work, target, proofs);
-  const discardedTip = await verifyCommits({ ...scope, signal, git, replay }, work, revisions, target);
+  const { found: edited, discardedTip } = await verifyCommits({ ...scope, signal, git }, work, revisions, target);
+  found.push(...edited);
   const verified = await Array.fromAsync(work.additional ?? [], async (event) => {
     const [change] = await readCommits(git, main, new Set([event.prefix]));
     if (!change?.hash.startsWith(event.prefix)) throw new Error(`Verify commit ${event.prefix} in ${main}.`);
-    await Promise.all(refs.map((ref) => verifyLanding(signal, main, ref, { tips: [change.hash], replay })));
-    if (!(await replay?.removed())) throw new Error(`Verify the removed checkout ${source} before closing.`);
+    found.push(...(await land(change.hash)));
+    if (!(await removed(git, work, main))) throw new Error(`Verify the removed checkout ${source} before closing.`);
     return { ...change, commit: event };
   });
   saves.push(...verified);
@@ -494,10 +446,10 @@ async function verify(signal: AbortSignal, work: Work, proofs: Replays, scope: S
     pending.set(file, missing);
   }
   const note = await discarded(git, { main, list }, work, unsaved);
-  if (source === dir) await verifyFiles(signal, dir, refs, pending);
+  if (source === dir) found.push(...(await verifyFiles(signal, dir, refs, pending)));
   const remaining = await outstanding(git, list, receipt);
   const local = refs.length === 1 && refs[0].startsWith("refs/heads/");
-  return { paths: plugins.map((file) => path.join(main, file)), remaining, local, note, discardedTip };
+  return { paths: plugins.map((file) => path.join(main, file)), remaining, local, note, discardedTip, found };
 }
 
 const wait = (reason: string) => new Tool.Error({ message: `Done must wait. ${reason}` });
@@ -526,6 +478,7 @@ const inventory = Effect.fn("done.inventory")(function* (ctx: Plugin.Context, pa
 function changed(plan: Plan, previous: Plan, cleaned: boolean) {
   return (
     !isDeepStrictEqual(plan.discards, previous.discards ?? []) ||
+    !isDeepStrictEqual(plan.edits, previous.edits ?? []) ||
     !isDeepStrictEqual(plan.retained, previous.retained) ||
     !isDeepStrictEqual(plan.candidates, cleaned ? [] : previous.candidates) ||
     plan.receipts.some((receipt) => !previous.receipts.some((old) => isDeepStrictEqual(receipt, old)))
@@ -555,19 +508,29 @@ const decisions = Effect.fn("done.decisions")(function* ({ ctx, file, session }:
     return yield* wait("Review the failed workflow steps and resolve them first.");
 });
 
+function distinct(found: Found[]) {
+  const edits = new Map<string, Found>();
+  for (const item of found) {
+    const shown = edits.get(item.same);
+    if (!shown || item.edit.from < shown.edit.from) edits.set(item.same, item);
+  }
+  return [...edits.values()];
+}
+
 const inspectWork = Effect.fn("done.inspectWork")(function* (
   scope: Scope,
   tree: ReturnType<typeof members>,
-  evidence: Pick<Plan, "records" | "receipts" | "generated">,
+  evidence: Pick<Plan, "records" | "receipts">,
   notes: string[],
 ) {
   const work = yield* Effect.try({ try: () => changes(evidence, tree), catch: problem });
-  const proofs = new Replays((evidence.generated ??= new Set<string>()));
   const checked = yield* Effect.forEach(
     work,
-    (item) => Effect.tryPromise({ try: (signal) => verify(signal, item, proofs, scope), catch: problem }),
+    (item) => Effect.tryPromise({ try: (signal) => verify(signal, item, scope), catch: problem }),
     { concurrency: 2 },
   );
+  const found = distinct(checked.flatMap((item) => item.found));
+  yield* Effect.try({ try: () => explained(found, scope.reasons ?? []), catch: problem });
   yield* inventory(
     scope.ctx,
     checked.flatMap(({ paths }) => paths),
@@ -580,7 +543,8 @@ const inspectWork = Effect.fn("done.inspectWork")(function* (
   for (const { note } of checked) if (note) notes.push(note);
   const discards = checked.flatMap(({ discardedTip }) => (discardedTip ? [discardedTip] : []));
   for (const { id, hash } of discards) notes.push(`Discarded ${hash} with Cullyn's approval (${id}); it did not land.`);
-  return { pending: checked.flatMap(({ remaining }) => (remaining ? [remaining] : [])), discards };
+  const pending = checked.flatMap(({ remaining }) => (remaining ? [remaining] : []));
+  return { pending, discards, edits: found.map(({ edit }) => edit) };
 });
 
 export const delivery = Effect.fn("done.delivery")(function* (scope: Scope, previous?: Plan, cleaned = false) {
@@ -604,13 +568,15 @@ export const delivery = Effect.fn("done.delivery")(function* (scope: Scope, prev
     return yield* wait("The session's changes or checkouts changed. Review them and offer again.");
   if (session.location.workspaceID && records.length + receipts.length)
     return yield* wait("Verify these changes in their workspace before closing.");
-  const evidence = previous ?? { records, receipts, generated: new Set<string>() };
-  const { pending, discards } = yield* inspectWork(scope, tree, evidence, notes);
-  const { candidates, retained, blocked } = yield* prepare(scope, found, pending);
+  const evidence = previous ?? { records, receipts };
+  const { pending, discards, edits } = yield* inspectWork(scope, tree, evidence, notes);
+  const shown = scope.cleanup && (scope.cleanup.edits ?? []);
+  const confirmed = !!shown && edits.every((edit) => shown.some((old) => isDeepStrictEqual(edit, old)));
+  const { candidates, retained, blocked } = yield* prepare({ ...scope, confirmed }, found, pending);
   if (blocked && !scope.requestCleanup) return yield* wait(`${blocked} To request cleanup, recommend Cleanup.`);
   if (blocked) notes.push(`Closure is blocked. Request Cleanup only. ${blocked}`);
-  const plan = { candidates, retained, receipts, records, discards, generated: evidence.generated };
+  const plan = { candidates, retained, receipts, records, discards, edits };
   if (previous && changed(plan, previous, cleaned))
     return yield* wait("The session's changes or checkouts changed. Review them and offer again.");
-  return { plan, tree, notes };
+  return { plan, tree, notes, confirmed };
 });

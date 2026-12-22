@@ -3,7 +3,6 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Replays } from "./replay.ts";
 import { advance, committed, creation, observe, remove, verifyLanding, type Checkout } from "./worktree.ts";
 
 const signal = new AbortController().signal;
@@ -81,8 +80,7 @@ test("a rebased edit keeps the unique upstream substitution on the adjacent line
   save(main, "rename\nfield\n", "-C", tip);
   git(main, "worktree", "remove", dir);
   git(main, "branch", "-D", "feature");
-  const replay = { proofs: new Replays(new Set()), removed: async () => !existsSync(dir) };
-  await verifyLanding(signal, main, "refs/heads/master", { tips: [tip], replay });
+  expect(await verifyLanding(signal, main, "refs/heads/master", { tips: [tip] })).toEqual([]);
 });
 
 test("fetches origin and refuses a locally landed tip absent upstream", async () => {
