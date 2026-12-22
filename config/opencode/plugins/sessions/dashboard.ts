@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { pricing } from "./pricing.ts";
 import { Dashboard, modelLimit, seriesLimit } from "./rpc.ts";
 import { add, bucket, empty, inventory, order, priced, readStats, tokens, type Step } from "./stats.ts";
-import { Building, current, native, overlapping, stepsFile, type Row, type Session } from "./steps.ts";
+import { current, native, overlapping, stepsFile, StepTableError, type Row, type Session } from "./steps.ts";
 
 const minute = 60_000;
 const periods = [
@@ -198,7 +198,7 @@ if (import.meta.main) {
     process.stdout.write(JSON.stringify(dashboard(process.argv[2], process.argv[3])));
   } catch (error) {
     process.stdout.write(
-      JSON.stringify({ error: error instanceof Building ? error.message : "dashboard query failed" }),
+      JSON.stringify({ error: error instanceof StepTableError ? error.message : "dashboard query failed" }),
     );
   }
 }

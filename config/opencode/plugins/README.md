@@ -1546,7 +1546,7 @@ It refuses an unknown session with `missing`, and one hidden by `REFUSALS` or wi
 
 `sessions/steps.ts` keeps one row per assistant step in `${XDG_STATE_HOME:-~/.local/state}/opencode/steps.db`, so `providerStats` and `dashboard` don't reread old messages.
 The file holds IDs, times, models, token counts and cost, with no titles, directories or message text.
-It is safe to delete: the next runs rebuild it from the session store, which is only ever opened read-only.
+For an empty file, the plugin creates the schema and fills the tables from the read-only session store.
 
 Every run takes the write lock, brings the table up to date from one snapshot of the store, then answers from that same snapshot:
 
@@ -1564,9 +1564,10 @@ If changed sessions are still left, or the daily check stopped partway through o
 The next run continues with the sessions that have waited longest.
 A build from scratch takes about eight runs.
 
-> [!IMPORTANT] Raise `version` in `steps.ts` when a change alters what a row holds
+> [!IMPORTANT] Add a migration when a change alters what a row holds
 >
-> Stored rows keep the old meaning until the version changes, which rebuilds the table.
+> Raise `version` in `steps.ts` and upgrade stored rows in the same transaction.
+> The plugin refuses newer versions without changing the file.
 
 ### Default model
 

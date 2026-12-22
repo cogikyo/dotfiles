@@ -84,8 +84,6 @@ const stored = ["id", "position", ...columns];
 const late = `completed >= created + ${hour}`;
 
 const schema = `
-  DROP TABLE IF EXISTS sessions;
-  DROP TABLE IF EXISTS steps;
   CREATE TABLE sessions (id TEXT PRIMARY KEY, seq INTEGER, updated INTEGER NOT NULL, checked INTEGER NOT NULL)
     WITHOUT ROWID;
   CREATE TABLE steps (
@@ -101,6 +99,17 @@ const schema = `
   CREATE INDEX steps_session ON steps (session, id, updated, tool);
   CREATE INDEX steps_open ON steps (completed) WHERE completed IS NULL OR ${late};
   PRAGMA user_version = ${version};`;
+
+export class StepTableError extends Error {}
+export class Building extends StepTableError {}
+
+function upgrade(table: Database) {
+  const { user_version: previous } = table.query<{ user_version: number }, []>("PRAGMA user_version").get()!;
+  if (previous === version) return;
+  if (previous > version)
+    throw new StepTableError(`steps.db version ${previous} is newer than supported version ${version}`);
+  if (previous === 0) table.run(schema);
+}
 
 const links = `
   SELECT id, parent_id AS parent, fork_session_id AS fork, title, time_created AS created, time_updated AS updated,
@@ -277,16 +286,13 @@ function update({ source, table, sessions, now, deadline }: Run) {
   return 0;
 }
 
-export class Building extends Error {}
-
 type Read<T> = (source: Database, table: Database, sessions: Session[]) => T;
 
 export function current<T>(file: string, steps: string, now: number, read: Read<T>): T {
   const deadline = performance.now() + budget;
   const table = connect(steps);
   const run = table.transaction(() => {
-    if (table.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version !== version)
-      table.run(schema);
+    upgrade(table);
     return opened(file, (source) => {
       source.run("BEGIN");
       try {
