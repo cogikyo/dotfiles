@@ -36,6 +36,10 @@ Use their relevant methods within this skill's session scope and confirmation ba
 - Classify failed shell calls and subagent errors with the papercuts verdicts, preserving any supplied triage diagnosis.
 - Read user corrections, stated preferences, redone work, and explanations Collab had to reconstruct.
 - Look for missing or awkward tools, permission holes, and slow routes.
+- For context growth or compactions, run [`context.js`](./context.js) in `execute` with `SESSION_ID` replaced.
+  - It shows size over time, the largest jumps with the tool calls just before each, and every compaction or other drop.
+  - Read a listed output with `query: "part"` and the ID in brackets.
+  - A large drop with no compaction usually means the provider cleared old tool results, or the model changed.
 
 ## Qualify
 
