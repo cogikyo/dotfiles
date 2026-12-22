@@ -560,7 +560,7 @@ The native mid-turn auto-compaction warning appears only on `urge` for models ne
 A user's decline holds until the `urge` nudge, which asks once more instead of compacting.
 Outside Focus, commit finished work and queue compaction without asking.
 Thresholds use the last step's `input + output + reasoning + cache.read + cache.write`.
-The nudges are advice; native auto-compaction still runs at the model's host compaction point and can come first, at 375K on OpenAI `Astra` (`min(425K, 400K) - 25K`).
+The nudges are advice; native auto-compaction still runs at the model's host compaction point and can come first, at 375K on OpenAI `Astra` (`min(425K, 400K) - 25K`) and 407K on Claude (`min(432K, 1M) - 25K`).
 Lanes get no nudges and run to that host point.
 
 Every session, root or lane, also gets a **context reading** after each model step.
