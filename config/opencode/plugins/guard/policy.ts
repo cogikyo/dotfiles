@@ -803,6 +803,19 @@ function recaches({ command: [name, ...args], env = [] }: Launch) {
   return sets && args.some((word) => caches.test(word));
 }
 
+const counted = /(?:^|[=\s])--?(?:test\.)?count(?:[=\s]|$)/u;
+const narrowed = /^--?(?:test\.)?(?:run|bench|fuzz)(?:=|$)/u;
+
+function uncached({ command: [name, ...args], env = [] }: Launch) {
+  if (name !== "go") return false;
+  const words = argv(args);
+  if (words[words[0] === "-C" ? 2 : 0] !== "test") return false;
+  if (!words.some((word) => /(?:^|\/)\.\.\.$/u.test(word)) || words.some((word) => narrowed.test(word))) return false;
+  return (
+    words.some((word) => counted.test(word)) || env.some((word) => word.startsWith("GOFLAGS=") && counted.test(word))
+  );
+}
+
 function dangers({ args }: { args: string[] }) {
   return args.flatMap((arg, at) => {
     const [flag, attached] = arg.split(/=(.*)/su);
@@ -1126,6 +1139,11 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   if ([...launched, ...spaced].some(recaches)) {
     found.add(
       "Go's build and module caches are already set and writable, so leave `GOCACHE` and `GOMODCACHE` as they are and don't move them through `XDG_CACHE_HOME`; a per-task cache makes every build start cold",
+    );
+  }
+  if ([...launched, ...spaced].some(uncached)) {
+    found.add(
+      "`-count` turns off Go's test cache, so a `...` pattern reruns every package; drop `-count` to test only what changed, or force one test with `-run <Test>` or one package by naming it without `...`",
     );
   }
   if (commands.some(([name, ...args]) => (name === "opencode" || name === "opencode-v2") && args.includes("api"))) {
