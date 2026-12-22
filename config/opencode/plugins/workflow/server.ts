@@ -74,9 +74,6 @@ const description = [
 const NONE =
   "No workflow is stored. Pass the whole plan as the `propose` string of a lone workflow call (with ready: true when ready) and end the turn for the user to choose Run or Drive.";
 
-const BARE =
-  '`propose: true` was replaced: text in your reply is no longer read, so nothing was proposed. Pass the whole plan as the `propose` string, alone (add ready: true when relevant checks show it is ready), and end the turn: workflow({ propose: "Fix Login: stop the redirect loop\\nLand · A bad check could lock users out, but one revert undoes it.\\n1 self: Fix Check: compare the session first" })';
-
 const PAUSE =
   "`pause` was removed: workflows don't pause, and /regroup leaves the approved revision running. To hold work, park the session with `session_park`; a resume:false park brings the next step back to Cullyn. Nothing changed.";
 
@@ -85,8 +82,6 @@ const decodeInput = Schema.decodeUnknownOption(Input, { onExcessProperty: "error
 function parseInput(input: unknown): { readonly value: Input } | { readonly error: Tool.Error } {
   if (typeof input === "object" && input !== null && "pause" in input)
     return { error: new Tool.Error({ message: PAUSE }) };
-  if (typeof input === "object" && input !== null && "propose" in input && input.propose === true)
-    return { error: new Tool.Error({ message: BARE }) };
   const parsed = decodeInput(input);
   if (Option.isNone(parsed))
     return {

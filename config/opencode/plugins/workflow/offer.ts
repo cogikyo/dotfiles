@@ -58,24 +58,6 @@ function control({ type, agent, metadata }: Message) {
   );
 }
 
-function fence(message: Message) {
-  for (const part of message.content?.toReversed() ?? []) {
-    if (part.type !== "text" || !part.text) continue;
-    const found = fences(part.text).at(-1);
-    if (found) return found;
-  }
-}
-
-function draft(messages: readonly Message[]) {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i];
-    if (control(message)) continue;
-    if (message.type !== "assistant" || message.agent !== "collab") return;
-    const found = fence(message);
-    if (found) return { ...found, index: i, id: message.id };
-  }
-}
-
 const proposes = Schema.is(Schema.Struct({ propose: Schema.String }));
 
 function unwrap(plan: string) {
@@ -132,15 +114,12 @@ export function submitted(entry: Offer, messages: readonly Message[]) {
   if (message.type !== "assistant" || message.agent !== entry.context.agent) return;
   const tools = message.content?.filter((part) => part.type === "tool");
   if (tools?.length !== 1 || !matches(entry, tools[0])) return;
-  if (submittedPlan(messages, index, entry.context.id, entry.fenceID) === entry.after.source) return index;
+  if (submittedPlan(message, entry.context.id) === entry.after.source) return index;
 }
 
-export function submittedPlan(messages: readonly Message[], index: number, callID: string, fenceID: string) {
-  const { id, content } = messages[index];
+export function submittedPlan({ content }: Message, callID: string) {
   const input = content?.find((part) => part.type === "tool" && part.id === callID)?.state?.input;
-  if (proposes(input)) return id === fenceID ? unwrap(input.propose).text : undefined;
-  const found = draft(messages.slice(0, index + 1));
-  if (found && !found.partial && found.id === fenceID) return found.text;
+  if (proposes(input)) return unwrap(input.propose).text;
 }
 
 function matches(entry: Offer, part: Part) {
@@ -160,8 +139,9 @@ function followup(message: Message) {
   return (
     message.type === "assistant" &&
     message.agent === "collab" &&
-    !fence(message) &&
-    !message.content?.some((part) => part.type === "tool")
+    !message.content?.some(
+      (part) => part.type === "tool" || (part.type === "text" && part.text && fences(part.text).length > 0),
+    )
   );
 }
 

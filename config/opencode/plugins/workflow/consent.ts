@@ -305,7 +305,7 @@ export function marker(file: string, row: Review | undefined) {
   if (!row || (row.state !== "interrupted" && row.state !== "withdrawn" && row.state !== "starting")) return;
   const result = history(file, row);
   if (!result || result === "superseded" || !proposed(result.messages[result.call], row)) return;
-  const source = submittedPlan(result.messages, result.call, row.callID, row.fenceID);
+  const source = submittedPlan(result.messages[result.call], row.callID);
   if (!source || (row.state === "starting" && source !== row.source)) return;
   if (row.state === "starting" && delivery(file, row, "approved") === "admitted") return;
   const value = {
