@@ -212,8 +212,8 @@ On native Workflow, Publish and legacy question forms, Esc hides the form locall
 `workflow/tui.ts` installs `question/native.ts` once so hiding these forms doesn't cancel them on the server.
 Use **Show** or `<leader>k` to return. **Show** names the first hidden question.
 
-In Lab, the down arrow hides a question locally. **Dismiss** on a Workflow card also hides it locally.
-Folding the drawer hides Workflow and Publish reviews without settling them. Use **Review** to return.
+In Lab, the icon at the right of the title line hides and shows every pending card without settling any.
+**Dismiss** on a Workflow card also only hides it.
 If a reply is still quoted in the draft, use **×** to remove it and return to chat.
 Hiding leaves blockers in **Waiting** without waking the agent. Sending chat can invalidate Workflow and Publish reviews.
 
