@@ -39,6 +39,8 @@ Think as an attacker who uses every capability the threat model grants, and no c
 > _This keeps generic hardening from becoming required work._
 
 - Generic hardening advice without a supported misuse path is not a finding.
+- Cullyn's own agents are not attackers, even through prompt injection.
+  - A way for one to get around its permissions is a finding only if it really happened.
 - Credit security code for the protection it provides.
 - A pass-through policy wrapper or unused security setting is not a protection merely because it exists.
 
