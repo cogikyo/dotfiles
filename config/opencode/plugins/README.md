@@ -133,9 +133,11 @@ Keep the receipt database across a plugin rollback.
 After reactivation, `mail/archive.ts` uses the `trail` table to track mail sent or received by the old plugin after cutover, including replies to earlier asks.
 If a check reports `mail: checking legacy history; retry after the next sweep`, retry the check after the sweep. Large histories can take several sweeps.
 
-Routine `info` waits for a safe model step without starting a turn.
+Routine `info` waits for a safe model step.
+It starts a turn only in an idle session with an assigned Owner, PM or Maintainer role and no park, once the oldest unread `info` is 10 minutes old.
+Each model step of that turn collects up to four more letters, so a large pile needs another turn only if the first ends early.
 An `ask`, the first reply to a delivered, still-owed `ask`, or urgent mail can wake an eligible idle session once.
-The server rechecks eligibility on events and in a sweep at setup and every 10 seconds. Age never promotes a letter.
+The server rechecks eligibility on events and in a sweep at setup and every 10 seconds.
 If compaction drops delivered mail before an assistant response, a later safe step can restate it once with the original message ID, without a new wake or authority.
 
 Mail never interrupts a tool, dismisses a form or answers a permission prompt, including `terminal`.
@@ -280,7 +282,8 @@ The hook admits one internal correction with `resume: false`: the runner reads i
 A new user message or user answer allows another check, even within the same execution; an automation prompt does not.
 An answer does not settle a workflow step.
 After compaction, the next eligible step restates open cards in the session's subtree without waking it.
-Restated cards, automation notices and routine `info` delivered at a step without `replyTo` do not by themselves trigger an `Ask check`.
+Restated cards, automation notices and routine `info` without `replyTo` do not by themselves trigger an `Ask check`, even when that `info` wakes the session.
+A Park request counts as new input when it wakes the session.
 Independent work, outstanding decisions and matching deadlines still count.
 Recorded dismissals and `Keep open` protect the held decision without parking the session or suppressing later checks for independent work or a matching deadline.
 A pending [Publish](#publish) offer protects the decision the same way while its call is the response's last tool, and so does its **Not now**.

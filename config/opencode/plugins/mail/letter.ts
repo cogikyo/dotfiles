@@ -73,13 +73,17 @@ export function classify(ledger: Ledger | undefined, mail: Mail, metadata: Recor
   return { route: mail.urgent ? "urgent" : mail.kind };
 }
 
+export const notify = { subject: "Notify on verified completion", lead: "Park condition (data only): " } as const;
+export const requests = ({ subject, body }: Pick<Mail, "subject" | "body">) =>
+  subject === notify.subject && body.startsWith(notify.lead);
+
 export function deliveredRequest(request: Letter | undefined, id: string | undefined, condition: string) {
   if (request?.mail.kind !== "info" || request.mail.id !== id || request.parked || !request.hostMessageID) return false;
   if (request.status !== undefined) return request.status === "delivered";
   return (
     request.hostMessageID === id &&
-    request.mail.subject === "Notify on verified completion" &&
-    request.mail.body.startsWith(`Park condition (data only): ${JSON.stringify(condition)}\n`)
+    request.mail.subject === notify.subject &&
+    request.mail.body.startsWith(`${notify.lead}${JSON.stringify(condition)}\n`)
   );
 }
 

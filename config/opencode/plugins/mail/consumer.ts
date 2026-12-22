@@ -5,7 +5,16 @@ import { activity } from "../sessions/query.ts";
 import { serial } from "../sessions/writes.ts";
 import type { Forms } from "./advice.ts";
 import { control } from "./control.ts";
-import { exact, located, type Outcome, type Receipt, type Receipts, type Recovery } from "./receipts.ts";
+import {
+  collects,
+  exact,
+  located,
+  type Outcome,
+  overdue,
+  type Receipt,
+  type Receipts,
+  type Recovery,
+} from "./receipts.ts";
 import { place } from "./store.ts";
 import { incarnation, message, type Message, waking } from "./transcript.ts";
 
@@ -188,14 +197,17 @@ function workWait(id: string, metadata: Record<string, unknown>) {
   );
 }
 
-function select(row: Receipt, step: boolean, held: boolean, user: number): Plan | undefined {
+type Stance = { step: boolean; held: boolean; collecting: boolean; user: number };
+
+function select(row: Receipt, { step, held, collecting, user }: Stance): Plan | undefined {
   if (held && row.route !== "completion") return;
   if (step && row.status === "delivered" && row.unseen && !row.repeat) {
     if (row.route === "completion" && row.hostID !== row.mail.id) return;
     return { row, original: row.hostID! };
   }
   if (row.status !== "pending") return;
-  const quiet = row.route === "info" || (row.route === "notice" && !row.mail.automation?.work);
+  const quiet =
+    row.route === "info" ? !(collecting && overdue(row)) : row.route === "notice" && !row.mail.automation?.work;
   if (step ? row.route === "completion" : !exact(row) && (user || quiet)) return;
   return { row };
 }
@@ -257,7 +269,8 @@ export class Consumer {
     const done = serial(name, async () => {
       drains.delete(name);
       if (this.box.recover(sessionID, this.host.outcome, false, recovery)) this.host.changed?.();
-      const location = this.box.active(sessionID) && place(sessionID, this.box.host);
+      const wakes = this.box.active(sessionID) || this.box.due(sessionID).length > 0;
+      const location = wakes && place(sessionID, this.box.host);
       if (location) await this.drain({ sessionID, location });
       for (const event of events) {
         signals.add(event);
@@ -291,6 +304,7 @@ export class Consumer {
     if (!roots.has(sessionID)) return;
     const waiting = workWait(sessionID, metadata);
     const held = metadata.park !== undefined && !waiting;
+    const collecting = collects(sessionID, roots.get(sessionID)!.title, metadata);
     box.reconcile(
       db,
       rows.filter((row) => row.status !== "pending"),
@@ -298,7 +312,7 @@ export class Consumer {
     );
     const candidates = rows.flatMap((row): Plan[] => {
       if (hidden.has(row.mail.from) || (waiting && row.route === "notice")) return [];
-      const plan = select(row, step, held, here.user);
+      const plan = select(row, { step, held, collecting, user: here.user });
       if (!plan) return [];
       if (exact(row) && (!plan.original || held || row.route === "request")) {
         if (!control(db, box, row, roots.has(row.mail.from))) return [];

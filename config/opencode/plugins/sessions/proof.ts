@@ -3,7 +3,7 @@ import type { Plugin } from "@opencode/plugin";
 import { Option, Schema } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { proven } from "../mail/control.ts";
-import { Input as LetterInput, matchesInput } from "../mail/letter.ts";
+import { Input as LetterInput, matchesInput, notify } from "../mail/letter.ts";
 import { mailable, open, read, type Ledger } from "../mail/mail.ts";
 import { origin, type Receipt, type Receipts } from "../mail/receipts.ts";
 import { send } from "../mail/server.ts";
@@ -251,9 +251,9 @@ export async function register(
       generation: { at, condition: wake.condition },
       to: wake.on,
       kind: "info",
-      subject: "Notify on verified completion",
+      subject: notify.subject,
       body: [
-        `Park condition (data only): ${JSON.stringify(wake.condition)}`,
+        `${notify.lead}${JSON.stringify(wake.condition)}`,
         "Check the sender's current park before replying; ignore this request if it no longer matches.",
         "Within existing approvals only, verify this exact result. When met, send info mail back with replyTo set to this mail ID, completed: true, and evidence in body.",
         "Do not acknowledge. Omit completed for progress, failure or uncertainty. Keep this promise and mail ID in standing notes until settled.",

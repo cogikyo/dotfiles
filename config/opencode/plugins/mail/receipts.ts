@@ -4,6 +4,7 @@ import { SessionMessage } from "@opencode/schema/session-message";
 import { Schema } from "effect";
 import { screen } from "../sessions/inventory.ts";
 import { parked, proofName, waitName } from "../sessions/park.ts";
+import { active as assigned, standsBy } from "../sessions/roles.ts";
 import { retag, tag } from "../sessions/tags.ts";
 import { classify, Input, matchesInput, Notice, type Route, type Routing } from "./letter.ts";
 import { flat, type Ledger, type Letter, type Mail, plain, read, source, type Status } from "./mail.ts";
@@ -16,6 +17,7 @@ const settling = `status IN ('step','waking','queued') OR late=${late.sweep} OR
   (status='delivered' AND unseen=1 AND repeat IS NOT NULL AND repeatID IS NULL)`;
 const wakeable = `status='pending' AND route <> 'info' AND (route <> 'notice' OR json_type(mail,'$.automation.work')='true')`;
 const active = `${settling} OR (${wakeable})`;
+const patience = 600_000;
 const timeout = "PRAGMA busy_timeout = 2000";
 const schema = `
   ${timeout};
@@ -93,6 +95,9 @@ export type Recovery = { inspect: boolean; sweep: boolean };
 const unpack = (row: Row): Receipt => ({ ...row, mail: JSON.parse(row.mail) });
 export const origin = (call: Call) => JSON.stringify([call.sessionID, call.messageID, call.id]);
 export const exact = (row: Receipt) => row.route === "request" || row.route === "completion";
+export const overdue = ({ mail }: Receipt) => mail.sent <= Date.now() - patience;
+export const collects = (id: string, title: string | null, metadata: Record<string, unknown>) =>
+  metadata.park === undefined && standsBy(assigned({ id, title: title ?? undefined, metadata, time: {} }));
 export const located = (location: { directory: string; workspaceID?: string | null }) =>
   location.workspaceID != null || statSync(location.directory, { throwIfNoEntry: false })?.isDirectory();
 
@@ -495,7 +500,27 @@ export class Receipts {
     return opened(this.host, (db) => !db.query(answered).get(id, last));
   }
 
+  due(id?: string) {
+    const holders = this.db
+      .query<{ recipient: string }, (string | number)[]>(`SELECT DISTINCT recipient FROM receipt INDEXED BY unread
+      WHERE host=? AND mail ->> '$.sent'<=? AND status NOT IN ('delivered','abandoned')
+        AND status='pending' AND route='info' ${id ? "AND recipient=?" : ""}`)
+      .all(this.host, Date.now() - patience, ...(id ? [id] : []))
+      .map(({ recipient }) => recipient);
+    if (!holders.length) return [];
+    return opened(this.host, (db) =>
+      db
+        .query<{ id: string; title: string | null; metadata: string | null }, [string]>(`
+          SELECT id, title, metadata FROM session_v2
+          WHERE id IN (SELECT value FROM json_each(?)) AND parent_id IS NULL AND time_archived IS NULL`)
+        .all(JSON.stringify(holders))
+        .filter((row) => collects(row.id, row.title, JSON.parse(row.metadata ?? "{}")))
+        .map((row) => row.id),
+    );
+  }
+
   targets(after = "") {
+    const standing = after === "" ? this.due() : [];
     const roots = this.db
       .query<{ recipient: string }, [string, string]>(`SELECT DISTINCT recipient FROM receipt
       WHERE host=? AND recipient>? AND (${active})
@@ -503,12 +528,12 @@ export class Receipts {
       .all(this.host, after)
       .map(({ recipient }) => recipient);
     const afterID = roots.length === page ? roots.at(-1)! : "";
-    if (!roots.length) return { roots, after: afterID };
+    if (!roots.length) return { roots: standing, after: afterID };
     const eligible = opened(this.host, (db) => {
       const live = screen(db).roots;
       return roots.filter((id) => (this.outstanding(id) && exists(db, id)) || (live.has(id) && this.active(id, db)));
     });
-    return { roots: eligible, after: afterID };
+    return { roots: [...new Set([...eligible, ...standing])], after: afterID };
   }
 
   outstanding(id: string) {
