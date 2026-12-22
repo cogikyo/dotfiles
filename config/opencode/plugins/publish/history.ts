@@ -52,7 +52,7 @@ const completed = `
     AND m.id = ?3 AND m.type = 'assistant' AND json_extract(p.value, '$.id') = ?4
     AND (SELECT count(*) FROM session_message i WHERE i.session_id = s.id AND i.seq > m.seq AND i.type = 'idle') = 1
     AND NOT EXISTS (SELECT 1 FROM session_message i WHERE i.session_id = s.id AND i.seq > m.seq
-      AND i.type NOT IN ('assistant', 'idle'))
+      AND i.type NOT IN ('assistant', 'idle', 'model-switched'))
     AND NOT EXISTS (SELECT 1 FROM session_message i, json_each(${content("i")}) t
       WHERE i.session_id = s.id AND i.seq >= m.seq AND i.type = 'assistant'
         AND json_extract(t.value, '$.type') = 'tool' AND (i.seq > m.seq OR t.key != p.key))`;
@@ -129,7 +129,7 @@ const recent = `
     AND (SELECT count(*) FROM session_message i WHERE i.session_id = s.id AND i.seq > m.seq AND i.type = 'idle'
       AND i.data ->> '$.outcome' = 'succeeded') = 1
     AND NOT EXISTS (SELECT 1 FROM session_message i WHERE i.session_id = s.id AND i.seq > m.seq
-      AND i.type NOT IN ('assistant', 'idle'))
+      AND i.type NOT IN ('assistant', 'idle', 'model-switched'))
     AND NOT EXISTS (SELECT 1 FROM session_message i, json_each(${content("i")}) t
       WHERE i.session_id = s.id AND i.time_created >= s.time_busy AND i.type = 'assistant'
         AND t.value ->> '$.type' = 'tool' AND (i.seq > m.seq OR (i.seq = m.seq AND t.key != p.key)
