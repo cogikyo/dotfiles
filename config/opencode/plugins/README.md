@@ -1553,11 +1553,11 @@ type Wake =
   | { kind: "time"; at: number; timer?: string } // ms epoch; timer: alarm ID
   | { kind: "soak"; at: number; timer?: string } // ms epoch; timer: alarm ID
   | { kind: "usage"; provider: string }
-  | { kind: "council"; seats: string[] } // provider/model
   | { kind: "blocked"; on: string; condition?: string; request?: string }
   | { kind: "qa"; on: "desk" | "phone" }
   | { kind: "check"; command: string; cwd?: string }
   | { kind: "dependency"; on: string; automation?: string; human?: true }
+  | { kind: "review"; on: string } // who or what is reviewing
   | { kind: "work" }
   | { kind: "personal" }
   | { kind: "backburner" };
@@ -1568,14 +1568,15 @@ Each metadata update replaces the whole map, so writers spread it (`{ ...metadat
 
 `tools.opencode.session_park` takes `{ sessionID?, why?, next?, note?, wake?, resume?, handoff?, ask?: true, clear?: true, expectedAt?, evidence? }` and returns `{ sessionID, park?, receipt? }`; `sessionID` defaults to the caller.
 A set needs `why`, `next`, and `wake`; only `clear: true` can omit them.
-`why` fits one line of 120 Unicode code points and `note` holds up to 500.
+`why` fits one line of 120 Unicode code points and `note` holds up to 32 KiB, like a chat reply.
+The notice sent with every request while parked and the park record in checkpoints show only a longer note's first 500 characters; `parked`, the tool result and the clear notice carry it whole.
 Clearing another session or any `blocked` link requires the current `park.at` as `expectedAt`.
 Only the owning session can clear a script-backed dependency with the tool.
-Clearing `blocked`, `dependency` or `check` by tool also requires evidence.
+Clearing `blocked`, `dependency`, `check` or `review` by tool also requires evidence.
 Clearing an unparked session writes nothing and returns no receipt.
 The tool accepts `at` as an ISO string or epoch ms and stores it as ms.
-`resume` is always true for `wait` and defaults to true for `usage` and `council`, false otherwise.
-It rejects an unknown usage provider ID or one with no weekly window, a council seat that is not an available chat `provider/model` ref, a blank `dependency.on`, and a `blocked.on` that is not another existing top-level session or is flagged `REFUSALS`.
+`resume` is always true for `wait` and defaults to true for `usage`, false otherwise.
+It rejects an unknown usage provider ID or one with no weekly window, a blank `dependency.on` or `review.on`, and a `blocked.on` that is not another existing top-level session or is flagged `REFUSALS`.
 Only top-level sessions can call it or be parked; it refuses closed, archived, and research sessions, and other sessions flagged `REFUSALS`.
 
 Without `ask`, a root may park only itself, on `blocked` or on `time` or `soak` 1 minute to 366 days ahead.
@@ -1740,13 +1741,12 @@ Due rules by kind:
   - A scheduled check's first counted failure and an in-flight proof do not trigger the alert.
   - A failed or interrupted delivery still needs repair, even if the proof remains queued.
   - The alert is not proof. Keep the hold until verified delivery or explicit release.
+- **review:** never due; someone other than Cullyn is checking the work, and only Cullyn clears it.
 - **work** and **personal:** never due; PM waits for Cullyn to say he's back on paid work or on personal time, matching any narrower scope in `why`.
 - **time** and **soak:** due once `wake.at` has passed; soak marks a wait for data to build up before a measurement.
 - **usage:** due on overclock, or when every current weekly window of the provider is `spare`.
   - A window without a verdict counts as not spare.
   - Each Anthropic account is its own usage provider, so the record names one account's ID.
-- **council:** due when every seat is an available chat model and every tracked seat has current usage and is uncapped, by `lanes/pick.ts`'s `spent`.
-  - Untracked providers count as open.
 - **blocked:** due for PM verification when the blocker closes or disappears. Closure does not prove completion.
 - **qa:** `desk` is due while the Hyprland desktop is unlocked; `phone` is never due here and shows on the phone's Parked list.
 - **check:** never due here; PM reviews the authorized read-only test and runs it through the guarded shell.
@@ -1792,8 +1792,9 @@ Open and Recent sort sessions without a tag state into groups; the first match w
 - **Running:** mid-turn, or with a child mid-turn.
 - **Waiting:** in Open only, a session parked for desktop QA (`qa · desk`) keeps its monitor icon and park search terms.
 - **Parked:** all other parks, including desktop QA in Recent. The wake icon and its color indicate the kind, and search matches `why`.
+  - Work waits and set times both show as **Scheduled**, with one icon and color.
   - Work waits show a shortened reason and local recheck time, with a weekday or date for later days.
-  - Search also matches the kind label: manual, rechecks <time> or on any result, until <date>, soak · until <date>, usage · <provider>, council, blocked · <peer title>, qa · <device>, check, dependency · <on>, work, personal, or backburner.
+  - Search also matches the kind label: manual, rechecks <time> or on any result, until <date>, soak · until <date>, usage · <provider>, blocked · <peer title>, qa · <device>, check, dependency · <on>, external review · <on>, work, personal, or backburner.
 - **Idle:** updated less than 7 days ago; footers lead with "workflow 3/7" for an unfinished stored workflow.
 - **Stale:** updated 7 or more days ago; PM re-evaluates or respawns these by hand.
 

@@ -2,7 +2,7 @@ import { Form } from "@opencode/schema/form";
 import { Option, Schema } from "effect";
 import { opened } from "../mail/store.ts";
 import { humanInput } from "./hold.ts";
-import { Park, validReason, when } from "./park.ts";
+import { fits, Park, validReason, when } from "./park.ts";
 import { ahead } from "./terms.ts";
 
 const prompt = `
@@ -88,6 +88,8 @@ function wakeText(park: Park, peer?: string) {
       return `Blocked until ${peer && !unsafe.test(peer) ? peer : "the other session"} confirms: ${wake.condition}`;
     case "dependency":
       return `Dependency until you confirm: ${wake.on}`;
+    case "review":
+      return `External review until you clear it: ${wake.on}`;
     case "manual":
       return "Manual hold until you bring this back";
     case "work":
@@ -96,8 +98,6 @@ function wakeText(park: Park, peer?: string) {
       return "Until you say you’re on personal time";
     case "usage":
       return "Until weekly capacity is available";
-    case "council":
-      return "Until all council seats have capacity";
     case "backburner":
       return "Backburner until related work comes up";
     case "check":
@@ -128,7 +128,7 @@ export function feedback(id: string, raw: string) {
   const text = raw.trim();
   if (!text) return "Describe the change.";
   if (options(id).some((o) => o.value === text)) return "Choose that action instead of typing its value.";
-  if (Buffer.byteLength(text) > 32768) return "Use at most 32 KiB.";
+  if (!fits(text)) return "Use at most 32 KiB.";
   if (/[^\P{Cc}\t\n]/u.test(raw) || !raw.isWellFormed()) return "Use plain text, tabs and line breaks only.";
 }
 

@@ -51,6 +51,10 @@ function trigger({ wake, at }: Park, peer: string) {
         focus: condition,
       };
     }
+    case "review": {
+      const reviewer = plain(wake.on);
+      return { prefix: "External review", wake: reviewer, focus: reviewer };
+    }
     case "wait":
       return { wake: label(wake), recheck: wake.at };
     case "time":
@@ -68,8 +72,6 @@ function trigger({ wake, at }: Park, peer: string) {
       return { wake: wake.on === "desk" ? "Desk QA" : "Phone QA" };
     case "usage":
       return { wake: `${usageProvider(wake.provider)?.label ?? "Provider"} capacity` };
-    case "council":
-      return { wake: "Council capacity" };
     case "check":
       return { wake: "PM verifies the check", short: "PM check" };
     case "manual":

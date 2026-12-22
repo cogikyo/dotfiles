@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { protect, reconsider } from "../mail/admission.ts";
 import { current as receipts, opened } from "../mail/store.ts";
 import { available } from "./ask.ts";
-import { line, parked, proofName, timeName, waitInput, waitName, type Park, type Wake } from "./park.ts";
+import { parked, proofName, reminder, timeName, waitInput, waitName, type Park, type Wake } from "./park.ts";
 import { hold, owns } from "./hold.ts";
 import { accept, activeProof, blocker, cutoff, register, returned, settling, verified } from "./proof.ts";
 import { active, eligible, standsBy } from "./roles.ts";
@@ -353,13 +353,13 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
       await write(session, { ...rest, waitInput: { id: latest.id, notice: parkReturn } });
       return parkReturn;
     }
-    if (!latest || latest.id === anchor?.id) return park ? line(park) : latest && anchor?.notice;
+    if (!latest || latest.id === anchor?.id) return park ? reminder(park) : latest && anchor?.notice;
     const fresh = pending.filter(({ id }) => id !== anchor?.id);
     if (park && park.wake.kind !== "wait" && owned(session.id, park)) {
       const human = fresh.filter((input) => input.human).map((input) => input.seq);
       const source = human.length ? "user input" : allowed(session) && verified(store, session.id, park, fresh);
       if (source === settling) return settling;
-      if (!source) return [latest.timer && stale, line(park)].filter(Boolean).join("\n");
+      if (!source) return [latest.timer && stale, reminder(park)].filter(Boolean).join("\n");
       const notice = returned(park, source);
       const handoff = cutoff(store, session);
       const seq = human.length ? Math.min(...human) - 1 : handoff.seq;
@@ -373,7 +373,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
     }
     if (park?.wake.kind !== "wait") {
       if (anchor && fresh.some((input) => !input.timer)) await write(session, park ? { ...rest, park } : rest);
-      return [latest.timer && stale, park && line(park)].filter(Boolean).join("\n");
+      return [latest.timer && stale, park && reminder(park)].filter(Boolean).join("\n");
     }
     if (await stop(session)) return latest.timer ? stale : undefined;
     if (park.by !== session.id) {
@@ -381,7 +381,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
       return latest.timer ? stale : undefined;
     }
     const change = resolve(park, fresh);
-    if (!change) return `${stale}\n${line(park)}`;
+    if (!change) return `${stale}\n${reminder(park)}`;
     await write(session, { ...rest, ...change });
     return change.waitInput.notice;
   };

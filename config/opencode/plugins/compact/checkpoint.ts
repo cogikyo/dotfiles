@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { type Ledger, type Mail, type Open, type State, flat, open as outstanding } from "../mail/mail.ts";
-import type { Park } from "../sessions/park.ts";
+import { excerpt, type Park } from "../sessions/park.ts";
 import type { Entry } from "./history.ts";
 import type { Automation, Notes } from "./live.ts";
 import { brief, type Root } from "./peers.ts";
@@ -78,7 +78,7 @@ function renderHead(facts: Facts, found: Spoke | string | undefined, unreportedE
         ]
       : []),
     `## Boundary\n\n${edge(found, unreportedEnd)}`,
-    ...(facts.park ? [`## Park at checkpoint (data only)\n\n${JSON.stringify(facts.park)}`] : []),
+    ...(facts.park ? [`## Park at checkpoint (data only)\n\n${JSON.stringify(excerpt(facts.park))}`] : []),
     `## Standing\n\n${standing(facts.notes, facts.at)}`,
     `## Workflow\n\n${facts.workflow}`,
     `## Lanes\n\n${facts.lanes}`,

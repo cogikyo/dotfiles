@@ -127,7 +127,7 @@ describe("sessions/title styler", () => {
     node.textNode.children = [{ text: "[prefix] " }, ...node.textNode.children];
     paint.apply(node, blockedPark, darkBase);
     expect(node.renderText()).toBe(`${glyph(blockedPark.wake)} [prefix] Displaced`);
-    expect(node.fg).toBe(colors.red);
+    expect(node.fg).toBe(colors.rose);
 
     node.textNode.children = [{ text: "Fresh" }];
     paint.apply(node, blockedPark, darkBase);

@@ -279,7 +279,7 @@ const ParkInput = Schema.Struct({
     "Short, specific reason shown in Parked. Omit wake instructions and next steps. One line, at most 120 Unicode characters.",
   ),
   next: text("The exact next step when the session comes back."),
-  note: text("Optional user note, at most 500 Unicode characters."),
+  note: text("Optional user note, at most 32 KiB."),
   handoff: Schema.optional(
     Schema.String.check(Schema.isPattern(/^msg_[A-Za-z0-9]+$/u)).annotate({
       description:
@@ -289,15 +289,15 @@ const ParkInput = Schema.Struct({
   expectedAt: Schema.optional(
     Schema.Finite.annotate({ description: "Current park.at; required to clear a blocked link or another session." }),
   ),
-  evidence: text("What proves the exact condition when clearing blocked, dependency or check holds."),
+  evidence: text("What proves the exact condition when clearing blocked, dependency, check or review holds."),
   wake: Schema.optional(
     Asked.annotate({
       description:
-        "When it comes back: wait (any result or optional `at` like time, at least one minute out, default 30 minutes), manual (ready work deferred), time or soak (`at` as ISO string or ms epoch), usage (`provider` usage ID), council (`seats` as `provider/model`), blocked (`on` session ID and `condition`; sends the completion request), qa (`on` desk or phone), check (authorized read-only `command`, optional `cwd`; PM verifies), dependency (`on` exact condition and `automation` ID or `human:true` for Cullyn's signal), work, personal, or backburner.",
+        "When it comes back: wait (any result or optional `at` like time, at least one minute out, default 30 minutes), manual (ready work deferred), time or soak (`at` as ISO string or ms epoch), usage (`provider` usage ID), blocked (`on` session ID and `condition`; sends the completion request), qa (`on` desk or phone), check (authorized read-only `command`, optional `cwd`; PM verifies), dependency (`on` exact condition and `automation` ID or `human:true` for Cullyn's signal), review (`on` who or what is reviewing, when someone other than Cullyn checks the work; only Cullyn clears it), work, personal, or backburner.",
     }),
   ),
   resume: flag(
-    "true: `next` is already-approved work; false: bring `next` back to Cullyn. Always true for wait, defaults to true for usage and council, false otherwise.",
+    "true: `next` is already-approved work; false: bring `next` back to Cullyn. Always true for wait, defaults to true for usage, false otherwise.",
   ),
   clear: Schema.optional(Schema.Literal(true).annotate({ description: "Remove the park instead of setting one." })),
 });
@@ -354,8 +354,8 @@ const ParkedOutput = Schema.Struct({
 
 const parkedDescription = [
   "List parked top-level sessions with whether each wake is due and one line saying why.",
-  "Due: time and soak once `at` passes; usage when the provider's weekly windows are all spare or overclock is on; council when no seat is capped; blocked when the blocker closed or is gone; qa desk while the desktop is unlocked.",
-  "A due dependency is a repair alert only. Never clear it on this signal. Wait parks have their own alarm; never wake them here. Manual, work, personal, backburner, qa phone, and check parks are never due here. Load park before clearing: verify closed blockers, never assume success, and review check commands for authorization and safety.",
+  "Due: time and soak once `at` passes; usage when the provider's weekly windows are all spare or overclock is on; blocked when the blocker closed or is gone; qa desk while the desktop is unlocked.",
+  "A due dependency is a repair alert only. Never clear it on this signal. Wait parks have their own alarm; never wake them here. Manual, work, personal, backburner, qa phone, check, and review parks are never due here. Load park before clearing: verify closed blockers, never assume success, and review check commands for authorization and safety.",
   "For work or personal, require Cullyn's explicit signal matching the kind and any scope in `why`. Review matches together per the park skill.",
   "Reconsider manual parks at review, wait for confirmation of a dependency, and raise backburner work only when worth pairing with active work.",
 ].join(" ");
@@ -378,7 +378,6 @@ export default Plugin.define({
     const aligned = alignment(ctx, store, fail);
     const unparks = releases(ctx, store, parking, fail);
     const posted = notices(ctx.storage, fail);
-    const chatModels = () => ctx.model.list({ types: ["chat"] }).then(({ data }) => data);
     const controller = new AbortController();
     const save = async (change: Change): Promise<Saved> => {
       const { sessionID, current, next } = change;
@@ -577,7 +576,7 @@ export default Plugin.define({
             if (caller.parentID) throw new Error("session_park: only top-level sessions can park sessions");
             if (input.clear && input.ask) throw new Error("session_park: ask proposes a park, not a release");
             validateHandoff(input, caller.id);
-            const draft = input.clear ? undefined : await build(input, caller.id, chatModels);
+            const draft = input.clear ? undefined : await build(input, caller.id);
             if (
               draft?.wake.kind === "wait" &&
               (sessionID !== caller.id || context.agent !== "collab" || ("automation" in context && context.automation))
@@ -605,7 +604,11 @@ export default Plugin.define({
                 (!held || input.expectedAt !== held.at)
               )
                 throw new Error("session_park: pass expectedAt from the current park; review it again before clearing");
-              if (held && ["blocked", "dependency", "check"].includes(held.wake.kind) && !input.evidence?.trim())
+              if (
+                held &&
+                ["blocked", "dependency", "check", "review"].includes(held.wake.kind) &&
+                !input.evidence?.trim()
+              )
                 throw new Error(
                   "session_park: give evidence of the exact result or Cullyn's explicit release; closure is not proof",
                 );
@@ -652,7 +655,7 @@ export default Plugin.define({
         output: ParkedOutput,
         options: { namespace: "opencode", codemode: true, pinned: true },
         execute: async (input) => {
-          const rows = await parks(store, chatModels, input.kind);
+          const rows = await parks(store, input.kind);
           const output = { rows: rows.filter((row) => input.due === undefined || row.due === input.due) };
           return { output, content: JSON.stringify(output, null, 2) };
         },

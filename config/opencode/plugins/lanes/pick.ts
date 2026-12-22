@@ -205,16 +205,6 @@ export function unavailable(models: Parameters<typeof missing>[0], ref: Ref) {
   return missing(view, ref);
 }
 
-export async function spent(seat: string, models: Parameters<typeof missing>[0]) {
-  const ref = Model.Ref.parse(seat);
-  const why = unavailable(models, ref);
-  if (why) return why;
-  if (free(ref)) return freeBlock(await readFree(), route(ref));
-  const providerID = pooled(ref.providerID);
-  const reading = await readers[providerID]?.({ ...ref, providerID });
-  return reading?.spent ?? reading?.unsure;
-}
-
 const valid = Schema.is(Time);
 
 function earliest(choices: readonly { reset?: number }[]) {

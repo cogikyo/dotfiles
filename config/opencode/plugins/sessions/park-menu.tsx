@@ -4,7 +4,7 @@ import { Action, Rail } from "../question/sidebar.tsx";
 import { colors } from "../statusline/palette.ts";
 import { feedback } from "./decision.ts";
 import { prose } from "./park-detail.ts";
-import { glyph, parked, tone, validReason, type Wake } from "./park.ts";
+import { fits, glyph, parked, tone, validReason, type Wake } from "./park.ts";
 import { eligible } from "./roles.ts";
 import { api, refusal } from "./rpc.ts";
 import type { Context, Session } from "./source.ts";
@@ -47,8 +47,8 @@ const choices = [
   ["Focus", "backburner", "Backburner"],
   ["QA", "qa-desk", "Desk QA"],
   ["QA", "qa-phone", "Phone QA"],
+  ["QA", "review", "External review", "Who is reviewing it?"],
   ["Capacity", "usage", "Provider capacity", "Which provider or account?"],
-  ["Capacity", "council", "Council capacity", "Which council seats?"],
 ] as const;
 
 const changes = [...choices, ["", "dependency", "Dependency", "What will you confirm?"] as const];
@@ -56,11 +56,11 @@ type Choice = (typeof changes)[number];
 const alternatives: Partial<Record<Wake["kind"], Choice[1][]>> = {
   blocked: ["dependency", "manual"],
   dependency: ["blocked", "check"],
+  review: ["dependency", "blocked"],
   check: ["dependency", "blocked"],
   time: ["soak", "manual"],
   soak: ["time", "check"],
-  usage: ["council", "time"],
-  council: ["usage", "time"],
+  usage: ["time", "manual"],
   work: ["personal", "backburner"],
   personal: ["work", "backburner"],
   backburner: ["manual", "time"],
@@ -147,7 +147,7 @@ function field(context: Context, title: string, question?: string) {
     if (input === undefined) return;
     const text = input.trim();
     if (question && !text) return ask("", "A response is required.");
-    if (Array.from(text).length > 500) return ask(input, "Use at most 500 characters.");
+    if (!fits(text)) return ask(input, "Use at most 32 KiB.");
     return text;
   }
   return ask();

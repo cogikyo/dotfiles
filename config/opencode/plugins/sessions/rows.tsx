@@ -293,12 +293,12 @@ export function idle(list: Session[], rank: Rank, now: number) {
 }
 
 export function parkedRows(list: Session[], rank: Rank) {
-  const byKind = Map.groupBy<string | undefined, Session>(
-    order(list, rank),
-    (session) => parked(session.metadata)?.wake.kind,
-  );
-  return Object.entries(parkLabels).flatMap(([wake, label]) =>
-    (byKind.get(wake) ?? []).map((session) => ({ category: `Parked · ${label}`, session })),
+  const byLabel = Map.groupBy<string | undefined, Session>(order(list, rank), (session) => {
+    const park = parked(session.metadata);
+    return park && parkLabels[park.wake.kind];
+  });
+  return [...new Set(Object.values(parkLabels))].flatMap((label) =>
+    (byLabel.get(label) ?? []).map((session) => ({ category: `Parked · ${label}`, session })),
   );
 }
 

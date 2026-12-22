@@ -18,6 +18,7 @@ const decode = Schema.decodeUnknownOption(Ask, { onExcessProperty: "error" });
 
 function type(wake: Wake) {
   if (wake.kind === "qa") return wake.on === "desk" ? "Desk QA" : "Phone QA";
+  if (wake.kind === "review") return "External review";
   return wake.kind[0].toUpperCase() + wake.kind.slice(1);
 }
 

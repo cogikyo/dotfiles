@@ -2,6 +2,7 @@ import { Rpc } from "@opencode/plugin/rpc";
 import { Schema } from "effect";
 import { EnableResult, RootID } from "../drive/rpc.ts";
 import { alnum, MAX_CHARS, MAX_WORDS, tokens } from "../retitle/case.ts";
+import { fits } from "./park.ts";
 import { Assignment } from "./roles.ts";
 import { split } from "./tags.ts";
 
@@ -170,14 +171,18 @@ const menu = [
   "backburner",
   "qa-desk",
   "qa-phone",
+  "review",
   "usage",
-  "council",
 ] as const;
 export type Menu = (typeof menu)[number];
 
-const detailed: ReadonlySet<Menu> = new Set(["time", "soak", "blocked", "check", "custom", "usage", "council"]);
+const detailed: ReadonlySet<Menu> = new Set(["time", "soak", "blocked", "check", "custom", "review", "usage"]);
 
-const Field = Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxCodePoints(500));
+const Field = Schema.String.check(
+  Schema.isNonEmpty(),
+  Schema.isTrimmed(),
+  Schema.makeFilter((text) => fits(text) || "Use at most 32 KiB."),
+);
 
 const Request = Schema.Struct({
   sessionID: RootID,

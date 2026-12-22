@@ -11,7 +11,6 @@ const alarm = { at: Schema.Finite, timer: Schema.optional(Schema.String) };
 const Time = Schema.Struct({ kind: Schema.Literal("time"), ...alarm });
 const Soak = Schema.Struct({ kind: Schema.Literal("soak"), ...alarm });
 const Usage = Schema.Struct({ kind: Schema.Literal("usage"), provider: Schema.String });
-const Council = Schema.Struct({ kind: Schema.Literal("council"), seats: Schema.mutable(Schema.Array(Schema.String)) });
 const Blocking = { kind: Schema.Literal("blocked"), on: Schema.String };
 const Blocked = Schema.Struct({
   ...Blocking,
@@ -30,6 +29,7 @@ const Dependency = Schema.Struct({
   automation: Schema.optional(Schema.String),
   human: Schema.optional(Schema.Literal(true)),
 });
+const Review = Schema.Struct({ kind: Schema.Literal("review"), on: Schema.String });
 const Work = Schema.Struct({ kind: Schema.Literal("work") });
 const Personal = Schema.Struct({ kind: Schema.Literal("personal") });
 const Backburner = Schema.Struct({ kind: Schema.Literal("backburner") });
@@ -40,11 +40,11 @@ export const kinds = [
   "time",
   "soak",
   "usage",
-  "council",
   "blocked",
   "qa",
   "check",
   "dependency",
+  "review",
   "work",
   "personal",
   "backburner",
@@ -56,11 +56,11 @@ export const Wake = Schema.Union([
   Time,
   Soak,
   Usage,
-  Council,
   Blocked,
   Qa,
   Check,
   Dependency,
+  Review,
   Work,
   Personal,
   Backburner,
@@ -69,15 +69,15 @@ export type Wake = typeof Wake.Type;
 
 export const tone = {
   manual: "brightBlue",
-  wait: "sky",
+  wait: "yellow",
   time: "yellow",
   soak: "blue",
   usage: "green",
-  council: "magenta",
-  blocked: "red",
+  blocked: "rose",
   qa: "sky",
   check: "orange",
   dependency: "pink",
+  review: "scarlet",
   work: "brightYellow",
   personal: "brightGreen",
   backburner: "muted",
@@ -85,15 +85,15 @@ export const tone = {
 
 const glyphs: Record<Wake["kind"], string> = {
   manual: "\u{f03e6}",
-  wait: "\u{f051b}",
+  wait: "\u{f0150}",
   time: "\u{f0150}",
   soak: "\u{f051f}",
   usage: "\u{f029a}",
-  council: "\u{f0849}",
   blocked: "\u{f479}",
   qa: "\u{f0379}",
   check: "\u{f018d}",
   dependency: "\u{f0dd6}",
+  review: "\u{f0008}",
   work: "\u{f491}",
   personal: "\u{f46d}",
   backburner: "\u{f1a1b}",
@@ -105,13 +105,13 @@ export const parkLabels = {
   manual: "Manual",
   blocked: "Blocked",
   dependency: "Dependencies",
-  wait: "Waits",
+  review: "External review",
+  wait: "Scheduled",
   time: "Scheduled",
   soak: "Soaks",
   qa: "QA",
   check: "Checks",
   usage: "Usage",
-  council: "Councils",
   work: "Work",
   personal: "Personal",
   backburner: "Backburner",
@@ -125,11 +125,11 @@ export const Asked = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("time"), at: At }),
   Schema.Struct({ kind: Schema.Literal("soak"), at: At }),
   Usage,
-  Council,
   Schema.Struct({ ...Blocking, condition: Schema.String }),
   Qa,
   Check,
   Dependency,
+  Review,
   Work,
   Personal,
   Backburner,
@@ -146,6 +146,8 @@ export const Park = Schema.Struct({
   by: Schema.String,
 });
 export type Park = typeof Park.Type;
+
+export const fits = (text: string) => Buffer.byteLength(text) <= 32 * 1024;
 
 export function validReason(text: string) {
   return text !== "" && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(text) && Array.from(text).length <= 120;
@@ -202,8 +204,6 @@ export function label(wake: Wake, peer?: string) {
       return `soak · until ${when(wake.at)}`;
     case "usage":
       return `usage · ${wake.provider}`;
-    case "council":
-      return "council";
     case "blocked":
       return `blocked · ${peer ?? wake.on}`;
     case "qa":
@@ -212,6 +212,8 @@ export function label(wake: Wake, peer?: string) {
       return "check";
     case "dependency":
       return `dependency · ${wake.on}`;
+    case "review":
+      return `external review · ${wake.on}`;
     case "work":
     case "personal":
     case "backburner":
@@ -231,8 +233,6 @@ function wakes({ wake, at }: Park) {
       return `${when(wake.at, at)}, once the data has soaked`;
     case "usage":
       return `${wake.provider} headroom`;
-    case "council":
-      return `headroom on ${wake.seats.join(", ")}`;
     case "blocked":
       return wake.request
         ? `${wake.on} confirming ${wake.condition} in reply to ${wake.request}`
@@ -243,6 +243,8 @@ function wakes({ wake, at }: Park) {
       return "PM verifying the authorized read-only test";
     case "dependency":
       return `${wake.automation ?? (wake.human ? "Cullyn" : "confirmation")}: ${wake.on}`;
+    case "review":
+      return `Cullyn clearing the external review: ${wake.on}`;
     case "work":
       return "Cullyn saying he's back on paid work";
     case "personal":
@@ -259,3 +261,20 @@ export const line = (park: Park) =>
   park.wake.kind === "wait"
     ? `Waiting: ${park.why} · ${wakes(park)} · next: ${park.next}`
     : `Parked: ${handoff(park)}. Stay parked; handle mail without resuming the work.`;
+
+const EXCERPT = 500;
+const characters = new Intl.Segmenter();
+
+export function excerpt(park: Park): Park {
+  const points = Array.from(park.note ?? "");
+  if (!park.note || points.length <= EXCERPT) return park;
+  const cut = characters.segment(park.note).containing(points.slice(0, EXCERPT).join("").length)?.index;
+  const shown = park.note.slice(0, cut);
+  const left = points.length - Array.from(shown).length;
+  return {
+    ...park,
+    note: `${shown} [${left} more character${left === 1 ? "" : "s"}; \`parked\` returns the whole note]`,
+  };
+}
+
+export const reminder = (park: Park) => line(excerpt(park));

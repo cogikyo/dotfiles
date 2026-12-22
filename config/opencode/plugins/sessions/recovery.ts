@@ -174,7 +174,6 @@ async function parkBlocked(ctx: Plugin.Context, store: string, pending: Blocked,
       resume: true,
     },
     sessionID,
-    () => ctx.model.list({ types: ["chat"] }).then(({ data }) => data),
   );
   const session = await ctx.session.get({ sessionID });
   if (!current(session, pending.model) || session.time.busy !== pending.busy || session.outcome !== "failed") return;
