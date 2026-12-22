@@ -78,7 +78,7 @@ const held = `${calls}, decisions AS (
       AND p.item ->> '$.state.status' = 'completed' AND p.item ->> '$.state.metadata.handoff' = 'publish'
       AND e.key = d.step AND e.value ->> '$.type' IN ('push', 'deploy')
   )
-  SELECT kind, call FROM effects e WHERE decision IN ('hold', 'changes')
+  SELECT kind, call FROM effects e WHERE decision = 'hold'
     AND NOT EXISTS (SELECT 1 FROM effects later WHERE later.seq > e.seq AND later.decision = 'approved'
       AND later.kind = e.kind AND later.target = e.target)
   ORDER BY seq DESC LIMIT 1`;
@@ -494,7 +494,7 @@ const decisions = Effect.fn("done.decisions")(function* ({ ctx, file, session }:
   );
   if (hold)
     return yield* wait(
-      `Publish ${hold.kind} ${hold.call} was held or needs changes. Respect the decision and review it before closing.`,
+      `Publish ${hold.kind} ${hold.call} was held. Respect the decision and review it before closing.`,
     );
   const { flow } = yield* ctx
     .rpc(workflow)
