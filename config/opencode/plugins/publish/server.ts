@@ -12,7 +12,7 @@ import { answer, close } from "./answer.ts";
 import { registration, strict, valid } from "./history.ts";
 import { approved, conclude, drift, grantFor, revoke, untilSpent } from "./landing.ts";
 import { interrupted, ledger } from "./ledger.ts";
-import { candidate, decide, form, guidance, Input, instructions, note } from "./offer.ts";
+import { candidate, decide, form, guidance, Input, instructions, note, Offer } from "./offer.ts";
 import { current, type Entry, invalidate, offers, registerOffer, release, reply, type Run } from "./pending.ts";
 import { api } from "./rpc.ts";
 
@@ -23,10 +23,10 @@ type Forms = SessionApi<unknown>["form"];
 const description = [
   "Ask the user to approve a push, deploy or post that needs their yes, such as a sensitive-repo push, a preview or production deploy, or an issue or PR comment.",
   "Give each effect's exact target and content; the user approves, holds or asks for changes to each one separately.",
-  guidance,
-  instructions,
   "Call it alone and end the turn. Approval covers that exact effect once; any change needs a new call.",
   "It runs nothing itself.",
+  instructions,
+  guidance,
 ].join(" ");
 
 const QUEUED =
@@ -358,7 +358,7 @@ export default Plugin.define({
         editor.add({
           name: "publish",
           description,
-          input: Input,
+          input: Offer,
           options: { codemode: false, permission: "question" },
           execute: queue(run),
         }),

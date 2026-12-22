@@ -382,7 +382,7 @@ It leaves scratch and its processes to Collab under the [Cleanup rules](../skill
 
 Collab calls `publish` when a push, deploy or post needs the user's yes under [Asking](../COLLAB.md#asking).
 `publish/server.ts` takes 1–4 `effects`, each `{ type, target, body }` with `type` `push`, `deploy` or `post`, and queues one **Publish** form per session for idle.
-Push bodies list the commits, Deploy bodies give the environment, revision and automatic consequences, and Post bodies give the exact draft.
+Push bodies list the commits, Deploy bodies follow the [shape below](#deploy-body), and Post bodies give the exact draft.
 The target is one nonblank line of at most 200 bytes.
 The body is nonblank, allows only newlines and tabs as control characters, and fits with the target in 4000 bytes.
 Invalid input fails instead of being trimmed or clipped, and an `execute.before` hook rejects extra properties before the tool runs.
@@ -412,6 +412,45 @@ The note restates each decision with its exact target and content, and resumes t
 Its `metadata.decisions` lists `approved`, `hold` or `changes` per effect for the [Ask check](#question).
 The server finishes every wait before its last check of the offer, then claims it and sends the note, so input that arrives meanwhile cancels the decision.
 An approval covers that exact effect once; changes need a fresh offer, and the plugin runs no remote action.
+
+### Deploy body
+
+A new Deploy request must use these headings in this order, with one blank line between sections:
+
+```text
+<Ship, Rocket or Package>: <name, 1–40 characters>
+<one or two plain sentences saying what changes for the user>
+
+Steps:
+- <each automatic step, in order>
+
+Risks:
+- <each material risk>
+
+Details:
+<exact revision, then optional background>
+```
+
+The first word is the deploy type, in that exact case:
+
+- **Ship** is several changes going out together, even when they also reach production.
+- **Rocket** is one change reaching production.
+- **Package** is anything else, such as a preview, a tool, a library or a local plugin landing.
+
+The rest of the shape follows these rules:
+
+- A local plugin landing puts its `master <OID>` and `<topic> <OID>` lines directly before the type.
+- The **context** under the name is one line of at most 144 characters.
+  - Names and context count Unicode code points, and context counts any outer spaces.
+- **Steps** needs at least one bullet, and an indented line continues the bullet above it.
+- **Risks** is always present. With none, the single line `Risks: none known` replaces the list.
+- **Details** can hold any text, including lines that look like headings.
+
+`sections` in `publish/offer.ts` is the only parser for this shape.
+The tool's `Offer` schema uses it to refuse a wrong body before anything is queued, and the error names what is wrong in the first bad section and shows the shape.
+Stored requests decode with the looser `Input` schema, so older ones stay readable; `deployBrief` reads their first line as the title and the text before `Details:` as a note.
+
+The terminal shows the type, name, context, target, Steps and Risks, and `d` opens Details with any local revision lines.
 
 ## Compact
 

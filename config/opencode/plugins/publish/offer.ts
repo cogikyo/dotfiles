@@ -11,27 +11,84 @@ const bytes = (text: string) => Buffer.byteLength(text);
 const filled = (text: string) => text.trim() !== "" && text.isWellFormed();
 
 const destination = "~/dotfiles master (OpenCode plugins)";
-export const guidance =
-  "Put the environment in target (one line naming environment, destination, branch or ref). Body — Push: the commits. Deploy: after any required local revision preamble, start with one plain sentence saying what changes for the user, then state automatic consequences and all material risk succinctly before Details; exact revision is required (it can go under Details except the mandatory local prefix), with optional background after a blank line, then Details: on its own line. Post: the exact draft.";
-export const instructions = `Offer a local OpenCode plugin fast-forward only when ready to land on approval. Ask separately for prerequisites, unrelated or conditional effects. Use one deploy with target "${destination}" and body starting "master BASE\\nTOPIC TIP\\n" before the deploy body. Use full lowercase commit IDs and a local topic branch name.`;
+const kinds = ["Ship", "Rocket", "Package"] as const;
+export type Kind = (typeof kinds)[number];
+const shape = `<Ship, Rocket or Package>: <name, 1–40 characters>
+<one or two plain sentences on what changes for the user, one line, at most 144 characters>
+
+Steps:
+- <each automatic step, in order>
+
+Risks:
+- <each material risk; if none, replace this list with one line: Risks: none known>
+
+Details:
+<exact revision, then optional background>`;
+export const guidance = `Put the environment in target (one line naming environment, destination, branch or ref). Body — Push: the commits. Post: the exact draft. Deploy: pick Ship for several changes going out together, even to production, Rocket for one change reaching production, or Package for anything else (preview, tool, library, local plugin landing). Use exactly this shape, after any required local revision preamble:\n${shape}`;
+export const instructions = `Offer a local OpenCode plugin fast-forward only when ready to land on approval. Ask separately for prerequisites, unrelated or conditional effects. Use one deploy with target "${destination}" and body starting "master BASE\\nTOPIC TIP\\n" directly before the deploy body. Use full lowercase commit IDs and a local topic branch name.`;
 
 const revisionPrefix = /^master [a-f0-9]{40}\n[\w][\w./-]* [a-f0-9]{40}\n/u;
 const detailsBoundary = /\n[ \t]*\nDetails:[ \t]*\n/u;
 const leadingBlankLines = /^(?:[ \t]*\n)+/u;
 const trailingBlankLines = /(?:\n[ \t]*)+$/u;
 
-export type DeployBrief = {
-  target: string;
-  lead: string;
-  note: string;
-  details: string;
-  refs: string;
-};
+type Heading = { kind: Kind; name: string; lead: string };
+type Sections = Heading & { steps: string[]; risks: string[]; details: string };
+type Legacy = { lead: string; note: string; details: string };
+export type DeployBrief = { target: string; refs: string } & (Sections | Legacy);
 
-export function deployBrief(target: string, body: string): DeployBrief {
-  const matched = target === destination ? (revisionPrefix.exec(body)?.[0] ?? "") : "";
-  const refs = matched.replace(/\n+$/u, "");
-  const rest = body.slice(matched.length).replace(leadingBlankLines, "");
+const bullets = String.raw`((?:\n- \S.*(?:\n[ \t]+\S.*)*)+)$`;
+const stepList = new RegExp(`^Steps:${bullets}`, "u");
+const riskList = new RegExp(`^Risks:(?: none known$|${bullets})`, "u");
+const items = (list: string) => list.slice(3).split("\n- ");
+
+function heading([title, ...context]: string[]): Heading | string {
+  const [, label, rest] = /^(\p{L}+):(.*)$/su.exec(title) ?? [];
+  if (!label)
+    return 'The deploy type is missing. Start with "Ship: <name>", "Rocket: <name>" or "Package: <name>", directly after any local revision lines.';
+  const kind = kinds.find((item) => item === label);
+  const name = /^ (?!.*\t)(\S(?:.{0,38}\S)?)$/u.exec(rest)?.[1];
+  const lead = context.join(" ");
+  const size = Array.from(lead).length;
+  const problems: string[] = [];
+  if (!kind)
+    problems.push(`"${label}:" is not a deploy type. Use "Ship:", "Rocket:" or "Package:" in that exact case.`);
+  if (!name)
+    problems.push(
+      `The name after "${label}:" is missing or malformed. Give one space, then 1–40 characters without tabs or outer spaces; it has ${Array.from(rest.trim()).length}.`,
+    );
+  if (!lead.trim())
+    problems.push("The context is missing. Put one or two plain sentences on the line directly under the name.");
+  else if (context.length > 1 || size > 144)
+    problems.push(
+      `The context has ${size} characters${context.length > 1 ? ` across ${context.length} lines` : ""}; the limit is 144 on one line. Put a blank line after it and move the rest to Details.`,
+    );
+  return kind && name && problems.length === 0 ? { kind, name, lead: lead.trimEnd() } : problems.join(" ");
+}
+
+function sections(text: string): Sections | string {
+  const [head, second = "", third = "", ...rest] = text.split("\n\n");
+  const top = heading(head.split("\n"));
+  if (typeof top === "string") return top;
+  const steps = stepList.exec(second);
+  if (!steps)
+    return '"Steps:" is missing or malformed. Put it after the context and one blank line, start each item with "- ", indent wrapped lines and leave no blank lines between items.';
+  const risks = riskList.exec(third);
+  if (!risks)
+    return '"Risks:" is missing or malformed. Put it after the steps and one blank line, as "- " items like the steps, or as the single line "Risks: none known".';
+  const details = /^Details:\n(?=\s*\S)([\s\S]+)$/u.exec(rest.join("\n\n"));
+  if (!details)
+    return '"Details:" is missing or malformed. Put it on its own line after the risks and one blank line, with the exact revision under it.';
+  return {
+    ...top,
+    steps: items(steps[1]),
+    risks: risks[1] ? items(risks[1]) : [],
+    details: details[1].replace(leadingBlankLines, "").replace(trailingBlankLines, ""),
+  };
+}
+
+function legacy(text: string): Legacy {
+  const rest = text.replace(leadingBlankLines, "");
   const cut = detailsBoundary.exec(rest);
   let summary = rest;
   let details = "";
@@ -44,14 +101,19 @@ export function deployBrief(target: string, body: string): DeployBrief {
   }
   summary = summary.replace(trailingBlankLines, "");
   const nl = summary.indexOf("\n");
-  if (nl < 0) return { target, lead: summary.trimEnd(), note: "", details, refs };
-  return {
-    target,
-    lead: summary.slice(0, nl).trimEnd(),
-    note: summary.slice(nl + 1).replace(leadingBlankLines, ""),
-    details,
-    refs,
-  };
+  if (nl < 0) return { lead: summary.trimEnd(), note: "", details };
+  return { lead: summary.slice(0, nl).trimEnd(), note: summary.slice(nl + 1).replace(leadingBlankLines, ""), details };
+}
+
+function split(target: string, body: string) {
+  const refs = target === destination ? (revisionPrefix.exec(body)?.[0] ?? "") : "";
+  return { refs: refs.trimEnd(), text: body.slice(refs.length) };
+}
+
+export function deployBrief(target: string, body: string): DeployBrief {
+  const { refs, text } = split(target, body);
+  const parsed = sections(text);
+  return { target, refs, ...(typeof parsed === "string" ? legacy(text) : parsed) };
 }
 
 function revision(body: string) {
@@ -104,6 +166,18 @@ export const Input = Schema.Struct({
     .annotate({ description: "1–4 effects, each answered on its own, in the order the user should review them." }),
 });
 export type Input = typeof Input.Type;
+
+export const Offer = Input.check(
+  Schema.makeFilter(({ effects }) =>
+    effects.flatMap(({ type, target, body }, index) => {
+      const problem = type === "deploy" && sections(split(target, body).text);
+      return typeof problem === "string"
+        ? [{ path: ["effects", index, "body"], issue: `${problem} A deploy body has this shape:\n${shape}` }]
+        : [];
+    }),
+  ),
+);
+
 type Effect = Input["effects"][number];
 
 export function candidate({ effects }: Input) {

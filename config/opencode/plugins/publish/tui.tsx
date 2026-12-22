@@ -5,7 +5,7 @@ import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-j
 import { leaves, Ledger, owned } from "../byline/ledger.ts";
 import { activeForm } from "../question/native.ts";
 import { framed } from "../statusline/prompt.ts";
-import { deployBrief, headers, type DeployBrief } from "./offer.ts";
+import { deployBrief, headers, type DeployBrief, type Kind } from "./offer.ts";
 import { openQueue } from "./queue.tsx";
 
 type Context = Plugin.Context;
@@ -21,6 +21,22 @@ const titles = new Set<string>(Object.values(headers));
 const isText = (node: Renderable): node is TextRenderable => "plainText" in node && "scrollHeight" in node;
 const isAnswer = (node: Renderable) => isEditBufferRenderable(node) && node.traits.status === "ANSWER";
 const detailsText = (brief: DeployBrief) => [brief.details, brief.refs].filter(Boolean).join("\n\n");
+const list = (heading: string, items: string[]) =>
+  `${heading}:${items.length > 0 ? items.map((item) => `\n- ${item}`).join("") : " none known"}`;
+const layout = (brief: DeployBrief) =>
+  "name" in brief
+    ? {
+        kind: brief.kind,
+        title: brief.name,
+        lead: `${brief.lead}\n`,
+        body: `\n\n${list("Steps", brief.steps)}\n\n${list("Risks", brief.risks)}`,
+      }
+    : { kind: undefined, title: brief.lead, lead: "", body: brief.note && `\n${brief.note}` };
+const tones: Record<Kind, string> = { Ship: "cyan", Rocket: "orange", Package: "yellow" };
+const tone = ({ hue, text }: Context["theme"], kind: Kind) => {
+  const hues: Partial<Record<string, typeof hue.accent>> = hue;
+  return hues[tones[kind]]?.[400] ?? text.base;
+};
 const readText = (node: TextRenderable) => {
   const parts = leaves(node.textNode);
   return parts.length > 0 ? parts.map(([, , text]) => text).join("") : node.plainText;
@@ -221,6 +237,8 @@ function pageText(s: State, direction: 1 | -1) {
 }
 
 function Brief(props: { context: Context; active: Active; expanded: boolean; onRef: (node: TextRenderable) => void }) {
+  const view = () => layout(props.active.brief);
+  const kind = () => view().kind;
   return (
     <Portal ref={(node) => void owned.add(node)} mount={props.active.descBox}>
       <text
@@ -230,10 +248,15 @@ function Brief(props: { context: Context; active: Active; expanded: boolean; onR
         }}
         fg={props.context.theme.text.base}
       >
-        <b>{props.active.brief.lead}</b>
-        {"\n"}
+        <b>
+          <Show when={kind()}>
+            {(item) => <span style={{ fg: tone(props.context.theme, item()) }}>{`${item()}: `}</span>}
+          </Show>
+          {view().title}
+        </b>
+        {`\n${view().lead}`}
         <span style={{ fg: props.context.theme.text.muted }}>{props.active.brief.target}</span>
-        {props.active.brief.note ? `\n${props.active.brief.note}` : ""}
+        {view().body}
         <span style={{ fg: props.context.theme.text.muted }}>
           {props.expanded && props.active.extra ? `\n\n${props.active.extra}` : ""}
         </span>
