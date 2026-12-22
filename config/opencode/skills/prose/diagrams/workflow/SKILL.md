@@ -115,15 +115,32 @@ Hold dependent work until the Git boundary it needs is finished, so later lanes 
 
 `workflow({ change: "<whole plan>", said: "msg_…" })` replaces the running plan at once, keeping finished steps and running lanes.
 It shows Cullyn a one-line diff and never opens a review.
+**Protected steps** are `review/`, `verify/`, `gate` and `you` steps with no `if:`.
 
 - **Leave out `said`** outside Focus when the change keeps the goal, the stake and every check, such as swapping a capped seat or adding repair rounds `verify/decide` approved.
 - **Pass `said`** with the ID of his message asking for the change, sent in this session after the plan started. These need it:
   - Lowering the stake, from Ship to Land to Draft to Focus.
-  - Removing or loosening a `review/`, `verify/`, `gate` or `you` step, or skipping one that has no `if:`.
+  - Removing, skipping or loosening a protected step, or ending the plan before each one is done.
+    - Its headline, `done:` lines, checklist items and place in the order all stay. Adding checklist items is fine.
+  - Adding a step the checks don't cover, as described below.
   - Any change while Focus is on.
   - Skipping any step without an `if:` in a Focus plan, or ending one with unfinished steps.
 - **Propose again** for a new title or goal, a higher stake, or when no plan is running.
+  - For a new title, first end the running plan with `workflow({ end: true })` in its own call.
   - Judge by the work: steps that drift from the goal or belong to a higher stake count, even if the title and stake word stay the same.
 
-The tool checks only that the message is real and recent, so never cite one that didn't ask for the change.
+**Cover new work** by wiring its `after:` so it can't go around the checks.
+
+- Either an unfinished protected step waits for the new step, directly or through other steps, or the new step waits for every protected step itself.
+- New `scout/`, `review/`, `verify/`, `gate` and `you` steps are exempt, and so is any step in a plan with no protected steps.
+- If the tool refuses a new step, fix its `after:` yourself instead of asking him.
+
+**A finished review reopens** when you add or change a step before it, and so does a finished `verify/` or `gate` step.
+Run it again on the new work before relying on its result.
+
+**Give a swapped step a new lane name** when its lane already ran, because that lane can't resume on another seat.
+
+The tool can't tell what his message meant, so never cite one that didn't ask for the change.
+**Not now** on a Publish card isn't `said`: hold that step and leave the plan as it is.
+Of the Publish answers, only one that asks for changes counts.
 Never move a review to a model that built the work; if none is left, hold the review.

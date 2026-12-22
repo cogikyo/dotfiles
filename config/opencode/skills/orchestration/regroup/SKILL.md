@@ -33,11 +33,11 @@ The standing file's `## Regroup` section tells a post-compaction wake where to r
 - **`phase: audit`:** the audit is pending; resume at Phase 2.
 - **`phase: apply`:** the answers are in; resume at Phase 4.
   - Record any changed draft plan with steering and spin-offs applied. It isn't running yet.
-  - When it is too long, record the message ID of its `workflow` call and the user's answers.
-  - On wake, read the `propose` input of that message's `workflow` call with `sessions` and apply the answers to rebuild the plan.
+  - When it is too long, record the user's answers and the message ID of the last applied `workflow` call, `propose` or `change`.
+  - On wake, read that call's plan with `sessions` and apply the answers to rebuild the draft.
 - Record the originating request, focus, and order overrides in either phase.
 
-Ignore a stale marker when a later user request superseded its request, Cullyn approved a newer revision after it, or the workflow ended.
+Ignore a stale marker when a later user request superseded its request, a newer plan or change already applied it, or the workflow ended.
 
 ## Phase 1: Prep and compact
 
