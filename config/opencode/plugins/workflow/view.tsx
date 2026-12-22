@@ -1,12 +1,14 @@
 import type { Plugin } from "@opencode/plugin/tui";
 import type { BoxRenderable, Renderable, ScrollBoxRenderable, TextRenderable } from "@opentui/core";
 import { Schema } from "effect";
-import { createMemo, createRenderEffect, createSignal, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createRenderEffect, createSignal, onCleanup, Show } from "solid-js";
 import { createStore } from "solid-js/store";
+import { leaves, textual } from "../byline/ledger.ts";
 import { locate } from "../byline/scroll.ts";
 import { spinner } from "../context/section.tsx";
 import { activeForm, type Native } from "../question/native.ts";
 import { NativeActions } from "../question/return.tsx";
+import { framed } from "../statusline/prompt.ts";
 import { card, proposal } from "./card.ts";
 import { INTERRUPTED_NOTICE } from "./offer.ts";
 import { Proposal } from "./rpc.ts";
@@ -20,6 +22,10 @@ export type View = ReturnType<typeof view>;
 
 const pane = "session-pane";
 const stored = Symbol("stored");
+const indent = 3;
+const chrome = 2;
+const reply = 5;
+const least = 3;
 const UNCONFIRMED_NOTICE = "Workflow start unconfirmed. Do not retry.";
 
 export function view(context: Context, live: Live, forms: Native) {
@@ -44,9 +50,10 @@ export function view(context: Context, live: Live, forms: Native) {
       const review = live.review(() => input.sessionID, overlayOpen);
       const unconfirmedFallback = () => overlayOpen() && review() === "unconfirmed" && !live.shown(input.sessionID);
       const offer = createMemo(() => pending(input.sessionID));
-      const active = createMemo(() => {
-        const next = offer();
-        return next && shown[input.sessionID] === next.id ? next : undefined;
+      createEffect((last?: string) => {
+        const id = offer()?.id;
+        if (last && last !== id && shown[input.sessionID] === last) setShown(input.sessionID, undefined);
+        return id;
       });
       return (
         <>
@@ -61,15 +68,22 @@ export function view(context: Context, live: Live, forms: Native) {
             )}
           </Show>
           <Show
-            when={active()}
+            when={offer()}
             keyed
             fallback={
-              <Show when={!offer() && overlayOpen()}>
+              <Show when={overlayOpen()}>
                 <Card context={context} live={live} sessionID={input.sessionID} review={review} />
               </Show>
             }
           >
-            {(next) => <Card context={context} live={live} sessionID={input.sessionID} proposal={next} />}
+            {(next) => (
+              <Show
+                when={shown[input.sessionID] === next.id}
+                fallback={<Card context={context} live={live} sessionID={input.sessionID} proposal={next} inline />}
+              >
+                <Card context={context} live={live} sessionID={input.sessionID} proposal={next} />
+              </Show>
+            )}
           </Show>
         </>
       );
@@ -109,15 +123,50 @@ function Empty(props: { context: Context; review?: Review }) {
   );
 }
 
-function Card(props: { context: Context; live: Live; sessionID: string; proposal?: Proposal; review?: Review }) {
+function limit(node: Renderable, below: Renderable) {
+  const pane = below.parent;
+  if (!pane) return 0;
+  const free = pane.height - (below.height - node.height) - chrome;
+  return Math.max(0, Math.min(least, free), Math.min(Math.floor(pane.height / 2), free - reply));
+}
+
+function hosted(node: Renderable, title?: string) {
+  return node.parent?.getChildren().find((frame) => {
+    const heading = framed(frame) ? frame.getChildren()[0]?.getChildren()[0]?.getChildren()[0] : undefined;
+    return textual(heading) && leaves(heading.textNode).some(([, , text]) => text === title);
+  });
+}
+
+function follow(context: Context, node: Renderable, title: () => string | undefined) {
+  node.onLifecyclePass = () => {
+    node.visible = !!hosted(node, title());
+  };
+  context.renderer.registerLifecyclePass(node);
+  onCleanup(() => {
+    node.onLifecyclePass = null;
+    context.renderer.unregisterLifecyclePass(node);
+  });
+}
+
+function Card(props: {
+  context: Context;
+  live: Live;
+  sessionID: string;
+  proposal?: Proposal;
+  review?: Review;
+  inline?: boolean;
+}) {
   const [room, setRoom] = createSignal(0);
   const [height, setHeight] = createSignal(0);
+  const [bottom, setBottom] = createSignal<number | "100%">("100%");
+  const title = () => activeForm(props.context.data.session.form, props.sessionID)?.title;
   let restore: (() => void) | undefined;
   onCleanup(() => restore?.());
   let scroll: ScrollBoxRenderable | undefined;
   if (props.proposal)
     props.context.keymap.layer(() => ({
       mode: "form",
+      enabled: () => !props.inline || (clipped() && height() > 1),
       commands: [
         { bind: "pageup", run: () => scroll?.scrollBy(-Math.max(1, scroll.height - 1)) },
         { bind: "pagedown", run: () => scroll?.scrollBy(Math.max(1, scroll.height - 1)) },
@@ -125,10 +174,13 @@ function Card(props: { context: Context; live: Live; sessionID: string; proposal
     }));
   const shown = createMemo(() => (props.proposal ? undefined : props.live.shown(props.sessionID)));
   const tones = createMemo(() => palette(props.context.theme, props.context.themeMode));
+  const fit = (width: number) => Math.trunc(width) - (props.inline ? 2 * indent : 0);
   const frame = spinner(() => Object.values(shown()?.progress.phases ?? {}).includes("running"));
+  const plan = createMemo(() => (props.proposal && room() > 0 ? proposal(props.proposal, room()) : []));
+  const clipped = () => plan().length > height();
   const content = createMemo(() => {
     if (room() <= 0) return;
-    if (props.proposal) return styled(proposal(props.proposal, room()), tones());
+    if (props.proposal) return styled(plan(), tones());
     const current = shown();
     if (!current) return;
     return styled(card(current.workflow, room(), { ...current.progress, frame: frame() }), tones());
@@ -136,22 +188,31 @@ function Card(props: { context: Context; live: Live; sessionID: string; proposal
 
   return (
     <box
-      position="absolute"
-      bottom="100%"
+      ref={(node: BoxRenderable) => {
+        if (props.inline) follow(props.context, node, title);
+      }}
+      flexShrink={0}
+      position={props.inline ? "relative" : "absolute"}
+      bottom={props.inline ? undefined : bottom()}
       left={0}
       width="100%"
+      paddingLeft={props.inline ? indent : 0}
+      paddingRight={props.inline ? indent : 0}
       height={height()}
       zIndex={10}
       backgroundColor={props.context.theme.background.base}
       renderBefore={function (this: BoxRenderable) {
         const below = this.parent;
         if (!below) return;
-        if (room() <= 0 && this.width > 0) setRoom(Math.trunc(this.width));
-        setHeight(Math.max(0, below.y - top(below)));
+        if (room() <= 0 && this.width > 0) setRoom(fit(this.width));
+        if (props.inline) return void setHeight(Math.min(plan().length, limit(this, below)));
+        const form = props.proposal && hosted(this, title());
+        setBottom(form ? below.y + below.height - form.y : "100%");
+        setHeight(Math.max(0, (form ?? below).y - top(below)));
         restore ??= hide(this);
       }}
       onSizeChange={function () {
-        setRoom(Math.trunc(this.width));
+        setRoom(fit(this.width));
       }}
     >
       <Show when={props.proposal || shown()} fallback={<Empty context={props.context} review={props.review} />}>
@@ -177,6 +238,17 @@ function Card(props: { context: Context; live: Live; sessionID: string; proposal
             </scrollbox>
           )}
         </Show>
+      </Show>
+      <Show when={props.inline && clipped() && height() > 0}>
+        <text fg={props.context.theme.text.muted} wrapMode="none" flexShrink={0}>
+          {[
+            height() > 1 && `Showing ${height() - 1} of ${plan().length} lines`,
+            `${props.context.keymap.shortcuts("workflow.view")[0] ?? "<leader>w"} full plan`,
+            height() > 1 && "PgUp/PgDn scroll",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </text>
       </Show>
     </box>
   );

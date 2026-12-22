@@ -2002,8 +2002,11 @@ At idle, the native Workflow form opens below the chat with one custom `q0` fiel
 When `ready: true`, the options are `run:<id>` (**Run this (Recommended)**), `drive:<id>` (**Drive this**), `recheck:<id>` (**Double-check**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**), so Enter immediately approves that exact version.
 Otherwise, the options lead with `recheck:<id>` (**Double-check (Recommended)**), followed by `run:<id>` (**Run this**), `drive:<id>` (**Drive this**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**).
 **Drive this** is never recommended; it runs the same verified start checks and records optional temporary workflow Drive on `flow/<root>` bound to `root`, `Flow.approval`, and the admitted approval synthetic notice in host inbox or history, with manual Off staying monotonic.
-The proposed card stays in the conversation.
-Press `<leader>w` to open the full card for the pending proposal, including the exact provider, model, effort and dependencies.
+The proposed card sits between the conversation and the form while that form is showing, with the exact provider, model, effort and dependencies.
+It takes at most half the pane and only rows the form leaves free, keeping the end of the reply visible when there is room.
+A longer card scrolls with PgUp/PgDn or the mouse, and a muted line says how much shows; a very short pane gets only the `<leader>w` hint, or no card.
+The tool call itself is an ordinary row, folded into `+ N tools` at low verbosity.
+Press `<leader>w` to open the full card over the conversation.
 Scroll with PgUp/PgDn or the mouse. Press `<leader>w` again to return to chat.
 
 Each non-run action grants no execution:
@@ -2090,7 +2093,7 @@ Files under `workflow/` divide the work by role:
   - `parse` turns message texts into fence cards; `detail` returns the stored workflow as a card with phases and ticks.
   - Card and page byte caps count Go's JSON escaping, so ganglia and lab measure the same size.
 - `tui.ts` registers fence rendering, the workflow view command, and the optional Delay reason prompt.
-- `sidebar.tsx` shows compact progress; `view.tsx` swaps the chat for the full card.
+- `sidebar.tsx` shows compact progress; `view.tsx` shows a pending card above its form and swaps the chat for the full card.
 - `card.ts`, `graph.ts`, and `style.ts` draw cards; `preview.ts` prints them for inspection.
 
 ## Bullets
