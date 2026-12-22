@@ -37,7 +37,9 @@ export function inventory(sessions: Session[]) {
 
 export const priced = (row: Row, estimate: ReturnType<typeof pricing>): Step => ({
   ...row,
-  ...(row.cost_usd ? { estimate_usd: row.cost_usd, unpriced_tokens: 0 } : estimate(row.provider, row.model, row)),
+  ...(row.source === "grok" || row.cost_usd
+    ? { estimate_usd: row.cost_usd, unpriced_tokens: 0 }
+    : estimate(row.provider, row.model, row)),
 });
 
 export const empty = (): Hour => ({
@@ -62,11 +64,12 @@ export function add(bucket: Hour, step: Step) {
   bucket.unpriced_tokens += step.unpriced_tokens;
 }
 
-function record(tally: Tally, step: Step, session: Session) {
+function record(tally: Tally, step: Step, session?: Session) {
   add(tally, step);
+  tally.cost_usd += step.cost_usd;
+  if (!session) return;
   (session.parent === null ? tally.sessions : tally.subagents).add(session.id);
   tally.steps += 1;
-  tally.cost_usd += step.cost_usd;
 }
 
 const count = (value: number) => Math.min(Number.MAX_SAFE_INTEGER, Math.round(value));
@@ -119,8 +122,11 @@ export const providerStats = (file: string, steps: string, now = Date.now()): Pr
     const { known, roots } = inventory(sessions);
     const estimate = pricing(source, observed_at.slice(0, 10));
     for (const row of started(table, Math.min(...spans.map((span) => span.from)), now + 1)) {
-      const session = known.get(row.session);
-      if (!session || (session.fork !== null && row.created < session.created)) continue;
+      let session: Session | undefined;
+      if (row.source === "opencode") {
+        session = known.get(row.session);
+        if (!session || (session.fork !== null && row.created < session.created)) continue;
+      }
       const step = priced(row, estimate);
       const slot = hourly[Math.floor(row.created / hour) - first];
       if (slot) add(slot, step);

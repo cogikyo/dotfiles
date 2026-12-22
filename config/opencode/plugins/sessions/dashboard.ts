@@ -111,6 +111,7 @@ function recover(row: Row, estimate: ReturnType<typeof pricing>): Step {
 type Interval = { start: number; end?: number; key?: string };
 
 function recordUsage(s: Span, step: Step, key?: string) {
+  if (step.created < s.from) return;
   const index = Math.floor((step.created - s.from) / s.width);
   const bin = s.bins[index];
   if (step.coverage === "deferred") {
@@ -174,6 +175,12 @@ export const dashboard = (file: string, steps: string, now = Date.now()): Dashbo
     const until = new Map<string, number>();
     for (const row of overlapping(table, from, now)) {
       const { session: id, created } = row;
+      if (row.source === "grok") {
+        const step = priced(row, estimate);
+        const key = modelKey(step);
+        for (const s of spans) recordUsage(s, step, key);
+        continue;
+      }
       const session = known.get(id);
       if (!session || (session.fork !== null && created < session.created)) continue;
       if (created < from && Math.min(session.updated, row.updated) < from) continue;

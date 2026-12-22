@@ -13,13 +13,19 @@ const week = 7 * day;
 const now = Date.parse("2026-12-10T12:00:00.000Z");
 
 const root = mkdtempSync(path.join(tmpdir(), "sessions-stats-"));
+const home = process.env.HOME;
 let file = "";
 let steps = "";
 let cases = 0;
 
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+afterAll(() => {
+  if (home === undefined) delete process.env.HOME;
+  else process.env.HOME = home;
+  rmSync(root, { recursive: true, force: true });
+});
 
 beforeEach(() => {
+  process.env.HOME = root;
   cases += 1;
   file = path.join(root, `case-${cases}.db`);
   steps = path.join(root, `case-${cases}.steps.db`);

@@ -1552,20 +1552,30 @@ It refuses an unknown session with `missing`, and one hidden by `REFUSALS` or wi
 
 ### Step table
 
-`sessions/steps.ts` keeps one row per assistant step in `${XDG_STATE_HOME:-~/.local/state}/opencode/steps.db`, so `providerStats` and `dashboard` don't reread old messages.
-The file holds IDs, times, models, token counts and cost, with no titles, directories or message text.
-For an empty file, the plugin creates the schema and fills the tables from the read-only session store.
+`sessions/steps.ts` keeps one row per OpenCode assistant step or Grok CLI turn in `${XDG_STATE_HOME:-~/.local/state}/opencode/steps.db`.
+`providerStats` and `dashboard` read IDs, times, models, token counts and cost from it, with no titles, directories or message text.
+The `source` column tells `opencode` steps from `grok` turns.
 
-Every run takes the write lock, brings the table up to date from one snapshot of the store, then answers from that same snapshot:
+Every run takes the write lock and checks `~/.grok/sessions/*/*/usage.json`.
+`sessions/grok.ts` reads only changed files and replaces the turns for each Grok session after the whole file passes validation.
+Missing or malformed files leave stored turns intact.
+Deleting `steps.db` loses any turns whose files are gone.
+
+Grok turns add tokens and the CLI's dollar cost to `xai/grok-4.7` at `endedAt`.
+They don't add sessions, subagents, steps or work time.
+The CLI includes cache reads and writes in input and reasoning in output, so the importer subtracts them before counting them separately.
+
+The run then updates OpenCode steps and answers from one read-only snapshot of the session store:
 
 - **Changed sessions** are those whose event `seq` or `time_updated` moved.
   - Their steps are compared by ID and `time_updated`, and a root's first tool times are read again.
-- **Vanished sessions** lose their rows.
+- **Vanished sessions** lose only their OpenCode rows.
 - **Unfinished steps** are read again on every run.
 - **Every session** is compared again once a day, a couple of thousand steps per run.
   - Sessions still due when a run stops wait for the next one, and the run still answers.
 
 Hidden sessions, forks and prices are worked out when the table is read, so a later `REFUSALS` flag or price change also applies to old steps.
+Cursor steps with all zero token counts are `unreported` once finished and `deferred` while unfinished.
 
 A run stops updating after 4 seconds and saves what it has, even partway through a session.
 If changed sessions are still left, or the daily check stopped partway through one, it fails with `step table still building` instead of returning partial numbers.
@@ -1575,6 +1585,7 @@ A build from scratch takes about eight runs.
 > [!IMPORTANT] Add a migration when a change alters what a row holds
 >
 > Raise `version` in `steps.ts` and upgrade stored rows in the same transaction.
+> Version 2 keeps version 1 rows and corrects Cursor coverage in place.
 > The plugin refuses newer versions without changing the file.
 
 ### Default model

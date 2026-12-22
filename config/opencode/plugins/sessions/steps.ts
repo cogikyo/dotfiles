@@ -4,6 +4,7 @@ import { closeSync, mkdirSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { opened } from "../mail/store.ts";
+import { syncGrok } from "./grok.ts";
 import type { Link } from "./query.ts";
 import { ProviderID, type Tokens } from "./rpc.ts";
 
@@ -13,7 +14,7 @@ export const stepsFile = path.join(
   "steps.db",
 );
 
-const version = 1;
+const version = 2;
 const hour = 3_600_000;
 const day = 24 * hour;
 const budget = 4_000;
@@ -29,6 +30,7 @@ export type Session = Link & {
 };
 
 export type Row = Tokens & {
+  source: "opencode" | "grok";
   session: string;
   updated: number;
   created: number;
@@ -59,6 +61,7 @@ type Data = {
 };
 
 const columns = [
+  "source",
   "session",
   "updated",
   "created",
@@ -97,8 +100,7 @@ const schema = `
     PRIMARY KEY (created, position, id)
   ) WITHOUT ROWID;
   CREATE INDEX steps_session ON steps (session, id, updated, tool);
-  CREATE INDEX steps_open ON steps (completed) WHERE completed IS NULL OR ${late};
-  PRAGMA user_version = ${version};`;
+  CREATE INDEX steps_open ON steps (completed) WHERE completed IS NULL OR ${late};`;
 
 export class StepTableError extends Error {}
 export class Building extends StepTableError {}
@@ -109,6 +111,14 @@ function upgrade(table: Database) {
   if (previous > version)
     throw new StepTableError(`steps.db version ${previous} is newer than supported version ${version}`);
   if (previous === 0) table.run(schema);
+  if (previous < 2)
+    table.run(`
+    ALTER TABLE steps ADD COLUMN source TEXT NOT NULL DEFAULT 'opencode';
+    CREATE TABLE grok_files (session TEXT PRIMARY KEY, stamp TEXT NOT NULL) WITHOUT ROWID;
+    UPDATE steps SET coverage = 'unreported' WHERE provider = 'cursor' AND completed IS NOT NULL
+      AND input_tokens = 0 AND output_tokens = 0 AND reasoning_tokens = 0
+      AND cache_read_tokens = 0 AND cache_write_tokens = 0;
+    PRAGMA user_version = 2;`);
 }
 
 const links = `
@@ -129,9 +139,14 @@ const whole = (value: unknown) => (typeof value === "number" && Number.isSafeInt
 
 export const native = (provider: string) => provider === "agy" || provider === "gemini";
 
-function coverage(data: Data, usage: Counts, own: boolean) {
+function reported(provider: unknown, usage: Counts) {
   const counts = [usage.input, usage.output, usage.reasoning, usage.cache?.read, usage.cache?.write];
-  if (counts.some((v) => typeof v === "number" && Number.isFinite(v) && v >= 0)) return "reported";
+  if (provider === "cursor") return counts.some(amount);
+  return counts.some((v) => typeof v === "number" && Number.isFinite(v) && v >= 0);
+}
+
+function coverage(data: Data, usage: Counts, own: boolean) {
+  if (reported(data.model?.providerID, usage)) return "reported";
   if (own && data.finish === "tool-calls") return "deferred";
   if (data.time && !data.time.completed && !data.finish) return "deferred";
   if (own && !data.native?.usage && data.finish === "stop" && Number.isSafeInteger(data.time?.completed))
@@ -199,8 +214,10 @@ function writer(source: Database, table: Database, deadline: number) {
   );
   const byID = source.query<Listed, [string, boolean, string]>(listed("id = ?1 AND session_id = ?3"));
   const bySession = source.query<Listed, [string, boolean]>(listed("session_id = ?1"));
-  const known = table.query<Listed, [string]>("SELECT id, position, updated, tool FROM steps WHERE session = ?1");
-  const remove = table.query("DELETE FROM steps WHERE session = ?1 AND id = ?2");
+  const known = table.query<Listed, [string]>(
+    "SELECT id, position, updated, tool FROM steps WHERE source = 'opencode' AND session = ?1",
+  );
+  const remove = table.query("DELETE FROM steps WHERE source = 'opencode' AND session = ?1 AND id = ?2");
   const insert = table.query(
     `INSERT OR REPLACE INTO steps (${stored.join()}) VALUES (${stored.map((name) => `$${name}`).join()})`,
   );
@@ -208,7 +225,7 @@ function writer(source: Database, table: Database, deadline: number) {
     remove.run(session, step.id);
     const { created, data } = message.get(step.position)!;
     const parsed = parse(data);
-    if (parsed) insert.run({ ...step, ...parsed, session, created });
+    if (parsed) insert.run({ ...step, ...parsed, source: "opencode", session, created });
     return parsed !== undefined;
   }
   return {
@@ -240,7 +257,7 @@ function update({ source, table, sessions, now, deadline }: Run) {
   const { refresh, compare } = writer(source, table, deadline);
   const roots = new Set(sessions.filter(({ parent }) => parent === null).map(({ id }) => id));
   const open = table.query<{ id: string; session: string }, []>(
-    "SELECT id, session FROM steps WHERE completed IS NULL",
+    "SELECT id, session FROM steps WHERE source = 'opencode' AND completed IS NULL",
   );
   for (const { id, session } of open.all()) refresh(session, id, roots.has(session));
 
@@ -261,7 +278,7 @@ function update({ source, table, sessions, now, deadline }: Run) {
     else if (now - cursor.checked > day) overdue.push(session);
   }
   for (const id of cursors.keys()) {
-    table.query("DELETE FROM steps WHERE session = ?1").run(id);
+    table.query("DELETE FROM steps WHERE source = 'opencode' AND session = ?1").run(id);
     table.query("DELETE FROM sessions WHERE id = ?1").run(id);
   }
 
@@ -293,6 +310,7 @@ export function current<T>(file: string, steps: string, now: number, read: Read<
   const table = connect(steps);
   const run = table.transaction(() => {
     upgrade(table);
+    syncGrok(table);
     return opened(file, (source) => {
       source.run("BEGIN");
       try {
