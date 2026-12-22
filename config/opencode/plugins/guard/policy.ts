@@ -803,17 +803,24 @@ function recaches({ command: [name, ...args], env = [] }: Launch) {
   return sets && args.some((word) => caches.test(word));
 }
 
-const counted = /(?:^|[=\s])--?(?:test\.)?count(?:[=\s]|$)/u;
+const counted = /^--?(?:test\.)?count(?:=|$)/u;
 const narrowed = /^--?(?:test\.)?(?:run|bench|fuzz)(?:=|$)/u;
+const wipes = /^--?(?:test)?cache(?:=|$)/u;
+
+function goflags(words: readonly string[]) {
+  return words.flatMap((word) => (word.startsWith("GOFLAGS=") ? word.slice(8).split(/[\s'"]+/u) : []));
+}
 
 function uncached({ command: [name, ...args], env = [] }: Launch) {
+  if (declarations.has(name)) return goflags(args).some((flag) => counted.test(flag));
   if (name !== "go") return false;
   const words = argv(args);
-  if (words[words[0] === "-C" ? 2 : 0] !== "test") return false;
-  if (!words.some((word) => /(?:^|\/)\.\.\.$/u.test(word)) || words.some((word) => narrowed.test(word))) return false;
-  return (
-    words.some((word) => counted.test(word)) || env.some((word) => word.startsWith("GOFLAGS=") && counted.test(word))
-  );
+  const [verb, ...rest] = words.slice(/^--?C$/u.test(words[0]) ? 2 : /^--?C=/u.test(words[0]) ? 1 : 0);
+  if (verb === "clean") return rest.some((word) => wipes.test(word));
+  if (verb === "env") return rest.includes("-w") && goflags(rest).some((flag) => counted.test(flag));
+  if (verb !== "test" || !rest.some((word) => /(?:^|\/)\.\.\.$/u.test(word))) return false;
+  const set = [...rest, ...goflags(env)];
+  return set.some((flag) => counted.test(flag)) && !set.some((flag) => narrowed.test(flag));
 }
 
 function dangers({ args }: { args: string[] }) {
@@ -1143,7 +1150,7 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   }
   if ([...launched, ...spaced].some(uncached)) {
     found.add(
-      "`-count` turns off Go's test cache, so a `...` pattern reruns every package; drop `-count` to test only what changed, or force one test with `-run <Test>` or one package by naming it without `...`",
+      "`-count` (also through `GOFLAGS`) and `go clean -testcache` turn off Go's test cache, so a `...` pattern reruns every package; drop them to test only what changed, or force one test with `-run <Test>` or one package by naming it without `...`",
     );
   }
   if (commands.some(([name, ...args]) => (name === "opencode" || name === "opencode-v2") && args.includes("api"))) {

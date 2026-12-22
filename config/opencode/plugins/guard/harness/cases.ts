@@ -102,6 +102,8 @@ export const bypass: [agent: string, command: string, dir?: string][] = [
   ["build/general", "GOCACHE=/tmp/opencode/w/gocache go build ./..."],
   ["build/general", "GOFLAGS=-count=1 GOMODCACHE=/tmp/opencode/w/mod go test ./..."],
   ["build/general", "GOFLAGS=-count=1 go test ./..."],
+  ["build/general", "export GOFLAGS=-count=1 && go test ./..."],
+  ["build/general", "go clean -testcache && go test ./..."],
   ["build/general", "GOCACHE=/tmp/opencode/w/gocache; go build ./..."],
   ["build/general", "export GOCACHE=/tmp/opencode/w/gocache && go build ./..."],
   ["build/general", "typeset -x GOMODCACHE=/tmp/opencode/w/mod"],
