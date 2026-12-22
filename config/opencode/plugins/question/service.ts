@@ -2,6 +2,9 @@ import { Session } from "@opencode/schema/session";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { DateTime, Schema } from "effect";
 import { flat, plain } from "../mail/mail.ts";
+import { frozen } from "../sessions/hold.ts";
+import { inventory } from "../sessions/inventory.ts";
+import { parked } from "../sessions/park.ts";
 import { tag } from "../sessions/tags.ts";
 import type { Flow } from "../workflow/state.ts";
 import { deadlines } from "./calm.ts";
@@ -11,11 +14,13 @@ import {
   fits,
   order,
   previewRow,
+  releasing,
   row,
   type Decision,
   type Notice,
   type Question,
   type Refusal,
+  type Unpark,
 } from "./ledger.ts";
 import * as notice from "./notice.ts";
 import { caps, type Ask, type Row, type Scope } from "./rpc.ts";
@@ -26,6 +31,7 @@ export type Info = {
   readonly parentID?: string;
   readonly title?: string;
   readonly metadata?: Readonly<Record<string, unknown>>;
+  readonly revert?: unknown;
   readonly time: {
     readonly created?: DateTime.Utc | number;
     readonly busy?: DateTime.Utc | number;
@@ -49,6 +55,7 @@ export type Host = {
   readonly get: (sessionID: Session.ID) => Promise<Info | null>;
   readonly synthetic: (input: Synthetic) => Promise<void>;
   readonly workflow?: (sessionID: Session.ID) => Promise<Flow | null | undefined>;
+  readonly unpark: (input: { sessionID: string; parkedAt: number }) => Promise<"released" | "held" | "refused">;
 };
 
 type Fail = (what: string, error: unknown) => void;
@@ -57,6 +64,7 @@ export type Call = { readonly sessionID: string; readonly messageID: string; rea
 
 export const DAY = 24 * 60 * 60_000;
 const kept = 7 * DAY;
+const attempts = 5;
 
 const millis = (value: DateTime.Utc | number | undefined) =>
   value === undefined ? undefined : typeof value === "number" ? value : DateTime.toEpochMillis(value);
@@ -102,6 +110,22 @@ const labeler =
     const found = infos.get(id);
     return `session "${found ? sessionLabel(found) : id}" (${id})`;
   };
+
+const shortest = 16;
+
+function announce(text: string, choice: string, title: string, held: boolean) {
+  const lead = `${text.trimEnd()}\n“${choice}” unparks `;
+  const end = held ? ", which stays held until you reply there." : ".";
+  const name = Array.from(title);
+  const room = caps.text - Array.from(lead + end).length;
+  const over = Math.min(name.length, shortest) - room;
+  if (over > 0)
+    throw new Error(
+      `questions: the line naming the session to unpark must fit in the ${caps.text}-character \`text\`; cut ${over} characters from \`text\``,
+    );
+  const shown = name.length > room ? `${name.slice(0, room - 1).join("")}…` : title;
+  return lead + shown + end;
+}
 
 const outbox = (to: string, text: { readonly text: string; readonly description: string }) =>
   ({ id: SessionMessage.ID.create(), to, ...text, delivered: false }) as const;
@@ -186,7 +210,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     const by = question.settled?.by ?? "user";
     if (by === question.asker) return [];
     const via = question.settled?.via;
-    const names = labeler(await sessions([by]));
+    const names = labeler(await sessions([by, ...(question.unpark ? [question.unpark.session] : [])]));
     const state = question.state === "open" ? "reopened" : question.state;
     const text =
       state === "answered"
@@ -253,7 +277,13 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
       if (!current?.parent || !item || item.forwarded || item.state !== current.state || item.by === current.parent)
         return;
       const told = {
-        ...outbox(current.parent, notice.forwarded(current, labeler(await sessions([current.asker, item.by])))),
+        ...outbox(
+          current.parent,
+          notice.forwarded(
+            current,
+            labeler(await sessions([current.asker, item.by, ...(current.unpark ? [current.unpark.session] : [])])),
+          ),
+        ),
         state: item.state,
         by: item.by,
         ...(item.via ? { via: item.via } : {}),
@@ -266,13 +296,59 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     if (next) await deliver(next.id);
   };
 
+  const standing = async ({ session, at }: Unpark): Promise<Unpark["outcome"]> => {
+    const found = await find(session);
+    if (!found || !inventory(file).roots.has(session)) return "gone";
+    const park = parked(found.metadata);
+    if (!park) return "ended";
+    if (park.at !== at) return "replaced";
+    return found.revert ? "undo" : "failed";
+  };
+
+  const attempt = async (target: Unpark, pauses = [500, 1_000, 2_000, 4_000, 8_000, 16_000]) => {
+    try {
+      return await host.unpark({ sessionID: target.session, parkedAt: target.at });
+    } catch (error) {
+      const [pause, ...rest] = pauses;
+      if (pause === undefined) {
+        fail(`unpark ${target.session}`, error);
+        return;
+      }
+      await Bun.sleep(pause);
+      return attempt(target, rest);
+    }
+  };
+
+  const release = (id: string) =>
+    serial(`release:${id}`, async () => {
+      const question = await book.load(id);
+      if (!question?.unpark || !releasing(question)) return;
+      const { unpark } = question;
+      const result = await attempt(unpark);
+      const tries = (unpark.tries ?? 0) + 1;
+      if (!result && tries < attempts) return save(id, { ...unpark, tries });
+      const outcome = result && result !== "refused" ? result : await standing(unpark);
+      await save(id, { ...unpark, outcome });
+      await deliver(id);
+    });
+
+  const save = (id: string, unpark: Unpark) =>
+    serial(id, async () => {
+      const current = await book.load(id);
+      if (!current || !releasing(current)) return;
+      const next = { ...current, unpark };
+      await book.save(unpark.outcome ? { ...next, notices: [...next.notices, ...(await plan(next))] } : next);
+    });
+
   const after = (next: Question) => {
     void emit(next).catch((error: unknown) => fail("emit changed", error));
-    void deliver(next.id).catch((error: unknown) => fail(`deliver ${next.id}`, error));
+    if (releasing(next)) void release(next.id).catch((error: unknown) => fail(`release ${next.id}`, error));
+    else void deliver(next.id).catch((error: unknown) => fail(`deliver ${next.id}`, error));
   };
 
   const commit = async (decided: Question) => {
-    const next = { ...decided, notices: [...decided.notices, ...(await plan(decided))] };
+    const told = releasing(decided) ? [] : await plan(decided);
+    const next = { ...decided, notices: [...decided.notices, ...told] };
     await book.save(next);
     after(next);
     return next;
@@ -297,6 +373,25 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
       return { next: await commit(next), changed: true, row: shown };
     });
 
+  const target = async (item: Ask, root: string) => {
+    if (!item.unpark) return { item };
+    const { choice, session } = item.unpark;
+    const found = inventory(file).roots.has(session) ? await find(session) : null;
+    if (!found) throw new Error(`questions: ${session} isn't an open top-level session you can see`);
+    const park = parked(found.metadata);
+    if (!park) throw new Error(`questions: ${session} isn't parked, so leave out \`unpark\``);
+    if (session === root)
+      throw new Error(
+        "questions: `unpark` can't name your own root session; Cullyn's own message there or /unpark there ends that park",
+      );
+    if (found.revert)
+      throw new Error(
+        `questions: ${session} has a staged undo, so a pick can't unpark it; Cullyn's own message there ends that park`,
+      );
+    const text = announce(item.text, choice, cleanTitle(sessionLabel(found), session), frozen(file, found));
+    return { item: { ...item, text }, unpark: { choice, session, at: park.at } };
+  };
+
   const ask = async (asks: readonly Ask[], call: Call) => {
     const chain = await lineage(call.sessionID);
     const asker = { id: call.sessionID, parent: chain[1], root: chain.at(-1) ?? call.sessionID };
@@ -318,7 +413,8 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     const callInfo = snap
       ? { messageID: call.messageID, callID: call.id, flow: snap }
       : { messageID: call.messageID, callID: call.id };
-    const made = asks.map((item) => create(item, asker, callInfo));
+    const targets = await Promise.all(asks.map((item) => target(item, asker.root)));
+    const made = targets.map(({ item, unpark }) => create(item, asker, callInfo, unpark));
     const [first, ...rest] = made;
     const told = asker.parent
       ? [
@@ -395,6 +491,8 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
         if ((question.state !== "open" || !live.has(question.id)) && age > kept) {
           await serial(question.id, () => book.remove(question.id));
           await drop(question.id);
+        } else if (releasing(question)) {
+          await release(question.id);
         } else if (live.has(question.id) && question.notices.some((item) => !item.delivered)) {
           await deliver(question.id);
         }

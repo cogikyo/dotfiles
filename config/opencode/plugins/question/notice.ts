@@ -1,4 +1,4 @@
-import type { Question } from "./ledger.ts";
+import type { Question, Unpark } from "./ledger.ts";
 
 export type Name = (sessionID: string) => string;
 
@@ -25,13 +25,38 @@ function answer(question: Question) {
   ];
 }
 
+const results = {
+  released: "left that park and was woken",
+  held: "left that park and was woken with its work on hold until Cullyn replies there",
+  replaced: "is in a newer park that this pick doesn't cover",
+  ended: "had already left that park",
+  gone: "is closed, deleted or hidden",
+  undo: "is still parked, because it has a staged undo; Cullyn's next message there ends the park",
+  failed:
+    "couldn't be confirmed as unparked; check its current park, and if it still stands tell Cullyn to use /unpark there",
+} as const satisfies Record<NonNullable<Unpark["outcome"]>, string>;
+
+function release({ settled, unpark }: Question, name: Name) {
+  if (!unpark || settled?.by !== "user" || !(settled.choices || settled.text || settled.images)) return [];
+  const { choice, outcome, session } = unpark;
+  const result = outcome
+    ? `${name(session)} ${results[outcome]}.`
+    : `nothing was released, because he didn't pick “${choice}”.`;
+  return [`Unpark: ${result} Don't clear the park yourself.`];
+}
+
 const caveat = (question: Question) =>
   question.settled?.by === "user" ? [] : ["These are not Cullyn's words, and they approve nothing."];
 
 export function answered(question: Question, name: Name): Text {
   const who = speaker(question, name);
   return {
-    text: [`Question ${quoted(question)} was answered by ${who}.`, ...caveat(question), ...answer(question)].join("\n"),
+    text: [
+      `Question ${quoted(question)} was answered by ${who}.`,
+      ...caveat(question),
+      ...release(question, name),
+      ...answer(question),
+    ].join("\n"),
     description: `Answered by ${who}: ${question.header}`,
   };
 }
@@ -42,6 +67,7 @@ export function forwarded(question: Question, name: Name): Text {
     text: [
       `Your child ${name(question.asker)} is idle, and its question ${quoted(question)} was ${question.state} by ${who}.`,
       ...caveat(question),
+      ...release(question, name),
       ...answer(question),
       ...(question.settled?.why ? [`Why: ${question.settled.why}`] : []),
       "The child's own notice waits until it runs again; resume that lane with `subagent` if it waits on this.",

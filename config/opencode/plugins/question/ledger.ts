@@ -37,6 +37,15 @@ const Settled = Schema.Struct({
 });
 type Settled = typeof Settled.Type;
 
+const Unpark = Schema.Struct({
+  choice: Schema.String,
+  session: Schema.String,
+  at: Schema.Number,
+  tries: Schema.optionalKey(Schema.Int),
+  outcome: Schema.optionalKey(Schema.Literals(["released", "held", "replaced", "ended", "gone", "undo", "failed"])),
+});
+export type Unpark = typeof Unpark.Type;
+
 export const Question = Schema.Struct({
   id: Schema.String,
   asker: Schema.String,
@@ -58,6 +67,7 @@ export const Question = Schema.Struct({
   check: Schema.optionalKey(Check),
   reraises: Schema.optionalKey(Schema.String),
   terminal: Schema.optionalKey(Terminal),
+  unpark: Schema.optionalKey(Unpark),
   state: State,
   settled: Schema.optionalKey(Settled),
   reopened: Schema.optionalKey(Schema.Number),
@@ -81,7 +91,12 @@ export type Decision = { readonly next: Question; readonly changed: boolean } | 
 
 export const mint = () => `qst_${SessionMessage.ID.create().slice(4)}`;
 
-export function create(ask: Ask, asker: { id: string; parent?: string; root: string }, call: Question["call"]) {
+export function create(
+  ask: Ask,
+  asker: { id: string; parent?: string; root: string },
+  call: Question["call"],
+  unpark?: Unpark,
+) {
   const held = ask.check !== undefined;
   const approval = held || (ask.approval ?? false);
   const { flow, ...meta } = call;
@@ -101,10 +116,18 @@ export function create(ask: Ask, asker: { id: string; parent?: string; root: str
     approval,
     ...(ask.check ? { check: ask.check } : {}),
     ...(ask.reraises ? { reraises: ask.reraises } : {}),
+    ...(unpark ? { unpark } : {}),
     state: "open",
     notices: [],
   } satisfies Question;
 }
+
+export const releasing = ({ state, settled, unpark }: Question) =>
+  unpark !== undefined &&
+  unpark.outcome === undefined &&
+  state === "answered" &&
+  settled?.by === "user" &&
+  !!settled.choices?.includes(unpark.choice);
 
 const user = (actor: Actor): actor is Extract<Actor, { by: "user" }> => actor.by === "user";
 
@@ -169,7 +192,7 @@ export function reopen(question: Question): Decision {
 }
 
 export function row(question: Question, title: string, idle?: "idle" | "blocking"): Row {
-  const { call: _call, notices: _notices, settled, ...rest } = question;
+  const { call: _call, notices: _notices, unpark: _unpark, settled, ...rest } = question;
   if (!settled) {
     const waiting = question.state === "open" && idle !== undefined;
     return { ...rest, title, wait: question.wait || waiting, blocking: waiting && idle === "blocking" };

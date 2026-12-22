@@ -232,6 +232,20 @@ On Lab, **Reply → Send** with text or images and no pick records a custom answ
 In the TUI, required cards take replies directly in the composer. Use **Reply** for an optional card.
 Leave screenshot choices out of verdicts.
 
+To let Cullyn's pick restart a parked session, add `unpark: { choice, session }` to a card with `approval: true` and no `multiple`.
+`choice` is one option's exact label and `session` is a parked, open top-level session outside the asker's own tree, in any directory, that agents can see.
+The plugin records that session's current `park.at` and adds a line to `text` naming the choice and the session, and whether work stays held.
+It shortens only the session title to keep `text` within 500 code points, and refuses the ask if that is not enough.
+It also refuses the asker's own root and a session with a staged undo. Cullyn's own message there ends either park, and `/unpark` works in the asker's root.
+
+Only Cullyn's pick of `choice`, from the desk or the phone, releases the park.
+Another option, a custom answer, a dismissal, a session's answer or a park that changed since the ask releases nothing.
+The plugin saves the answer first, then calls [`sessions.unpark`](#parking) and holds the asker's notice until it knows the outcome.
+If the call fails, it retries for about 30 seconds, then on each one-minute sweep, for up to five rounds.
+The saved card carries the pending release through a restart.
+A refusal, such as an undo staged since the ask, is final and skips the retries.
+The notice's `Unpark:` line gives the outcome and tells the asker not to clear the park.
+
 Answers arrive as notices. First answer wins.
 A parent can `answer` a child's ordinary card by ID with `choices` or `text`.
 Sessions cannot answer their own cards or approvals, and a session's answer grants no approval.

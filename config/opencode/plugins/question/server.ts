@@ -21,12 +21,13 @@ import { handoff } from "../sessions/handoff.ts";
 import { frozen } from "../sessions/hold.ts";
 import { writeMark } from "../sessions/marks.ts";
 import { recover, standsBy } from "../sessions/roles.ts";
+import { api as sessions, refusal } from "../sessions/rpc.ts";
 import { fact, type Lane } from "../workflow/progress.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import type { Flow } from "../workflow/state.ts";
 import { asked } from "./asked.ts";
 import { exempt, marker, review, type Turn } from "./check.ts";
-import { Question } from "./ledger.ts";
+import { Question, releasing } from "./ledger.ts";
 import { api } from "./rpc.ts";
 import { service, type Host, type Service } from "./service.ts";
 import { claim } from "./store.ts";
@@ -257,11 +258,20 @@ function hostFor(ctx: Plugin.Context, run: <A, E>(effect: Effect.Effect<A, E>) =
           Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined))),
         ),
       ),
+    unpark: (input) =>
+      run(
+        Effect.suspend(() => ctx.rpc(sessions).unpark(input)).pipe(
+          Effect.map(({ held }) => (held ? ("held" as const) : ("released" as const))),
+          Effect.catchIf(refusal, () => Effect.succeed("refused" as const)),
+        ),
+      ),
   };
 }
 
 const waiting = (question: Question) =>
-  question.state === "open" || question.notices.some((notice) => notice.to === question.asker && !notice.delivered);
+  question.state === "open" ||
+  releasing(question) ||
+  question.notices.some((notice) => notice.to === question.asker && !notice.delivered);
 
 const progress = (ctx: Plugin.Context, flow?: Flow) =>
   Effect.gen(function* () {

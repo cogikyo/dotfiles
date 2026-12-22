@@ -192,7 +192,8 @@ function reply(message: Notice, id: string, item: Card): Form | undefined {
   const caveat = message.metadata?.by === "user" ? "" : "These are not Cullyn's words, and they approve nothing.\n";
   const prefix = `Question ${id} ("${item.header}") was answered by ${who}.\n${caveat}`;
   if (!message.text.startsWith(prefix)) return;
-  const given = readAnswer(message.text.slice(prefix.length), id, item);
+  const body = message.text.slice(prefix.length);
+  const given = readAnswer(item.unpark ? body.replace(/^Unpark: [^\n]+\n/, "") : body, id, item);
   if (!given) return;
   const options = (item.options ?? []).map(({ label, description, recommended: star }) => ({
     label,

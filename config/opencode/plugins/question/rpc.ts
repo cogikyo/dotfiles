@@ -69,6 +69,11 @@ export const Terminal = Schema.Struct({
 });
 export type Terminal = typeof Terminal.Type;
 
+const Unpark = Schema.Struct({
+  choice: Line(caps.label),
+  session: Schema.String.check(Schema.isPattern(/^ses_[A-Za-z0-9_]+$/u, { expected: "a session ID such as ses_…" })),
+});
+
 export const Ask = Schema.Struct({
   header: Line(caps.header),
   text: Prose(caps.text),
@@ -79,6 +84,7 @@ export const Ask = Schema.Struct({
   approval: Schema.optionalKey(Schema.Boolean),
   check: Schema.optionalKey(Check),
   reraises: Schema.optionalKey(QuestionID),
+  unpark: Schema.optionalKey(Unpark),
 }).check(
   Schema.makeFilter(
     ({ options = [] }) => new Set(options.map(({ label }) => label)).size === options.length || "option labels repeat",

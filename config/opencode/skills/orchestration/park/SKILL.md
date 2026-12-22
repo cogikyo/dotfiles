@@ -221,6 +221,13 @@ Do not send wake mail on retraction.
 For a closed, missing or unreachable blocker, or a legacy link without `request`, verify the exact result independently.
 Only the parked root, an assigned Owner, PM or Maintainer, or a session acting on Cullyn’s current explicit request may clear it with the same fields.
 
+To ask Cullyn whether to restart a parked session outside your own tree, use `questions` with `approval: true` and `unpark: { choice, session }`.
+Set `choice` to the exact label of the option that restarts it and `session` to its root ID.
+His pick releases the park even while its blocker is open, so never clear it or send wake mail yourself.
+Read the `Unpark:` line in the answer notice for the result.
+For your own root, Cullyn can message it or run `/unpark` there.
+A session with a staged undo needs his message there.
+
 On release, check the newest input, supporting evidence, standing notes, mail and remaining holds.
 Follow checkpoint recovery only now. A park request in the checkpoint is history; do not replay it.
 Resume only an approved, unchanged `next` with `resume: true`.

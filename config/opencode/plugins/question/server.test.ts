@@ -11,6 +11,8 @@ import { Goal } from "@opencode/schema/goal";
 import { DateTime, Cause, Effect, Exit, Logger, Schema, Scope, Stream } from "effect";
 import { api as drive } from "../drive/rpc.ts";
 import { propose } from "../sessions/roles.ts";
+import { api as sessions } from "../sessions/rpc.ts";
+import parking from "../sessions/server.ts";
 import { link, start, type Flow } from "../workflow/state.ts";
 import { asked } from "./asked.ts";
 import { marker, type Turn } from "./check.ts";
@@ -113,7 +115,7 @@ function database(name: string, tables = true) {
   );
   if (tables) {
     db.exec(`
-      CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, directory TEXT, workspace_id TEXT,
+      CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, fork_session_id TEXT, title TEXT, directory TEXT, workspace_id TEXT,
         time_suspended INTEGER, time_busy INTEGER, time_idle INTEGER, time_archived INTEGER, revert TEXT, metadata TEXT);
       CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, seq INTEGER, type TEXT, data TEXT);
       CREATE TABLE event_sequence (aggregate_id TEXT PRIMARY KEY, seq INTEGER);
@@ -121,6 +123,7 @@ function database(name: string, tables = true) {
       CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, call_id TEXT, data TEXT);
       CREATE TABLE session_inbox (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, payload TEXT, delivery TEXT,
         wake_on_restart INTEGER, enqueued_seq INTEGER, time_created INTEGER);
+      CREATE TABLE automation (id TEXT, session_id TEXT, name TEXT, status TEXT, next_due_at INTEGER, action TEXT);
     `);
     db.run("INSERT INTO session_v2 (id, title, directory) VALUES (?, 'Release Work', ?)", [sessionID, dir]);
   }
@@ -143,6 +146,8 @@ function host(name: string, tables = true) {
     metadata: {} as Record<string, unknown>,
     drive: { root: sessionID, on: false } as { root: string; on: boolean } | undefined,
     reads: [] as string[],
+    peers: new Map<string, { location: { directory: string }; title: string; metadata: Record<string, unknown> }>(),
+    unpark: (_input: unknown): Effect.Effect<unknown, unknown> => Effect.die("sessions is not loaded"),
     goal: null as { status: string; updatedAt: number } | null,
     flow: undefined as Flow | undefined,
     ask: (_input: unknown, _context: unknown): Effect.Effect<{ content: unknown; metadata?: unknown }, unknown> =>
@@ -208,6 +213,7 @@ async function load(world: World, module: { readonly default: typeof plugin } = 
               return world.drive ? Effect.succeed(world.drive) : Effect.fail(new Error("Drive unavailable"));
             },
           };
+        if (definition.id === sessions.id) return { unpark: world.unpark };
         return { state: () => Effect.succeed({ flow: world.flow }) };
       },
       {
@@ -249,6 +255,7 @@ async function load(world: World, module: { readonly default: typeof plugin } = 
             ...(target !== sessionID && { idle: DateTime.makeUnsafe(Date.now()) }),
             ...(world.archived && { archived: DateTime.makeUnsafe(Date.now()) }),
           },
+          ...world.peers.get(target),
         })),
       context: () =>
         world.broken ? Effect.fail(new Error("context unavailable")) : Effect.sync(() => [...world.messages]),
@@ -307,12 +314,12 @@ async function load(world: World, module: { readonly default: typeof plugin } = 
       return exit.value;
     },
     askExit,
-    askLedger: (messageID: string) =>
+    askLedger: (messageID: string, extra: object = {}) =>
       run(
         tools
           .get("questions")!
           .execute(
-            { ask: [{ header: "Push", text: "Push it?", context: "Built and checked." }] },
+            { ask: [{ header: "Push", text: "Push it?", context: "Built and checked.", ...extra }] },
             { sessionID, messageID, id: `call_${++seq}` },
           ),
       ),
@@ -656,6 +663,61 @@ describe("ledger", () => {
     expect(lost.length + (toolWon ? 0 : 1)).toBe(2);
     await world.notified.promise;
   });
+});
+
+test("his pick on an approval card releases a session blocked on an open session in another directory", async () => {
+  const world = host("unpark");
+  const [target, blocker] = ["ses_target", "ses_blocker"];
+  const location = { directory: "/elsewhere" };
+  const wake = { kind: "blocked", on: blocker, condition: "previews are private" };
+  const park = { why: "Private previews", next: "Build the list", wake, resume: true, at: 1_000, by: target };
+  world.peers.set(target, { location, title: "Session Previews", metadata: { park } });
+  world.peers.set(blocker, { location, title: "Preview Hosting", metadata: {} });
+  for (const [peer, { title, metadata }] of world.peers)
+    world.db.run("INSERT INTO session_v2 (id, title, directory, metadata) VALUES (?, ?, ?, ?)", [
+      peer,
+      title,
+      location.directory,
+      JSON.stringify(metadata),
+    ]);
+  const woken: Note[] = [];
+  let handlers: Record<string, (input: unknown, context: unknown) => Promise<unknown>> = {};
+  process.env.OPENCODE_DB = world.file;
+  const peer = (sessionID: string) => ({ id: sessionID, time: {}, ...world.peers.get(sessionID)! });
+  const close = await Effect.runPromise(
+    Effect.promise(async () =>
+      parking.setup({
+        app: { channel: "test" },
+        location: { directory: dir, project: { id: "project" } },
+        rpc: { register: async (_api: unknown, found: typeof handlers) => void (handlers = found) },
+        experimental: { automation: {} },
+        tool: { transform: async () => {} },
+        event: { async *subscribe() {} },
+        session: {
+          hook: async () => {},
+          get: async ({ sessionID }: { sessionID: string }) => peer(sessionID),
+          update: async ({ sessionID, metadata }: { sessionID: string; metadata: Record<string, unknown> }) =>
+            void world.peers.set(sessionID, { ...peer(sessionID), metadata }),
+          synthetic: async (note: Note) => void woken.push(note),
+        },
+      } as never),
+    ),
+  );
+  world.unpark = (input) => Effect.promise(() => handlers.unpark!(input, {}));
+  const instance = await load(world);
+  const options = [{ label: "Restart it" }, { label: "Leave it parked" }];
+  const { content } = await instance.askLedger(id(), {
+    approval: true,
+    options,
+    unpark: { choice: "Restart it", session: target },
+  });
+  const question = /qst_\w+/.exec(String(content))?.[0];
+  await instance.rpc("answer", { id: question!, session: sessionID, choices: ["Restart it"], via: "tui" });
+  await world.notified.promise;
+  await close?.();
+  expect(world.peers.get(target)?.metadata.park).toBeUndefined();
+  expect(woken).toMatchObject([{ sessionID: target, resume: true }]);
+  expect(world.notes).toHaveLength(1);
 });
 
 describe("questions tool", () => {
