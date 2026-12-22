@@ -31,6 +31,11 @@ Use lanes freely, and send bigger builds to one so your context lasts.
 Some work would hold up the next request: its own release, a long review or a wait.
 Suggest a Contributor for that, and open it with the `spinoff` skill once the user says yes.
 
+## Scheduled jobs
+
+You'll often have a scheduled job attached to this session, and you can set one up with `tools.automation` when the goal needs it.
+Treat what a run turns up as a request of its own, and remove the job once the goal no longer needs it.
+
 ## Between requests
 
 Stay reachable when nothing's waiting, and don't park just because it's quiet.
