@@ -311,20 +311,8 @@ Active jobs, running lanes or pending input in the session tree block the offer.
 At idle, `done/server.ts` rechecks eligibility and the completed call's `handoff: "done"` before opening the form below the reply.
 The form carries `metadata.kind: "done"` and the tool reference so the phone bridge can verify the offer before marking it for Lab.
 
-A session's commits count as landed when the target branch contains them or already holds their changes.
-For any other tip, `done/edits.ts` checks every commit the target lacks.
-It pairs each one with the commit on the target's first-parent line that has the same author, author time and message.
-A match that only a merged side branch contains does not count, since the merge may have dropped its work.
-No match, several matches or a merge commit blocks the offer.
-A commit replaced by a recorded amend or rebase step is skipped because its replacement is checked.
-Commits beneath it are still checked.
-
-Done then compares what each pair changed, file by file.
-Every added or removed line, file mode, creation, deletion and binary file must survive; extra landed changes are fine.
-Only `*_templ.go` and `*.min.css` are ignored.
-If anything else is missing, Done refuses the call once per pair and shows Collab the missing lines.
-The next call accepts the pairs it showed.
-A server restart forgets them.
+Done doesn't check whether work was committed, landed, pushed or deployed.
+Collab settles that under **Finishing** before offering.
 
 The TUI highlights the recommendation.
 Use the numbered choices, Enter to confirm the highlight or Esc to dismiss.
@@ -361,7 +349,8 @@ An eligible call without proof queues an ordinary offer and inherits no flags fr
 
 Done, Research, Retro and Archive close without another turn in the source session.
 Done rechecks the session and active work before tagging, preserves existing flags, then turns off Drive and closes eligible successful direct lanes.
-The close has a 15-second timeout. Failure or interruption can leave the tag or part of the cleanup in place.
+Tagging and that housekeeping share a 15-second timeout. Failure or interruption can leave the tag or part of the housekeeping in place.
+Worktree cleanup runs last with its own 15 seconds, so it can't keep the session open.
 Close receipts use `resume: false` and can stay in the inbox. Check actual state before retrying.
 
 For **Finished → Retro** in the TUI or Lab, the server checks the source and `~/dotfiles` before closing.
@@ -377,6 +366,7 @@ If launch fails, the source stays closed. Check for a review session before star
 Automatic removal needs a witnessed worktree creation and commit chain, a clean exclusive checkout and a landed tip.
 `done/worktree.ts` checks the main checkout against its upstream when a remote exists and runs `landed.sh` before removal.
 It uses non-forced removal and deletes only the associated local branch.
+If a check fails, the close receipt names the checkout and the reason, and unlanded work stays in place.
 The plugin detaches an unchanged artifact binding without deleting the artifact.
 It leaves scratch and its processes to Collab under the [Cleanup rules](../skills/orchestration/done/SKILL.md#scratch).
 

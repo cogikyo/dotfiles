@@ -12,16 +12,13 @@ Follow **Finishing** in `COLLAB.md`. Only the user can choose to close.
 For code changes without a final comment pass, send `build/scribe` a comment-only audit of the changed hunks.
 Commit reviewed work and push under **Git**. Leave unrelated work alone.
 Send any outstanding knowledge-base facts under `cogikyo`.
-Active jobs, running lanes or pending input block the offer. Explain the blocker even on an explicit request.
-
-If Done says commits landed with changes missing, compare each original with its landed commit.
-Land any lost work first, then call `done` again.
-That call accepts the commits Done already named.
+Only active jobs, running lanes or pending input block the offer. Explain the blocker even on an explicit request.
+Done doesn't check delivery, so settle or name unlanded work yourself first.
 
 Skip resource checks when none are known.
 For worktrees outside automatic cleanup, follow `worktrees`' normal finished-task, ownership and removal rules before offering.
 Report unique paths or refusals and any unpushed commits.
-On a closing choice the plugin rechecks eligible worktrees and local branches before removal.
+After a closing choice the plugin removes eligible worktrees and local branches that pass a fresh check, and leaves the rest in place.
 It detaches an unchanged artifact binding without deleting the artifact.
 
 ## After a selection

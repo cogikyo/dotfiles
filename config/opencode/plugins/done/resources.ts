@@ -7,18 +7,7 @@ import { lstatSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { members, occupied } from "./state.ts";
-import {
-  advance,
-  Checkout,
-  committed,
-  creation,
-  generation,
-  inspect,
-  observe,
-  removable,
-  remove,
-  verifyCheckout,
-} from "./worktree.ts";
+import { advance, Checkout, committed, creation, generation, observe, remove } from "./worktree.ts";
 
 const tracked = Schema.is(Checkout);
 const Shell = Schema.Struct({ command: Schema.String, workdir: Schema.optionalKey(Schema.String) });
@@ -45,11 +34,7 @@ function present(dir: string) {
   return lstatSync(dir, { throwIfNoEntry: false }) !== undefined;
 }
 
-export const forget = Effect.fn("done.forget")(function* (
-  ctx: Plugin.Context,
-  root: string,
-  expected: Checkout | string,
-) {
+const forget = Effect.fn("done.forget")(function* (ctx: Plugin.Context, root: string, expected: Checkout | string) {
   const dir = typeof expected === "string" ? expected : expected.dir;
   if (!isDeepStrictEqual(expected, yield* ctx.storage.get(key(root, dir)))) return;
   yield* ctx.storage.remove(key(root, dir));
@@ -163,17 +148,16 @@ export const resources = Effect.fn("done.resources")(function* (
 ) {
   const prefix = `task/${root}/`;
   const candidates: Checkout[] = [];
-  const receipts: Checkout[] = [];
   const review = locations(tree);
   let after: string | undefined;
   do {
     const page = yield* ctx.storage.scan({ prefix, limit: 32, after });
     for (const { key: id, value } of page.entries) {
-      const dir = typeof value === "string" ? value : tracked(value) ? value.dir : undefined;
-      if (!dir || id !== key(root, dir)) continue;
-      if (tracked(value)) receipts.push(value);
+      if (typeof value !== "string" && !tracked(value)) continue;
+      const dir = typeof value === "string" ? value : value.dir;
+      if (id !== key(root, dir)) continue;
       if (!present(dir)) {
-        if (!tracked(value)) yield* forget(ctx, root, dir);
+        yield* forget(ctx, root, value);
         continue;
       }
       if (after || !eligible(value, review, candidates)) review.add(dir);
@@ -186,7 +170,11 @@ export const resources = Effect.fn("done.resources")(function* (
     notes.push(
       `No automatic removal for unverified worktrees or scratch: ${text([...review])}${review.size > 5 ? " and more" : ""}. Report what remains.`,
     );
-  return { candidates, receipts, notes };
+  if (candidates.length)
+    notes.push(
+      `Close will recheck and remove only clean, landed, exclusive worktrees and their local branches: ${text(candidates.map((tree) => tree.dir))}.`,
+    );
+  return { candidates, notes };
 });
 
 function eligible(value: unknown, review: Set<string>, candidates: Checkout[]): value is Checkout {
@@ -212,83 +200,22 @@ const exclusive = Effect.fn("done.exclusive")(function* (
   if (users.next || !claims.some(({ key: id, value }) => id === use(root, tree.dir) && value === stamp))
     return "shared or uncertain ownership";
   if (!isDeepStrictEqual(tree, yield* ctx.storage.get(key(root, tree.dir)))) return "ownership changed";
-  if (claims.length > 1) {
-    for (const claim of claims) {
-      if (claim.key === use(root, tree.dir)) continue;
-      const other = claim.key.split("/").at(-1)!;
-      if (claim.value !== stamp || (yield* ctx.storage.get(key(other, tree.dir))) !== tree.dir)
-        return "shared or uncertain ownership";
-    }
-    return "shared checkout";
-  }
+  if (claims.length > 1) return "shared checkout";
   if (occupied(file, tree.dir)) return "session in checkout";
-});
-
-type Scope = { ctx: Plugin.Context; file: string; session: Session.Info; confirmed?: boolean };
-
-const preflight = Effect.fn("done.preflight")(function* (
-  { ctx, file, session, confirmed }: Scope,
-  tree: Checkout,
-  automatic: boolean,
-) {
-  const manual = `Finish verified cleanup of ${tree.dir} and local branch ${tree.branch} first.`;
-  if (!present(`${tree.dir}/.git`)) return yield* Effect.fail(manual);
-  const stamp = yield* Effect.try({ try: () => generation(tree.dir), catch: () => manual });
-  const issue = yield* exclusive(ctx, file, session.id, { tree, stamp });
-  const shared = issue === "shared checkout" && confirmed;
-  if (issue && !shared) return yield* Effect.fail(`Check ${tree.dir} before cleanup: ${issue}.`);
-  if (!automatic && !shared) return yield* Effect.fail(manual);
-  yield* Effect.tryPromise({
-    try: (signal) => (shared ? verifyCheckout : removable)(inspect(signal), tree),
-    catch: () =>
-      `Check ${tree.dir} for changes and verify its branch, identity and cleanup eligibility before retrying.`,
-  });
-  return shared ? tree : undefined;
-});
-
-export const prepare = Effect.fn("done.prepare")(function* (
-  scope: Scope,
-  { candidates, notes }: { candidates: Checkout[]; notes: string[] },
-  outstanding: Checkout[],
-) {
-  const result = yield* Effect.forEach(
-    outstanding,
-    (tree) =>
-      preflight(
-        scope,
-        tree,
-        candidates.some((item) => item.dir === tree.dir),
-      ),
-    { concurrency: 2 },
-  ).pipe(
-    Effect.match({ onFailure: (reason) => reason, onSuccess: (items) => items.filter((item) => item !== undefined) }),
-  );
-  if (typeof result === "string") return { candidates, retained: [], blocked: result };
-  const automatic = candidates.filter((item) => !result.some((tree) => tree.dir === item.dir));
-  for (const tree of result) notes.push(`Keep shared checkout ${tree.dir} and local branch ${tree.branch}.`);
-  if (automatic.length)
-    notes.push(
-      `Close will recheck and remove only clean, landed, exclusive worktrees and their local branches: ${text(automatic.map((tree) => tree.dir))}.`,
-    );
-  return { candidates: automatic, retained: result };
 });
 
 export const cleanup = Effect.fn("done.cleanup")(function* (
   ctx: Plugin.Context,
   file: string,
   root: string,
-  work: {
-    candidates: Checkout[];
-    current: () => boolean;
-  },
+  { candidates, current, report }: { candidates: Checkout[]; current: () => boolean; report: string[] },
 ) {
-  const report: string[] = [];
-  for (const tree of work.candidates) {
+  for (const tree of candidates) {
     const guard = (stamp: string) =>
       Effect.gen(function* () {
         const issue = yield* exclusive(ctx, file, root, { tree, stamp });
         if (issue) throw new Error(issue);
-        if (!work.current() || members(file, root).some((member) => member.active)) throw new Error("session active");
+        if (!current() || members(file, root).some((member) => member.active)) throw new Error("session active");
       });
     const reason = yield* Effect.tryPromise({
       try: async (signal) => {
@@ -298,8 +225,11 @@ export const cleanup = Effect.fn("done.cleanup")(function* (
       catch: (error) =>
         error instanceof Error && !("cmd" in error) ? error.message.slice(0, 120) : "Git or landed.sh refused",
     }).pipe(Effect.match({ onFailure: (why) => why, onSuccess: () => undefined }));
-    if (reason) return { report, blocked: `Check ${tree.dir} and ${tree.branch}: ${reason}.` };
+    if (reason) {
+      report.push(`Check ${tree.dir} and local branch ${tree.branch}: ${reason}.`);
+      continue;
+    }
     report.push(`Removed ${tree.dir} and local branch ${tree.branch}.`);
+    yield* forget(ctx, root, tree);
   }
-  return { report };
 });
