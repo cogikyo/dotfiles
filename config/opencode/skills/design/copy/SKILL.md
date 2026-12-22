@@ -14,7 +14,9 @@ Work on **words**; load `hierarchy`, `color`, or `motion` when the approved scop
 - Give each string **one job** and say each idea once.
   - _Readers should not have to separate new information from repetition._
 - Prefer a better label, familiar icon, or layout over explanatory text.
-  - Familiar means recognized without hover; otherwise pair the icon with a word.
+  - On UI meant only for Cullyn, show **the icon alone and the number alone**.
+    - Add a word only where losing it would cause a real mistake.
+  - On UI meant for other people, even in a draft, pair an icon with a word unless they know it without hover.
 - Change a value's **form** before adding words around it.
   - Use position, a bar, an avatar, link styling, or a chip that is itself the control.
   - Keep exact numerals visible when the reader copies or compares them.

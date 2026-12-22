@@ -253,6 +253,8 @@ Keep design, decisions, Git, integration, and routine review synthesis here.
   - For retained coverage, name the exact case and cite its basis under Checks.
 - For **substantive visual work or review**, require `design` plus subskills, guides, and baseline.
   - Verify the child's session trace loaded the skill before accepting.
+- For UI meant only for Cullyn, brief **the icon alone and the number alone**, and never ask for labels.
+  - Allow a word only where losing it would cause a real mistake, and name that mistake.
 - Keep briefs bounded, and re-verify key conclusions against source after compaction.
 
 ## Workflows
