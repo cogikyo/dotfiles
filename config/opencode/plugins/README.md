@@ -307,7 +307,7 @@ After host updates, recheck wrapped forms publishing a location so the popup app
 Collab calls `done` after preparing the work under **Finishing** in `COLLAB.md`.
 The tool tells top-level Collab whether it queued a native **Finished** form or a close after Cleanup.
 It returns cleanup notes for the final reply.
-Active jobs, running lanes or pending input in the session tree block the offer.
+Active jobs, running lanes, compaction or pending input in the session tree block the offer.
 At idle, `done/server.ts` rechecks eligibility and the completed call's `handoff: "done"` before opening the form below the reply.
 The form carries `metadata.kind: "done"` and the tool reference so the phone bridge can verify the offer before marking it for Lab.
 
@@ -366,7 +366,7 @@ If launch fails, the source stays closed. Check for a review session before star
 Automatic removal needs a witnessed worktree creation and commit chain, a clean exclusive checkout and a landed tip.
 `done/worktree.ts` checks the main checkout against its upstream when a remote exists and runs `landed.sh` before removal.
 It uses non-forced removal and deletes only the associated local branch.
-If a check fails, the close receipt names the checkout and the reason, and unlanded work stays in place.
+If a check fails, the checkout stays in place and the close receipt gives the reason.
 The plugin detaches an unchanged artifact binding without deleting the artifact.
 It leaves scratch and its processes to Collab under the [Cleanup rules](../skills/orchestration/done/SKILL.md#scratch).
 

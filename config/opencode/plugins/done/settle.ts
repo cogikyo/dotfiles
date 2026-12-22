@@ -255,7 +255,7 @@ export const settle = Effect.fn("done.settle")(function* (run: Run, formID: Form
         const result = yield* retro(guarded);
         report[0] += ` ${result}`;
       }
-      yield* tidy(guarded, report);
+      if (current()) yield* tidy(guarded, report);
     }
   }
   if (!current()) return;

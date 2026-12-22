@@ -211,6 +211,10 @@ export const cleanup = Effect.fn("done.cleanup")(function* (
   { candidates, current, report }: { candidates: Checkout[]; current: () => boolean; report: string[] },
 ) {
   for (const tree of candidates) {
+    if (!present(tree.dir)) {
+      yield* forget(ctx, root, tree);
+      continue;
+    }
     const guard = (stamp: string) =>
       Effect.gen(function* () {
         const issue = yield* exclusive(ctx, file, root, { tree, stamp });
