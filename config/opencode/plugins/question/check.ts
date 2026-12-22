@@ -5,9 +5,9 @@ import { awaiting as publishing } from "../publish/server.ts";
 import { parkAlarm, parked, waitInput } from "../sessions/park.ts";
 import { tag } from "../sessions/tags.ts";
 import { awaiting as proposing } from "../workflow/consent.ts";
-import { parse, type Step } from "../workflow/parse.ts";
+import { parse } from "../workflow/parse.ts";
 import { phases, type Lane } from "../workflow/progress.ts";
-import { ready, type Flow } from "../workflow/state.ts";
+import { ready, versions, type Flow } from "../workflow/state.ts";
 
 export const marker = { source: "question", state: "check" } as const;
 
@@ -321,16 +321,18 @@ function repairCount(flow: Flow) {
   return Object.values(flow.rounds).reduce((sum, count) => sum + count, 0);
 }
 
-const wording = ({ headline, details }: Step) =>
-  [headline, ...details.map(({ kind, text }) => `${kind}: ${text}`)].join("\n");
+function stamps(steps: Parameters<typeof versions>[0]) {
+  return new Map([...versions(steps)].map(([n, version]) => [n, Bun.hash(JSON.stringify(version)).toString(36)]));
+}
 
 export function flowSnapshot(flow: Flow | null | undefined) {
   if (flow === undefined) return undefined;
   if (!flow) return { rev: 0, rounds: 0, steps: [] as number[] };
   const { steps } = parse(flow.source);
   const available = new Set(ready(flow, steps));
-  const asked = steps.filter(({ n, owner }) => owner.kind === "you" && available.has(n));
-  return { rev: flow.rev, rounds: repairCount(flow), steps: asked.map(({ n }) => n), asks: asked.map(wording) };
+  const asked = steps.filter(({ n, owner }) => owner.kind === "you" && available.has(n)).map(({ n }) => n);
+  const now = stamps(steps);
+  return { rev: flow.rev, rounds: repairCount(flow), steps: asked, asks: asked.map((n) => now.get(n)!) };
 }
 
 function matchAll(candidates: readonly number[], edges: ReadonlyMap<number, readonly number[]>): boolean {
@@ -358,7 +360,7 @@ function uncoveredDecisions(
   if (!decisions.length || !approvals.length) return decisions;
   const rev = flow?.rev ?? 0;
   const rounds = flow ? repairCount(flow) : 0;
-  const now = new Map(flow ? parse(flow.source).steps.map((step) => [step.n, wording(step)]) : []);
+  const now = stamps(flow ? parse(flow.source).steps : []);
   const eligible = ({ flow: asked }: LedgerQuestion, n: number) =>
     !asked ||
     ((asked.rounds ?? 0) === rounds &&
@@ -387,7 +389,7 @@ function current(info: Turn) {
   const turn = period.slice(Math.max(0, period.findLastIndex(fromUser)));
   const response = turn.slice(turn.findLastIndex(input) + 1);
   const reply = response.findLast((message) => message.type === "assistant");
-  if (!reply || reply.agent !== COLLAB || response.some(offered) || response.some(compacting)) return;
+  if (!reply || reply.agent !== COLLAB || response.some(offered)) return;
   const history = messages.slice(Math.max(0, messages.findLastIndex(fromUser)));
   const held = history.findLastIndex(hold);
   if (held >= 0 && !history.slice(held + 1).some((message) => input(message) && !checked(message))) return;
@@ -397,6 +399,7 @@ function current(info: Turn) {
     reply,
     held: held >= 0,
     deadline: wake === "deadline",
+    compacts: response.some(compacting),
   };
 }
 
@@ -405,7 +408,7 @@ export function review(info: Turn): Verdict {
   if (exempt(session)) return skip;
   const found = current(info);
   if (!found) return skip;
-  const { turn, reply, held, deadline } = found;
+  const { turn, reply, held, deadline, compacts } = found;
   const jobs = background.filter((job) => job.sessionID === sessionID);
   const deciding = jobs.some((job) => job.kind === "subagent" && job.agent === DECIDER);
   const open = info.ledger ?? [];
@@ -422,6 +425,7 @@ export function review(info: Turn): Verdict {
     ? approving(text, approvals.length > 0)
     : waiting(text, jobs.length || running ? optionalIDs : undefined);
   const decision = !held && !deciding && (steps.length > 0 || ask);
+  if (compacts && !decision) return skip;
   if (!unstarted.length && !returned.length && !decision) {
     if (jobs.length || running || wait) return skip;
     if (!deadline && (held || info.standby || (!turn.some(input) && turn.some(reminder)))) return skip;
@@ -431,7 +435,11 @@ export function review(info: Turn): Verdict {
     action: "nudge",
     messageID: reply.id,
     ...(steps.length && { steps }),
-    ...(unstarted.length && { ready: unstarted }),
-    ...(returned.length && { returned }),
+    ...(!compacts && unstarted.length && { ready: unstarted }),
+    ...(!compacts && returned.length && { returned }),
   };
+}
+
+export function stalled(messages: readonly Message[]) {
+  return messages.slice(messages.findLastIndex(input) + 1).some(compacting);
 }

@@ -10,7 +10,7 @@ import { members } from "../done/state.ts";
 import { api as focus } from "../focus/rpc.ts";
 import { deciding } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
-import { review } from "../question/check.ts";
+import { review, stalled } from "../question/check.ts";
 import { api as question } from "../question/rpc.ts";
 import { frozen } from "../sessions/hold.ts";
 import { parked } from "../sessions/park.ts";
@@ -25,6 +25,7 @@ import {
   CHILD,
   decodeRecord,
   description,
+  DROPPED,
   label,
   nudge,
   SUMMARY,
@@ -207,6 +208,16 @@ async function resume(state: State, sessionID: string, wake: Wake, since: number
   } finally {
     if (wakes.get(sessionID) === wake) wakes.delete(sessionID);
   }
+}
+
+async function revive(state: State, sessionID: string) {
+  const { ctx, file, primary } = state;
+  if (!(await primary(sessionID))) return;
+  await ctx.session.wait({ sessionID });
+  const [session, messages] = await Promise.all([ctx.session.get({ sessionID }), ctx.session.context({ sessionID })]);
+  if (session.outcome === "interrupted" || session.revert || parked(session.metadata) || frozen(file, session)) return;
+  if (!stalled(messages) || busy(state, sessionID) || deciding(undefined, sessionID)) return;
+  await ctx.session.synthetic({ sessionID, text: DROPPED, delivery: "queue" });
 }
 
 async function pendingQuestions(ctx: Context, sessionID: string) {
@@ -421,10 +432,13 @@ async function track(state: State, event: OpenCodeEvent) {
       pendingCompact.delete(sessionID);
       const wasOwned = owned.delete(sessionID);
       if (wasOwned) armed.add(sessionID);
-      if (typeof pending === "string" && wasOwned)
+      if (typeof pending !== "string" || !wasOwned) return;
+      const what = pending === "compact" ? "deferred compact" : "compact at workflow end";
+      const queueing = guard(what, conclude(state, sessionID, pending, event.created), false);
+      if (pending === "compact")
         void guard(
-          pending === "compact" ? "deferred compact" : "compact at workflow end",
-          conclude(state, sessionID, pending, event.created),
+          "follow up after a dropped compaction",
+          queueing.then((ran) => (ran ? undefined : revive(state, sessionID))),
         );
       return;
     }
@@ -492,6 +506,7 @@ async function act(state: State, event: OpenCodeEvent) {
     const id = event.data.inputID ?? compacting.get(sessionID)?.id;
     if (id && queued.get(sessionID)?.id === id) queued.delete(sessionID);
     compacting.delete(sessionID);
+    void guard("follow up after a failed compaction", revive(state, sessionID));
   }
 }
 

@@ -13,7 +13,7 @@ import { reconsider } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
 import { barred } from "../sessions/hold.ts";
 import { offer, vet } from "./offer.ts";
-import { children } from "./progress.ts";
+import { children, type Child } from "./progress.ts";
 import { flowKey, involvedAt, reviews, reviewStatus, unsettled } from "./review.ts";
 import { api, caps, Roots, type State } from "./rpc.ts";
 import {
@@ -124,6 +124,18 @@ function shared() {
   return (host[QUEUES] ??= new Map());
 }
 
+function relink(before: Flow, after: Flow, lanes: Readonly<Record<string, Child>>) {
+  const changed = new Set(after.diff?.changed.map(({ n }) => n));
+  const busy = Object.keys(lanes).filter((child) => lanes[child].lane === "running" && !(child in after.links));
+  if (busy.length)
+    throw new Error(
+      `Not changed. ${busy.map((child) => `${child} is running on step ${before.links[child]}`).join(", ")}. While a lane runs, keep its step's role, scope and lane name, keep its checklist items as they are, and add new ones at the end. Anything else has to wait until the lane returns.`,
+    );
+  return Object.fromEntries(
+    Object.entries(after.links).filter(([child, n]) => lanes[child]?.lane !== "idle" || !changed.has(n)),
+  );
+}
+
 function relinked(before: Flow | undefined, after: Flow) {
   const lost = Object.entries(before?.links ?? {}).filter(([child]) => !(child in after.links));
   const edited = Object.entries(after.links).filter(
@@ -133,7 +145,7 @@ function relinked(before: Flow | undefined, after: Flow) {
     lost.length &&
       `Unlinked, relaunch with \`step\` for a fresh checklist: ${lost.map(([child, n]) => `${child} (was step ${n})`).join(", ")}`,
     edited.length &&
-      `Still linked to a step that changed, so tell the lane what's new: ${edited.map(([child, n]) => `${child} (step ${n})`).join(", ")}`,
+      `Still linked to a step that changed, or that waits for changed work. Once nothing before it is open, tell the lane what's new: ${edited.map(([child, n]) => `${child} (step ${n})`).join(", ")}`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -340,8 +352,9 @@ export default Plugin.define({
             );
           const seats = workflow.seats.filter(({ n }) => !settled(next, n));
           await promise(seated(ctx, { ...workflow, seats }));
+          const links = relink(flow, next, await lanes(flow, { strict: true }));
           was = await finishing(top, flow, next);
-          const { approval: _, ...revised } = next;
+          const { approval: _, ...revised } = { ...next, links };
           const at = involved(flow) ? involvedAt(file, top, flow) : utc();
           return since({ ...revised, ...(flow.approval && { approval: flow.approval }) }, at);
         });

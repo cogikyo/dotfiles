@@ -1,7 +1,7 @@
 import { Schema, SchemaTransformation } from "effect";
 import { ladder } from "../compact/limits.ts";
 import { At } from "../focus/rpc.ts";
-import { ancestors, items, parse, topic, type Owner, type Step } from "./parse.ts";
+import { ancestors, items, parse, topic, type Step } from "./parse.ts";
 import { occupant, phases, symbols, type Child } from "./progress.ts";
 import { looks } from "./stake.ts";
 
@@ -102,39 +102,45 @@ export function start(prior: Flow | undefined, source: string): Flow {
   };
   if (!prior) return fresh;
   const old = steps(prior);
-  const pairs = match(old, next);
-  const renumber = new Map(pairs.map(({ from, to }) => [from.n, to.n]));
-  const relink = new Map(
-    pairs
-      .filter(({ from, keep, linked }) => linked && (keep || !prior.marks[from.n]))
-      .map(({ from, to }) => [from.n, to.n]),
-  );
-  const marks: Record<string, Mark> = {};
-  const ticks: Record<string, readonly number[]> = {};
-  const rounds: Record<string, number> = {};
-  for (const { from, to, keep, ticked } of pairs) {
-    const mark = prior.marks[from.n];
-    const held = ticked(prior.ticks[from.n] ?? []);
-    const used = prior.rounds[from.n];
-    if (keep && mark) marks[to.n] = mark;
-    if (held.length) ticks[to.n] = held;
-    if (used) rounds[to.n] = used;
-  }
-  const links = Object.fromEntries(
-    Object.entries(prior.links).flatMap(([child, n]) => (relink.has(n) ? [[child, relink.get(n)!]] : [])),
-  );
+  const [was, now] = [versions(old), versions(next)];
+  const pairs = match(old, next).map(({ from, to }) => {
+    const [before, after] = [was.get(from.n)!, now.get(to.n)!];
+    return { from, to, edited: before.own !== after.own, stale: before.upstream !== after.upstream };
+  });
+  const same = pairs.filter(({ from, edited, stale }) => prior.marks[from.n] && !edited && !stale);
+  const held = Object.fromEntries(same.map(({ from, to }) => [to.n, prior.marks[from.n]]));
+  const waiting = waits({ ...fresh, marks: held }, next);
+  const holds = ({ to }: Pair) => !checks(to) || held[to.n] === "skipped" || !waiting.get(to.n)!.length;
+  const marks = Object.fromEntries(same.filter(holds).map(({ to }) => [to.n, held[to.n]]));
+  const reset = ({ from, to }: Pair) => (marks[to.n] ? undefined : prior.marks[from.n]);
+  const going = pairs.filter((pair) => !reset(pair) && seat(pair.from) === seat(pair.to));
+  const ticks = going
+    .filter(({ stale }) => !stale)
+    .map(({ from, to }) => [to.n, carry(from, to, prior.ticks[from.n] ?? [])] as const);
+  const linked = new Map(going.filter(({ from, to }) => extended(from, to)).map(({ from, to }) => [from.n, to.n]));
   const diff: Diff = {
     from: prior.rev,
     added: next.filter((step) => !pairs.some((pair) => pair.to === step)).map(({ n }) => n),
     moved: pairs.filter(({ from, to }) => from.n !== to.n).map(({ from, to }) => ({ from: from.n, to: to.n })),
     changed: pairs
-      .filter(({ changed }) => changed)
-      .map(({ from, to, keep }) => marked({ n: to.n }, keep ? undefined : prior.marks[from.n])),
+      .filter((pair) => pair.edited || pair.stale || reset(pair))
+      .map((pair) => marked({ n: pair.to.n }, reset(pair))),
     dropped: old
-      .filter((step) => !renumber.has(step.n))
+      .filter((step) => !pairs.some((pair) => pair.from === step))
       .map(({ n, headline }) => marked({ n, headline }, prior.marks[n])),
   };
-  return { ...fresh, marks, ticks, rounds, links, diff };
+  return {
+    ...fresh,
+    marks,
+    ticks: Object.fromEntries(ticks.filter(([, held]) => held.length)),
+    rounds: Object.fromEntries(
+      pairs.flatMap(({ from, to }) => (prior.rounds[from.n] ? [[to.n, prior.rounds[from.n]]] : [])),
+    ),
+    links: Object.fromEntries(
+      Object.entries(prior.links).flatMap(([child, n]) => (linked.has(n) ? [[child, linked.get(n)!]] : [])),
+    ),
+    diff,
+  };
 }
 
 function running(prior: Flow, title: string) {
@@ -171,6 +177,15 @@ export function update(flow: Flow, change: Change): Flow {
     ["failed", fail],
   ] as const)
     for (const n of group) marks[n] = mark;
+  const waiting = waits({ ...flow, marks }, list);
+  const early = done.flatMap((n) => {
+    const open = waiting.get(n)!;
+    return open.length ? [`step ${n} waits on ${open.join(", ")}`] : [];
+  });
+  if (early.length)
+    throw new Error(
+      `Nothing marked: ${early.join("; ")}. Finish what comes first, or skip it if the work doesn't need it.`,
+    );
   const { gates, reopened } = reopen(list, { ...flow, marks }, repair);
   for (const gate of gates) rounds[gate] = (rounds[gate] ?? 0) + 1;
   for (const n of reopened) {
@@ -192,12 +207,14 @@ export function unlink(flow: Flow, child: string): Flow {
 }
 
 export function ready(flow: Flow, list: readonly Step[] = steps(flow)) {
-  return list.filter((step) => !flow.marks[step.n] && waits(flow, step).length === 0).map(({ n }) => n);
+  const waiting = waits(flow, list);
+  return list.filter(({ n }) => !flow.marks[n] && !waiting.get(n)!.length).map(({ n }) => n);
 }
 
 export function status(flow: Flow, lanes: Readonly<Record<string, Child>> = {}) {
   const list = steps(flow);
   const open = ready(flow, list);
+  const waiting = waits(flow, list);
   const held = (id: string) => lanes[id]?.lane;
   const phased = phases(flow, list, open, held);
   const { title, stake } = parse(flow.source);
@@ -206,12 +223,13 @@ export function status(flow: Flow, lanes: Readonly<Record<string, Child>> = {}) 
     const count = items(step).length;
     const phase = phased[step.n] ?? "waiting";
     const name = lanes[occupant(flow.links, step.n, phase, held) ?? ""]?.name;
-    const state = phase === "waiting" ? `waits on ${waits(flow, step).join(", ")}` : name ? `${phase}: ${name}` : phase;
+    const state =
+      phase === "waiting" ? `waits on ${waiting.get(step.n)!.join(", ")}` : name ? `${phase}: ${name}` : phase;
     const extra = [
       count ? `${flow.ticks[step.n]?.length ?? 0}/${count} items` : "",
       step.repair ? `repair ${flow.rounds[step.n] ?? 0}/${step.repair.max}` : "",
     ].filter(Boolean);
-    return `${symbols[phase]} ${step.n} ${who(step.owner)}: ${step.headline} [${state}]${extra.map((text) => ` ${text}`).join("")}`;
+    return `${symbols[phase]} ${step.n} ${who(step)}: ${step.headline} [${state}]${extra.map((text) => ` ${text}`).join("")}`;
   });
   const checklist = list
     .filter(({ n }) => open.includes(n))
@@ -259,9 +277,9 @@ export function entries({ added, moved, changed, dropped }: Diff) {
 export function describe(diff: Diff, source: string) {
   const lines = entries(diff);
   const reset = new Set(diff.changed.filter(({ mark }) => mark).map(({ n }) => n));
-  const [rerun, remark] = [true, false].map((judge) =>
+  const [rerun, remark] = [true, false].map((check) =>
     parse(source)
-      .steps.filter((step) => reset.has(step.n) && judges(step) === judge)
+      .steps.filter((step) => reset.has(step.n) && checks(step) === check)
       .map(({ n }) => n),
   );
   return [
@@ -272,17 +290,21 @@ export function describe(diff: Diff, source: string) {
   ].join("\n");
 }
 
-function who(owner: Owner) {
-  if (owner.kind !== "lane") return owner.kind;
-  return [`${owner.role}/${owner.scope}`, owner.lane].filter(Boolean).join(" ");
+export function place({ owner }: Step) {
+  return owner.kind === "lane" ? `${owner.role}/${owner.scope}` : owner.kind;
 }
 
-function identity({ owner }: Step) {
-  return owner.kind === "lane" ? JSON.stringify([owner.kind, owner.role, owner.scope]) : owner.kind;
+function who(step: Step) {
+  return [place(step), lane(step)].filter(Boolean).join(" ");
 }
 
 function lane({ owner }: Step) {
   return owner.kind === "lane" ? owner.lane : undefined;
+}
+
+function seat(step: Step) {
+  const { owner } = step;
+  return owner.kind === "lane" && !owner.lane ? `${place(step)} ${owner.model}#${owner.variant}` : who(step);
 }
 
 function phrases({ headline }: Step) {
@@ -291,7 +313,7 @@ function phrases({ headline }: Step) {
   return parts.map((part) => part.trim().toLowerCase()).filter(Boolean);
 }
 
-export function similar(a: Step, b: Step) {
+function similar(a: Step, b: Step) {
   const mine = phrases(a);
   return phrases(b).some((phrase) => mine.includes(phrase));
 }
@@ -300,82 +322,67 @@ export function judges({ owner }: Step) {
   return owner.kind === "lane" && (owner.role === "review" || owner.role === "verify");
 }
 
-function kin(from: Step, to: Step) {
-  const [a, b] = [lane(from), lane(to)];
-  return identity(from) === identity(to) && (a === undefined || b === undefined || a === b);
+export function checks(step: Step) {
+  return judges(step) || step.owner.kind === "gate" || step.owner.kind === "you";
 }
 
-export function match(old: readonly Step[], next: readonly Step[]) {
-  const pool = new Set(old);
-  const found = new Map<Step, Step>();
-  const pass = (fits: (from: Step, to: Step) => boolean, sole = true) => {
-    for (const to of next) {
-      if (found.has(to)) continue;
-      const fit = [...pool].filter((step) => fits(step, to));
-      const from = fit[0];
-      if (!from) continue;
-      if (sole && (fit.length > 1 || next.filter((step) => !found.has(step) && fits(from, step)).length > 1)) continue;
-      pool.delete(from);
-      found.set(to, from);
-    }
-  };
-  const lanes = (from: Step, to: Step) => lane(from) !== undefined && lane(from) === lane(to) && kin(from, to);
-  pass((from, to) => kin(from, to) && from.headline === to.headline, false);
-  pass((from, to) => lanes(from, to) && similar(from, to));
-  pass(lanes);
-  pass((from, to) => kin(from, to) && similar(from, to));
-  pass(kin);
-  const upstream = { old: ancestors(old), next: ancestors(next) };
-  const numbered = new Map(next.map((step) => [step.n, step]));
-  const decided = new Map<Step, boolean>();
-  const inputs = (step: Step, above: typeof upstream.old) =>
-    judges(step) ? [...above.get(step.n)!] : judged(step, above);
-  const kept = (to: Step): boolean => {
-    const known = decided.get(to);
-    if (known !== undefined) return known;
-    const from = found.get(to);
-    const keep =
-      !!from &&
-      sameSeat(from, to) &&
-      similar(from, to) &&
-      JSON.stringify(from.details) === JSON.stringify(to.details) &&
-      current(from, to);
-    decided.set(to, keep);
-    return keep;
-  };
-  const current = (from: Step, to: Step) => {
-    if (to.owner.kind !== "gate" && !judges(to)) return true;
-    const mine = inputs(from, upstream.old);
-    const theirs = inputs(to, upstream.next).map((n) => numbered.get(n)!);
-    return mine.length === theirs.length && theirs.every((step) => kept(step) && mine.includes(found.get(step)!.n));
-  };
-  return next.flatMap((to) => {
-    const from = found.get(to);
-    if (!from) return [];
-    const keep = kept(to);
-    const linked = sameSeat(from, to) && similar(from, to);
-    const ticked = (numbers: readonly number[]) => {
-      if (!linked || !current(from, to)) return [];
-      const done = new Set(items(from).flatMap(({ n, text }) => (numbers.includes(n) ? [text] : [])));
-      return items(to).flatMap(({ n, text }) => (done.has(text) ? [n] : []));
-    };
-    return [{ from, to, keep, linked, ticked, changed: !keep || from.headline !== to.headline }];
-  });
+function wording({ headline, details, owner }: Step) {
+  return JSON.stringify([headline, details, owner]);
 }
 
-function sameSeat(from: Step, to: Step) {
-  return (
-    from.owner.kind !== "lane" ||
-    (to.owner.kind === "lane" &&
-      from.owner.lane === to.owner.lane &&
-      from.owner.model === to.owner.model &&
-      from.owner.variant === to.owner.variant)
+export function versions(list: readonly Step[]) {
+  const before = ancestors(list);
+  return new Map(
+    list.map((step) => {
+      const upstream = checks(step) ? list.filter(({ n }) => before.get(step.n)!.has(n)) : [];
+      return [step.n, { own: wording(step), upstream: upstream.map(wording).toSorted().join("\n") }];
+    }),
   );
 }
 
-function judged({ n, after, repair }: Step, upstream: ReadonlyMap<number, ReadonlySet<number>>) {
-  const loop = [...(upstream.get(n) ?? [])].filter((step) => looped(upstream, repair?.to ?? [], step));
-  return [...new Set([...after, ...loop])];
+type Pair = { readonly from: Step; readonly to: Step };
+
+const signs: readonly ((from: Step, to: Step) => boolean)[] = [
+  (from, to) => wording(from) === wording(to),
+  (from, to) => lane(from) !== undefined && seat(from) === seat(to),
+  (from, to) => place(from) === place(to),
+  (from, to) => from.headline === to.headline,
+  similar,
+  (from, to) => from.n === to.n,
+];
+
+export function match(old: readonly Step[], next: readonly Step[]): Pair[] {
+  const ranked = old
+    .flatMap((from) => next.map((to) => ({ from, to, shared: signs.map((sign) => sign(from, to)) })))
+    .filter(({ shared }) => shared.filter(Boolean).length > 1)
+    .map(({ shared, ...pair }) => ({ ...pair, rank: shared.reduce((sum, sign) => sum * 2 + Number(sign), 0) }))
+    .toSorted((a, b) => b.rank - a.rank);
+  const heirs = new Map<Step, Step>();
+  const sources = new Map<Step, Step>();
+  for (const { from, to } of ranked) {
+    if (heirs.has(from) || sources.has(to)) continue;
+    heirs.set(from, to);
+    sources.set(to, from);
+  }
+  return next.flatMap((to) => {
+    const from = sources.get(to);
+    return from ? [{ from, to }] : [];
+  });
+}
+
+function extended(from: Step, to: Step) {
+  const now = items(to);
+  return items(from).every(({ text }, at) => now[at]?.text === text);
+}
+
+function carry(from: Step, to: Step, ticked: readonly number[]) {
+  const copies = (step: Step) =>
+    items(step).map(({ n, text }, at, all) => ({
+      n,
+      key: `${all.slice(0, at).filter((item) => item.text === text).length} ${text}`,
+    }));
+  const done = new Set(copies(from).flatMap(({ n, key }) => (ticked.includes(n) ? [key] : [])));
+  return copies(to).flatMap(({ n, key }) => (done.has(key) ? [n] : []));
 }
 
 function looped(upstream: ReadonlyMap<number, ReadonlySet<number>>, targets: readonly number[], n: number) {
@@ -390,8 +397,14 @@ export function settled(flow: Flow, n: number) {
   return flow.marks[n] === "done" || flow.marks[n] === "skipped";
 }
 
-export function waits(flow: Flow, step: Step) {
-  return step.after.filter((n) => !settled(flow, n));
+export function waits(flow: Flow, list: readonly Step[] = steps(flow)) {
+  const before = ancestors(list);
+  return new Map(
+    list.map((step) => {
+      const open = list.filter(({ n }) => before.get(step.n)!.has(n) && !settled(flow, n)).map(({ n }) => n);
+      return [step.n, open.filter((n) => !open.some((other) => before.get(other)!.has(n)))];
+    }),
+  );
 }
 
 function reopen(list: readonly Step[], { marks, rounds }: Flow, targets: readonly number[]) {

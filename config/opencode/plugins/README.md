@@ -279,7 +279,7 @@ Without a queued form, the idle hook checks ordinary Collab tasks for an unexpla
 A running job, active lane or [work wait](#parking) does not excuse independent work, returned results or an outstanding ask.
 A wait or non-subagent job can account for a lone ready `self` or `gate` step when no lane is running or has returned.
 The `Ask check` lists unstarted steps, returned results and ready `you` steps separately, and drops the ready and `you` step nudges while a [session hold](#parking) applies.
-An open approval card covers its `you` step across plan changes, until that step's wording changes or a repair round is spent.
+An open approval card covers its `you` step across plan changes, until that step or any step before it changes, or a repair round is spent.
 
 Only an assigned Owner, PM or Maintainer can stand by between assignments awaiting mail, PM work or its own watcher.
 `sessions/roles.ts` validates the assignment against the session ID, and [Focus](#focus) makes no difference.
@@ -287,8 +287,9 @@ As for [quiet compaction](#compact), the workflow RPC must answer with no stored
 The title does not count. Standby alone cannot excuse ready work, returned results, an elapsed wait or a request for user input.
 At that boundary the session follows **Standby** in [COLLAB.md](../COLLAB.md#turns): it saves a short handoff and requests [quiet compaction](#compact).
 
-An accepted `compact` call is a deliberate stop.
-The host runs this check before the compaction, so a correction there would start work that cancels it.
+An accepted `compact` call holds back the correction to continue work.
+The host runs this check before the compaction, so that correction would start work that cancels it.
+A ready `you` step or a question left in chat still gets the correction, because the compaction would otherwise hide it.
 The hook admits one internal correction with `resume: false`: the runner reads it before going idle, without a separate wake.
 A new user message or user answer allows another check, even within the same execution; an automation prompt does not.
 An answer does not settle a workflow step.
@@ -511,7 +512,7 @@ Root sessions receive two escalating advisory nudges tracked by severity rank (`
 New nudges arm only after a turn finishes cleanly (`session.execution.succeeded` on the owning location) and anchor via the `context` hook onto the next incoming `role: "user"` message, so mid-turn steers or background completions during active work never trigger a new tier prematurely.
 Each anchored nudge stays pinned to that message ID for the rest of the epoch, keeping prompt caches intact with zero inbox items and zero unprompted standalone turns.
 Both tiers use passive, advisory wording stating the threshold and eligible boundary without commanding commits or workflow ends, instruct models never to acknowledge or mention them, and omit the old `"Name that point in one line"` instruction.
-A good spot means a commit landed or the task is done, with no lanes, edits, or repairs in flight and no open question, including an unanswered user question.
+A good spot means a commit landed, the task is done or, in Focus, a round is finished, with no lanes, edits, or repairs in flight and no open question, including an unanswered user question.
 With a running workflow, the matching spot is a step boundary where the workflow can end and re-scope the rest; the plugin compacts after the turn that ends it.
 
 | Level    | Advisory note                                                                                              |
@@ -599,6 +600,9 @@ The next activation reads the listed mail, then handles the new input from the s
 After ordinary root compaction, the plugin waits for a successful idle session and queues a wake-up follow-up.
 The follow-up is suppressed by user input, including queued input, an assistant reply after compaction, a superseding compaction, or a failure or non-shutdown interruption between the compaction request and idle.
 It also skips parked roots and all dedicated `msg_park_` requests, even if the hold clears during compaction.
+If a compaction the session asked for fails, or is dropped when the turn ends, a different follow-up wakes the session to go on without it.
+That one is skipped after an interruption, newer input, a park, a session hold or a staged undo.
+Cancelling the queued compaction by hand sends no follow-up.
 
 `compact/park.ts` requests a quiet checkpoint at successful idle for a deliberate park, including one set by PM.
 It bypasses size thresholds but skips a staged undo, open forms or permissions, pending inbox items, active descendants and background jobs.
@@ -670,6 +674,7 @@ On Anthropic requests, `claude-auth/transforms.js` moves the line with the rest 
 - The `changed` event sends `{ root, on }` for the flipped root and for every open root whose Focus changed with it.
 
 `focus/tui.tsx` flips only when the state on screen is current; otherwise it updates the mark and says what Focus already is.
+While the plugin is still loading for a session's project, it retries every 2 seconds without a message.
 While the shown session's root is in Focus, `focus/mark.ts` puts a magnifying glass in the editor's top-right corner.
 It replaces the steer icon, and gives way to typed text and the queue icon.
 When the root follows another session, `from <title>` shows beside the mark while the first input row has room.
@@ -2330,19 +2335,33 @@ A Focus plan also stores `focus`, the time it began; a stored `drive` key from a
 An older build refuses a record that has `focus`, so end running Focus plans before going back to one.
 The first line of `workflow({})` shows the revision, title and stake.
 The approval notice and `workflow({})` show root context, headroom to the model's `ladder(model).target` compact scale, and unfinished steps × 18K as a rough cost.
-A new revision matches steps by owner and headline, carries unchanged results, and reports added, renumbered, changed, and dropped steps.
-A gate's result carries only when the steps it judges, through its `after` dependencies and repair loop, are unchanged.
-A `review/` or `verify/` result carries only when every step before it is unchanged, so work added there reopens it.
-A gate keeps its spent repair rounds while it is the same gate, even when its result doesn't carry.
-An edited step with the same seat keeps its child and the ticks on items whose text didn't change.
-A new seat, or a finished result that doesn't carry, unlinks the child; `end: true` deletes the workflow, so the next approved workflow begins at revision 1.
+
+A new revision asks two separate questions about each step:
+
+- **Is it the same step?** `match` in `state.ts` pairs old and new steps that share at least two of wording, lane, owner, headline, title and number.
+  - The pairs decide where a child, ticks and spent repair rounds go, and how the change is reported.
+- **Does its result still hold?** A mark carries only when the step's headline, details and owner are unchanged. A new number, place or repair limit doesn't count.
+  - A `review/`, `verify/`, `gate` or `you` step also needs every step before it, directly or not, to be unchanged and still settled.
+  - A skip carries even while the work before it is open, because it is a decision and not a result.
+
+A child stays linked while its step keeps the same role, scope and lane name, and its checklist only gains items at the end.
+A one-shot has no lane name, so its model has to stay the same instead.
+Ticks follow their item's text, and a repeated item counts once per copy.
+A finished result that doesn't carry unlinks the child.
+`end: true` deletes the workflow, so the next approved workflow begins at revision 1.
+
+A step is ready only when every step before it, directly or not, is done or skipped.
+The ready list, launches and resumes by `step`, and `done` marks all use `waits` in `state.ts` for that.
+An `if:` step that wasn't picked has to be skipped before what follows it can run.
+
 While a workflow is active, the tool refuses a plan with a different short title, the heading's text before any `: `, so a new task cannot silently replace it.
 To revise it, keep the short title; to switch tasks, end it in a separate call first.
 
 ### Changing a running plan
 
 `workflow({ change: "<whole plan>", said?: "msg_…" })` replaces the running plan at once, under the same lock and plan checks as a start.
-It uses the step matching above, so finished steps, ticks, repair rounds and running lanes carry over, and it keeps the approval ID.
+It uses the two questions above, so finished steps, ticks, repair rounds and running lanes carry over, and it keeps the approval ID.
+It refuses a change that would unlink a running lane, even with `said`, and unlinks a lane that already returned if its step or the work before a check changed.
 Only seats that still have to run need an available agent and model.
 The [workflow skill](../skills/prose/diagrams/workflow/SKILL.md#change-a-running-plan) says when to use it.
 
@@ -2359,7 +2378,10 @@ These need `said`:
   - Its headline and `done:` must stay as they are, and it can gain checklist items but not lose any.
   - It must still wait for everything it waited for, and steps that waited for it must still do so.
 - Adding work outside the checks, when the plan has a protected step.
-  - An unfinished protected step must wait for the new step, or the new step must wait for every protected one.
+  - A protected `review/` or `verify/` step, old or new, must wait for the new step. That reopens a finished one.
+  - In a plan with no such step, a `gate` or `you` step that was already protected counts instead. A new one never does.
+  - A new `self` step can instead wait for every protected step, which is how release and cleanup get added. A `build/` step can't.
+  - A step moved to another role or scope counts as new.
   - New `scout/`, `review/`, `verify/`, `gate` and `you` steps are exempt.
 - Skipping a protected step, or ending the plan with one neither done nor skipped.
 - Skipping a step with no `if:` in a Focus plan, or ending one with unfinished steps.
@@ -2369,7 +2391,7 @@ Changing a gate's repair limit needs no `said` outside Focus.
 `said` names a message Cullyn typed, here or on Lab, his answer to a question, or a Publish answer that asks for changes, in this session and after he started the plan.
 Mail, automations, other sessions' prompts, dismissed cards, Park menu clicks and other Publish answers don't count.
 A refusal lists his latest three, because message IDs don't show in the conversation.
-For work outside the checks, it first says which `after:` would let the change pass without him.
+For work outside the checks, or a dropped step that a check waits for, it first says what would let the change pass without him.
 
 No change can put a `review/` or `verify/` step on a model that built work it waits for, even with `said`.
 The check compares model families, counting Sonnet as Opus, and uses the plan's build seats and the models that build lanes and their children ran on since the plan started.

@@ -383,6 +383,7 @@ export default Plugin.define({
       const session = await ctx.session.get({ sessionID });
       if (!eligible(session) || !unchanged(session, change)) return "stale";
       const { sessionRole, ...metadata } = session.metadata ?? {};
+      if (under) metadata.origin = under;
       const write = async (title?: string) => {
         if (under) return ctx.rpc(focus).follow({ sessionID, under, ...(title !== undefined && { title }), metadata });
         await ctx.session.update({ sessionID, title, metadata });

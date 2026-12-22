@@ -27,7 +27,7 @@ export function admit(state: { flow?: Flow } | undefined, n: number, linked: boo
   if (!step)
     return { error: `Rev ${flow.rev} has no step ${n}; its steps are ${steps.map((known) => known.n).join(", ")}.` };
   if (step.owner.kind !== "lane" || !step.owner.model) return { error: `Step ${n} has no delegated seat.` };
-  if (linked) return { step };
+  if (linked && flow.marks[n]) return { step };
   if (settled(flow, n)) {
     const mark = flow.marks[n];
     const gated = steps.some((gate) => gate.repair?.to.includes(n));
@@ -37,7 +37,7 @@ export function admit(state: { flow?: Flow } | undefined, n: number, linked: boo
         : `Step ${n} is marked ${mark} and no gate repairs it. Change the plan with workflow({ change }) if it needs another pass.`,
     };
   }
-  const unmet = waits(flow, step);
+  const unmet = waits(flow, steps).get(n)!;
   if (unmet.length) {
     const many = unmet.length > 1;
     return {

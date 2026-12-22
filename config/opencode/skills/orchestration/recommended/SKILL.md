@@ -116,5 +116,6 @@ Cullyn's approval covers only the steps he names; an unanswered decision stays o
 If Cullyn sets a card aside, hold that step without asking again.
 When nothing is open, skip the call and continue with the stated decisions inside approved work.
 **After a compaction in Focus**, put the next round's choices to him even if nothing is open or the next step looks obvious.
+Don't ask again about choices he already settled.
 Start that round only once he picks and every report is in.
 Outside Focus, decide open items under COLLAB.md's **On your own** first, record them under Decided, and continue in the same turn.

@@ -131,12 +131,26 @@ It shows Cullyn a one-line diff and never opens a review.
 
 **Cover new work** by wiring its `after:` so it can't go around the checks.
 
-- Either an unfinished protected step waits for the new step, directly or through other steps, or the new step waits for every protected step itself.
+- A `review/` or `verify/` step has to wait for the new step, directly or through other steps.
+  - Use one already in the plan, or add one. It can't have an `if:`.
+  - In a plan with neither, a `gate` or `you` step that was already there counts. A new one never does.
+- A new `self` step for release or cleanup can wait for every protected step instead, but a new `build/` step can't.
 - New `scout/`, `review/`, `verify/`, `gate` and `you` steps are exempt, and so is any step in a plan with no protected steps.
 - If the tool refuses a new step, fix its `after:` yourself instead of asking him.
 
-**A finished review reopens** when you add or change a step before it, and so does a finished `verify/` or `gate` step.
-Run it again on the new work before relying on its result.
+**A finished step keeps its mark** only while its headline, details and owner stay word for word the same.
+Renumbering or moving it is fine.
+
+- A finished `review/`, `verify/`, `gate` or `you` step also reopens when any step before it is added, changed or reopened.
+  - Run it again on the new work, or ask Cullyn again for a `you` step.
+- If you reworded a work step after finishing it, mark it done again when its result still holds.
+- A step is ready, and can be marked done, only once every step before it is done or skipped. Skip the `if:` steps you didn't pick.
+
+**Only add to a running lane's step.**
+Keep its role, scope, lane name and checklist items as they are, and put new items at the end.
+You can reword its headline, but tell the lane.
+
+**Skip a step instead of dropping it** when a check waits for it and the work doesn't need it.
 
 **Give a swapped step a new lane name** when its lane already ran, because that lane can't resume on another seat.
 

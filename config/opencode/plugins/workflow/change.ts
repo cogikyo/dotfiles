@@ -6,7 +6,7 @@ import { humanInput } from "../sessions/hold.ts";
 import { ancestors, conditional, parse, tagline, topic, type Owner, type Step, type Workflow } from "./parse.ts";
 import { pressed } from "./review.ts";
 import { looks, stakes, type Stake } from "./stake.ts";
-import { completed, involved, judges, match, settled, similar, type Flow } from "./state.ts";
+import { checks, completed, involved, judges, match, place, settled, type Flow } from "./state.ts";
 import { shorten } from "./summary.ts";
 
 type Lane = Extract<Owner, { kind: "lane" }>;
@@ -15,7 +15,6 @@ type Quote = { readonly id: string; readonly text: string };
 const named = ({ n, headline }: Step) => `step ${n} "${topic(headline)}"`;
 const lane = ({ owner }: Step): Lane | undefined => (owner.kind === "lane" ? owner : undefined);
 const seat = ({ model, variant }: Lane) => (variant ? `${model}#${variant}` : model);
-const place = ({ owner }: Step) => (owner.kind === "lane" ? `${owner.role}/${owner.scope}` : owner.kind);
 const who = (step: Step) => {
   const own = lane(step);
   return [place(step), own?.lane, own && seat(own)].filter(Boolean).join(" ");
@@ -26,25 +25,19 @@ const label = (stake: Stake | undefined) => (stake ? looks[stake].label : "none"
 const rank = (stake: Stake | undefined) => (stake ? stakes.indexOf(stake) : -1);
 const list = (numbers: readonly number[]) => numbers.join(", ") || "nothing";
 
-const checks = (step: Step) => judges(step) || step.owner.kind === "gate" || step.owner.kind === "you";
 const guarded = (step: Step) => !conditional(step) && checks(step);
+const builder = (step: Step) => lane(step)?.role === "build";
 
 function compare(before: Flow, after: Flow) {
   const [old, next] = [parse(before.source), parse(after.source)];
   const pairs = match(old.steps, next.steps);
-  const heirs = new Map(pairs.map(({ from, to }) => [from, to]));
-  const claimed = new Set(heirs.values());
-  const claim = (fits: (from: Step, to: Step) => boolean) => {
-    for (const step of old.steps) {
-      const to = heirs.has(step) ? undefined : next.steps.find((other) => !claimed.has(other) && fits(step, other));
-      if (!to) continue;
-      heirs.set(step, to);
-      claimed.add(to);
-    }
+  return {
+    old,
+    next,
+    pairs,
+    heirs: new Map(pairs.map(({ from, to }) => [from, to])),
+    sources: new Map(pairs.map(({ from, to }) => [to, from])),
   };
-  claim((from, to) => place(from) === place(to) && similar(from, to));
-  claim(similar);
-  return { old, next, pairs, heirs, added: next.steps.filter((step) => !claimed.has(step)) };
 }
 
 const PROPOSE = "so pass the whole plan as `propose` for the user to start instead.";
@@ -73,33 +66,58 @@ function keeps(from: Step, to: Step) {
   );
 }
 
-function uncovered(before: Flow, after: Flow) {
-  const { next, added } = compare(before, after);
+function coverage(before: Flow, after: Flow) {
+  const { next, sources } = compare(before, after);
   const upstream = ancestors(next.steps);
-  const watch = next.steps.filter(guarded);
   const behind = (step: Step, on: Step) => upstream.get(step.n)!.has(on.n);
-  const open = (check: Step) => !settled(after, check.n);
-  return added
-    .filter((step) => !checks(step) && lane(step)?.role !== "scout")
-    .filter((step) => !watch.some((check) => open(check) && behind(check, step)))
-    .filter((step) => !watch.every((check) => behind(step, check)))
-    .map((step) => {
-      const into = watch.filter((check) => !behind(step, check) && (open(check) || judges(check)));
-      const last = watch.filter((check) => !watch.some((other) => behind(other, check)));
-      const free = !watch.some((check) => behind(check, step));
-      return { step, into, last: free ? last : [] };
-    });
+  const known = (step: Step) => {
+    const from = sources.get(step);
+    return from && place(from) === place(step) ? from : undefined;
+  };
+  const watch = next.steps.filter((step) => {
+    const from = known(step);
+    return guarded(step) && (judges(step) || (from && guarded(from)));
+  });
+  const reviews = watch.filter(judges);
+  const cover = reviews.length ? reviews : watch;
+  const loose = next.steps.filter((step) => {
+    if (!watch.length || known(step) || checks(step) || lane(step)?.role === "scout") return false;
+    if (cover.some((check) => behind(check, step))) return false;
+    return builder(step) || !watch.every((check) => behind(step, check));
+  });
+  return { steps: next.steps, behind, watch, cover, loose };
 }
 
 export function rewire(before: Flow, after: Flow) {
-  return uncovered(before, after).map(({ step, into, last }) => {
-    const ways = [
-      into.length && `add ${step.n} to the \`after:\` of ${into.map(named).join(" or ")}`,
-      last.length && `give step ${step.n} \`after: ${last.map(({ n }) => n).join(" ")}\` so it waits for every check`,
-    ].filter(Boolean);
-    if (!ways.length) ways.push("add a `review/` or `verify/` step that waits for it");
-    return `To keep ${named(step)} inside the plan's checks, ${ways.join(", or ")}.`;
-  });
+  const { steps, behind, watch, cover, loose } = coverage(before, after);
+  const { old, heirs } = compare(before, after);
+  const upstream = ancestors(old.steps);
+  const biased = (check: Step, step: Step) =>
+    steps.some(
+      (made) =>
+        builder(made) && (made === step || behind(step, made)) && !behind(check, made) && brand(made) === brand(check),
+    );
+  const last = watch.filter((check) => !watch.some((other) => behind(other, check)));
+  const missing = old.steps.filter(
+    (step) =>
+      !heirs.has(step) &&
+      !guarded(step) &&
+      old.steps.some((check) => guarded(check) && upstream.get(check.n)!.has(step.n)),
+  );
+  return [
+    ...loose.map((step) => {
+      const into = cover.filter((check) => !behind(step, check) && !biased(check, step));
+      const free = !builder(step) && !watch.some((check) => behind(check, step));
+      const ways = [
+        into.length && `add ${step.n} to the \`after:\` of ${into.map(named).join(" or ")}`,
+        "add a `review/` or `verify/` step that waits for it",
+        free &&
+          `if it only releases or cleans up, give it \`after: ${last.map(({ n }) => n).join(" ")}\` so it waits for every check`,
+      ].filter(Boolean);
+      return `To keep ${named(step)} inside the plan's checks, ${ways.join(", or ")}.`;
+    }),
+    ...missing.map((step) => `Keep ${named(step)} under its number or title, and skip it if the work doesn't need it.`),
+  ];
 }
 
 export function loosened(before: Flow, after: Flow) {
@@ -129,7 +147,7 @@ export function loosened(before: Flow, after: Flow) {
   return [
     ...(lowered ? [`lowers the stake from ${label(old.stake)} to ${label(next.stake)}`] : []),
     ...found,
-    ...uncovered(before, after).map(({ step }) => `adds ${named(step)} outside the plan's checks`),
+    ...coverage(before, after).loose.map((step) => `adds ${named(step)} outside the plan's checks`),
   ];
 }
 
@@ -159,27 +177,27 @@ const repairs = ({ repair }: Step, moved: (steps: Numbers) => Numbers) =>
 
 export function outline(before: Flow, after: Flow) {
   const loose = loosened(before, after);
-  const { old, next, pairs, heirs, added } = compare(before, after);
+  const { old, next, pairs, heirs, sources } = compare(before, after);
   const said = (step: Step) => loose.some((reason) => reason.includes(named(step)));
   const now = new Map([...heirs].map(([from, to]) => [from.n, to.n]));
   const moved = (steps: Numbers) => same(steps.flatMap((n) => now.get(n) ?? []));
   const edits = pairs.flatMap(({ from, to }) =>
     [
-      who(from) !== who(to) && `moves ${named(to)} to ${who(to)}`,
+      who(from) !== who(to) &&
+        !said(from) &&
+        (place(from) === place(to) ? `moves ${named(to)} to ${who(to)}` : `gives ${named(from)} to ${who(to)}`),
       repairs(from, moved) !== repairs(to, same) && `sets ${named(to)} to ${repairs(to, same)}`,
       !isDeepStrictEqual(from.details, to.details) && !said(from) && `edits ${named(to)}`,
       list(moved(from.after)) !== list(same(to.after)) && !said(from) && `runs ${named(to)} after ${list(to.after)}`,
       from.headline !== to.headline && `rewords step ${from.n} to "${to.headline}"`,
     ].filter((text) => typeof text === "string"),
   );
-  const swapped = [...heirs].filter(([from]) => !said(from) && !pairs.some((pair) => pair.from === from));
   const reopened = pairs.filter(({ from, to }) => settled(before, from.n) && !settled(after, to.n));
   const details = [
     ...loose,
     ...reopened.map(({ to }) => `reopens ${named(to)}`),
-    ...added.filter((step) => !said(step)).map((step) => `adds ${named(step)}`),
+    ...next.steps.filter((step) => !sources.has(step) && !said(step)).map((step) => `adds ${named(step)}`),
     ...old.steps.filter((step) => !heirs.has(step) && !said(step)).map((step) => `drops ${named(step)}`),
-    ...swapped.map(([from, to]) => `gives ${named(from)} to ${who(to)}`),
     ...edits,
     ...(tagline(old.title) === tagline(next.title) ? [] : [`retitles it "${next.title}"`]),
     ...(old.summary === next.summary ? [] : ["rewords the summary"]),
