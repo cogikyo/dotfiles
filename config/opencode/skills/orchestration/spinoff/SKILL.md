@@ -1,6 +1,6 @@
 ---
 name: spinoff
-description: Use when offering or creating a separate top-level session for work with its own objective, owner, or lifecycle, including during /regroup.
+description: Use when suggesting or opening a separate top-level session for work with its own objective, owner, or lifecycle, including during /regroup.
 ---
 
 # Spinoff
@@ -13,11 +13,15 @@ A spin-off moves a concern into its own top-level session, which runs unattended
   - Run bounded research that feeds an existing workflow as a child step there, including in a PM's workflow.
   - Follow `ROUTING.md` for lanes, one-shots, and permitted helpers.
   - Size, helper use, or edits across repos or worktrees alone do not warrant a spin-off.
-- **Offer a spin-off (`session_create`)** when the work needs its own objective, owner, or lifecycle.
+- **Spin off (`session_create`)** when the work needs its own objective, owner, or lifecycle.
 
-> [!IMPORTANT] Each new top-level session needs the user's explicit yes, even under Drive.
+> [!IMPORTANT] Only Owners and PMs open a session without the user's yes.
 >
-> A direct request or approval in this conversation counts, including a yes to the spin-off during `/regroup`.
+> Every other session asks first, even under Drive.
+
+A direct request or approval in this conversation counts as his yes, including one given during `/regroup`.
+Pass `requested: true` when you have it, and never on your own judgment.
+A session opened without it only reads and plans until he runs its plan, and it can't open others.
 
 ## Prepare
 
@@ -25,9 +29,8 @@ A spin-off moves a concern into its own top-level session, which runs unattended
   - When both sessions would edit the same checkout, propose a separate worktree or a read-only start.
 - **Title:** use a concise Title Case title, never all caps unless the user asked to pin it.
 - **Model:** omit `model` to keep this session's model, unless the user asked for another.
-- **Turn:** pass `prompt` to start read-only: scout, load `recommended`, then propose.
-  - Have the designated session get approval through `questions` before edits unless the user already approved the work.
-  - Grant execution only when the user pre-approved it for the spun-off task.
+- **Turn:** pass `prompt` to start read-only: scout, load `recommended`, then propose a workflow.
+  - Grant execution only with `requested: true`, and only when the user pre-approved it for the spun-off task.
   - Omit `prompt` only when the user asked to leave the session idle.
 
 ## Brief
@@ -55,6 +58,8 @@ Don't withhold the offer just because follow-up is possible.
 ## Create and clean up
 
 1. Call `tools.opencode.session_create` inside `execute`; never use `opencode api`.
-2. Remove the concern from this session's scope and workflow.
+2. Give it a role with `session_role`, so it loads the right role file.
+   - Most are `contributor` with `term: "task"`.
+3. Remove the concern from this session's scope and workflow.
    - Drop it from the standing file too, keeping only a pointer when this session waits on it.
-3. Report the session ID, title, directory, whether a turn started, and what stayed here versus what moved.
+4. Tell the user the session ID, title, directory, whether a turn started, and what stayed here versus what moved.

@@ -1130,7 +1130,7 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   }
   if (commands.some(([name, ...args]) => (name === "opencode" || name === "opencode-v2") && args.includes("api"))) {
     found.add(
-      "agents must not call the OpenCode server API; `opencode api` is disabled in the shell; to create a session the user asked for, call `tools.opencode.session_create` through `execute`, and to assign, change, or clear a session role, call `tools.opencode.session_role`",
+      "agents must not call the OpenCode server API; `opencode api` is disabled in the shell; to open a session, load `spinoff` and call `tools.opencode.session_create` through `execute`, and to assign, change, or clear a session role, call `tools.opencode.session_role`",
     );
   }
   const args = commands.flatMap(([, ...rest]) => rest);

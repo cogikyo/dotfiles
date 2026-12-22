@@ -127,6 +127,19 @@ export function admitted(file: string, root: string, grant: { notice: string; ap
   );
 }
 
+export function ran(file: string, root: string) {
+  return opened(file, (db) =>
+    Boolean(
+      db
+        .query(
+          `SELECT 1 FROM session_message WHERE session_id = ? AND type = 'synthetic'
+             AND data ->> '$.metadata.source' = 'workflow' AND data ->> '$.metadata.state' = 'approved' LIMIT 1`,
+        )
+        .get(root),
+    ),
+  );
+}
+
 export function delivery(file: string, row: Review, state: Result["state"]) {
   try {
     const found = opened(file, (db) => db.query(receipt).get(row.notice, row.sessionID, row.formID, row.callID, state));

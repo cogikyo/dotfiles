@@ -222,10 +222,10 @@ test("session_role assigns, changes the term and clears another root without tou
 
 test("session_role renames a mismatched title by the naming rule, repeats write nothing and Drive stays off", async () => {
   await using h = await harness();
-  const first = await h.role({ sessionID, role: "owner", scope: title });
+  const first = await h.role({ sessionID, role: "owner", scope: title, requested: true });
   expect(first.output).toEqual({ sessionID, role: "owner", scope: title, title: "PLAINNOTES", renamed: true });
   expect(first.content).toContain("renamed to: PLAINNOTES");
-  const repeat = await h.role({ sessionID, role: "owner", scope: title });
+  const repeat = await h.role({ sessionID, role: "owner", scope: title, requested: true });
   expect(repeat.output).toMatchObject({ title: "PLAINNOTES", renamed: false });
   expect(h.calls).toEqual(["update", "pending"]);
   const pm = await h.role({ sessionID, role: "coordinator", scope: "Release PM" });
@@ -241,8 +241,8 @@ test("session_role renames a mismatched title by the naming rule, repeats write 
 test("session_role compares and sets, so a change between its read and write is stale", async () => {
   await using h = await harness();
   const [won, lost] = await Promise.allSettled([
-    h.role({ sessionID, role: "owner", scope: title }),
-    h.role({ sessionID, role: "coordinator", scope: title }),
+    h.role({ sessionID, role: "owner", scope: title, requested: true }),
+    h.role({ sessionID, role: "coordinator", scope: title, requested: true }),
   ]);
   expect(won.status).toBe("fulfilled");
   expect(lost.status === "rejected" && String(lost.reason)).toMatch(/is stale/);
@@ -272,9 +272,9 @@ test("session_role refuses child and automation callers and closed, archived, ch
   expect(await refusal(h.role(clear("ses_research")))).toMatch(/ses_research is research$/);
   expect(await refusal(h.role(clear("ses_archived")))).toMatch(/closed or archived/);
   expect(await refusal(h.role(clear("ses_hidden")))).toMatch(/refusals flag/);
-  expect(await refusal(h.role({ sessionID: "ses_hidden", role: "owner", scope: "Private" }, "ses_hidden"))).toBe(
-    undefined,
-  );
+  expect(
+    await refusal(h.role({ sessionID: "ses_hidden", role: "owner", scope: "Private", requested: true }, "ses_hidden")),
+  ).toBe(undefined);
   expect(h.calls).toEqual(["update", "pending"]);
 });
 
@@ -289,8 +289,8 @@ test("session_role takes term only for contributor, needs a scope unless clearin
     [{ sessionID, role: null, term: "ongoing" }, /`term` applies only to contributor/],
     [{ sessionID, role: "contributor", scope: title }, /needs `term`/],
     [{ sessionID, role: "owner" }, /`scope` is required/],
-    [{ sessionID, role: "owner", scope: "123" }, /uppercase and lowercase/],
-    [{ sessionID, role: "coordinator", scope: "PM" }, /milestone before PM/],
+    [{ sessionID, role: "owner", scope: "123", requested: true }, /uppercase and lowercase/],
+    [{ sessionID, role: "coordinator", scope: "PM", requested: true }, /name before PM/],
   ] as const;
   await Promise.all(cases.map(async ([input, reason]) => expect(await refusal(h.role(input))).toMatch(reason)));
   expect(h.calls).toEqual([]);

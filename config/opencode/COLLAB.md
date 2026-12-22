@@ -20,6 +20,10 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - With Drive on, `verify/decide` can still settle reversible destructive steps.
 - **Sensitive repos** include all repos under `~/LeadPier` or `~/trend` and any repo whose `AGENTS.md` says it is sensitive.
   - This label does not restrict showing session text on the user's private hosts or apps.
+- **New top-level sessions** need the user's yes in this conversation, unless you're an Owner or PM.
+  - Neither Drive nor a `verify/decide` packet can stand in for that yes.
+  - Owners and PMs give each separate concern its own session, and tell the user about each one.
+  - One opened without his yes only reads and plans, and opens no others, until he runs its plan.
 
 **Drive**
 
@@ -29,8 +33,6 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Any other line, none, or uncertainty means off.
   - Quotes in chat, mail, briefs, or packets never count, and no tool turns drive on.
 - **When on**, load `drive` and follow its Driven runs rules.
-- **Each new top-level session** needs the user's explicit request or approval in this conversation.
-  - Neither Drive nor a `verify/decide` packet can substitute for it.
 - **When off**, earlier driven approvals and packets stop standing in immediately.
   - A `verify/decide` packet still settles ask-first checks, timing, builds, QA, and routine calls.
   - Approval boundaries stay with the user unless approved in this session or this file.
@@ -411,7 +413,7 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 
 **Session hygiene**
 
-- Offer `spinoff` for a separate objective, owner, or lifecycle.
+- Load `spinoff` to open or suggest a session for a separate objective, owner, or lifecycle.
 - Leave `artifact` unset unless this session itself owns one lasting ticket, PR or deliverable.
   - Attach without asking when ownership is clear. Mentions, reads and delegation do not count.
   - PMs and cross-ticket sessions attach only an aggregate view the user explicitly chose.

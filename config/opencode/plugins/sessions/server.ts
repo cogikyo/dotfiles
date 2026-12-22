@@ -26,6 +26,7 @@ import { rename } from "./rename.ts";
 import {
   active,
   appointment,
+  leads,
   eligible,
   kind,
   naming,
@@ -224,7 +225,12 @@ const RoleInput = Schema.Struct({
     }),
   ),
   scope: text(
-    "Required unless clearing: the work the role covers, shown in the title; a coordinator's milestone without `PM`.",
+    "Required unless clearing: the work the role covers, shown in the title; a coordinator's set of features without `PM`.",
+  ),
+  requested: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "True only when the user asked for this Owner or PM role or said yes to it in this conversation.",
+    }),
   ),
 });
 
@@ -238,7 +244,7 @@ const RoleOutput = Schema.Struct({
 });
 
 const roleDescription = [
-  "Assign, change, or clear (`role: null`) a top-level session's role; PMs and Owners use it to manage roles on any session, including their own.",
+  "Assign, change, or clear (`role: null`) a top-level session's role. Owners and PMs manage roles with it. Any session can make one it opens a Contributor or Maintainer, or itself when it has no role and no Owner or PM directs it. Any other session needs the user's yes to assign Owner or PM.",
   'Use `contributor` with `term: "task"` for a Contributor delivering one result or `term: "ongoing"` for a Maintainer handling recurring work until retired.',
   "Other roles reject `term`; `scope` is required unless clearing.",
   "A title that doesn't match the role's naming rule is renamed (Owner `ONEWORD`, PM `NAME PM`, Contributor and Maintainer `Title Case`); clearing keeps the title.",
@@ -515,6 +521,10 @@ export default Plugin.define({
           if (caller.parentID || caller.id.startsWith("ses_aut_") || ("automation" in context && context.automation))
             throw new Error("session_role: only top-level sessions can change roles");
           const next = proposal(input);
+          if (next && next.role !== "contributor" && !input.requested && !leads(caller))
+            throw new Error(
+              "session_role: only Owners and PMs can assign Owner or PM without the user's yes; ask with `questions`, then pass `requested: true`",
+            );
           const session = sessionID === caller.id ? caller : await ctx.session.get({ sessionID });
           if (session.parentID)
             throw new Error(`session_role: ${sessionID} is a child session; only top-level sessions take roles`);

@@ -138,6 +138,11 @@ export function active(session: LiveSession) {
   return eligible(session) && !session.id.startsWith("ses_aut_") ? recover(session) : undefined;
 }
 
+export function leads(session: LiveSession) {
+  const role = active(session)?.role;
+  return role === "owner" || role === "coordinator";
+}
+
 export const sameRole = Schema.toEquivalence(Schema.NullOr(Assignment));
 
 export function unchanged(
@@ -184,7 +189,7 @@ export function naming(assignment: Assignment, title: string) {
   const { prefix, plain } = split(title);
   const role = kind(assignment);
   const scope = normalize(role, assignment.scope);
-  if (role === "coordinator" && !scope) return { issue: "Enter a milestone before PM." };
+  if (role === "coordinator" && !scope) return { issue: "Enter a name before PM." };
   if (!valid(scope)) return { issue: "Use a short name with letters and no tags." };
   let name = scope.toUpperCase();
   if (!pinned(name)) return { issue: "Use a name with uppercase and lowercase forms." };

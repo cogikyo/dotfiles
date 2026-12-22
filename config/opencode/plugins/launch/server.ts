@@ -3,8 +3,11 @@ import { Schema } from "effect";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import { located } from "../mail/store.ts";
 import { current, explicit } from "../sessions/choices.ts";
 import { available } from "../sessions/model.ts";
+import { leads } from "../sessions/roles.ts";
+import { ran } from "../workflow/review.ts";
 
 const Input = Schema.Struct({
   directory: Schema.Trim.check(Schema.isNonEmpty()).annotate({
@@ -27,6 +30,11 @@ const Input = Schema.Struct({
       description: "`provider/model#variant`; omit `#variant` for the default. Omit to use this session's model.",
     }),
   ),
+  requested: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "True only when the user asked for this session or said yes to it in this conversation.",
+    }),
+  ),
 });
 
 const Output = Schema.Struct({
@@ -38,10 +46,14 @@ const Output = Schema.Struct({
 
 const description = [
   "Create a new top-level session in a directory, on this session's model unless model is given, and optionally send its first message to start a turn.",
-  "Call it only when the user explicitly requests or approves creating this session in this conversation, even under Drive. This tool cannot ask for permission.",
+  "Load the spinoff skill first. Only Owners and PMs can open one without the user's yes, and they tell the user about each one.",
+  "Unless requested is true, the new session only reads and plans, and can't open others, until the user runs its plan.",
   "The new session is independent of this one: it is not a lane and it runs unattended until the user opens it.",
   "Only primary sessions can call it.",
 ].join(" ");
+
+const unasked =
+  "The user didn't ask for this session. Until they run your plan or tell you directly to start, only read, scout and plan, with no edits or remote changes. You can't open other sessions until they run your plan or ask for one.";
 
 async function resolve(directory: string) {
   const home = homedir();
@@ -71,6 +83,18 @@ export default Plugin.define({
             throw new Error(
               "session_create: only primary sessions can create sessions; child sessions never spawn work",
             );
+          if (!input.requested) {
+            if (!leads(caller))
+              throw new Error(
+                "session_create: only Owners and PMs can open a session without the user's yes; ask with `questions`, then pass `requested: true`",
+              );
+            if (!input.prompt)
+              throw new Error("session_create: pass a `prompt`; only the user can ask for a session that starts idle");
+            if (caller.metadata?.unasked && !ran(located(ctx.app.channel), caller.id))
+              throw new Error(
+                "session_create: the user didn't ask for this session and hasn't run its plan, so it can't open others yet; propose your plan, or pass `requested: true` if they asked for the new one",
+              );
+          }
           const directory = await resolve(input.directory);
           if (input.agent) {
             const { data: agent } = await ctx.agent.get({ agentID: input.agent, location: { directory } });
@@ -84,7 +108,11 @@ export default Plugin.define({
             agent: input.agent,
             model,
             location: { directory },
-            metadata: { origin: context.sessionID, ...(input.model ? { pinned: true } : {}) },
+            metadata: {
+              origin: context.sessionID,
+              ...(input.model ? { pinned: true } : {}),
+              ...(input.requested ? {} : { unasked: true }),
+            },
           });
           if (choice && model) {
             try {
@@ -96,10 +124,15 @@ export default Plugin.define({
             }
           }
           if (input.prompt)
-            await ctx.session.prompt({ sessionID: session.id, text: input.prompt }).catch((error: unknown) => {
-              const reason = error instanceof Error ? error.message : String(error);
-              throw new Error(`session_create: created session ${session.id}, but its prompt failed: ${reason}`);
-            });
+            await ctx.session
+              .prompt({
+                sessionID: session.id,
+                text: input.requested ? input.prompt : `${input.prompt}\n\n${unasked}`,
+              })
+              .catch((error: unknown) => {
+                const reason = error instanceof Error ? error.message : String(error);
+                throw new Error(`session_create: created session ${session.id}, but its prompt failed: ${reason}`);
+              });
           const started = input.prompt !== undefined;
           return {
             output: { sessionID: session.id, title: input.title, directory, started },

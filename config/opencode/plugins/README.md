@@ -1267,7 +1267,9 @@ A newer event invalidates the retry, even if the title looks unchanged.
 It validates the ref against available models and starts no turn. [Mail](#mail) has separate wake rules.
 Only top-level sessions can call it; it refuses child sessions and other sessions flagged `REFUSALS`.
 
-PMs and Owners use `tools.opencode.session_role` to assign, change, or clear the role of a top-level session, including their own.
+Owners and PMs use `tools.opencode.session_role` to assign, change, or clear the role of a top-level session, including their own.
+Any session can also make one it opens a Contributor or Maintainer, or itself when it has no role and no Owner or PM directs it.
+For any other caller, the tool refuses Owner and PM without `requested: true`, which means the user asked for that role or approved it.
 It takes `{ sessionID, role, term?, scope? }`, where `role` is `owner`, `coordinator`, `contributor`, or `null` to clear.
 Use `contributor` with `term: "task"` for a Contributor delivering one result or `term: "ongoing"` for a Maintainer handling recurring work until retired.
 Other roles reject `term`; `scope` is required unless clearing.
@@ -1643,13 +1645,17 @@ Review the selection and navigation assumptions after an OpenCode update.
 ## Launch
 
 `launch/server.ts` adds `session_create` to the `opencode` Code Mode namespace, so agents call `tools.opencode.session_create` through `execute`.
-Inputs are `directory`, `title`, and optional `prompt`, `agent`, and `model` (`provider/model#variant`); the directory must be absolute or start with `~` and must exist.
+Inputs are `directory`, `title`, and optional `prompt`, `agent`, `model` (`provider/model#variant`), and `requested`; the directory must be absolute or start with `~` and must exist.
 It creates a top-level session with session metadata `origin` set to the caller's session ID and its model set at creation before the first turn, then sends `prompt` as the first message to start a turn.
 Without `agent`, the session uses the configured default primary agent; a named agent must be a visible primary agent at that directory.
 Without `model`, the session uses the calling session's model; an explicit `model` is validated against available models via `sessions/model.ts` and sets `pinned: true` in session metadata so Anthropic first-turn ranking skips that session.
 Only top-level sessions can call it, and the new session is not a lane.
 The guard's `opencode api` denial points here, but the plugin does not ask for permission through `ctx.permission.assert`.
-Even under Drive, the caller must get the user's explicit request or approval in the current conversation for each new top-level session.
+Callers pass `requested: true` only when the user asked for that session or approved it.
+Without it, the tool needs a `prompt` and refuses every caller except an Owner or PM.
+The new session then gets `unasked: true` in its metadata, and a note after its prompt says to only read and plan until the user runs its plan.
+An unasked Owner or PM can't open others that way until its own history holds a workflow approval.
+Owners and PMs created before this marker existed are not limited.
 If the prompt fails, the error names the created session, so the agent does not retry and create a duplicate.
 There is no persistent state, key, or TUI slot.
 

@@ -79,7 +79,7 @@ Whenever drive is off, ordinary approval rules apply to the remaining work; earl
 
 **Who answers**
 
-- For each new top-level session, seek approval through `questions` unless the user explicitly requested or approved it in this conversation.
+- Unless you're an Owner or PM, ask through `questions` before opening a top-level session he hasn't asked for in this conversation.
 - For session closure, follow **Finishing** in `COLLAB.md` and ask the user directly through `done`.
 - For workflow consent, use `workflow` alone. `question`, `questions` and `verify/decide` cannot grant Run this or Drive this.
 - At other approval boundaries, for work that grows past the goal, or when a repair limit runs out, launch `verify/decide` instead of asking.
