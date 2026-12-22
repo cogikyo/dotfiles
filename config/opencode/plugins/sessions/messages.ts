@@ -25,7 +25,7 @@ const page = (data: string) => `
     ELSE (SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2) END
   ORDER BY seq DESC LIMIT ?3`;
 
-const messages = page("json_remove(data, '$.content', '$.files')");
+const messages = page("json_remove(data, '$.content', '$.files', '$.native', '$.providerState', '$.providerContext')");
 
 const steps = page(`json_object(
   'status', data -> '$.status', 'outcome', data -> '$.outcome', 'time', data -> '$.time',
@@ -34,20 +34,27 @@ const steps = page(`json_object(
 
 // Paths into the part reuse SQLite's one parse of it; reading json_each's value instead copies every file.
 const bare = (part: string) => `
-  iif(instr(${part}, '"type":"file"'), json_replace(${part}, '$.state.content', json((
-    SELECT json_group_array(${part} -> item.fullkey) FILTER (WHERE ${part} ->> (item.fullkey || '.type') <> 'file')
-    FROM json_each(${part}, '$.state.content') item))), ${part})`;
+  json_remove(CASE
+    WHEN ${part} ->> '$.type' = 'text' THEN json_remove(${part}, '$.state')
+    WHEN ${part} ->> '$.name' = 'questions' THEN json_replace(${part}, '$.state.content', json((
+      SELECT json_group_array(${part} -> item.fullkey) FILTER (WHERE ${part} ->> (item.fullkey || '.type') <> 'file')
+      FROM json_each(${part}, '$.state.content') item)))
+    WHEN ${part} ->> '$.name' = 'workflow' THEN json_remove(${part}, '$.state.content')
+    WHEN ${part} ->> '$.name' = 'mail' THEN json_remove(${part}, '$.state.content', '$.state.input')
+    ELSE json_remove(${part}, '$.state.content', '$.state.input', '$.state.metadata')
+  END, '$.native', '$.providerState', '$.providerResultState', '$.state.error', '$.state.data')`;
 
 // Split rows, then inline items, as withParts() in packages/core/src/session/history.ts orders them.
 const parts = `
   SELECT m.id AS message, m.seq, 0 AS inline, p.ordinal AS position, ${bare("p.data")} AS data
   FROM session_message m CROSS JOIN session_part p ON p.session_id = m.session_id AND p.message_id = m.id
   WHERE m.session_id = ?1 AND m.seq BETWEEN ?2 AND ?3 AND m.type = 'assistant'
+    AND p.type <> 'reasoning'
   UNION ALL
   SELECT m.id, m.seq, 1, part.key, ${bare("part.value")}
   FROM session_message m, json_each(m.data, '$.content') part
   WHERE m.session_id = ?1 AND m.seq BETWEEN ?2 AND ?3 AND m.type = 'assistant'
-    AND json_type(m.data, '$.content') = 'array'
+    AND json_type(m.data, '$.content') = 'array' AND part.value ->> '$.type' <> 'reasoning'
   ORDER BY seq, inline, position`;
 
 type Row = { id: string; type: string; seq: number; data: string; live: number };
