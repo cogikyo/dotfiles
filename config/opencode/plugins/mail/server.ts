@@ -14,7 +14,7 @@ import type { Local } from "./triage.ts";
 const description = [
   "Send a message to the agent in another top-level session.",
   "Routine info waits for the next natural step, or about 10 minutes if the target is an idle, unparked Owner, PM or Maintainer. An ask, urgent mail or the first reply to a blocking ask can wake an eligible idle session once.",
-  "Mail waits through open decisions and holds. A receipt confirms storage only, not delivery, reading or approval.",
+  "Mail waits through open decisions and holds, but urgent mail does wake a session whose only open decision is its Workflow card. The card stays open. A receipt confirms storage only, not delivery, reading or approval.",
   "Use kind info for a handoff that needs no response and ask only when your work depends on the reply. Answer each ask with replyTo set to its mail ID. A follow-up to mail you sent is a new send without replyTo.",
   "Before sending, check what the target already knows or has pending, and name what it must do or decide now. Send no mail that only acknowledges or confirms receipt. Settle a shared instruction once before fanning it out, and send it only to affected owners.",
   "Only open top-level sessions can send or receive mail. Close a session only after its final handoff.",

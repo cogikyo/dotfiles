@@ -88,16 +88,16 @@ export function unsettled(row: { readonly state: unknown }) {
   );
 }
 
-export function reviewing(file: string, root: string) {
+export function reviewing(file: string, root: string): "open" | "settling" | undefined {
   try {
-    return opened(file, (db) => {
-      const stored = db
-        .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key=?")
-        .get(namespace + reviewKey(root));
-      return stored !== null && unsettled(record(root, JSON.parse(stored.value)));
-    });
+    const stored = opened(file, (db) =>
+      db.query<{ value: string }, [string]>("SELECT value FROM kv WHERE key=?").get(namespace + reviewKey(root)),
+    );
+    const row = stored && record(root, JSON.parse(stored.value));
+    if (!row || !unsettled(row)) return;
+    return row.state === "pending" && !row.choice ? "open" : "settling";
   } catch {
-    return true;
+    return "settling";
   }
 }
 

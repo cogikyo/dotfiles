@@ -3,15 +3,7 @@ import { Session } from "@opencode/schema/session";
 import { Tool } from "@opencode/schema/tool";
 import { DateTime, Effect, Option, Schema, Stream } from "effect";
 import { ladder } from "../compact/limits.ts";
-import {
-  activeDrive,
-  clearDriveRevoked,
-  consent,
-  interruptReview,
-  invalidate,
-  marker,
-  recordDriveRevoked,
-} from "./consent.ts";
+import { activeDrive, clearDriveRevoked, consent, invalidate, marker, rebase, recordDriveRevoked } from "./consent.ts";
 import { measured } from "../lanes/label.ts";
 import { admit } from "../lanes/step.ts";
 import { reconsider } from "../mail/admission.ts";
@@ -60,6 +52,10 @@ const Input = Schema.Struct({
     description: "Step whose items `check` ticks; a linked lane may omit it and ticks its own step.",
   }),
   end: Schema.optionalKey(Schema.Literal(true)).annotate({ description: "Finish the workflow." }),
+  withdraw: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "Take back the plan that is waiting for the user, before they answer. Call alone. An approved revision stays active.",
+  }),
 });
 type Input = typeof Input.Type;
 
@@ -95,6 +91,8 @@ function parseInput(input: unknown): { readonly value: Input } | { readonly erro
     return { error: new Tool.Error({ message: "`ready` only applies with `propose`." }) };
   if (value.propose !== undefined && Object.keys(value).some((name) => name !== "propose" && name !== "ready"))
     return { error: new Tool.Error({ message: "Propose with {propose:string} (optional ready:boolean) alone." }) };
+  if (value.withdraw && Object.keys(value).length > 1)
+    return { error: new Tool.Error({ message: "Call workflow({ withdraw: true }) alone. Nothing changed." }) };
   return { value };
 }
 
@@ -177,7 +175,7 @@ export default Plugin.define({
           const ended = next && "end" in next ? next.end : undefined;
           const after = next && "end" in next ? undefined : next;
           if (after === before) return { before, after, ended };
-          await interruptReview(top, records);
+          await rebase(top, records, after);
           await save(top, after);
           let driveEvent: "on" | "off" | undefined;
           try {
@@ -245,7 +243,7 @@ export default Plugin.define({
         const top = await root(sessionID);
         const child = top !== sessionID;
         const { done, skip, fail: failed, repair, check, step, end } = input;
-        const writes = [done, skip, failed, repair, end].some((field) => field !== undefined);
+        const writes = [done, skip, failed, repair, end, input.withdraw].some((field) => field !== undefined);
         if (child && writes)
           throw new Error(
             "Only the root session changes the workflow; a lane may only `check` items on its linked step.",
@@ -263,6 +261,11 @@ export default Plugin.define({
           return [review, await show(flow), await room(flow, top), own === undefined ? "" : `Your step: ${own}`]
             .filter(Boolean)
             .join("\n");
+        }
+        if (input.withdraw) {
+          if (!(await withdraw(top))) throw new Error("No plan is waiting for the user. Nothing changed.");
+          const flow = await load(top);
+          return `Withdrew the plan that was waiting for the user. ${flow ? `Rev ${flow.rev} is still active.` : "No workflow is stored."}`;
         }
         const updates = [done, skip, failed, repair, check].some((field) => field !== undefined);
         const target = (flow: Flow) => {
@@ -422,7 +425,7 @@ export default Plugin.define({
         const page = await promise(ctx.storage.scan({ prefix, after, limit: 1000 }));
         return page.next ? [...page.entries, ...(await scan(prefix, page.next))] : [...page.entries];
       };
-      const { activate, propose, verifiedFlow } = yield* consent(
+      const { activate, propose, withdraw, verifiedFlow } = yield* consent(
         ctx,
         { file, records, serial, readFlow, save, scan, promise, started },
         {

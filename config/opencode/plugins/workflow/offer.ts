@@ -64,17 +64,11 @@ function unwrap(plan: string) {
   return fences(plan).at(-1) ?? { text: plan, partial: false };
 }
 
-export function latest(plan: string, messageID: string, messages: readonly Message[], prior?: Offer) {
+export function latest(plan: string, open?: string) {
   const { text, partial } = unwrap(plan);
   if (partial || !text.trim())
     throw new Error("The plan is empty or cut off. Pass the whole plan as the `propose` string.");
-  if (prior) {
-    const index = messages.findIndex((message) => message.id === messageID);
-    const call = messages.findIndex((message) => message.id === prior.context.messageID);
-    const edit = messages.slice(call + 1, index).some((message) => message.type === "user");
-    if (call < 0 || call >= index || (!edit && text === prior.after.source))
-      throw new Error("A workflow is already pending.");
-  }
+  if (text === open) throw new Error("A workflow is already pending.");
   const parsed = parse(text);
   if (!parsed.stake)
     throw new Error(
@@ -104,6 +98,20 @@ export function routine(sessionID: string, id: string, metadata: unknown) {
     mail.from !== sessionID &&
     !mail.urgent &&
     !mail.completed
+  );
+}
+
+export function urgent(sessionID: string, metadata: unknown) {
+  const mail = read(metadata);
+  return !!mail?.urgent && !mail.completed && mail.to === sessionID && mail.from !== sessionID;
+}
+
+export function late({ workflow }: Offer, { type, metadata }: Pick<Message, "type" | "metadata">) {
+  return (
+    type === "synthetic" &&
+    metadata?.source === "workflow" &&
+    metadata.state === "withdrawn" &&
+    metadata.formID !== workflow.id
   );
 }
 
@@ -145,13 +153,13 @@ function followup(message: Message) {
   );
 }
 
-function followups(sessionID: string, messages: readonly Message[]) {
+function followups(entry: Offer, messages: readonly Message[]) {
   let idle: string | undefined;
   let resumed = false;
   let mailed = false;
   for (const message of messages) {
-    if (control(message)) continue;
-    if (message.type === "synthetic" && routine(sessionID, message.id, message.metadata)) {
+    if (control(message) || late(entry, message)) continue;
+    if (message.type === "synthetic" && routine(entry.context.sessionID, message.id, message.metadata)) {
       mailed = true;
       if (idle) resumed = true;
       idle = undefined;
@@ -165,7 +173,7 @@ function followups(sessionID: string, messages: readonly Message[]) {
 export function trace(entry: Offer, messages: readonly Message[], busy: number, queued = false) {
   const call = submitted(entry, messages);
   if (call === undefined) return;
-  const state = followups(entry.context.sessionID, messages.slice(call + 1));
+  const state = followups(entry, messages.slice(call + 1));
   if (!state) return;
   const { idle, mailed, resumed } = state;
   if (resumed ? busy <= entry.busy : busy !== entry.busy && !(idle && queued && busy > entry.busy)) return;
@@ -290,6 +298,15 @@ export function blockedNote(reason: string): Note {
     state: "blocked",
     description: "Workflow not started",
     text: `Workflow not started: ${reason} Tell the user why. This approval is spent. Pass any corrected plan in full as the propose string of a lone workflow call and end the turn for a fresh Run or Drive.`,
+  };
+}
+
+export function lateNote(): Note {
+  return {
+    state: "withdrawn",
+    description: "Answer came after the plan was replaced. Nothing started.",
+    text: "The user answered a workflow card after this session had replaced or withdrawn that plan. Nothing started from it. Tell the user, and point to the current card if one is open.",
+    resume: false,
   };
 }
 

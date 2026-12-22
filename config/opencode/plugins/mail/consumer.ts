@@ -14,6 +14,7 @@ import {
   type Receipt,
   type Receipts,
   type Recovery,
+  urgent,
 } from "./receipts.ts";
 import type { Load, Loaded, Refusal } from "./rpc.ts";
 import { place } from "./store.ts";
@@ -26,8 +27,8 @@ type Desk = {
   ready?(id: string): void;
 };
 type Target = { sessionID: string; location: Location };
-type Admission = Target & { receipt: string; route: Receipt["route"]; generation: number | null };
-type Guard = "clear" | "registering" | "open" | "settling" | "grant" | "terminal" | "held" | "unknown";
+type Admission = Target & { receipt: string; route: Receipt["route"]; generation: number | null; urgent: boolean };
+type Guard = "clear" | "review" | "registering" | "open" | "settling" | "grant" | "terminal" | "held" | "unknown";
 type Wake = Message & { sessionID: string; id: string; delivery: "queue" | "steer"; resume: true };
 export type Host = {
   cold(target: Target): Promise<boolean> | boolean | undefined;
@@ -166,7 +167,7 @@ function boundary(db: Database, target: Target, step: boolean) {
 }
 
 const rank = { request: 0, completion: 0, urgent: 1, reply: 2, ask: 3, info: 4, notice: 5 };
-const priority = ({ row }: Plan) => (row.mail.urgent && !exact(row) ? rank.urgent : rank[row.route]);
+const priority = ({ row }: Plan) => (urgent(row) ? rank.urgent : rank[row.route]);
 
 function batch(plans: Plan[]) {
   const chosen: Plan[] = [];
@@ -185,7 +186,8 @@ function batch(plans: Plan[]) {
 
 async function clear(desk: Desk, sessionID: string) {
   const [forms, permissions] = await Promise.all([desk.forms(sessionID), desk.permissions(sessionID)]);
-  return forms.length === 0 && permissions.length === 0;
+  if (permissions.length || forms.some(({ metadata }) => metadata?.kind !== "workflow")) return;
+  return forms.length ? "review" : "clear";
 }
 
 const descendants = `
@@ -211,7 +213,7 @@ async function clearTree({ box }: Consumer, sessionID: string, desk: Desk) {
     if (!loaded) return;
     const checks = [clear(desk, sessionID)];
     for (const [id, child] of loaded) checks.push(clear(child, id));
-    if ((await Promise.all(checks)).every(Boolean)) return loaded;
+    if ((await Promise.all(checks)).every((state) => state === "clear")) return loaded;
   } catch {
     return;
   }
@@ -317,7 +319,14 @@ export class Consumer {
       if (typeof plan === "string") return refused(plan);
       const { desk, row } = plan;
       if (!(await clearTree(this, sessionID, desk))) return refused("mail_decision");
-      const release = host.reserve({ sessionID, receipt, location, route: row.route, generation: row.generation });
+      const release = host.reserve({
+        sessionID,
+        receipt,
+        location,
+        route: row.route,
+        generation: row.generation,
+        urgent: false,
+      });
       if (!release) return refused("mail_decision");
       try {
         const loaded = await clearTree(this, sessionID, desk);
@@ -415,13 +424,14 @@ export class Consumer {
     if (failure) throw failure.reason;
   }
 
-  private plans(db: Database, target: Target, desk: Desk | undefined, step: boolean) {
+  private plans(db: Database, target: Target, desk: Desk | undefined, step: boolean, review = false) {
     const { box, host } = this;
     const { sessionID, location } = target;
     const here = boundary(db, target, step);
     if (!here || key(box, here) !== key(box, location) || owner(box, here) !== desk) return;
     const metadata: Record<string, unknown> = JSON.parse(here.metadata ?? "{}");
-    if (host.guard(target, metadata, desk !== undefined) !== "clear") return;
+    const guard = host.guard(target, metadata, desk !== undefined);
+    if (guard !== "clear" && guard !== "review") return;
     const rows = box.incoming(sessionID, step ? here.assistant : Number.MAX_SAFE_INTEGER);
     if (!rows.length) return;
     if (!step && rows.some((row) => row.status === "waking" || row.status === "queued")) return;
@@ -437,6 +447,7 @@ export class Consumer {
     );
     const candidates = rows.flatMap((row): Plan[] => {
       if (hidden.has(row.mail.from) || (waiting && row.route === "notice")) return [];
+      if ((review || guard === "review") && !urgent(row)) return [];
       const plan = select(row, { step, held, collecting, user: here.user });
       if (!plan) return [];
       if (exact(row) && (!plan.original || held || row.route === "request")) {
@@ -449,7 +460,13 @@ export class Consumer {
   }
 
   private admit(db: Database, target: Target, row: Receipt) {
-    const input = { ...target, receipt: row.mail.id, route: row.route, generation: row.generation };
+    const input = {
+      ...target,
+      receipt: row.mail.id,
+      route: row.route,
+      generation: row.generation,
+      urgent: urgent(row),
+    };
     if (!exact(row) || this.host.authorize(input, db, row) === true) return input;
   }
 
@@ -474,11 +491,12 @@ export class Consumer {
       if (!(await host.cold(target))) return;
       desk = warming(box, target);
     }
-    if (!desk || !(await clear(desk, sessionID))) return;
+    const state = desk && (await clear(desk, sessionID));
+    if (!desk || !state) return;
     if (step) {
       const hint = host.hints?.(sessionID);
       const ready = box.atomic((db) => {
-        const plans = this.plans(db, target, desk, true);
+        const plans = this.plans(db, target, desk, true, state === "review");
         if (!plans) return;
         const messages = [];
         const chosen = batch(plans.candidates);
@@ -510,7 +528,8 @@ export class Consumer {
     const release = host.reserve(input);
     if (typeof release !== "function") return;
     try {
-      if (!(await clear(desk, sessionID))) return;
+      const state = await clear(desk, sessionID);
+      if (!state || (state === "review" && !input.urgent)) return;
       const attempt = crypto.randomUUID();
       const wake = box.atomic((db): Wake | undefined => {
         if (!host.clearOfCards(db, sessionID)) return;

@@ -49,10 +49,10 @@ export function reconsider(id: string) {
   for (const listener of listeners) queueMicrotask(() => listener(id));
 }
 
-export function protect(id: string) {
+export function protect(id: string, kind?: "workflow") {
   if (admission(id)) throw new Error("Session input is being admitted. No decision was registered.");
   const owners = decisions.get(id) ?? new Set<symbol>();
-  const token = Symbol();
+  const token = Symbol(kind);
   owners.add(token);
   decisions.set(id, owners);
   return () => {
@@ -63,9 +63,19 @@ export function protect(id: string) {
 }
 
 export const deciding = (file: string | undefined, id: string) =>
-  decisions.has(id) || publishPending(id) || (file !== undefined && reviewing(file, id));
-export const reserve = (file: string, id: string) =>
-  decisions.has(id) || reviewing(file, id) ? undefined : tryReserveAdmission(id);
+  decisions.has(id) || publishPending(id) || (file !== undefined && !!reviewing(file, id));
+
+export function yields(file: string, id: string) {
+  const owners = decisions.get(id);
+  return (
+    !publishPending(id) &&
+    (!owners || [...owners].every((token) => token.description === "workflow")) &&
+    reviewing(file, id) === "open"
+  );
+}
+
+export const reserve = (file: string, id: string, urgent = false) =>
+  !deciding(file, id) || (urgent && yields(file, id)) ? tryReserveAdmission(id) : undefined;
 
 export function sequence(file: string, sessionID: string) {
   return opened(file, (db) => {

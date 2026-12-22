@@ -3,7 +3,7 @@ import type { SessionApi } from "@opencode/client/promise/api";
 import type { Plugin } from "@opencode/plugin";
 import { barred } from "../sessions/hold.ts";
 import { parked } from "../sessions/park.ts";
-import { clearOfCards, deciding, follows, released, reserve } from "./admission.ts";
+import { clearOfCards, deciding, follows, released, reserve, yields } from "./admission.ts";
 import { type Forms, hints, review } from "./advice.ts";
 import { gemma } from "./gemma.ts";
 import { sweep } from "./backstop.ts";
@@ -95,11 +95,12 @@ export function decisions(ctx: Plugin.Context): Guards {
   const file = located(ctx.app.channel);
   return {
     guard: ({ sessionID }, metadata, owned) => {
-      if (deciding(owned ? file : undefined, sessionID)) return "open";
+      const open = deciding(owned ? file : undefined, sessionID);
+      if (open && !yields(file, sessionID)) return "open";
       if (barred(file, { id: sessionID, metadata }) === "held") return "held";
-      return "clear";
+      return open ? "review" : "clear";
     },
-    reserve: ({ sessionID }) => reserve(file, sessionID),
+    reserve: ({ sessionID, urgent }) => reserve(file, sessionID, urgent),
     clearOfCards,
     authorize: (input, db, row) => {
       const owner = input.route === "request" ? row.mail.from : input.sessionID;

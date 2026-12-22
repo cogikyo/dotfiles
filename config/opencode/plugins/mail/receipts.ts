@@ -95,6 +95,7 @@ export type Recovery = { inspect: boolean; sweep: boolean };
 const unpack = (row: Row): Receipt => ({ ...row, mail: JSON.parse(row.mail) });
 export const origin = (call: Call) => JSON.stringify([call.sessionID, call.messageID, call.id]);
 export const exact = (row: Receipt) => row.route === "request" || row.route === "completion";
+export const urgent = (row: Receipt) => !!row.mail.urgent && !exact(row);
 export const overdue = ({ mail }: Receipt) => mail.sent <= Date.now() - patience;
 export const collects = (id: string, title: string | null, metadata: Record<string, unknown>) =>
   metadata.park === undefined && standsBy(assigned({ id, title: title ?? undefined, metadata, time: {} }));
