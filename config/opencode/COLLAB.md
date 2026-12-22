@@ -274,7 +274,8 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
   - Use an existing build or typecheck when sufficient.
   - For behavior, prefer an existing end-to-end check over a unit test that mirrors the implementation.
   - Local builds, typechecks, and test runs need no approval unless listed below.
-  - Keep new verification under `/tmp/opencode/<task>/` by default.
+  - Keep new verification under `/tmp/opencode/<task>/` by default, with **one targeted reproduction per fix**.
+  - Skip race detectors, stress tests, and case matrices unless you name the risk they cover.
 - **Do not suggest new tests** or bundle them into approvals or workflows.
   - Describe verification as checks to run.
   - Approving agent wording or asking to run checks does not count as asking to keep tests.
@@ -288,6 +289,8 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
 - Give each builder the smallest falsifying check. Owning lanes run their own lint and fixes.
   - Relay findings to the lane instead of patching here. Keep direct-edit lint in scope.
 - Repeat only checks whose inputs or assumptions changed, including affected caller checks.
+  - Don't rerun another lane's passing tests on unchanged code; run the one test that answers your question.
+  - Run the full suite once, right before pushing, with the test cache on.
   - Keep required role, release, visual, and workflow checks; reuse prior proof only when justified.
 
 ## Git
