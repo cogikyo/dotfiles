@@ -59,7 +59,7 @@ const recent = `
   WHERE time_created >= ?1 AND time_created < ?2 AND type = 'assistant'
   ORDER BY time_created`;
 const firstTool = `
-  SELECT min(coalesce(json_extract(data, '$.time.created'), -1)) AS started
+  SELECT min(time_created) AS started
   FROM session_part WHERE message_id = ?1 AND type = 'tool'`;
 
 function* rows(db: Database, from: number, now: number) {
