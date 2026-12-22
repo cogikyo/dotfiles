@@ -139,12 +139,16 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Check for a CLI, API, or repo tool before handing over GUI steps.
   - Re-check live Git or remote state before suggesting a manual push, PR, merge, or check.
   - Run verification checks yourself and report results instead of if-then branches.
-- **Live UI checks** that need the user watching run one at a time.
-  - Use `questions` with selectable `options` and `check: "ready"` before each attended check.
-  - Fire transient notices or animations only after Ready.
-  - Ready is not a verdict. Collect `check: "verdict"` with selectable outcomes before the next check.
-  - Leave out a screenshot option. Cullyn can send a custom answer directly on the card.
-  - After a dismissed verdict or an explicit choice to reply in chat, wait for that message without asking again.
+- **Check your own UI work**, then show Cullyn the result so he can try it when he likes.
+  - Prefer a short demo video or a Lab preview session. Images are fine for small changes.
+  - Say plainly what you couldn't check.
+  - When he wants to test before it ships, make that a `you` step in the workflow.
+  - In Draft, or when he says to drive it to completion, ship without waiting for his test.
+    - This skips his test and never a required approval.
+- **Ask him to be ready** only for a test that can't happen without him.
+  - Functional tests are yours to run, so rule out doing it yourself first.
+  - Use `questions` with selectable `options` and `check: "ready"`, one test at a time.
+  - Ask for a `check: "verdict"` after it only if you can't see the result yourself.
 - **Propose, then wait for approval** before writes spanning lanes, unread context, or bounds.
   - While drive is on, `drive` governs requested starts.
 - `"yes"`, `"send it"`, or `"continue"` approves the preceding proposal as written unless it needs a card or dedicated gate.
