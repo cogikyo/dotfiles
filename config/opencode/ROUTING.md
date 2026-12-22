@@ -464,7 +464,7 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
 
 ### Session models
 
-A top-level session with a role runs on that role's default model, which its mode entry names.
+A top-level session with a role runs on that role's default model, which its role entry names.
 That default takes precedence over the model preferences above.
 After a cap moves the session, the plugin restores the default once that provider has usage again, unless the user picked the model.
 Child lanes keep their resume rules under Lanes.
