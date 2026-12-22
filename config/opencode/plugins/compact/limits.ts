@@ -39,7 +39,7 @@ const SMALL = make(120_000, 150_000, 165_000, true);
 const ASTRA = make(250_000, 350_000, 360_000, true);
 const FOUR_HUNDRED = make(300_000, 350_000, 375_000, true);
 const GEMINI = make(400_000, 500_000, 600_000, false);
-const DEFAULT = make(350_000, 400_000, 500_000, true);
+const DEFAULT = make(300_000, 350_000, 380_000, true);
 
 const RANK: Record<Level["kind"], number> = { target: 1, urge: 2 };
 const ASTRA_ID = /(?:^|[/.:-])astra(?:[/.:-]|$)/iu;

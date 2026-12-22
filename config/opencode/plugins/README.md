@@ -497,7 +497,7 @@ Root compaction thresholds come from per-model ladders (`floor`, `target`, `urge
 | ------------ | --------------------------------------- | ----- | ------ | ---- |
 | OpenAI Astra | `openai/*astra*` (e.g. `gpt-6.3-astra`) | 250K  | 350K   | 360K |
 | 400K         | Other `openai/*`, `xai/*`, `grok-*`     | 300K  | 350K   | 375K |
-| Claude       | `anthropic*` (default)                  | 350K  | 400K   | 500K |
+| Claude       | `anthropic*` (default)                  | 300K  | 350K   | 380K |
 | Gemini       | `agy/*`                                 | 400K  | 500K   | 600K |
 | Small        | `cursor/*`, `neumann/*`                 | 120K  | 150K   | 165K |
 

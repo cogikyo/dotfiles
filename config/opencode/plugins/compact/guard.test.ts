@@ -168,10 +168,10 @@ describe("shouldConclude", () => {
   test("auto-compacts at workflow end by target vs compact mode and blocks on running child or unsettled question", () => {
     const now = Date.now();
     expect(
-      shouldConclude({ root: true, compacting: false, tokens: 399_999, model: CLAUDE, children: [], messages: [] }),
+      shouldConclude({ root: true, compacting: false, tokens: 349_999, model: CLAUDE, children: [], messages: [] }),
     ).toBe(false);
     expect(
-      shouldConclude({ root: true, compacting: false, tokens: 400_000, model: CLAUDE, children: [], messages: [] }),
+      shouldConclude({ root: true, compacting: false, tokens: 350_000, model: CLAUDE, children: [], messages: [] }),
     ).toBe(true);
     expect(
       shouldConclude({ root: true, compacting: false, tokens: 360_000, model: OPENAI, children: [], messages: [] }),
@@ -183,7 +183,7 @@ describe("shouldConclude", () => {
       shouldConclude({
         root: true,
         compacting: false,
-        tokens: 360_000,
+        tokens: 310_000,
         model: CLAUDE,
         mode: "compact",
         children: [],
@@ -194,7 +194,7 @@ describe("shouldConclude", () => {
       shouldConclude({
         root: true,
         compacting: false,
-        tokens: 340_000,
+        tokens: 290_000,
         model: CLAUDE,
         mode: "compact",
         children: [],

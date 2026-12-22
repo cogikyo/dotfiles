@@ -21,17 +21,17 @@ describe("ladder precedence", () => {
 
 describe("due", () => {
   test("escalates by severity rank across target and urge", () => {
-    expect(due(399_999, undefined, CLAUDE)).toBeUndefined();
-    expect(due(400_000, undefined, CLAUDE)).toEqual({ tokens: 400_000, kind: "target" });
-    expect(due(520_000, undefined, CLAUDE)).toEqual({ tokens: 500_000, kind: "urge" });
-    expect(due(550_000, "urge", CLAUDE)).toBeUndefined();
+    expect(due(349_999, undefined, CLAUDE)).toBeUndefined();
+    expect(due(350_000, undefined, CLAUDE)).toEqual({ tokens: 350_000, kind: "target" });
+    expect(due(400_000, undefined, CLAUDE)).toEqual({ tokens: 380_000, kind: "urge" });
+    expect(due(405_000, "urge", CLAUDE)).toBeUndefined();
   });
 
   test("escalates across model switches using severity rank rather than raw token numbers", () => {
     expect(due(360_000, undefined, OPENAI)).toEqual({ tokens: 350_000, kind: "target" });
     expect(due(380_000, undefined, OPENAI)).toEqual({ tokens: 375_000, kind: "urge" });
-    expect(due(410_000, "target", CLAUDE)).toBeUndefined();
-    expect(due(500_000, "target", CLAUDE)).toEqual({ tokens: 500_000, kind: "urge" });
+    expect(due(379_999, "target", CLAUDE)).toBeUndefined();
+    expect(due(380_000, "target", CLAUDE)).toEqual({ tokens: 380_000, kind: "urge" });
   });
 });
 
