@@ -539,7 +539,7 @@ No agent tool turns it on.
 Turning Drive off (via `drive.set(..., false)` or `drive_off`) durably revokes any active or in-flight temporary workflow grant even when persistent session Drive was already off; a later Off wins races with delayed workflow settlement.
 Flipping persistent session Drive from on to off pauses the root's active `/goal` in the background; revoking or expiring temporary workflow Drive when persistent session Drive was already off leaves `/goal` untouched, and turning drive back on leaves a paused goal paused.
 Explicit session On persists independently past workflow expiry; temporary expiry never restores a remembered toggle.
-Temporary workflow Drive survives same-run repairs, compaction, reload, `/regroup`, and holds (freezes never grant), and expires automatically on workflow completion (all steps settled), `end: true`, session deletion, or replacement (including an identical revised fence) without pausing `/goal`.
+Temporary workflow Drive survives same-run repairs, compaction, reload, `/regroup`, and holds (freezes never grant), and expires automatically on workflow completion (all steps settled), `end: true`, session deletion, or replacement (including an identical revised plan) without pausing `/goal`.
 State survives compaction and restart, and a session made with `session_create` starts off.
 The plugin removes a key on `session.deleted` and sweeps keys of already-deleted sessions at setup.
 
@@ -1992,8 +1992,9 @@ A log that takes over 5 seconds to draw stays open without the jump, and a missi
 
 ## Workflow
 
-`workflow({ propose: true })` offers the latest complete fence in the root assistant's reply.
-Call it alone (optionally with `ready: true` when relevant checks show the plan is ready, or omit `ready` when uncertain to highlight **Double-check** first) and end the turn. See the [workflow skill](../skills/prose/diagrams/workflow/SKILL.md) for fence rules.
+`workflow({ propose: "<title line>\n<summary line>\n1 …" })` offers the plan in that string; the tool never reads one from reply text.
+A string wrapped in a `workflow` fence is unwrapped, and `propose: true`, the older form, is refused with the new call.
+Call it alone (optionally with `ready: true` when relevant checks show the plan is ready, or omit `ready` when uncertain to highlight **Double-check** first) and end the turn. See the [workflow skill](../skills/prose/diagrams/workflow/SKILL.md) for the plan format.
 Every new or revised workflow needs **Run this** or **Drive this**, even under Drive or for read-only work.
 The tool refuses incomplete or clipped cards, more than 40 steps, cards over 32 KiB and unavailable agents or models.
 New proposals also require a summary line opening with `Draft · `, `Land · `, or `Ship · ` followed by text (`1:1` work has no workflow card); already-pending and stored workflows without a stake still open, run, and finish.
@@ -2011,7 +2012,7 @@ Scroll with PgUp/PgDn or the mouse. Press `<leader>w` again to return to chat.
 
 Each non-run action grants no execution:
 
-- **Double-check** (`recheck:<id>`) resumes the root to recheck relevant repo, deploy and model state, then propose a fresh full fence.
+- **Double-check** (`recheck:<id>`) resumes the root to recheck relevant repo, deploy and model state, then propose the full plan afresh.
 - **Delay** (`delay:<id>` or compact `{"delay":"<id>","reason":"…"}`) records a non-waking note (`resume: false`), leaves chat open with no timer or immediate repeat, and lets later useful turns reassess before proposing again.
   - In the TUI, `workflow/tui.ts` opens an optional reason prompt on `delay:<id>`; Enter empty delays without a reason, typed text sends the compact JSON payload, and Esc returns to the form.
 - **Dismiss** or Esc leaves the review pending in **Waiting**.
@@ -2020,7 +2021,8 @@ Each non-run action grants no execution:
 
 `workflow/consent.ts` saves the latest review in plugin KV `review/<root>` before exposing the form.
 The review is separate from approved progress. `workflow({})` shows its status even when no workflow is stored.
-After a plugin update, the server keeps the original form only if it is still pending in the same directory and workspace and matches the saved review, eligible root, completed local tool call, fence and base workflow.
+After a plugin update, the server keeps the original form only if it is still pending in the same directory and workspace and matches the saved review, eligible root, completed local tool call, plan and base workflow.
+Reviews saved before `propose` took the plan have `propose: true`, and `submittedPlan` in `workflow/offer.ts` still checks those against the fence in the reply.
 It never rebuilds a review from history or opens a replacement form.
 
 The tool and form carry the same `workflow` object: form ID, base revision (0 if absent), proposal card and exact delegated seats.
@@ -2035,7 +2037,7 @@ It records verified non-start choices without resuming the session, so ask to co
 If a turn is running or input is queued, recovery saves the outcome without adding a notice to the inbox.
 
 The TUI and Lab read `workflow.reviews({ rootIDs })` separately from approved progress.
-For up to 100 roots, `reviews` returns the root, status, form ID and ID of the message with the fence.
+For up to 100 roots, `reviews` returns the root, status, form ID and ID of the message with the plan.
 **Interrupted** covers interrupted or withdrawn reviews. **Unconfirmed** means a start has no verified approval receipt. Do not retry it.
 During a session hold, an interrupted review stays visible without an inbox notice.
 The server omits other outcomes, superseded offers and closed sessions.
@@ -2050,12 +2052,12 @@ A new user message or replacement proposal invalidates the offer silently so the
 An unrelated interruption before an answer (failed or interrupted execution, compaction or a stored workflow change) withdraws an open offer with a non-waking `withdrawn` note rather than implying dismissal.
 Session closure, move, deletion, revert or a session hold invalidates the offer silently.
 
-`workflow/server.ts` stores one workflow per root session in plugin KV `flow/<root>`: fence source, revision, approval ID, optional temporary Drive grant, step marks, checklist ticks, repair rounds, child links, and the revision diff.
+`workflow/server.ts` stores one workflow per root session in plugin KV `flow/<root>`: plan source, revision, approval ID, optional temporary Drive grant, step marks, checklist ticks, repair rounds, child links, and the revision diff.
 The approval notice and `workflow({})` show root context, headroom to the model's `ladder(model).target` compact scale, and unfinished steps × 18K as a rough cost.
 A new revision matches steps by owner and headline, carries unchanged results, and reports added, renumbered, changed, and dropped steps.
 A gate's result carries only when the steps it judges, through its `after` dependencies and repair loop, are unchanged.
 Changed checklists or seats reset ticks and unlink the child; `end: true` deletes the workflow, so the next approved workflow begins at revision 1.
-While a workflow is active, the tool refuses a fence with a different short title, the heading's text before any `: `, so a new task cannot silently replace it.
+While a workflow is active, the tool refuses a plan with a different short title, the heading's text before any `: `, so a new task cannot silently replace it.
 To revise it, keep the short title; to switch tasks, end it in a separate call first.
 
 `subagent({ …, step: n })` links a child and appends the step's checklist to its brief.

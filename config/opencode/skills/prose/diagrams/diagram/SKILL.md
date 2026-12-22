@@ -1,6 +1,6 @@
 ---
 name: diagram
-description: Use ONLY for an already-chosen source-derived architecture diagram, boxed relationship, or annotated directory tree in documentation or a justified comment, not workflow fences.
+description: Use ONLY for an already-chosen source-derived architecture diagram, boxed relationship, or annotated directory tree in documentation or a justified comment, not workflow plans.
 ---
 
 # Documentation diagram

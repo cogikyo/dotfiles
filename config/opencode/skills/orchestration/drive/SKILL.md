@@ -20,9 +20,9 @@ Stop and report when two scopes turn out to need the same design change.
 
 ## Execute
 
-1. Write the full `workflow` fence, call **`workflow({ propose: true })`** alone and end the turn.
+1. Pass the whole plan as the **`propose` string** of a lone `workflow` call and end the turn.
    Only the user's **Run this** or **Drive this** starts a revision, even for read-only steps.
-   For edits or context, show the revised fence and propose again.
+   For edits or context, propose the full revised plan again.
 2. After the approval notice, check `workflow({})`, reconcile the tree and Git state, then launch ready children with **`subagent({ …, step: n })`**.
 3. Judge results at gates and record accepted, skipped, or failed steps with **`workflow`**.
 4. Continue, repair through the gate, or return within the approved plan.

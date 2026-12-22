@@ -95,9 +95,9 @@ export function start(prior: Flow | undefined, source: string): Flow {
   const { title, steps: next, errors } = parse(source);
   if (errors.length)
     throw new Error(
-      ["The workflow fence has errors:", ...errors.map(({ line, message }) => `line ${line}: ${message}`)].join("\n"),
+      ["The workflow plan has errors:", ...errors.map(({ line, message }) => `line ${line}: ${message}`)].join("\n"),
     );
-  if (!next.length) throw new Error("The workflow fence has no steps.");
+  if (!next.length) throw new Error("The workflow plan has no steps.");
   if (prior) running(prior, title);
   const fresh: Flow = {
     rev: (prior?.rev ?? 0) + 1,

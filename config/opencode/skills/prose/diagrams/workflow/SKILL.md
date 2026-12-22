@@ -1,13 +1,13 @@
 ---
 name: workflow
-description: Use to write workflow fences for proposals with parallel lanes, conditions, joins, or bounded repair, and launches of two or more children.
+description: Use to write workflow plans for proposals with parallel lanes, conditions, joins, or bounded repair, and launches of two or more children.
 ---
 
-# Workflow fence
+# Workflow plan
 
 ## Declare the work
 
-Every `workflow` fence has a title, then a required summary of one to three sentences.
+Every workflow plan has a title, then a required summary of one to three sentences.
 Open the summary with `Draft · `, `Land · ` or `Ship · ` and what could go wrong; the tool refuses a summary without that opening.
 Pick the word from **Stakes** in `/home/cullyn/dotfiles/config/opencode/ROUTING.md`.
 1:1 never appears on a card, because 1:1 work has no workflow.
@@ -20,13 +20,14 @@ Write **every headline**, including the workflow heading, as **`Title: context`*
 Use a **Title Case** title of **2–4 words** and at most **20 display cells**; the renderer emphasizes it.
 The tool refuses colon-less headlines over 20 cells.
 Keep checklist items under about 70 characters, with no trailing periods.
-Write the full fence in **reply text**, call `workflow({ propose: true })` alone (add `ready: true` when relevant checks show it is ready; omit when uncertain so **Double-check** is highlighted first) and end the turn.
+Pass the whole plan as the **`propose` string** of a lone `workflow` call (add `ready: true` when relevant checks show it is ready; omit when uncertain so **Double-check** is highlighted first) and end the turn.
+The string starts at the title line and needs no fence markers; the tool never reads a plan from reply text.
 Only the root session can propose.
 Every version needs **Run this** or **Drive this**, even under Drive or for read-only work.
 **Drive this** enables temporary Drive for that approved workflow run only; it ends automatically at completion, end, replacement, or manual off, and never covers revisions, `you` steps, or other nondelegable decisions.
 Do not bundle a proposal with `question`, `questions` or `done`, or accept a chat reply as approval.
-**Double-check** authorizes no start: recheck relevant repo, deploy and model state, then show a fresh full fence and call `workflow({ propose: true })` alone.
-For edits or context, apply the requested choices to a new full fence and propose again.
+**Double-check** authorizes no start: recheck relevant repo, deploy and model state, then pass a fresh full plan as the `propose` string of a lone `workflow` call.
+For edits or context, apply the requested choices to a new full plan and propose again.
 Explain any unavailable choice instead of substituting a model or effort.
 **Delay** grants nothing and leaves chat open with an optional reason; do not repeat immediately or set a timer, and reassess on a later useful turn before proposing again.
 **Dismiss** or Esc leaves the same review in **Waiting**. Don't offer a duplicate.

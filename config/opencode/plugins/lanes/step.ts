@@ -18,7 +18,7 @@ export function admit(state: { flow?: Flow } | undefined, n: number, linked: boo
   const { flow } = state;
   if (!flow)
     return {
-      error: `No active workflow is stored for step ${n}. Write a full fence, call workflow({ propose: true }) and wait for Run this or Drive this.`,
+      error: `No active workflow is stored for step ${n}. Pass the whole plan as the propose string of a lone workflow call and wait for Run this or Drive this.`,
     };
   if (bar) return { error: bars[bar](n) };
   const { steps, errors } = parse(flow.source);

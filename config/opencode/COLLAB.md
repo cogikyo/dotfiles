@@ -246,7 +246,7 @@ Keep design, decisions, `drive`, Git, integration, and routine review synthesis 
 
 ## Workflows
 
-- Load `workflow` and write one parent **`workflow` fence** for tracked multi-step work or 2+ direct child launches.
+- Load `workflow` and propose one parent **workflow** for tracked multi-step work or 2+ direct child launches.
   - Use one too for branching, joins, or bounded repair proposals.
   - A child's permitted helpers don't count as your launches.
   - One assignment's size or number of repos or worktrees alone doesn't trigger a workflow.

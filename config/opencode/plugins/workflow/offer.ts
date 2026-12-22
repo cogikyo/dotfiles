@@ -28,7 +28,7 @@ export type Message = {
 };
 
 export type Propose = {
-  readonly propose: true;
+  readonly propose: string;
   readonly ready?: boolean;
 };
 
@@ -75,22 +75,29 @@ function draft(messages: readonly Message[]) {
   }
 }
 
+const proposes = Schema.is(Schema.Struct({ propose: Schema.String }));
+
 const stake = /^(?:Draft|Land|Ship) · \S/u;
 
-export function latest(messages: readonly Message[], prior?: Offer) {
-  const found = draft(messages);
-  if (!found) throw new Error("Write a complete ```workflow fence in your reply before proposing it.");
-  if (found.partial) throw new Error("Finish the latest workflow fence before proposing it.");
+function unwrap(plan: string) {
+  return fences(plan).at(-1) ?? { text: plan, partial: false };
+}
+
+export function latest(plan: string, messageID: string, messages: readonly Message[], prior?: Offer) {
+  const { text, partial } = unwrap(plan);
+  if (partial || !text.trim())
+    throw new Error("The plan is empty or cut off. Pass the whole plan as the `propose` string.");
   if (prior) {
+    const index = messages.findIndex((message) => message.id === messageID);
     const call = messages.findIndex((message) => message.id === prior.context.messageID);
-    const edit = messages.slice(call + 1, found.index).some((message) => message.type === "user");
-    if (call < 0 || call >= found.index || (!edit && found.text === prior.after.source))
+    const edit = messages.slice(call + 1, index).some((message) => message.type === "user");
+    if (call < 0 || call >= index || (!edit && text === prior.after.source))
       throw new Error("A workflow is already pending.");
   }
-  const parsed = parse(found.text);
+  const parsed = parse(text);
   if (!parsed.summary || !stake.test(parsed.summary))
     throw new Error(
-      "The workflow summary line (right after the title) must open with `Draft · `, `Land · `, or `Ship · ` followed by what could go wrong and what the work achieves (for example, `Land · A bad rule would reach every session, but one revert undoes it.`). `1:1` work has no workflow card. Show the full revised fence and call workflow({ propose: true }) again.",
+      "The workflow summary line (right after the title) must open with `Draft · `, `Land · `, or `Ship · ` followed by what could go wrong and what the work achieves (for example, `Land · A bad rule would reach every session, but one revert undoes it.`). `1:1` work has no workflow card. Call workflow again with the full revised plan as the `propose` string.",
     );
   for (const { n, line, owner } of parsed.steps) {
     if (owner.kind === "lane" && owner.lane && /[[\]]/.test(owner.lane))
@@ -98,7 +105,7 @@ export function latest(messages: readonly Message[], prior?: Offer) {
         `Step ${n} (line ${line}): lane name cannot contain brackets. Use a bare lane name without brackets before the model, or omit it for a one-shot.`,
       );
   }
-  return { source: found.text, fenceID: found.id };
+  return text;
 }
 
 export function routine(sessionID: string, id: string, metadata: unknown) {
@@ -120,10 +127,13 @@ export function submitted(entry: Offer, messages: readonly Message[]) {
   if (message.type !== "assistant" || message.agent !== entry.context.agent) return;
   const tools = message.content?.filter((part) => part.type === "tool");
   if (tools?.length !== 1 || !matches(entry, tools[0])) return;
-  if (submittedFence(messages, index, entry.fenceID) === entry.after.source) return index;
+  if (submittedPlan(messages, index, entry.context.id, entry.fenceID) === entry.after.source) return index;
 }
 
-export function submittedFence(messages: readonly Message[], index: number, fenceID: string) {
+export function submittedPlan(messages: readonly Message[], index: number, callID: string, fenceID: string) {
+  const { id, content } = messages[index];
+  const input = content?.find((part) => part.type === "tool" && part.id === callID)?.state?.input;
+  if (proposes(input)) return id === fenceID ? unwrap(input.propose).text : undefined;
   const found = draft(messages.slice(0, index + 1));
   if (found && !found.partial && found.id === fenceID) return found.text;
 }
@@ -276,7 +286,7 @@ export function interruptedNote(): Note {
   return {
     state: "interrupted",
     description: INTERRUPTED_NOTICE,
-    text: "The workflow review was interrupted. No start was confirmed. Do not repeat the offer automatically. If the user returns to it, show the full fence and propose again for a fresh Run this or Drive this.",
+    text: "The workflow review was interrupted. No start was confirmed. Do not repeat the offer automatically. If the user returns to it, propose the full plan again for a fresh Run this or Drive this.",
     resume: false,
   };
 }
@@ -285,7 +295,7 @@ export function blockedNote(reason: string): Note {
   return {
     state: "blocked",
     description: "Workflow not started",
-    text: `Workflow not started: ${reason} Tell the user why. This approval is spent. Show any corrected workflow in full, call workflow({ propose: true }) alone and end the turn for a fresh Run this or Drive this.`,
+    text: `Workflow not started: ${reason} Tell the user why. This approval is spent. Pass any corrected plan in full as the propose string of a lone workflow call and end the turn for a fresh Run this or Drive this.`,
   };
 }
 
@@ -314,7 +324,7 @@ export function choiceNote(choice: Exclude<Decision, { readonly kind: Start }>):
     return {
       state: "recheck",
       description: "Double-check workflow",
-      text: "The user asked to double-check before running this workflow. Nothing started and this grants no approval. Recheck what could make this plan stale or blocked—such as branch or worktree state, active deploys or locks when relevant, and model availability for pinned seats—then show the full fence, call workflow({ propose: true, ready: true }) alone if ready (or workflow({ propose: true }) alone if still uncertain) and end the turn for a fresh Run this or Drive this.",
+      text: "The user asked to double-check before running this workflow. Nothing started and this grants no approval. Recheck what could make this plan stale or blocked—such as branch or worktree state, active deploys or locks when relevant, and model availability for pinned seats—then pass the full plan as the propose string of a lone workflow call (with ready: true if ready; omit it if still uncertain) and end the turn for a fresh Run this or Drive this.",
     };
   if (choice.kind === "delay")
     return {
@@ -333,7 +343,7 @@ export function choiceNote(choice: Exclude<Decision, { readonly kind: Start }>):
   return {
     state: "revise",
     description: "Workflow changes requested",
-    text: `The user requested changes, not execution. Explain any unavailable choice to the user. Apply the requested changes, show the full revised fence, call workflow({ propose: true }) alone (with ready: true when ready) and end the turn for a fresh Run this or Drive this. Request: ${JSON.stringify(request)}`,
+    text: `The user requested changes, not execution. Explain any unavailable choice to the user. Apply the requested changes, pass the full revised plan as the propose string of a lone workflow call (with ready: true when ready) and end the turn for a fresh Run this or Drive this. Request: ${JSON.stringify(request)}`,
   };
 }
 

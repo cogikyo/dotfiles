@@ -38,13 +38,13 @@ import { cards, detail, pack, summarize } from "./summary.ts";
 const Steps = Schema.Array(Schema.Int);
 
 const Input = Schema.Struct({
-  propose: Schema.optionalKey(Schema.Literal(true)).annotate({
+  propose: Schema.optionalKey(Schema.String).annotate({
     description:
-      "Offer the latest complete workflow fence in your reply. Call alone (optionally with `ready`) and end the turn. Only the user's Run this or Drive this starts it.",
+      'The whole plan, starting with its title line and then its summary line: "<title line>\\n<summary line>\\n1 …". Text in your reply is not read. Call alone (optionally with `ready`) and end the turn. Only the user\'s Run this or Drive this starts it.',
   }),
   ready: Schema.optionalKey(Schema.Boolean).annotate({
     description:
-      "With `propose: true`: set true when relevant checks show the plan is ready to run; omit or set false when uncertain so Double-check is highlighted first.",
+      "With `propose`: set true when relevant checks show the plan is ready to run; omit or set false when uncertain so Double-check is highlighted first.",
   }),
   done: Schema.optionalKey(Steps).annotate({ description: "Step numbers to mark done." }),
   skip: Schema.optionalKey(Steps).annotate({ description: "Step numbers to mark skipped." }),
@@ -66,13 +66,16 @@ type Input = typeof Input.Type;
 const description = [
   "Read or update this session tree's stored workflow, which keeps step state across compaction.",
   "Call with {} to show status.",
-  "For every new or revised workflow, even read-only or under Drive, write the full fence, call workflow({propose:true}) alone (add ready:true when relevant checks show it is ready; omit when uncertain) and end the turn. Only Run this or Drive this starts it. Never substitute `question`, `questions` or `verify/decide`.",
+  'For every new or revised workflow, even read-only or under Drive, pass the whole plan as a string in a lone workflow({propose:"…"}) call (add ready:true when relevant checks show it is ready; omit when uncertain) and end the turn. Only Run this or Drive this starts it. Never substitute `question`, `questions` or `verify/decide`.',
   "Progress fields apply in order: done/skip/fail, repair, check, end.",
   "A lane linked to a step may only show status and `check` items on its own step.",
 ].join(" ");
 
 const NONE =
-  "No workflow is stored. Write a full ```workflow fence, call workflow({ propose: true }) alone (with ready: true when ready) and end the turn for Run this or Drive this.";
+  "No workflow is stored. Pass the whole plan as the `propose` string of a lone workflow call (with ready: true when ready) and end the turn for Run this or Drive this.";
+
+const BARE =
+  '`propose: true` was replaced: text in your reply is no longer read, so nothing was proposed. Pass the whole plan as the `propose` string, alone (add ready: true when relevant checks show it is ready), and end the turn: workflow({ propose: "Fix Login: stop the redirect loop\\nLand · A bad check could lock users out, but one revert undoes it.\\n1 self: Fix Check: compare the session first" })';
 
 const PAUSE =
   "`pause` was removed: workflows don't pause, and /regroup leaves the approved revision running. To hold work, park the session with `session_park`; a resume:false park brings the next step back to Cullyn. Nothing changed.";
@@ -82,19 +85,21 @@ const decodeInput = Schema.decodeUnknownOption(Input, { onExcessProperty: "error
 function parseInput(input: unknown): { readonly value: Input } | { readonly error: Tool.Error } {
   if (typeof input === "object" && input !== null && "pause" in input)
     return { error: new Tool.Error({ message: PAUSE }) };
+  if (typeof input === "object" && input !== null && "propose" in input && input.propose === true)
+    return { error: new Tool.Error({ message: BARE }) };
   const parsed = decodeInput(input);
   if (Option.isNone(parsed))
     return {
       error: new Tool.Error({
         message:
-          "Invalid workflow input. Propose with {propose:true} (optional ready:boolean); no start or fence body.",
+          "Invalid workflow input. Propose with {propose:string} holding the whole plan (optional ready:boolean); no start.",
       }),
     };
   const { value } = parsed;
-  if (value.ready !== undefined && !value.propose)
-    return { error: new Tool.Error({ message: "`ready` only applies with `propose: true`." }) };
-  if (value.propose && Object.keys(value).some((name) => name !== "propose" && name !== "ready"))
-    return { error: new Tool.Error({ message: "Propose with {propose:true} (optional ready:boolean) alone." }) };
+  if (value.ready !== undefined && value.propose === undefined)
+    return { error: new Tool.Error({ message: "`ready` only applies with `propose`." }) };
+  if (value.propose !== undefined && Object.keys(value).some((name) => name !== "propose" && name !== "ready"))
+    return { error: new Tool.Error({ message: "Propose with {propose:string} (optional ready:boolean) alone." }) };
   return { value };
 }
 
@@ -463,10 +468,10 @@ export default Plugin.define({
             const checked = parseInput(input);
             if ("error" in checked) return checked.error;
             const { value } = checked;
-            if (value.propose)
+            if (value.propose !== undefined)
               return propose(
                 context,
-                value.ready === undefined ? { propose: true } : { propose: true, ready: value.ready },
+                value.ready === undefined ? { propose: value.propose } : { propose: value.propose, ready: value.ready },
               );
             return Effect.tryPromise({
               try: async () => ({ content: await run(value, context.sessionID) }),

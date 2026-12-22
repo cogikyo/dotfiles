@@ -29,9 +29,9 @@ The standing file's `## Regroup` section tells a post-compaction wake where to r
 
 - **`phase: audit`:** the audit is pending; resume at Phase 2.
 - **`phase: apply`:** the answers are in; resume at Phase 4.
-  - Record any changed draft fence with steering and spin-offs applied. It still needs Run.
-  - When it is too long, record the proposed fence's message ID and the user's answers.
-  - On wake, read that message with `sessions` and apply the answers to rebuild the fence.
+  - Record any changed draft plan with steering and spin-offs applied. It still needs Run.
+  - When it is too long, record the message ID of its `workflow` call and the user's answers.
+  - On wake, read the `propose` input of that message's `workflow` call with `sessions` and apply the answers to rebuild the plan.
 - Record the originating request, focus, and order overrides in either phase.
 
 Ignore a stale marker when a later user request superseded its request, Cullyn approved a newer revision after it, or the workflow ended.
@@ -86,8 +86,8 @@ On a `phase: apply` wake, first check the checkpoint's latest user words and **M
 1. Load `spinoff` for each approved spin-off and remove that concern from this session's scope and workflow.
    - On a resumed `phase: apply`, first check recent sessions with `sessions` and reuse any spin-off this regroup already created.
 2. Close lanes with a **close** verdict through `lanes_close`.
-3. When the answers change the plan or no workflow is stored, show the full revised `workflow` fence in reply text, call `workflow({ propose: true })` alone and end the turn.
-   - Only **Run this** or **Drive this** starts a changed or new plan. Edits or context need a fresh fence and proposal.
+3. When the answers change the plan or no workflow is stored, pass the full revised plan as the `propose` string of a lone `workflow` call and end the turn.
+   - Only **Run this** or **Drive this** starts a changed or new plan. Edits or context need a fresh full plan and proposal.
    - When the plan is unchanged, keep the running revision and continue its approved steps without proposing.
    - When nothing remains and a workflow is stored, call `workflow({ end: true })`; with none stored, make no workflow call.
 4. After the approval notice, or when the plan is unchanged or nothing remains, remove the marker from the standing file.

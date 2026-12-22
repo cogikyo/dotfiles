@@ -24,7 +24,7 @@ import {
   offer,
   routine,
   submitted,
-  submittedFence,
+  submittedPlan,
   trace,
   withdrawnNote,
   type Message,
@@ -305,7 +305,7 @@ export function marker(file: string, row: Review | undefined) {
   if (!row || (row.state !== "interrupted" && row.state !== "withdrawn" && row.state !== "starting")) return;
   const result = history(file, row);
   if (!result || result === "superseded" || !proposed(result.messages[result.call], row)) return;
-  const source = submittedFence(result.messages, result.call, row.fenceID);
+  const source = submittedPlan(result.messages, result.call, row.callID, row.fenceID);
   if (!source || (row.state === "starting" && source !== row.source)) return;
   if (row.state === "starting" && delivery(file, row, "approved") === "admitted") return;
   const value = {
@@ -330,7 +330,7 @@ const check = Effect.fn("workflow.check")(function* (ctx: Plugin.Context, workfl
     if (!agents.some((agent) => agent.id === name && agent.mode !== "primary" && !agent.hidden))
       return yield* new Tool.Error({ message: `Step ${n}: ${name} is not an available subagent.` });
     const why = unavailable(listed, { providerID, id, variant });
-    if (why) return yield* new Tool.Error({ message: `Step ${n}: ${why}. Revise the fence and propose again.` });
+    if (why) return yield* new Tool.Error({ message: `Step ${n}: ${why}. Revise the plan and propose again.` });
   }
 });
 
@@ -981,7 +981,7 @@ async function recoverDraft(run: Run, row: Draft) {
   try {
     entry = make(run, row);
   } catch (error) {
-    await run.promise(Effect.logError("workflow: could not verify stored fence", error));
+    await run.promise(Effect.logError("workflow: could not verify stored plan", error));
     if (row.opened) await cancel(run, row);
     await tell(run, row, interruptedNote());
     return;
@@ -1064,7 +1064,7 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
           if (run.closed) throw new Error("Workflow review is unavailable.");
           const previous = await run.records.read(sessionID);
           checkReplacement(run.file, previous, context.messageID, busy);
-          const { source, fenceID } = latest(messages, pending.get(sessionID));
+          const source = latest(input.propose, context.messageID, messages, pending.get(sessionID));
           const { directory, workspaceID } = session.location;
           const queued = make(run, {
             state: "pending",
@@ -1078,7 +1078,7 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
             busy,
             input,
             source,
-            fenceID: SessionMessage.ID.make(fenceID),
+            fenceID: context.messageID,
             ...(before && { before }),
             sequence: atCall(run.file, context).sequence,
           });
@@ -1086,7 +1086,7 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
         }),
       ).pipe(Effect.uninterruptible);
       return {
-        content: `Queued Workflow review with ${ready ? "Run this" : "Double-check"} recommended. End the turn now. Nothing starts until the user selects Run this or Drive this. Do not ask a separate question or repeat the fence.`,
+        content: `Queued Workflow review with ${ready ? "Run this" : "Double-check"} recommended. End the turn now. Nothing starts until the user selects Run this or Drive this. Do not ask a separate question or repeat the plan.`,
         metadata: { handoff: "workflow", workflow: structuredClone(entry.workflow) },
       };
     }).pipe(
