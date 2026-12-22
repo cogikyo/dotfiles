@@ -19,7 +19,10 @@ Skip this handoff when `regroup` loads this skill.
 
 On **Park release**, go to the release checks below instead of ordinary compaction recovery.
 Otherwise, in the first turn after root compaction, **restate from the checkpoint and `workflow` status** without waiting for verification, drawing the thesis from **User words**.
-Before that reply, launch one background `scout/session` for **Checkpoint verification** and follow the **Verification gate**.
+Before that reply, launch one background `scout/session` for **Checkpoint verification**.
+When `workflow` status shows a Ship plan, launch the `scout/code` from **Park release** beside the first scout.
+Have it check every finished step's claims against live commits, branches and dirty state, with the checkpoint's **Git** section as its baseline.
+Then follow the **Verification gate**.
 
 Rebuild the thesis from the user's own words, not lane conclusions or earlier restatements.
 Read earlier user words as needed to establish the original ask and approvals still in force.
@@ -112,4 +115,6 @@ As answers arrive, apply steering first and drop the decisions it settled.
 Cullyn's approval covers only the steps he names; an unanswered decision stays open and its step waits.
 If Cullyn sets a card aside, hold that step without asking again.
 When nothing is open, skip the call and continue with the stated decisions inside approved work.
+**After a compaction in Focus**, put the next round's choices to him even if nothing is open or the next step looks obvious.
+Start that round only once he picks and every report is in.
 Outside Focus, decide open items under COLLAB.md's **On your own** first, record them under Decided, and continue in the same turn.

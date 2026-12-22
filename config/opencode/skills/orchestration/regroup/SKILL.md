@@ -62,7 +62,8 @@ Otherwise launch one-shot `scout/session` bounded to this session ID and ask for
   - **Side concern** that distracts from the thesis, as a spin-off candidate.
 
 Outside **Park release**, read live `git status` yourself if there's no checkpoint.
-In that ordinary audit, add one-shot `scout/code` only when repo, worktree, or dirty-tree state is tangled or drifted past what the checkpoint's **Git** section or live status settles.
+In that ordinary audit, add one-shot `scout/code` after a compaction with a Ship plan, as `recommended` does.
+Otherwise add it only when repo, worktree, or dirty-tree state is tangled or drifted past what the checkpoint's **Git** section or live status settles.
 Wait for these read-only scouts before Phase 3 or calling `questions`, so the user gets one grounded restatement.
 If a launch is refused, a scout ends without a report, or `lanes` still shows it running about 15 minutes after launch, run that scout's checks yourself with `sessions` and Git.
 
@@ -86,6 +87,7 @@ Settle other open choices under COLLAB.md's **Boundaries**.
 ## Phase 4: Act on answers
 
 On a `phase: apply` wake, first check the checkpoint's latest user words and **Mail** for holds or steering sent during compaction; when nothing changed, skip a second audit and its questions.
+With a running Ship plan, still launch `recommended`'s two scouts and pass its **Verification gate** first.
 
 1. Load `spinoff` for each approved spin-off and remove that concern from this session's scope and workflow.
    - On a resumed `phase: apply`, first check recent sessions with `sessions` and reuse any spin-off this regroup already created.
