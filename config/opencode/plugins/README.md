@@ -512,7 +512,7 @@ Letters from closed peers can appear under Mail since, including an unanswered a
 The section stays within 6,000 characters, taken from the history budget.
 Open-mail subjects shorten before open rows drop; Mail since rows fill the remaining room, and dropped rows get a count per category.
 
-For standby, the plugin skips the wake only for its own admitted `msg_standby_` compaction.
+For standby, the plugin skips the wake for any `msg_standby_` compaction, even after a plugin reload.
 The next activation reads the listed mail, then handles the new input from the saved handoff.
 After ordinary root compaction, the plugin waits for a successful idle session and queues a wake-up follow-up.
 The follow-up is suppressed by user input, including queued input, an assistant reply after compaction, a superseding compaction, or a failure or non-shutdown interruption between the compaction request and idle.
