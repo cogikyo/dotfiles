@@ -220,6 +220,29 @@ const Title = Schema.String.check(Schema.makeFilter((title) => titleIssue(title)
 const Rename = Schema.Struct({ sessionID: RootID, expected: Schema.String, title: Title });
 export type Rename = typeof Rename.Type;
 
+/** The host's own cursor format, so a reader can finish a walk on `GET /api/session/{id}/message`. */
+export const Cursor = Schema.StringFromBase64Url.pipe(
+  Schema.decodeTo(
+    Schema.fromJsonString(
+      Schema.Struct({ id: Schema.String, order: Schema.Literal("desc"), direction: Schema.Literal("next") }),
+    ),
+  ),
+);
+
+const Read = Schema.Struct({
+  sessionID: Schema.String,
+  limit: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: most })),
+  cursor: Schema.optional(Cursor),
+  steps: Schema.optional(Schema.Boolean),
+});
+export type Read = typeof Read.Type;
+
+const Page = Schema.Struct({
+  data: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
+  cursor: Schema.Struct({ next: Schema.optional(Schema.String) }),
+});
+export type Page = typeof Page.Type;
+
 export const api = Rpc.define({
   id: "sessions",
   methods: {
@@ -291,6 +314,11 @@ export const api = Rpc.define({
         Schema.Struct({ roots: Schema.Array(Schema.String).check(Schema.isMaxLength(most)) }),
       ),
       output: Schema.toStandardSchemaV1(Schema.Record(Schema.String, Fill)),
+    },
+    messages: {
+      input: Schema.toStandardSchemaV1(Read),
+      output: Schema.toStandardSchemaV1(Page),
+      errors: { missing: refused, refusals: refused },
     },
     providerStats: {
       input: Schema.toStandardSchemaV1(Schema.Struct({})),

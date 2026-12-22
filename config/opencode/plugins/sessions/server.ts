@@ -17,6 +17,7 @@ import { applyDefault, modelChanged, newRole } from "./defaults.ts";
 import { opener } from "./handoff.ts";
 import { waits } from "./inventory.ts";
 import { Resolution, Resolve, resolve } from "./issues.ts";
+import { read } from "./messages.ts";
 import { catalog, models, orchestratorDefault, select, setModel, setOrchestratorDefault } from "./model.ts";
 import { notices } from "./notices.ts";
 import { Asked, kinds, line, Park, parked, proofName, waitAlarm } from "./park.ts";
@@ -425,6 +426,13 @@ export default Plugin.define({
       setOrchestratorDefault: (input, context) => setOrchestratorDefault(ctx, aligned, input, context),
       setModel: (input, context) => setModel(ctx, store, aligned, input, context),
       context: async ({ roots }) => measure(store, roots),
+      messages: async (input, { error }) => {
+        const page = read(store, input);
+        if (typeof page !== "string") return page;
+        const { sessionID } = input;
+        const why = page === "missing" ? "does not exist" : "is hidden by the refusals flag";
+        return error(page, `sessions: ${sessionID} ${why}`, { sessionID });
+      },
       providerStats: () => readProviderStats(store, controller.signal),
       dashboard: () => readDashboard(store, controller.signal),
       park: requests(ctx, store, asks),

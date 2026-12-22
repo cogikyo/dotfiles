@@ -1405,6 +1405,12 @@ Its `providerStats` method reads the session store for rolling `24h` and `7d` us
 It leaves out `REFUSALS` trees and their forks as `sessions/query.ts` does, and the messages a fork copied from before it was created.
 It reads one snapshot of the store, opened read-only, in a short-lived Bun subprocess killed after 8 seconds.
 Each window keeps at most the 16 providers with the most tokens, sorted by ID.
+Its `messages` method takes `{ sessionID, limit, cursor, steps }` and returns a session's messages newest first, as `GET /api/session/{id}/message` does, without the files in tool results and prompts.
+It returns `{ data, cursor: { next } }`, and its cursors are OpenCode's own, so a reader can carry on from one there.
+A page holds at most 25 messages whatever `limit` asks, since the read runs on OpenCode's main thread.
+With `steps: true` it holds up to 200, each with only its status, outcome, times, model and tokens, plus the metadata of a subagent's notice.
+`live: true` marks a newest reply that is still being written; the store can lag behind it, so read it from `GET /api/session/{id}/message/{messageID}`.
+It refuses an unknown session with `missing` and one hidden by `REFUSALS` with `refusals`.
 
 ### Default model
 
