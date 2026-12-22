@@ -135,6 +135,7 @@ func links(r paths.Root) ([]link, error) {
 		link{r.Config("zsh", "zshrc"), filepath.Join(r.Home, ".zshrc")},
 		link{r.Config("zsh", "zshenv"), filepath.Join(r.Home, ".zshenv")},
 		link{r.Config("android", "androidrc"), filepath.Join(r.Home, ".androidrc")},
+		link{r.Config("opencode", "plugins", "sessions", "cli.ts"), filepath.Join(r.Home, ".local", "bin", "opencode-db")},
 		link{r.Share("fonts"), filepath.Join(r.Home, ".local", "share", "fonts")},
 		link{r.Share("themes"), filepath.Join(r.Home, ".local", "share", "themes")},
 	)

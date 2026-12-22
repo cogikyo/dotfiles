@@ -21,6 +21,7 @@ func sandbox(t *testing.T) paths.Root {
 		"config/firefox/user.js",
 		"config/obs-studio/basic/profiles/Costello/basic.ini",
 		"config/obs-studio/basic/scenes/Costello.json",
+		"config/opencode/plugins/sessions/cli.ts",
 		"config/zsh/zshrc",
 		"config/zsh/zshenv",
 		"share/fonts/Vagari-Regular.ttf",
