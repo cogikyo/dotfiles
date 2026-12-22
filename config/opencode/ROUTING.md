@@ -350,7 +350,8 @@ Resume a lane when the work needs what it already knows, and start fresh when it
 - **Mind a lane's size** before resuming it, since a big lane often does better as a fresh one.
   - Past roughly 200K, prefer a fresh lane with a brief over compacting the old one.
 - **Quota switches** keep the lane and its context.
-  - A workflow step's lane never switches, so propose a revised card if its seat is capped.
+  - A workflow step's lane can change Claude accounts but never its model or effort.
+  - Propose a revised card if every account for it is capped.
   - Steer a running lane without changing its agent, model, or fallback.
   - Lanes on the retired `gemini/` provider can't resume, so close them and brief a fresh `agy/` lane.
 
@@ -416,7 +417,7 @@ A cap is a fact to weigh against the task's stakes and the reset time.
 
 Only Cullyn turns overclock on or off.
 Banked resets and quota windows never change it.
-The line uses launch names: `claude` for every Anthropic account, or the IDs that pin one.
+The line uses launch names: `claude` for every Anthropic account, or the IDs that each name one account.
 
 - **Tight usage** moves the job to a fit model on another provider.
 - **Astra** is the only enabled OpenAI model.
@@ -441,12 +442,13 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
 **What the plugins do on their own:**
 
 - Write `claude/<model>#<variant>`, and the lanes plugin picks the Anthropic account.
-  - A direct `anthropic`, `anthropic-personal`, or `anthropic-cullyn` pick locks the lane's route.
-  - The HTTP hook can still move a request. If the user forbids that, stop before launching.
+  - A direct `anthropic`, `anthropic-personal`, or `anthropic-cullyn` pick starts the lane there.
+  - It moves only when that account is full. If the user forbids that, stop before launching.
 - For a capped routine seat, the plugins try the same Claude model on Cursor after account failover.
   - Cursor keeps the variant if it has it.
   - Next comes the Ctrl+M queue: Opus, Astra, then Neon, at `xhigh`.
-  - `fallback` narrows that queue without reordering it, and `[]` locks the seat.
+  - `fallback` narrows that queue without reordering it, and `[]` locks the model and effort.
+  - A Claude lane can still change accounts under `[]`.
 - This applies to launches, idle resumes, and confirmed limits before a step emits text or tools.
   - If it stops, check the lane's work before continuing only what remains.
   - Never replay a partial step, duplicate a writer, or park a child.

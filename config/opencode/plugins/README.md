@@ -24,8 +24,10 @@ Inputs are `agent`, `description`, `prompt`, and optional `model`, `fallback`, `
 Models use `provider/model#variant`; without `#variant`, the model's default applies.
 For a workflow step, use the approved agent and lane and omit `model` and `fallback`.
 The card pins provider, model and effort on launch and every resume, including a follow-up by lane or session ID alone.
-A cap or mismatch stops dispatch. Changing seats needs a revised [workflow](#workflow) and fresh approval.
+A mismatch stops dispatch, as does a cap once no Claude account can take the lane.
+Changing seats needs a revised [workflow](#workflow) and fresh approval.
 The `claude` provider names the Anthropic account pool; account selection within it keeps the approved model and effort.
+Without a variant, each account applies its own default effort, so a Fable lane can change effort when it moves.
 
 Outside workflows, a new child needs an explicit listed `model` and variant if specified.
 With neither a model nor a step, the error points to `ROUTING.md`, which guides the choice; the plugin does not read it.
@@ -53,15 +55,19 @@ The `claude` pool picks an Anthropic account from usage caches and live cap mark
 A usage-cap 429 marks an account capped until its reset, and a stale or unusable cache never caps one.
 It treats Trend's 5-hour window as full at 90%, so headroom notes count to 90%; request failover keeps 100%.
 An idle resume keeps the current account while open.
-On a cap, unrestricted lanes try another listed Claude account, then the same model on Cursor, keeping the variant if available.
+On a cap, every Claude lane tries another account that lists the same model and effort.
+If none is open, unrestricted lanes try the same model on Cursor, keeping the variant if available.
 Next they try the [quota recovery](#quota-recovery) queue.
 The tool reports a substitution or returns an error when no permitted pick remains.
 For an unrestricted new launch, that error lists other pools with headroom.
 A running child takes steering input without a model override.
 
 `fallback` restricts the queue by model ID, without changing its order.
-Pass `[]` for user picks and councils to block lane switches, including Cursor. Linked steps always use `[]`.
-A direct `anthropic*` account also locks the lane route; the [HTTP account hook](anthropic/README.md#usage-caps-and-failover) still handles request failover separately.
+Pass `[]` for user picks and councils to block Cursor and other models; a full Claude account can still hand the lane to another.
+Linked steps always use `[]`.
+A direct `anthropic*` account sets where the lane starts and acts as `[]`, so the lane moves only to another Claude account, and only on a cap.
+A resume that names a different account keeps the current one.
+The [HTTP account hook](anthropic/README.md#usage-caps-and-failover) handles request failover separately.
 The wrapper stores allowed IDs in `laneFallback` in child metadata before the first prompt.
 Unknown or retired model IDs in a saved `laneFallback` are dropped while keeping the rest in order; an empty or all-retired list stays empty and never widens into the default queue.
 Resumes can narrow this list. A temporary session pin suspends fallback without changing the list.

@@ -41,7 +41,8 @@ Pooled lanes treat Trend's 5-hour window as full at 90%, while HTTP failover use
 On the home screen, `ctrl+m` ranks the main accounts by weekly pace for a new session.
 In an existing session, `ctrl+m` and the session model picker prefer fresh usage and the soonest weekly reset.
 Both controls fall back to Trend only when both main accounts are capped.
-On an idle resume, [lanes](../README.md#lanes) keeps an open account and can move a capped routine lane to another account before trying Cursor or the shared model queue.
+On an idle resume, [lanes](../README.md#lanes) keeps an open account and moves a capped lane to another open account.
+If none is open, an unrestricted lane tries Cursor, then the shared model queue.
 
 Usage-cap 429s trigger failover; Cogikyo and Cullyn main sessions also fail over on transient credential failures.
 A usage-cap 429 marks the account capped in server memory until its reset.
@@ -52,7 +53,7 @@ Persistence skips title and compaction requests, pinned sessions, and user model
 The new account writes its prompt cache twice: once for the resent request OpenCode built for the old account, and again for the next request, which OpenCode builds for the saved account with a new `# Your Model` line and thinking blocks.
 Lanes keep a replacement until it caps, so their prompt cache stays warm; Trend roots keep one only while the original account's cap mark lasts.
 A Trend root that follows a default naming a Claude account saves the replacement as main sessions do, and the default brings it back when the named account reopens.
-This HTTP failover can use a different account without changing the child session's selected provider, even when lane routing is locked.
+This HTTP failover can use a different account without changing the child session's selected provider, whatever its `fallback` list.
 Either drops a replacement that is capped or unavailable.
 If every alternative is capped or lacks usable credentials, the original 429 is returned.
 The account hook marks that primary request as capped until the next primary Claude request in the session or the cap expires.

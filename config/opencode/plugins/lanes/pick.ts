@@ -322,23 +322,22 @@ async function choose(
   const first = pooled(ref.providerID) === pool ? await claude(ref, models) : await readers[ref.providerID]?.(ref);
   if (!first) return { model: format(ref) };
   if (!first.spent) return chosen(first);
-  if (fallback.length && accounts.has(ref.providerID)) {
-    const other = await claude(
-      { ...ref, providerID: pool },
-      models.filter((info) => info.providerID !== ref.providerID),
-    );
-    if (!other.spent) return chosen(other, [`lanes: ${first.spent}; using ${format(other.ref)}.`]);
+  let why = first.spent;
+  if (accounts.has(ref.providerID)) {
+    const other = await claude({ ...ref, providerID: pool }, models);
+    if (!other.spent) return chosen(other, [`lanes: ${why}; using ${format(other.ref)}.`]);
+    why = other.spent;
   }
   const next = await nextChild(ref, models, new Set([ref.id]), fallback);
-  if (!next) return { error: `lanes: ${format(ref)} is capped: ${first.spent}. No permitted fallback is open.` };
-  return { model: format(next), note: `lanes: ${first.spent}; using ${format(next)}.` };
+  if (!next) return { error: `lanes: ${format(ref)} is capped: ${why}. No permitted fallback is open.` };
+  return { model: format(next), note: `lanes: ${why}; using ${format(next)}.` };
 }
 
 function resumed(resume: NonNullable<Launch["resume"]>, asked: Ref | undefined, fallback: Policy) {
   const current = resume.current ?? (resume.stored?.providerID === pool ? undefined : resume.stored);
   if (!current) return { error: "lanes: cannot resume a lane with an unknown model." };
   const ref =
-    asked?.providerID === pool && accounts.has(current.providerID)
+    asked && pooled(asked.providerID) === pooled(current.providerID)
       ? { ...asked, providerID: current.providerID }
       : (asked ?? current);
   if (
