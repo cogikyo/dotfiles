@@ -887,23 +887,32 @@ function rewrite(sub: string, args: string[]) {
   return spec && `\`git ${sub}\` with the refspec \`${spec}\` rewrites or deletes remote history`;
 }
 
-function push({ args, cwd, local, head, hidden }: Reading) {
-  const { at, places, configs } = locate(args, cwd);
+function push({ args, cwd, head, remote }: Reading) {
+  const { at, places } = locate(args, cwd);
   const sub = args[at];
   if (sub === undefined || !pushes.has(sub)) return undefined;
   const forced = rewrite(sub, args.slice(at + 1));
   if (forced || !head) return forced;
-  if (hidden)
-    return `\`git ${sub}\` sits behind a wrapper, redirect, or helper path the guard does not parse; run it as plain \`git ${sub}\``;
-  if (configs.length > 0) return `\`git ${sub}\` with \`-c\` or \`--config-env\` can change what it pushes`;
-  if (!local || !places.every((place) => place !== undefined)) {
-    return `\`git ${sub}\` runs in a repo the guard cannot determine`;
-  }
+  if (remote) return `\`git ${sub}\` runs on another host, where the guard cannot see the repo`;
   for (const place of places) {
+    if (place === undefined) continue;
     const real = located(place);
     const root = attended.find((dir) => within(real, located(dir)));
     if (root) return `\`git ${sub}\` from ${place} needs approval for repos under ${root}`;
   }
+  return undefined;
+}
+
+function unclear({ args, cwd, local, head, hidden, remote }: Reading) {
+  const { at, places, configs } = locate(args, cwd);
+  const sub = args[at];
+  if (remote || !head || sub === undefined || !pushes.has(sub)) return undefined;
+  if (hidden)
+    return `\`git ${sub}\` sits behind a wrapper, redirect, or helper path the guard does not parse; run it as plain \`git ${sub}\``;
+  if (configs.length > 0)
+    return `\`git ${sub}\` with \`-c\` or \`--config-env\` can change what it pushes; run it without them`;
+  if (!local || places.includes(undefined))
+    return `the guard cannot tell which repo \`git ${sub}\` runs in; run it on its own with \`workdir\` set to the repo, no \`GIT_*\` names, and no \`~\` or \`$\` in redirects`;
   return undefined;
 }
 
@@ -1203,8 +1212,10 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
     if (typeof result === "string") found.add(result);
     else if (result) merges.push(result);
   }
-  if (!owner)
-    for (const problem of calls.map((call) => (call.head ? git(call) : push(call)))) if (problem) found.add(problem);
+  for (const problem of calls.map((call) =>
+    owner ? unclear(call) : call.head ? (git(call) ?? unclear(call)) : push(call),
+  ))
+    if (problem) found.add(problem);
   if (primary.calls.filter(headPush).length > 1 || respace.calls.filter(headPush).length > 1) {
     found.add("push one repository per command");
   }
@@ -1220,7 +1231,7 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
     problems: [...found],
     merges,
     worktrees,
-    push: calls.map(push).find(Boolean),
+    push: found.size > 0 ? undefined : calls.map(push).find(Boolean),
     commits: calls
       .filter(({ head, args: words }) => head && words[locate(words, undefined).at] === "commit")
       .map(({ cwd }) => cwd),

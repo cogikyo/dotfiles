@@ -80,6 +80,10 @@ const held: [string, string, string][] = [
   ["git push origin main", leadPier, `under ${leadPier}`],
   ["git push origin main", path.join(trend, "offer-engine/api"), `under ${trend}`],
   [`git -C ${path.join(trend, "pfm/api")} send-pack origin main`, repo, `under ${trend}`],
+];
+
+const returned: [string, string, string][] = [
+  [`cd ${repo}; git push origin main`, home, "with `workdir` set to the repo"],
   ["git -c user.name=test push origin main", repo, "`-c` or `--config-env`"],
   ["git >/dev/null push origin main", repo, "behind a wrapper, redirect, or helper path"],
   ["/usr/lib/git-core/git-push origin main", repo, "behind a wrapper, redirect, or helper path"],
@@ -183,6 +187,14 @@ describe("git push policy", () => {
       const result = inspect(command, "collab", dir);
       expect(result.problems, command).toEqual([]);
       expect(result.push, command).toContain(pattern);
+    }
+  });
+
+  test("returns pushes it cannot read to collab instead of asking", () => {
+    for (const [command, dir, pattern] of returned) {
+      const result = inspect(command, "collab", dir);
+      expect(result.problems.join("\n"), command).toContain(pattern);
+      expect(result.push, command).toBeUndefined();
     }
   });
 

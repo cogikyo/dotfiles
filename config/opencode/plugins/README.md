@@ -969,7 +969,8 @@ The parser inspects nested arithmetic, including command substitutions and base 
 It also walks literal script bodies passed through `flock`, `watch` (even with a later `-x`), and `strace`/`ltrace -o '|cmd'`, and always unwraps `unshare` and `uv run`, denying unknown or chroot starts it cannot see.
 Unrecoverable script handoffs (including `xargs -I` with a shell body and `find -exec sh -c '…{}…'`), active `trap` bodies, and `parallel` are rejected for every agent except `collab`.
 The guard rejects `git push` and `git send-pack` calls whose repo paths (`-C`, `--git-dir`, or `--work-tree`) or arguments expand at run time; write them literally or through variables assigned earlier in the command.
-For `collab`, pushes and `send-pack` ask for approval under `~/LeadPier` or `~/trend`, when the repo is otherwise undeterminable, when hidden behind redirects (including named fds like `{x}>`) or a `git-core` helper path, with `-c` or `--config-env`, or for forced or destructive forms; other pushes pass this guard.
+For `collab`, pushes and `send-pack` ask for approval only under `~/LeadPier` or `~/trend`, over `ssh`, or for forced or destructive forms.
+It returns a push to the agent with the fix, without asking, when it cannot tell the local repo, when redirects (including named fds like `{x}>`) or a `git-core` helper path hide it, or with `-c` or `--config-env`; other pushes pass this guard.
 For every agent, it denies more than one `git push` or `git send-pack` per command, and any push that does not name both a remote and a branch or refspec.
 On `push`, `--tags` counts as the refspec, and `--repo` names the remote only when no positional operand follows, as in Git.
 The push parser walks each subcommand's Git option table in one pass, accepting unique long-option prefixes, `--no-` forms, `--`, and `--end-of-options`, and denies unknown, ambiguous, or valueless options instead of guessing.
