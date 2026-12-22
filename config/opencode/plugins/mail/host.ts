@@ -100,7 +100,7 @@ export function decisions(ctx: Plugin.Context): Guards {
       return "clear";
     },
     reserve: ({ sessionID }) => reserve(file, sessionID),
-    clearOfCards: (id, scope) => clearOfCards(file, id, scope),
+    clearOfCards,
     authorize: (input, db, row) => {
       const owner = input.route === "request" ? row.mail.from : input.sessionID;
       const park = parked(endpoint(db, owner).metadata);
@@ -223,7 +223,7 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
   const { unregister, forms, detach } = desk(ctx, box, reconsider);
   const consumer = new Consumer(box, {
     cold: (target) => !signal.aborted && guards?.cold(target),
-    clearOfCards: async (id, scope) => !signal.aborted && !!guards && guards.clearOfCards(id, scope),
+    clearOfCards: (db, id, scope) => !signal.aborted && !!guards && guards.clearOfCards(db, id, scope),
     guard: (target, metadata, owned) =>
       signal.aborted ? "unknown" : (guards?.guard(target, metadata, owned) ?? "unknown"),
     authorize: (input, db, row) => !signal.aborted && guards?.authorize(input, db, row),

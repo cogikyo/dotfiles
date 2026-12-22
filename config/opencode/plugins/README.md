@@ -142,7 +142,8 @@ If compaction drops delivered mail before an assistant response, a later safe st
 
 Mail never interrupts a tool, dismisses a form or answers a permission prompt, including `terminal`.
 Delivery waits through decision handoffs, open forms, permissions, compaction, staged reverts and [session holds](#parking).
-Open question cards and undelivered answers block a wake, as do competing input, an execution claim or a failed or interrupted last turn.
+Undelivered [question card](#question-cards) answers and closing or reopening notices block a wake, as do competing input, an execution claim or a failed or interrupted last turn.
+An open card alone does not. It stays open and answerable while the session handles the mail.
 Only the matching [Park completion](#parking) can release a deliberate park by mail.
 The local model can warn of a possible conflict with a decision. It cannot change routing, wake a session or decide for Cullyn.
 

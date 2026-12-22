@@ -6,16 +6,7 @@ import type { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Option, Predicate, Schema, Scope, Stream } from "effect";
 import { api as drive } from "../drive/rpc.ts";
-import {
-  atCall,
-  deciding,
-  follows,
-  openCard,
-  protect,
-  questions as observe,
-  reconsider,
-  reserve,
-} from "../mail/admission.ts";
+import { atCall, deciding, follows, protect, reconsider, reserve, waiting } from "../mail/admission.ts";
 import * as store from "../mail/store.ts";
 import { handoff } from "../sessions/handoff.ts";
 import { frozen } from "../sessions/hold.ts";
@@ -27,7 +18,7 @@ import { api as workflow } from "../workflow/rpc.ts";
 import type { Flow } from "../workflow/state.ts";
 import { asked } from "./asked.ts";
 import { exempt, marker, review, type Turn } from "./check.ts";
-import { Question, releasing } from "./ledger.ts";
+import { Question } from "./ledger.ts";
 import { api } from "./rpc.ts";
 import { service, type Host, type Service } from "./service.ts";
 import { claim } from "./store.ts";
@@ -234,11 +225,8 @@ function hostFor(ctx: Plugin.Context, run: <A, E>(effect: Effect.Effect<A, E>) =
     storage: {
       get: (key) => run(ctx.storage.get(key)),
       set: async (key, value) => {
-        const save = () => run(ctx.storage.set(key, value));
-        if (!Schema.is(Question)(value)) return save();
-        if (value.state === "open") return openCard(value.asker, save);
-        await save();
-        if (!waiting(value)) reconsider(value.asker);
+        await run(ctx.storage.set(key, value));
+        if (Schema.is(Question)(value) && !waiting(value)) reconsider(value.asker);
       },
       remove: (key) => run(ctx.storage.remove(key)),
       scan: (options) => run(ctx.storage.scan(options)),
@@ -267,11 +255,6 @@ function hostFor(ctx: Plugin.Context, run: <A, E>(effect: Effect.Effect<A, E>) =
       ),
   };
 }
-
-const waiting = (question: Question) =>
-  question.state === "open" ||
-  releasing(question) ||
-  question.notices.some((notice) => notice.to === question.asker && !notice.delivered);
 
 const progress = (ctx: Plugin.Context, flow?: Flow) =>
   Effect.gen(function* () {
@@ -442,16 +425,6 @@ export default Plugin.define({
       let emit = noop;
       const core = service(hostFor(ctx, run), file, (question) => emit(question), fail);
       yield* Effect.addFinalizer(() => Effect.sync(core.stop));
-      const detach = observe(file, async (id) =>
-        (await core.book.all()).some((question) => question.asker === id && waiting(question)),
-      );
-      yield* Effect.addFinalizer(() => Effect.sync(detach));
-      const detachTree = observe(
-        file,
-        async (id) => (await core.book.all()).some((question) => question.root === id && waiting(question)),
-        "tree",
-      );
-      yield* Effect.addFinalizer(() => Effect.sync(detachTree));
       const rpc = yield* ctx.rpc
         .register(api, { typed: () => Effect.succeed({}), ...rpcHandlers(core) })
         .pipe(Effect.orDie);

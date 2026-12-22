@@ -47,7 +47,7 @@ test("waiting info wakes an idle PM once for the whole pile", async () => {
   const wakes: Parameters<Host["synthetic"]>[0][] = [];
   const consumer = new Consumer(box, {
     cold: () => false,
-    clearOfCards: async () => true,
+    clearOfCards: () => true,
     guard: () => "clear",
     authorize: () => false,
     reserve: () => () => {},

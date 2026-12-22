@@ -32,7 +32,7 @@ type Guard = "clear" | "registering" | "open" | "settling" | "grant" | "terminal
 type Wake = Message & { sessionID: string; id: string; delivery: "queue" | "steer"; resume: true };
 export type Host = {
   cold(target: Target): Promise<boolean> | boolean | undefined;
-  clearOfCards(id: string, scope?: "tree"): Promise<boolean>;
+  clearOfCards(db: Database, id: string, scope?: "tree"): boolean;
   guard(target: Target, metadata: Record<string, unknown>, owned: boolean): Guard;
   authorize(input: Admission, db: Database, row: Receipt): boolean | undefined;
   reserve(input: Admission): (() => void) | undefined;
@@ -205,9 +205,8 @@ function children(db: Database, box: Receipts, sessionID: string) {
   return loaded;
 }
 
-async function clearTree({ host, box }: Consumer, sessionID: string, desk: Desk) {
+async function clearTree({ box }: Consumer, sessionID: string, desk: Desk) {
   try {
-    if (!(await host.clearOfCards(sessionID, "tree"))) return;
     if (deskFor(box, sessionID) !== desk) return;
     const loaded = box.snapshot((db) => children(db, box, sessionID));
     if (!loaded) return;
@@ -330,6 +329,7 @@ export class Consumer {
           const next = this.loadPlan(db, input, location);
           if (typeof next === "string") return next;
           if (next.desk !== desk) return "mail_unready";
+          if (!host.clearOfCards(db, sessionID, "tree")) return "mail_decision";
           const current = children(db, box, sessionID);
           if (!current) return "mail_decision";
           for (const [id, child] of current) if (loaded.get(id) !== child) return "mail_decision";
@@ -512,10 +512,10 @@ export class Consumer {
     const release = host.reserve(input);
     if (typeof release !== "function") return;
     try {
-      if (!(await host.clearOfCards(sessionID))) return;
       if (!(await clear(desk, sessionID))) return;
       const attempt = crypto.randomUUID();
       const wake = box.atomic((db): Wake | undefined => {
+        if (!host.clearOfCards(db, sessionID)) return;
         const plans = this.plans(db, input, desk, false);
         const plan = plans?.candidates.find(({ row }) => row.mail.id === input.receipt);
         if (!plans || !plan || (exact(plan.row) && host.authorize(input, db, plan.row) !== true)) return;

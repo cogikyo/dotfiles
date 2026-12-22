@@ -1,36 +1,34 @@
+import type { Database } from "bun:sqlite";
+import { Schema } from "effect";
 import { admission, onPublishReleased, publishPending, tryReserveAdmission } from "../publish/pending.ts";
+import { Question, releasing } from "../question/ledger.ts";
 import { reviewing } from "../workflow/review.ts";
 import { opened } from "./store.ts";
 
 type Listener = (sessionID: string) => void;
-type Cards = (sessionID: string) => Promise<boolean>;
 
 declare global {
   var mailDecisions: Map<string, Set<symbol>> | undefined;
   var mailReleased: Set<Listener> | undefined;
-  var mailCards: Map<string, Set<Cards>> | undefined;
 }
 
 const decisions = (globalThis.mailDecisions ??= new Map());
 const listeners = (globalThis.mailReleased ??= new Set());
-const cards = (globalThis.mailCards ??= new Map<string, Set<Cards>>());
-const cardKey = (file: string, scope?: "tree") => (scope ? JSON.stringify([file, scope]) : file);
 
-export function questions(file: string, waiting: Cards, scope?: "tree") {
-  const key = cardKey(file, scope);
-  const owners = cards.get(key) ?? new Set<Cards>();
-  owners.add(waiting);
-  cards.set(key, owners);
-  return () => {
-    if (owners.delete(waiting) && !owners.size) cards.delete(key);
-  };
-}
+export const waiting = (question: Question, scope?: "tree") =>
+  releasing(question) ||
+  question.notices.some(
+    ({ to, state, delivered }) => to === question.asker && !delivered && (!scope || state === "answered"),
+  );
 
-export async function clearOfCards(file: string, id: string, scope?: "tree") {
-  const owners = cards.get(cardKey(file, scope));
-  if (!owners) return false;
-  const waiting = owners.values().next().value;
-  return !!waiting && !(await waiting(id)) && owners.has(waiting);
+const ledger = `plugin:${Buffer.from("question", "utf16le").swap16().toString("hex")}:q/*`;
+
+export function clearOfCards(db: Database, id: string, scope?: "tree") {
+  return !db
+    .query<{ value: string }, [string, string, string]>("SELECT value FROM kv WHERE key GLOB ? AND value ->> ? = ?")
+    .all(ledger, scope ? "$.root" : "$.asker", id)
+    .map(({ value }) => JSON.parse(value))
+    .some((value) => Schema.is(Question)(value) && waiting(value, scope));
 }
 
 export function released(listener: Listener) {
@@ -57,17 +55,6 @@ export function protect(id: string) {
     decisions.delete(id);
     reconsider(id);
   };
-}
-
-export async function openCard(id: string, save: () => Promise<void>): Promise<void> {
-  const pending = admission(id);
-  if (pending) return pending.then(() => openCard(id, save));
-  const release = protect(id);
-  try {
-    await save();
-  } finally {
-    release();
-  }
 }
 
 export const deciding = (file: string | undefined, id: string) =>
