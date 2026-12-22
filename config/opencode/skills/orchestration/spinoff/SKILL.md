@@ -28,7 +28,7 @@ A session opened without it only reads and plans until he runs its plan, and it 
 - **Directory:** pick the target directory and check its `git status`.
   - When both sessions would edit the same checkout, propose a separate worktree or a read-only start.
 - **Title:** use a concise Title Case title, never all caps unless the user asked to pin it.
-- **Model:** omit `model` to keep this session's model, unless the user asked for another.
+- **Model:** omit `model` for the saved default, or this session's model if none is saved, unless the user asked for another.
 - **Turn:** pass `prompt` to start read-only: scout, load `recommended`, then propose a workflow.
   - Grant execution only with `requested: true`, and only when the user pre-approved it for the spun-off task.
   - Omit `prompt` only when the user asked to leave the session idle.

@@ -24,7 +24,8 @@ export function humanUser(id: string, metadata?: Record<string, unknown>) {
   return !id.startsWith(automation) && !origins.some((key) => Object.hasOwn(metadata ?? {}, key));
 }
 
-const release = `
+const released = `
+  SELECT 1 FROM session_message WHERE session_id = ?1 AND seq > ?2 AND (
     (${humanInput("data")})
     OR (type = 'synthetic' AND CASE data ->> '$.metadata.source'
       WHEN 'question' THEN data ->> '$.metadata.state' = 'answered'
@@ -33,23 +34,8 @@ const release = `
       WHEN 'publish' THEN data ->> '$.metadata.state' = 'answered' AND EXISTS (
         SELECT 1 FROM json_each(data, '$.metadata.decisions') WHERE value IN ('approved', 'changes'))
       WHEN 'park' THEN data ->> '$.metadata.state' = 'continued'
-    END)`;
-
-const released = `SELECT 1 FROM session_message WHERE session_id = ?1 AND seq > ?2 AND (${release}) LIMIT 1`;
-
-const incoming = `
-  WITH pending AS (
-    SELECT id, type, payload AS data, delivery, enqueued_seq AS seq FROM session_inbox WHERE session_id = ?1
-  ), next AS (
-    SELECT * FROM pending p WHERE delivery = 'steer' AND NOT EXISTS (
-      SELECT 1 FROM pending WHERE delivery = 'steer' AND type IN ('move', 'compaction') AND seq < p.seq)
-    UNION ALL
-    SELECT * FROM pending WHERE seq = (SELECT min(seq) FROM pending)
-      AND NOT EXISTS (SELECT 1 FROM pending WHERE delivery = 'steer')
-  ) SELECT 1 FROM next WHERE (type = 'user' OR ?2 = 'held') AND (${release})`;
-
-export const releasing = (file: string, id: string, bar: Bar) =>
-  opened(file, (db) => !!db.query(incoming).get(id, bar));
+    END))
+  LIMIT 1`;
 
 const deliberate = (park: Park | undefined): park is Park => park !== undefined && park.wake.kind !== "wait";
 const freezes = (park: Park | undefined) => deliberate(park) && !park.resume;

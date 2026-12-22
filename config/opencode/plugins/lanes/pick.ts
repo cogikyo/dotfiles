@@ -223,7 +223,7 @@ function earliest(choices: readonly { reset?: number }[]) {
   return resets.length ? Math.min(...resets) : undefined;
 }
 
-type Candidate = Pick<(typeof picks)[number], "providerID" | "modelID"> & { variant: string };
+type Candidate = { providerID: string; modelID: string; variant?: string };
 
 export async function candidate(models: readonly Listed[], choice: Candidate, target: "root" | "child") {
   const { providerID, modelID: id, variant } = choice;
@@ -231,8 +231,8 @@ export async function candidate(models: readonly Listed[], choice: Candidate, ta
   const listed = models.filter((info) => info.status !== "deprecated");
   if (unavailable(listed, ref)) return {};
   if (ref.providerID !== pool) {
-    const reading = await readers[ref.providerID]!(ref);
-    return { open: reading.spent ? undefined : ref, reset: reading.reset };
+    const reading = accounts.has(providerID) ? await claude(ref, listed) : await readers[providerID]?.(ref);
+    return { open: reading?.spent ? undefined : ref, reset: reading?.reset };
   }
   if (target === "child") {
     const reading = await claude(ref, listed);

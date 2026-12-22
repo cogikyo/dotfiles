@@ -13,7 +13,6 @@ import { parked, when } from "./park.ts";
 import { role, roleColors } from "./role.tsx";
 import { icon } from "./roles.ts";
 import { requestMarks, stopped, type Kind, type Picker } from "./rows.tsx";
-import { selections } from "./selection.ts";
 import { source, type Context } from "./source.ts";
 import { retag, tag, title, type State, type Tag } from "./tags.ts";
 import { active, styler } from "./title.ts";
@@ -278,9 +277,6 @@ export default Plugin.define({
       ],
     }));
 
-    const connect = selections(context);
-    const cleanup = [picker.source.watch()];
-    if (connect) cleanup.push(context.data.on("server.connected", () => void connect()));
-    return () => cleanup.forEach((stop) => stop());
+    return picker.source.watch();
   },
 });

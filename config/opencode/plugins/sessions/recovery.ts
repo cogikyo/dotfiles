@@ -7,6 +7,7 @@ import { all, limited, quotaDelay } from "../anthropic/pool.ts";
 import { alternatives, format, nextChild, policy, restrict, type Ref } from "../lanes/pick.ts";
 import { opened } from "../mail/store.ts";
 import { interrupted } from "../openai/pool.ts";
+import { assign } from "./choices.ts";
 import { recordRecovery } from "./defaults.ts";
 import { content } from "./query.ts";
 import { limit } from "./rpc.ts";
@@ -19,6 +20,20 @@ type Failure = Pick<SessionRetry["error"], "type" | "message" | "status" | "retr
 type Turn = { input?: string; tried: Set<string>; primary?: Ref; attempt?: number };
 type Blocked = { input: string; busy: number; model: Ref; reset: number; error: Failure };
 type Message = { id?: string; role: string; metadata?: unknown; content: readonly unknown[] };
+
+declare global {
+  var sessionCooldowns: Map<string, { at: number; until: number }> | undefined;
+}
+
+const cooldown = 10 * 60_000;
+const cooldowns = (globalThis.sessionCooldowns ??= new Map());
+const metered = new Set<string>(["openai", ...all.map(({ id }) => id)]);
+const key = ({ providerID, id }: Ref) => format({ providerID, id });
+
+export function cooling(model: Ref, chosenAt: number) {
+  const held = cooldowns.get(key(model));
+  return held !== undefined && held.at > chosenAt && held.until > Date.now();
+}
 
 export const terminal = [
   "session.execution.failed",
@@ -253,7 +268,10 @@ export async function recovery(ctx: Plugin.Context, store: string, fail: (error:
         return;
       const [next] = open;
       if (next) {
-        await ctx.session.switchModel({ sessionID, model: next });
+        await assign(ctx, sessionID, next);
+        const at = Date.now();
+        if (!metered.has(model.providerID))
+          cooldowns.set(key(model), { at, until: at + (error.retryAfterMs || cooldown) });
         event.decision = { retry: true, delay: 0 };
         await recordRecovery(ctx, session, next);
         return;

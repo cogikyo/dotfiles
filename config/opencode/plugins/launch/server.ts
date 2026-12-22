@@ -4,7 +4,6 @@ import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { located } from "../mail/store.ts";
-import { current, explicit } from "../sessions/choices.ts";
 import { available } from "../sessions/model.ts";
 import { leads } from "../sessions/roles.ts";
 import { ran } from "../workflow/review.ts";
@@ -27,7 +26,8 @@ const Input = Schema.Struct({
   ),
   model: Schema.optional(
     Schema.Trim.check(Schema.isNonEmpty()).annotate({
-      description: "`provider/model#variant`; omit `#variant` for the default. Omit to use this session's model.",
+      description:
+        "`provider/model#variant`; omit `#variant` for the default. Omit for the saved default model, or this session's model if none is saved.",
     }),
   ),
   requested: Schema.optional(
@@ -45,7 +45,7 @@ const Output = Schema.Struct({
 });
 
 const description = [
-  "Create a new top-level session in a directory, on this session's model unless model is given, and optionally send its first message to start a turn.",
+  "Create a new top-level session in a directory, on the given model, else the saved default, else this session's model, and optionally send its first message to start a turn.",
   "Load the spinoff skill first. Only Owners and PMs can open one without the user's yes, and they tell the user about each one.",
   "Unless requested is true, the new session only reads and plans, and can't open others, until the user runs its plan.",
   "The new session is independent of this one: it is not a lane and it runs unattended until the user opens it.",
@@ -101,7 +101,6 @@ export default Plugin.define({
             if (agent.mode === "subagent" || agent.hidden)
               throw new Error(`session_create: ${input.agent} is not a selectable primary agent`);
           }
-          const choice = input.model && current(ctx.app);
           const model = input.model ? await available(ctx, "session_create", input.model) : caller.model;
           const session = await ctx.session.create({
             title: input.title,
@@ -114,15 +113,6 @@ export default Plugin.define({
               ...(input.requested ? {} : { unasked: true }),
             },
           });
-          if (choice && model) {
-            try {
-              explicit(ctx.app, choice, session, model);
-            } catch (error) {
-              throw new Error(`session_create: created session ${session.id}, but could not save its model choice`, {
-                cause: error,
-              });
-            }
-          }
           if (input.prompt)
             await ctx.session
               .prompt({

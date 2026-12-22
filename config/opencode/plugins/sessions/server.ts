@@ -7,6 +7,7 @@ import { api as drive, RootID } from "../drive/rpc.ts";
 import { checkpoint } from "../compact/park.ts";
 import { cancel, nextSweep } from "../mail/backstop.ts";
 import { located, opened } from "../mail/store.ts";
+import { alignment } from "./align.ts";
 import { events, proposals } from "./ask.ts";
 import { type Shaped, survey } from "./backlog.ts";
 import { measure } from "./context.ts";
@@ -17,7 +18,7 @@ import { opener } from "./handoff.ts";
 import { waits } from "./inventory.ts";
 import { Resolution, Resolve, resolve } from "./issues.ts";
 import { marked, writeMark, type Admission } from "./marks.ts";
-import { catalog, models, orchestratorDefault, replies, select, setModel, setOrchestratorDefault } from "./model.ts";
+import { catalog, models, orchestratorDefault, select, setModel, setOrchestratorDefault } from "./model.ts";
 import { Asked, kinds, line, Park, parked, proofName, waitAlarm } from "./park.ts";
 import { release, settling } from "./proof.ts";
 import { render } from "./query.ts";
@@ -373,6 +374,7 @@ export default Plugin.define({
       );
     const parking = timers(ctx, store, fail);
     const asks = proposals(ctx, store, parking, fail);
+    const aligned = alignment(ctx, store, fail);
     const unparks = releases(ctx, store, parking, fail);
     const chatModels = () => ctx.model.list({ types: ["chat"] }).then(({ data }) => data);
     const controller = new AbortController();
@@ -419,9 +421,9 @@ export default Plugin.define({
       waits: async () => waits(store),
       catalog: () => catalog(ctx),
       models: () => models(ctx),
-      orchestratorDefault: ({ roots }) => orchestratorDefault(ctx, store, roots),
-      setOrchestratorDefault: (input, context) => setOrchestratorDefault(ctx, input, context),
-      setModel: (input, context) => setModel(ctx, store, input, context),
+      orchestratorDefault: ({ roots }) => orchestratorDefault(aligned, roots),
+      setOrchestratorDefault: (input, context) => setOrchestratorDefault(ctx, aligned, input, context),
+      setModel: (input, context) => setModel(ctx, store, aligned, input, context),
       context: async ({ roots }) => measure(store, roots),
       providerStats: () => readProviderStats(store, controller.signal),
       dashboard: () => readDashboard(store, controller.signal),
@@ -654,9 +656,9 @@ export default Plugin.define({
         },
       });
     });
-    await replies(ctx);
     const quota = await recovery(ctx, store, fail);
     await ctx.session.hook("experimental.idle", async ({ sessionID, background }) => {
+      await aligned.idle(sessionID);
       if (background.length) return;
       const session = await ctx.session.get({ sessionID });
       const park = parked(session.metadata);
@@ -679,6 +681,7 @@ export default Plugin.define({
         }
         if (waitAlarm(automation) && (await parking.stop(session)))
           throw new Error("Wait alarm cancelled before prompt admission: session closed, archived or undo staged");
+        await aligned.prompt(sessionID);
         await applyDefault(ctx, session).catch(fail);
       };
       return admitting(messageID) ? admission() : serial(sessionID, admission);
@@ -731,15 +734,19 @@ export default Plugin.define({
           "session.model.selected",
           "session.forked",
           "session.revert.staged",
+          "session.revert.cleared",
           "session.revert.committed",
           "session.archived",
           "session.renamed",
           "session.unarchived",
+          "agent.updated",
+          "model.updated",
           ...terminal,
         ],
         signal: controller.signal,
       })) {
         asks.receive(event);
+        aligned.receive(event);
         if (
           event.location &&
           (event.location.directory !== ctx.location.directory ||
@@ -750,7 +757,13 @@ export default Plugin.define({
           if (event.data.metadata?.attention !== undefined) void reconcile(event.data.sessionID);
           continue;
         }
-        if (offerEvent(event)) continue;
+        if (
+          offerEvent(event) ||
+          event.type === "session.revert.cleared" ||
+          event.type === "agent.updated" ||
+          event.type === "model.updated"
+        )
+          continue;
         if (event.type === "session.revert.committed") {
           void reconcile(event.data.sessionID);
           continue;
@@ -812,6 +825,7 @@ export default Plugin.define({
     return () => {
       controller.abort();
       asks.close();
+      aligned.close();
     };
   },
 });

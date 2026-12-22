@@ -1,6 +1,5 @@
 import { Plugin } from "@opencode/plugin/tui";
 import { picks, pool } from "../sessions/picks.ts";
-import { cycling } from "../sessions/selection.ts";
 import { all, pick } from "./pool.ts";
 
 type Ref = { providerID: string; modelID: string };
@@ -35,12 +34,7 @@ export default Plugin.define({
         model.providerID === pool ? await pick(model.modelID, all, route === "home" ? "launch" : "manual") : undefined;
       if (where() !== route || key(context.ui.model.current()) !== key(start)) return;
       const target = { providerID: claude?.account.id ?? model.providerID, modelID: model.modelID };
-      if (
-        !cycling(
-          () => reach(context, target),
-          () => context.ui.model.variant.set(model.variant),
-        )
-      ) {
+      if (!reach(context, target)) {
         const now = context.ui.model.current();
         const moved = key(now) === key(start) ? "" : `; selection is now ${key(now)}`;
         return context.ui.toast.show({
@@ -49,6 +43,7 @@ export default Plugin.define({
           message: `Favorite ${key(target)} to switch to it${moved}`,
         });
       }
+      context.ui.model.variant.set(model.variant);
       if (claude?.capped)
         context.ui.toast.show({
           variant: "warning",

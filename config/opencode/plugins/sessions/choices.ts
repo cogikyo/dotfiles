@@ -1,44 +1,39 @@
 import type { Plugin } from "@opencode/plugin";
 import { Model } from "@opencode/schema/model";
 import { Schema } from "effect";
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, watch, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { isCollab } from "../collab/rules.ts";
 import type { Ref } from "../lanes/pick.ts";
 import { located, opened } from "../mail/store.ts";
-import { barred, releasing } from "./hold.ts";
+import { known, load, place, stalled } from "./locations.ts";
 import { conceal, type Link } from "./query.ts";
-import { eligible } from "./roles.ts";
+import { eligible, provider } from "./roles.ts";
 import { tag } from "./tags.ts";
 
-type App = Pick<Plugin.Context["app"], "version" | "channel">;
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
 
-const dir = path.join(
-  process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"),
-  "opencode",
-  "reply-defaults",
-);
-const file = path.join(dir, "global.json");
-const Global = Schema.Struct({
+const Default = Schema.Struct({
   revision: Schema.String.check(Schema.isUUID(4)),
   model: Model.Ref,
-  selectedAt: Schema.optional(Schema.Finite),
+  selectedAt: Schema.Finite,
 });
-const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Global));
-const local = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Struct({
-      ...Model.Ref.fields,
-      pick: Schema.optional(Global.fields.revision),
-      selectedAt: Global.fields.selectedAt,
-    }),
-  ),
-);
+export type Default = typeof Default.Type;
+const Local = Schema.Struct({ seen: Schema.Int, pick: Schema.optional(Default) });
+type Local = typeof Local.Type;
 
-export const supported = (app: Pick<App, "version">) => app.version === "2.6.6-turn-selection.268f6d9cc.r8";
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Default));
+const local = Schema.decodeUnknownSync(Schema.fromJsonString(Local));
+
+const file = (...names: string[]) =>
+  path.join(
+    process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"),
+    "opencode",
+    "reply-defaults",
+    ...names,
+  );
 
 function read<T>(name: string, parse: (text: string) => T) {
   try {
@@ -56,84 +51,114 @@ function write(name: string, data: unknown) {
   renameSync(temp, name);
 }
 
-export function current(app: App) {
-  if (supported(app)) return read(file, decode);
+export function saved() {
+  try {
+    return read(file("global.json"), decode);
+  } catch {
+    return null;
+  }
 }
 
-export function follow(changed: () => void) {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const watcher = watch(dir, { recursive: true }, (_, name) => {
-    if (name && !name.endsWith(".tmp")) changed();
-  });
-  watcher.unref();
-  return watcher;
-}
+export const current = () => saved() ?? undefined;
 
-export function replace(app: App, ref: Ref, generation: string = crypto.randomUUID()) {
-  if (!supported(app)) throw new Error("sessions: this host cannot select a model before each reply");
-  const choice = Schema.decodeUnknownSync(Global)({ revision: generation, model: ref, selectedAt: Date.now() });
-  write(file, choice);
+export function replace(model: Ref, revision: string) {
+  write(file("global.json"), Schema.decodeUnknownSync(Default)({ revision, model, selectedAt: Date.now() }));
+  const choice = current();
+  if (choice?.revision !== revision) throw new Error("sessions: the saved default did not read back");
   return choice;
 }
 
-const pin = (generation: string, id: string) => path.join(dir, generation, `${encodeURIComponent(id)}.json`);
+const own = (choice: Default, id: string) => file(choice.revision, `${encodeURIComponent(id)}.json`);
+const stored = (choice: Default, id: string): Local => read(own(choice, id), local) ?? { seen: -1 };
 
-export function remember(choice: typeof Global.Type, id: string, ref: Ref) {
-  write(pin(choice.revision, id), { ...ref, pick: crypto.randomUUID(), selectedAt: Date.now() });
+export const resolved = (choice: Default, id: string) => stored(choice, id).pick ?? choice;
+
+const alike = (a: Ref, b: Ref) => a.id === b.id && provider(a.providerID) === provider(b.providerID);
+export const same = (a: Ref, b: Ref) => alike(a, b) && (a.variant ?? "default") === (b.variant ?? "default");
+
+const picked = ({ providerID, id, variant }: Ref) => ({
+  revision: crypto.randomUUID(),
+  model: { providerID: provider(providerID), id, ...(variant && variant !== "default" ? { variant } : {}) },
+  selectedAt: Date.now(),
+});
+
+const switches = `
+  SELECT seq, time_created AS at, data -> '$.model' AS model, data -> '$.previous' AS previous,
+    NOT EXISTS (SELECT 1 FROM session_message WHERE session_id = ?1 AND type IN ('user', 'shell', 'assistant') AND seq < m.seq) AS opening
+  FROM session_message m WHERE session_id = ?1 AND type = 'model-switched' AND seq > ?2 ORDER BY seq`;
+type Row = { seq: number; at: number; model: string; previous: string | null; opening: number };
+
+const switched = (ctx: Plugin.Context, id: string, after: number) =>
+  opened(located(ctx.app.channel), (db) => db.query<Row, [string, number]>(switches).all(id, after)).map((row) => ({
+    ...row,
+    model: JSON.parse(row.model) as Ref,
+    previous: row.previous === null ? undefined : (JSON.parse(row.previous) as Ref),
+  }));
+type Switch = ReturnType<typeof switched>[number];
+
+export function remember(ctx: Plugin.Context, choice: Default, id: string, model: Ref) {
+  const { seen } = stored(choice, id);
+  write(own(choice, id), {
+    seen: switched(ctx, id, seen).at(-1)?.seq ?? seen,
+    pick: picked(model),
+  } satisfies typeof Local.Encoded);
 }
 
-export function resolved(choice: typeof Global.Type, id?: string) {
-  const saved = id ? read(pin(choice.revision, id), local) : undefined;
-  if (!saved) return { ...choice, pinned: false };
-  const { pick, selectedAt, ...model } = saved;
-  return {
-    model,
-    revision: pick ?? choice.revision,
-    selectedAt: Math.max(choice.selectedAt ?? 0, selectedAt ?? 0),
-    pinned: true,
-  };
+export const busy = ({ time }: Session) => time.busy !== undefined && time.busy > (time.idle ?? -1);
+
+export async function configured(ctx: Plugin.Context, agentID: string | undefined): Promise<Ref | undefined> {
+  const agent = agentID ? (await ctx.agent.get({ agentID })).data : (await ctx.agent.list()).data[0];
+  if (agent?.model && (agentID || (agent.mode !== "subagent" && !agent.hidden))) return agent.model;
+  return (await ctx.model.default()).data ?? undefined;
 }
 
-export function revision(choice: typeof Global.Type, id?: string, launched?: number) {
-  const next = resolved(choice, id);
-  return launched !== undefined && (next.selectedAt ?? 0) > launched ? null : next.revision;
+async function created(ctx: Plugin.Context, choice: Default, session: Session, [first]: readonly Switch[]) {
+  const model = first ? first.previous : session.model;
+  if (!model || session.fork || session.time.created <= choice.selectedAt) return;
+  const { origin, pinned } = session.metadata ?? {};
+  if (origin) return pinned === true ? { model, deliberate: true } : undefined;
+  const shown = await configured(ctx, session.agent);
+  return { model, deliberate: !shown || !alike(model, shown) };
 }
 
-export function explicit(app: App, choice: typeof Global.Type, session: Session, ref: Ref) {
-  if (session.agent && !isCollab(session.agent)) return false;
-  if (!openRoot(app, session)) return false;
-  remember(choice, session.id, ref);
-  return true;
+export async function observe(ctx: Plugin.Context, choice: Default, session: Session, assigned?: Ref) {
+  const { seen, pick } = stored(choice, session.id);
+  const since = session.fork ? Math.max(choice.selectedAt, session.time.created) : choice.selectedAt;
+  const rows = switched(ctx, session.id, seen).filter(({ at }) => at > since);
+  const birth = seen < 0 && !pick ? await created(ctx, choice, session, rows) : undefined;
+  const mine = assigned && rows.findLast(({ model }) => same(model, assigned));
+  const last = rows.findLast(
+    (row) => row !== mine && !(birth && !birth.deliberate && row.opening && same(row.model, birth.model)),
+  );
+  const target = pick?.model ?? choice.model;
+  const latest = last?.model ?? (birth?.deliberate ? birth.model : undefined);
+  const next = latest && !same(latest, target) ? picked(latest) : pick;
+  if (next !== pick || rows.some(({ model }) => !same(model, target)))
+    write(own(choice, session.id), { seen: rows.at(-1)?.seq ?? seen, pick: next } satisfies typeof Local.Encoded);
+  return next ?? choice;
 }
 
-export function draft(app: App, choice: typeof Global.Type, id: string, ref?: Ref) {
-  const name = pin(choice.revision, id);
-  if (!ref && !existsSync(name)) return;
-  if (opened(located(app.channel), (db) => db.query("SELECT 1 FROM session_v2 WHERE id = ?1").get(id))) return;
-  if (ref) remember(choice, id, ref);
-  else unlinkSync(name);
+export async function assign(ctx: Plugin.Context, sessionID: string, model: Ref) {
+  const choice = current();
+  const session = choice && (await ctx.session.get({ sessionID }));
+  if (!session || session.parentID) return ctx.session.switchModel({ sessionID, model });
+  await observe(ctx, choice, session);
+  await ctx.session.switchModel({ sessionID, model });
+  await observe(ctx, choice, session, model);
 }
 
-async function defaultCollab(ctx: Plugin.Context, location: { directory: string; workspaceID?: string }) {
-  const signal = AbortSignal.timeout(2500);
-  const first = async () => (await ctx.agent.list({ location }, { signal })).data[0]?.id;
-  const agent = await first();
-  if (agent !== undefined) return isCollab(agent);
-  for await (const event of ctx.event.subscribe({ types: ["agent.updated"], signal })) {
-    if (event.location?.directory === location.directory && event.location.workspaceID === location.workspaceID) break;
-  }
-  const loaded = await first();
-  if (loaded === undefined) throw new Error("sessions: the location's default agent is unavailable");
-  return isCollab(loaded);
+export function managed(ctx: Plugin.Context, session: Session) {
+  if (!current() || !open(session) || (session.fork && hiddenRoot(located(ctx.app.channel), session.id))) return false;
+  const here = known(session.location);
+  if (session.agent === undefined && !here)
+    throw new Error(`sessions: ${session.location.directory} hasn't loaded, so ${session.id}'s agent isn't known`);
+  return isCollab(session.agent ?? here?.agent);
 }
 
-export function candidate(ctx: Plugin.Context, session: Session) {
-  if (!openRoot(ctx.app, session)) return false;
-  return session.agent === undefined ? defaultCollab(ctx, session.location) : isCollab(session.agent);
-}
-
-export function managed(ctx: Plugin.Context, session: Session, choice = current(ctx.app)) {
-  return !!choice && candidate(ctx, session);
+export async function identify(ctx: Plugin.Context, sessionID: string) {
+  const session = await ctx.session.get({ sessionID });
+  if (!current() || !open(session) || session.agent !== undefined || known(session.location)) return;
+  await load(ctx, session.location);
 }
 
 const ancestry = `
@@ -155,10 +180,6 @@ export function hiddenRoot(store: string, id: string) {
 const open = (session: Parameters<typeof eligible>[0]) =>
   eligible(session) && !session.id.startsWith("ses_aut_") && !tag(session.title)?.flags.includes("refusals");
 
-export function openRoot(app: App, session: Pick<Session, "id" | "time" | "title" | "metadata" | "parentID" | "fork">) {
-  return open(session) && (!session.fork || !hiddenRoot(located(app.channel), session.id));
-}
-
 type Root = Link & {
   agent: string | null;
   directory: string;
@@ -167,20 +188,20 @@ type Root = Link & {
   closed: string | null;
 };
 
-const roster = `${ancestry}
+const tree = `${ancestry}
   SELECT a.*, s.agent, s.directory, s.workspace_id AS workspaceID, s.time_archived AS archived,
     json_type(s.metadata, '$.closed') AS closed
   FROM ancestors a JOIN session_v2 s ON a.id = s.id`;
 
-export async function candidates(ctx: Plugin.Context, store: string, roots: readonly string[]) {
-  const rows = opened(store, (db) => db.query<Root, [string]>(roster).all(JSON.stringify(roots)));
+export async function roster(store: string, ids: readonly string[]) {
+  const rows = opened(store, (db) => db.query<Root, [string]>(tree).all(JSON.stringify(ids)));
   const hidden = conceal(rows);
-  const requested = new Set(roots);
-  const defaults = new Map<string, Promise<boolean>>();
-  const matches = await Promise.all(
-    rows.map(async (row) => {
-      const { id, title, parent, archived, closed, agent, directory, workspaceID } = row;
-      if (!requested.has(id) || hidden.has(id)) return;
+  const found = new Map(rows.map((row) => [row.id, row]));
+  const live = await Promise.all(
+    ids.map(async (id) => {
+      const row = found.get(id);
+      if (!row || hidden.has(id) || (row.agent !== null && !isCollab(row.agent))) return [];
+      const { title, parent, archived, closed, directory } = row;
       if (
         !open({
           id,
@@ -190,23 +211,23 @@ export async function candidates(ctx: Plugin.Context, store: string, roots: read
           metadata: { closed: closed ?? undefined },
         })
       )
-        return;
+        return [];
       const info = await stat(directory).catch(() => undefined);
-      if (!info?.isDirectory()) return;
-      if (agent !== null) return isCollab(agent) ? id : undefined;
-      const location = { directory, workspaceID: workspaceID ?? undefined };
-      const key = JSON.stringify(location);
-      const selected = defaults.get(key) ?? defaultCollab(ctx, location).catch(() => false);
-      defaults.set(key, selected);
-      return (await selected) ? id : undefined;
+      return info?.isDirectory() ? [row] : [];
     }),
   );
-  return matches.filter((id) => id !== undefined);
+  return live.flat();
 }
 
-export function ready(app: App, session: Session) {
-  if (session.revert) return false;
-  const store = located(app.channel);
-  const bar = barred(store, session);
-  return !bar || releasing(store, session.id, bar);
+export async function candidates(
+  ctx: Plugin.Context,
+  store: string,
+  ids: readonly string[],
+  fail: (error: unknown) => void,
+) {
+  const rows = await roster(store, ids);
+  const unknown = rows.filter((row) => row.agent === null && !known(row) && !stalled(row));
+  const places = new Map(unknown.map((row) => [place(row), row]));
+  await Promise.all([...places.values()].map((row) => load(ctx, row).catch(fail)));
+  return rows.filter((row) => isCollab(row.agent ?? known(row)?.agent)).map(({ id }) => id);
 }

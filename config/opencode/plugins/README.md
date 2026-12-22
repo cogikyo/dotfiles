@@ -367,7 +367,7 @@ Close receipts use `resume: false` and can stay in the inbox. Check actual state
 
 For **Finished → Retro** in the TUI or Lab, the server checks the source and `~/dotfiles` before closing.
 If `REFUSALS` hides the source (including forks) or the directory is inaccessible, the source stays open without a review.
-After closing the source, the server creates a top-level Collab with the default model for new sessions.
+After closing the source, the server creates a top-level Collab on the saved [default model](#default-model), or on the usual model for new sessions if none is saved or its provider is capped.
 Its title starts with `Retro:` and uses up to three words from the source title.
 Only the new session gets the `Done Retro:` inbox note with `resume: true`.
 The source gets a close receipt with `state: "closed"` and `resume: false`.
@@ -426,6 +426,7 @@ Invalid input fails instead of being trimmed or clipped, and an `execute.before`
 Only a running top-level Collab can call it, and only one offer can wait per session.
 The form opens at idle only if the completed local call is the turn's last tool, with stored input and `{ handoff: "publish" }` metadata matching the offer.
 New input, a new execution, inbox items, a move or a deletion drop the offer and cancel an open form.
+A model switch doesn't.
 
 The form carries `metadata: { kind: "publish", tool }` so the phone bridge can verify the offer.
 It has one required custom field per effect in input order, `q0` first, titled Push, Deploy or Post.
@@ -1333,6 +1334,7 @@ A newer event invalidates the retry, even if the title looks unchanged.
 
 `sessions/server.ts` also exposes `tools.opencode.session_model` to switch a top-level session's stored model to a `provider/model#variant` ref.
 It validates the ref against available models and starts no turn. [Mail](#mail) has separate wake rules.
+With a [default model](#default-model) saved, a busy session or one with a staged undo switches once that settles.
 Only top-level sessions can call it; it refuses child sessions and other sessions flagged `REFUSALS`.
 
 Owners and PMs use `tools.opencode.session_role` to assign, change, or clear the role of a top-level session, including their own.
@@ -1372,6 +1374,67 @@ Its `providerStats` method reads the session store for rolling `24h` and `7d` us
 It leaves out `REFUSALS` trees and their forks as `sessions/query.ts` does, and the messages a fork copied from before it was created.
 It reads one snapshot of the store, opened read-only, in a short-lived Bun subprocess killed after 8 seconds.
 Each window keeps at most the 16 providers with the most tokens, sorted by ID.
+
+### Default model
+
+Apply on the Dashboard saves one default model for every open top-level Collab session.
+Until the first Apply, nothing is saved and every session keeps its model.
+
+- **Idle sessions** switch right away, and no turn starts.
+  One whose folder isn't loaded yet switches when it loads.
+- **Busy sessions** finish the current reply and every queued one on the old model, then switch.
+- **New sessions and forks** start on the default.
+  A new session keeps its own model if `session_create` was given one, or if it was created with a different model than Home shows by default.
+- **A model picked for one session** stays until the next Apply.
+- **Child, closed, archived, automation and `REFUSALS` sessions** are never switched.
+- **A session with a staged undo** switches after the undo is cleared or committed.
+
+The main Claude accounts count as one model, so a session never switches just to change account.
+A session stays put while the default's provider is capped, and the switch is tried again at its next prompt or idle.
+[Quota recovery](#quota-recovery) can still move a session.
+It returns to the default once that has room again.
+Claude and OpenAI caps are tracked live, but other providers' caps come from the usage cache, where a stale reading would send every turn back to a spent model.
+So on those providers it also stays off the failed model until the reported reset, or for 10 minutes if none was given.
+A later Apply or pick of that model overrides the wait.
+Role defaults don't apply to these sessions while a default is saved.
+
+Two cases can still give one reply on the old model before the session switches:
+
+- A session cut off by a host crash still reads as busy until its next reply ends.
+- A session with no agent can be woken without a prompt, such as by mail, before its folder has loaded.
+
+`sessions/align.ts` does the switching, and `sessions/choices.ts` keeps the default and each session's pick under `${XDG_STATE_HOME:-~/.local/state}/opencode/reply-defaults/`.
+Picks come from the host's own history of model switches, so they survive a plugin reload or host restart.
+In a new session, the terminal can switch to Home's model by itself before the first prompt, so such a switch isn't read as a pick; pressing Esc on the first prompt can rarely hide a real pick of that model.
+
+> [!WARNING] Switch a top-level session's model with `assign`, and create one with `starting`
+>
+> A plugin that calls `ctx.session.switchModel` directly on one of these sessions is recorded as the user picking that model.
+>
+> A plugin that creates a session and wakes it without a prompt must create it on `starting` from `sessions/align.ts`, as Done's Retro does, or its first reply can use the old model.
+
+The `sessions` RPC reports the state to Lab through `orchestratorDefault`:
+
+- `null` means this host can't do the switching, or the saved default can't be read.
+- `{ active: false }` means nothing is saved yet.
+- Otherwise it returns the default, its `revision`, and `next`: the model each requested session should have, even after it has switched.
+
+It reports `null` when a method it needs is missing, when a session it prompted or saw start went idle more than 5 seconds ago without an end event, or when a switch reports success but the old model is still stored.
+The next end event or clean switch restores the saved default with the same revision.
+One session failing to switch for any other reason leaves the default active.
+
+While it reports `null`, `setModel` accepts a missing revision and saves the pick for when the default comes back.
+If the saved default can't be read, picks work as if nothing were saved, and `setOrchestratorDefault` refuses with `unsupported` and leaves the file alone.
+The first call after it can be read again starts saving those picks, so `next` can be out of date in that one reply.
+
+A session with no agent uses its folder's default agent, which is only known once that folder's plugins have loaded.
+`orchestratorDefault` waits up to 8 seconds for that, then logs the folder and leaves only its sessions with no agent out of `next`.
+Later calls skip that folder until it loads, and a pick there fails at once instead of counting as uncovered.
+`setModel` and `setOrchestratorDefault` first wait for the folder they are called in, so they accept models that only its `opencode.json` defines.
+
+`setOrchestratorDefault` returns once the default is saved, without waiting for sessions to switch.
+It and `setModel` refuse with `stale` when `expectedRevision` isn't the current one.
+For a session the default doesn't cover, such as one running another agent, `setModel` takes an empty or missing revision and refuses any other.
 
 ### Quota recovery
 

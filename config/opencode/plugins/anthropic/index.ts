@@ -7,8 +7,9 @@ import type { Session } from "@opencode/schema/session";
 import { TokenUsage } from "@opencode/schema/token-usage";
 import { Effect, Fiber } from "effect";
 import { api as collab } from "../collab/rpc.ts";
-import { managed } from "../sessions/choices.ts";
+import { assign, configured, identify, managed } from "../sessions/choices.ts";
 import { missing } from "../sessions/model.ts";
+import { admitting, serial } from "../sessions/writes.ts";
 import { claudeAccounts } from "./accounts.ts";
 import { isLongContextError, LONG_CONTEXT_BETAS } from "./claude-auth/betas.js";
 import { config } from "./claude-auth/model-config.js";
@@ -219,24 +220,17 @@ export default Plugin.define({
       model: Pick<typeof Model.Ref.Encoded, "id" | "variant">,
       providerID: string,
     ) =>
-      ctx.session
-        .switchModel({
-          sessionID,
-          model: { id: model.id, providerID, ...(model.variant && { variant: model.variant }) },
-        })
-        .then(
-          () => true,
-          (error: unknown) => {
-            log(
-              Effect.logWarning("anthropic: session model switch failed", {
-                sessionID,
-                providerID,
-                error: String(error),
-              }),
-            );
-            return false;
-          },
-        );
+      assign(ctx, sessionID, { id: model.id, providerID, ...(model.variant && { variant: model.variant }) }).catch(
+        (error: unknown) => {
+          log(
+            Effect.logWarning("anthropic: session model switch failed", {
+              sessionID,
+              providerID,
+              error: String(error),
+            }),
+          );
+        },
+      );
 
     const current = async (turn: Turn, from: Account) => {
       const session = await ctx.session.get({ sessionID: turn.sessionID }).catch(() => undefined);
@@ -281,12 +275,8 @@ export default Plugin.define({
       return { account: own, found: await own.credentials.get() };
     };
 
-    const initialModel = async ({ agent: agentID, metadata, model }: Info) => {
-      const agent = agentID ? (await ctx.agent.get({ agentID })).data : (await ctx.agent.list()).data[0];
-      const preferred =
-        agent?.model && (agentID || (agent.mode !== "subagent" && !agent.hidden))
-          ? agent.model
-          : (await ctx.model.default()).data;
+    const initialModel = async ({ agent, metadata, model }: Info) => {
+      const preferred = await configured(ctx, agent);
       const selected: typeof Model.Ref.Encoded | null | undefined = model ?? preferred;
       if (!selected) return;
       if (!metadata?.origin && (selected.providerID !== preferred?.providerID || selected.id !== preferred.id)) return;
@@ -295,7 +285,7 @@ export default Plugin.define({
 
     const start = async (sessionID: Session.ID) => {
       const session = await ctx.session.get({ sessionID });
-      if (!newRoot(session) || (await managed(ctx, session))) return;
+      if (!newRoot(session) || managed(ctx, session)) return;
       const base = await initialModel(session);
       if (!base || !registry.get(base.providerID)?.main) return;
       const history = await ctx.session.context({ sessionID });
@@ -306,7 +296,7 @@ export default Plugin.define({
         ({ id }) => !missing(listed, { ...base, providerID: id }),
       );
       if (!next || next.id === base.providerID || typeof (await next.credentials.get()) === "string") return;
-      if (await managed(ctx, session)) return;
+      if (managed(ctx, session)) return;
       await persist(sessionID, base, next.id);
       log(
         Effect.logInfo("anthropic: new session on ranked account", { from: base.providerID, to: next.id, sessionID }),
@@ -354,10 +344,13 @@ export default Plugin.define({
       };
     };
 
-    await ctx.session.hook("prompt", async ({ sessionID }) => {
-      await start(sessionID).catch((error: unknown) => {
-        log(Effect.logWarning("anthropic: new session placement failed", { sessionID, error: String(error) }));
-      });
+    await ctx.session.hook("prompt", async ({ sessionID, messageID }) => {
+      const place = () => start(sessionID);
+      await identify(ctx, sessionID)
+        .then(() => (admitting(messageID) ? place() : serial(sessionID, place)))
+        .catch((error: unknown) => {
+          log(Effect.logWarning("anthropic: new session placement failed", { sessionID, error: String(error) }));
+        });
     });
 
     for (const own of registry.values()) {
@@ -506,14 +499,12 @@ export default Plugin.define({
           const finish = async (response: Response) => {
             if (response.ok) {
               state.commit(state.started);
-              if (
-                state.account !== own &&
-                event.kind === "primary" &&
-                (await moves(own, sessionID)) &&
-                (await current(event, own)) &&
-                !event.request.signal.aborted
-              )
-                await persist(sessionID, event.model, state.account.id);
+              const { account } = state;
+              if (account !== own && event.kind === "primary" && (await moves(own, sessionID)))
+                await serial(sessionID, async () => {
+                  if ((await current(event, own)) && !event.request.signal.aborted)
+                    await persist(sessionID, event.model, account.id);
+                });
             }
             event.response = transformResponseStream(observe(state, sessionID, response));
           };

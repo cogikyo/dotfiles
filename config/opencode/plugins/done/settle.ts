@@ -10,6 +10,7 @@ import { api as artifact } from "../artifact/rpc.ts";
 import { api as drive } from "../drive/rpc.ts";
 import { api as lanes } from "../lanes/rpc.ts";
 import { MAX_WORDS, tokens } from "../retitle/case.ts";
+import { starting } from "../sessions/align.ts";
 import { inventory } from "../sessions/inventory.ts";
 import { split, type State, tag } from "../sessions/tags.ts";
 import { api as workflow } from "../workflow/rpc.ts";
@@ -147,8 +148,13 @@ function retro({ ctx, file, offer, current }: Run) {
     const original = yield* source;
     if (original.blocked !== undefined) return `Retro not started: ${original.blocked}`;
     const words = tokens(original.title).slice(0, MAX_WORDS - 1);
+    const model = yield* ctx.model.list({ types: ["chat"] }).pipe(
+      Effect.flatMap(({ data }) => Effect.tryPromise(() => starting(data))),
+      Effect.catch((error) => Effect.logError("done: retro could not read the default model", { sessionID, error })),
+    );
     attempt = { stage: "create" };
     const created = yield* ctx.session.create({
+      ...(model && { model }),
       location: { directory },
       title: ["Retro:", ...words].join(" "),
       metadata: { origin: sessionID },

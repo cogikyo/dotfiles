@@ -1,25 +1,20 @@
 import type { Plugin } from "@opencode/plugin";
 import type { RpcCallContext } from "@opencode/plugin/promise/rpc";
-import { Rpc } from "@opencode/plugin/rpc";
 import { Model } from "@opencode/schema/model";
-import { Session } from "@opencode/schema/session";
-import { SessionMessage } from "@opencode/schema/session-message";
-import { TokenUsage } from "@opencode/schema/token-usage";
-import { Schema } from "effect";
 import { claudeAccounts } from "../anthropic/accounts.ts";
 import { all, mains, pick } from "../anthropic/pool.ts";
+import type { Alignment } from "./align.ts";
 import {
-  candidate,
-  candidates,
+  busy,
   current,
   hiddenRoot,
+  identify,
   managed,
-  ready,
+  observe,
   remember,
   replace,
   resolved,
-  revision,
-  supported,
+  saved,
 } from "./choices.ts";
 import { picks, pool } from "./picks.ts";
 import type { api, Apply, Choice } from "./rpc.ts";
@@ -79,19 +74,12 @@ export async function available(ctx: Plugin.Context, tool: string, text: string)
 const unavailable = (list: readonly Named[], ref: Ref) => lacks(ref.providerID === pool ? pooled(list) : list, ref);
 
 async function checkDefault(ctx: Plugin.Context, ref: Ref) {
-  if (!supported(ctx.app)) return refuse("unsupported", "this host cannot select a model before each reply");
   if (ref.providerID === claudeAccounts.trend.id) return refuse("provider_refused", "Trend cannot be a root default");
   const { data } = await ctx.model.list({ types: ["chat"] });
   return unavailable(
     data.filter((info) => info.status !== "deprecated"),
     ref,
   );
-}
-
-export async function apply(ctx: Plugin.Context, ref: Ref) {
-  const why = await checkDefault(ctx, ref);
-  if (why) throw new Error(`sessions: ${why.text}`);
-  return replace(ctx.app, ref);
 }
 
 function next({ model, revision: token }: { model: Ref; revision: string }) {
@@ -103,14 +91,16 @@ function next({ model, revision: token }: { model: Ref; revision: string }) {
   };
 }
 
-export async function orchestratorDefault(ctx: Plugin.Context, store: string, roots: readonly string[]) {
-  if (!supported(ctx.app)) return null;
-  let choice = current(ctx.app);
+export async function orchestratorDefault(alignment: Alignment, roots: readonly string[]) {
+  await alignment.ready();
+  if (!alignment.supported()) return null;
+  let choice = saved();
   let ids: string[] = [];
   if (choice && roots.length) {
-    ids = await candidates(ctx, store, roots);
-    choice = current(ctx.app);
+    ids = await alignment.managed(roots);
+    choice = saved();
   }
+  if (choice === null) return null;
   if (!choice) return { active: false } as const;
   return {
     active: true as const,
@@ -119,140 +109,31 @@ export async function orchestratorDefault(ctx: Plugin.Context, store: string, ro
   };
 }
 
+const write = Symbol.for("opencode.sessions.default");
+
 export async function setOrchestratorDefault(
   ctx: Plugin.Context,
+  alignment: Alignment,
   { providerID, modelID, variant, expectedRevision, revision: generation }: typeof Apply.Type,
   context: RpcCallContext<(typeof api)["methods"]["setOrchestratorDefault"]>,
 ) {
+  await alignment.ready();
+  if (!alignment.supported())
+    return context.error("unsupported", "sessions: this host cannot switch a session's model", {});
   const ref = { providerID, id: modelID, ...(variant ? { variant } : {}) };
   const why = await checkDefault(ctx, ref);
   if (why) return context.error(why.reason, `sessions: ${why.text}`, {});
-  if (expectedRevision !== (current(ctx.app)?.revision ?? "") || generation === expectedRevision)
-    return context.error("stale", "sessions: the root default changed", {});
-  return { active: true as const, ...next(replace(ctx.app, ref, generation)), next: {} };
-}
-
-const runSelection = Rpc.define({
-  id: "experimental.run-selection",
-  methods: {
-    capture: {
-      input: Schema.toStandardSchemaV1(
-        Schema.Struct({ sessionID: Schema.optional(Session.ID), launched: Schema.optional(Schema.Finite) }),
-      ),
-      output: Schema.toStandardSchemaV1(Schema.NullOr(Schema.String)),
-    },
-    stage: {
-      input: Schema.toStandardSchemaV1(
-        Schema.Struct({
-          sessionID: Session.ID,
-          messageID: SessionMessage.ID,
-          revision: Schema.NullOr(Schema.String),
-          model: Model.Ref,
-        }),
-      ),
-      output: Schema.toStandardSchemaV1(Schema.Boolean),
-    },
-  },
-  events: {},
-});
-
-type Selection =
-  | {
-      source: "command" | "agent";
-      sessionID: string;
-      agent?: string;
-      model: Ref;
-      defer?: () => SessionMessage.ID | undefined;
-    }
-  | { source: "prompt"; sessionID: string; messageID: string; commit?: () => void };
-
-type TurnHost = Plugin.Context & {
-  session: {
-    hook(name: "experimental.turn", run: (event: { sessionID: string }) => Promise<void>): Promise<unknown>;
-    hook(name: "experimental.selection", run: (event: Selection) => Promise<void>): Promise<unknown>;
-  };
-};
-
-const turnHost = (ctx: Plugin.Context): ctx is TurnHost => supported(ctx.app);
-
-const key = Symbol.for("opencode.sessions.run-selection");
-type Pending = Map<string, { sessionID: string; commit: () => void; timer: ReturnType<typeof setTimeout> }>;
-const host = globalThis as typeof globalThis & { [key]?: Pending };
-
-export async function replies(ctx: Plugin.Context) {
-  if (!turnHost(ctx)) return;
-  const pending: Pending = (host[key] ??= new Map());
-  const stage = (sessionID: string, messageID: string, ref: Ref, captured: string | null) => {
-    if (pending.has(messageID)) throw new Error("Duplicate pending run selection");
-    const timer = setTimeout(() => pending.delete(messageID), 300_000);
-    timer.unref();
-    pending.set(messageID, {
-      sessionID,
-      timer,
-      commit() {
-        const choice = current(ctx.app);
-        if (!choice || captured !== revision(choice, sessionID)) return;
-        remember(choice, sessionID, ref.variant === "default" ? { providerID: ref.providerID, id: ref.id } : ref);
-      },
-    });
-  };
-  await ctx.rpc.register(runSelection, {
-    async capture({ sessionID, launched }) {
-      const choice = current(ctx.app);
-      return choice ? revision(choice, sessionID, launched) : null;
-    },
-    async stage(input) {
-      const choice = current(ctx.app);
-      if (!choice) return false;
-      const root = await ctx.session.get({ sessionID: input.sessionID });
-      if (!(await managed(ctx, root, choice))) return false;
-      stage(input.sessionID, input.messageID, input.model, input.revision);
-      return true;
-    },
-  });
-  await ctx.session.hook("experimental.selection", async (event) => {
-    if (event.source === "prompt") {
-      const entry = pending.get(event.messageID);
-      if (entry?.sessionID !== event.sessionID) return;
-      pending.delete(event.messageID);
-      clearTimeout(entry.timer);
-      event.commit = entry.commit;
-      return;
-    }
-    const choice = current(ctx.app);
-    const captured = choice && revision(choice, event.sessionID);
-    const root = await ctx.session.get({ sessionID: event.sessionID });
-    const target = event.agent ? { ...root, agent: event.agent } : root;
-    if (!(await candidate(ctx, target))) return;
-    event.defer = () => {
-      if (!current(ctx.app)) return;
-      const id = SessionMessage.ID.create();
-      if (event.source === "command" && captured) stage(event.sessionID, id, event.model, captured);
-      return id;
-    };
-  });
-  await ctx.session.hook("experimental.turn", async ({ sessionID }) => {
-    const choice = current(ctx.app);
-    if (!choice) return;
-    await serial(sessionID, async () => {
-      const root = await ctx.session.get({ sessionID });
-      if (!(await managed(ctx, root, choice))) return;
-      const { model: ref, pinned } = resolved(choice, sessionID);
-      if (!pinned && !ready(ctx.app, root)) return;
-      const { data: list } = await ctx.model.list({ types: ["chat"] });
-      const why = unavailable(list, ref);
-      if (why) throw new Error(`sessions: ${why.text}`);
-      if (ref.providerID !== pool) return ctx.session.switchModel({ sessionID, model: ref });
-      const eligible = mains.filter((account) => !missing(list, { ...ref, providerID: account.id }));
-      const fresh = root.time.idle === undefined && TokenUsage.total(root.tokens) === 0;
-      const previous = (!fresh || pinned) && root.model?.id === ref.id ? root.model.providerID : undefined;
-      const { account } = await pick(ref.id, eligible, pinned && !fresh ? "manual" : "launch", previous);
-      await ctx.session.switchModel({ sessionID, model: { ...ref, providerID: account.id } });
-    });
+  return serial(write, async () => {
+    const before = saved();
+    if (before === null || expectedRevision !== (before?.revision ?? "") || generation === expectedRevision)
+      return context.error("stale", "sessions: the root default changed", {});
+    const choice = replace(ref, generation);
+    void alignment.sweep();
+    return { active: true as const, ...next(choice), next: {} };
   });
 }
 
-type Source = { caller: string } | { store: string; expectedRevision: string };
+type Source = { caller: string } | { store: string; supported: () => boolean; expectedRevision?: string };
 
 function hidden(source: Source, session: { id: string; title?: string }) {
   return "caller" in source
@@ -266,6 +147,7 @@ export async function select(
   target: (list: readonly Named[]) => Target | Promise<Target>,
   source: Source,
 ) {
+  await identify(ctx, sessionID);
   return serial(sessionID, async () => {
     const session = await ctx.session.get({ sessionID });
     if (session.parentID) return refuse("child_session", `${sessionID} is a child session; lanes route child models`);
@@ -276,13 +158,16 @@ export async function select(
     const { ref, intent = ref } = selected;
     const refusal = lacks(list, ref);
     if (refusal) return refusal;
-    const choice = current(ctx.app) && (await candidate(ctx, session)) ? current(ctx.app) : undefined;
-    if ("expectedRevision" in source && source.expectedRevision !== (choice ? revision(choice, sessionID) : ""))
-      return refuse("stale", `${sessionID} has a different model choice now`);
+    const choice = managed(ctx, session) ? current() : undefined;
+    const chosen = choice && (await observe(ctx, choice, session));
+    if ("store" in source) {
+      const revision = chosen?.revision ?? "";
+      const { expectedRevision = source.supported() ? "" : revision } = source;
+      if (expectedRevision !== revision) return refuse("stale", `${sessionID} has a different model choice now`);
+    }
     if (choice) {
-      remember(choice, sessionID, intent);
-      const { busy, idle } = session.time;
-      if (busy !== undefined && busy > (idle ?? -1)) return { session, ref };
+      remember(ctx, choice, sessionID, intent);
+      if (busy(session) || session.revert) return { session, ref };
     }
     await ctx.session.switchModel({ sessionID: session.id, model: ref });
     return { session, ref };
@@ -333,9 +218,11 @@ export async function catalog(ctx: Plugin.Context) {
 export async function setModel(
   ctx: Plugin.Context,
   store: string,
-  { sessionID, providerID, modelID, variant, expectedRevision = "" }: typeof Choice.Type,
+  { ready, supported }: Alignment,
+  { sessionID, providerID, modelID, variant, expectedRevision }: typeof Choice.Type,
   context: RpcCallContext<(typeof api)["methods"]["setModel"]>,
 ) {
+  await ready();
   const ref = { providerID, id: modelID, ...(variant ? { variant } : {}) };
   const result = await select(
     ctx,
@@ -348,7 +235,7 @@ export async function setModel(
       const { account } = await pick(modelID, eligible);
       return { ref: { ...ref, providerID: account.id }, intent: account.main ? ref : undefined };
     },
-    { store, expectedRevision },
+    { store, supported, expectedRevision },
   );
   if ("reason" in result) return context.error(result.reason, `sessions: ${result.text}`, { sessionID });
   return result.ref;

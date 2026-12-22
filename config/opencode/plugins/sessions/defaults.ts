@@ -1,6 +1,6 @@
 import type { Plugin } from "@opencode/plugin";
 import { candidate, format, type Ref } from "../lanes/pick.ts";
-import { managed } from "./choices.ts";
+import { assign, managed } from "./choices.ts";
 import { active, type Assignment, defaultModel, kind, onDefault, provider } from "./roles.ts";
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
@@ -15,7 +15,7 @@ function record(ctx: Plugin.Context, session: Session, roleModel: true | string 
 
 export async function recordRecovery(ctx: Plugin.Context, session: Session, model: Ref) {
   const assignment = active(session);
-  if (!assignment || (await managed(ctx, session))) return;
+  if (!assignment || managed(ctx, session)) return;
   return record(ctx, session, onDefault(kind(assignment), model) ? true : key(model));
 }
 
@@ -32,7 +32,7 @@ export function newRole(session: Session, previous: Assignment | null) {
 async function pending(ctx: Plugin.Context, session: Session) {
   const assignment = active(session);
   if (!assignment || session.metadata?.pinned === true || session.metadata?.roleModel === true) return;
-  if (await managed(ctx, session)) return;
+  if (managed(ctx, session)) return;
   return kind(assignment);
 }
 
@@ -59,6 +59,6 @@ export async function applyDefault(ctx: Plugin.Context, session: Session) {
     return;
   if (selected(fresh) !== current) return record(ctx, fresh, true);
   if (!open) return record(ctx, fresh, current);
-  await ctx.session.switchModel({ sessionID, model: open });
+  await assign(ctx, sessionID, open);
   await record(ctx, fresh, true);
 }
