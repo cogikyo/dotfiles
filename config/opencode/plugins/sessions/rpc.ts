@@ -249,7 +249,12 @@ export const api = Rpc.define({
     orchestratorDefault: {
       input: Schema.toStandardSchemaV1(Schema.Struct({ roots: Schema.Array(Schema.String) })),
       output: Schema.toStandardSchemaV1(
-        Schema.NullOr(Schema.Union([Schema.Struct({ active: Schema.Literal(false) }), Active])),
+        Schema.NullOr(
+          Schema.Union([
+            Schema.Struct({ active: Schema.Literal(false) }),
+            Schema.Struct({ ...Active.fields, account: Schema.optional(Schema.String) }),
+          ]),
+        ),
       ),
     },
     setOrchestratorDefault: {

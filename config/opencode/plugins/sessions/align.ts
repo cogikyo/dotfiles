@@ -4,13 +4,30 @@ import { Model } from "@opencode/schema/model";
 import { Schema } from "effect";
 import { candidate, format, type Ref } from "../lanes/pick.ts";
 import { opened } from "../mail/store.ts";
-import { busy, candidates, current, identify, managed, observe, resolved, roster, same, saved } from "./choices.ts";
+import { leader, survey } from "../openai/pool.ts";
+import { usageProviders } from "../usage/providers.ts";
+import {
+  busy,
+  candidates,
+  current,
+  type Default,
+  identify,
+  managed,
+  observe,
+  namesAccount,
+  resolved,
+  roster,
+  saved,
+  settled,
+} from "./choices.ts";
 import { enter, leave, listening, load, loaded, place, stalled } from "./locations.ts";
+import { pool } from "./picks.ts";
 import { cooling, terminal } from "./recovery.ts";
-import { provider } from "./roles.ts";
+import { claude } from "./roles.ts";
 import { serial } from "./writes.ts";
 
 const grace = 5_000;
+const brief = 500;
 
 const relevant = Schema.is(
   Schema.Struct({
@@ -75,16 +92,32 @@ function capable({ session, agent, model, event }: Plugin.Context) {
 
 type Models = Parameters<typeof candidate>[0];
 
-async function placed(models: Models, { model, selectedAt }: { model: Ref; selectedAt: number }) {
-  const { providerID, id: modelID, variant } = model;
-  const { open } = await candidate(models, { providerID: provider(providerID), modelID, variant }, "root");
+type Wanted = { model: Ref; selectedAt: number };
+
+async function room(models: Models, { model, selectedAt }: Wanted, providerID = model.providerID) {
+  const { open } = await candidate(models, { providerID, modelID: model.id, variant: model.variant }, "root");
   return open && !cooling(open, selectedAt) ? open : undefined;
+}
+
+async function placed(models: Models, choice: Default, on?: Ref) {
+  const open = await room(models, choice);
+  if (open || !namesAccount(choice)) return open;
+  const kept = on && claude.has(on.providerID) ? await room(models, choice, on.providerID) : undefined;
+  return kept ?? room(models, choice, pool);
 }
 
 export async function starting(models: Models) {
   const choice = current();
   const open = choice && (await placed(models, choice));
   return open && Model.Ref.parse(format(open));
+}
+
+async function account(ctx: Plugin.Context, choice: Default) {
+  const { data } = await ctx.model.list({ types: ["chat"] });
+  const open = await placed(data, choice);
+  if (!open) return;
+  if (open.providerID === usageProviders.openai.id) return leader(await survey())?.id;
+  return claude.has(open.providerID) || open.providerID === usageProviders.agy.id ? open.providerID : undefined;
 }
 
 async function align(ctx: Plugin.Context, sessionID: string, ending = false) {
@@ -101,17 +134,19 @@ async function align(ctx: Plugin.Context, sessionID: string, ending = false) {
   if (!before) return;
   const { model, target, fork, time } = before;
   const { revision } = target;
-  const placing = revision === choice.revision && !fork && time.busy === undefined && time.idle === undefined;
-  if (model && same(model, target.model) && !placing) return;
+  const follows = target === choice;
+  const placing = follows && !fork && time.busy === undefined && time.idle === undefined;
+  const exact = follows && namesAccount(choice);
+  if (model && settled(model, target.model) && !placing && !exact) return;
   const { data } = await ctx.model.list({ types: ["chat"] });
-  const open = await placed(data, target);
+  const open = follows ? await placed(data, choice, placing ? undefined : model) : await room(data, target);
   if (!open) return;
   const now = await read();
-  if (now?.target.revision !== revision || (now.model && format(now.model) === format(open))) return;
+  if (now?.target.revision !== revision || (now.model && settled(now.model, open))) return;
   await ctx.session.switchModel({ sessionID, model: open });
   const after = await read();
   if (after?.target.revision !== revision) return;
-  if (after.model && same(after.model, open)) prove(Date.now());
+  if (after.model && settled(after.model, exact ? open : target.model)) prove(Date.now());
   else state.failed = true;
 }
 
@@ -138,7 +173,7 @@ export function alignment(ctx: Plugin.Context, store: string, fail: (error: unkn
       const choice = current();
       if (!choice) return;
       const behind = opened(store, (db) => db.query<Root, []>(roots).all()).filter(
-        ({ id, model }) => !model || !same(JSON.parse(model), resolved(choice, id).model),
+        ({ id, model }) => !model || !settled(JSON.parse(model), resolved(choice, id).model),
       );
       const ids = behind.map(({ id }) => id);
       const due = await roster(store, ids);
@@ -160,6 +195,8 @@ export function alignment(ctx: Plugin.Context, store: string, fail: (error: unkn
       if (capable(ctx)) await load(ctx, ctx.location);
     },
     managed: (ids: readonly string[]) => candidates(ctx, store, ids, fail),
+    account: (choice: Default) =>
+      Promise.race([account(ctx, choice), Bun.sleep(brief).then(() => undefined)]).catch(() => undefined),
     supported: () => {
       const unreadable = saved() === null;
       if (state.unreadable && !unreadable) void sweep();

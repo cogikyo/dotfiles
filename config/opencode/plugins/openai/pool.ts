@@ -444,6 +444,7 @@ export async function survey(logins: { spec: Spec; account?: string }[] = [{ spe
       }
       if (!account)
         return {
+          id: spec.id,
           account,
           label: spec.label,
           open: !spec.protected,
@@ -459,6 +460,7 @@ export async function survey(logins: { spec: Spec; account?: string }[] = [{ spe
       const weekly = room.open && room.tightest ? state.windows.get("W") : undefined;
       return {
         ...room,
+        id: state.spec.id,
         account,
         label: state.spec.label,
         pace: await pace(state.spec.id, weekly, now),
@@ -469,3 +471,5 @@ export async function survey(logins: { spec: Spec; account?: string }[] = [{ spe
     .filter((item) => item !== undefined)
     .toSorted((a, b) => byPace(a, b) || Number(!!b.tightest) - Number(!!a.tightest));
 }
+
+export const leader = (logins: Awaited<ReturnType<typeof survey>>) => logins.find((login) => login.open && login.pace);

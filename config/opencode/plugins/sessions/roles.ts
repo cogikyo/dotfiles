@@ -75,7 +75,7 @@ export function casing(plain: string, assignment?: Assignment) {
 export type RoleDefault = (typeof picks)[number];
 
 const picksByName = new Map<string, RoleDefault>(picks.map((pick) => [pick.label.toLowerCase(), pick]));
-const claude = new Set<string>(Object.values(claudeAccounts).map((account) => account.id));
+export const claude: ReadonlySet<string> = new Set(Object.values(claudeAccounts).map((account) => account.id));
 const decodeOverrides = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
 
 function overridesFile() {

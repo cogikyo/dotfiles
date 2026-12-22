@@ -1385,14 +1385,27 @@ Until the first Apply, nothing is saved and every session keeps its model.
 - **Child, closed, archived, automation and `REFUSALS` sessions** are never switched.
 - **A session with a staged undo** switches after the undo is cleared or committed.
 
-The main Claude accounts count as one model, so a session never switches just to change account.
-A session stays put while the default's provider is capped, and the switch is tried again at its next prompt or idle.
+A session stays put while the default has no open account, and the switch is tried again at its next prompt or idle.
 [Quota recovery](#quota-recovery) can still move a session.
 It returns to the default once that has room again.
 Claude and OpenAI caps are tracked live, but other providers' caps come from the usage cache, where a stale reading would send every turn back to a spent model.
 So on those providers it also stays off the failed model until the reported reset, or for 10 minutes if none was given.
 A later Apply or pick of that model overrides the wait.
 Role defaults don't apply to these sessions while a default is saved.
+
+**A Claude default** either uses the `claude` pool or names one account.
+On the pool, the main accounts count as one model, so a session never switches just to change account.
+A default on the pool never puts a top-level session on Trend.
+A default that names `anthropic-cullyn`, `anthropic-personal` or `anthropic` (Trend) pins sessions to that account:
+
+- **Sessions on any other account** switch to it under the rules above, and new sessions and forks start on it.
+- **While it's out of room**, a session on a Claude account with room stays there, and any other session takes the pool's choice.
+  - It doesn't follow the pool's ranking after that, since each move costs the session its prompt cache.
+  - It returns at its next prompt or idle after the account reopens, including when failover moved it mid-turn.
+- **Changing only the Claude account in one session** isn't a pick, so the session returns to the named account.
+  - A Claude pick saved through `setModel` still means the pool, or Trend if the pick named Trend.
+
+Room comes from the [lanes](#lanes) picker, which treats Trend's 5-hour window as full at 90%.
 
 Two cases can still give one reply on the old model before the session switches:
 
@@ -1413,7 +1426,15 @@ The `sessions` RPC reports the state to Lab through `orchestratorDefault`:
 
 - `null` means this host can't do the switching, or the saved default can't be read.
 - `{ active: false }` means nothing is saved yet.
-- Otherwise it returns the default, its `revision`, and `next`: the model each requested session should have, even after it has switched.
+- Otherwise it returns the default, its `revision`, `next`, and `account` when it's known.
+
+`next` is the model each requested session should have, even after it has switched.
+For a default that names a Claude account, it shows that account even while it's out of room.
+
+`account` is the usage card a new session on the default would use now: `anthropic`, `anthropic-personal`, `anthropic-cullyn`, `openai`, `openai-trend` or `agy`.
+It can change without changing `revision`.
+It's left out when nothing is open, when no open OpenAI login has a current weekly reading, when the default uses another provider, or when reading it takes more than 500 ms.
+An older session with no saved OpenAI login uses the [active connection](#openai-guard) instead, so its login can differ from `account`.
 
 It reports `null` when a method it needs is missing, when a session it prompted or saw start went idle more than 5 seconds ago without an end event, or when a switch reports success but the old model is still stored.
 The next end event or clean switch restores the saved default with the same revision.

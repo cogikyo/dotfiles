@@ -9,8 +9,9 @@ import { isCollab } from "../collab/rules.ts";
 import type { Ref } from "../lanes/pick.ts";
 import { located, opened } from "../mail/store.ts";
 import { known, load, place, stalled } from "./locations.ts";
+import { pool } from "./picks.ts";
 import { conceal, type Link } from "./query.ts";
-import { eligible, provider } from "./roles.ts";
+import { claude, eligible, provider } from "./roles.ts";
 import { tag } from "./tags.ts";
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
@@ -74,7 +75,10 @@ const stored = (choice: Default, id: string): Local => read(own(choice, id), loc
 export const resolved = (choice: Default, id: string) => stored(choice, id).pick ?? choice;
 
 const alike = (a: Ref, b: Ref) => a.id === b.id && provider(a.providerID) === provider(b.providerID);
-export const same = (a: Ref, b: Ref) => alike(a, b) && (a.variant ?? "default") === (b.variant ?? "default");
+const same = (a: Ref, b: Ref) => alike(a, b) && (a.variant ?? "default") === (b.variant ?? "default");
+export const settled = (model: Ref, target: Ref) =>
+  same(model, target) && (target.providerID === pool || model.providerID === target.providerID);
+export const namesAccount = ({ model }: Default) => claude.has(model.providerID);
 
 const picked = ({ providerID, id, variant }: Ref) => ({
   revision: crypto.randomUUID(),
@@ -131,9 +135,16 @@ export async function observe(ctx: Plugin.Context, choice: Default, session: Ses
     (row) => row !== mine && !(birth && !birth.deliberate && row.opening && same(row.model, birth.model)),
   );
   const target = pick?.model ?? choice.model;
+  const fits = (model: Ref) =>
+    same(
+      !pick && namesAccount(choice) && claude.has(model.providerID)
+        ? { ...model, providerID: target.providerID }
+        : model,
+      target,
+    );
   const latest = last?.model ?? (birth?.deliberate ? birth.model : undefined);
-  const next = latest && !same(latest, target) ? picked(latest) : pick;
-  if (next !== pick || rows.some(({ model }) => !same(model, target)))
+  const next = latest && !fits(latest) ? picked(latest) : pick;
+  if (next !== pick || rows.some(({ model }) => !fits(model)))
     write(own(choice, session.id), { seen: rows.at(-1)?.seq ?? seen, pick: next } satisfies typeof Local.Encoded);
   return next ?? choice;
 }
@@ -153,6 +164,12 @@ export function managed(ctx: Plugin.Context, session: Session) {
   if (session.agent === undefined && !here)
     throw new Error(`sessions: ${session.location.directory} hasn't loaded, so ${session.id}'s agent isn't known`);
   return isCollab(session.agent ?? here?.agent);
+}
+
+export async function followsPin(ctx: Plugin.Context, sessionID: string) {
+  const choice = current();
+  if (!choice || !namesAccount(choice)) return false;
+  return managed(ctx, await ctx.session.get({ sessionID })) && resolved(choice, sessionID) === choice;
 }
 
 export async function identify(ctx: Plugin.Context, sessionID: string) {

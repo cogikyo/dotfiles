@@ -35,7 +35,7 @@ Authentication errors do not move a request to another account.
 `pool.ts` ranks eligible accounts for new sessions, pooled lanes and account failover.
 Among accounts with fresh usage and a weekly reset time, overclock comes first, then the largest gap between the percentage of the week elapsed and the percentage used.
 Accounts without a usable weekly reading come last.
-Root placement and failover exclude Trend.
+Root placement and failover never choose Trend, but a [default model](../README.md#default-model) can name it.
 Pooled lanes treat Trend's 5-hour window as full at 90%, while HTTP failover uses 100%.
 
 On the home screen, `ctrl+m` ranks the main accounts by weekly pace for a new session.
@@ -51,6 +51,7 @@ Main-session failover uses the ranked Cogikyo or Cullyn pick and saves the accou
 Persistence skips title and compaction requests, pinned sessions, and user model changes made mid-request.
 The new account writes its prompt cache twice: once for the resent request OpenCode built for the old account, and again for the next request, which OpenCode builds for the saved account with a new `# Your Model` line and thinking blocks.
 Lanes keep a replacement until it caps, so their prompt cache stays warm; Trend roots keep one only while the original account's cap mark lasts.
+A Trend root that follows a default naming a Claude account saves the replacement as main sessions do, and the default brings it back when the named account reopens.
 This HTTP failover can use a different account without changing the child session's selected provider, even when lane routing is locked.
 Either drops a replacement that is capped or unavailable.
 If every alternative is capped or lacks usable credentials, the original 429 is returned.

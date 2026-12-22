@@ -7,7 +7,7 @@ import type { Session } from "@opencode/schema/session";
 import { TokenUsage } from "@opencode/schema/token-usage";
 import { Effect, Fiber } from "effect";
 import { api as collab } from "../collab/rpc.ts";
-import { assign, configured, identify, managed } from "../sessions/choices.ts";
+import { assign, configured, followsPin, identify, managed } from "../sessions/choices.ts";
 import { missing } from "../sessions/model.ts";
 import { admitting, serial } from "../sessions/writes.ts";
 import { claudeAccounts } from "./accounts.ts";
@@ -214,6 +214,13 @@ export default Plugin.define({
     };
 
     const moves = async (own: Account, sessionID: Session.ID) => own.main && (await root(sessionID));
+
+    const saves = async (own: Account, sessionID: Session.ID) =>
+      (await moves(own, sessionID)) ||
+      followsPin(ctx, sessionID).catch((error: unknown) => {
+        log(Effect.logWarning("anthropic: default lookup failed", { sessionID, error: String(error) }));
+        return false;
+      });
 
     const persist = (
       sessionID: Session.ID,
@@ -500,7 +507,7 @@ export default Plugin.define({
             if (response.ok) {
               state.commit(state.started);
               const { account } = state;
-              if (account !== own && event.kind === "primary" && (await moves(own, sessionID)))
+              if (account !== own && event.kind === "primary" && (await saves(own, sessionID)))
                 await serial(sessionID, async () => {
                   if ((await current(event, own)) && !event.request.signal.aborted)
                     await persist(sessionID, event.model, account.id);

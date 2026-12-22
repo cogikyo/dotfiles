@@ -1,7 +1,6 @@
 import type { Plugin } from "@opencode/plugin";
 import type { RpcCallContext } from "@opencode/plugin/promise/rpc";
 import { Model } from "@opencode/schema/model";
-import { claudeAccounts } from "../anthropic/accounts.ts";
 import { all, mains, pick } from "../anthropic/pool.ts";
 import type { Alignment } from "./align.ts";
 import {
@@ -74,7 +73,6 @@ export async function available(ctx: Plugin.Context, tool: string, text: string)
 const unavailable = (list: readonly Named[], ref: Ref) => lacks(ref.providerID === pool ? pooled(list) : list, ref);
 
 async function checkDefault(ctx: Plugin.Context, ref: Ref) {
-  if (ref.providerID === claudeAccounts.trend.id) return refuse("provider_refused", "Trend cannot be a root default");
   const { data } = await ctx.model.list({ types: ["chat"] });
   return unavailable(
     data.filter((info) => info.status !== "deprecated"),
@@ -102,9 +100,11 @@ export async function orchestratorDefault(alignment: Alignment, roots: readonly 
   }
   if (choice === null) return null;
   if (!choice) return { active: false } as const;
+  const account = await alignment.account(choice);
   return {
     active: true as const,
     ...next(choice),
+    ...(account && { account }),
     next: Object.fromEntries(ids.map((id) => [id, next(resolved(choice, id))])),
   };
 }

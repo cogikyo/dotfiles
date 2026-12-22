@@ -5,7 +5,7 @@ import type { SessionMessage } from "@opencode/schema/session-message";
 import { Effect, Semaphore, Stream } from "effect";
 import { codexAccount, codexProvider } from "../usage/openai.ts";
 import { usageProviders } from "../usage/providers.ts";
-import { capacity, inspect, invalidate, survey, track, type State } from "./pool.ts";
+import { capacity, inspect, invalidate, leader, survey, track, type State } from "./pool.ts";
 import { failed, watch } from "./response.ts";
 import { api } from "./rpc.ts";
 
@@ -103,8 +103,7 @@ const placement = Effect.fnUntraced(function* (
   const history = yield* ctx.session.context({ sessionID });
   if (history.some(prior)) return;
   const candidates = accounts.flatMap(({ spec, login }) => (login ? [{ spec, account: login.account }] : []));
-  const list = yield* Effect.promise(() => survey(candidates));
-  return { key, saved, account: list.find((item) => item.open && item.pace)?.account };
+  return { key, saved, account: leader(yield* Effect.promise(() => survey(candidates)))?.account };
 });
 
 const order = Effect.fnUntraced(function* (ctx: Plugin.Context, event: SessionHttpRequest) {
