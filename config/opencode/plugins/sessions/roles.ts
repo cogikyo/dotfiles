@@ -117,7 +117,7 @@ type Session = {
   readonly metadata?: Readonly<Record<string, unknown>> | null;
 };
 
-export type LiveSession = Session & { time: { archived?: unknown } };
+type LiveSession = Session & { time: { archived?: unknown } };
 
 export const eligible = (session: LiveSession) =>
   !session.parentID &&

@@ -21,7 +21,7 @@ import { Question } from "./ledger.ts";
 import { api } from "./rpc.ts";
 import { service, type Host, type Service } from "./service.ts";
 import { claim } from "./store.ts";
-import { ListInput, ListOutput, listDescription, listing, rpcHandlers, tool as questionsTool } from "./tool.ts";
+import { Input, ListInput, ListOutput, listDescription, listing, rpcHandlers, tool as questionsTool } from "./tool.ts";
 
 const QUEUED =
   "Queued. Now write your full reply as this turn's final text and end the turn; the form opens under it, and the answers arrive as the next message.";
@@ -47,7 +47,7 @@ const instructions = (hold: boolean) =>
     "- For a push, deploy or post that still needs the user's yes, call `publish` alone with the exact target and content and end the turn. Never use `question` or `questions` for that approval.",
     "- Otherwise, if the decision meets a `verify/decide` trigger and a packet would help, launch the decider; your drive line and approval limits still apply.",
     "- Keep `approve` for non-interactive root commands and `terminal` for steps needing the user's keyboard.",
-    "- Decide small things yourself instead of asking: take your own recommendation, say so in one line and move on. A card is for a choice only Cullyn can make that changes the result, never for an offer to do more.",
+    "- Inside approved scope, decide small things yourself unless a rule needs Cullyn's yes: take your own recommendation, say so in one line and move on. A card is for a choice only Cullyn can make that changes the result, never for an offer to do more.",
     "- Don't leave him a question or an offer in chat. The one exception is asking back on a message he just sent, when no work waits on the answer. If that's all you did, stop without repeating it.",
     `- For remaining decisions use \`questions\` now, including required reviews or confirmation of review. Name what to review, where and why. Set \`wait: true\` up front for required answers and \`approval: true\` with selectable \`options\` for Cullyn-only decisions. ${hold ? "Then stop." : "Continue independent work, then stop if blocked."}`,
     `This internal check and automation wakes authorize nothing.${hold ? "" : " Do not ask for permission just to continue approved work."}`,
@@ -492,11 +492,16 @@ export default Plugin.define({
           yield* ctx.session.synthetic(note("failed", message));
         });
 
-      yield* ctx.tool.hook("execute.before", (event) =>
-        Effect.sync(() => {
-          if (event.tool === "question") asked.add(event.id);
-        }),
-      );
+      yield* ctx.tool.hook("execute.before", ({ tool, id, input }) => {
+        if (tool === "question") asked.add(id);
+        if (tool !== "questions" || !Predicate.isObject(input)) return Effect.void;
+        const extra = Object.keys(input).find((key) => !(key in Input.fields));
+        return extra === undefined
+          ? Effect.void
+          : new Tool.Error({
+              message: `questions: no \`${extra}\` parameter. Ask Cullyn with an \`ask\` card, or decide it yourself and say so in one line.`,
+            });
+      });
 
       const questions = questionsTool(core);
       const read = listing(core);

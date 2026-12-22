@@ -36,7 +36,7 @@ export const Input = Schema.Struct({
 type Input = typeof Input.Type;
 
 export const description = [
-  "Use `questions` for ordinary asks instead of the legacy `question` form. A question for Cullyn is a card or it isn't asked: decide small things yourself and say so. Only a reply to a message he just sent may ask back in chat.",
+  "Use `questions` for ordinary asks instead of the legacy `question` form. A question for Cullyn is a card or it isn't asked: decide small things yourself and say so. Only a reply to a message he just sent may ask back in chat, when no work waits on the answer.",
   "Push, deploy or post approval belongs to `publish` alone, never `question` or `questions`. Keep `done`, `approve`, `terminal` and Park separate.",
   "`ask` returns IDs at once. Continue independent work. A required wait permits idle immediately once blocked. Optional applies only during active work. All open cards show Blocking after 15 quiet seconds in the asker's subtree. Answers arrive as notices; do not poll.",
   "Set `approval: true` for Cullyn's approval or required review, including scope and permission decisions without a dedicated tool. Approvals and live checks need selectable `options`. Chat never grants card approval.",

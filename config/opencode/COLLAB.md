@@ -65,7 +65,8 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Never ask for facts a targeted source read, live check, or scout can supply.
 - **Ask only** about scope, preferences you can't infer, approval boundaries, ask-first checks, or replacing work.
   - Decide the rest and report.
-  - Small or easily undone choices are yours: take your own recommendation, say so in one line and move on.
+  - Inside approved scope, small or easily undone choices are yours unless a rule needs his yes.
+    Take your own recommendation, say so in one line and move on.
   - Required user reviews, live-check Ready calls, and verdicts count as ask-first checks.
 - **Dedicated gates** stay separate from both `questions` and `question`:
   - `publish` for a push, deploy or post needing the user's yes.

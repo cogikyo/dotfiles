@@ -400,7 +400,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     const infos = await Promise.all([...new Set([asker.id, asker.root])].map(find));
     if (infos.some((info) => closed(info ?? undefined)))
       throw new Error(
-        "this session or its session tree is deleted, archived, or tagged closed, archived or research, so no one would see its questions; ask in your reply instead",
+        "this session or its session tree is deleted, archived, or tagged closed, archived or research, so no one would see its questions; decide it yourself, or say in your reply what's blocked",
       );
     const open = (await book.all()).filter((question) => question.state === "open");
     if (open.filter((question) => question.asker === asker.id).length + asks.length > caps.asker)
