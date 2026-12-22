@@ -59,7 +59,13 @@ export function askedQuestion(messages: readonly TurnMessage[]) {
 }
 
 function isProposeInput(input: unknown) {
-  return typeof input === "object" && input !== null && "propose" in input && input.propose === true;
+  return (
+    typeof input === "object" &&
+    input !== null &&
+    "propose" in input &&
+    typeof input.propose === "string" &&
+    input.propose.trim() !== ""
+  );
 }
 
 export function proposedWorkflow(messages: readonly TurnMessage[]) {
