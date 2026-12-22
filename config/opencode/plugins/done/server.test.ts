@@ -270,14 +270,13 @@ class Host {
   }
 
   async next(value = input) {
-    const result = await run(this.tool.execute(value, followup));
+    const part = (state: object) => JSON.stringify({ type: "tool", name: "done", id: followup.id, state });
     this.store.db.run("INSERT INTO session_part VALUES ('msg_followup', 0, ?, 'ses_owner', 'tool')", [
-      JSON.stringify({
-        type: "tool",
-        name: "done",
-        id: followup.id,
-        state: { status: "completed", input: value, metadata: result.metadata },
-      }),
+      part({ status: "running", input: value }),
+    ]);
+    const result = await run(this.tool.execute(value, followup));
+    this.store.db.run("UPDATE session_part SET data = ? WHERE message_id = 'msg_followup'", [
+      part({ status: "completed", input: value, metadata: result.metadata }),
     ]);
     return result;
   }
@@ -590,6 +589,9 @@ test("a recovery turn after compaction and idle cannot reuse Cleanup", async () 
   expect(host.actions).toEqual([]);
   expect(host.notes).toHaveLength(1);
   const retry = { ...call, messageID: "msg_retry", id: "call_retry" };
+  host.store.db.run("INSERT INTO session_part VALUES ('msg_retry', 0, ?, 'ses_owner', 'tool')", [
+    JSON.stringify({ type: "tool", name: "done", id: retry.id, state: { status: "running", input } }),
+  ]);
   expect((await run(host.tool.execute(input, retry))).content).toContain("Queued a Finished form");
 });
 

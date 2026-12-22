@@ -319,12 +319,9 @@ Commits beneath it are still checked.
 Done then compares what each pair changed, file by file.
 Every added or removed line, file mode, creation, deletion and binary file must survive; extra landed changes are fine.
 Only `*_templ.go` and `*.min.css` are ignored.
-Any other difference is an edit, and Done refuses until Collab explains each one in `edits`.
-The form lists each edit below the summary with counts Done measured and Collab's reason.
-Drafts of one landed commit with exactly the same missing changes share one entry, under the draft whose hash sorts first.
-The summary and edits share a 4000-byte limit.
-The call's result stores the counts, so Done can rebuild the exact form when it verifies Cleanup.
-The bridge accepts only the summary as form text and rejects calls with `edits`, so those forms open only in the TUI.
+If anything else is missing, Done refuses the call once per pair and shows Collab the missing lines.
+The next call accepts the pairs it showed.
+A server restart forgets them.
 
 The TUI highlights the recommendation.
 Use the numbered choices, Enter to confirm the highlight or Esc to dismiss.
@@ -354,7 +351,6 @@ New input or a newer execution can invalidate the offer or stop remaining steps.
 Cleanup and Double-check each send one note with `resume: true`.
 Only Cleanup lets Collab skip the next form by calling `done` with `recommend: "closed"` in the turn it starts.
 The server verifies the note against the original call and answered form at queue time and again at successful idle.
-It also requires that the answered form listed every current edit with the same landed commit and counts.
 The host retains settled forms for 10 minutes.
 The server skips automatic closure if proof expires or input, mail, compaction or idle intervenes.
 At tagging, a verified automatic close combines flags from both calls and removes duplicates.

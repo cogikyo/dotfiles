@@ -7,11 +7,11 @@ import { isDeepStrictEqual } from "node:util";
 import { atCall, follows, protect } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
 import { delivery } from "./delivery.ts";
-import { choice, closes, describe, form, Input } from "./offer.ts";
+import { choice, closes, form, Input } from "./offer.ts";
 import { keep, kept, type Offer as Opened, readback, register, system, withdraw } from "./outcome.ts";
 import { track } from "./resources.ts";
 import { binding, type Offer, settle } from "./settle.ts";
-import { cleanupNote, confirmed, ineligible, valid } from "./state.ts";
+import { asSent, cleanupNote, confirmed, ineligible, valid } from "./state.ts";
 
 type Forms = SessionApi<unknown>["form"];
 type Run = {
@@ -79,28 +79,20 @@ const queue = (run: Run) =>
     )
       return yield* new Tool.Error({ message: "Done needs a running turn." });
     const busy = DateTime.toEpochMillis(session.time.busy);
+    if (!asSent(file, context, input))
+      return yield* new Tool.Error({ message: "Call done again with only recommend, flags and summary." });
     const attached = yield* binding(ctx, sessionID).pipe(
       Effect.mapError(() => new Tool.Error({ message: "Could not check the session's artifact." })),
     );
-    const proof = input.recommend === "closed" ? yield* consent(run.api, file, context) : undefined;
-    const {
-      tree,
-      plan,
-      notes,
-      confirmed: skip,
-    } = yield* delivery({
+    const cleanup = input.recommend === "closed" ? yield* consent(run.api, file, context) : undefined;
+    const { tree, plan, notes } = yield* delivery({
       ctx,
       file,
       session,
       busy,
       requestCleanup: input.recommend === "cleanup",
-      reasons: input.edits,
-      cleanup: proof,
+      confirmed: !!cleanup,
     });
-    const { edits } = plan;
-    if (Buffer.byteLength(describe(input, edits)) > 4000)
-      return yield* new Tool.Error({ message: "Shorten the summary: with the edits it must fit in 4000 bytes." });
-    const cleanup = skip ? proof : undefined;
     yield* Effect.try({
       try: () => {
         if (pending.has(sessionID)) throw new Error("Done is already pending.");
@@ -131,7 +123,7 @@ const queue = (run: Run) =>
       ? "Cleanup confirmed. Queued to close at idle without another offer."
       : "Queued a Finished form.";
     const content = [`${action} Write your final reply and end the turn.`, ...notes].join("\n");
-    return { content, metadata: { handoff: "done", ...(edits.length && { edits }) } };
+    return { content, metadata: { handoff: "done" } };
   });
 
 const close = Effect.fn("done.close")(
@@ -220,8 +212,7 @@ const withheld = Effect.fn("done.withheld")(function* (
       session,
       busy: entry.busy,
       requestCleanup: entry.input.recommend === "cleanup",
-      reasons: entry.input.edits,
-      cleanup: entry.cleanup,
+      confirmed: !!entry.cleanup,
     },
     entry.plan,
   ).pipe(Effect.match({ onFailure: (error) => error.message, onSuccess: () => undefined }));
@@ -272,7 +263,7 @@ const open = Effect.fn("done.open")(function* (run: Run, entry: Entry) {
   if (!active()) return;
   const offer = { ctx, file, offer: entry, current: live };
   if (!entry.open) {
-    const info = form(entry.context, entry.input, entry.plan.edits ?? []);
+    const info = form(entry.context, entry.input);
     const blocked = yield* withheld(ctx, file, entry, background);
     if (!active()) return;
     if (blocked) return yield* stopped(run, entry, info.id, blocked);
@@ -281,7 +272,7 @@ const open = Effect.fn("done.open")(function* (run: Run, entry: Entry) {
       if (!live() || !valid(file, entry, true)) return;
       const proof = yield* consent(api, file, entry.context);
       if (!live() || !valid(file, entry, true)) return;
-      if (proof && isDeepStrictEqual(proof, { ...entry.cleanup, edits: entry.cleanup.edits ?? [] })) {
+      if (proof && isDeepStrictEqual(proof, entry.cleanup)) {
         entry.acting = true;
         return yield* Effect.uninterruptible(settle({ ...offer, cleanup: proof }, proof.formID, "closed"));
       }

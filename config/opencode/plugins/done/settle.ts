@@ -69,8 +69,7 @@ const ready = Effect.fn("done.ready")(function* (run: Run, cleaned: boolean) {
   const { sessionID } = offer.context;
   const session = yield* ctx.session.get({ sessionID });
   if (ineligible(session)) return "session status changed.";
-  const scope = { ctx, file, session, reasons: offer.input.edits, cleanup: run.cleanup };
-  return yield* delivery(scope, offer.plan, cleaned).pipe(
+  return yield* delivery({ ctx, file, session, confirmed: !!run.cleanup }, offer.plan, cleaned).pipe(
     Effect.match({ onFailure: (error) => error.message, onSuccess: () => undefined }),
   );
 });

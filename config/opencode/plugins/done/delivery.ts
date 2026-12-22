@@ -11,8 +11,7 @@ import { opened } from "../mail/store.ts";
 import { frozen } from "../sessions/hold.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { approved } from "./discard.ts";
-import { type Edit, explained, type Found, Unlanded } from "./edits.ts";
-import type { Input } from "./offer.ts";
+import { report, Unlanded } from "./edits.ts";
 import { forget, prepare, resources } from "./resources.ts";
 import { members } from "./state.ts";
 import {
@@ -114,8 +113,7 @@ type Scope = {
   session: Session.Info;
   busy?: number;
   requestCleanup?: boolean;
-  reasons?: Input["edits"];
-  cleanup?: { edits?: readonly Edit[] };
+  confirmed?: boolean;
 };
 export type Plan = {
   candidates: Checkout[];
@@ -123,7 +121,6 @@ export type Plan = {
   records: Observation[];
   retained: Checkout[];
   discards: NonNullable<Awaited<ReturnType<typeof approved>>>[];
-  edits: Edit[];
 };
 
 function invocation({ command: [bin, ...words], dir }: Launch) {
@@ -477,8 +474,7 @@ const inventory = Effect.fn("done.inventory")(function* (ctx: Plugin.Context, pa
 
 function changed(plan: Plan, previous: Plan, cleaned: boolean) {
   return (
-    !isDeepStrictEqual(plan.discards, previous.discards ?? []) ||
-    !isDeepStrictEqual(plan.edits, previous.edits ?? []) ||
+    !isDeepStrictEqual(plan.discards, previous.discards) ||
     !isDeepStrictEqual(plan.retained, previous.retained) ||
     !isDeepStrictEqual(plan.candidates, cleaned ? [] : previous.candidates) ||
     plan.receipts.some((receipt) => !previous.receipts.some((old) => isDeepStrictEqual(receipt, old)))
@@ -508,20 +504,12 @@ const decisions = Effect.fn("done.decisions")(function* ({ ctx, file, session }:
     return yield* wait("Review the failed workflow steps and resolve them first.");
 });
 
-function distinct(found: Found[]) {
-  const edits = new Map<string, Found>();
-  for (const item of found) {
-    const shown = edits.get(item.same);
-    if (!shown || item.edit.from < shown.edit.from) edits.set(item.same, item);
-  }
-  return [...edits.values()];
-}
-
 const inspectWork = Effect.fn("done.inspectWork")(function* (
   scope: Scope,
   tree: ReturnType<typeof members>,
   evidence: Pick<Plan, "records" | "receipts">,
   notes: string[],
+  called: boolean,
 ) {
   const work = yield* Effect.try({ try: () => changes(evidence, tree), catch: problem });
   const checked = yield* Effect.forEach(
@@ -529,8 +517,8 @@ const inspectWork = Effect.fn("done.inspectWork")(function* (
     (item) => Effect.tryPromise({ try: (signal) => verify(signal, item, scope), catch: problem }),
     { concurrency: 2 },
   );
-  const found = distinct(checked.flatMap((item) => item.found));
-  yield* Effect.try({ try: () => explained(found, scope.reasons ?? []), catch: problem });
+  const found = checked.flatMap((item) => item.found);
+  yield* Effect.try({ try: () => report(found, scope.session.id, called), catch: problem });
   yield* inventory(
     scope.ctx,
     checked.flatMap(({ paths }) => paths),
@@ -543,8 +531,7 @@ const inspectWork = Effect.fn("done.inspectWork")(function* (
   for (const { note } of checked) if (note) notes.push(note);
   const discards = checked.flatMap(({ discardedTip }) => (discardedTip ? [discardedTip] : []));
   for (const { id, hash } of discards) notes.push(`Discarded ${hash} with Cullyn's approval (${id}); it did not land.`);
-  const pending = checked.flatMap(({ remaining }) => (remaining ? [remaining] : []));
-  return { pending, discards, edits: found.map(({ edit }) => edit) };
+  return { pending: checked.flatMap(({ remaining }) => (remaining ? [remaining] : [])), discards };
 });
 
 export const delivery = Effect.fn("done.delivery")(function* (scope: Scope, previous?: Plan, cleaned = false) {
@@ -569,14 +556,12 @@ export const delivery = Effect.fn("done.delivery")(function* (scope: Scope, prev
   if (session.location.workspaceID && records.length + receipts.length)
     return yield* wait("Verify these changes in their workspace before closing.");
   const evidence = previous ?? { records, receipts };
-  const { pending, discards, edits } = yield* inspectWork(scope, tree, evidence, notes);
-  const shown = scope.cleanup && (scope.cleanup.edits ?? []);
-  const confirmed = !!shown && edits.every((edit) => shown.some((old) => isDeepStrictEqual(edit, old)));
-  const { candidates, retained, blocked } = yield* prepare({ ...scope, confirmed }, found, pending);
+  const { pending, discards } = yield* inspectWork(scope, tree, evidence, notes, !previous);
+  const { candidates, retained, blocked } = yield* prepare(scope, found, pending);
   if (blocked && !scope.requestCleanup) return yield* wait(`${blocked} To request cleanup, recommend Cleanup.`);
   if (blocked) notes.push(`Closure is blocked. Request Cleanup only. ${blocked}`);
-  const plan = { candidates, retained, receipts, records, discards, edits };
+  const plan = { candidates, retained, receipts, records, discards };
   if (previous && changed(plan, previous, cleaned))
     return yield* wait("The session's changes or checkouts changed. Review them and offer again.");
-  return { plan, tree, notes, confirmed };
+  return { plan, tree, notes };
 });
