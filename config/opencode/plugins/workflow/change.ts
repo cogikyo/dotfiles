@@ -6,7 +6,7 @@ import { humanInput } from "../sessions/hold.ts";
 import { ancestors, conditional, parse, tagline, topic, type Owner, type Step, type Workflow } from "./parse.ts";
 import { pressed } from "./review.ts";
 import { looks, stakes, type Stake } from "./stake.ts";
-import { completed, involved, match, settled, similar, type Flow } from "./state.ts";
+import { completed, involved, judges, match, settled, similar, type Flow } from "./state.ts";
 import { shorten } from "./summary.ts";
 
 type Lane = Extract<Owner, { kind: "lane" }>;
@@ -20,14 +20,14 @@ const who = (step: Step) => {
   const own = lane(step);
   return [place(step), own?.lane, own && seat(own)].filter(Boolean).join(" ");
 };
-const brand = (step: Step) => family(lane(step)?.model ?? "");
+const maker = (model: string) => family(model).replace(/^sonnet$/, "opus");
+const brand = (step: Step) => maker(lane(step)?.model ?? "");
 const label = (stake: Stake | undefined) => (stake ? looks[stake].label : "none");
 const rank = (stake: Stake | undefined) => (stake ? stakes.indexOf(stake) : -1);
 const list = (numbers: readonly number[]) => numbers.join(", ") || "nothing";
 
-const judges = (step: Step) => ["review", "verify"].includes(lane(step)?.role ?? "");
-const guarded = (step: Step) =>
-  !conditional(step) && (judges(step) || step.owner.kind === "gate" || step.owner.kind === "you");
+const checks = (step: Step) => judges(step) || step.owner.kind === "gate" || step.owner.kind === "you";
+const guarded = (step: Step) => !conditional(step) && checks(step);
 
 function compare(before: Flow, after: Flow) {
   const [old, next] = [parse(before.source), parse(after.source)];
@@ -47,22 +47,59 @@ function compare(before: Flow, after: Flow) {
   return { old, next, pairs, heirs, added: next.steps.filter((step) => !claimed.has(step)) };
 }
 
-export function unfit(before: Flow, source: string) {
-  const [old, next] = [parse(before.source), parse(source)];
-  if (completed(before)) return "Every step of the stored plan is settled";
-  if (topic(old.title) !== topic(next.title))
-    return `The running plan is "${topic(old.title)}", and this one is "${topic(next.title)}"`;
-  if (rank(next.stake) > rank(old.stake))
-    return `This raises the stake from ${label(old.stake)} to ${label(next.stake)}`;
+const PROPOSE = "so pass the whole plan as `propose` for the user to start instead.";
+
+export function stakeless(flow: Flow) {
+  if (!parse(flow.source).stake) return `The running plan has no stake, ${PROPOSE}`;
 }
 
-function terms({ details }: Step) {
-  return details.flatMap(({ kind, text }) => (kind === "if" ? [] : [`${kind}: ${text}`]));
+export function unfit(before: Flow, source: string) {
+  const [old, next] = [parse(before.source), parse(source)];
+  if (topic(old.title) !== topic(next.title))
+    return `The running plan is "${topic(old.title)}", and this one is "${topic(next.title)}". If it's the same work, keep the title "${topic(old.title)}". If not, end that plan with workflow({ end: true }) in its own call, then propose this one.`;
+  if (completed(before)) return `Every step of the stored plan is settled, ${PROPOSE}`;
+  if (rank(next.stake) > rank(old.stake))
+    return `This raises the stake from ${label(old.stake)} to ${label(next.stake)}, ${PROPOSE}`;
 }
 
 function keeps(from: Step, to: Step) {
-  const [asked, now] = [terms(from), terms(to)];
-  return asked.length ? asked.every((text) => now.includes(text)) : from.headline === to.headline;
+  const lines = ({ details }: Step, want: "item" | "done") =>
+    details.flatMap(({ kind, text }) => (kind === want ? [text] : []));
+  const items = lines(to, "item");
+  return (
+    from.headline === to.headline &&
+    isDeepStrictEqual(lines(from, "done"), lines(to, "done")) &&
+    lines(from, "item").every((text) => items.includes(text))
+  );
+}
+
+function uncovered(before: Flow, after: Flow) {
+  const { next, added } = compare(before, after);
+  const upstream = ancestors(next.steps);
+  const watch = next.steps.filter(guarded);
+  const behind = (step: Step, on: Step) => upstream.get(step.n)!.has(on.n);
+  const open = (check: Step) => !settled(after, check.n);
+  return added
+    .filter((step) => !checks(step) && lane(step)?.role !== "scout")
+    .filter((step) => !watch.some((check) => open(check) && behind(check, step)))
+    .filter((step) => !watch.every((check) => behind(step, check)))
+    .map((step) => {
+      const into = watch.filter((check) => !behind(step, check) && (open(check) || judges(check)));
+      const last = watch.filter((check) => !watch.some((other) => behind(other, check)));
+      const free = !watch.some((check) => behind(check, step));
+      return { step, into, last: free ? last : [] };
+    });
+}
+
+export function rewire(before: Flow, after: Flow) {
+  return uncovered(before, after).map(({ step, into, last }) => {
+    const ways = [
+      into.length && `add ${step.n} to the \`after:\` of ${into.map(named).join(" or ")}`,
+      last.length && `give step ${step.n} \`after: ${last.map(({ n }) => n).join(" ")}\` so it waits for every check`,
+    ].filter(Boolean);
+    if (!ways.length) ways.push("add a `review/` or `verify/` step that waits for it");
+    return `To keep ${named(step)} inside the plan's checks, ${ways.join(", or ")}.`;
+  });
 }
 
 export function loosened(before: Flow, after: Flow) {
@@ -89,7 +126,11 @@ export function loosened(before: Flow, after: Flow) {
     ].flatMap((reason) => reason || []);
   });
   const lowered = rank(next.stake) < rank(old.stake);
-  return [...(lowered ? [`lowers the stake from ${label(old.stake)} to ${label(next.stake)}`] : []), ...found];
+  return [
+    ...(lowered ? [`lowers the stake from ${label(old.stake)} to ${label(next.stake)}`] : []),
+    ...found,
+    ...uncovered(before, after).map(({ step }) => `adds ${named(step)} outside the plan's checks`),
+  ];
 }
 
 export function waived(flow: Flow, next: Flow, skip: readonly number[] = [], end = false) {
@@ -132,15 +173,20 @@ export function outline(before: Flow, after: Flow) {
     ].filter((text) => typeof text === "string"),
   );
   const swapped = [...heirs].filter(([from]) => !said(from) && !pairs.some((pair) => pair.from === from));
-  return [
+  const reopened = pairs.filter(({ from, to }) => settled(before, from.n) && !settled(after, to.n));
+  const details = [
     ...loose,
-    ...added.map((step) => `adds ${named(step)}`),
+    ...reopened.map(({ to }) => `reopens ${named(to)}`),
+    ...added.filter((step) => !said(step)).map((step) => `adds ${named(step)}`),
     ...old.steps.filter((step) => !heirs.has(step) && !said(step)).map((step) => `drops ${named(step)}`),
     ...swapped.map(([from, to]) => `gives ${named(from)} to ${who(to)}`),
     ...edits,
     ...(tagline(old.title) === tagline(next.title) ? [] : [`retitles it "${next.title}"`]),
     ...(old.summary === next.summary ? [] : ["rewords the summary"]),
   ];
+  if (details.length) return details;
+  const renumbered = pairs.flatMap(({ from, to }) => (from.n === to.n ? [] : [`${from.n} to ${to.n}`]));
+  return [renumbered.length ? `renumbers step ${renumbered.join(", ")}` : "changes only its layout"];
 }
 
 const builds = `
@@ -166,7 +212,7 @@ function biased({ steps }: Workflow, built: readonly Built[], stepOf: (child: st
       const n = stepOf(child);
       return n === undefined || before.has(n);
     });
-    return [...planned.map(brand), ...ran.map(({ model }) => family(model))].includes(brand(step));
+    return [...planned.map(brand), ...ran.map(({ model }) => maker(model))].includes(brand(step));
   });
 }
 
@@ -186,15 +232,16 @@ export function conflicted(file: string, root: string, before: Flow, after: Flow
   });
 }
 
-const typed = `(${humanInput("data", "lab")})`;
-const answered = `(type = 'synthetic' AND data ->> '$.metadata.source' IN ('question', 'publish')
-  AND data ->> '$.metadata.state' = 'answered' AND coalesce(data ->> '$.metadata.by', 'user') = 'user')`;
+const typed = `(${humanInput("data", "lab")} AND json_type(data, '$.metadata.parkMenu') IS NOT 'true')`;
+const answered = `(type = 'synthetic' AND data ->> '$.metadata.state' = 'answered' AND CASE data ->> '$.metadata.source'
+  WHEN 'question' THEN coalesce(data ->> '$.metadata.by', 'user') = 'user'
+  WHEN 'publish' THEN EXISTS (SELECT 1 FROM json_each(data, '$.metadata.decisions') WHERE value = 'changes') END)`;
 const message = `
   SELECT id, seq, type, coalesce(data ->> '$.text', '') AS text, ${typed} OR ${answered} AS his,
     CASE data ->> '$.metadata.source' WHEN 'publish' THEN data ->> '$.description' END AS outcome
   FROM session_message WHERE session_id = ?1`;
 
-type Row = { id: string; seq: number; type: string; text: string; his: number; outcome: string | null };
+type Row = { id: string; seq: number; type: string; text: string; his: number | null; outcome: string | null };
 
 function quoted({ id, type, text, outcome }: Row): Quote {
   if (type === "synthetic" && outcome) return { id, text: flat(outcome) };
@@ -207,27 +254,33 @@ export function cite(file: string, root: string, flow: Flow, id: string) {
   if (!start) throw new Error("The start of this plan can't be found, so no message can be checked. Propose it again.");
   const row = opened(file, (db) => db.query<Row, [string, string]>(`${message} AND id = ?2`).get(root, id));
   if (!row) throw new Error(`This session has no message ${id}.`);
-  if (!row.his) throw new Error(`${id} isn't a message the user typed or their answer to a card.`);
+  if (!row.his)
+    throw new Error(
+      `${id} isn't a message the user typed, their answer to a question, or a Publish answer that asks for changes.`,
+    );
   if (row.seq <= start.seq) throw new Error(`${id} is older than the running plan, so it can't ask to change it.`);
   return quoted(row);
 }
 
-export function unsaid(file: string, root: string, flow: Flow, reasons: readonly string[]) {
+type Needs = { readonly focus?: string; readonly reasons: readonly string[]; readonly fixes?: readonly string[] };
+
+export function unsaid(file: string, root: string, flow: Flow, { focus, reasons, fixes = [] }: Needs) {
+  const refusal = `Not changed, because this needs the user's own words: ${[focus, ...reasons].filter(Boolean).join("; ")}.`;
   const start = pressed(file, root, flow);
-  const rows = start
-    ? opened(file, (db) =>
-        db
-          .query<Row, [string, number]>(
-            `${message} AND seq > ?2 AND (${typed} OR ${answered}) ORDER BY seq DESC LIMIT 3`,
-          )
-          .all(root, start.seq),
-      )
-    : [];
+  if (!start)
+    return `${refusal} The start of this plan can't be found, so no message can be checked. Propose it again instead of asking for them.`;
+  const rows = opened(file, (db) =>
+    db
+      .query<Row, [string, number]>(`${message} AND seq > ?2 AND (${typed} OR ${answered}) ORDER BY seq DESC LIMIT 3`)
+      .all(root, start.seq),
+  );
+  const otherwise = focus ? "ask them first" : "keep that part of the plan as it is, and ask only if the work needs it";
   return [
-    `Not changed, because this needs the user's own words: ${reasons.join("; ")}.`,
+    refusal,
+    ...fixes,
     rows.length
-      ? "If one of their messages asked for exactly this, pass its ID as `said`; otherwise ask them. Latest since the plan started:"
-      : "They have written nothing since the plan started, so ask them first.",
+      ? `If one of their messages asked for exactly this, pass its ID as \`said\`. Otherwise, ${otherwise}. Latest since the plan started:`
+      : `They have written nothing since the plan started, so ${otherwise}.`,
     ...rows.map(quoted).map(({ id, text }) => `- ${id}: "${shorten(text, 120)}"`),
   ].join("\n");
 }

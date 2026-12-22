@@ -333,9 +333,14 @@ async function choose(
   return { model: format(next), note: `lanes: ${why}; using ${format(next)}.` };
 }
 
-function resumed(resume: NonNullable<Launch["resume"]>, asked: Ref | undefined, fallback: Policy) {
+const rename = ({ step }: Card) => ` Give step ${step} a new lane name with workflow({ change }).`;
+const reseat = ({ card, resume }: Launch) =>
+  card ? ` Give step ${card.step} another seat${resume ? " and a new lane name" : ""} with workflow({ change }).` : "";
+
+function resumed({ resume, card }: Launch, asked: Ref | undefined, fallback: Policy) {
+  if (!resume) return asked;
   const current = resume.current ?? (resume.stored?.providerID === pool ? undefined : resume.stored);
-  if (!current) return { error: "lanes: cannot resume a lane with an unknown model." };
+  if (!current) return { error: `lanes: cannot resume a lane with an unknown model.${card ? rename(card) : ""}` };
   const ref =
     asked && pooled(asked.providerID) === pooled(current.providerID)
       ? { ...asked, providerID: current.providerID }
@@ -344,7 +349,9 @@ function resumed(resume: NonNullable<Launch["resume"]>, asked: Ref | undefined, 
     ref.providerID !== current.providerID ||
     ((!fallback.length || resume.running) && format(ref) !== format(current))
   )
-    return { error: `lanes: cannot change this lane from ${format(current)} to ${format(ref)} on resume.` };
+    return {
+      error: `lanes: cannot change this lane from ${format(current)} to ${format(ref)} on resume.${card ? rename(card) : ""}`,
+    };
   return ref;
 }
 
@@ -372,7 +379,7 @@ function request(launch: Launch, listed: readonly Listed[]) {
   const { resume } = launch;
   const fallback = pinned(anchor) || pinned(resume?.stored) || free(resume?.current) ? [] : (launch.fallback ?? ids);
   const effective = resume?.pinned ? [] : fallback;
-  const ref = resume ? resumed(resume, anchor, effective) : anchor;
+  const ref = resumed(launch, anchor, effective);
   if (!ref) return { error: `lanes: pass \`model\` as \`provider/model#variant\`; ${pointer}.` };
   if ("error" in ref) return ref;
   return { anchor, ref, fallback, effective };
@@ -386,13 +393,14 @@ export async function pick(launch: Launch, models: readonly Listed[]): Promise<R
   const { resume } = launch;
   if (resume) {
     if (resume.running) return { model: format(ref), fallback };
-    if (free(resume.stored) && !free(ref)) return { error: `lanes: cannot resume a free lane on ${format(ref)}.` };
+    if (free(resume.stored) && !free(ref))
+      return { error: `lanes: cannot resume a free lane on ${format(ref)}.${reseat(launch)}` };
     const why = unavailable(listed, ref);
-    if (why) return { error: `lanes: cannot resume ${format(ref)}: ${why}.` };
+    if (why) return { error: `lanes: cannot resume ${format(ref)}: ${why}.${reseat(launch)}` };
   }
   const picked = await choose(ref, listed, effective);
   if (!("error" in picked)) return { ...picked, fallback, ...(!resume && { anchor }) };
-  if (resume || launch.fallback || pinned(anchor)) return picked;
+  if (resume || launch.fallback || pinned(anchor)) return { error: `${picked.error}${reseat(launch)}` };
   const spare = backup(ref, listed);
   const open = await options(listed, spare ? [ref, spare] : [ref]);
   return {

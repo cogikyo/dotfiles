@@ -53,7 +53,7 @@ function caveat(question: Question) {
 function dismissedApproval(question: Question) {
   if (!question.approval || question.state !== "closed" || question.settled?.by !== "user") return [];
   return [
-    "The step this card asked about isn't approved, even with Drive on. Drop it or choose an alternative within your authority.",
+    "The step this card asked about isn't approved, in Focus or not. Drop it or choose an alternative within your authority.",
   ];
 }
 

@@ -372,41 +372,42 @@ export default Plugin.define({
     const unparks = releases(ctx, store, parking, fail);
     const posted = notices(ctx.storage, fail);
     const controller = new AbortController();
-    const follow = async (sessionID: string, under: string, caller: string) => {
+    const followable = async (under: string, caller: string) => {
       const above = under === caller ? undefined : await ctx.session.get({ sessionID: under });
       if (above?.parentID) throw new Error(`session_role: ${under} is a child session; follow a top-level one`);
       if (tag(above?.title)?.flags.includes("refusals"))
         throw new Error(`session_role: ${under} is hidden from agents by the refusals flag`);
-      const moved = await ctx.rpc(focus).follow({ sessionID, under });
-      if (moved === "cycle")
-        throw new Error(`session_role: ${under} is ${sessionID} or already follows it, so this would be a loop`);
-      if (moved === "off")
-        throw new Error(
-          `session_role: following ${under} would turn Focus off for ${sessionID}; only the user can do that, with /focus`,
-        );
     };
-    const save = async (change: Change): Promise<Saved> => {
+    const save = async (change: Change, under?: string): Promise<Saved | "cycle" | "off"> => {
       const { sessionID, current, next } = change;
       const session = await ctx.session.get({ sessionID });
       if (!eligible(session) || !unchanged(session, change)) return "stale";
       const { sessionRole, ...metadata } = session.metadata ?? {};
+      const write = async (title?: string) => {
+        if (under) return ctx.rpc(focus).follow({ sessionID, under, ...(title !== undefined && { title }), metadata });
+        await ctx.session.update({ sessionID, title, metadata });
+        return "followed";
+      };
       try {
         if (!next) {
           delete metadata.roleModel;
-          if (current) await ctx.session.update({ sessionID, metadata });
-          return "saved";
+          const moved = current || under ? await write() : "followed";
+          return moved === "followed" ? "saved" : moved;
         }
         const name = naming(next, session.title ?? "");
         if (next.root !== sessionID || !name.proposed) return "stale";
-        if (name.matches && sameRole(current, next)) return "saved";
+        const linked = !under || session.metadata?.origin === under;
+        if (linked && name.matches && sameRole(current, next)) return "saved";
         metadata.sessionRole = next;
         const assigned = { ...session, metadata };
         const changed = newRole(assigned, current);
         if (changed) delete metadata.roleModel;
-        await ctx.session.update({ sessionID, title: name.matches ? undefined : name.proposed, metadata });
+        const moved = await write(name.matches ? undefined : name.proposed);
+        if (moved !== "followed") return moved;
         if (changed) await applyDefault(ctx, assigned).catch(fail);
         return "saved";
-      } catch {
+      } catch (error) {
+        fail(error);
         return "unconfirmed";
       }
     };
@@ -544,8 +545,15 @@ export default Plugin.define({
           const current = recover(session) ?? null;
           const name = next && naming(next, session.title ?? "");
           if (name?.issue) throw new Error(`session_role: ${name.issue}`);
-          if (input.under) await follow(sessionID, input.under, caller.id);
-          const saved = await serial(sessionID, () => save({ sessionID, title: session.title, current, next }));
+          const { under } = input;
+          if (under) await followable(under, caller.id);
+          const saved = await serial(sessionID, () => save({ sessionID, title: session.title, current, next }, under));
+          if (saved === "cycle")
+            throw new Error(`session_role: ${under} is ${sessionID} or already follows it, so this would be a loop`);
+          if (saved === "off")
+            throw new Error(
+              `session_role: following ${under} would turn Focus off for ${sessionID}; only the user can do that, with /focus`,
+            );
           if (saved === "stale")
             throw new Error(`session_role: ${sessionID} is stale; its title or role changed, so read it again`);
           if (saved === "unconfirmed")

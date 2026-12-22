@@ -37,7 +37,14 @@ export const api = Rpc.define({
       ),
     },
     follow: {
-      input: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: RootID, under: RootID })),
+      input: Schema.toStandardSchemaV1(
+        Schema.Struct({
+          sessionID: RootID,
+          under: RootID,
+          title: Schema.optionalKey(Schema.String),
+          metadata: Schema.Record(Schema.String, Schema.MutableJson),
+        }),
+      ),
       output: Schema.toStandardSchemaV1(Followed),
     },
   },

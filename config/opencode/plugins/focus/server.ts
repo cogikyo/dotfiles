@@ -5,19 +5,31 @@ import { reconcileFocus } from "../agy/turn.ts";
 import { located } from "../mail/store.ts";
 import { serial } from "../sessions/writes.ts";
 import { api as workflow } from "../workflow/rpc.ts";
+import { utc } from "../workflow/state.ts";
 import { above, below, chain, open, type Links } from "./links.ts";
 import { running } from "./plan.ts";
 import { api, type Followed, type FocusState } from "./rpc.ts";
-import { flip, line, resolve, Setting, standing, unavailable, type Facts } from "./state.ts";
+import { flip, frees, line, resolve, Setting, standing, stored, unavailable, type Facts } from "./state.ts";
 
 const PREFIX = "root/";
 const DECIDER = "verify/decide";
 const graph = Symbol.for("opencode.focus.graph");
 const decode = Schema.decodeUnknownSync(Setting);
-const same = (a: Facts | undefined, b: Facts) => a !== undefined && Bun.deepEquals(resolve(a), resolve(b));
 
-function nowUTC() {
-  return new Date().toISOString().replace(/\.\d+Z$/, "Z");
+function known(facts: Facts | undefined) {
+  try {
+    return facts && resolve(facts);
+  } catch {
+    return undefined;
+  }
+}
+
+function setting(key: string, value: unknown) {
+  try {
+    return decode(value);
+  } catch (cause) {
+    return new Error(`the stored setting ${key} can't be read`, { cause });
+  }
 }
 
 function explain(error: unknown) {
@@ -25,15 +37,21 @@ function explain(error: unknown) {
 }
 
 function reader(ctx: Plugin.Context, file: string) {
-  const settings = async (after?: string): Promise<[string, Setting][]> => {
+  const settings = async (after?: string): Promise<[string, Setting | Error][]> => {
     const page = await ctx.storage.scan({ prefix: PREFIX, after, limit: 1000 });
-    const found = page.entries.map(({ key, value }): [string, Setting] => [key.slice(PREFIX.length), decode(value)]);
+    const found = page.entries.map(({ key, value }): [string, Setting | Error] => [
+      key.slice(PREFIX.length),
+      setting(key, value),
+    ]);
     return page.next ? [...found, ...(await settings(page.next))] : found;
   };
 
   const gather = async (ids: readonly string[], links: Links) => {
     const held = new Map(await settings());
-    const pinned = [...links.keys()].filter((id) => held.get(id)?.plan !== undefined);
+    const pinned = [...links.keys()].filter((id) => {
+      const own = held.get(id);
+      return own && "plan" in own;
+    });
     const plans = await running(ctx, [...new Set([...ids, ...pinned])]);
     const own = (id: string) => (links.has(id) ? standing(held.get(id), plans.get(id)) : undefined);
     return new Map(
@@ -93,10 +111,13 @@ export default Plugin.define({
     };
 
     const announce = async (facts: ReadonlyMap<string, Facts>) => {
-      for (const [id, found] of facts)
-        await rpc.events
-          .emit("changed", { root: id, on: resolve(found).on })
-          .catch((error: unknown) => fail(`change event for ${id}`, error));
+      for (const [id, found] of facts) {
+        const now = known(found);
+        if (now)
+          await rpc.events
+            .emit("changed", { root: id, on: now.on })
+            .catch((error: unknown) => fail(`change event for ${id}`, error));
+      }
     };
 
     const change = async (id: string, write: () => Promise<unknown>) => {
@@ -104,7 +125,9 @@ export default Plugin.define({
       const before = await load(ids);
       await write();
       const after = await load(ids);
-      await announce(new Map([...after].filter(([key, facts]) => !same(before.get(key), facts))));
+      await announce(
+        new Map([...after].filter(([key, facts]) => !Bun.deepEquals(known(before.get(key)), known(facts)))),
+      );
       return after.get(id);
     };
 
@@ -120,24 +143,22 @@ export default Plugin.define({
         return after ?? facts;
       });
 
-    const follow = (sessionID: string, under: string) =>
-      serial(sessionID, () =>
-        serial(graph, async (): Promise<Followed> => {
-          const links = above(file, [sessionID, under]);
-          const link = links.get(sessionID);
-          if (!link || !links.has(under)) throw new Error(`no session ${link ? under : sessionID}`);
-          if (under === sessionID || chain(under, links).includes(sessionID)) return "cycle";
-          if (link.origin === under) return "followed";
+    const follow = (sessionID: string, under: string, role: Parameters<typeof ctx.session.update>[0]) =>
+      serial(graph, async (): Promise<Followed> => {
+        const links = above(file, [sessionID, under]);
+        const link = links.get(sessionID);
+        if (!link || !links.has(under)) throw new Error(`no session ${link ? under : sessionID}`);
+        if (under === sessionID || chain(under, links).includes(sessionID)) return "cycle";
+        if (link.origin !== under) {
           const now = (await gather([sessionID], links)).get(sessionID);
           links.set(sessionID, { ...link, origin: under });
           const then = (await gather([sessionID], links)).get(sessionID);
           if (!now || !then) throw new Error(`no session ${sessionID}`);
-          if (resolve({ ...now, plan: undefined }).on && !resolve({ ...then, plan: undefined }).on) return "off";
-          const { metadata } = await ctx.session.get({ sessionID });
-          await change(sessionID, () => ctx.session.update({ sessionID, metadata: { ...metadata, origin: under } }));
-          return "followed";
-        }),
-      );
+          if (frees(now, then)) return "off";
+        }
+        await change(sessionID, () => ctx.session.update({ ...role, metadata: { ...role.metadata, origin: under } }));
+        return "followed";
+      });
 
     const rpc = await ctx.rpc.register(api, {
       states: async ({ rootIDs }) => {
@@ -150,17 +171,23 @@ export default Plugin.define({
           states: ids.map((id): FocusState => {
             const facts = found.get(id);
             if (!facts) return { root: id, status: "unavailable" };
-            const { on, at, from } = resolve(facts);
-            return { root: id, status: on ? "on" : "off", ...(at && { at }), ...(from && { from }) };
+            try {
+              const { on, at, from } = resolve(facts);
+              return { root: id, status: on ? "on" : "off", ...(at && { at }), ...(from && { from }) };
+            } catch (error) {
+              fail(`state of ${id}`, error);
+              return { root: id, status: "unavailable" };
+            }
           }),
         };
       },
       set: async ({ sessionID, on }) => {
         const id = await root(sessionID);
-        const now = resolve(await turn(id, on, (facts) => flip(facts, on, nowUTC())));
+        const now = resolve(await turn(id, on, (facts) => flip(facts, on, utc())));
         return { root: id, on: now.on, ...(now.from && { from: now.from }) };
       },
-      follow: ({ sessionID, under }) => follow(sessionID, under),
+      follow: ({ sessionID, under, title, metadata }) =>
+        follow(sessionID, under, { sessionID, ...(title !== undefined && { title }), metadata }),
     });
 
     await ctx.session.hook("context", async (event) => {
@@ -187,7 +214,10 @@ export default Plugin.define({
         execute: async (_input, context) => {
           const session = await ctx.session.get({ sessionID: context.sessionID });
           if (session.parentID) throw new Error("focus: only the root session can turn Focus on");
-          await turn(session.id, true, ({ own }) => (own?.on ? own : { on: true, at: nowUTC() }));
+          await turn(session.id, true, (facts) => {
+            const own = stored(facts);
+            return own?.on ? own : { on: true, at: utc() };
+          });
           return { content: "Focus is on for this session. Load the focus skill and follow it." };
         },
       }),
@@ -195,12 +225,15 @@ export default Plugin.define({
 
     const controller = new AbortController();
     const plans = new Map<string, string>();
-    await serial(graph, async () => {
-      for (const [id, { at }] of await running(ctx, open(file))) plans.set(id, at);
-    }).catch((error: unknown) => fail("read running Focus plans", error));
+    const note = (ids: readonly string[]) =>
+      serial(graph, async () => {
+        for (const [id, plan] of await running(ctx, ids)) if (!(plan instanceof Error)) plans.set(id, plan.at);
+      });
+    await note(open(file)).catch((error: unknown) => fail("read running Focus plans", error));
     const replan = (id: string) =>
       serial(graph, async () => {
         const plan = (await running(ctx, [id])).get(id);
+        if (plan instanceof Error) throw plan;
         const value = await ctx.storage.get(PREFIX + id);
         const setting = value === undefined ? undefined : decode(value);
         const spent = setting !== standing(setting, plan);
@@ -218,8 +251,13 @@ export default Plugin.define({
       });
 
     const watchSessions = async () => {
-      for await (const { data } of ctx.event.subscribe({ types: ["session.deleted"], signal: controller.signal }))
-        await forget(data.sessionID).catch((error: unknown) => fail(`forget ${data.sessionID}`, error));
+      const types = ["session.deleted", "session.moved"] as const;
+      for await (const { type, data } of ctx.event.subscribe({ types: [...types], signal: controller.signal })) {
+        const { sessionID } = data;
+        if (type === "session.deleted")
+          await forget(sessionID).catch((error: unknown) => fail(`forget ${sessionID}`, error));
+        else await note([sessionID]).catch((error: unknown) => fail(`read the plan of ${sessionID}`, error));
+      }
     };
     const watchPlans = async () => {
       for await (const { data } of ctx.rpc(workflow).events.subscribe("changed", { signal: controller.signal }))

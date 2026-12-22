@@ -152,13 +152,17 @@ export function focusPlans(file: string, roots: readonly string[]) {
       )
       .all(JSON.stringify(roots.map((root) => prefix + root))),
   );
-  return new Map(
-    rows.flatMap(({ key, value }) => {
-      const root = key.slice(prefix.length);
+  const found = new Map<string, { readonly at: string } | Error>();
+  for (const { key, value } of rows) {
+    const root = key.slice(prefix.length);
+    try {
       const flow = readFlow(JSON.parse(value));
-      return involved(flow) && !completed(flow) ? [[root, { at: involvedAt(file, root, flow) }] as const] : [];
-    }),
-  );
+      if (involved(flow) && !completed(flow)) found.set(root, { at: involvedAt(file, root, flow) });
+    } catch (cause) {
+      found.set(root, new Error(`the stored plan of ${root} can't be read`, { cause }));
+    }
+  }
+  return found;
 }
 
 export function ran(file: string, root: string) {

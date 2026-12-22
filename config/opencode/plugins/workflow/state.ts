@@ -55,7 +55,7 @@ export const StoredFlow = Schema.Struct({ ...Flow.fields, drive: Schema.optional
 export const readFlow = Schema.decodeUnknownSync(StoredFlow, { onExcessProperty: "error" });
 
 export function utc(at = new Date()) {
-  return at.toISOString().replace(/\.\d+Z$/, "Z");
+  return at.toISOString();
 }
 
 export function completed(flow: Flow) {
@@ -104,17 +104,21 @@ export function start(prior: Flow | undefined, source: string): Flow {
   const old = steps(prior);
   const pairs = match(old, next);
   const renumber = new Map(pairs.map(({ from, to }) => [from.n, to.n]));
-  const relink = new Map(pairs.filter(({ linked }) => linked).map(({ from, to }) => [from.n, to.n]));
+  const relink = new Map(
+    pairs
+      .filter(({ from, keep, linked }) => linked && (keep || !prior.marks[from.n]))
+      .map(({ from, to }) => [from.n, to.n]),
+  );
   const marks: Record<string, Mark> = {};
   const ticks: Record<string, readonly number[]> = {};
   const rounds: Record<string, number> = {};
-  for (const { from, to, keep } of pairs) {
+  for (const { from, to, keep, ticked } of pairs) {
     const mark = prior.marks[from.n];
-    const ticked = prior.ticks[from.n];
+    const held = ticked(prior.ticks[from.n] ?? []);
     const used = prior.rounds[from.n];
     if (keep && mark) marks[to.n] = mark;
-    if (keep && ticked) ticks[to.n] = ticked;
-    if (keep && used) rounds[to.n] = used;
+    if (held.length) ticks[to.n] = held;
+    if (used) rounds[to.n] = used;
   }
   const links = Object.fromEntries(
     Object.entries(prior.links).flatMap(([child, n]) => (relink.has(n) ? [[child, relink.get(n)!]] : [])),
@@ -252,13 +256,19 @@ export function entries({ added, moved, changed, dropped }: Diff) {
   ].filter(({ text }) => text);
 }
 
-export function describe(diff: Diff) {
+export function describe(diff: Diff, source: string) {
   const lines = entries(diff);
-  const remark = diff.changed.filter(({ mark }) => mark).map(({ n }) => n);
+  const reset = new Set(diff.changed.filter(({ mark }) => mark).map(({ n }) => n));
+  const [rerun, remark] = [true, false].map((judge) =>
+    parse(source)
+      .steps.filter((step) => reset.has(step.n) && judges(step) === judge)
+      .map(({ n }) => n),
+  );
   return [
     `Revised from rev ${diff.from}${lines.length ? ":" : " with no step changes."}`,
     ...lines.map(({ label, text }) => `  ${label}: ${text}`),
     ...(remark.length ? [`Re-mark ${remark.join(", ")} if the earlier result still holds.`] : []),
+    ...(rerun.length ? [`Run ${rerun.join(", ")} again: the earlier result doesn't cover this plan.`] : []),
   ].join("\n");
 }
 
@@ -284,6 +294,10 @@ function phrases({ headline }: Step) {
 export function similar(a: Step, b: Step) {
   const mine = phrases(a);
   return phrases(b).some((phrase) => mine.includes(phrase));
+}
+
+export function judges({ owner }: Step) {
+  return owner.kind === "lane" && (owner.role === "review" || owner.role === "verify");
 }
 
 function kin(from: Step, to: Step) {
@@ -314,6 +328,8 @@ export function match(old: readonly Step[], next: readonly Step[]) {
   const upstream = { old: ancestors(old), next: ancestors(next) };
   const numbered = new Map(next.map((step) => [step.n, step]));
   const decided = new Map<Step, boolean>();
+  const inputs = (step: Step, above: typeof upstream.old) =>
+    judges(step) ? [...above.get(step.n)!] : judged(step, above);
   const kept = (to: Step): boolean => {
     const known = decided.get(to);
     if (known !== undefined) return known;
@@ -323,21 +339,27 @@ export function match(old: readonly Step[], next: readonly Step[]) {
       sameSeat(from, to) &&
       similar(from, to) &&
       JSON.stringify(from.details) === JSON.stringify(to.details) &&
-      (to.owner.kind !== "gate" || same(from, to));
+      current(from, to);
     decided.set(to, keep);
     return keep;
   };
-  const same = (from: Step, to: Step) => {
-    const mine = judged(from, upstream.old);
-    const theirs = judged(to, upstream.next).map((n) => numbered.get(n)!);
+  const current = (from: Step, to: Step) => {
+    if (to.owner.kind !== "gate" && !judges(to)) return true;
+    const mine = inputs(from, upstream.old);
+    const theirs = inputs(to, upstream.next).map((n) => numbered.get(n)!);
     return mine.length === theirs.length && theirs.every((step) => kept(step) && mine.includes(found.get(step)!.n));
   };
   return next.flatMap((to) => {
     const from = found.get(to);
     if (!from) return [];
     const keep = kept(to);
-    const linked = sameSeat(from, to) && similar(from, to) && JSON.stringify(items(from)) === JSON.stringify(items(to));
-    return [{ from, to, keep, linked, changed: !keep || from.headline !== to.headline }];
+    const linked = sameSeat(from, to) && similar(from, to);
+    const ticked = (numbers: readonly number[]) => {
+      if (!linked || !current(from, to)) return [];
+      const done = new Set(items(from).flatMap(({ n, text }) => (numbers.includes(n) ? [text] : [])));
+      return items(to).flatMap(({ n, text }) => (done.has(text) ? [n] : []));
+    };
+    return [{ from, to, keep, linked, ticked, changed: !keep || from.headline !== to.headline }];
   });
 }
 
@@ -386,7 +408,7 @@ function reopen(list: readonly Step[], { marks, rounds }: Flow, targets: readonl
     const max = gate.repair!.max;
     if (used >= max)
       throw new Error(
-        `Gate ${gate.n} has used ${used}/${max} repair rounds. Stop repairing and bring the premise back to the user.`,
+        `Gate ${gate.n} has used ${used}/${max} repair rounds. Stop repairing and question the premise: launch \`verify/decide\`, or bring it to the user in Focus.`,
       );
   }
   const upstream = ancestors(list);

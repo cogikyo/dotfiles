@@ -5,7 +5,7 @@ import { awaiting as publishing } from "../publish/server.ts";
 import { parkAlarm, parked, waitInput } from "../sessions/park.ts";
 import { tag } from "../sessions/tags.ts";
 import { awaiting as proposing } from "../workflow/consent.ts";
-import { parse } from "../workflow/parse.ts";
+import { parse, type Step } from "../workflow/parse.ts";
 import { phases, type Lane } from "../workflow/progress.ts";
 import { ready, type Flow } from "../workflow/state.ts";
 
@@ -47,6 +47,7 @@ export type LedgerFlow = {
   readonly rev: number;
   readonly rounds?: number;
   readonly steps: readonly number[];
+  readonly asks?: readonly string[];
 };
 
 export type LedgerQuestion = {
@@ -170,6 +171,15 @@ const offered = (message: Message) =>
     if (part.name === "done" || part.name === "mcp_opencode_done") return metadata?.handoff === "done";
     return part.name === "execute" && Array.isArray(metadata?.toolCalls) && metadata.toolCalls.some(parkOffer);
   });
+
+const compacting = ({ type, content }: Message) =>
+  type === "assistant" &&
+  content?.some(
+    ({ name, state }) =>
+      (name === "compact" || name === "mcp_opencode_compact") &&
+      state?.status === "completed" &&
+      !(Predicate.isObject(state.input) && state.input.standby),
+  );
 
 const outcome = (message: Message | undefined) =>
   message?.type === "synthetic" && message.metadata?.source === marker.source ? message.metadata.state : undefined;
@@ -311,16 +321,16 @@ function repairCount(flow: Flow) {
   return Object.values(flow.rounds).reduce((sum, count) => sum + count, 0);
 }
 
+const wording = ({ headline, details }: Step) =>
+  [headline, ...details.map(({ kind, text }) => `${kind}: ${text}`)].join("\n");
+
 export function flowSnapshot(flow: Flow | null | undefined) {
   if (flow === undefined) return undefined;
   if (!flow) return { rev: 0, rounds: 0, steps: [] as number[] };
   const { steps } = parse(flow.source);
   const available = new Set(ready(flow, steps));
-  return {
-    rev: flow.rev,
-    rounds: repairCount(flow),
-    steps: steps.filter(({ n, owner }) => owner.kind === "you" && available.has(n)).map(({ n }) => n),
-  };
+  const asked = steps.filter(({ n, owner }) => owner.kind === "you" && available.has(n));
+  return { rev: flow.rev, rounds: repairCount(flow), steps: asked.map(({ n }) => n), asks: asked.map(wording) };
 }
 
 function matchAll(candidates: readonly number[], edges: ReadonlyMap<number, readonly number[]>): boolean {
@@ -348,9 +358,11 @@ function uncoveredDecisions(
   if (!decisions.length || !approvals.length) return decisions;
   const rev = flow?.rev ?? 0;
   const rounds = flow ? repairCount(flow) : 0;
-  const eligible = (question: LedgerQuestion, n: number) =>
-    !question.flow ||
-    (question.flow.rev === rev && (question.flow.rounds ?? 0) === rounds && question.flow.steps.includes(n));
+  const now = new Map(flow ? parse(flow.source).steps.map((step) => [step.n, wording(step)]) : []);
+  const eligible = ({ flow: asked }: LedgerQuestion, n: number) =>
+    !asked ||
+    ((asked.rounds ?? 0) === rounds &&
+      (asked.asks ? asked.asks.includes(now.get(n) ?? "") : asked.rev === rev && asked.steps.includes(n)));
   const uncovered: number[] = [];
   const candidates: number[] = [];
   const edges = new Map<number, number[]>();
@@ -375,7 +387,7 @@ function current(info: Turn) {
   const turn = period.slice(Math.max(0, period.findLastIndex(fromUser)));
   const response = turn.slice(turn.findLastIndex(input) + 1);
   const reply = response.findLast((message) => message.type === "assistant");
-  if (!reply || reply.agent !== COLLAB || response.some(offered)) return;
+  if (!reply || reply.agent !== COLLAB || response.some(offered) || response.some(compacting)) return;
   const history = messages.slice(Math.max(0, messages.findLastIndex(fromUser)));
   const held = history.findLastIndex(hold);
   if (held >= 0 && !history.slice(held + 1).some((message) => input(message) && !checked(message))) return;

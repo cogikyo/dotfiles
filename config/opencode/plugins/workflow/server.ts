@@ -4,7 +4,7 @@ import { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
 import { DateTime, Effect, Option, Schema, Stream } from "effect";
 import { ladder } from "../compact/limits.ts";
-import { cite, conflicted, loosened, notice, outline, unfit, unsaid, waived } from "./change.ts";
+import { cite, conflicted, loosened, notice, outline, rewire, stakeless, unfit, unsaid, waived } from "./change.ts";
 import { check as seated, consent, invalidate, marker, rebase } from "./consent.ts";
 import { api as focus } from "../focus/rpc.ts";
 import { measured } from "../lanes/label.ts";
@@ -17,6 +17,7 @@ import { children } from "./progress.ts";
 import { flowKey, involvedAt, reviews, reviewStatus, unsettled } from "./review.ts";
 import { api, caps, Roots, type State } from "./rpc.ts";
 import {
+  completed,
   describe,
   Flow,
   headroom,
@@ -24,6 +25,7 @@ import {
   link,
   readFlow as decodeFlow,
   ready,
+  settled,
   since,
   status,
   unlink,
@@ -50,7 +52,7 @@ const Input = Schema.Struct({
   }),
   said: Schema.optionalKey(Schema.String).annotate({
     description:
-      "ID (`msg_…`) of the user's message or card answer that asked for this, sent after the plan started. Goes with `change`, `skip` or `end`. Required for any change in Focus, to lower the stake, to loosen, skip or end without a review, verify, gate or `you` step, and to skip a step of a Focus plan or end one early.",
+      "ID (`msg_…`) of the user's message or card answer that asked for this, sent after the plan started. Goes with `change`, `skip` or `end`. Required for any change in Focus, to lower the stake, to loosen, skip or end without a review, verify, gate or `you` step, to add work outside those checks, and to skip a step of a Focus plan or end one early.",
   }),
   done: Schema.optionalKey(Steps).annotate({ description: "Step numbers to mark done." }),
   skip: Schema.optionalKey(Steps).annotate({ description: "Step numbers to mark skipped." }),
@@ -122,10 +124,19 @@ function shared() {
   return (host[QUEUES] ??= new Map());
 }
 
-function unlinked(before: Flow | undefined, after: Flow) {
+function relinked(before: Flow | undefined, after: Flow) {
   const lost = Object.entries(before?.links ?? {}).filter(([child]) => !(child in after.links));
-  if (!lost.length) return undefined;
-  return `Unlinked, relaunch with \`step\` for a fresh checklist: ${lost.map(([child, n]) => `${child} (was step ${n})`).join(", ")}`;
+  const edited = Object.entries(after.links).filter(
+    ([, n]) => !after.marks[n] && after.diff?.changed.some((step) => step.n === n),
+  );
+  return [
+    lost.length &&
+      `Unlinked, relaunch with \`step\` for a fresh checklist: ${lost.map(([child, n]) => `${child} (was step ${n})`).join(", ")}`,
+    edited.length &&
+      `Still linked to a step that changed, so tell the lane what's new: ${edited.map(([child, n]) => `${child} (step ${n})`).join(", ")}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 function explain(error: unknown) {
@@ -231,7 +242,12 @@ export default Plugin.define({
       };
 
       const prepare = async (top: string, before: Flow | undefined, after: Flow) =>
-        [after.diff && describe(after.diff), unlinked(before, after), await show(after), await room(after, top)]
+        [
+          after.diff && describe(after.diff, after.source),
+          relinked(before, after),
+          await show(after),
+          await room(after, top),
+        ]
           .filter(Boolean)
           .join("\n");
 
@@ -267,40 +283,64 @@ export default Plugin.define({
         });
       };
 
-      const permit = (top: string, flow: Flow, needs: readonly string[], said: string | undefined) => {
+      const permit = (top: string, flow: Flow, needs: Parameters<typeof unsaid>[3], said: string | undefined) => {
         if (said !== undefined) return cite(file, top, flow, said);
-        if (needs.length) throw new Error(unsaid(file, top, flow, needs));
+        if (needs.focus || needs.reasons.length) throw new Error(unsaid(file, top, flow, needs));
       };
 
-      const involvement = async (top: string) => {
-        const found = await promise(ctx.rpc(focus).states({ rootIDs: [top] })).then(
-          ({ states }) => states[0]?.status,
-          (error: unknown) => fail(`focus state of ${top}`, error),
+      const focusOf = (top: string) =>
+        promise(ctx.rpc(focus).states({ rootIDs: [top] })).then(
+          ({ states }) => states[0],
+          (error: unknown) => {
+            fail(`focus state of ${top}`, error);
+            return undefined;
+          },
         );
-        if (found === "off") return [];
-        return [found === "on" ? "Focus is on" : "Focus state is unavailable, which counts as on"];
+
+      const involvement = async (top: string) => {
+        const status = (await focusOf(top))?.status;
+        if (status === "off") return undefined;
+        return status === "on" ? "Focus is on" : "Focus state is unavailable, which counts as on";
+      };
+
+      const finishing = async (top: string, before: Flow, after: Flow) =>
+        involved(before) && !completed(before) && completed(after) ? (await focusOf(top))?.status : undefined;
+
+      const finished = async (top: string, rev: number, was: string | undefined) => {
+        if (was !== "on" && was !== "off") return undefined;
+        const now = await focusOf(top);
+        if (!now || now.status === "unavailable" || (was === "off" && now.status === "off")) return undefined;
+        const why = now.from ? "the session it follows is in Focus" : "it was turned on apart from the plan";
+        const line =
+          now.status === "off"
+            ? "Focus is off, because its plan finished"
+            : `The Focus plan finished, and Focus is ${was === "on" ? "still" : "back"} on: ${why}`;
+        return post(top, rev, { line, body: line });
       };
 
       const revise = async (top: string, plan: string, said: string | undefined) => {
-        const source = vet(plan);
-        const focused = said === undefined ? await involvement(top) : [];
+        const focused = said === undefined ? await involvement(top) : undefined;
         let quote: ReturnType<typeof permit>;
+        let was: string | undefined;
         const { before, after } = await edit(top, async (flow) => {
           if (!flow) throw new Error(NONE);
+          const stuck = stakeless(flow);
+          if (stuck) throw new Error(`Not changed. ${stuck}`);
+          const source = vet(plan);
           const why = unfit(flow, source);
-          if (why)
-            throw new Error(
-              `Not changed. ${why}, so pass the whole plan as \`propose\` for the user to start instead.`,
-            );
+          if (why) throw new Error(`Not changed. ${why}`);
           if (source === flow.source) throw new Error("Not changed. This is already the running plan.");
           const { after: next, workflow } = offer(flow, source);
-          quote = permit(top, flow, [...focused, ...loosened(flow, next)], said);
+          const needs = { focus: focused, reasons: loosened(flow, next), fixes: rewire(flow, next) };
+          quote = permit(top, flow, needs, said);
           const step = conflicted(file, top, flow, next);
           if (step)
             throw new Error(
               `Not changed. Step ${step.n} would check work its own model built. Pick a model that built none of it; if none is left, hold the step.`,
             );
-          await promise(seated(ctx, workflow));
+          const seats = workflow.seats.filter(({ n }) => !settled(next, n));
+          await promise(seated(ctx, { ...workflow, seats }));
+          was = await finishing(top, flow, next);
           const { approval: _, ...revised } = next;
           const at = involved(flow) ? involvedAt(file, top, flow) : utc();
           return since({ ...revised, ...(flow.approval && { approval: flow.approval }) }, at);
@@ -308,7 +348,8 @@ export default Plugin.define({
         if (!before || !after) throw new Error(NONE);
         const record = notice(`Plan changed to rev ${after.rev}`, outline(before, after), quote);
         const missed = await post(top, after.rev, record);
-        return [`Plan changed to rev ${after.rev}.`, missed, await prepare(top, before, after)]
+        const unposted = await finished(top, after.rev, was);
+        return [`Plan changed to rev ${after.rev}.`, missed, unposted, await prepare(top, before, after)]
           .filter(Boolean)
           .join("\n");
       };
@@ -360,7 +401,8 @@ export default Plugin.define({
           return own;
         };
         let record: ReturnType<typeof notice> | undefined;
-        const { before, after, ended } = await edit(top, (flow) => {
+        let was: string | undefined;
+        const { before, after, ended } = await edit(top, async (flow) => {
           if (!flow) throw new Error(NONE);
           let next = flow;
           if (updates) {
@@ -374,23 +416,24 @@ export default Plugin.define({
             next = update(next, marks);
           }
           const waives = waived(flow, next, skip, end);
-          const quote = permit(top, flow, waives, said);
+          const quote = permit(top, flow, { reasons: waives }, said);
           if (waives.length) record = notice(`Plan rev ${flow.rev}`, waives, quote);
+          was = await finishing(top, flow, next);
           return end ? { end: next } : next;
         });
         if (!before) throw new Error(NONE);
-        const missed = record && (await post(top, before.rev, record));
+        const missed = [record && (await post(top, before.rev, record)), await finished(top, before.rev, was)].filter(
+          (line) => typeof line === "string",
+        );
         if (ended)
           return [
             `Ended rev ${ended.rev} and deleted the stored workflow; the next approved workflow begins at rev 1.`,
-            missed,
-          ]
-            .filter(Boolean)
-            .join("\n");
+            ...missed,
+          ].join("\n");
         const flow = after ?? before;
         const open = new Set(before.rev === flow.rev ? ready(before) : []);
         const fresh = ready(flow).filter((n) => !open.has(n));
-        return [missed, fresh.length > 0 && `Now ready: ${fresh.join(", ")}`, await show(flow)]
+        return [...missed, fresh.length > 0 && `Now ready: ${fresh.join(", ")}`, await show(flow)]
           .filter((line) => typeof line === "string")
           .join("\n");
       };

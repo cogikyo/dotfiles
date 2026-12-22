@@ -620,10 +620,7 @@ export default Plugin.define({
           const pinned = yield* Effect.promise(() =>
             pick({ card, model: resume && card.token, resume, fallback: [] }, data),
           );
-          if ("error" in pinned)
-            return yield* new Tool.Error({
-              message: `${pinned.error} Move the step to another seat with workflow({ change }).`,
-            });
+          if ("error" in pinned) return yield* new Tool.Error({ message: pinned.error });
           return pinned;
         }
         const saved = existing?.metadata?.laneFallback;

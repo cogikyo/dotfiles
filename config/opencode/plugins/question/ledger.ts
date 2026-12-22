@@ -9,6 +9,7 @@ export const FlowSnapshot = Schema.Struct({
   rev: Schema.Int,
   rounds: Schema.Int,
   steps: Schema.Array(Schema.Int),
+  asks: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type FlowSnapshot = typeof FlowSnapshot.Type;
 

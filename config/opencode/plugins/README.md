@@ -279,6 +279,7 @@ Without a queued form, the idle hook checks ordinary Collab tasks for an unexpla
 A running job, active lane or [work wait](#parking) does not excuse independent work, returned results or an outstanding ask.
 A wait or non-subagent job can account for a lone ready `self` or `gate` step when no lane is running or has returned.
 The `Ask check` lists unstarted steps, returned results and ready `you` steps separately, and drops the ready and `you` step nudges while a [session hold](#parking) applies.
+An open approval card covers its `you` step across plan changes, until that step's wording changes or a repair round is spent.
 
 Only an assigned Owner, PM or Maintainer can stand by between assignments awaiting mail, PM work or its own watcher.
 `sessions/roles.ts` validates the assignment against the session ID, and [Focus](#focus) makes no difference.
@@ -286,6 +287,8 @@ As for [quiet compaction](#compact), the workflow RPC must answer with no stored
 The title does not count. Standby alone cannot excuse ready work, returned results, an elapsed wait or a request for user input.
 At that boundary the session follows **Standby** in [COLLAB.md](../COLLAB.md#turns): it saves a short handoff and requests [quiet compaction](#compact).
 
+An accepted `compact` call is a deliberate stop.
+The host runs this check before the compaction, so a correction there would start work that cancels it.
 The hook admits one internal correction with `resume: false`: the runner reads it before going idle, without a separate wake.
 A new user message or user answer allows another check, even within the same execution; an automation prompt does not.
 An answer does not settle a workflow step.
@@ -611,7 +614,7 @@ Every session works on its own by default, and Focus is the switch Cullyn turns 
 There is no project setting.
 He flips it for the open session with `<leader>z`, `/focus` or Toggle focus in the palette, and the sessions that follow it change too.
 
-`focus/server.ts` keeps at most one setting per root session in plugin KV `root/<root>`: `{ on, at }`, with `at` as a UTC time without milliseconds.
+`focus/server.ts` keeps at most one setting per root session in plugin KV `root/<root>`: `{ on, at }`, with `at` as a UTC time in milliseconds, the same clock a plan's start uses.
 `resolve` in `focus/state.ts` works out Focus on every read, and the result is never saved.
 The first match wins:
 
@@ -623,8 +626,9 @@ The first match wins:
 
 A Focus plan counts only for its own root, so the sessions under it do not follow it.
 It counts from when Cullyn started it, or from the [change](#changing-a-running-plan) that made it a Focus plan, until it ends or every step is settled.
+When its last step settles, Workflow adds a line to the thread saying Focus is off, or why it is still on.
 `focus/plan.ts` reads those plans straight from Workflow's store, without its queue, because Workflow asks for the Focus state while it handles a change.
-A plan it can't read makes the state unavailable.
+A setting or plan that can't be read makes only its own root unavailable, along with the roots that inherit through it.
 
 A flip compares the new value with what would apply without the root's own setting.
 If they match, the setting is deleted and the root follows again; otherwise it is stored.
@@ -637,7 +641,7 @@ Closing a session leaves its setting alone, and deleting one removes it.
 
 Agents can turn Focus on but never off.
 The root-only `focus` tool takes no input and turns on the root's own setting, even when the root already follows a session in Focus.
-[`session_role`](#sessions) can move a session under another one with `under`, but it refuses a move that would turn Focus off.
+[`session_role`](#sessions) can move a session under another one with `under`, but it refuses a move that would turn Focus off, now or once an off stored against the running plan is gone.
 
 On every primary model request, the `context` hook adds exactly one line to the system text of every root session, and of every `verify/decide` whose parent is a root.
 Title, compaction, and generate requests do not run this hook, and other children get no line.
@@ -662,7 +666,7 @@ On Anthropic requests, `claude-auth/transforms.js` moves the line with the rest 
   - One batch reads the session store, the settings and the running plans once each.
   - `status` is `unavailable` when a read fails or the session does not exist.
 - `set({ sessionID, on })` flips the session's root and returns `{ root, on, from? }`.
-- `follow({ sessionID, under })` checks and saves the link for `session_role`.
+- `follow({ sessionID, under, title?, metadata })` checks the link for `session_role` and saves it with the role in one write.
 - The `changed` event sends `{ root, on }` for the flipped root and for every open root whose Focus changed with it.
 
 `focus/tui.tsx` flips only when the state on screen is current; otherwise it updates the mark and says what Focus already is.
@@ -1400,7 +1404,7 @@ Title Case keeps a word that already has a capital, so write an acronym in a mix
 A Maintainer keeps a mixed-case title that matches its scope apart from capitals.
 `under` names the top-level session this one works under and saves it as `metadata.origin`, so the session follows its [Focus](#focus).
 It refuses a loop, a child session, another session flagged `REFUSALS`, and any move that would turn Focus off.
-The link saves before the role, so a call that then fails as stale has already moved the session; repeating it is safe.
+The link and the role save in one write, so a refused call changes neither.
 Only top-level sessions outside automation runs can call it; it refuses child, closed, archived, and research sessions, and other sessions flagged `REFUSALS`.
 
 The `sessions` RPC's `models` method returns the `picks` from `sessions/picks.ts` with default `variant` and `variants` from the model list, leaving out a pick whose default is unlisted or that has more than eight variants.
@@ -2328,7 +2332,10 @@ The first line of `workflow({})` shows the revision, title and stake.
 The approval notice and `workflow({})` show root context, headroom to the model's `ladder(model).target` compact scale, and unfinished steps × 18K as a rough cost.
 A new revision matches steps by owner and headline, carries unchanged results, and reports added, renumbered, changed, and dropped steps.
 A gate's result carries only when the steps it judges, through its `after` dependencies and repair loop, are unchanged.
-Changed checklists or seats reset ticks and unlink the child; `end: true` deletes the workflow, so the next approved workflow begins at revision 1.
+A `review/` or `verify/` result carries only when every step before it is unchanged, so work added there reopens it.
+A gate keeps its spent repair rounds while it is the same gate, even when its result doesn't carry.
+An edited step with the same seat keeps its child and the ticks on items whose text didn't change.
+A new seat, or a finished result that doesn't carry, unlinks the child; `end: true` deletes the workflow, so the next approved workflow begins at revision 1.
 While a workflow is active, the tool refuses a plan with a different short title, the heading's text before any `: `, so a new task cannot silently replace it.
 To revise it, keep the short title; to switch tasks, end it in a separate call first.
 
@@ -2336,30 +2343,36 @@ To revise it, keep the short title; to switch tasks, end it in a separate call f
 
 `workflow({ change: "<whole plan>", said?: "msg_…" })` replaces the running plan at once, under the same lock and plan checks as a start.
 It uses the step matching above, so finished steps, ticks, repair rounds and running lanes carry over, and it keeps the approval ID.
+Only seats that still have to run need an available agent and model.
 The [workflow skill](../skills/prose/diagrams/workflow/SKILL.md#change-a-running-plan) says when to use it.
 
 `workflow/change.ts` decides what a change needs.
-A new short title, a higher stake, or no running plan always needs a proposal, and a plan with every step settled no longer counts as running.
+A higher stake always needs a proposal, and so does a stored plan that has no stake or has every step settled.
+A new short title means a different task, so the running plan has to end before the new one is proposed.
 
 These need `said`:
 
 - Any change while Focus is on or its state is unavailable.
 - A lower stake.
 - Loosening a protected step: a `review/`, `verify/`, `gate` or `you` step with no `if:`.
-  - That covers dropping it, adding an `if:`, moving it to another role or scope, or losing any of its checklist or `done:`.
-  - With neither of those, its headline is what it checks and must stay the same.
+  - That covers dropping it, adding an `if:`, or moving it to another role or scope.
+  - Its headline and `done:` must stay as they are, and it can gain checklist items but not lose any.
   - It must still wait for everything it waited for, and steps that waited for it must still do so.
+- Adding work outside the checks, when the plan has a protected step.
+  - An unfinished protected step must wait for the new step, or the new step must wait for every protected one.
+  - New `scout/`, `review/`, `verify/`, `gate` and `you` steps are exempt.
 - Skipping a protected step, or ending the plan with one neither done nor skipped.
 - Skipping a step with no `if:` in a Focus plan, or ending one with unfinished steps.
 
 Changing a gate's repair limit needs no `said` outside Focus.
 
-`said` names a message Cullyn typed, here or on Lab, or his answer to a question or Publish card, in this session and after he started the plan.
-Mail, automations, other sessions' prompts and dismissed cards don't count.
+`said` names a message Cullyn typed, here or on Lab, his answer to a question, or a Publish answer that asks for changes, in this session and after he started the plan.
+Mail, automations, other sessions' prompts, dismissed cards, Park menu clicks and other Publish answers don't count.
 A refusal lists his latest three, because message IDs don't show in the conversation.
+For work outside the checks, it first says which `after:` would let the change pass without him.
 
 No change can put a `review/` or `verify/` step on a model that built work it waits for, even with `said`.
-The check compares model families, using the plan's build seats and the models that build lanes and their children ran on since the plan started.
+The check compares model families, counting Sonnet as Opus, and uses the plan's build seats and the models that build lanes and their children ran on since the plan started.
 A build lane no longer linked to a step counts against every review.
 
 Each change adds one line to the thread with what changed and the message `said` names; so does a skip or an early end that needed `said`.

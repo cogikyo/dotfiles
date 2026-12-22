@@ -6,27 +6,48 @@ import { At } from "./rpc.ts";
 export const Setting = Schema.Struct({ on: Schema.Boolean, at: At, plan: Schema.optionalKey(At) });
 export type Setting = typeof Setting.Type;
 
-export type Above = { readonly root: string; readonly title: string | null; readonly setting?: Setting };
-export type Facts = { readonly own?: Setting; readonly plan?: Plan; readonly chain: readonly Above[] };
+export type Above = { readonly root: string; readonly title: string | null; readonly setting?: Setting | Error };
+export type Facts = { readonly own?: Setting | Error; readonly plan?: Plan | Error; readonly chain: readonly Above[] };
 export type Focus = { readonly on: boolean; readonly at?: string; readonly from?: string; readonly run?: true };
 
 export function resolve({ own, plan, chain }: Facts): Focus {
+  if (own instanceof Error) throw own;
+  if (plan instanceof Error) throw plan;
   if (plan && (!own || Date.parse(own.at) < Date.parse(plan.at))) return { on: true, at: plan.at, run: true };
   if (own) return { on: own.on, at: own.at };
   const nearest = chain.find(({ setting }) => setting);
+  if (nearest?.setting instanceof Error) throw nearest.setting;
   return nearest?.setting ? { on: nearest.setting.on, at: nearest.setting.at, from: nearest.root } : { on: false };
 }
 
 const inherited = ({ plan, chain }: Facts) => resolve({ plan, chain });
 
-export const standing = (setting: Setting | undefined, plan: Plan | undefined) =>
-  setting?.plan === undefined || setting.plan === plan?.at ? setting : undefined;
+export function standing(setting: Setting | Error | undefined, plan: Plan | Error | undefined) {
+  if (setting === undefined || setting instanceof Error || setting.plan === undefined) return setting;
+  if (plan instanceof Error) return plan;
+  return setting.plan === plan?.at ? setting : undefined;
+}
+
+export const stored = ({ own }: Facts) => (own instanceof Error ? undefined : own);
 
 export function flip(facts: Facts, on: boolean, at: string): Setting | undefined {
   const base = inherited(facts);
   if (base.on === on) return undefined;
-  if (facts.own && resolve(facts).on === on) return facts.own;
+  const own = stored(facts);
+  if (own && resolve(facts).on === on) return own;
   return { on, at, ...(base.run && { plan: base.at }) };
+}
+
+const lasting = (setting: Setting | Error | undefined) =>
+  setting instanceof Error || setting?.plan === undefined ? setting : undefined;
+const outlasting = ({ own, chain }: Facts): Facts => ({
+  own: lasting(own),
+  chain: chain.map((above) => ({ ...above, setting: lasting(above.setting) })),
+});
+
+export function frees(now: Facts, then: Facts) {
+  const lost = (from: Facts, to: Facts) => resolve(from).on && !resolve(to).on;
+  return lost({ ...now, plan: undefined }, { ...then, plan: undefined }) || lost(outlasting(now), outlasting(then));
 }
 
 export const unavailable = "Focus state is unavailable; treat Focus as on.";
