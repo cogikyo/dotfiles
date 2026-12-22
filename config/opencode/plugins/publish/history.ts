@@ -15,7 +15,7 @@ type Call = {
 
 export const strict = Schema.decodeUnknownOption(Input, { onExcessProperty: "error" });
 
-export function matches(id: string, input: Input, part: Call) {
+function matches(id: string, input: Input, part: Call) {
   return (
     part.type === "tool" &&
     part.name === "publish" &&

@@ -167,8 +167,6 @@ export function note(assignment: Assignment) {
 }
 
 export function scopeNote(assignment: Assignment) {
-  if (assignment.role === "coordinator" && /^session(?: pm)*$/iu.test(assignment.scope))
-    return "Scope: Session. You can manage release priority and grant turns when you are the only active Session PM. A turn does not authorize Publish or deployment.";
   return `No additional permissions. Scope (label only): ${JSON.stringify(assignment.scope)}.`;
 }
 

@@ -377,39 +377,6 @@ It uses non-forced removal and deletes only the associated local branch.
 The plugin detaches an unchanged artifact binding without deleting the artifact.
 It leaves scratch and its processes to Collab under the [Cleanup rules](../skills/orchestration/done/SKILL.md#scratch).
 
-## Release priority
-
-`tools.opencode.release_queue({})` in Code Mode and the `releases.list` RPC read the same order before [Publish](#publish).
-`null` means unseeded or unavailable.
-Only Cullyn's Lab action uses `releases.move` to put a pending `id` before `before_id` (`null` for last).
-Use the observed `revision` and read again after a move.
-Moving cannot cross a prerequisite or displace the holder.
-
-Only the unique active top-level coordinator for `Session` can call `tools.opencode.release_update({revision, action})` successfully.
-The plugin checks the calling session's own assignment, ignoring case and trailing `PM`, not its title.
-Children, automations, closed, archived or research sessions and `REFUSALS` trees cannot coordinate or hold a place in the active queue.
-If an entry becomes ineligible, only its count remains visible until it qualifies again or the coordinator withdraws it.
-The host permission names are `opencode_release_queue`, `opencode_release_update` and `opencode_release_receipts`.
-
-- **`add`** takes `session_id` and a public `label` (plain text, 120 UTF-8 bytes) and returns a `q_` ID.
-  - Use revision `"0"` for the first entry. The limit is 64 entries including the holder.
-- **`needs`** replaces the entry's prerequisites by ID and lifts any later ones above it.
-- **`wait`** sets `ready`, `checks`, `hold`, `review`, `dependency` or `unknown` without changing the revision.
-- **`grant`** picks the first ready entry without prerequisites and records why it skipped earlier entries.
-- **`return`** takes the holder's `id` and a single-use `release_id` from a local Publish that landed during the grant.
-  - The coordinator calls `tools.opencode.release_receipts({revision, id})` and verifies the publisher and release.
-  - The publisher can differ from the holder. Only receipts still visible in `publish.list` qualify.
-  - Pass `null` instead to restore its place as `unknown` without satisfying dependencies.
-- **`withdraw`** removes a pending `id` with no dependents.
-  - If entries are hidden, only **`withdraw_hidden`** with the current `hidden` count can write.
-  - It removes all hidden entries, including a hidden holder, and marks their dependents `dependency`.
-
-The `action.kind` names the operation; `needs` and `wait` take `id` and the field of the same name.
-All locations share `<host database>.releases.db`, including grant returns and spent receipts.
-The private record names the coordinator who granted the turn and the one who ended it.
-`coordinator_id` in the queue shows only the current assignment.
-A grant never changes a hold, approves an effect or starts Publish.
-
 ## Publish
 
 Collab calls `publish` when a push, deploy or post needs the user's yes under [Asking](../COLLAB.md#asking).
