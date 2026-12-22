@@ -1410,7 +1410,7 @@ It returns `{ data, cursor: { next } }`, and its cursors are OpenCode's own, so 
 A page holds at most 25 messages whatever `limit` asks, since the read runs on OpenCode's main thread.
 With `steps: true` it holds up to 200, each with only its status, outcome, times, model and tokens, plus the metadata of a subagent's notice.
 `live: true` marks a newest reply that is still being written; the store can lag behind it, so read it from `GET /api/session/{id}/message/{messageID}`.
-It refuses an unknown session with `missing` and one hidden by `REFUSALS` with `refusals`.
+It refuses an unknown session with `missing`, and one hidden by `REFUSALS` or with a deleted ancestor with `refusals`.
 
 ### Default model
 

@@ -59,6 +59,9 @@ export const read = (file: string, input: Read): Page | "missing" | "refusals" =
       const { sessionID, cursor, limit } = input;
       const family = db.query<Link, [string]>(kin).all(sessionID);
       if (!family.length) return "missing";
+      const ids = new Set(family.map(({ id }) => id));
+      for (const { parent, fork } of family)
+        if ((parent && !ids.has(parent)) || (fork && !ids.has(fork))) return "refusals";
       if (conceal(family).has(sessionID)) return "refusals";
       const rows = db
         .query<Row, [string, string | null, number]>(input.steps ? steps : messages)
