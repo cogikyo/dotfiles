@@ -1,6 +1,5 @@
 import type { Database } from "bun:sqlite";
 import { Option, Schema } from "effect";
-import { attention } from "./attention.ts";
 import { holds, humanInput } from "./hold.ts";
 import { told, type Notice } from "./ledger.ts";
 import { decided, landing, noted, settlers } from "./notes.ts";
@@ -45,7 +44,6 @@ export type Scanned = {
   park?: string;
   frozen: boolean;
   proposal: boolean;
-  attention: boolean;
   stopped: boolean;
   notes: string[];
   gaps: string[];
@@ -327,7 +325,6 @@ function flags(
   return {
     frozen: holds(db, { id: row.id, metadata }),
     proposal: metadata?.parkAsk !== undefined,
-    attention: !!attention({ id: row.id, title: row.title ?? undefined, metadata, time: {} }),
     stopped: !park && !!stops(row.id),
   };
 }

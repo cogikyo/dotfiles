@@ -14,7 +14,6 @@ import { api as question } from "../question/rpc.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { parse } from "../workflow/parse.ts";
 import type { Flow } from "../workflow/state.ts";
-import { attention } from "./attention.ts";
 import { Ask, followup, form } from "./decision.ts";
 import { loaded, waiting, type opener } from "./handoff.ts";
 import { frozen, humanInput } from "./hold.ts";
@@ -242,7 +241,7 @@ async function held(
 
 function deciding(session: Session) {
   const { parkAsk, parkReturn } = session.metadata ?? {};
-  return parkAsk !== undefined || parkReturn !== undefined || attention(session) !== undefined;
+  return parkAsk !== undefined || parkReturn !== undefined;
 }
 
 export async function available(ctx: Plugin.Context, file: string, session: Session, review: Review = {}) {

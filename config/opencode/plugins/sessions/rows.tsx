@@ -48,7 +48,6 @@ export type Footer = {
   readonly prefix?: readonly string[];
   readonly expanded?: string;
   readonly detail?: Detail;
-  readonly chat?: string;
   readonly waiting?: boolean;
   readonly footerColor?: RGBA;
   readonly searchText?: string;
@@ -410,7 +409,7 @@ function inset(note: Footer, marks: Marks) {
     (note.tag ? 2 : 0) +
     (marks.capped ? LIMITED.length + 1 : 0) +
     (leadingRole(marks.role) ? 2 : 0) +
-    (note.detail || note.chat ? 2 : 0)
+    (note.detail ? 2 : 0)
   );
 }
 
@@ -440,17 +439,12 @@ function tailFor(note: Footer, text: string, marks: Marks) {
     if (used + 2 <= lineWidth(width)) return full;
   }
   const tail = aside(note, role);
-  if (!note.detail && !note.chat) return tail;
+  if (!note.detail) return tail;
   const grow = note.prefix?.length ? 2 : tail.side ? 1 : 3;
   const room = lineWidth(width) - Bun.stringWidth(tail.footer) - inset(note, marks) - grow;
   const span = room - Math.min(Bun.stringWidth(text), Math.floor(room * 0.45));
   if (span < 10) return tail;
-  const gap = "  ";
-  const reserve = note.chat ? Math.min(Math.floor(span / 2), Bun.stringWidth(note.chat) + gap.length) : 0;
-  const park = note.detail && summary(note.detail, span - reserve, gap);
-  const left = park ? span - Bun.stringWidth(park) - gap.length : span;
-  const chat = note.chat && left > 0 && Bun.sliceAnsi(note.chat, 0, left, "…");
-  const label = [park, chat].filter(Boolean).join(gap);
+  const label = summary(note.detail, span, "  ");
   return aside({ ...note, footer: `${label} · ${note.footer}` }, role);
 }
 
@@ -481,7 +475,7 @@ export const rows = ({ width, mailed, near, limits, lit }: Markers) =>
     const mail = () => mailable(session) && mailed(session.id);
     const capped = () => limits(session.id);
     const marks = () => ({ role, mail: mail(), capped: capped(), width: width() });
-    const tail = note.detail || note.chat || note.expanded ? tailFor(note, text, marks()) : aside(note, role);
+    const tail = note.detail || note.expanded ? tailFor(note, text, marks()) : aside(note, role);
     // The host hands `fg` to the gutter only on the selected row; a fresh copy makes `color === focused` mean selected, where an equal theme color would not.
     const focused = RGBA.clone(theme().text.action.primary.focused);
     const [selected, setSelected] = createSignal(false);

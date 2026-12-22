@@ -746,7 +746,7 @@ describe("questions tool", () => {
     const parameters = tools[0]?.parameters;
     expect(compiled.protocol).toBe("google-interactions");
     expect(parameters?.type).toBe("object");
-    expect(Object.keys(parameters?.properties ?? {})).toEqual(["ask", "answer", "close", "list", "read", "attention"]);
+    expect(Object.keys(parameters?.properties ?? {})).toEqual(["ask", "answer", "close", "list", "read"]);
     expect(JSON.stringify(parameters)).not.toContain("allOf");
   });
 });

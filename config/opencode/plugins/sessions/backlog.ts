@@ -22,7 +22,6 @@ const unchecked = new Set(["not loaded", "ledger partial"]);
 const flags = [
   ["frozen", "session hold"],
   ["proposal", "park proposal"],
-  ["attention", "chat decision"],
   ["stopped", "safety stop"],
 ] as const;
 
@@ -129,13 +128,7 @@ export function judge(row: Shaped, found: Found) {
     ...ledger.gaps,
   ];
   const waiting =
-    forms.length > 0 ||
-    permissions > 0 ||
-    row.proposal ||
-    row.attention ||
-    row.stopped ||
-    work.you ||
-    asking.some(pending);
+    forms.length > 0 || permissions > 0 || row.proposal || row.stopped || work.you || asking.some(pending);
   return {
     id: row.id,
     title: row.title,

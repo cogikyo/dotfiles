@@ -170,7 +170,6 @@ The reply includes a plain-text `body` only when `receipt` matches a listed ID.
 An unavailable or incomplete inbox returns an error.
 Viewing mail in the TUI or Lab never delivers it, and no external route can send new mail.
 With **Load now** enabled, Lab can call `mail.load({ sessionID, receipt, notAfter })` to start a turn with the opened letter, even a quiet update, while the session is idle or on its own short work wait.
-A pending [decision in chat](#decisions-in-chat) blocks **Load now**.
 Automation notices can start a turn only when idle. Park requests and completions follow their own rules.
 An `unknown` result does not confirm delivery. Check for the letter in a fresh preview before trying again.
 `mail/store.ts` reads the host database read-only.
@@ -179,19 +178,6 @@ Received history is filtered by `to` and sent history by `from`, so forks do not
 See [Byline](#byline) for transcript boxes and [Hyprd](#hyprd) for desktop notices.
 
 ## Question
-
-### Decisions in chat
-
-With Drive off, call `questions({ attention: reason })` alone from the open top-level session for a decision that needs only a chat reply.
-Use one short question as the reason and ask it on its own line in the reply.
-Keep blockers, approvals, required reviews, live checks and workflow gates on their usual controls.
-The sidebar and **Waiting** in Open and Recent show the reason after any requests, without adding a card, request count, wait or alert.
-
-Sessions stores one `metadata.attention` with `root`, the calling assistant's `messageID` and `reason`, a trimmed line of at most 120 Unicode code points.
-The next user chat accepted in that root clears the mark, even when queued.
-Views, failed sends, card and form replies, Park menu picks, peer prompts, mail and automation leave it in place.
-Sessions checks the anchor and later input on startup and on changes. Children and forks ignore inherited marks.
-The idle check excuses only the matching question or an otherwise unexplained stop in that response.
 
 ### Question cards
 
@@ -1609,7 +1595,6 @@ Clearing a deliberate park advances that cutoff so an earlier mail cannot restor
 Another open Owner, PM or Maintainer addressed in the same or a later message, or an unanswered ask in either direction with another open peer, requires review.
 Proposals, self-parks and accepted links share the quiet-tree, decision and workflow checks.
 A self-park also fails after a dismissal, decline, Change, Double-check or Continue answer since Cullyn's last message.
-It fails while a chat-reply decision marked with `questions({ attention })` is unanswered.
 All three leave deliberate holds, dismissals, delayed workflows, Publish holds and unfinished goals alone.
 A ready `you` step in an active workflow is progress, not a pending decision, so it does not block a park.
 A park leaves the workflow's state unchanged.
@@ -1796,7 +1781,7 @@ The session acts within the actual scope of Cullyn's instruction, answer, **Run*
 
 Open and Recent sort sessions without a tag state into groups; the first match wins:
 
-- **Waiting:** a pending form, [qualifying question](#question-cards) or permission prompt in the tree, or a [chat decision](#decisions-in-chat) on the root.
+- **Waiting:** a pending form, [qualifying question](#question-cards) or permission prompt in the tree.
 - **Running:** mid-turn, or with a child mid-turn.
 - **Waiting:** in Open only, a session parked for desktop QA (`qa · desk`) keeps its monitor icon and park search terms.
 - **Parked:** all other parks, including desktop QA in Recent. The wake icon and its color indicate the kind, and search matches `why`.
@@ -1806,7 +1791,7 @@ Open and Recent sort sessions without a tag state into groups; the first match w
 - **Idle:** updated less than 7 days ago; footers lead with "workflow 3/7" for an unfinished stored workflow.
 - **Stale:** updated 7 or more days ago; PM re-evaluates or respawns these by hand.
 
-For requests, each Waiting row shows one decision mark in the gutter, the first of these the session tree holds:
+Each Waiting row shows one decision mark in the gutter, the first of these the session tree holds:
 
 | Decision   | Mark                     | Label before the project |
 | ---------- | ------------------------ | ------------------------ |

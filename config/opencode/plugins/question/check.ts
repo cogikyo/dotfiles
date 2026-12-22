@@ -2,7 +2,6 @@ import { type DateTime, Predicate, Schema } from "effect";
 import { requests } from "../mail/letter.ts";
 import { read } from "../mail/mail.ts";
 import { awaiting as publishing } from "../publish/server.ts";
-import { attention } from "../sessions/attention.ts";
 import { parkAlarm, parked, waitInput } from "../sessions/park.ts";
 import { tag } from "../sessions/tags.ts";
 import { awaiting as proposing } from "../workflow/consent.ts";
@@ -366,12 +365,6 @@ function uncoveredDecisions(
   return [...uncovered, ...candidates].toSorted((a, b) => a - b);
 }
 
-function chatReason({ sessionID, session }: Turn, response: readonly Message[]) {
-  const mark = attention({ ...session, id: sessionID, time: session.time ?? {} });
-  if (!mark || approvalAsk.test(mark.reason) || handoff.test(mark.reason)) return;
-  if (response.some((message) => message.type === "assistant" && message.id === mark.messageID)) return mark.reason;
-}
-
 function current(info: Turn) {
   const { messages, session } = info;
   const start = messages.findLastIndex((message) => message.type === "idle");
@@ -390,7 +383,6 @@ function current(info: Turn) {
   return {
     turn,
     reply,
-    chat: chatReason(info, response),
     held: held >= 0,
     deadline: wake === "deadline",
   };
@@ -401,7 +393,7 @@ export function review(info: Turn): Verdict {
   if (exempt(session)) return skip;
   const found = current(info);
   if (!found) return skip;
-  const { turn, reply, chat, held, deadline } = found;
+  const { turn, reply, held, deadline } = found;
   const jobs = background.filter((job) => job.sessionID === sessionID);
   const deciding = jobs.some((job) => job.kind === "subagent" && job.agent === DECIDER);
   const open = info.ledger ?? [];
@@ -414,19 +406,13 @@ export function review(info: Turn): Verdict {
   const { unstarted, returned, decisions, running } = work(info, jobs, wait);
   const steps = held ? [] : uncoveredDecisions(info.flow, decisions, approvals);
   const text = closing(reply);
-  const rest = chat
-    ? text
-        .split("\n")
-        .filter((line) => line.trim() !== chat)
-        .join("\n")
-    : text;
   const ask = questionWait
     ? approving(text, approvals.length > 0)
-    : waiting(rest, jobs.length || running ? optionalIDs : undefined);
+    : waiting(text, jobs.length || running ? optionalIDs : undefined);
   const decision = !held && !deciding && (steps.length > 0 || ask);
   if (!unstarted.length && !returned.length && !decision) {
     if (jobs.length || running || wait) return skip;
-    if (!deadline && (held || info.standby || chat || (!turn.some(input) && turn.some(reminder)))) return skip;
+    if (!deadline && (held || info.standby || (!turn.some(input) && turn.some(reminder)))) return skip;
   }
   if (turn.some(checked)) return { action: "warn", messageID: reply.id };
   return {

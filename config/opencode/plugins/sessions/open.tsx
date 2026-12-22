@@ -4,7 +4,6 @@ import { createEffect, createMemo, createRoot, createSignal, onCleanup, untrack 
 import { desks, show, type Desks } from "../hyprd/open.ts";
 import { glyphs } from "../lanes/label.ts";
 import { colors, roles } from "../statusline/palette.ts";
-import { attention } from "./attention.ts";
 import { flows, reviews } from "./flows.ts";
 import { browse, links } from "./links.ts";
 import { detail } from "./park-detail.ts";
@@ -295,20 +294,17 @@ export async function open(picker: Picker, kind: Kind) {
       const note: Footer = here ? local(context, session, age) : place(context, session, count(session.id), age);
       const found = decisions(session);
       const { first, label, badge, details } = summary(found, filter(), opened().has(session.id));
-      const mark = attention(session);
-      const chat = mark && `Chat: ${mark.reason}`;
       const caption = [label, badge, more.notice].filter(Boolean).join(" ");
-      const compact = more.detail || chat || caption;
+      const compact = more.detail || caption;
       const { prefix = [] } = note;
       return {
         ...row(context, session, session.id === current, {
           footer: compact ? age : note.footer,
           ageWidth: more.ageWidth,
-          expanded: caption && !chat ? note.footer : undefined,
+          expanded: caption ? note.footer : undefined,
           prefix: [caption || undefined, more.mark, ...prefix].filter((part) => part !== undefined),
           waiting: !!compact,
           detail: more.detail,
-          chat,
           footerColor: more.footerColor,
           decision: first,
           details,
@@ -317,7 +313,6 @@ export async function open(picker: Picker, kind: Kind) {
             category,
             more.notice,
             more.detail?.search,
-            chat,
             ...(compact ? [...prefix, note.footer] : []),
             label,
             found && words(found),
@@ -350,7 +345,7 @@ export async function open(picker: Picker, kind: Kind) {
       const by = rank();
       const reviewing = new Set<string>();
       const sort = (session: Session): Group => {
-        if (needs(session.id) || halted(session) || attention(session)) return "Waiting";
+        if (needs(session.id) || halted(session)) return "Waiting";
         if (running(context, session.id)) return "Running";
         const wake = parked(session.metadata)?.wake;
         if (wake) return kind === "open" && wake.kind === "qa" && wake.on === "desk" ? "Waiting" : "Parked";

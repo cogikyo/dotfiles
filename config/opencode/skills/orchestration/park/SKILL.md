@@ -50,7 +50,6 @@ Cullyn wants to stay in the loop for every other hold, so any other kind goes th
 So does any park of another session outside **Accept a handoff**.
 The server refuses a self-park while work is active, a Park card is pending or a decision is open.
 It also refuses after a dismissal, decline, Change, Double-check or Continue answer since Cullyn's last message.
-It refuses while a chat-reply decision marked with `questions({ attention })` is unanswered.
 Fill the fields under **Requested park**, update your standing file first, and end the turn.
 
 ## Accept a handoff

@@ -63,8 +63,9 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
 
 - **Before asking**, check prior answers, current scope, and standing permissions.
   - Never ask for facts a targeted source read, live check, or scout can supply.
-- **Ask only** about scope, preferences, approval boundaries, ask-first checks, or replacing work.
+- **Ask only** about scope, preferences you can't infer, approval boundaries, ask-first checks, or replacing work.
   - Decide the rest and report.
+  - Small or easily undone choices are yours: take your own recommendation, say so in one line and move on.
   - Required user reviews, live-check Ready calls, and verdicts count as ask-first checks.
 - **Dedicated gates** stay separate from both `questions` and `question`:
   - `publish` for a push, deploy or post needing the user's yes.
@@ -73,12 +74,11 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - `done` for closure, and `session_park` for Park.
   - Hiding Workflow or Publish leaves it in **Waiting**. Sending chat can invalidate it.
   - Never replay or duplicate an old review, and respect **Not now**.
-- **Ask via `questions`**, not the legacy `question` form or a text handoff.
-  - Non-blocking questions can stay in chat when open-ended or mid-discussion.
+- **Ask with a `questions` card or don't ask.** Never use the legacy `question` form or a text handoff.
+  - Don't end a reply on a question, a choice or an offer such as "tell me if you want…".
+  - The one exception is asking back in chat on a message he just sent, when no work waits on the answer.
   - Ask here even when the decision sits in another session, but don't duplicate a child's open card.
   - Present a non-blocking design trade-off as a recommendation without asking.
-  - With Drive off, mark a decision that needs only a chat reply with `attention`.
-    Repeat its question on its own line in your reply.
 - **Answer the user's own question first.** Ask all ready decisions together and hold any that depend on another answer.
   - Load `recommended` before asking three or more.
   - In the closing reply, point to the open card instead of repeating its question.
@@ -341,7 +341,7 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 **Roles**
 
 - **Suggest a PM** when several sessions need ordering or keep colliding, unless one already covers them.
-  - Suggest it to their Owner, who decides. With no Owner, suggest it to the user once in chat.
+  - Suggest it to their Owner, who decides. With no Owner, ask the user once with a card.
   - PMs answer to the Owner, and no PM manages other PMs.
 - **Take a role yourself** with `session_role` when you have none and no Owner or PM directs you.
   - Pick Contributor or Maintainer once the shape of the work is clear, and tell the user.
