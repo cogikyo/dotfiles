@@ -172,15 +172,6 @@ const offered = (message: Message) =>
     return part.name === "execute" && Array.isArray(metadata?.toolCalls) && metadata.toolCalls.some(parkOffer);
   });
 
-const compacting = ({ type, content }: Message) =>
-  type === "assistant" &&
-  content?.some(
-    ({ name, state }) =>
-      (name === "compact" || name === "mcp_opencode_compact") &&
-      state?.status === "completed" &&
-      !(Predicate.isObject(state.input) && state.input.standby),
-  );
-
 const outcome = (message: Message | undefined) =>
   message?.type === "synthetic" && message.metadata?.source === marker.source ? message.metadata.state : undefined;
 
@@ -399,7 +390,6 @@ function current(info: Turn) {
     reply,
     held: held >= 0,
     deadline: wake === "deadline",
-    compacts: response.some(compacting),
   };
 }
 
@@ -408,7 +398,7 @@ export function review(info: Turn): Verdict {
   if (exempt(session)) return skip;
   const found = current(info);
   if (!found) return skip;
-  const { turn, reply, held, deadline, compacts } = found;
+  const { turn, reply, held, deadline } = found;
   const jobs = background.filter((job) => job.sessionID === sessionID);
   const deciding = jobs.some((job) => job.kind === "subagent" && job.agent === DECIDER);
   const open = info.ledger ?? [];
@@ -425,7 +415,6 @@ export function review(info: Turn): Verdict {
     ? approving(text, approvals.length > 0)
     : waiting(text, jobs.length || running ? optionalIDs : undefined);
   const decision = !held && !deciding && (steps.length > 0 || ask);
-  if (compacts && !decision) return skip;
   if (!unstarted.length && !returned.length && !decision) {
     if (jobs.length || running || wait) return skip;
     if (!deadline && (held || info.standby || (!turn.some(input) && turn.some(reminder)))) return skip;
@@ -435,11 +424,7 @@ export function review(info: Turn): Verdict {
     action: "nudge",
     messageID: reply.id,
     ...(steps.length && { steps }),
-    ...(!compacts && unstarted.length && { ready: unstarted }),
-    ...(!compacts && returned.length && { returned }),
+    ...(unstarted.length && { ready: unstarted }),
+    ...(returned.length && { returned }),
   };
-}
-
-export function stalled(messages: readonly Message[]) {
-  return messages.slice(messages.findLastIndex(input) + 1).some(compacting);
 }

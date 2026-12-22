@@ -287,9 +287,6 @@ As for [quiet compaction](#compact), the workflow RPC must answer with no stored
 The title does not count. Standby alone cannot excuse ready work, returned results, an elapsed wait or a request for user input.
 At that boundary the session follows **Standby** in [COLLAB.md](../COLLAB.md#turns): it saves a short handoff and requests [quiet compaction](#compact).
 
-An accepted `compact` call holds back the correction to continue work.
-The host runs this check before the compaction, so that correction would start work that cancels it.
-A ready `you` step or a question left in chat still gets the correction, because the compaction would otherwise hide it.
 The hook admits one internal correction with `resume: false`: the runner reads it before going idle, without a separate wake.
 A new user message or user answer allows another check, even within the same execution; an automation prompt does not.
 An answer does not settle a workflow step.
@@ -600,9 +597,6 @@ The next activation reads the listed mail, then handles the new input from the s
 After ordinary root compaction, the plugin waits for a successful idle session and queues a wake-up follow-up.
 The follow-up is suppressed by user input, including queued input, an assistant reply after compaction, a superseding compaction, or a failure or non-shutdown interruption between the compaction request and idle.
 It also skips parked roots and all dedicated `msg_park_` requests, even if the hold clears during compaction.
-If a compaction the session asked for fails, or is dropped when the turn ends, a different follow-up wakes the session to go on without it.
-That one is skipped after an interruption, newer input, a park, a session hold or a staged undo.
-Cancelling the queued compaction by hand sends no follow-up.
 
 `compact/park.ts` requests a quiet checkpoint at successful idle for a deliberate park, including one set by PM.
 It bypasses size thresholds but skips a staged undo, open forms or permissions, pending inbox items, active descendants and background jobs.
