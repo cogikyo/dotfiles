@@ -81,7 +81,6 @@ const models = new Map([
   ["astra", { label: "Astra", icon: "\u{f51f}", color: colors.yellow }],
   ["neon", { label: "Neon", icon: "\u{f331}", color: colors.cyan }],
   ["opus", { label: "Opus", icon: "\u{f001}", color: colors.magenta }],
-  ["fable", { label: "Fable", icon: "\u{edf7}", color: colors.orange }],
 ]);
 
 export default Plugin.define({

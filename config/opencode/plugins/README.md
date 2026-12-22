@@ -2143,7 +2143,7 @@ If the `collab` RPC is missing, Anthropic logs `anthropic: collab model files no
 ## Markdown context
 
 `context/tui.tsx` places Markdown Context after `sidebar.content`.
-Collab's [model files](#collab-model-files) come first, with distinct icons for Astra, Neon, Opus, and Fable.
+Collab's [model files](#collab-model-files) come first, with distinct icons for Astra, Neon, and Opus.
 The next row shows the last sent role's icon and label even after reassignment.
 When the list collapses, the icon moves to the heading.
 Other agents keep their prompt row.
