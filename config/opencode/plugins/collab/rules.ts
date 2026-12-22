@@ -14,14 +14,14 @@ const folder = "collab/";
 const tag = header + folder;
 const modelLabel = /^collab\/[^/\\\p{Cc}]+\.md$/u;
 const skipped = new Set(["ENOENT", "ENOTDIR", "EISDIR"]);
-const modeHeader = "Collab mode: ";
-const modes: Record<Role, string> = {
-  owner: "collab/modes/owner.md",
-  coordinator: "collab/modes/coordinator.md",
-  task: "collab/modes/contributor.md",
-  ongoing: "collab/modes/maintainer.md",
+const roleHeader = "Collab role: ";
+const roleFiles: Record<Role, string> = {
+  owner: "collab/roles/owner.md",
+  coordinator: "collab/roles/coordinator.md",
+  task: "collab/roles/contributor.md",
+  ongoing: "collab/roles/maintainer.md",
 };
-const byLabel = new Map(Records.toEntries(modes).map(([role, label]) => [label, roles[role]]));
+const byLabel = new Map(Records.toEntries(roleFiles).map(([role, label]) => [label, roles[role]]));
 
 export type Rule = { label: string; path: string; text: string };
 
@@ -33,13 +33,13 @@ export function isLabel(value: string) {
   return modelLabel.test(value) || byLabel.has(value);
 }
 
-export function sentMode(label: string) {
+export function sentRole(label: string) {
   return byLabel.get(label);
 }
 
-export function mode(assignment: Assignment, root = dir, current?: Ref) {
+export function roleEntry(assignment: Assignment, root = dir, current?: Ref) {
   const role = kind(assignment);
-  const label = modes[role];
+  const label = roleFiles[role];
   const text = read(path.join(root, label.slice(folder.length)))?.trim();
   if (!text) return;
   const assigned = assignment.role === "contributor" ? `Your role: ${roles[role].label}. ` : "";
@@ -47,7 +47,7 @@ export function mode(assignment: Assignment, root = dir, current?: Ref) {
   const { label: name, modelID, variant } = target;
   const status = !current ? "" : onDefault(target, current) ? " In use." : " Current model or effort differs.";
   const model = `Role default: ${name} (${modelID}, ${variant} effort).${status}`;
-  return { label, text: `${modeHeader}${label}\n${assigned}${scopeNote(assignment)}\n${model}\n\n${text}` };
+  return { label, text: `${roleHeader}${label}\n${assigned}${scopeNote(assignment)}\n${model}\n\n${text}` };
 }
 
 export function matches(stem: string, modelID: string) {
@@ -78,8 +78,8 @@ export function labels(system: readonly { text?: string }[]) {
   const text = system.find((entry) => isBlock(entry.text))?.text ?? "";
   const section = new RegExp(`(?:^|\\n\\n)${RegExp.escape(header)}([^\\n]+)\\n`, "g");
   const found = [...text.matchAll(section)].map(([, label]) => label).filter((label) => modelLabel.test(label));
-  const entry = system.find((part) => part.text?.startsWith(modeHeader));
-  const label = entry?.text?.slice(modeHeader.length).split("\n", 1)[0];
+  const entry = system.find((part) => part.text?.startsWith(roleHeader));
+  const label = entry?.text?.slice(roleHeader.length).split("\n", 1)[0];
   if (label && byLabel.has(label)) found.push(label);
   return found;
 }

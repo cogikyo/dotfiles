@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Effect, Logger } from "effect";
-import { block, mode, slot } from "../collab/rules.ts";
+import { block, roleEntry, slot } from "../collab/rules.ts";
 import { propose, type Role } from "../sessions/roles.ts";
 import { SYSTEM_IDENTITY, transformBody } from "./claude-auth/transforms.js";
 import { type Draft, freezing, type Turn } from "./freeze.ts";
@@ -224,16 +224,16 @@ describe("sent model files", () => {
   test("a warm request freezes only the model, never the assignment, term or scope", () => {
     const { shared, freeze } = watched();
     mkdirSync("/tmp/opencode", { recursive: true });
-    const root = mkdtempSync("/tmp/opencode/freeze-modes-test.");
+    const root = mkdtempSync("/tmp/opencode/freeze-roles-test.");
     try {
-      mkdirSync(path.join(root, "modes"), { recursive: true });
-      writeFileSync(path.join(root, "modes/owner.md"), "# Owner\n");
-      writeFileSync(path.join(root, "modes/contributor.md"), "# Contributor\n");
-      writeFileSync(path.join(root, "modes/maintainer.md"), "# Maintainer\n");
+      mkdirSync(path.join(root, "roles"), { recursive: true });
+      writeFileSync(path.join(root, "roles/owner.md"), "# Owner\n");
+      writeFileSync(path.join(root, "roles/contributor.md"), "# Contributor\n");
+      writeFileSync(path.join(root, "roles/maintainer.md"), "# Maintainer\n");
       const stage = (role: Role, scope: string, at: number) => {
         const request = ruled(at === NOW ? rules("original") : slot);
-        const entry = mode(propose("ses_a", role, scope), root);
-        if (!entry) throw new Error(`Missing ${role} mode`);
+        const entry = roleEntry(propose("ses_a", role, scope), root);
+        if (!entry) throw new Error(`Missing ${role} role file`);
         request.system.push({ type: "text", text: entry.text });
         const result = freeze(request, turn("prompt"), at);
         expect(texts(result.draft)).toContain(rules("original"));
@@ -251,7 +251,7 @@ describe("sent model files", () => {
       const updated = stage("ongoing", "Other work", NOW + 3);
       expect(prefix(updated)).not.toContain("First task");
       const cleared = freeze(ruled(slot), turn("prompt"), NOW + 4);
-      expect(prefix(cleared.draft)).not.toContain("Collab mode:");
+      expect(prefix(cleared.draft)).not.toContain("Collab role:");
       cleared.commit(NOW + 4);
       expect(shared.at(-1)).toEqual(["collab/opus.md"]);
     } finally {
@@ -259,12 +259,12 @@ describe("sent model files", () => {
     }
   });
 
-  test("only the winning attempt reports its mode, including a cold failover without model rules", () => {
+  test("only the winning attempt reports its role file, including a cold failover without model rules", () => {
     const { shared, freeze } = watched();
     freeze(ruled(rules("old")), turn("prompt"), NOW).commit(NOW);
     const request = ruled(slot);
-    const entry = mode(propose("ses_a", "coordinator", "Delivery"));
-    if (!entry) throw new Error("Missing coordinator mode");
+    const entry = roleEntry(propose("ses_a", "coordinator", "Delivery"));
+    if (!entry) throw new Error("Missing coordinator role file");
     request.system.push({ type: "text", text: entry.text });
     const first = freeze(request, turn("prompt"), NOW + 1);
     expect(texts(first.draft)).toContain(rules("old"));
@@ -273,7 +273,7 @@ describe("sent model files", () => {
     expect(texts(next.draft)).not.toContain(rules("old"));
     expect(prefix(next.draft)).toContain("# PM");
     next.commit(NOW + 2);
-    expect(shared).toEqual([["collab/opus.md"], ["collab/modes/coordinator.md"]]);
+    expect(shared).toEqual([["collab/opus.md"], ["collab/roles/coordinator.md"]]);
   });
 
   test("only the attempt that commits reports its files, even when empty", () => {

@@ -6,7 +6,7 @@ import path from "node:path";
 import { Schema } from "effect";
 import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import { api as collab } from "../collab/rpc.ts";
-import { file as ruleFile, sentMode } from "../collab/rules.ts";
+import { file as ruleFile, sentRole } from "../collab/rules.ts";
 import { cyan, edit, fail, glyph as shortcuts, hover, Section } from "./section.tsx";
 import {
   configRoot,
@@ -150,7 +150,7 @@ function Sidebar(props: { context: Context; sessionID: string; prompts: Prompts 
           title="Markdown Context"
           detail={`${list().length} read`}
           open={fits()}
-          collapsedIcon={sent()?.map(sentMode).find(Boolean)?.icon}
+          collapsedIcon={sent()?.map(sentRole).find(Boolean)?.icon}
         >
           <For each={list()}>{(entry) => <Row context={props.context} entry={entry} />}</For>
         </Section>
@@ -220,7 +220,7 @@ function ruleItem(entry: string, sent: boolean): Item | undefined {
   if (!file) return;
   const stem = path.basename(file, ".md");
   const model = models.get(stem.toLowerCase());
-  const display = sentMode(entry) ?? model;
+  const display = sentRole(entry) ?? model;
   return {
     path: file,
     label: display?.label ?? stem,
