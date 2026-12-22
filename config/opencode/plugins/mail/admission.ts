@@ -21,7 +21,9 @@ export const waiting = (question: Question, scope?: "tree") =>
     (notice) =>
       notice.to === question.asker &&
       !notice.delivered &&
-      (!scope || notice.state === "answered" || (dismissed(question, notice) && !notice.forwarded)),
+      (!scope ||
+        notice.state === "answered" ||
+        (question.state === "closed" && dismissed(question, notice) && !notice.forwarded)),
   );
 
 const ledger = `plugin:${Buffer.from("question", "utf16le").swap16().toString("hex")}:q/*`;
