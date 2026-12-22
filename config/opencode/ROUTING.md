@@ -24,10 +24,7 @@ Each model's first line sets its default effort; Effort and Agents say when to l
      - Use `medium--high` for well-specified patches or docs that reconcile multiple sources.
    - Especially good at design and at problems other models struggle to solve.
    - It's excellent at identifying the proper solution, or what's wrong, but somehow fails to implement it properly.
-   - It digests video best, so send it every recording the user shares, even if he doesn't ask.
-     - Recordings arrive as an `.mp4` path from the desktop or a phone upload, often narrated.
-     - Launch `verify/general` at `high` to match what he says to what's on screen.
-     - Have it load `transcription` for the audio.
+   - It digests video best, so give `verify/general` the path to any recording the user shares, and let it handle the rest.
 
 3. **Neon**, `agy/gemini-4-neon`
    - **Default:** `high--xhigh`.
