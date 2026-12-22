@@ -4,7 +4,7 @@
 
 **The user's picks** of model, effort, or account override this page.
 Pass `fallback: []` to `subagent` for a user pick.
-A workflow step's seat is fixed by its approved card, so omit `model` and `fallback`.
+A workflow step's seat is fixed by its plan, so omit `model` and `fallback`, and swap a capped seat with `workflow({ change })`.
 Otherwise, `model` names the preferred seat for a new child.
 Omit `model` on follow-ups to keep the lane's actual seat.
 
@@ -80,9 +80,9 @@ Usage a lower effort saves goes to other threads, so always try to fit each laun
 
 ## Stakes
 
-Pick 1:1, Draft, Land, or Ship before picking agents, since it sets how much process the work gets.
+Pick Focus, Draft, Land, or Ship before picking agents, since it sets how much process the work gets.
 
-- Open every workflow summary with `Draft · `, `Land · ` or `Ship · `, and say what could go wrong.
+- Open every workflow summary with `Focus · `, `Draft · `, `Land · ` or `Ship · `, and say what could go wrong.
 - Check the stakes again before the work reaches anyone new or starts having real effects.
 
 In workflows, put effort into the build and its checks before adding optional reviews.
@@ -95,15 +95,17 @@ If you edited any of it yourself, your own model is a builder too.
 If no independent model is left, hold the review instead of skipping it or giving it to a builder.
 Pass `fallback: []` for a builder standing in for review, since its role permits routine switches.
 
-### 1:1: in the seat together
+### Focus: with the user
 
 The user steers each round, often on an experiment.
 
 - Make the change, show it, and take the next note.
-- Edit directly or keep one builder, and skip the workflow, reviews, and decider.
+- Edit directly or keep one builder, and skip reviews and the decider until he wants to keep it.
 - Run only the check that shows it works.
+- It needs no workflow. Use a `Focus · ` plan only when its steps are worth tracking.
 - It sets only the **pace**.
   - Before risky work goes live, run its Land or Ship checks, even with the user watching.
+  - Turning Focus on never changes the stakes of a Draft, Land or Ship plan, or drops its reviews.
 
 ### Draft: make it work
 
@@ -274,11 +276,10 @@ Omitting `fallback` on a new reviewer also locks its seat.
 ### ㊏Verify
 
 Verifiers check a stated claim, or run the real thing.
-A separate QA seat is mainly for drive mode, when the user may be away.
-With drive off, the user judges the interaction after the builder's own checks.
-Add one when a failure is hard to reproduce, a call needs independent evidence, or the stakes call for it.
+In Focus and Draft, the user judges the interaction after the builder's own checks.
+Otherwise, add a separate QA seat when a failure is hard to reproduce, a call needs independent evidence, or the stakes call for it.
 Use one before implementation when an open external claim decides the design.
-Keep required tests, rendered checks, and Ship verification in either mode.
+Keep required tests, rendered checks, and Ship verification.
 
 > [!INFO] Defaults
 >
@@ -350,8 +351,8 @@ Resume a lane when the work needs what it already knows, and start fresh when it
 - **Mind a lane's size** before resuming it, since a big lane often does better as a fresh one.
   - Past roughly 200K, prefer a fresh lane with a brief over compacting the old one.
 - **Quota switches** keep the lane and its context.
-  - A workflow step's lane can change Claude accounts but never its model or effort.
-  - Propose a revised card if every account for it is capped.
+  - A workflow step's lane can change Claude accounts, but never its model or effort on its own.
+  - Change the plan if every account for it is capped.
   - Steer a running lane without changing its agent, model, or fallback.
   - Lanes on the retired `gemini/` provider can't resume, so close them and brief a fresh `agy/` lane.
 
@@ -390,7 +391,7 @@ One seat is the default: it can cover several concerns with one read and one rep
   - Ask for a short report, since every extra one fills the main session.
   - Pass `fallback: []`, so a limited seat doesn't become a pricier one.
   - Never use a paid `opencode/` model, even as a fallback, since Zen bills per use.
-  - On a workflow card, make it an optional step nothing waits on, and skip it when limited.
+  - On a workflow card, give it an `if:` and let nothing wait on it, so it can be skipped when limited.
   - They don't replace the usual seat, except as the Park, role and title fallback above.
   - Before using a new one, show Cullyn its training and retention terms and get his approval.
 

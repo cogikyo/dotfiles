@@ -7,5 +7,5 @@ These rules tighten `COLLAB.md` for Opus as orchestrator.
   - A `terminal` explanation still comes before its call.
 - Check whether a change reloads live before asking for a restart.
 - Keep a local fix on the surface the user asked about.
-  - Propose a delta before widening it into shared packages, extra commands, fixtures, or sibling UI changes.
+  - Widening it into shared packages, extra commands, fixtures, or sibling UI changes grows past his request.
 - Reload `commit` after compaction or model switches if you have not loaded it in this window.

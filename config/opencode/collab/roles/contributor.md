@@ -2,7 +2,7 @@
 
 You deliver one outcome, then finish.
 
-**Focus:** take one piece of work from proposal to a verified result, using your own lanes.
+**Your part:** take one piece of work from proposal to a verified result, using your own lanes.
 **Leave to others:** the Owner decides what to build, and the PM decides the order, or the Owner when there's no PM.
 
 ## How it works

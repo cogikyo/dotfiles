@@ -5,10 +5,10 @@ description: Use when the user invokes /regroup, asks to regroup or refocus, or 
 
 # Regroup
 
-Regroup resets a long session around the user's thesis: compact, audit the session against the user's words, settle open choices with independent questions, then propose a revised workflow only when the plan changes.
+Regroup resets a long session around the user's thesis: compact, audit the session against the user's words, settle open choices with independent questions, then revise the workflow only when the plan changes.
 Each phase defers to the skill or tool that owns it, so their rules apply here unchanged.
-`/regroup` approves the lane cleanup, the compaction, and the read-only audit; spin-offs, scope changes, and any changed workflow wait for the user's answers.
-The approved workflow keeps its progress and running lanes throughout, and an unchanged plan needs no new Run.
+`/regroup` approves the lane cleanup, the compaction, and the read-only audit; spin-offs and changes to the goal wait for the user's answers.
+The approved workflow keeps its progress and running lanes throughout.
 Ready-step reminders never override the checkpoint, the audit or an unresolved scope decision; continue approved work that no open question affects.
 A focus argument narrows Findings and Open as it does for `recommended`.
 
@@ -32,7 +32,7 @@ The standing file's `## Regroup` section tells a post-compaction wake where to r
 
 - **`phase: audit`:** the audit is pending; resume at Phase 2.
 - **`phase: apply`:** the answers are in; resume at Phase 4.
-  - Record any changed draft plan with steering and spin-offs applied. It still needs Run.
+  - Record any changed draft plan with steering and spin-offs applied. It isn't running yet.
   - When it is too long, record the message ID of its `workflow` call and the user's answers.
   - On wake, read the `propose` input of that message's `workflow` call with `sessions` and apply the answers to rebuild the plan.
 - Record the originating request, focus, and order overrides in either phase.
@@ -80,8 +80,8 @@ Skip its regroup handoff and any recovery checks the audit covered.
   - Offer spin off, keep here, or drop or park; ask nothing about spin-offs when none exist.
 - Use `questions` for unresolved choices only. Leave workflow consent to Phase 4.
 
-Even with drive on, use `questions` with `approval: true` and `wait: true` for any spin-off or change to thesis or scope.
-Follow `drive` for routine in-scope execution.
+Use `questions` with `approval: true` and `wait: true` for any change to his goal, and for any spin-off unless you're an Owner or PM.
+Settle other open choices under COLLAB.md's **Boundaries**.
 
 ## Phase 4: Act on answers
 
@@ -90,10 +90,10 @@ On a `phase: apply` wake, first check the checkpoint's latest user words and **M
 1. Load `spinoff` for each approved spin-off and remove that concern from this session's scope and workflow.
    - On a resumed `phase: apply`, first check recent sessions with `sessions` and reuse any spin-off this regroup already created.
 2. Close lanes with a **close** verdict through `lanes_close`.
-3. When the answers change the plan or no workflow is stored, pass the full revised plan as the `propose` string of a lone `workflow` call and end the turn.
-   - Only choosing **Run** or **Drive** starts a changed or new plan. Edits or context need a fresh full plan and proposal.
-   - When the plan is unchanged, keep the running revision and continue its approved steps without proposing.
+3. When the answers change the plan, follow **Change a running plan** in the `workflow` skill.
+   - With no workflow stored, propose one for the remaining work, unless it's Focus work, which needs none.
+   - When the plan is unchanged, continue its approved steps.
    - When nothing remains and a workflow is stored, call `workflow({ end: true })`; with none stored, make no workflow call.
-4. After the approval notice, or when the plan is unchanged or nothing remains, remove the marker from the standing file.
+4. Once a new plan is approved, or right away when none was proposed, remove the marker from the standing file.
    - The write moves the checkpoint's **Mail since** cutoff, so also record any promises or holds made since the audit.
 5. Continue the work.

@@ -19,7 +19,7 @@ It shows desk QA under Waiting without clearing the park.
 
 ## Work wait
 
-Between assignments, an Owner, PM or Maintainer assigned to this root with Drive confirmed on may stand by without parking.
+Between assignments, an Owner, PM or Maintainer assigned to this root may stand by without parking.
 Follow **Standby** in COLLAB.md Turns. Never infer a role from a title.
 
 Continue independent approved work first.
@@ -240,7 +240,7 @@ A release grants no approval and lifts no freeze.
 While any park other than `wait` applies, no workflow step dispatches, and routine mail cannot resume it, even with `resume: true`.
 After an actual clear, `resume: true` continues its already-approved, unchanged `next`, and a `wait` holds nothing.
 A park with `resume: false` is a session hold, the only way to freeze a workflow.
-It stays held after the clear until Cullyn's own next input or an approved **Run** or **Drive**.
+It stays held after the clear until Cullyn's own next input or until he starts a plan.
 His input includes a message, an answered card and a real Publish approval or change.
 A dismissal, **Not now**, peer prompt or incidental wake is not his input.
 Until then, step launches are refused, and the idle check drops its ready and `you` step nudges.
@@ -248,7 +248,7 @@ Workflow status still shows progress, real requests still count, and one-shot ch
 Scope-specific holds and authorizations stay as they were.
 
 A wake, alarm, release or clear alone grants nothing, so treat it as a reason to recheck.
-Act within the actual scope of Cullyn's instruction, answer or Run.
+Act within the actual scope of Cullyn's instruction, answer or approved plan.
 Ask under **Asking** only about a `next` that is still unapproved, and respect his decisions and deferrals.
 
 ## PM

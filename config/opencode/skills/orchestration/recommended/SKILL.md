@@ -68,7 +68,7 @@ Direct the leaf to start with small batched reads (exact `part` refs, indexed SQ
 While waiting for verification, you may run fast read-only checks, inspect referenced parts, answer, restate, and ask.
 Do not claim readiness, completion, or approval from unverified history.
 **Wait for all reports.**
-Verify and reconcile them yourself before writing, launching other work, committing or pushing, even in a driven run.
+Verify and reconcile them yourself before writing, launching other work, committing or pushing.
 If a launch is refused, a scout ends without a report, or `lanes` still shows it running about 15 minutes after launch, do that scout's checks yourself with `sessions` and Git in place of its report.
 Carry any standing-file additions from the findings in context until the next pre-compaction, park, or handoff write.
 After verification, correct the restatement if the findings change it; otherwise continue silently.
@@ -89,7 +89,7 @@ Lead with one or two sentences stating the thesis and top recommendation (noting
 Write each item as one concise bullet, and nest reasons, evidence, alternatives, and checks in child bullets.
 
 When a workflow is **stored**, call `workflow` and restate from its status; write a new fence only when the plan changes.
-Without a stored workflow, show pending work in a `workflow` fence at the end of the restatement, following the `workflow` skill.
+Without one, Focus work needs no plan; for other work, show pending work in a `workflow` fence at the end of the restatement, following the `workflow` skill.
 In a new or changed card, put open decisions that gate work in `you` steps, and use `if:` for work that depends on one answer.
 Omit a new card when nothing but the user's decisions is pending.
 “Write for a reader returning cold” governs prose; in the card, lane names appear as pills by design, and each headline says what its step does.
@@ -112,4 +112,4 @@ As answers arrive, apply steering first and drop the decisions it settled.
 Cullyn's approval covers only the steps he names; an unanswered decision stays open and its step waits.
 If Cullyn sets a card aside, hold that step without asking again.
 When nothing is open, skip the call and continue with the stated decisions inside approved work.
-While drive is on under COLLAB.md's Boundaries, load `drive` first and follow its **Driven runs** rules: decide open in-scope items, record them under Decided, skip routine approval, and continue in the same turn.
+Outside Focus, decide open items under COLLAB.md's **On your own** first, record them under Decided, and continue in the same turn.

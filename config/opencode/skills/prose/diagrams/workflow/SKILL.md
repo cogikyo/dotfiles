@@ -1,6 +1,6 @@
 ---
 name: workflow
-description: Use to write workflow plans for proposals with parallel lanes, conditions, joins, or bounded repair, and launches of two or more children.
+description: Use to write, run or change a workflow plan, including any work with parallel lanes, conditions, joins, or bounded repair, and launches of two or more children.
 ---
 
 # Workflow plan
@@ -8,9 +8,8 @@ description: Use to write workflow plans for proposals with parallel lanes, cond
 ## Declare the work
 
 Every workflow plan has a title, then a required summary of one to three sentences.
-Open the summary with `Draft · `, `Land · ` or `Ship · ` and what could go wrong; the tool refuses a summary without that opening.
+Open the summary with `Focus · `, `Draft · `, `Land · ` or `Ship · ` and what could go wrong; the tool refuses a summary without that opening.
 Pick the word from **Stakes** in `/home/cullyn/dotfiles/config/opencode/ROUTING.md`.
-1:1 never appears on a card, because 1:1 work has no workflow.
 Then say what the work achieves and why it matters to the user; never restate the title or describe scope, constraints, shape, or step interactions.
 The transcript wraps the summary; the approval view wraps the entire proposal.
 Blank lines are ignored; the renderer supplies the graph and styling.
@@ -24,19 +23,17 @@ Keep checklist items under about 70 characters, with no trailing periods.
 Pass the whole plan as the **`propose` string** of a lone `workflow` call (add `ready: true` when relevant checks show it is ready; omit when uncertain so **Double-check** is highlighted first) and end the turn.
 The string starts at the title line and needs no fence markers; the tool never reads a plan from reply text.
 Only the root session can propose.
-Every version needs the user to choose **Run** or **Drive**, even under Drive or for read-only work.
-**Run** is the button labeled **Lock in**, **Build it**, **Land it** or **Ship it** to match the stake, and it starts the plan without temporary Drive.
-**Drive** enables temporary Drive for that approved workflow run only; it ends automatically at completion, end, replacement, or manual off, and never covers revisions, `you` steps, or other nondelegable decisions.
+Only the user starts a plan, even for read-only work, with one button named for its stake: **Lock in** (Focus), **Build it** (Draft), **Land it** or **Ship it**.
 Do not bundle a proposal with `question`, `questions` or `done`, or accept a chat reply as approval.
 **Double-check** authorizes no start: recheck relevant repo, deploy and model state, then pass a fresh full plan as the `propose` string of a lone `workflow` call.
 For edits or context, apply the requested choices to a new full plan and propose again.
 Explain any unavailable choice instead of substituting a model or effort.
 **Delay** grants nothing and leaves chat open with an optional reason; do not repeat immediately or set a timer, and reassess on a later useful turn before proposing again.
 **Dismiss** or Esc leaves the same review in **Waiting**. Don't offer a duplicate.
-Chat can invalidate the review. Never replay consent or treat a technical withdrawal or blocked Run as a refusal.
+Chat can invalidate the review. Never replay consent or treat a technical withdrawal or blocked start as a refusal.
 After the approval notice, recheck relevant live state if needed and check `workflow({})` before dispatch.
 
-- **Owners:** `self` for Collab's work, `gate` only for Collab's own decisions, and `you` for user actions and approvals, including route changes.
+- **Owners:** `self` for Collab's work, `gate` only for Collab's own decisions, and `you` for user actions and approvals.
 - **Children:** use `role/scope lane provider/model#variant` or `role/scope provider/model#variant` as the owner.
   - Roles are `build`, `review`, `scout`, and `verify`; scope is the agent name after the slash.
   - Name an optional lane in bare kebab-case without brackets, such as `preset-tests`; omit it for a one-shot child.
@@ -48,12 +45,24 @@ After the approval notice, recheck relevant live state if needed and check `work
   - Use `after: 1 2` for dependencies; omission defaults to the previous step.
   - Give **parallel steps explicit `after:`** dependencies, or `after: none` for independent roots.
   - Joins wait for all predecessors; `if: condition` steps form an exclusive alternative and are required only when selected.
+  - Give a step an `if:` when you may need to skip it.
   - Use `repair: 1 max 2` on a gate for bounded repair, or `repair: 1 2 max 2` for parallel lanes that each resume only when they have findings.
   - Repair targets must be **upstream** of their gate.
 
 Gate and review checklists name concrete risks, invariants, and failure modes to look for in evidence, never the inputs they read.
 Approvals, commits, and Collab bookkeeping are headline-only; omit checklists, `done:`, and `if:` for conditions already implied by Collab's process.
 Repair routing, limits, reruns, and evidence invalidation are process mechanics, not step prose.
+
+## Split the work
+
+Start from the final outcome and work backward through its real dependencies.
+
+1. Split the work into coherent scopes that deserve their own lane or one-shot.
+2. Freeze the interfaces that let scopes run in parallel, and put shared changes in an earlier foundation step or a later integration step.
+3. Name each step's write scope, checks, and repair limit.
+
+Shared files such as schemas, registries, lockfiles, and generated outputs usually want one owner or a serial order.
+Stop and report when two scopes turn out to need the same design change.
 
 ## Process judgment
 
@@ -62,19 +71,12 @@ Judge the actual work: wide, cheap steps can fit where a few deep sequential ste
 End each workflow at a commit, compaction into the next workflow, a `you` gate, or done.
 
 Use `you` only when Cullyn has a specific decision to make or action to take.
-Before assigning `you`, identify the exact outcome or action and test it against user scope and holds, actual standing permission in the repo's `AGENTS.md` and `COLLAB.md`, current harness Drive authority, and required approvals or dedicated gates.
+Before assigning `you`, test the exact outcome or action against his holds and against **Boundaries** in `COLLAB.md`.
 Assign covered checks, locks, sequencing, routine delivery or deployment, and verification to `self`, keeping delegated work on its actual lane.
+Put a `verify/decide` step before an approval boundary nothing covers yet, or a `you` step in Focus.
 Keep each distinct approval separate through its dedicated gate under **Asking** in `COLLAB.md`, using `questions` only when none applies.
-Keep user-only stops and explicit user or repo ask-first decisions on `you` in either mode.
 Honor prohibitions, deferrals, and holds by omitting the barred action or stopping before it instead of creating a `you` step or re-ask.
 State plainly in the proposal what runs and what still needs Cullyn.
-
-When proposing, treat only active session Drive on the harness drive line as current Drive authority.
-Never infer approval or future Drive, carry temporary Drive into a revision or new workflow, or carry driven authority past manual off.
-For in-scope routine delegable ask-first checks, plan for either mode instead of assigning `you`.
-Before the owning step, declare a `verify/decide` step with `if:` Drive is on and permission is still needed when the check comes due.
-Follow `drive`'s **Execute** for that decision.
-For other uncovered boundaries, use `you` with Drive off and follow `drive` with Drive on.
 
 At each phase boundary, including after a commit and before ending the workflow, check for ready `you` steps and other open decisions.
 Follow **Asking** in `COLLAB.md` for each outstanding decision, including confirmation that Cullyn reviewed finished work.
@@ -87,17 +89,41 @@ Honor declines, deferrals, chat choices, and manual handoffs without asking agai
 Continue independent approved steps even while another lane runs.
 Check returned results before marking steps done.
 If only a work dependency remains, use the `park` skill now and preserve explicit peer holds.
-Owners, PMs and Maintainers can stand by with Drive on only between assignments, never on a blocked step.
+Owners, PMs and Maintainers can stand by only between assignments, never on a blocked step.
 When the request is complete and nothing needs Cullyn, end the workflow and follow Collab's **Finishing** rules.
 
 Keep ordinary workflows small; add design, review, or verification steps only when they change the result.
 A proposal shows its checks, destructive intent, dependencies, parallel steps, and repair limits.
 For a wave of an approved workflow, list its step numbers instead of re-rendering.
-Any change to the workflow requires a fresh full proposal and Run.
-An unchanged approved plan keeps running through `/regroup` and recovery without a new Run; to freeze it, park the session.
 
 Keep cheap checks inside their owning step, avoid splitting one assignment by file, and check parallel write scopes for overlap.
 A gate marks only Collab's routing, acceptance, or repair-versus-return decision; routine report receipt needs none.
 Name each repair's owner and invalidated evidence in Collab's repair brief, not the card; record its limit through `repair: … max K`.
 Tie dependency guarantees to source locations and the exact version in use.
-Denied permission, exhausted repair, and missing approval return a blocker unless an approved permitted route remains.
+Denied permission and missing approval return a blocker unless an approved permitted route remains.
+
+## Repair
+
+Mark the rejecting gate failed and call `workflow({ repair: [n…] })` for its repair targets before relaunching them.
+This spends the gate's repair round and reopens the targets and all downstream steps, whose evidence must be renewed.
+When the rounds run out, `verify/decide` picks what happens next, or Cullyn in Focus.
+After a yes to more rounds, raise the gate's `max` with `workflow({ change })`.
+
+Hold dependent work until the Git boundary it needs is finished, so later lanes use the committed baseline.
+
+## Change a running plan
+
+`workflow({ change: "<whole plan>", said: "msg_…" })` replaces the running plan at once, keeping finished steps and running lanes.
+It shows Cullyn a one-line diff and never opens a review.
+
+- **Leave out `said`** outside Focus when the change keeps the goal, the stake and every check, such as swapping a capped seat or adding repair rounds `verify/decide` approved.
+- **Pass `said`** with the ID of his message asking for the change, sent in this session after the plan started. These need it:
+  - Lowering the stake, from Ship to Land to Draft to Focus.
+  - Removing or loosening a `review/`, `verify/`, `gate` or `you` step, or skipping one that has no `if:`.
+  - Any change while Focus is on.
+  - Skipping any step without an `if:` in a Focus plan, or ending one with unfinished steps.
+- **Propose again** for a new title or goal, a higher stake, or when no plan is running.
+  - Judge by the work: steps that drift from the goal or belong to a higher stake count, even if the title and stake word stay the same.
+
+The tool checks only that the message is real and recent, so never cite one that didn't ask for the change.
+Never move a review to a model that built the work; if none is left, hold the review.

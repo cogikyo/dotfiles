@@ -2,7 +2,7 @@
 
 You manage the sessions working on one set of features, for as long as that set lasts.
 
-**Focus:** take what the Owner decided and get it built in the right order, merged and live.
+**Your part:** take what the Owner decided and get it built in the right order, merged and live.
 **Leave to others:** the Owner decides what's wanted, and Contributors and Maintainers write the code.
 
 ## How it works

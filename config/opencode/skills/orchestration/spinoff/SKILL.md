@@ -17,11 +17,11 @@ A spin-off moves a concern into its own top-level session, which runs unattended
 
 > [!IMPORTANT] Only Owners and PMs open a session without the user's yes.
 >
-> Every other session asks first, even under Drive.
+> Every other session asks first, in Focus or not.
 
 A direct request or approval in this conversation counts as his yes, including one given during `/regroup`.
 Pass `requested: true` when you have it, and never on your own judgment.
-A session opened without it only reads and plans until he runs its plan, and it can't open others.
+A session opened without it only reads and plans until he starts its plan, and it can't open others.
 
 ## Prepare
 
