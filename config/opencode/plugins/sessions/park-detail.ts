@@ -83,19 +83,20 @@ function trigger({ wake, at }: Park, peer: string) {
   }
 }
 
+export const prose = ({ wake }: Park, text: string) =>
+  plain(wake.kind === "check" && wake.command ? text.replaceAll(wake.command, "the check") : text);
+
 export function detail(id: string, park: Park, linked?: ReturnType<ReturnType<typeof links>>): Detail {
   const { wake } = park;
   const peer = wake.kind === "blocked" && linked?.on.get(id) === wake.on && linked.roots.get(wake.on);
   if (wake.kind === "blocked" && !peer) return { wake: "Blocked · peer unavailable", search: "blocked" };
   const name = peer ? plain(title(peer)) : "";
   const info = trigger(park, name);
-  const prose = (text: string) =>
-    plain(wake.kind === "check" && wake.command ? text.replaceAll(wake.command, "the check") : text);
-  const why = prose(park.why);
+  const why = prose(park, park.why);
   return {
     ...info,
     why,
-    next: prose(park.next),
+    next: prose(park, park.next),
     search: plain(`${label(wake, name)} ${why} ${info.wake}`),
   };
 }

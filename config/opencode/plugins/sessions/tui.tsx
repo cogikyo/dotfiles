@@ -7,7 +7,7 @@ import { colors } from "../statusline/palette.ts";
 import { links } from "./links.ts";
 import { open } from "./open.tsx";
 import { detail } from "./park-detail.ts";
-import { park, unpark } from "./park-menu.tsx";
+import { park, ParkBar, unpark } from "./park-menu.tsx";
 import { Proposal } from "./park-proposal.tsx";
 import { parked, when } from "./park.ts";
 import { role, roleColors } from "./role.tsx";
@@ -233,6 +233,10 @@ export default Plugin.define({
     context.ui.slot({
       append: "session.composer.top",
       render: (input) => notice(context, () => input.sessionID),
+    });
+    context.ui.slot({
+      prepend: "session.composer.top",
+      render: () => <ParkBar context={context} />,
     });
 
     context.keymap.layer(() => ({

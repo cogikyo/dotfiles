@@ -236,7 +236,7 @@ To let Cullyn's pick restart a parked session, add `unpark: { choice, session }`
 `choice` is one option's exact label and `session` is a parked, open top-level session outside the asker's own tree, in any directory, that agents can see.
 The plugin records that session's current `park.at` and adds a line to `text` naming the choice and the session, and whether work stays held.
 It shortens only the session title to keep `text` within 500 code points, and refuses the ask if that is not enough.
-It also refuses the asker's own root and a session with a staged undo. Cullyn's own message there ends either park, and `/unpark` works in the asker's root.
+It also refuses the asker's own root and a session with a staged undo. Cullyn's own message there ends either park, and **Unpark** in the TUI works in the asker's root.
 
 Only Cullyn's pick of `choice`, from the desk or the phone, releases the park.
 Another option, a custom answer, a dismissal, a session's answer or a park that changed since the ask releases nothing.
@@ -1619,9 +1619,10 @@ The TUI shows fixed copy for any error and never the raw error or the note.
 The prompt hook skips the session writer for the message the router is admitting, so queueing from inside the writer cannot deadlock.
 Neither menu executes a command.
 
-In the TUI, `/unpark` releases the viewed session's park at once, without a confirmation, and appears only while that session is parked.
-Like `/park`, it is hidden for closed sessions, sessions with a staged undo and `REFUSALS` sessions.
-It and an `unpark` [question card](#question-cards) share the `sessions` RPC's `unpark` method, which takes `{ sessionID, parkedAt }` and returns `{ held }`.
+In the TUI, a parked session shows a bar above the input with the reason and an **Unpark** button, unless a form or permission prompt has replaced the input.
+The button and `/unpark` release the viewed session's park at once, without a confirmation, and appear only while that session is parked.
+Like `/park`, they are hidden for closed sessions, sessions with a staged undo and `REFUSALS` sessions.
+They and an `unpark` [question card](#question-cards) share the `sessions` RPC's `unpark` method, which takes `{ sessionID, parkedAt }` and returns `{ held }`.
 The method counts as Cullyn's explicit release, so it clears any kind of park, including `blocked` with its blocker still open, and reaches sessions in any directory.
 Call it only for his own action. `session_park` keeps its own clearing rules.
 

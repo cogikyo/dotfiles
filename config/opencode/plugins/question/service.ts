@@ -382,7 +382,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     if (!park) throw new Error(`questions: ${session} isn't parked, so leave out \`unpark\``);
     if (session === root)
       throw new Error(
-        "questions: `unpark` can't name your own root session; Cullyn's own message there or /unpark there ends that park",
+        "questions: `unpark` can't name your own root session; Cullyn's own message there or Unpark there in the TUI ends that park",
       );
     if (found.revert)
       throw new Error(

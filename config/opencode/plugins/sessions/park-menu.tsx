@@ -1,5 +1,10 @@
+import { createMemo, Show } from "solid-js";
+import { activeForm } from "../question/native.ts";
+import { Action, Rail } from "../question/sidebar.tsx";
+import { colors } from "../statusline/palette.ts";
 import { feedback } from "./decision.ts";
-import { parked, validReason, type Wake } from "./park.ts";
+import { prose } from "./park-detail.ts";
+import { glyph, parked, tone, validReason, type Wake } from "./park.ts";
 import { eligible } from "./roles.ts";
 import { api, refusal } from "./rpc.ts";
 import type { Context, Session } from "./source.ts";
@@ -127,8 +132,8 @@ function shown(context: Context) {
 
 function held(context: Context) {
   const session = viewed(context);
-  const at = parked(session?.metadata)?.at;
-  return session && at !== undefined ? { session, parkedAt: at } : undefined;
+  const record = parked(session?.metadata);
+  return session && record ? { session, record } : undefined;
 }
 
 function field(context: Context, title: string, question?: string) {
@@ -222,16 +227,72 @@ export function unpark(context: Context) {
     enabled: () => !!held(context),
     run: async () => {
       const target = held(context);
-      if (!target) return;
-      const { session, parkedAt } = target;
-      const result = await context.client
-        .rpc(api)
-        .unpark({ sessionID: session.id, parkedAt }, { location: { directory: session.location.directory } })
-        .then(
-          (reply) => (reply.held ? "held" : "released"),
-          (error: unknown) => (refusal(error) ? error.type : "failed"),
-        );
-      context.ui.toast.show(releases[result]);
+      if (target) await release(context, target);
     },
   } as const;
+}
+
+async function release(context: Context, { session, record }: NonNullable<ReturnType<typeof held>>) {
+  const result = await context.client
+    .rpc(api)
+    .unpark({ sessionID: session.id, parkedAt: record.at }, { location: { directory: session.location.directory } })
+    .then(
+      (reply) => (reply.held ? "held" : "released"),
+      (error: unknown) => (refusal(error) ? error.type : "failed"),
+    );
+  context.ui.toast.show(releases[result]);
+}
+
+function covered({ data }: Context, session: Session) {
+  if (data.session.form.list("global", session.location)?.length) return true;
+  return [session.id, ...data.session.family(session.id)].some(
+    (id) => data.session.permission.list(id)?.length || activeForm(data.session.form, id),
+  );
+}
+
+export function ParkBar(props: { context: Context }) {
+  const theme = () => props.context.theme;
+  const target = createMemo(
+    () => {
+      const found = held(props.context);
+      return found && !covered(props.context, found.session) ? found : undefined;
+    },
+    undefined,
+    {
+      equals: (a, b) =>
+        a?.session.id === b?.session.id &&
+        a?.session.location.directory === b?.session.location.directory &&
+        a?.record.at === b?.record.at,
+    },
+  );
+  return (
+    <Show when={target()} keyed>
+      {(found) => {
+        const { record } = found;
+        const color = colors[tone[record.wake.kind]];
+        return (
+          <box marginBottom={1} flexShrink={0}>
+            <Rail borderColor={color} backgroundColor={theme().background.raised.base}>
+              <box flexDirection="row" gap={2}>
+                <text fg={theme().text.base} wrapMode="word" flexGrow={1} flexShrink={1} minWidth={0}>
+                  <span style={{ fg: color }}>{glyph(record.wake)} </span>
+                  <b>Parked</b>
+                  <span style={{ fg: theme().text.muted }}>{` · ${prose(record, record.why)}`}</span>
+                </text>
+                <box width={10} flexShrink={0}>
+                  <Action
+                    context={props.context}
+                    choice="compact"
+                    primary
+                    label="Unpark"
+                    run={() => void release(props.context, found)}
+                  />
+                </box>
+              </box>
+            </Rail>
+          </box>
+        );
+      }}
+    </Show>
+  );
 }

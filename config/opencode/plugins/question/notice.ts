@@ -33,7 +33,7 @@ const results = {
   gone: "is closed, deleted or hidden",
   undo: "is still parked, because it has a staged undo; Cullyn's next message there ends the park",
   failed:
-    "couldn't be confirmed as unparked; check its current park, and if it still stands tell Cullyn to use /unpark there",
+    "couldn't be confirmed as unparked; check its current park, and if it still stands tell Cullyn to message that session or click Unpark there in the TUI",
 } as const satisfies Record<NonNullable<Unpark["outcome"]>, string>;
 
 function release({ settled, unpark }: Question, name: Name) {

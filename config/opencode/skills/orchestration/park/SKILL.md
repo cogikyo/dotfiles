@@ -225,7 +225,7 @@ To ask Cullyn whether to restart a parked session outside your own tree, use `qu
 Set `choice` to the exact label of the option that restarts it and `session` to its root ID.
 His pick releases the park even while its blocker is open, so never clear it or send wake mail yourself.
 Read the `Unpark:` line in the answer notice for the result.
-For your own root, Cullyn can message it or run `/unpark` there.
+For your own root, Cullyn can message it or click **Unpark** there in the TUI.
 A session with a staged undo needs his message there.
 
 On release, check the newest input, supporting evidence, standing notes, mail and remaining holds.
