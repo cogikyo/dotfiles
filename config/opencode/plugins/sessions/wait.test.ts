@@ -29,7 +29,8 @@ type Tool = {
   output: Schema.Top;
   execute: (input: object, context: object) => Promise<{ content: string; output: { park?: Park; receipt?: string } }>;
 };
-type Context = { sessionID: string; messages: unknown[]; system: { text: string }[] };
+type Message = { id?: string; role: string; content: { type: string; text: string }[] };
+type Context = { sessionID: string; model: { providerID: string }; messages: Message[]; system: { text: string }[] };
 type Event = { type: string; data: object; location?: { directory: string } };
 
 function fixture() {
@@ -86,6 +87,20 @@ function fixture() {
     ]);
   };
   deliver("user", {});
+  const messages = (id: string): Message[] =>
+    db
+      .query<{ id: string; type: string }, [string]>(
+        "SELECT id, type FROM session_message WHERE session_id = ?1 ORDER BY seq",
+      )
+      .all(id)
+      .map((row) => ({ id: row.id, role: row.type === "assistant" ? "assistant" : "user", content: [] }));
+  const kv = new Map<string, unknown>();
+  const storage = {
+    get: async (key: string) => kv.get(key),
+    set: async (key: string, value: unknown) => void kv.set(key, value),
+    remove: async (key: string) => void kv.delete(key),
+    scan: async () => ({ entries: [...kv].map(([key, value]) => ({ key, value })) }),
+  };
   const calls: string[] = [];
   const requests: Request[] = [];
   const errors = { create: false, write: false };
@@ -135,6 +150,8 @@ function fixture() {
     hooks,
     state,
     session,
+    storage,
+    messages,
     automation,
     add,
     deliver,
@@ -162,6 +179,7 @@ async function load(world: ReturnType<typeof fixture>) {
     app: { channel: "dev" },
     rpc: { register: async () => {} },
     experimental: { automation: world.automation },
+    storage: world.storage,
     session: {
       ...world.session,
       hook: async (name: string, fn: typeof context & typeof prompt) => {
@@ -203,9 +221,15 @@ async function load(world: ReturnType<typeof fixture>) {
         return result;
       },
       context: async (sessionID = root) => {
-        const event: Context = { sessionID, messages: [], system: [] };
+        const event: Context = {
+          sessionID,
+          model: { providerID: "anthropic" },
+          messages: world.messages(sessionID),
+          system: [],
+        };
         await context(event);
-        return event.system.map(({ text }) => text).join("\n");
+        const notice = event.messages.findLast(({ id }) => id === undefined)?.content[0].text ?? "";
+        return notice.split("\n").slice(2, -1).join("\n");
       },
       prepare: async (metadata: object) => {
         const session = world.get();

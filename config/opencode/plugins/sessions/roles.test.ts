@@ -37,6 +37,7 @@ async function harness(...others: Session[]) {
   let save!: Save;
   const ctx = {
     app: { channel: "dev" },
+    storage: { scan: async () => ({ entries: [] }) },
     model: { list: async () => ({ data: [] }) },
     rpc: Object.assign(
       () => ({

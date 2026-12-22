@@ -688,6 +688,7 @@ test("his pick on an approval card releases a session blocked on an open session
     Effect.promise(async () =>
       parking.setup({
         app: { channel: "test" },
+        storage: { scan: async () => ({ entries: [] }) },
         location: { directory: dir, project: { id: "project" } },
         rpc: { register: async (_api: unknown, found: typeof handlers) => void (handlers = found) },
         experimental: { automation: {} },

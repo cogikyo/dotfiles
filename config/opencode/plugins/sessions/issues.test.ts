@@ -54,6 +54,7 @@ async function setup(afterWrite?: (past: Session) => void) {
   let failTitle = false;
   const ctx = {
     app: { channel: "local" },
+    storage: { scan: async () => ({ entries: [] }) },
     rpc: { register: async () => undefined },
     session: {
       get: async ({ sessionID: id }: { sessionID: string }) => {

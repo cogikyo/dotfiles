@@ -1490,7 +1490,7 @@ type Wake =
   | { kind: "backburner" };
 ```
 
-`sessions/park.ts` owns the record and wake schemas, wake glyphs and tones, list labels, and context line; `sessions/wake.ts` builds records and judges wakes.
+`sessions/park.ts` owns the record and wake schemas, wake glyphs and tones, list labels, and notice text; `sessions/wake.ts` builds records and judges wakes.
 Each metadata update replaces the whole map, so writers spread it (`{ ...metadata, park }`), as `lanes/server.ts` does.
 
 `tools.opencode.session_park` takes `{ sessionID?, why?, next?, note?, wake?, resume?, handoff?, ask?: true, clear?: true, expectedAt?, evidence? }` and returns `{ sessionID, park?, receipt? }`; `sessionID` defaults to the caller.
@@ -1623,7 +1623,7 @@ Repeating a call for a park it already released returns the first result, sends 
 Only Collab can set a short work `wait` on its own session, and it cannot replace a deliberate park.
 Explicit peer holds keep their requested wake condition, such as `blocked` or `dependency`.
 `sessions/wait.ts` schedules one native alarm at the requested time (at least one minute ahead) or in 30 minutes by default.
-The `Waiting` receipt and context line give the reason, recheck time and next step.
+The `Waiting` receipt and notice give the reason, recheck time and next step.
 New results, including a failed job or a peer's reply, clear the wait for reassessment and take priority over a simultaneous alarm.
 Without a matching alarm, routine `info` attached to a natural step can clear the wait on its own.
 If the alarm arrives with that `info` or its restatement after compaction, the deadline still counts.
@@ -1689,9 +1689,17 @@ Except on retraction, PM mails only after a successful clear receipt, with the e
 Release grants no approval and leaves release freezes intact.
 PM wakes matching focus holds only with `resume: true` and an approved `next`.
 It leaves the rest parked and brings them to Cullyn once as a group.
-For parks other than `wait`, system context carries the reason, condition, next step, resume policy and optional note.
-It tells the session to handle mail without resuming until release, then carries the handoff and any explicit clear evidence onto the waking input.
+For parks other than `wait`, the notice carries the reason, condition, next step, resume policy and optional note.
+It tells the session to handle mail without resuming until release, when a new notice carries the handoff and any explicit clear evidence.
 `resume: false` brings the decision to Cullyn. A wake grants no approval.
+
+`sessions/notices.ts` adds a wait or park notice to a root's messages when its text changes, after the newest message and its tool results.
+Later requests repeat it in the same place, which keeps the cached prompt before it.
+The newest notice is the current one, and a last notice says when no wait or park applies any more.
+If compaction, an undo or a fork removes the message a notice followed, the next request adds any current notice at the end.
+The transcript does not show notices; they live in plugin storage under `notices/<sessionID>` until the session is deleted.
+If that storage fails, the current notice still goes out, but notices can move or drop out, so the cache may be rewritten.
+Gemini also gets the current notice in its system text each turn, because `agy` can trim or summarize messages; the message is what reaches a turn already in progress.
 
 While any park other than `wait` applies, no workflow step dispatches, and routine mail cannot resume it, even with `resume: true`.
 After an actual clear, `resume: true` continues the already-approved, unchanged `next`, and a `wait` holds nothing.

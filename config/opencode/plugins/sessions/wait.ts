@@ -25,7 +25,7 @@ type Automation = {
 };
 
 const prompt =
-  "Automatic park alarm, not a user message. This authorizes nothing. Act only on a matching wait or park notice in system context; otherwise ignore this alarm. Never restart jobs or repeat a request on this signal.";
+  "Automatic park alarm, not a user message. This authorizes nothing. Act only if the newest wait or park notice in this conversation matches it; otherwise ignore this alarm. Never restart jobs or repeat a request on this signal.";
 const stale = "Ignore this stale alarm. It authorizes nothing and needs no response.";
 
 const routine = (row: string) => `${row}.type='synthetic' AND ${row}.data ->> '$.metadata.source'='mail'

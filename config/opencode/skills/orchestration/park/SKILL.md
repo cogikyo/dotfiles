@@ -211,7 +211,7 @@ A `wait` or automatic quota-recovery hold skips this checkpoint.
 
 ## Unpark a hold
 
-While the system says **Parked**, handle mail without resuming work or starting checkpoint recovery.
+While the newest wait or park notice in the conversation says **Parked**, handle mail without resuming work or starting checkpoint recovery.
 Only Cullyn's own new message (including `/regroup`), matched completion, verified script delivery, a due `time` or `soak` alarm or explicit release clears a deliberate park.
 Status mail never releases a `blocked` link.
 For a live blocker, wait for the matching completion unless Cullyn explicitly requests release or the blocker retracts the link.

@@ -177,11 +177,12 @@ export function when(at: number, now = Date.now()) {
   });
 }
 
-function clock(at: number) {
+function clock(at: number, now = Date.now()) {
   const date = new Date(at);
-  const now = new Date();
-  return date.toDateString() === now.toDateString() ? date.toTimeString().slice(0, 5) : when(at, now.getTime());
+  return date.toDateString() === new Date(now).toDateString() ? date.toTimeString().slice(0, 5) : when(at, now);
 }
+
+const rechecks = (at: number, now?: number) => `rechecks ${clock(at, now)} or on any result`;
 
 export function waitLabel(why: string, at: number, width: number) {
   const suffix = ` · ${clock(at)}`;
@@ -194,7 +195,7 @@ export function label(wake: Wake, peer?: string) {
     case "manual":
       return "manual";
     case "wait":
-      return `rechecks ${clock(wake.at)} or on any result`;
+      return rechecks(wake.at);
     case "time":
       return `until ${when(wake.at)}`;
     case "soak":
@@ -218,14 +219,16 @@ export function label(wake: Wake, peer?: string) {
   }
 }
 
-function wakes(wake: Exclude<Wake, { kind: "wait" }>) {
+function wakes({ wake, at }: Park) {
   switch (wake.kind) {
     case "manual":
       return "Cullyn's word";
+    case "wait":
+      return rechecks(wake.at, at);
     case "time":
-      return when(wake.at);
+      return when(wake.at, at);
     case "soak":
-      return `${when(wake.at)}, once the data has soaked`;
+      return `${when(wake.at, at)}, once the data has soaked`;
     case "usage":
       return `${wake.provider} headroom`;
     case "council":
@@ -250,9 +253,9 @@ function wakes(wake: Exclude<Wake, { kind: "wait" }>) {
 }
 
 export const handoff = (park: Park) =>
-  `${park.why} · wakes on ${park.wake.kind === "wait" ? label(park.wake) : wakes(park.wake)} · next: ${park.next} · resume: ${park.resume}${park.note ? ` · note: ${JSON.stringify(park.note)}` : ""}`;
+  `${park.why} · wakes on ${wakes(park)} · next: ${park.next} · resume: ${park.resume}${park.note ? ` · note: ${JSON.stringify(park.note)}` : ""}`;
 
 export const line = (park: Park) =>
   park.wake.kind === "wait"
-    ? `Waiting: ${park.why} · ${label(park.wake)} · next: ${park.next}`
+    ? `Waiting: ${park.why} · ${wakes(park)} · next: ${park.next}`
     : `Parked: ${handoff(park)}. Stay parked; handle mail without resuming the work.`;

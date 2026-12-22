@@ -36,7 +36,7 @@ const unsent = "SELECT id FROM session_v2 WHERE parent_id IS NULL AND metadata -
 const notice = ({ why, next, wake }: Park) =>
   wake.kind === "wait"
     ? `Cullyn ended this wait early: ${why} · next: ${next}. Recheck now. This grants no approval.`
-    : "Cullyn unparked this session. Follow the park notice in system context. This grants no approval.";
+    : "Cullyn unparked this session. Follow the newest park notice in this conversation. This grants no approval.";
 
 const pending = ({ id, metadata }: Session) => {
   const wake = metadata?.parkWake;

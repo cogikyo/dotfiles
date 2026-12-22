@@ -19,6 +19,7 @@ import { waits } from "./inventory.ts";
 import { Resolution, Resolve, resolve } from "./issues.ts";
 import { marked, writeMark, type Admission } from "./marks.ts";
 import { catalog, models, orchestratorDefault, select, setModel, setOrchestratorDefault } from "./model.ts";
+import { notices } from "./notices.ts";
 import { Asked, kinds, line, Park, parked, proofName, waitAlarm } from "./park.ts";
 import { release, settling } from "./proof.ts";
 import { render } from "./query.ts";
@@ -376,6 +377,7 @@ export default Plugin.define({
     const asks = proposals(ctx, store, parking, fail);
     const aligned = alignment(ctx, store, fail);
     const unparks = releases(ctx, store, parking, fail);
+    const posted = notices(ctx.storage, fail);
     const chatModels = () => ctx.model.list({ types: ["chat"] }).then(({ data }) => data);
     const controller = new AbortController();
     const save = async (change: Change): Promise<Saved> => {
@@ -687,6 +689,10 @@ export default Plugin.define({
       return admitting(messageID) ? admission() : serial(sessionID, admission);
     });
     await ctx.session.hook("context", async (event) => {
+      const post = (notice?: string) => {
+        if (notice && event.model.providerID === "agy") event.system.push({ type: "text", text: notice });
+        return posted.place(event, notice);
+      };
       const apply = () =>
         serial(event.sessionID, async () => {
           const session = await asks.begin(await ctx.session.get({ sessionID: event.sessionID }));
@@ -694,13 +700,13 @@ export default Plugin.define({
           if (notice === settling) return false;
           const role = !isCollab(event.agent) && active(session);
           if (role) event.system.push({ type: "text", text: note(role) });
-          if (notice) event.system.push({ type: "text", text: notice });
-          else await quota.notify(session, event);
+          if (!session.parentID) await post(notice || undefined);
+          if (!notice) await quota.notify(session, event);
           return true;
         });
       while (!(await apply())) {
         if (!(await nextSweep(event.sessionID, controller.signal))) {
-          event.system.push({ type: "text", text: "Park proof not verified. Stay parked." });
+          await serial(event.sessionID, () => post("Park proof not verified. Stay parked."));
           return;
         }
       }
@@ -755,6 +761,11 @@ export default Plugin.define({
           continue;
         if (event.type === "session.metadata.updated" || event.type === "session.created") {
           if (event.data.metadata?.attention !== undefined) void reconcile(event.data.sessionID);
+          continue;
+        }
+        if (event.type === "session.deleted") {
+          const { sessionID } = event.data;
+          void serial(sessionID, () => posted.forget(sessionID));
           continue;
         }
         if (
@@ -821,6 +832,7 @@ export default Plugin.define({
     asks.start();
     rearm();
     void unparks.adopt().catch(fail);
+    void posted.sweep(store).catch(fail);
     if (ctx.location) for (const { id } of marked(store, ctx.location)) void reconcile(id);
     return () => {
       controller.abort();

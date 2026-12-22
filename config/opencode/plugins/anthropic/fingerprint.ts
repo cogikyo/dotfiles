@@ -116,7 +116,6 @@ function mergedLabel(text: string, index: number) {
   if (text.startsWith("Overclock is on for ")) return "overclock";
   if (text.startsWith('This session is attached to the artifact "')) return "artifact";
   if (text.startsWith("Orchestrator mode: ")) return "retitle";
-  if (text.startsWith("Parked: ")) return "park";
 }
 
 function diff(prev: Sections, curr: Sections) {
