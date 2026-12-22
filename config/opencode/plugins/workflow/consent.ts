@@ -585,8 +585,8 @@ async function resolveStart(run: Run, row: Starting) {
   const entry = make(run, { ...row, state: "pending" });
   const flow = await run.readFlow(row.sessionID);
   if (flow?.approval === row.formID) {
-    const { focus: _, ...planned } = flow;
-    if (!isDeepStrictEqual(planned, entry.after)) throw new Error("Unconfirmed workflow changed before rollback.");
+    if (flow.rev !== entry.after.rev || flow.source !== entry.after.source)
+      throw new Error("Unconfirmed workflow changed before rollback.");
     await run.save(row.sessionID, row.before);
   }
   await tell(run, entry, interruptedNote());
