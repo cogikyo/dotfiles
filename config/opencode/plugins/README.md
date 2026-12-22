@@ -2250,19 +2250,28 @@ Each non-run action grants no execution:
 
 `workflow/consent.ts` saves the latest review in plugin KV `review/<root>` before exposing the form.
 The review is separate from approved progress. `workflow({})` shows its status even when no workflow is stored.
-After a plugin update, the server keeps the original form only if it is still pending in the same directory and workspace and matches the saved review, eligible root, completed local tool call, plan and base workflow.
+After a restart, `/reload` or plugin update, an unanswered review comes back as the same card: same form ID, terms and base revision.
+The server keeps the form if the host still has it, and otherwise reopens it from the saved review once the session is idle.
+This starts no turn and needs nobody to open the session, but some folder must load first. That folder's plugin then loads the others with unsettled reviews.
+A review returns only in the same directory and workspace, with an eligible root, no newer input or plan, and the same tool call, plan and base workflow.
 A review saved with the older `propose: true` still decodes, so recovery can settle it as interrupted instead of failing every `workflow` call in that session.
-It never rebuilds a review from history or opens a replacement form.
+It never rebuilds a review from chat history.
 
 The tool and form carry the same `workflow` object: form ID, base revision (0 if absent), proposal card and exact delegated seats.
-Only a live `run:<id>` or `drive:<id>` reply that matches the recorded answer applies the captured source under the root edit lock after rechecking subagents and models.
+Only the user's `run:<id>` or `drive:<id>` reply to that exact card starts the plan.
+The server saves the reply, rechecks subagents and models, then applies the captured source under the root edit lock.
 If delivery stops mid-start, recovery checks the original approval notice in the inbox or history and never sends the start again.
 Without that receipt it rolls back the unconfirmed revision. If the receipt cannot be checked, the server withholds the revision.
 Turning Drive off revokes temporary Drive on both the staged revision and the revision a rollback could restore.
 
-If the host loses the form, closes an idle location, runs `/reload` or records a start reply while the listener is gone, the review is **interrupted**.
-Ask for a fresh review to start. Recovery does not wake the root or repeat the offer.
-It records verified non-start choices without resuming the session, so ask to continue after an interrupted Double-check or change request.
+The host keeps form answers in memory only, so the server saves each answer to the review as it arrives.
+A reload or clean shutdown first saves any answer the plugin has received.
+A saved **Run** that had not started yet starts once after a restart or reload, with the usual checks.
+If the server stops before an answer is saved, the card comes back and nothing starts.
+A **Drive** answer also brings the card back if the host lost the form, because the record of a later Off does not survive a restart.
+
+A review that cannot come back is **interrupted**. Ask for a fresh review to start. The interruption does not wake the root.
+Recovery records verified non-start choices without resuming the session, so ask to continue after an interrupted Double-check or change request.
 If a turn is running or input is queued, recovery saves the outcome without adding a notice to the inbox.
 
 The TUI and Lab read `workflow.reviews({ rootIDs })` separately from approved progress.

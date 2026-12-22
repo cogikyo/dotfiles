@@ -159,7 +159,10 @@ function followups(entry: Offer, messages: readonly Message[]) {
   let mailed = false;
   for (const message of messages) {
     if (control(message) || late(entry, message)) continue;
-    if (message.type === "synthetic" && routine(entry.context.sessionID, message.id, message.metadata)) {
+    if (message.type === "synthetic" && message.metadata?.notice === "restart") {
+      resumed = true;
+      idle = undefined;
+    } else if (message.type === "synthetic" && routine(entry.context.sessionID, message.id, message.metadata)) {
       mailed = true;
       if (idle) resumed = true;
       idle = undefined;
@@ -176,7 +179,7 @@ export function trace(entry: Offer, messages: readonly Message[], busy: number, 
   const state = followups(entry, messages.slice(call + 1));
   if (!state) return;
   const { idle, mailed, resumed } = state;
-  if (resumed ? busy <= entry.busy : busy !== entry.busy && !(idle && queued && busy > entry.busy)) return;
+  if (resumed ? busy < entry.busy : busy !== entry.busy && !(idle && queued && busy > entry.busy)) return;
   return { idle, mailed };
 }
 
