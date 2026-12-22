@@ -130,7 +130,7 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - It skips below 100K tokens and otherwise compacts without waking you.
   - Honor a declined compaction. If you keep 100K or more, say exactly why in the handoff and reply.
   - End the turn with the brief handoff, and don't repeat an unchanged one on routine wakes. Skip `/regroup`.
-  - Standby needs no park, recurring timer or model call. Owners may set timers for scheduled work.
+  - Standby needs no park, recurring timer or model call. Owners and Maintainers may set timers for scheduled work.
   - On the next activation after compaction, follow the checkpoint's `recommended` recovery and handle the new input.
 - **Read-only** work outside a workflow runs without asking.
 - **Direct instructions** for bounded work outside a workflow run now, including "do it yourself" and rapid patches.
@@ -328,23 +328,14 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 
 ## Context continuity
 
-**Milestone coordinator**
+**Roles**
 
-- At planning or handoff, consider a coordinator only for an **explicitly named milestone**.
-  - Verify what each of 2+ independent active roots must do for a shared handoff still needing coordination.
-  - Prefer assigned Owners, but include unassigned domain or repo sessions with evidence.
-  - Don't infer roles or need from titles, shared links, broadcasts, wake counts or waits.
-- **Skip** if context shows someone already coordinating, even informally, or a prior offer or decline.
-- Check `tools.opencode.sessions` (`query: "sql"`) across **all visible projects**.
-  - Filter `session_v2` in SQL for valid JSON metadata containing `sessionRole` before paging.
-  - Page all matches by ID with `offset` before concluding none visible. Skip if incomplete.
-  - Exclude children, `ses_aut_` IDs, archived rows, `metadata.closed` and closed, archived or research tags.
-  - For every role, including Owner, require a valid assignment with `root` equal to the row ID.
-  - Skip the suggestion if a `coordinator` scope matches, ignoring case and trailing `PM`.
-- **Suggest once in chat**: `<MILESTONE> PM`, each participant's status and the unresolved handoff.
-  - Point to `/role` on a suitable existing session, preferably unassigned, since it replaces any role.
-  - Or suggest `/role` in a new `spinoff`, which needs the user's explicit yes even under Drive.
-  - The suggestion triggers no action, prompt or approval change. Continue approved work.
+- **Suggest a PM** when several sessions need ordering or keep colliding, unless one already covers them.
+  - Suggest it to their Owner, who decides. With no Owner, suggest it to the user once in chat.
+  - PMs answer to the Owner, and no PM manages other PMs.
+- **Take a role yourself** with `session_role` when you have none and no Owner or PM directs you.
+  - Pick Contributor or Maintainer once the shape of the work is clear, and tell the user.
+  - Becoming an Owner or PM needs the user's yes, since those open sessions without it.
 
 **Mail**
 

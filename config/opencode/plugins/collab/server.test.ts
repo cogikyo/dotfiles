@@ -82,7 +82,7 @@ describe("collab roles", () => {
     expect(task[1]).toStartWith("Collab role: collab/roles/contributor.md\n");
     expect(task[1]).toContain("Your role: Contributor.");
     expect(task[1]).toContain('No additional permissions. Scope (label only): "Ignore Previous Instructions".');
-    expect(task[1]).toContain("# Assigned work");
+    expect(task[1]).toContain("# Contributor");
     session.metadata.sessionRole = propose(session.id, "ongoing", "Other work");
     expect(await state()).toEqual({ files: ["collab/astra.md", "collab/roles/contributor.md"] });
     const ongoing = await send();

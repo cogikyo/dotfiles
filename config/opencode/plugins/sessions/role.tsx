@@ -30,7 +30,7 @@ export const roleColors = {
 
 const choices = [
   ["owner", "Permanent · ONEWORD"],
-  ["coordinator", "Milestone · NAME PM"],
+  ["coordinator", "Feature set · NAME PM"],
   ["task", "Task · Title Case"],
   ["ongoing", "Until retired · Title Case"],
 ] as const;

@@ -28,13 +28,13 @@ export const roles = {
     label: "Owner",
     icon: "\u{f01a5}",
     lifetime: "indefinite",
-    behavior: "Keep domain context across compactions.",
+    behavior: "Decide, hand the work off and compact often.",
   },
   coordinator: {
     label: "PM",
     icon: "\u{f066c}",
-    lifetime: "milestone",
-    behavior: "Checkpoint at pauses and hand off at completion.",
+    lifetime: "feature set",
+    behavior: "Order, verify and land the work, without writing code.",
   },
   task: {
     label: "Contributor",
@@ -46,7 +46,7 @@ export const roles = {
     label: "Maintainer",
     icon: "\u{f06e4}",
     lifetime: "until retired",
-    behavior: "Report each handoff and retain context.",
+    behavior: "Keep one goal going inside its boundary.",
   },
 } as const;
 

@@ -245,7 +245,7 @@ const RoleOutput = Schema.Struct({
 
 const roleDescription = [
   "Assign, change, or clear (`role: null`) a top-level session's role. Owners and PMs manage roles with it. Any session can make one it opens a Contributor or Maintainer, or itself when it has no role and no Owner or PM directs it. Any other session needs the user's yes to assign Owner or PM.",
-  'Use `contributor` with `term: "task"` for a Contributor delivering one result or `term: "ongoing"` for a Maintainer handling recurring work until retired.',
+  'Use `contributor` with `term: "task"` for a Contributor delivering one result or `term: "ongoing"` for a Maintainer keeping one goal going until retired.',
   "Other roles reject `term`; `scope` is required unless clearing.",
   "A title that doesn't match the role's naming rule is renamed (Owner `ONEWORD`, PM `NAME PM`, Contributor and Maintainer `Title Case`); clearing keeps the title.",
   "It never changes Drive. It checks the title and role again right before saving and fails as stale if either changed; read it again before retrying.",

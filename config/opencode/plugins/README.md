@@ -1270,7 +1270,7 @@ Only top-level sessions can call it; it refuses child sessions and other session
 Owners and PMs use `tools.opencode.session_role` to assign, change, or clear the role of a top-level session, including their own.
 Any session can also make one it opens a Contributor or Maintainer, or itself when it has no role and no Owner or PM directs it.
 For any other caller, the tool refuses Owner and PM without `requested: true`, which means the user asked for that role or approved it.
-It takes `{ sessionID, role, term?, scope? }`, where `role` is `owner`, `coordinator`, `contributor`, or `null` to clear.
+It takes `{ sessionID, role, term?, scope?, requested? }`, where `role` is `owner`, `coordinator`, `contributor`, or `null` to clear.
 Use `contributor` with `term: "task"` for a Contributor delivering one result or `term: "ongoing"` for a Maintainer handling recurring work until retired.
 Other roles reject `term`; `scope` is required unless clearing.
 It returns `{ sessionID, role, term?, scope?, title, renamed }`.
