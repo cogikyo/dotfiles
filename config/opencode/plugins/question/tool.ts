@@ -28,7 +28,7 @@ export const Input = Schema.Struct({
   ),
   list: Schema.optionalKey(
     Schema.Literals(["tree", "mine", "all"]).annotate({
-      description: "tree: this session tree (the default for {}); mine: asked by this session; all: every tree.",
+      description: "tree: this session tree; mine: asked by this session; all: every tree.",
     }),
   ),
   read: Schema.optionalKey(QuestionID.annotate({ description: "Show one question in full, with answer images." })),
@@ -43,7 +43,7 @@ export const description = [
   "To ask whether to restart a parked session outside your own tree, add `unpark: { choice, session }` to an approval card. Cullyn's pick of `choice` releases that park, so never clear it yourself.",
   "Parents see their children's asks and may answer ordinary ones. First answer wins. Never answer your own card or an approval. A session's answer approves nothing.",
   "Check chat first. Close your own or a descendant's card with a reason when a clear ordinary reply or other change makes it unnecessary. If still blocked, use the same open card. Respect refusals and deferrals.",
-  "Call with {} to list this tree's open questions and those settled in the last day; `read` shows one in full with its answer images.",
+  "`list` shows open questions and those settled in the last day; `read` shows one in full with its answer images.",
 ].join(" ");
 
 const ago = (at: number) => {
@@ -161,7 +161,10 @@ export function tool(core: Service) {
   const run = async (input: Input, call: Call) => {
     const caller = call.sessionID;
     const ops = (["ask", "answer", "close", "list", "read"] as const).filter((key) => input[key] !== undefined);
-    if (ops.length > 1) throw new Error("questions: pass one of ask, answer, close, list or read per call");
+    if (ops.length !== 1)
+      throw new Error(
+        "questions: pass exactly one of ask, answer, close, list or read. Ask Cullyn with an `ask` card, or decide it yourself and say so in one line.",
+      );
     if (input.ask) return ask(input.ask, call);
     if (input.answer) {
       const given = input.answer;

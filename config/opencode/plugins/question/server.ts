@@ -21,7 +21,7 @@ import { Question } from "./ledger.ts";
 import { api } from "./rpc.ts";
 import { service, type Host, type Service } from "./service.ts";
 import { claim } from "./store.ts";
-import { Input, ListInput, ListOutput, listDescription, listing, rpcHandlers, tool as questionsTool } from "./tool.ts";
+import { ListInput, ListOutput, listDescription, listing, rpcHandlers, tool as questionsTool } from "./tool.ts";
 
 const QUEUED =
   "Queued. Now write your full reply as this turn's final text and end the turn; the form opens under it, and the answers arrive as the next message.";
@@ -492,16 +492,11 @@ export default Plugin.define({
           yield* ctx.session.synthetic(note("failed", message));
         });
 
-      yield* ctx.tool.hook("execute.before", ({ tool, id, input }) => {
-        if (tool === "question") asked.add(id);
-        if (tool !== "questions" || !Predicate.isObject(input)) return Effect.void;
-        const extra = Object.keys(input).find((key) => !(key in Input.fields));
-        return extra === undefined
-          ? Effect.void
-          : new Tool.Error({
-              message: `questions: no \`${extra}\` parameter. Ask Cullyn with an \`ask\` card, or decide it yourself and say so in one line.`,
-            });
-      });
+      yield* ctx.tool.hook("execute.before", (event) =>
+        Effect.sync(() => {
+          if (event.tool === "question") asked.add(event.id);
+        }),
+      );
 
       const questions = questionsTool(core);
       const read = listing(core);
