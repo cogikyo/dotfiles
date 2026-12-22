@@ -476,16 +476,16 @@ Without `requested: true`, root sessions refuse while any unclosed child session
 They also refuse when the session title is tagged closed, archived, or research, since those sessions finish through `done`; the same tags skip the turn-end admission and workflow-end auto-compaction below.
 The legacy `question` guard ignores forms that already have a settled (`answered`, `dismissed`, `withdrawn`, or `failed`) synthetic response matching their `callID`, and the `questions` guard checks open cards through the `question` RPC ledger.
 
-`compact({ standby: true })` is for an assigned root Owner, PM or Maintainer entering standby with Drive on.
+`compact({ standby: true })` is for an assigned root Owner, PM or Maintainer entering standby.
 The session saves the thesis, key decisions, obligations, holds and wake conditions in the standing file and gives the user the short handoff once.
 Standby skips below 200K tokens. A session keeping that much context must say why.
-The plugin checks the assignment, Drive, standing file and work guards at the call and again at `experimental.idle`.
+The plugin checks the assignment, standing file and work guards at the call and again at `experimental.idle`.
 At idle, it skips compaction if Question's `Ask check` flags an unresolved request or elapsed wait, regardless of hook order.
 A stored workflow, unfinished goal, park, session hold, active job or pending input blocks standby.
 New input or further tool use cancels the request.
 Standby replaces any pending workflow-end request for that turn.
 
-Ordinary unrequested root calls require the model's `floor` threshold, which sends no nudge.
+Ordinary unrequested root calls require the model's `floor` threshold, which sends no nudge and which [Focus](#focus) can lower.
 These calls and root `workflow end` auto-compaction finalize admission when the turn ends (`session.step.ended` with `finish !== "tool-calls"`), skipping compaction if a running child, legacy `question`, or open `questions` card appeared in the meantime.
 `requested: true` and ordinary child calls queue compaction immediately.
 For `workflow end`, auto-compaction queues without asking when context is at or above the model's `target` threshold.
@@ -516,9 +516,13 @@ With a running workflow, the matching spot is a step boundary where the workflow
 | `target` | Notes `target` reached for wrapping up current work at the next good spot before starting new work.        |
 | `urge`   | Notes `urge` reached for the first good spot (letting a critical deploy, migration, push, or wave finish). |
 
+In Focus, a root may call `compact` from 200K or the model's own `floor`, whichever is lower.
+Nothing nudges it there: the [`focus` skill](../skills/orchestration/focus/SKILL.md) says to compact between rounds, and the context readings show the size.
+`target` and `urge` keep the model's own numbers, and so does `floor` when the Focus state is unavailable.
+
 The native mid-turn auto-compaction warning appears only on `urge` for models near their host limit, not on Gemini.
 A user's decline holds until the `urge` nudge, which asks once more instead of compacting.
-In a driven run, commit finished work and queue compaction without asking.
+Outside Focus, commit finished work and queue compaction without asking.
 Thresholds use the last step's `input + output + reasoning + cache.read + cache.write`.
 The nudges are advice; native auto-compaction still runs at the model's host compaction point and can come first, at 375K on OpenAI `Astra` (`min(425K, 400K) - 25K`).
 Lanes get no nudges and run to that host point.
@@ -558,7 +562,7 @@ Its first line names the session ID and directs Collab to the [`recommended` ski
 Child sessions keep model summaries and delegate-scope instructions.
 
 The checkpoint uses the latest successfully ended workflow as its boundary, or session start if none has ended.
-It records stored workflow status, open lanes and a count of closed lanes, automations, mail, live `git status --short --branch` and `git worktree list`, and the last reply (tagged with its primary `part` `<messageID>#<index>` and `seq`).
+It records stored workflow status with its stake, open lanes and a count of closed lanes, automations, mail, live `git status --short --branch` and `git worktree list`, and the last reply (tagged with its primary `part` `<messageID>#<index>` and `seq`).
 When tool work ran after the last turn-final reply with no final report (including across a workflow end), the checkpoint marks `## Boundary` and `## Last reply` as unreported or stale and adds `## Unfinished turn` (capped at 3,000 characters) with the total count, `seq` range, and addressable `<messageID>#<index>` pointers; it omits hidden reasoning, raw tool outputs, and non-workflow inputs.
 When substantial earlier assistant text (at least 1,000 characters) exists outside `## Last reply`, the checkpoint adds `## Earlier replies` (up to 6 historical pointers within 2,000 characters, newest since the boundary first, not guaranteed final or delivered) with `<messageID>#<index>`, `seq`, length, and a 120-character lead.
 It quotes user messages and question-form answers since the boundary verbatim, newest first, and puts older user words in a separate `## Older user words` section.

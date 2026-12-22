@@ -44,7 +44,12 @@ const DEFAULT = make(300_000, 350_000, 380_000, true);
 const RANK: Record<Level["kind"], number> = { target: 1, urge: 2 };
 const ASTRA_ID = /(?:^|[/.:-])astra(?:[/.:-]|$)/iu;
 
-export function ladder(ref?: Ref): Ladder {
+export function ladder(ref?: Ref, focus = false): Ladder {
+  const own = family(ref);
+  return focus ? { ...own, floor: Math.min(own.floor, STANDBY) } : own;
+}
+
+function family(ref?: Ref): Ladder {
   const providerID = ref?.providerID;
   if (providerID === "cursor" || providerID === "neumann") return SMALL;
   if (providerID === "openai" && ASTRA_ID.test(ref?.id ?? "")) return ASTRA;

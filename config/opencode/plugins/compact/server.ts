@@ -7,7 +7,7 @@ import { SessionMessage } from "@opencode/schema/session-message";
 import { TokenUsage } from "@opencode/schema/token-usage";
 import { Effect, Fiber, Schema } from "effect";
 import { members } from "../done/state.ts";
-import { api as drive } from "../drive/rpc.ts";
+import { api as focus } from "../focus/rpc.ts";
 import { deciding } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
 import { review } from "../question/check.ts";
@@ -42,7 +42,7 @@ const CompactInput = Schema.Struct({
   ),
   standby: Schema.optionalKey(
     Schema.Boolean.annotate({
-      description: `Assigned Owner, PM or Maintainer with Drive on only: compact quietly between assignments at ${label(STANDBY)}+ tokens.`,
+      description: `Assigned Owner, PM or Maintainer only: compact quietly between assignments at ${label(STANDBY)}+ tokens.`,
     }),
   ),
 });
@@ -214,6 +214,16 @@ async function pendingQuestions(ctx: Context, sessionID: string) {
   return listed.questions.length + listed.omitted;
 }
 
+const involved = (state: State, sessionID: string) =>
+  state.guard(
+    "focus state",
+    (async () => {
+      const { states } = await state.ctx.rpc(focus).states({ rootIDs: [sessionID] });
+      return states[0]?.status === "on";
+    })(),
+    false,
+  );
+
 async function conclude(state: State, sessionID: string, mode: ConcludeMode, since?: number) {
   const { ctx, primary, measureFrom } = state;
   if (busy(state, sessionID) || deciding(undefined, sessionID) || !(await primary(sessionID))) return false;
@@ -221,11 +231,12 @@ async function conclude(state: State, sessionID: string, mode: ConcludeMode, sin
   const attempt: Attempt = { cancelled: false };
   state.concluding.set(sessionID, attempt);
   try {
-    const [session, children, messages, openQuestions] = await Promise.all([
+    const [session, children, messages, openQuestions, inFocus] = await Promise.all([
       ctx.session.get({ sessionID }),
       live.list(ctx, sessionID),
       ctx.session.context({ sessionID }),
       pendingQuestions(ctx, sessionID),
+      involved(state, sessionID),
     ]);
     if (
       attempt.cancelled ||
@@ -247,6 +258,7 @@ async function conclude(state: State, sessionID: string, mode: ConcludeMode, sin
         tokens: total,
         model,
         mode,
+        focus: inFocus,
         children,
         messages,
         openQuestions,
@@ -266,8 +278,7 @@ async function standby(state: State, sessionID: string, messageID: string) {
   if (!standsBy(active(session))) return "Standby needs an assigned Owner, PM or Maintainer at this root.";
   if (busy(state, sessionID)) return "Compaction is already running.";
   if (deciding(undefined, sessionID)) return "Finish or resolve the pending review before standby.";
-  const [status, { flow }, goal, children, messages, notes, openQuestions] = await Promise.all([
-    ctx.rpc(drive).state({ sessionID }),
+  const [{ flow }, goal, children, messages, notes, openQuestions] = await Promise.all([
     ctx.rpc(workflow).state({ sessionID }),
     ctx.rpc(Goal.Definition).get({ sessionID }),
     live.list(ctx, sessionID),
@@ -275,7 +286,6 @@ async function standby(state: State, sessionID: string, messageID: string) {
     live.notes(sessionID),
     pendingQuestions(ctx, sessionID),
   ]);
-  if (!status.on || status.root !== sessionID) return "Standby needs Drive on for this root.";
   if (flow || (goal && goal.status !== "complete")) return "Standby must wait for the workflow or goal to finish.";
   const work = checkStandby({ session, children, messages, messageID, openQuestions });
   if (work) return work;
@@ -600,11 +610,12 @@ export default Plugin.define({
               content: "Compaction queued. It runs when this turn ends; finish the turn without starting new work.",
             };
           }
-          const [session, children, messages, openQuestions] = await Promise.all([
+          const [session, children, messages, openQuestions, inFocus] = await Promise.all([
             ctx.session.get({ sessionID: context.sessionID }),
             live.list(ctx, context.sessionID),
             ctx.session.context({ sessionID: context.sessionID }),
             pendingQuestions(ctx, context.sessionID),
+            involved(state, context.sessionID),
           ]);
           const { total, model } = state.measureFrom(context.sessionID, session, messages);
           const reason = checkCompact({
@@ -613,6 +624,7 @@ export default Plugin.define({
             title: session.title,
             tokens: total,
             model,
+            focus: inFocus,
             children,
             messages,
             openQuestions,

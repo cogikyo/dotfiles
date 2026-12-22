@@ -96,6 +96,7 @@ export function checkCompact(facts: {
   readonly title?: string;
   readonly tokens: number;
   readonly model?: Ref;
+  readonly focus?: boolean;
   readonly children: readonly ChildInfo[];
   readonly messages: readonly TurnMessage[];
   readonly openQuestions?: number;
@@ -104,9 +105,9 @@ export function checkCompact(facts: {
   const state = tag(facts.title)?.state;
   if (state !== undefined)
     return `compact: refused because this session is tagged ${state}. Closed, archived, and research sessions use \`done\` rather than unrequested compaction (pass \`requested: true\` only if the user explicitly asked).`;
-  const bounds = ladder(facts.model);
+  const bounds = ladder(facts.model, facts.focus);
   if (facts.tokens < bounds.floor)
-    return `compact: refused at ${label(facts.tokens)} tokens; unrequested compaction on this model starts at ${label(bounds.floor)}. Do not compact early unless the user explicitly asked (pass \`requested: true\` only if they did).`;
+    return `compact: refused at ${label(facts.tokens)} tokens; unrequested compaction ${facts.focus ? "in Focus" : "on this model"} starts at ${label(bounds.floor)}. Do not compact early unless the user explicitly asked (pass \`requested: true\` only if they did).`;
   return checkWork(facts.children, facts.messages, facts.openQuestions);
 }
 
@@ -153,13 +154,14 @@ export function shouldConclude(facts: {
   readonly tokens: number;
   readonly model?: Ref;
   readonly mode?: ConcludeMode;
+  readonly focus?: boolean;
   readonly children: readonly ChildInfo[];
   readonly messages: readonly TurnMessage[];
   readonly openQuestions?: number;
 }): boolean {
   if (facts.compacting || !facts.root) return false;
   if (tag(facts.title)?.state !== undefined) return false;
-  const bounds = ladder(facts.model);
+  const bounds = ladder(facts.model, facts.focus);
   const min = facts.mode === "compact" ? bounds.floor : bounds.target;
   if (facts.tokens < min) return false;
   return !checkWork(facts.children, facts.messages, facts.openQuestions);

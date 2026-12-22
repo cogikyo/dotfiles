@@ -15,7 +15,7 @@ Focus changes who decides and how much you explain, and never lowers a plan's ch
 - **With no plan or a Focus plan**, work in small rounds: make a change, show it, take the next note.
   - Keep one builder, and skip reviews until he wants to keep the result.
   - Before risky work goes live, run its Land or Ship checks anyway.
-- **Compact between rounds**, before starting the next one, once the context note has appeared.
+- **Compact between rounds**, before starting the next one, once your context is past 200K tokens.
   - A round is finished when he accepts the result or moves to another piece.
   - Size alone is never a reason, so don't compact mid-round or while he owes an answer.
 - **In a Draft, Land or Ship plan**, keep every review, check and `you` step it has.
