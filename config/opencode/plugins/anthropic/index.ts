@@ -19,6 +19,7 @@ import { Credentials, type Failure } from "./credentials.ts";
 import { fingerprinting, type Sections } from "./fingerprint.ts";
 import { type Draft, freezing } from "./freeze.ts";
 import { sign } from "./headers.ts";
+import { keeping } from "./held.ts";
 import { cap, capped, cappedUntil, ranked, recordLimit, survey } from "./pool.ts";
 
 const lifetime = { "5m": 5 * 60_000, "1h": 60 * 60_000 };
@@ -329,11 +330,16 @@ export default Plugin.define({
         });
     };
 
-    const freeze = freezing(log, share);
+    const store = keeping(ctx.storage, log);
+    const freeze = freezing(log, share, store);
 
     const composer = async (turn: Turn & { agent: Agent.ID }, draft: Draft | undefined, cache: Lifetime) => {
       const { sessionID, kind, agent } = turn;
-      const [top, source] = await Promise.all([root(sessionID), draft && kind !== "title" ? prompt(agent) : undefined]);
+      const [top, source] = await Promise.all([
+        root(sessionID),
+        draft && kind !== "title" ? prompt(agent) : undefined,
+        store.load(sessionID),
+      ]);
       const policy = draft && top && kind === "primary" ? await clear.policy(sessionID, draft) : undefined;
       return (account: Account): Built => {
         if (!draft) return { body: undefined, sections: undefined, commit: () => {} };

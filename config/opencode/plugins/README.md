@@ -891,22 +891,27 @@ It keeps the model and variant and only considers accounts that list both.
 Caches last 1 hour for root sessions and for `build/general`, `build/scribe`, and `build/owner` children, and 5 minutes for other children.
 Every breakpoint in a request gets the same lifetime, because Anthropic rejects a 1-hour breakpoint that follows a 5-minute one.
 
-`anthropic/freeze.ts` keeps each session's agent prompt, subagent roster, and [Collab model block](#collab-model-files) as they were at its last cold point, so an edit to an agent or its config does not rewrite every warm cache.
-The agent prompt is the system entry equal to the agent's `system` text from `ctx.agent.get`, and the roster is the `Available subagents:` tail of the `subagent` tool description.
+`anthropic/freeze.ts` keeps each session's agent prompt, tool definitions, and [Collab model block](#collab-model-files) as they were at its last cold point, so an edit to an agent, its config, or a tool description does not rewrite every warm cache.
+The agent prompt is the system entry equal to the agent's `system` text from `ctx.agent.get`.
+The tool definitions include the subagent roster, which is part of the `subagent` description.
 The model block is the system entry that `collab/rules.ts` tags; when no file matches, a Collab request on a Claude account carries the `slot` placeholder in its place instead.
 While warm, a primary request's block or slot is replaced in place with the kept text, or removed when the cold point had no block, so the moved system text stays byte-identical even after another plugin's entry joins.
 The slot is stripped from every request before it is sent, and compaction and generate requests never carry the block or slot.
 Each committed primary request reports the files in the block it sent, even when that list is empty; see [Collab model files](#collab-model-files).
-A request is warm when the session's last kept primary request was sent less than the cache TTL ago and used the same account, wire model, agent, and first user message.
+A request is warm when the session's last kept primary request was sent less than the cache TTL ago and used the same account, wire model, agent, first user message, and toolset.
+The toolset is every tool's name and inputs in order, including field names, types, required fields, and allowed values, but no descriptions.
+Adding, removing, or reshaping a tool is therefore a cold point, while a reworded description waits for the next one.
 Compaction rewrites the first user message to its `<conversation-checkpoint>`, so it ends the warm window.
 Warm requests send the kept copies, and a cold primary request sends the current text.
 Only a primary request with a 2xx response keeps its text and renews the window from its send time, and a late response never replaces a newer one's copies.
 Compaction and generate requests reuse warm copies without keeping text; title requests are untouched.
-So a warm session sees edits to `COLLAB.md`, `collab/<family>.md`, `ROUTING.md`, agent bodies, agent descriptions, and subagent visibility only after its next cold point; permission rules still apply when a tool runs.
+So a warm session sees edits to `COLLAB.md`, `collab/<family>.md`, `ROUTING.md`, agent bodies, agent descriptions, tool descriptions, and subagent visibility only after its next cold point; permission rules and tool code still apply when a tool runs.
 Known limitation: deleting an agent's `system` text while warm costs one cache write, because no prompt entry is left to replace.
 Failover to another account is a cold point, and main-session failover writes the new account's cache twice; see [usage caps and failover](anthropic/README.md#usage-caps-and-failover).
-The copies live in memory, so a server restart or a save of any `anthropic/` file refreshes each session once on its next request.
-The plugin logs `anthropic: prompt refreshed` with the cold `reason` and changed `parts` (`prompt`, `roster`, `rules`) when a cold point changes kept text; `rules` also counts a model block that appeared or went away.
+`anthropic/held.ts` saves the copies in plugin storage, so they survive plugin reloads and server restarts.
+Each cold point writes the text to `held/<sessionID>` and removes every session's expired entries; each kept request updates only its times in `warm/<sessionID>`.
+If storage fails, the plugin logs `anthropic: held text storage failed`, and a session without a copy in memory sends its current text.
+The plugin logs `anthropic: prompt refreshed` with the cold `reason` and changed `parts` (`prompt`, `tools`, `rules`) when a cold point changes kept text; `rules` also counts a model block that appeared or went away.
 It logs `anthropic: agent prompt not in request` when a cold request has no entry equal to the agent's prompt, which then goes unkept.
 
 `anthropic/clearing.ts` adds `clear_tool_uses_20250919` to root-session primary requests: trigger at 200K input tokens, keep the latest five tool uses, and clear at least 100K tokens per batch.

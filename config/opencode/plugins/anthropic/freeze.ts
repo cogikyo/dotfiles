@@ -2,12 +2,11 @@ import { createHash } from "node:crypto";
 import { Effect } from "effect";
 import { isBlock, labels, slot } from "../collab/rules.ts";
 import { extractFirstUserMessageText } from "./claude-auth/signing.js";
-
-const marker = "\n\nAvailable subagents:\n";
+import type { Held, Kept, Store } from "./held.ts";
 
 type Entry = { type?: string; text?: string };
 
-type Tool = { name?: string; description?: string };
+type Tool = { name?: string; description?: string; cache_control?: unknown };
 
 export type Draft = {
   model?: string;
@@ -27,15 +26,9 @@ export type Turn = {
 
 export type Staged = { draft: Draft; commit: (started: number) => void };
 
-type Signals = { account: string; model: string; agent: string; head: string };
+const signals = ["account", "model", "agent", "head", "toolset"] as const;
 
-type Kept = Signals & { prompt?: string; roster?: string; rules: string | null };
-
-type Held = Kept & { started: number; until: number };
-
-type Listing = { at: number; base: string; value: string };
-
-const signals = ["account", "model", "agent", "head"] as const;
+type Signals = Pick<Kept, (typeof signals)[number]>;
 
 const idle = () => {};
 
@@ -55,13 +48,16 @@ function rulesIn(system: Entry[]) {
   return system.find((entry) => isBlock(entry.text))?.text ?? null;
 }
 
-function rosterIn(draft: Draft): Listing | undefined {
-  const at = draft.tools?.findIndex((tool) => tool.name === "subagent") ?? -1;
-  if (at < 0) return undefined;
-  const description = draft.tools![at].description ?? "";
-  const cut = description.indexOf(marker);
-  if (cut < 0) return { at, base: description, value: "" };
-  return { at, base: description.slice(0, cut), value: description.slice(cut) };
+function toolsIn({ tools = [] }: Draft) {
+  return JSON.stringify(tools, (key, value) => (key === "cache_control" ? undefined : value));
+}
+
+function toolsetIn({ tools = [] }: Draft) {
+  return digest(
+    JSON.stringify(tools, (key, value) =>
+      key === "cache_control" || (key === "description" && typeof value === "string") ? undefined : value,
+    ),
+  );
 }
 
 function cold(prev: Held | undefined, current: Signals, now: number) {
@@ -70,11 +66,11 @@ function cold(prev: Held | undefined, current: Signals, now: number) {
   return signals.find((key) => prev[key] !== current[key]);
 }
 
-function changed(prev: Held | undefined, next: Kept) {
-  const parts: string[] = (["prompt", "roster"] as const).filter(
-    (part) => prev?.[part] !== undefined && next[part] !== undefined && prev[part] !== next[part],
+function changed(prev: Held | undefined, next: Omit<Kept, "since">) {
+  if (!prev) return [];
+  return (["prompt", "tools", "rules"] as const).filter(
+    (part) => prev[part] !== next[part] && (part !== "prompt" || (prev.prompt !== null && next.prompt !== null)),
   );
-  return prev && prev.rules !== next.rules ? [...parts, "rules"] : parts;
 }
 
 function pin(system: Entry[], kept: string | null) {
@@ -88,15 +84,13 @@ function strip(draft: Draft): Draft {
   return { ...draft, system: draft.system.filter((entry) => entry.text !== slot) };
 }
 
-function apply(draft: Draft, at: number, list: Listing | undefined, kept: Kept): Draft {
+function apply(draft: Draft, at: number, kept: Kept): Draft {
   const { system, tools } = draft;
+  const held: Tool[] = JSON.parse(kept.tools);
   return {
     ...draft,
-    system: at >= 0 && kept.prompt !== undefined ? system.with(at, { ...system[at], text: kept.prompt }) : system,
-    tools:
-      list && tools && kept.roster !== undefined
-        ? tools.with(list.at, { ...tools[list.at], description: list.base + kept.roster })
-        : tools,
+    system: at >= 0 && kept.prompt !== null ? system.with(at, { ...system[at], text: kept.prompt }) : system,
+    tools: tools?.map(({ cache_control }, index) => ({ ...held[index], cache_control })),
   };
 }
 
@@ -106,12 +100,15 @@ function signalsOf(draft: Draft, turn: Turn): Signals {
     model: draft.model ?? "",
     agent: turn.agent,
     head: digest(extractFirstUserMessageText(draft.messages ?? [])),
+    toolset: toolsetIn(draft),
   };
 }
 
-export function freezing(log: (effect: Effect.Effect<void>) => void, sent: (turn: Turn, files: string[]) => void) {
-  const held = new Map<string, Held>();
-
+export function freezing(
+  log: (effect: Effect.Effect<void>) => void,
+  sent: (turn: Turn, files: string[]) => void,
+  { held, save }: Store = { held: new Map(), save: idle },
+) {
   const report = (turn: Turn, reason: string, missing: boolean, parts: readonly string[]) => {
     const { sessionID, agent } = turn;
     if (missing) log(Effect.logWarning("anthropic: agent prompt not in request", { sessionID, agent }));
@@ -123,7 +120,9 @@ export function freezing(log: (effect: Effect.Effect<void>) => void, sent: (turn
     const latest = held.get(turn.sessionID);
     if (latest && latest.started > started) return false;
     for (const [sessionID, entry] of held) if (entry.until <= started) held.delete(sessionID);
-    held.set(turn.sessionID, { ...kept, started, until: started + turn.ttl });
+    const next = { ...kept, started, until: started + turn.ttl };
+    held.set(turn.sessionID, next);
+    save(turn.sessionID, next);
     return true;
   };
 
@@ -133,9 +132,8 @@ export function freezing(log: (effect: Effect.Effect<void>) => void, sent: (turn
     const current = signalsOf(draft, turn);
     const reason = cold(prev, current, now);
     const warm = reason ? undefined : prev;
-    const list = rosterIn(draft);
     if (warm) {
-      const frozen = apply(draft, promptIn(draft, turn.source), list, warm);
+      const frozen = apply(draft, promptIn(draft, turn.source), warm);
       if (turn.kind !== "primary") return { draft: frozen, commit: idle };
       const staged = { ...frozen, system: pin(frozen.system, warm.rules) };
       return {
@@ -147,16 +145,16 @@ export function freezing(log: (effect: Effect.Effect<void>) => void, sent: (turn
     }
     if (turn.kind !== "primary" || !reason) return { draft, commit: idle };
     const at = promptIn(draft, turn.source);
-    const next: Kept = {
+    const next = {
       ...current,
-      prompt: at >= 0 ? turn.source : undefined,
-      roster: list?.value,
+      prompt: (at >= 0 && turn.source) || null,
+      tools: toolsIn(draft),
       rules: rulesIn(draft.system),
     };
     return {
       draft,
       commit: (started) => {
-        if (!publish(turn, next, started)) return;
+        if (!publish(turn, { ...next, since: started }, started)) return;
         report(turn, reason, Boolean(turn.source) && at < 0, changed(prev, next));
         sent(turn, labels(draft.system));
       },
