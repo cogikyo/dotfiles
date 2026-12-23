@@ -313,33 +313,22 @@ function sync(ids: string[], read: (id: string) => Promise<unknown>) {
   onCleanup(() => controller.abort());
 }
 
-export function watch(context: Context, known: () => Session[], recovered?: Picker["pending"]["roots"]): Needs {
+export function watch(context: Context, known: () => Session[], recovered: Picker["pending"]["roots"]): Needs {
   const live = context.data.session as Context["data"]["session"] & Live;
-  if (recovered)
-    createEffect(() => {
-      if (recovered() !== null) return;
-      sync(live.active?.() ?? [], (id) => Promise.allSettled([live.permission.sync(id), live.form.sync(id)]));
-    });
+  createEffect(() => {
+    if (recovered() !== null) return;
+    sync(live.active?.() ?? [], (id) => Promise.allSettled([live.permission.sync(id), live.form.sync(id)]));
+  });
   createEffect(() => {
     const active = live.active?.() ?? [];
-    if (!recovered) {
-      for (const id of active) {
-        void live.permission.sync(id).catch(() => undefined);
-        void live.form.sync(id).catch(() => undefined);
-      }
-    }
     const ids = new Set(known().map((session) => session.id));
-    const owners = recovered?.()?.keys() ?? [
-      ...(live.permission.sessions?.() ?? []),
-      ...(live.form.sessions?.() ?? []),
-    ];
+    const owners = recovered()?.keys() ?? [...(live.permission.sessions?.() ?? []), ...(live.form.sessions?.() ?? [])];
     const roots = new Set([...owners, ...active].map((id) => live.root(id)));
     const missing = [...roots].filter((root) => !ids.has(root) && !live.get(root));
-    if (recovered) return sync(missing, (root) => live.sync(root));
-    for (const root of missing) void live.sync(root).catch(() => undefined);
+    sync(missing, (root) => live.sync(root));
   });
   return (id) => {
-    const roots = recovered?.();
+    const roots = recovered();
     return roots ? roots.get(id) : requests(context, id);
   };
 }

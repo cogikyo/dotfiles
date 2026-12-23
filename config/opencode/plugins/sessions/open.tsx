@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { DialogSelectOption, DialogSelectOptions } from "@opencode/plugin/tui/context";
+import { CliRenderEvents, InputRenderable, InputRenderableEvents, type Renderable } from "@opentui/core";
 import { createEffect, createMemo, createRoot, createSignal, onCleanup, untrack } from "solid-js";
 import { desks, show, type Desks } from "../hyprd/open.ts";
 import { glyphs } from "../lanes/label.ts";
@@ -8,7 +9,7 @@ import { flows, reviews } from "./flows.ts";
 import { browse, links } from "./links.ts";
 import { detail } from "./park-detail.ts";
 import { glyph, parked, tone } from "./park.ts";
-import { kinds, lead, tally, total, watchLedger, type Kind as Decision } from "./pending.ts";
+import { kinds, lead, tally, total, type Kind as Decision } from "./pending.ts";
 import { eligible } from "./roles.ts";
 import {
   idle,
@@ -37,6 +38,7 @@ import { cycle, summary, words } from "./triage.ts";
 import { tag, title } from "./tags.ts";
 
 const WEEK = 7 * 1440 * 60_000;
+const PAGE = 50;
 const review = { tag: { text: glyphs("review").role!, color: roles.review! }, notice: "Workflow review interrupted" };
 const groups = ["Waiting", "Running", "Idle", "Parked", "Stale"] as const;
 type Group = (typeof groups)[number];
@@ -145,6 +147,29 @@ function spot(context: Context, route: ReturnType<Context["ui"]["router"]["curre
   });
 }
 
+function searching({ renderer }: Context) {
+  const [active, setActive] = createSignal(false);
+  let input: InputRenderable | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const typed = (query: string) => {
+    clearTimeout(timer);
+    if (!query) return void setActive(false);
+    timer = setTimeout(() => setActive(true), 150);
+  };
+  const attach = (focused: Renderable | null) => {
+    if (input || !(focused instanceof InputRenderable)) return;
+    input = focused;
+    input.prependListener(InputRenderableEvents.INPUT, typed);
+  };
+  renderer.on(CliRenderEvents.FOCUSED_RENDERABLE, attach);
+  onCleanup(() => {
+    clearTimeout(timer);
+    renderer.off(CliRenderEvents.FOCUSED_RENDERABLE, attach);
+    input?.off(InputRenderableEvents.INPUT, typed);
+  });
+  return active;
+}
+
 function local(context: Context, session: Session, age: string) {
   const label = worktree(context, session);
   return { footer: `${label ? `${label} · ` : ""}${age}` };
@@ -223,15 +248,9 @@ export async function open(picker: Picker, kind: Kind) {
     };
     const all = () => sessions(context, source.loaded());
     const find = (sessionID: string) => all().find((session) => session.id === sessionID);
-    const loading = source.load();
-    if (!here) picker.pending.refresh();
-    const requests = watch(context, source.loaded, here ? undefined : picker.pending.roots);
-    const ledger = here && watchLedger(context, loading);
-    const needs = (id: string) => {
-      const found = requests(id);
-      const count = ledger?.counts().get(id);
-      return count ? tally(found, "question", [], count) : found;
-    };
+    void source.load();
+    picker.pending.refresh();
+    const needs = watch(context, source.loaded, picker.pending.roots);
     const mailed = inbox(context);
     const fallback = urgency(needs, mailed);
     void context.data.project.sync().catch(() => undefined);
@@ -270,6 +289,9 @@ export async function open(picker: Picker, kind: Kind) {
     const present = createMemo(() =>
       kinds.filter((name) => list().some((session) => decisions(session)?.counts[name])),
     );
+    const searched = here ? searching(context) : () => false;
+    const [page, setPage] = createSignal(PAGE);
+    let edge: string | undefined;
     let lit: string | undefined;
     const row = rows({
       width,
@@ -278,6 +300,7 @@ export async function open(picker: Picker, kind: Kind) {
       limits,
       lit: (sessionID) => {
         lit = sessionID;
+        if (sessionID === edge) queueMicrotask(() => setPage((size) => size + PAGE));
       },
     });
     const option = (
@@ -354,7 +377,15 @@ export async function open(picker: Picker, kind: Kind) {
         return "Waiting";
       };
       const sorted = Map.groupBy(live().filter(keep), sort);
-      const closed = list().filter((session) => tag(session.title)?.state && keep(session));
+      const closed = list()
+        .filter((session) => tag(session.title)?.state && keep(session))
+        .toSorted((a, b) => b.time.updated - a.time.updated);
+      const start = Math.max(
+        0,
+        closed.findIndex(({ id }) => id === current),
+      );
+      const drawn = searched() ? closed : closed.slice(0, start + page());
+      edge = drawn.length < closed.length ? drawn.at(-1)?.id : undefined;
       const idleRows = idle(sorted.get("Idle") ?? [], by, now);
       let ageWidth = 3;
       for (const { age } of idleRows) ageWidth = Math.max(ageWidth, age.length);
@@ -396,9 +427,7 @@ export async function open(picker: Picker, kind: Kind) {
             }),
           );
         }),
-        ...closed
-          .toSorted((a, b) => b.time.updated - a.time.updated)
-          .map((session) => option("Closed", session, { age: timeAgo(session.time.updated, now), ageWidth })),
+        ...drawn.map((session) => option("Closed", session, { age: timeAgo(session.time.updated, now), ageWidth })),
       ];
     });
     const focus = createMemo<string>((held) => {

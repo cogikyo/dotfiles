@@ -122,7 +122,7 @@ function settleScan(scan: Scan, sessionID: string) {
   }
 }
 
-export function watchLedger({ client, data }: Context, loading: Promise<void>) {
+function watchLedger({ client, data }: Context, loading: Promise<void>) {
   const [counts, setCounts] = createSignal(new Map<string, number>());
   let controller: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -159,7 +159,7 @@ export function watchLedger({ client, data }: Context, loading: Promise<void>) {
     data.on("server.connected", refresh),
     data.on("plugin.updated", refresh),
     data.on(`rpc.${questionApi.id}.changed`, () => {
-      timer ??= setTimeout(refresh, 300);
+      timer ??= setTimeout(refresh, 50);
     }),
   ];
   refresh();

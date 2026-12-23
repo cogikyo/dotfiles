@@ -1978,7 +1978,7 @@ A filtered row leads with the matching decision, even when another would lead.
 Search also matches decision words, such as publish, push or review.
 
 Open sorts Waiting in the table's order, then sessions without a decision.
-Each TUI tracks these requests from startup, so Open lists Waiting at once, then rechecks it with the server.
+Each TUI tracks these requests from startup, so both pickers list Waiting at once, then recheck it with the server.
 Recent puts permissions first, then other requests and the remaining sessions.
 Search matches the group name and the detail line, so "parked usage" or "stale" filters.
 
@@ -2004,6 +2004,7 @@ Within each rank, both pickers sort newest first by last update, or by when the 
 Idle footers show elapsed idle time in the statusline's context-pressure colors, from blue under 15 minutes to pink at three days or more.
 If the idle timestamp is missing, both pickers use the last update for ordering, age and color.
 Recent adds a Closed group last, newest first.
+It draws 50 closed sessions, then 50 more each time the selection reaches the last one; a search covers them all.
 Closed titles are muted, with `RESEARCH` titles in a faint scout blue, unless selected or current; rows retain pending-input and running markers.
 In both pickers, an envelope after a session title marks parked mail for open, non-`REFUSALS` sessions.
 The marker and mail ranking share one `mail.parked` RPC request on opening, refreshed by [Mail](#mail) instead of querying each session's inbox.
@@ -2013,7 +2014,7 @@ In Recent, `ctrl+d` deletes and `<leader>r` renames the selected session.
 Selections in Open and Recent use [`hyprd open`](../../../cmds/cmd/hyprd/README.md#opencode): focus an existing TUI, navigate locally on the target workspace, or open in that workspace's agents Kitty.
 Without Kitty pane identity or a hyprd socket, selections navigate locally; other routing failures show an error toast.
 
-The plugin relies on host behavior beyond the published types: extra option fields such as `titleView` and `gutter`, selection preservation with a defined `current`, the `modal` mode after dialog replacement, and a home route carrying `location`.
+The plugin relies on host behavior beyond the published types: extra option fields such as `titleView` and `gutter`, the search input taking focus, selection preservation with a defined `current`, the `modal` mode after dialog replacement, and a home route carrying `location`.
 If the host stops forwarding the extra row fields, rows degrade to plain titles without muting or status markers.
 Review the selection and navigation assumptions after an OpenCode update.
 
