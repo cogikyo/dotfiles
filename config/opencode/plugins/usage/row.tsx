@@ -26,7 +26,8 @@ export function Row(props: {
   const muted = () => props.context.theme.text.muted;
   const [hovered, setHovered] = createSignal(false);
   const shown = () => (hovered() && props.hover) || { duration: props.duration, exact: props.exact, color: muted() };
-  const exactWidth = () => Math.max(EXACT_WIDTH, props.exact.length, props.hover?.exact.length ?? 0);
+  const exactWidth = () =>
+    props.hover ? Math.max(EXACT_WIDTH, props.exact.length, props.hover.exact.length) : props.exact.length;
   const over = () => setHovered(true);
   const out = () => setHovered(false);
   return (

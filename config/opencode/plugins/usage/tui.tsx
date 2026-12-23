@@ -310,7 +310,9 @@ function Meter(props: {
     if (props.note !== undefined) return { duration: "", exact: props.note };
     const { units, resetAt } = props.window;
     if (units) {
-      return { duration: `${Math.floor(units.balance)}u`.padEnd(DURATION_WIDTH - 1, " "), exact: hourly(units.rate) };
+      const balance = Math.floor(units.balance);
+      const count = units.total === undefined ? `${balance}u` : `${balance}/${Math.floor(units.total)}u`;
+      return { duration: count.padEnd(DURATION_WIDTH - 1, " "), exact: hourly(units.rate) };
     }
     return resetAt && !props.scoped ? formatReset(resetAt, props.now) : { duration: "", exact: "" };
   };

@@ -728,7 +728,11 @@ The sidebar shows readings above 100% as 100%.
 The guard checks the account identity before using the cache.
 xAI's `G` row is the X Grok Bot window's weekly usage, read through `grok-bot/bot.ts --pool x pools --json`.
 `G` shows `--` while that window is down or unresponsive, and appears only when the Grok CLI billing reads.
-Gemini's `C` row is the Colab provider, drawn under Gemini: it reads `skills/domains/colab/job.sh colab usage` and fills as units are spent against the 1,000-unit monthly grant, showing remaining units and rate in place of a reset time.
+Gemini's `C` row shows the Colab balance and hourly rate from `skills/domains/colab/job.sh colab usage`.
+It saves the balance and any known total in `${XDG_STATE_HOME:-~/.local/state}/opencode/usage-colab.json`.
+A rise of at least 100 units sets the monthly total to the new balance.
+The bar shows the percentage spent beside `3061/3173u`.
+Without a total, it shows `--` beside `3061u`.
 Colab keeps its own cache so lane launches never read its units as a Gemini cap; it shows `--` with a note when the read fails, and left-clicking Gemini refreshes it too.
 Cursor exchanges the bridge's API key at `~/.local/share/dotfiles/cursor-api-key` for a dashboard token and shows `no auth` only when that file is missing.
 Caches are `${XDG_CACHE_HOME:-~/.cache}/opencode/usage-sidebar/<provider>.json`.

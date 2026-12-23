@@ -1,4 +1,4 @@
-import type { Period, Projection } from "./rpc.ts";
+import type { Period, Projection, Units } from "./rpc.ts";
 
 export const HOUR_MS = 60 * 60_000;
 export const WEEK_MS = 7 * 24 * HOUR_MS;
@@ -8,7 +8,7 @@ export type UsageWindow = {
   usedPercent?: number;
   resetAt?: string;
   period?: Period;
-  units?: { balance: number; rate: number };
+  units?: Units;
   projection?: Projection;
 };
 

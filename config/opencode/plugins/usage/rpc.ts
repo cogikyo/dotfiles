@@ -20,12 +20,19 @@ const Projection = Schema.Struct({
 });
 export type Projection = typeof Projection.Type;
 
+const Units = Schema.Struct({
+  balance: Schema.Finite,
+  rate: Schema.Finite,
+  total: Schema.optional(Schema.Finite),
+}).check(Schema.makeFilter(({ balance, total }) => total === undefined || (total > 0 && total >= balance)));
+export type Units = typeof Units.Type;
+
 const Window = Schema.Struct({
   label: Schema.String,
   usedPercent: Schema.optional(Schema.Finite),
   resetAt: Schema.optional(Schema.String),
   period: Schema.optional(Period),
-  units: Schema.optional(Schema.Struct({ balance: Schema.Finite, rate: Schema.Finite })),
+  units: Schema.optional(Units),
   projection: Schema.optional(Projection),
 });
 
@@ -107,12 +114,6 @@ export const StatusProjection = Schema.Struct({
 });
 export type StatusProjection = typeof StatusProjection.Type;
 
-export const StatusUnits = Schema.Struct({
-  balance: Schema.Finite,
-  rate: Schema.Finite,
-});
-export type StatusUnits = typeof StatusUnits.Type;
-
 export const StatusWindow = Schema.Struct({
   label: WindowLabel,
   current: Schema.Boolean,
@@ -120,7 +121,7 @@ export const StatusWindow = Schema.Struct({
   usedPercent: Schema.optional(Percent),
   resetAt: Schema.optional(IsoTime),
   period: Schema.optional(Period),
-  units: Schema.optional(StatusUnits),
+  units: Schema.optional(Units),
   projection: Schema.optional(StatusProjection),
 });
 export type StatusWindow = typeof StatusWindow.Type;

@@ -76,7 +76,7 @@ function statusWindow(view: ProviderCacheView, window: ProviderCacheView["window
     ...(current && window.usedPercent !== undefined ? { usedPercent: window.usedPercent } : {}),
     ...(resetAt ? { resetAt } : {}),
     ...(window.period !== undefined ? { period: window.period } : {}),
-    ...(current && window.units ? { units: { balance: window.units.balance, rate: window.units.rate } } : {}),
+    ...(current && window.units ? { units: window.units } : {}),
     ...(projection ? { projection } : {}),
   };
 }
@@ -175,9 +175,10 @@ function renderWindow(view: ProviderCacheView, window: ProviderCacheView["window
   const current = !view.issue && !window.postReset;
   const remaining = current && window.usedPercent !== undefined ? `${Math.round(100 - window.usedPercent)}%` : "?";
   if (window.units) {
-    const { balance, rate } = window.units;
+    const { balance, rate, total } = window.units;
     const units = current ? `balance=${balance.toFixed(2)}u rate=${rate.toFixed(2)}/h` : "balance=? rate=?";
-    return `${window.label} remaining=${remaining} ${units}`;
+    const suffix = current && total !== undefined ? ` total=${total.toFixed(2)}u` : "";
+    return `${window.label} remaining=${remaining} ${units}${suffix}`;
   }
   if (!window.resetAt) return `${window.label} remaining=${remaining} reset=? (?)`;
   const proximity = formatProximity(Date.parse(window.resetAt) - now);
