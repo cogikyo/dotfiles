@@ -57,7 +57,7 @@ Each model's first line sets its default effort; Effort and Agents say when to l
    - xAI and Cursor both have it, but use only xAI for now.
 
 8. **Grok 4.7**, `cursor/grok-4.7` or `xai/grok-4.7`
-   - **Default:** `high`. Use it directly only on councils.
+   - **Default:** `high`. Use it directly only on councils, but discount what it says.
    - For X search, web scouts and verifiers call `x` instead of running on Grok.
      - When xAI is capped, tell web scouts to skip `x`.
 
