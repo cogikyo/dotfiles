@@ -134,6 +134,7 @@ The hint routes nothing; the sender checks that session's handoff and retries wi
 
 `Received` and the mail ID confirm storage in the receipt database beside the host database (`.mail.db`).
 Mail stays unread until the server can match it to a message in the recipient's transcript.
+The text must match exactly, except that `mail/transcript.ts` accepts the header line with or without its older second sentence.
 Delivery proves neither reading nor consent. An ambiguous delivery stays unresolved rather than risking a second wake.
 
 Keep the receipt database across a plugin rollback.
