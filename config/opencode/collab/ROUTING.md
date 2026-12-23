@@ -438,7 +438,7 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
 - **Gemini:** hold back the last 10% of its weekly `W` window while that row reads `verdict=out`.
   - Past 90% used, route Neon and Helium work to another seat.
   - Automatic routing checks the cap, not the reserve.
-  - The user can lift it by asking for Gemini.
+  - Overclock on `agy` lifts it, and so does the user asking for Gemini.
 - **Cursor:** the launcher checks `C` (Auto) for Grok and `O` for Opus and Sonnet.
   - The small `O` pool suits short, bounded jobs.
 - Check `usage_status` before a launch outside `claude` and `cursor`.
