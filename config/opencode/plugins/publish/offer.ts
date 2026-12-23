@@ -29,7 +29,9 @@ const shapes = {
   deploy: shape("<Ship, Rocket or Package>", "<exact revision, then optional background>"),
   push: shape("Ship", `${pushLine}\n<optional background>`),
 };
-export const guidance = `Put the environment in target (one line naming environment, destination, branch or ref). Body — Post: the exact draft. Deploy: pick Ship for several changes going out together, even to production, Rocket for one change reaching production, or Package for anything else (preview, tool, library, local plugin landing). Push: always Ship, one push per effect; its first Details line is "${pushLine}", with an absolute or ~/ path, the branch name on the remote, the 40-character lowercase commit it will point to, and "force" only for a force push. Deploy and push use exactly this shape, after any required local revision preamble:\n${shape("<type>", "<exact revision or push line, then optional background>")}`;
+const forceRisk = (branch: string, remote: string) =>
+  `Force push: replaces ${branch} on ${remote} and can drop commits there`;
+export const guidance = `Put the environment in target (one line naming environment, destination, branch or ref). Body — Post: the exact draft. Deploy: pick Ship for several changes going out together, even to production, Rocket for one change reaching production, or Package for anything else (preview, tool, library, local plugin landing). Push: always Ship, one push per effect; its first Details line is "${pushLine}", with an absolute or ~/ path, the branch name on the remote, the 40-character lowercase commit it will point to, and "force" only for a force push, whose first risk is "${forceRisk("<branch>", "<remote>")}". Deploy and push use exactly this shape, after any required local revision preamble:\n${shape("<type>", "<exact revision or push line, then optional background>")}`;
 export const instructions = `Offer a local OpenCode plugin fast-forward only when ready to land on approval. Ask separately for prerequisites, unrelated or conditional effects. Use one deploy with target "${destination}" and body starting "master BASE\\nTOPIC TIP\\n" directly before the deploy body. Use full lowercase commit IDs and a local topic branch name.`;
 
 const revisionPrefix = /^master [a-f0-9]{40}\n[\w][\w./-]* [a-f0-9]{40}\n/u;
@@ -133,10 +135,9 @@ function pushSections(text: string): PushSections | string {
   if (typeof parsed === "string") return parsed;
   const push = pushed(parsed.details.split("\n", 1)[0]);
   if (typeof push === "string") return push;
-  const risks = push.force
-    ? [`Force push: replaces ${push.branch} on ${push.remote} and can drop commits there`, ...parsed.risks]
-    : parsed.risks;
-  return { ...parsed, risks, push };
+  const risk = forceRisk(push.branch, push.remote);
+  if (push.force && parsed.risks[0] !== risk) return `A force push must list this first under "Risks:": "- ${risk}".`;
+  return { ...parsed, push };
 }
 
 function legacy(text: string): Legacy {
@@ -303,12 +304,12 @@ export function note(
   { effects }: Input,
   decisions: readonly Decision[],
   formID: string,
-  landing?: { index: number; step: string },
+  given: ReadonlyMap<number, string>,
 ) {
   const lines = effects.flatMap(({ type, target, body }, index) => {
     const decision = decisions[index];
     return [
-      `${index + 1}. ${headers[type]} ${outcomes[decision.kind]}. ${landing?.index === index ? landing.step : steps[decision.kind]}`,
+      `${index + 1}. ${headers[type]} ${outcomes[decision.kind]}. ${given.get(index) ?? steps[decision.kind]}`,
       `   Target: ${JSON.stringify(target)}`,
       `   Content: ${JSON.stringify(body)}`,
       ...(decision.kind === "changes" ? [`   Request: ${JSON.stringify(decision.request)}`] : []),

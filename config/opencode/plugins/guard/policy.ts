@@ -1,23 +1,28 @@
+import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { constants } from "node:os";
 import path from "node:path";
 import { profile as agy } from "../agy/cli.ts";
-import { brain, expand, firefox, home, located, temp, tilde, within } from "./paths.ts";
+import { absent, brain, expand, firefox, home, located, temp, tilde, within } from "./paths.ts";
 import {
   argv,
   type Command,
   flags,
+  type Handoffs,
   type Launch,
   launches,
   literalLaunches,
   literalPath,
   maxDepth,
   named,
+  navigators,
   opaque,
   options,
+  quote,
   redirection,
   remote,
   respaced,
+  shells,
   type Spec,
   streamed,
   unseen,
@@ -142,7 +147,13 @@ const globals = new Set([
 ]);
 const runners = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
 const rewrites = ["--force", "--force-with-lease", "--force-if-includes", "--delete", "--mirror", "--prune"];
-const pushes = new Set(["push", "send-pack"]);
+// Words after these are text, run on another host, or are read as a command of their own.
+const quoters = new Set(["echo", "egrep", "eval", "fgrep", "grep", "print", "printf", "rg", "ssh"]);
+const modifiers = new Set(["builtin", "command", "eval", "nocorrect", "noglob", "repeat", "time"]);
+const executors: Record<string, Record<string, string>> = {
+  git: { submodule: "foreach", bisect: "run" },
+  gh: { codespace: "ssh", cs: "ssh", extension: "exec", extensions: "exec", ext: "exec" },
+};
 type PushSub = "push" | "send-pack";
 type LongOpt = { readonly name: string; readonly kind: "required" | "optional" | "boolean" };
 type PushSpec = {
@@ -268,8 +279,18 @@ const systemd: Spec = {
 const copiers = new Set(["tee", "cp", "mv", "ln", "install"]);
 const nonliteral = /[$`*?[{]|^~/u;
 const expansion = /[$`]/u;
+const globbed = /[*?[{]|^~[^/]/u;
 const entries = 20_000;
 const attended = [path.join(home, "LeadPier"), path.join(home, "trend")];
+export const plain = { path: /^\/[\w./@+-]*$/u, name: /^\w[\w./@+-]*$/u };
+const carried = new Set(
+  [
+    "v q u f 4 6 verbose quiet progress porcelain thin verify set-upstream",
+    "force force-with-lease force-if-includes ipv4 ipv6",
+  ]
+    .join(" ")
+    .split(" "),
+);
 const dangerous =
   /^(?:core\.(?:fsmonitor|hookspath|sshcommand|editor|pager|askpass|gitproxy|worktree)|.+\.command|alias\..+|uploadpack\..+|credential\..*|diff\.external|diff\..+\.textconv|filter\..+|gpg\..+|sequence\.editor|protocol\..+|include(?:if)?\..+|pager\..+|merge\..+\.driver|remote\..+\.(?:uploadpack|receivepack|proxy))$/iu;
 const harmless =
@@ -593,10 +614,23 @@ function text(file: string) {
   }
 }
 
+function stat(file: string) {
+  try {
+    return statSync(file);
+  } catch (error) {
+    if (absent(error)) return undefined;
+    throw error;
+  }
+}
+
+function shared(gitdir: string) {
+  const common = text(path.join(gitdir, "commondir"))?.trim();
+  return common ? located(path.resolve(gitdir, common)) : gitdir;
+}
+
 function contained(gitdir: string) {
   if (!within(gitdir, temp)) return false;
-  const common = text(path.join(gitdir, "commondir"))?.trim();
-  const base = common ? located(path.resolve(gitdir, common)) : gitdir;
+  const base = shared(gitdir);
   if (!within(base, temp)) return false;
   const budget = { left: entries };
   if (![...new Set([gitdir, base])].every((dir) => unlinked(dir, budget))) return false;
@@ -622,25 +656,26 @@ function unlinked(dir: string, budget: { left: number }): boolean {
   });
 }
 
+function repository(real: string) {
+  for (let at = real; ; at = path.dirname(at)) {
+    const link = stat(at)?.isFile() ? at : path.join(at, ".git");
+    const info = stat(link);
+    if (info?.isDirectory()) return located(link);
+    if (info) {
+      const pointer = /^gitdir: (.+)$/mu.exec(text(link) ?? "")?.[1].trim();
+      return located(pointer === undefined ? link : path.resolve(path.dirname(link), pointer));
+    }
+    const beside = (name: string) => stat(path.join(at, name));
+    if (beside("HEAD") && (beside("objects") ?? beside("commondir"))) return at;
+    if (at === "/") return undefined;
+  }
+}
+
 function scratch(dir: string) {
   const real = located(dir);
   if (!within(real, temp)) return false;
-  for (let at = real; within(at, temp); at = path.dirname(at)) {
-    const link = path.join(at, ".git");
-    const info = statSync(link, { throwIfNoEntry: false });
-    if (info?.isDirectory()) return contained(located(link));
-    if (info) {
-      const pointer = /^gitdir: (.+)$/mu.exec(text(located(link)) ?? "")?.[1].trim();
-      return pointer !== undefined && contained(located(path.resolve(at, pointer)));
-    }
-    if (
-      statSync(path.join(at, "HEAD"), { throwIfNoEntry: false }) &&
-      statSync(path.join(at, "objects"), { throwIfNoEntry: false })
-    ) {
-      return contained(at);
-    }
-  }
-  return true;
+  const repo = repository(real);
+  return repo === undefined || contained(repo);
 }
 
 type Invocation = { args: string[]; cwd: string | undefined; local: boolean };
@@ -715,6 +750,20 @@ function tampers({ command: [name, ...args] }: Launch) {
   const { operands } = parts(rest, ["-f", "--file", "--blob", "--type", "--default", "--comment"]);
   const key = operands[0] === "set" || operands[0] === "unset" ? operands[1] : operands[0];
   return !harmless.test(key ?? "");
+}
+
+function inert([name, ...args]: readonly string[]) {
+  if (!Object.hasOwn(executors, name)) return false;
+  const [sub = "", ...rest] = name === "git" ? args.slice(locate(args, undefined).at) : args;
+  return !rest.includes(executors[name][sub]);
+}
+
+function strays({ command }: Launch) {
+  const words = argv(command);
+  const [name, ...args] = words;
+  if (quoters.has(name) || inert(words)) return false;
+  const lead = args.findIndex((word) => !/^[-\d$]/u.test(word) && !modifiers.has(word));
+  return args.some((word, at) => navigators.has(word) && (at === lead || args[at - 1] === "{"));
 }
 
 function option(args: string[], { long, short = "" }: Program) {
@@ -887,47 +936,104 @@ function rewrite(sub: string, args: string[]) {
   return spec && `\`git ${sub}\` with the refspec \`${spec}\` rewrites or deletes remote history`;
 }
 
-function push({ args, cwd, head, remote }: Reading) {
-  const { at, places } = locate(args, cwd);
-  const sub = args[at];
-  if (sub === undefined || !pushes.has(sub)) return undefined;
-  const forced = rewrite(sub, args.slice(at + 1));
-  if (forced || !head) return forced;
-  if (remote) return `\`git ${sub}\` runs on another host, where the guard cannot see the repo`;
-  for (const place of places) {
+function untagged(repo: string, names: string[]) {
+  const tags = names.map((name) => name.replace(/^refs\/tags\//u, ""));
+  const { status, stdout } = spawnSync("git", [`--git-dir=${repo}`, "tag", "--list", "--", ...tags], {
+    encoding: "utf8",
+    timeout: 3000,
+  });
+  return status === 0 && !stdout.trim();
+}
+
+function branched(refs: string[], repo: string | undefined) {
+  const names: string[] = [];
+  for (const ref of refs) {
+    const [, src, dst = src] = /^\+?([^:]+)(?::([^:]+))?$/u.exec(ref) ?? [];
+    const branch = dst?.replace(/^refs\/heads\//u, "");
+    if (!branch || !plain.name.test(branch) || branch.startsWith("refs/")) return false;
+    if (branch === dst) names.push(src, dst);
+  }
+  return names.length === 0 || repo === undefined || untagged(repo, names);
+}
+
+type Work = { place: string; root: string; repo: string | undefined };
+
+function carded(sub: PushSub, rest: string[], { place, repo }: Work) {
+  const parsed = parsePush(sub, rest);
+  if ("problem" in parsed) return false;
+  const [dest = "", ...refs] = parsed.operands;
+  return (
+    plain.path.test(place) &&
+    plain.name.test(dest) &&
+    parsed.switches.every((flag) => carried.has(flag) || (flag.startsWith("no-") && flag !== "no-verify")) &&
+    refs.length > 0 &&
+    !refs.includes("tag") &&
+    branched(refs, repo)
+  );
+}
+
+function workplace({ args, cwd }: Reading): Work | undefined {
+  for (const place of locate(args, cwd).places) {
     if (place === undefined) continue;
     const real = located(place);
-    const root = attended.find((dir) => within(real, located(dir)));
-    if (root) return `\`git ${sub}\` from ${place} needs approval for repos under ${root}`;
+    const repo = repository(real);
+    const spots = repo === undefined ? [real] : [real, repo, shared(repo)];
+    const root = attended.find((dir) => spots.some((spot) => within(spot, located(dir))));
+    if (root) return { place, root, repo };
   }
   return undefined;
 }
 
-function unclear({ args, cwd, local, head, hidden, remote }: Reading) {
-  const { at, places, configs } = locate(args, cwd);
+function pushing({ args }: { args: string[] }): { sub: PushSub; rest: string[] } | undefined {
+  const { at } = locate(args, undefined);
   const sub = args[at];
-  if (remote || !head || sub === undefined || !pushes.has(sub)) return undefined;
-  if (hidden)
+  return sub === "push" || sub === "send-pack" ? { sub, rest: args.slice(at + 1) } : undefined;
+}
+
+function headPush(call: Reading) {
+  return call.head ? pushing(call) : undefined;
+}
+
+type Hold = { reason: string; card?: true };
+
+function push(call: Reading): Hold | undefined {
+  const target = pushing(call);
+  if (!target) return undefined;
+  const { sub, rest } = target;
+  const forced = rewrite(sub, rest);
+  const held = forced ? { reason: forced } : undefined;
+  if (!call.head && !call.hidden) return held;
+  if (call.remote)
+    return held ?? { reason: `\`git ${sub}\` runs on another host, where the guard cannot see the repo` };
+  const work = workplace(call);
+  if (!work) return held;
+  if (carded(sub, rest, work))
+    return {
+      card: true,
+      reason: `\`git ${sub}\` from ${work.place} needs the user's approval on a card; offer each branch as a \`push\` effect with the \`publish\` tool, then run the exact command its approval gives you, alone and unchanged`,
+    };
+  return held ?? { reason: `\`git ${sub}\` from ${work.place} needs approval for repos under ${work.root}` };
+}
+
+function unclear(call: Reading) {
+  const target = pushing(call);
+  if (call.remote || !target) return undefined;
+  const { sub } = target;
+  if (call.hidden)
     return `\`git ${sub}\` sits behind a wrapper, redirect, or helper path the guard does not parse; run it as plain \`git ${sub}\``;
+  if (!call.head) return undefined;
+  const { places, written, configs } = locate(call.args, call.cwd);
   if (configs.length > 0)
     return `\`git ${sub}\` with \`-c\` or \`--config-env\` can change what it pushes; run it without them`;
-  if (!local || places.includes(undefined))
+  if (!call.local || places.includes(undefined) || written.some((word) => globbed.test(word)))
     return `the guard cannot tell which repo \`git ${sub}\` runs in; run it on its own with \`workdir\` set to the repo, no \`GIT_*\` names, and no \`~\` or \`$\` in redirects`;
   return undefined;
 }
 
-function expanded({ args, head }: Reading) {
-  const { at, written } = locate(args, undefined);
-  const sub = args[at];
-  if (!head || sub === undefined || !pushes.has(sub)) return [];
-  return [...written, ...args.slice(at + 1)].filter((word) => expansion.test(word));
-}
-
-function headPush({ args, head }: Reading): { sub: PushSub; rest: string[] } | undefined {
-  if (!head) return undefined;
-  const { at } = locate(args, undefined);
-  const sub = args[at];
-  return sub === "push" || sub === "send-pack" ? { sub, rest: args.slice(at + 1) } : undefined;
+function expanded(call: Reading) {
+  const target = headPush(call);
+  if (!target) return [];
+  return [...locate(call.args, undefined).written, ...target.rest].filter((word) => expansion.test(word));
 }
 
 function resolveLong(sub: PushSub, raw: string) {
@@ -967,6 +1073,7 @@ function parseShort(sub: PushSub, arg: string) {
 
 function parsePush(sub: PushSub, rest: string[]) {
   const operands: string[] = [];
+  const switches: string[] = [];
   let repo = false;
   let tags = false;
   for (let at = 0; at < rest.length; at++) {
@@ -983,6 +1090,7 @@ function parsePush(sub: PushSub, rest: string[]) {
       const long = parseLong(sub, arg, rest[at + 1]);
       if ("problem" in long) return { problem: long.problem };
       if (long.consumesNext) at++;
+      switches.push(long.name);
       if (long.name === "repo") repo = Boolean(long.value);
       else if (long.name === "no-repo") repo = false;
       else if (long.name === "tags") tags = true;
@@ -991,11 +1099,12 @@ function parsePush(sub: PushSub, rest: string[]) {
     }
     const short = parseShort(sub, arg);
     if (!short) return { problem: `unrecognized option \`${arg}\` on \`git ${sub}\`` };
+    switches.push(...arg.slice(1).split(""));
     if (short.consumesNext && ++at >= rest.length) {
       return { problem: `option \`${arg}\` on \`git ${sub}\` requires a value` };
     }
   }
-  return { repo, tags, operands };
+  return { repo, tags, operands, switches };
 }
 
 function explicitPush(reading: Reading) {
@@ -1061,15 +1170,15 @@ function worktreeAdd(call: Reading): WorktreeAdd | undefined {
   return path.basename(path.dirname(dir)) === ".worktrees" ? { branch, dir } : undefined;
 }
 
-function readings(launched: Launch[], local: boolean) {
+function readings(launched: Launch[], local: boolean, handoffs: Handoffs = false) {
   const calls: Reading[] = [];
   const removals: Launch[] = [];
-  for (const { command, dir } of launched) {
+  for (const { command, dir, words: whole } of launched) {
     const scripts = remote(command);
     if (scripts.length > 0) {
       for (const script of scripts)
         calls.push(
-          ...readings(launches(script, undefined, {}, false), false).calls.map((call) => ({
+          ...readings(launches(script, undefined, {}, handoffs), false, handoffs).calls.map((call) => ({
             ...call,
             remote: true as const,
           })),
@@ -1083,20 +1192,39 @@ function readings(launched: Launch[], local: boolean) {
         base,
       } of segments(args, dir))
         if (head !== undefined)
-          calls.push(...readings([{ command: [path.basename(head), ...tail], dir: base }], local).calls);
+          calls.push(...readings([{ command: [path.basename(head), ...tail], dir: base }], local, handoffs).calls);
       continue;
     }
     const words = argv(command);
     const subs = new Set<number>();
+    let handed = false;
+    const data = inert(words);
+    const covered = ({ command: inner, words: from }: Launch, at: number) => {
+      const { length } = argv(inner);
+      return from === whole && length < words.length && length >= words.length - at;
+    };
+    const buried = (at: number) =>
+      !data &&
+      at > Math.max(0, ...subs) &&
+      !words.slice(0, at).some((word) => quoters.has(word)) &&
+      !launched.some((other) => covered(other, at));
     words.forEach((word, at) => {
       const base = path.basename(word);
+      if (!handed && (base === "ssh" || base === "eval" || shells.has(base)) && buried(at)) {
+        handed = true;
+        const script = words.slice(at).map(quote).join(" ");
+        for (const call of readings(launches(script, undefined, {}, "unseen"), false, "unseen").calls)
+          if (pushing(call) && (call.head || call.hidden)) calls.push({ ...call, head: false, hidden: true });
+      }
       const helper = /^git-([\w-]+)$/u.exec(base)?.[1];
       if (base === "git" || helper) {
         const rest = helper ? [helper, ...words.slice(at + 1)] : words.slice(at + 1);
         const sub = locate(rest, undefined).at;
-        if (!helper) subs.add(at + 1 + sub);
         const seen = at === 0 && name === "git" ? args[locate(args, undefined).at] : undefined;
-        calls.push({ args: rest, cwd: dir, local, head: at === 0, hidden: at === 0 && rest[sub] !== seen });
+        const runs = !helper || word.includes("/git-core/");
+        const hidden = at === 0 ? rest[sub] !== seen : runs && pushing({ args: rest }) !== undefined && buried(at);
+        if (!helper) subs.add(at + 1 + sub);
+        calls.push({ args: rest, cwd: dir, local, head: at === 0, hidden });
       } else if (base === "find") {
         removals.push({ command: ["find", ...words.slice(at + 1)], dir });
       } else if (base === "rm" && !subs.has(at) && !swept(words, at) && !exempt(words, at))
@@ -1128,6 +1256,12 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   const primary = readings(launched, trust);
   const respace = readings(spaced, trust);
   const calls = [...primary.calls, ...respace.calls];
+  const searches = [primary, respace].map(({ calls }) =>
+    owner ? calls.map((call) => (call.head ? call : { ...call, hidden: false })) : calls,
+  );
+  if (owner)
+    for (const read of [launches, respaced])
+      searches.push(readings(read(source, workdir, {}, "unseen"), trust && !launched.some(strays), "unseen").calls);
   const removals = [...primary.removals, ...respace.removals];
   const found = new Set<string>();
   if (commands.some((command) => command[0] === "systemd-run" && !collected(command))) {
@@ -1212,15 +1346,18 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
     if (typeof result === "string") found.add(result);
     else if (result) merges.push(result);
   }
-  for (const problem of calls.map((call) =>
-    owner ? unclear(call) : call.head ? (git(call) ?? unclear(call)) : push(call),
-  ))
+  const pushes = searches.flat();
+  let ask: string | undefined;
+  for (const call of pushes) {
+    const hold = push(call);
+    ask ??= hold?.reason;
+    const problem =
+      (!owner && call.head && git(call)) || unclear(call) || ((owner ? hold?.card : !call.head) && hold?.reason);
     if (problem) found.add(problem);
-  if (primary.calls.filter(headPush).length > 1 || respace.calls.filter(headPush).length > 1) {
-    found.add("push one repository per command");
   }
-  for (const problem of calls.map(explicitPush)) if (problem) found.add(problem);
-  const expansions = [...new Set(calls.flatMap(expanded))];
+  if (searches.some((search) => search.filter(headPush).length > 1)) found.add("push one repository per command");
+  for (const problem of pushes.map(explicitPush)) if (problem) found.add(problem);
+  const expansions = [...new Set(pushes.flatMap(expanded))];
   if (expansions.length > 0) {
     found.add(
       `the \`git push\` repo path or argument ${expansions.map((word) => `\`${word}\``).join(", ")} is expanded at run time; write it literally, or through a variable assigned earlier in the command, so the guard can check the push`,
@@ -1231,7 +1368,7 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
     problems: [...found],
     merges,
     worktrees,
-    push: found.size > 0 ? undefined : calls.map(push).find(Boolean),
+    push: found.size > 0 ? undefined : ask,
     commits: calls
       .filter(({ head, args: words }) => head && words[locate(words, undefined).at] === "commit")
       .map(({ cwd }) => cwd),

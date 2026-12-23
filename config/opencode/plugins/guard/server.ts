@@ -8,6 +8,7 @@ import { creation, trackable } from "../done/worktree.ts";
 import { check, fetchPublic, formats, type Request } from "./fetch.ts";
 import { screen, temp } from "./paths.ts";
 import { publicWeb, redeemReason, redeemRequest, type WorktreeAdd } from "./policy.ts";
+import { claim, settle } from "./push.ts";
 import { finished, guard } from "./release.ts";
 import { review, text } from "./review.ts";
 
@@ -251,6 +252,9 @@ export default Plugin.define({
       yield* ctx.tool.hook("execute.before", (event) =>
         Effect.gen(function* () {
           const owner = yield* session(event.sessionID);
+          const claimed = claim(event);
+          if (claimed?.problem) return yield* new Tool.Error({ message: claimed.problem });
+          if (claimed) return;
           const result = yield* Effect.promise(() =>
             review({
               tool: event.tool,
@@ -321,6 +325,7 @@ export default Plugin.define({
           if (event.tool !== "shell") return;
           pushes.delete(`${event.sessionID} ${event.messageID} ${event.id}`);
           finished(event);
+          settle(event);
         }),
       );
     }),

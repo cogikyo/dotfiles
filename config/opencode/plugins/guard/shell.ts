@@ -8,15 +8,17 @@ export type Launch = {
   dirs?: ReadonlySet<string>;
   env?: readonly string[];
   guess?: Guess;
+  words?: readonly string[]; // the simple command this came from, shared by its wrapper and target
 };
 type Guess = { wrapper: string; flag: string };
 type Start = { at: number; guess?: Guess };
 
+export type Handoffs = boolean | "unseen";
 type Context = {
   depth: number;
   resolve: boolean;
   known: Record<string, string>;
-  handoffs: boolean;
+  handoffs: Handoffs;
   paths?: { base: string; dirs: Set<string> };
 };
 type Scope = Context & {
@@ -80,10 +82,10 @@ const openers = new Set(["{", "if", "while", "until", "for", "select", "case"]);
 const closers = new Set(["}", "fi", "done", "esac"]);
 const reference = /\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*)(?![\w[:({]))/uy;
 const literal = /^(?!~)[^$`]*$/u;
-const navigators = new Set(["cd", "chdir", "pushd", "popd"]);
+export const navigators = new Set(["cd", "chdir", "pushd", "popd"]);
 const resets = new Set([...navigators, "eval", "source", "."]);
 const breaks = new Set([";", "\n", "&", "||", "(", ")"]);
-const shells = new Set(["bash", "dash", "ksh", "sh", "zsh"]);
+export const shells = new Set(["bash", "dash", "ksh", "sh", "zsh"]);
 const devices = /^(?:-|\/(?:dev|proc)\/.*)$/u;
 const outputs = /^(?:\d+|\{[A-Za-z_]\w*\})?(?:>&|&>>?|>>?\|?)/u;
 const tracers = new Set(["strace", "ltrace"]);
@@ -112,7 +114,12 @@ const wrappers: Record<string, number> = {
   env: 0,
 };
 
-export function launches(source: string, dir?: string, known: Record<string, string> = {}, handoffs = true): Launch[] {
+export function launches(
+  source: string,
+  dir?: string,
+  known: Record<string, string> = {},
+  handoffs: Handoffs = true,
+): Launch[] {
   const blind = walk(source, dir, { depth: 0, resolve: false, known, handoffs });
   if (!source.includes("$") || !steady(source, blind)) return blind;
   return walk(source, dir, { depth: 0, resolve: true, known, handoffs });
@@ -261,7 +268,7 @@ export function remote([name, ...args]: Command) {
   return reach(args, 0, 1).heads.map((at) => args.slice(at).join(" "));
 }
 
-export function respaced(source: string, dir?: string, known: Record<string, string> = {}, handoffs = true) {
+export function respaced(source: string, dir?: string, known: Record<string, string> = {}, handoffs: Handoffs = true) {
   const spaced = source.replace(glued, " ");
   return spaced === source ? [] : launches(spaced, dir, known, handoffs);
 }
@@ -367,6 +374,7 @@ function peel(words: string[], scope: Scope, from: Start[] = [{ at: 0 }]) {
     launched.push({
       command,
       dir,
+      words,
       ...(scope.paths ? { dirs: scope.paths.dirs } : {}),
       ...(env.length ? { env } : {}),
       ...(guess ? { guess } : {}),
@@ -445,11 +453,16 @@ function nested(words: string[], index: number, scope: Scope, covered = new Set<
     if (!shells.has(path.basename(inner ?? "")))
       return invokes(words, start + at + 1, end < 0 ? words.length : start + end) ? [{ command: unseen, dir }] : [];
     const { next, script } = interpreter(words, start + at + 2);
-    if (script && args[end] === ";" && words[next]?.includes("{}")) return [{ command: unseen, dir }];
+    if (script && args[end] === ";" && words[next]?.includes("{}"))
+      return [{ command: unseen, dir }, ...unplaced(words[next], scope)];
     const launched: Launch[] = [];
     unwrap(words.slice(0, end < 0 ? undefined : start + end), start + at + 1, { ...scope, dir }, launched);
     return launched;
   });
+}
+
+function unplaced(script: string | undefined, scope: Scope): Launch[] {
+  return scope.handoffs === "unseen" && script !== undefined ? walk(script, undefined, scope) : [];
 }
 
 function runner(words: string[], index: number, scope: Scope, shell: boolean): Launch[] {
@@ -478,11 +491,13 @@ function watch(words: string[], start: number, scope: Scope): Launch[] {
   const kept = starts("watch", words, start, heads);
   for (const head of kept) {
     if (execs.some((at) => at < head.at)) launched.push(...peel(words, { ...scope, literal: true }, [head]).launched);
-    if ([...scope.dynamic].some((index) => index >= head.at)) {
-      launched.push(...blind);
+    const dynamic = [...scope.dynamic].some((index) => index >= head.at);
+    const script = words.slice(head.at).join(" ");
+    if (dynamic) {
+      launched.push(...blind, ...unplaced(script, scope));
       continue;
     }
-    const body = walk(words.slice(head.at).join(" "), scope.dir, scope);
+    const body = walk(script, scope.dir, scope);
     const name = path.basename(words[head.at]);
     for (const launch of body) if (head.guess && launch.command[0] === name) launch.guess = head.guess;
     launched.push(...body);
@@ -493,12 +508,13 @@ function watch(words: string[], start: number, scope: Scope): Launch[] {
 function flock(words: string[], start: number, scope: Scope): Launch[] {
   const blind = [{ command: unseen, dir: scope.dir }];
   const stop = words.indexOf("--", start);
-  if ([...scope.dynamic].some((index) => index >= start && (stop < 0 || index < stop))) return blind;
+  const dynamic = [...scope.dynamic].some((index) => index >= start && (stop < 0 || index < stop));
   const locks = reach(words, start, 1);
   const chains = locks.heads.map((lock) => reach(words, lock));
   const end = Math.max(locks.end, ...chains.map((chain) => chain.end));
   const scripts = scan(words, start, end).filter((option) => named(option, ["c", "command"]));
-  if (scripts.some(({ value, at }) => value === undefined || scope.dynamic.has(at))) return blind;
+  if (dynamic || scripts.some(({ value, at }) => value === undefined || scope.dynamic.has(at)))
+    return [...blind, ...scripts.flatMap(({ value }) => unplaced(value, scope))];
   const heads = [...new Set(chains.flatMap((chain) => chain.heads))];
   return [
     ...scripts.flatMap(({ value = "" }) => walk(value, scope.dir, scope)),
@@ -577,14 +593,15 @@ function unwrap(words: string[], index: number, scope: Scope, launched: Launch[]
     const { next, script, stdin: reads, noexec, unknown } = interpreter(words, start);
     if (unknown) {
       launched.push({ command: unseen, dir: scope.dir });
-      return [];
+      if (scope.handoffs !== "unseen") return [];
+      scope = { ...scope, dir: undefined };
     }
     if (noexec) return [];
     if (script) {
       const body = words[next];
       launched.push(
         ...(body === undefined || (scope.literal && scope.dynamic.has(next))
-          ? [{ command: unseen, dir: scope.dir }]
+          ? [{ command: unseen, dir: scope.dir }, ...unplaced(body, scope)]
           : walk(body, scope.dir, scope)),
       );
       return [];

@@ -52,8 +52,11 @@ const env = {
   GIT_NO_LAZY_FETCH: "1",
 };
 
+export const exec = (signal: AbortSignal, ...args: string[]) =>
+  run("git", args, { cwd: root, signal, timeout: 3000, env });
+
 async function git(signal: AbortSignal, ...args: string[]) {
-  const { stdout, stderr } = await run("git", args, { cwd: root, signal, timeout: 3000, env });
+  const { stdout, stderr } = await exec(signal, ...args);
   if (stderr) throw new Error("Git reported a warning");
   return stdout;
 }
@@ -112,7 +115,10 @@ export function preflight({ base, tip }: Candidate) {
   }).pipe(Effect.orElseSucceed(() => "Cannot verify this local plugin fast-forward."));
 }
 
-type Completion = Call & { input: unknown } & ({ status: "completed"; result: Tool.Result } | { status: "error" });
+export type Completion = Call & { input: unknown } & (
+    | { status: "completed"; result: Tool.Result }
+    | { status: "error" }
+  );
 
 export function status(meta: Tool.Result["metadata"]): Result {
   if (meta?.signal || meta?.timeout || meta?.killed) return "failed";

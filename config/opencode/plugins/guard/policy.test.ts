@@ -77,9 +77,6 @@ const held: [string, string, string][] = [
   ["git push --end-of-options origin +HEAD:main", repo, "rewrites or deletes"],
   ["git push origin :old-branch", repo, "rewrites or deletes"],
   ["git send-pack --force origin main", repo, "rewrites or deletes"],
-  ["git push origin main", leadPier, `under ${leadPier}`],
-  ["git push origin main", path.join(trend, "offer-engine/api"), `under ${trend}`],
-  [`git -C ${path.join(trend, "pfm/api")} send-pack origin main`, repo, `under ${trend}`],
 ];
 
 const returned: [string, string, string][] = [
@@ -87,6 +84,9 @@ const returned: [string, string, string][] = [
   ["git -c user.name=test push origin main", repo, "`-c` or `--config-env`"],
   ["git >/dev/null push origin main", repo, "behind a wrapper, redirect, or helper path"],
   ["/usr/lib/git-core/git-push origin main", repo, "behind a wrapper, redirect, or helper path"],
+  ["git push origin main", leadPier, "approval on a card"],
+  ["git push origin main", path.join(trend, "offer-engine/api"), "approval on a card"],
+  [`git -C ${path.join(trend, "pfm/api")} send-pack origin main`, repo, "approval on a card"],
 ];
 
 const benign = ["echo git push origin", "printf '%s\\n' git push origin"];
@@ -190,7 +190,7 @@ describe("git push policy", () => {
     }
   });
 
-  test("returns pushes it cannot read to collab instead of asking", () => {
+  test("returns unreadable and card-only pushes to collab instead of asking", () => {
     for (const [command, dir, pattern] of returned) {
       const result = inspect(command, "collab", dir);
       expect(result.problems.join("\n"), command).toContain(pattern);

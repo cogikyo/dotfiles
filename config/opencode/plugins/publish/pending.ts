@@ -3,6 +3,7 @@ import type { Plugin } from "@opencode/plugin/effect";
 import type { Form } from "@opencode/schema/form";
 import type { Tool } from "@opencode/schema/tool";
 import { Deferred, Effect, type Scope } from "effect";
+import type { Prepared } from "../guard/push.ts";
 import { type approve, withdraw } from "../guard/release.ts";
 import type { ledger } from "./ledger.ts";
 import type { candidate, Input } from "./offer.ts";
@@ -22,6 +23,7 @@ export type Entry = {
   context: Tool.Context;
   input: Input;
   local?: ReturnType<typeof candidate>;
+  pushes?: readonly (Prepared | undefined)[];
   busy: number;
   sequence: number;
   startedAt: number;

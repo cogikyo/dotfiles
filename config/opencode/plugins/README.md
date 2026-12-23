@@ -416,6 +416,7 @@ The note restates each decision with its exact target and content, and resumes t
 Its `metadata.decisions` lists `approved`, `hold` or `changes` per effect for the [Ask check](#question).
 The server finishes every wait before its last check of the offer, then claims it and sends the note, so input that arrives meanwhile cancels the decision.
 An approval covers that exact effect once; changes need a fresh offer, and the plugin runs no remote action.
+For an approved push, the note also gives the [one command to run](#approved-pushes).
 
 ### Deploy and push bodies
 
@@ -458,10 +459,15 @@ The first Details line of a push names the exact push, and each effect holds one
 ```
 
 - Single spaces separate the fields, and no field contains whitespace.
-- The **repo path** is absolute or starts with `~/`.
-- The **branch** is its name on the remote, and the **commit** is what it will point to.
-  - The commit is 40 lowercase hex characters.
-- The word `force` marks a force push, which always adds its own first risk, even under `Risks: none known`.
+  - The first three use only letters, digits and `_ . / @ + -`, because they go into a shell command.
+  - The remote and branch start with a letter, digit or `_`.
+- The **repo path** is absolute or starts with `~/`, and points into a Git repo.
+- The **remote** is one of that repo's named remotes.
+- The **branch** is its name on the remote, without `refs/heads/`.
+- The **commit** is what the branch will point to, as 40 lowercase hex characters, and exists in that repo.
+- The word `force` marks a force push.
+  - Its first risk must be `Force push: replaces <branch> on <remote> and can drop commits there`.
+  - It needs the branch's remote-tracking ref, which names the commit it replaces.
 
 `sections` in `publish/offer.ts` is the only parser for this shape, and `pushBrief` adds the push as typed `{ repo, remote, branch, commit, force }`.
 The tool's `Offer` schema uses it to refuse a wrong body before anything is queued, and the error names what is wrong in the first bad section and shows the shape.
@@ -469,6 +475,35 @@ Stored requests decode with the looser `Input` schema, so older ones stay readab
 `pushBrief` returns nothing for an older push, so the terminal shows its text unchanged.
 
 The terminal shows the type, name, context, target, Steps and Risks, and `d` opens Details with the push line or any local revision lines.
+
+### Approved pushes
+
+Before `publish` queues a push, `prepare` in `guard/push.ts` checks its [push line](#deploy-and-push-bodies) against the local repo without contacting the remote.
+If a check fails, the call returns the reason, in Git's own words when Git failed, and no form opens.
+A push can be offered only from a local session, and a form can't list two pushes to the same branch of one remote.
+
+Once approved, the note gives the agent one command, with the bracketed part only for a force push:
+
+```text
+git -C <repo> push [--force-with-lease=refs/heads/<branch>:<old commit>] <remote> <commit>:refs/heads/<branch>
+```
+
+The repo path is the real top level of the checkout, or the Git directory when there is no working tree, so swapping a symlink or subdirectory after approval can't change which repo is pushed.
+The old commit is read when the push is offered, so Git rejects the force push if the remote branch has moved by the time it runs.
+
+In any repo, [Guard](#guard) allows that exact command without a prompt, only for `collab`, in the session that offered it and outside Code Mode.
+Guard returns a call that sets `workdir`, `background` or `persistent`, or a `timeout` that isn't a safe non-negative integer, and keeps the approval.
+One call at a time can use the approval:
+
+- If Git exits with 1–128, the push failed and the same command can run again.
+- Success spends the approval, and so does an unknown result, such as an interrupt, a timeout or a move to the background.
+- Offering another push to the same branch ends the earlier approval, whatever the new answer is.
+  - It counts as the same branch from any worktree or subdirectory of the repo, with any commit, forced or not.
+- An approval also ends if its note can't be delivered.
+- An unused approval expires after 24 hours.
+
+Approvals live in the server's memory, so they survive a plugin reload but not a restart.
+Gemini's `run_command` can't use them because guard checks it in another process, so a Gemini Collab runs the command with `mcp_opencode_shell`.
 
 ## Compact
 
@@ -1066,12 +1101,22 @@ The parser inspects nested arithmetic, including command substitutions and base 
 It also walks literal script bodies passed through `flock`, `watch` (even with a later `-x`), and `strace`/`ltrace -o '|cmd'`, and always unwraps `unshare` and `uv run`, denying unknown or chroot starts it cannot see.
 Unrecoverable script handoffs (including `xargs -I` with a shell body and `find -exec sh -c '…{}…'`), active `trap` bodies, and `parallel` are rejected for every agent except `collab`.
 The guard rejects `git push` and `git send-pack` calls whose repo paths (`-C`, `--git-dir`, or `--work-tree`) or arguments expand at run time; write them literally or through variables assigned earlier in the command.
-For `collab`, pushes and `send-pack` ask for approval only under `~/LeadPier` or `~/trend`, over `ssh`, or for forced or destructive forms.
-It returns a push to the agent with the fix, without asking, when it cannot tell the local repo, when redirects (including named fds like `{x}>`) or a `git-core` helper path hide it, or with `-c` or `--config-env`; other pushes pass this guard.
+An [approved push](#approved-pushes) skips the checks in this section.
+For `collab`, guard refuses any other branch push or `send-pack` from a repo under `~/LeadPier` or `~/trend`, forced ones included, and tells the agent to offer it with `publish`.
+A repo counts as under them when its working tree, Git directory or common directory is, so a linked worktree elsewhere is covered too.
+Pushes there that the form can't express still raise OpenCode's own prompt, such as branch deletes, tags, `--atomic`, `--no-verify`, `--push-option`, a URL as the remote or a name with other characters.
+A bare name counts as a tag when `git tag --list` finds it in the repo, or when that lookup fails.
+Pushes over `ssh`, and forced or destructive pushes in other repos, raise that prompt too.
+In any repo, guard returns a push that sits behind a command it can't read through, such as `noglob git push …`, and asks the agent to run it plainly; it allows the words after `echo`, `rg` and similar text commands.
+It also allows the operands of `git` and `gh`, except after subcommands that run them, such as `git submodule foreach` and `git bisect run`.
+For `collab`, only the push checks read the bodies of `watch` and `flock`, and other scripts that every other agent is refused, such as `find -exec sh -c '…{}…'` and `zsh --norcs -c`.
+Where that script's directory is unknown, any push in it is returned.
+These checks don't cover `trap`, `script -c`, `parallel` or scripting runtimes.
+It returns a push to the agent with the fix, without asking, when it cannot tell the local repo (including a glob or `~user` in its path, or a `cd` behind another command), when redirects (including named fds like `{x}>`) or a `git-core` helper path hide it, or with `-c` or `--config-env`; other pushes pass this guard.
 For every agent, it denies more than one `git push` or `git send-pack` per command, and any push that does not name both a remote and a branch or refspec.
 On `push`, `--tags` counts as the refspec, and `--repo` names the remote only when no positional operand follows, as in Git.
 The push parser walks each subcommand's Git option table in one pass, accepting unique long-option prefixes, `--no-` forms, `--`, and `--end-of-options`, and denies unknown, ambiguous, or valueless options instead of guessing.
-These denials add to the `collab` ask holds above, which still apply to pushes that pass them.
+These denials add to the `collab` refusals and prompts above, which still apply to pushes that pass them.
 For all agents, including `collab`, it denies Git options that run a program (such as `--upload-pack`, `--receive-pack`, `--exec`, or `rebase -x`, and their abbreviations) and dangerous `git -c`, `--config`, and `--config-env` settings (including short clusters like `-4c` and abbreviations like `--conf=`).
 For all agents, it denies `git pull`, `git rebase -r` (`--rebase-merges`), and `git merge` except a bare `--abort` or `--quit`, or `--ff-only` with one commit and only non-merging display or verification flags.
 These checks cover Git in command position, including `sh -c`, `env`, and `git-core` helpers, not words such as `origin/git-merge`.

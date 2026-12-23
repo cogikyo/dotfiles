@@ -71,7 +71,7 @@ const fixed = [
 const system = ["/proc", "/sys", "/dev"];
 const maxLinks = 40;
 
-function absent(error: unknown) {
+export function absent(error: unknown) {
   const code = (error as NodeJS.ErrnoException).code;
   return code === "ENOENT" || code === "ENOTDIR";
 }

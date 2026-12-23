@@ -5,6 +5,7 @@ import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Deferred, Effect, Exit, Option, Schema, Scope, Stream } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { ineligible } from "../done/state.ts";
+import { approve, end, prepare } from "../guard/push.ts";
 import { candidates, preflight, stale, turn } from "../guard/release.ts";
 import { atCall, follows, sequence } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
@@ -12,7 +13,18 @@ import { answer, close } from "./answer.ts";
 import { registration, strict, valid } from "./history.ts";
 import { approved, conclude, drift, grantFor, revoke, untilSpent } from "./landing.ts";
 import { interrupted, ledger } from "./ledger.ts";
-import { candidate, decide, form, guidance, Input, instructions, note, Offer } from "./offer.ts";
+import {
+  candidate,
+  decide,
+  type Decision,
+  form,
+  guidance,
+  Input,
+  instructions,
+  note,
+  Offer,
+  pushBrief,
+} from "./offer.ts";
 import { current, type Entry, invalidate, offers, registerOffer, release, reply, type Run } from "./pending.ts";
 import { api } from "./rpc.ts";
 
@@ -24,7 +36,7 @@ const description = [
   "Ask the user to approve a push, deploy or post that needs their yes, such as a sensitive-repo push, a preview or production deploy, or an issue or PR comment.",
   "Give each effect's exact target and content; the user approves, holds or asks for changes to each one separately.",
   "Call it alone and end the turn. Approval covers that exact effect once; any change needs a new call.",
-  "It runs nothing itself.",
+  "It runs nothing itself; an approved push comes back as one exact command for you to run.",
   instructions,
   guidance,
 ].join(" ");
@@ -100,6 +112,15 @@ const watch = (run: Run) =>
       Effect.forkScoped({ startImmediately: true }),
     );
 
+function grantPushes({ pushes, context }: Entry, decisions: Decision[]) {
+  const given = new Map<number, string>();
+  for (const [index, { kind }] of decisions.entries()) {
+    const push = pushes?.[index];
+    if (push && kind === "approved") given.set(index, approve(context.sessionID, push));
+  }
+  return given;
+}
+
 const settle = Effect.fn("publish.settle")(function* (run: Run, entry: Entry, info: Form.Info, adopted: boolean) {
   const { ctx, records } = run;
   const { sessionID, id: callID } = entry.context;
@@ -131,7 +152,9 @@ const settle = Effect.fn("publish.settle")(function* (run: Run, entry: Entry, in
       index: local.index,
       step: "The refs could not be confirmed. Do not land or repeat the command. This approval is spent.",
     });
-  const { decisions: kinds, ...result } = note(entry.input, decisions, info.id, landing);
+  const given = grantPushes(entry, decisions);
+  if (landing) given.set(landing.index, landing.step);
+  const { decisions: kinds, ...result } = note(entry.input, decisions, info.id, given);
   yield* ctx.session
     .synthetic({
       sessionID,
@@ -140,7 +163,12 @@ const settle = Effect.fn("publish.settle")(function* (run: Run, entry: Entry, in
       metadata: { ...metadata, state: "answered", decisions: kinds },
     })
     .pipe(
-      Effect.onError(() => Effect.sync(() => revoke(entry))),
+      Effect.onError(() =>
+        Effect.sync(() => {
+          end(sessionID, entry.pushes);
+          revoke(entry);
+        }),
+      ),
       Effect.andThen(() => {
         entry.delivered = true;
         return records.delivered(entry, decisions, reason);
@@ -247,11 +275,33 @@ const register = Effect.fn("publish.register")(function* (run: Run, offer: Omit<
     yield* finish(run, entry);
     return yield* new Tool.Error({ message: "Could not register the Publish review." });
   }
+  end(sessionID, entry.pushes);
   const message = local
     ? `${QUEUED} Local plugin reviews take turns. If approved, use only the supplied landing command in the execution following approval.`
     : QUEUED;
   return { content: message, metadata: { handoff: "publish" } };
 }, Effect.uninterruptible);
+
+const check = Effect.fn("publish.check")(function* (input: Input, workspaceID?: string) {
+  const local = candidate(input);
+  if (workspaceID && (local || input.effects.some(({ type }) => type === "push")))
+    return yield* new Tool.Error({ message: "Only a local session can offer a push or a local landing." });
+  const pushes = yield* Effect.tryPromise({
+    try: (signal) =>
+      Promise.all(
+        input.effects.map(({ type, target, body }) =>
+          type === "push" ? prepare(pushBrief(target, body)!.push, signal) : Promise.resolve(undefined),
+        ),
+      ),
+    catch: (error) => new Tool.Error({ message: `Push not offered: ${(error as Error).message}` }),
+  });
+  const targets = pushes.flatMap((push) => push?.target ?? []);
+  if (new Set(targets).size < targets.length)
+    return yield* new Tool.Error({ message: "Push not offered: two effects push to the same branch of one remote." });
+  const reason = local && ((yield* stale(local)) ?? (yield* preflight(local)));
+  if (reason) return yield* new Tool.Error({ message: reason });
+  return { local, pushes };
+});
 
 const queue = (run: Run) =>
   Effect.fn("publish.queue")(function* (input: Input, context: Tool.Context) {
@@ -267,17 +317,12 @@ const queue = (run: Run) =>
       (ended && DateTime.toEpochMillis(ended) >= DateTime.toEpochMillis(busy))
     )
       return yield* new Tool.Error({ message: "Only a running top-level Collab can offer Publish." });
-    const local = candidate(input);
-    if (local) {
-      if (session.location.workspaceID)
-        return yield* new Tool.Error({ message: "Only a local session can offer this landing." });
-      const reason = (yield* stale(local)) ?? (yield* preflight(local));
-      if (reason) return yield* new Tool.Error({ message: reason });
-    }
+    const { local, pushes } = yield* check(input, session.location.workspaceID);
     return yield* register(run, {
       context,
       input,
       local,
+      pushes,
       busy: DateTime.toEpochMillis(busy),
       startedAt: Date.now(),
       file: run.file,
