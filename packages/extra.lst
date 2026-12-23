@@ -20,6 +20,7 @@ gofumpt
 golangci-lint
 gopls
 govulncheck
+gradle
 imagemagick
 inkscape
 jdk21-openjdk
