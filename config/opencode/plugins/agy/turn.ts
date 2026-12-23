@@ -98,6 +98,7 @@ export class Turn {
       permission: (call) => turn.judge(call),
       tools: { list: opening.tools, call: (name, input) => turn.call(name, input) },
       finish: (id) => turn.finish(id),
+      restart: () => turn.transcript.end(),
     });
     turn.transcript.compacted = () => forget(turn.session.id);
     turn.meter = new Meter(turn.session.id);

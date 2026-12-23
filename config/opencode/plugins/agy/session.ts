@@ -7,6 +7,7 @@ import { Bridge, type Tools } from "./bridge.ts";
 import type { Call } from "./calls.ts";
 import { files, type Owner } from "./gate.ts";
 import { preface } from "./prompt.ts";
+import { failed } from "./tools.ts";
 
 export type Update = {
   sessionUpdate: string;
@@ -53,6 +54,7 @@ export type Sink = {
   permission: (call: Call & Update) => Promise<boolean>;
   tools: Tools;
   finish: (id: string) => Promise<string>;
+  restart: () => void;
 };
 
 export type Start = {
@@ -96,8 +98,18 @@ const settings = join(profile, "antigravity-cli", "settings.json");
 const strict = `${JSON.stringify({ toolPermission: "strict" })}\n`;
 const hooks = join(profile, "config", "hooks.json");
 const grace = 5_000;
-const stall = 10 * 60_000;
+// Healthy turns almost never go silent this long; Google has accepted the request and won't answer it.
+const stall = 90_000;
 const quiet = 35 * 60_000;
+const opening = 30_000;
+const unopened = `agy didn't open a conversation within ${opening / 1000} seconds, so Google's servers are probably failing`;
+const restarts = 5;
+const again: Block[] = [
+  {
+    type: "text",
+    text: "Gemini stopped responding, so OpenCode restarted your last request. Continue where you left off.",
+  },
+];
 
 export class Session {
   id = "";
@@ -110,6 +122,9 @@ export class Session {
   private asks = 0;
   private readonly commands = new Set<string>();
   private stalled: ((error: Error) => void) | undefined;
+  private dropped = false;
+  private heard = false;
+  private ended = false;
 
   private constructor(
     private readonly start: Start,
@@ -129,6 +144,7 @@ export class Session {
       notify: (method, params) => {
         if (method !== "session/update") return;
         this.track(params.update);
+        this.heard ||= progress(params.update);
         this.touch();
         sink.update(params.update);
       },
@@ -169,7 +185,10 @@ export class Session {
       bun,
       {
         list: () => sink.tools.list(),
-        call: (name, input) => hold(() => sink.tools.call(name, input)),
+        call: async (name, input) =>
+          session?.dropped
+            ? failed("OpenCode cancelled this request before the call arrived")
+            : hold(() => sink.tools.call(name, input)),
       },
       sink.finish,
     );
@@ -179,11 +198,15 @@ export class Session {
       await bridge.close();
       throw error;
     }
+    const { promise: expired, reject } = Promise.withResolvers<never>();
+    const timer = setTimeout(() => reject(failure("unavailable", unopened)), opening);
     try {
-      await session.handshake();
+      await Promise.race([session.handshake(), expired]);
     } catch (error) {
       session.agent.kill();
       throw error;
+    } finally {
+      clearTimeout(timer);
     }
     return session;
   }
@@ -194,6 +217,39 @@ export class Session {
   }
 
   async prompt(prompt: Block[]): Promise<Result> {
+    let usage: Usage | undefined;
+    let left = restarts;
+    for (let blocks = prompt; ; blocks = again) {
+      this.heard = false;
+      const result = await this.send(blocks);
+      usage = add(usage, result.usage);
+      if (!this.dropped || this.ended || result.stopReason !== "cancelled") return { ...result, usage };
+      if (this.heard) left = restarts;
+      if (left-- === 0) throw silent(stall * (restarts + 1));
+      this.commands.clear();
+      this.sink.restart();
+    }
+  }
+
+  async cancel() {
+    this.ended = true;
+    if (this.id) this.agent.notify("session/cancel", { sessionId: this.id });
+    await Promise.race([this.reply, Bun.sleep(grace)]);
+    await this.kill();
+  }
+
+  close() {
+    return this.agent.close(grace);
+  }
+
+  async kill() {
+    this.ended = true;
+    this.agent.kill();
+    await this.agent.exited;
+  }
+
+  private async send(prompt: Block[]): Promise<Result> {
+    this.dropped = false;
     const reply = this.agent.request("session/prompt", { sessionId: this.id, prompt });
     this.reply = reply.catch(() => undefined);
     const watchdog = new Promise<never>((_, reject) => {
@@ -206,21 +262,6 @@ export class Session {
       clearTimeout(this.timer);
       this.stalled = undefined;
     }
-  }
-
-  async cancel() {
-    if (this.id) this.agent.notify("session/cancel", { sessionId: this.id });
-    await Promise.race([this.reply, Bun.sleep(grace)]);
-    await this.kill();
-  }
-
-  close() {
-    return this.agent.close(grace);
-  }
-
-  async kill() {
-    this.agent.kill();
-    await this.agent.exited;
   }
 
   private async handshake() {
@@ -278,6 +319,7 @@ export class Session {
   }
 
   private async answer(params: { toolCall: Call & Update; options?: { optionId: string; kind: string }[] }) {
+    if (this.dropped) return { outcome: { outcome: "cancelled" } };
     const allowed = await this.hold(() => this.sink.permission(params.toolCall));
     const wanted = allowed ? "allow_once" : "reject_once";
     const option = params.options?.find((item) => item.kind === wanted);
@@ -296,12 +338,24 @@ export class Session {
   }
 
   private touch() {
-    if (!this.stalled) return;
+    if (!this.stalled || this.dropped) return;
     clearTimeout(this.timer);
     if (this.asks > 0) return;
     const stalled = this.stalled;
-    const limit = this.commands.size > 0 ? quiet : stall;
-    this.timer = setTimeout(() => stalled(new Error(`agy agent sent no update for ${limit / 60_000} minutes`)), limit);
+    this.timer =
+      this.commands.size > 0
+        ? setTimeout(() => stalled(silent(quiet)), quiet)
+        : setTimeout(() => this.drop(stalled), stall);
+  }
+
+  // Cancelling frees a hung request at once and keeps the conversation; agy itself would wait 5 minutes to retry it.
+  private drop(stalled: (error: Error) => void) {
+    this.dropped = true;
+    this.agent.notify("session/cancel", { sessionId: this.id });
+    this.timer = setTimeout(() => {
+      stalled(silent(stall));
+      this.agent.kill();
+    }, grace);
   }
 
   private track({ name, status, toolCallId }: Update) {
@@ -309,6 +363,14 @@ export class Session {
     if (closed(status)) this.commands.delete(toolCallId);
     else if (name === "run_command") this.commands.add(toolCallId);
   }
+}
+
+function progress({ sessionUpdate, toolCallId }: Update) {
+  return toolCallId !== undefined || sessionUpdate.startsWith("agent_");
+}
+
+function silent(ms: number) {
+  return new Error(`agy agent sent no update for ${ms / 60_000} minutes`);
 }
 
 function customizations(directory: string) {
