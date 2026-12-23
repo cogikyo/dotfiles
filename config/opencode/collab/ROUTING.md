@@ -162,11 +162,12 @@ Scouts return short answers with their evidence, which protects the main context
 > - **Ask one small question**, with its bounds, the evidence you need, and a stopping point.
 > - **`scout/code`, `scout/web` and `scout/general`:** use the first of these that fits, even under overclock.
 >   1. `opencode/deepseek-v4.1-flash-free#high`
->   2. `agy/gemini-helium#medium`, when DeepSeek is limited or the work is private
->   3. `claude/claude-sonnet-5-6#medium`
+>   2. `opencode-go/subq-savant-1.4-free#high`, when DeepSeek is limited
+>   3. `agy/gemini-helium#medium`, when both are limited or the work is private
+>   4. `claude/claude-sonnet-5-6#medium`
 > - **`scout/session`:** Helium, then Sonnet, both at `medium`, except its routine checks below.
 > - **Fallback:** outside workflow steps, pass `fallback: []`, and launch the next model yourself when one is limited.
-> - **Private work:** never use DeepSeek, free or on our Go plan, if the directory, the brief or anything the scout may read is private.
+> - **Private work:** never use SubQ or DeepSeek, free or on our Go plan, if the directory, the brief or anything the scout may read is private.
 >   - That means `~/LeadPier`, `~/trend`, and any repo whose `AGENTS.md` calls it sensitive.
 > - **Step up** to `high` or `xhigh` only for a wide question or an answer that's costly to get wrong.
 >   - Escalate to Neon or Opus only for a `scout/code` answer that has to be right.

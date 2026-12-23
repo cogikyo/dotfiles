@@ -61,7 +61,7 @@ Use these dimensions **when they help answer the question**:
 
 ## Boundaries
 
-- **On a DeepSeek model**, don't read session history, `~/LeadPier`, `~/trend`, or any repo whose `AGENTS.md` calls it sensitive.
+- **On DeepSeek or SubQ**, don't read session history, `~/LeadPier`, `~/trend`, or any repo whose `AGENTS.md` calls it sensitive.
   - Say in the report what that left out.
 - Do not **deep-dive into one option** when the ask is breadth.
   - _Three shallow candidates beat one polished favorite._

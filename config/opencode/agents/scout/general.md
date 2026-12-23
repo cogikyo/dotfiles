@@ -51,7 +51,7 @@ Use these **when they help find the edges**:
 - **Change state:** `git status`, `git diff`, and recent `git log` in the parent's checkout.
   - Use them when uncommitted or recent work may collide with the target.
   - When the evidence cannot attribute a change, say so instead of guessing.
-- **Recent sessions** that touched the target, unless you run on DeepSeek, read briefly through `tools.opencode.sessions` with a session or time bound.
+- **Recent sessions** that touched the target, unless you run on DeepSeek or SubQ, read briefly through `tools.opencode.sessions` with a session or time bound.
 - **Outside docs**, with one search or fetch, when the target depends on an external tool or API.
 - **Known traps** such as stale docs, surprising layout, nested repositories, or concurrent edits.
 
@@ -69,7 +69,7 @@ Classify each **follow-up question** by the role that owns it, and leave the ans
 
 ## Boundaries
 
-- **On a DeepSeek model**, don't read session history, `~/LeadPier`, `~/trend`, or any repo whose `AGENTS.md` calls it sensitive.
+- **On DeepSeek or SubQ**, don't read session history, `~/LeadPier`, `~/trend`, or any repo whose `AGENTS.md` calls it sensitive.
   - Say in the report what that left out.
 - Do not **solve the task**, judge code quality, or choose the parent's workflow.
 - Do not run **builds or tests**, or sample live APIs.
