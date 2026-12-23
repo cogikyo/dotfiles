@@ -2,7 +2,8 @@ import { Session } from "@opencode/schema/session";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { DateTime, Schema } from "effect";
 import { flat, plain } from "../mail/mail.ts";
-import { frozen } from "../sessions/hold.ts";
+import { opened } from "../mail/store.ts";
+import { frozen, halted } from "../sessions/hold.ts";
 import { inventory } from "../sessions/inventory.ts";
 import { parked } from "../sessions/park.ts";
 import { tag } from "../sessions/tags.ts";
@@ -259,6 +260,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
                 state: item.state,
                 by: item.by,
                 ...(item.via ? { via: item.via } : {}),
+                ...(item.state === "answered" && question.settled ? { at: question.settled.at } : {}),
               },
               delivery: "steer",
               resume: wakes(question, item, target),
@@ -377,11 +379,17 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     });
 
   const abandon = async (root: string, why: string) => {
-    const open = (await book.all()).filter(
+    const open = (await serial(`cards:${root}`, () => book.all())).filter(
       (question) => question.state === "open" && question.root === root && question.asker !== root,
     );
     await Promise.all(
-      open.map(({ id, asker }) => settle(id, (question) => close(question, { by: asker, ancestor: false }, why))),
+      open.map(({ id }) =>
+        serial(id, async () => {
+          const question = await book.load(id);
+          const decision = question && close(question, { by: question.asker, ancestor: false }, why);
+          if (decision && "next" in decision && decision.changed) await commit(decision.next);
+        }),
+      ),
     );
   };
 
@@ -438,7 +446,11 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
         ]
       : [];
     const all = [{ ...first, notices: told }, ...rest];
-    await Promise.all(all.map((question) => serial(question.id, () => book.save(question))));
+    await serial(`cards:${asker.root}`, async () => {
+      if (asker.parent && opened(file, (db) => halted(db, asker.root)))
+        throw new Error("Cullyn stopped this session's workflow, so its agents can't ask him questions; stop here");
+      await Promise.all(all.map((question) => serial(question.id, () => book.save(question))));
+    });
     for (const question of all) after(question);
     return all;
   };

@@ -57,6 +57,7 @@ export function frozen(file: string, root: Root) {
 
 const Stop = Schema.Struct({
   by: Schema.String,
+  at: Schema.Finite,
   seq: Schema.Int,
   form: Schema.String,
   queued: Schema.Array(Schema.String),
@@ -69,7 +70,7 @@ const moment = `
 
 export function halt(file: string, id: string, form: string): { readonly workflowStop: typeof Stop.Type } {
   const now = opened(file, (db) => db.query<{ seq: number; queued: string }, [string]>(moment).get(id));
-  return { workflowStop: { by: id, seq: now!.seq, form, queued: JSON.parse(now!.queued) } };
+  return { workflowStop: { by: id, at: Date.now(), seq: now!.seq, form, queued: JSON.parse(now!.queued) } };
 }
 
 const top = `
@@ -77,20 +78,27 @@ const top = `
     SELECT id, parent_id, metadata FROM session_v2 WHERE id = ?
     UNION SELECT s.id, s.parent_id, s.metadata FROM up JOIN session_v2 s ON s.id = up.parent
   )
-  SELECT id, metadata -> '$.workflowStop' AS stop FROM up WHERE parent IS NULL`;
+  SELECT id, metadata FROM up WHERE parent IS NULL`;
 
 const freed = `
   WITH input AS (
     SELECT id, session_id, type, seq, data FROM session_message
     UNION ALL SELECT id, session_id, type, enqueued_seq, payload FROM session_inbox
-  ), later AS (SELECT * FROM input WHERE id NOT IN (SELECT value FROM json_each(?3)))
+  ), later AS (
+    SELECT * FROM input
+    WHERE id NOT IN (SELECT value FROM json_each(?3)) AND coalesce(data ->> '$.metadata.at', ?4) >= ?4
+  )
   ${released.replace("FROM session_message", "FROM later")}`;
 
+export function halts(db: Database, { id, metadata }: Root) {
+  const stop = metadata?.workflowStop;
+  if (!stopping(stop) || stop.by !== id) return;
+  return db.query(freed).get(id, stop.seq, JSON.stringify(stop.queued), stop.at) ? undefined : stop;
+}
+
 export function halted(db: Database, sessionID: string) {
-  const root = db.query<{ id: string; stop: string | null }, [string]>(top).get(sessionID);
-  const stop: unknown = root?.stop && JSON.parse(root.stop);
-  if (!root || !stopping(stop) || stop.by !== root.id) return;
-  return db.query(freed).get(root.id, stop.seq, JSON.stringify(stop.queued)) ? undefined : stop;
+  const root = db.query<{ id: string; metadata: string | null }, [string]>(top).get(sessionID);
+  return root?.metadata ? halts(db, { id: root.id, metadata: JSON.parse(root.metadata) }) : undefined;
 }
 
 export function barred(file: string, root: Root): Bar | undefined {

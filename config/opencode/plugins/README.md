@@ -2472,11 +2472,14 @@ If it can't be written, the change stands and the tool tells the agent to report
 
 ### Stopping a plan
 
-Lab's Stop button calls `workflow.stop({ sessionID, formID })`, then costello interrupts the session and its agents.
+Lab's Stop button calls `workflow.stop({ sessionID, formID })`, which ends the plan and interrupts the session.
+Costello then interrupts the agents under it.
 `formID` is the running plan's approval ID, which `summaries` sends as `form_id`; `change` keeps it.
-Any other ID returns `stale`, except that a repeat of the last stop works until the session is free again.
+Any other ID returns `stale`.
+With no plan stored, a repeat of the last stop still works until the session is free again.
 
 The stop ends the plan as `end: true` does, takes back a waiting revision and closes question cards its agents asked.
+Those agents can't open new cards while the session is stopped.
 The session's own cards stay open.
 It leaves one line for the agent, which reaches the transcript with Cullyn's next message.
 
@@ -2487,7 +2490,7 @@ Mail stays unread, urgent mail included, and the `idle` query reports the sessio
 
 A message from Cullyn in the root session, his answer to one of its cards, or a plan he starts there frees it.
 Only the root's transcript and inbox count, because a message he types to an agent looks like its parent's.
-A message queued before the stop doesn't free it.
+A message queued before the stop doesn't free it, and neither does an answer he gave before the stop, however late its notice arrives.
 A compaction that was already queued can still run, but no step follows it.
 
 `halted` in `sessions/hold.ts` reads the mark, which is separate from a park's session hold.

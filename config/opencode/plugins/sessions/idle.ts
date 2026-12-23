@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { Option, Schema } from "effect";
-import { halted, holds, humanInput } from "./hold.ts";
+import { halts, holds, humanInput } from "./hold.ts";
 import { told, type Notice } from "./ledger.ts";
 import { decided, landing, noted, settlers } from "./notes.ts";
 import { parked } from "./park.ts";
@@ -325,7 +325,7 @@ function flags(
 ) {
   return {
     frozen: holds(db, { id: row.id, metadata }),
-    halted: !!halted(db, row.id),
+    halted: !!halts(db, { id: row.id, metadata }),
     proposal: metadata?.parkAsk !== undefined,
     stopped: !park && !!stops(row.id),
   };

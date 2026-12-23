@@ -379,14 +379,12 @@ export default Plugin.define({
       };
 
       const stop = async (top: string, form: string) => {
-        const { ended } = await exclusive(top, () =>
-          edit(top, async (flow) => {
-            const held = opened(file, (db) => halted(db, top))?.form === form;
-            if (flow?.approval !== form) {
-              if (held) return flow;
-              throw new Stale();
-            }
-            if (!held) {
+        const held = () => opened(file, (db) => halted(db, top))?.form === form;
+        const { ended } = await exclusive(top, async () => {
+          const done = await edit(top, async (flow) => {
+            if (flow ? flow.approval !== form : !held()) throw new Stale();
+            if (!flow) return;
+            if (!held()) {
               const { metadata } = await session(top);
               await promise(
                 ctx.session.update({
@@ -397,8 +395,10 @@ export default Plugin.define({
             }
             await discard(top);
             return { end: flow };
-          }),
-        );
+          });
+          if (held()) await promise(ctx.session.interrupt({ sessionID: Session.ID.make(top) }));
+          return done;
+        });
         await promise(ctx.rpc(question).abandon({ root: top, why: STOPPED })).catch((error: unknown) =>
           fail(`close the cards under ${top}`, error),
         );
