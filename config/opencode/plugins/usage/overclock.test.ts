@@ -90,8 +90,8 @@ function mockAdapters(
   return { adapters, calls };
 }
 
-test("agy and hosted colab opt out of overclock targets", () => {
-  expect(isTarget("agy")).toBe(false);
+test("agy supports overclock but hosted colab opts out", () => {
+  expect(isTarget("agy")).toBe(true);
   expect(isTarget("colab")).toBe(false);
   expect(isTarget("openai")).toBe(true);
 });

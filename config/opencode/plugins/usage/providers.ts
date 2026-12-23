@@ -45,7 +45,6 @@ export const usageProviders = {
     id: "agy",
     label: "Gemini [Cogikyo]",
     staleAfterMS: 10 * 60_000,
-    overclock: false,
   },
   colab: {
     id: "colab",

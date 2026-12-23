@@ -832,7 +832,7 @@ Cursor's dashboard reads are Connect RPC POSTs, so only `cursor.ts` may POST.
 Overclock tells agents to spend a provider's usage hard.
 It is off by default, and only Cullyn turns it on or off; banked resets and quota windows never change it.
 Right-click a provider heading to flip it, and the choice holds across refreshes, restarts and resets until he changes it.
-Providers with `overclock: false` (OpenAI Trend, Gemini and Colab) omit overclock state and ignore right-clicks.
+Providers with `overclock: false` (OpenAI Trend and Colab) omit overclock state and ignore right-clicks.
 An overclocked heading gets a flame glyph and its name in the theme's error color, except the active account's name, which stays orange.
 Only the server writes the choice, through the `overclock` RPC method for right-clicks and `setOverclock` for Lab.
 A provider is on while `overclock/<provider>.json` in the cache directory holds `{ "on": true }`, and turning it off removes the file.
