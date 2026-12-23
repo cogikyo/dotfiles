@@ -79,14 +79,16 @@ export default Plugin.define({
         );
 
     (async () => {
-      for await (const event of ctx.event.subscribe({ signal: controller.signal }))
-        if (
-          event.type === "session.execution.succeeded" ||
-          event.type === "session.execution.failed" ||
-          event.type === "session.execution.interrupted" ||
-          event.type === "session.deleted"
-        )
-          close(event.data.sessionID);
+      for await (const { data } of ctx.event.subscribe({
+        types: [
+          "session.execution.succeeded",
+          "session.execution.failed",
+          "session.execution.interrupted",
+          "session.deleted",
+        ],
+        signal: controller.signal,
+      }))
+        close(data.sessionID);
     })().catch((error: unknown) => {
       if (!controller.signal.aborted) log(Effect.logError("browser: session watch failed", { error: explain(error) }));
     });

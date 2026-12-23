@@ -147,8 +147,8 @@ export default Plugin.define({
     const log = Effect.runForkWith(fiber.context);
     const controller = new AbortController();
     void (async () => {
-      for await (const event of ctx.event.subscribe({ signal: controller.signal }))
-        if (event.type === "session.deleted") forget(event.data.sessionID);
+      for await (const { data } of ctx.event.subscribe({ types: ["session.deleted"], signal: controller.signal }))
+        forget(data.sessionID);
     })().catch((error: unknown) => log(Effect.logError("x: watch sessions failed", { error: String(error) })));
 
     await ctx.tool.transform((editor) =>

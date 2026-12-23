@@ -376,7 +376,26 @@ async function forget(state: State, sessionID: string) {
   await state.guard("clear context readings", discard(state, sessionID));
 }
 
-async function track(state: State, event: OpenCodeEvent) {
+const watched = [
+  "session.deleted",
+  "session.moved",
+  "session.revert.staged",
+  "session.model.selected",
+  "session.step.started",
+  "session.step.ended",
+  "session.execution.started",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.inbox.enqueued",
+  "session.inbox.cancelled",
+  "session.compaction.started",
+  "session.compaction.ended",
+  "session.compaction.failed",
+] as const;
+type Watched = Extract<OpenCodeEvent, { type: (typeof watched)[number] }>;
+
+async function track(state: State, event: Watched) {
   const { models, owned, armed, pendingCompact, queued, compacting, wakes, guard } = state;
   switch (event.type) {
     case "session.deleted":
@@ -450,7 +469,7 @@ async function track(state: State, event: OpenCodeEvent) {
   }
 }
 
-async function act(state: State, event: OpenCodeEvent) {
+async function act(state: State, event: Watched) {
   const { tokens, compacting, queued, wakes, owned, armed, pendingCompact, epochs, records, saved, guard } = state;
   if (event.type === "session.step.ended") {
     const { sessionID } = event.data;
@@ -685,7 +704,7 @@ export default Plugin.define({
 
     const controller = new AbortController();
     const watch = async () => {
-      for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
+      for await (const event of ctx.event.subscribe({ types: watched, signal: controller.signal })) {
         // Inbox and execution events can lack a location; filtering them would bypass follow-up suppression.
         await track(state, event);
         if (state.mine(event.location)) await act(state, event);

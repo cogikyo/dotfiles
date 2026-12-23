@@ -12,6 +12,7 @@ Saves apply live: the TUI watches plugin sources, discovery directories, and `cl
 After removing or renaming an export another plugin imports, check `opencode.log` for `not found in module`; long-running TUIs can keep failing to load the plugin until `/reload`.
 Plugin types under-declare the host; some extra fields, such as `titleView` on `dialog.select` options, still reach the native component at runtime.
 The server runs one copy of each plugin per loaded location, and a copy's `ctx.event.subscribe` can receive other locations' session events, so a handler that acts on a session should first check that `event.location` matches `ctx.location`.
+Pass `types` to every `ctx.event.subscribe`, naming each event the handler reads; without it, every copy re-checks a running script's whole call list on each update, which can use up the server's memory.
 Execution and inbox events can omit `event.location`; `compact/server.ts` handles those with state that is safe to update in any copy.
 
 Sidebar, retitle, focus, and artifact keep named slash and palette commands in `mode: "global"` layers so they remain available during autocomplete.

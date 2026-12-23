@@ -534,7 +534,13 @@ export default Plugin.define({
           Effect.catchCause((cause) => Effect.logError(`lanes: closing ${childID} at workflow end failed`, cause)),
         );
 
-      yield* ctx.event.subscribe().pipe(
+      const watched = [
+        "session.execution.started",
+        "session.execution.succeeded",
+        "session.execution.failed",
+        "session.execution.interrupted",
+      ] as const;
+      yield* ctx.event.subscribe({ types: watched }).pipe(
         Stream.runForEach((event) =>
           Effect.gen(function* () {
             if (event.type === "session.execution.started") live.set(event.data.sessionID, "running");

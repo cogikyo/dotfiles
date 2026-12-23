@@ -18,6 +18,18 @@ const FIXING = Symbol.for("opencode.retitle.fixing");
 const ORCHESTRATOR =
   "Orchestrator mode: the user gave this session an all-caps title. Follow Delegation in COLLAB.md, which says what this changes.";
 
+const watched = [
+  "session.inbox.enqueued",
+  "session.moved",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.deleted",
+  "session.created",
+  "session.renamed",
+  "session.forked",
+] as const;
+
 type State = { count: number; wrote: number; running: boolean };
 
 const typed = `
@@ -287,7 +299,7 @@ export default Plugin.define({
     });
 
     const watch = async () => {
-      for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
+      for await (const event of ctx.event.subscribe({ types: watched, signal: controller.signal })) {
         if (
           event.type === "session.inbox.enqueued" &&
           event.data.item.type === "user" &&
