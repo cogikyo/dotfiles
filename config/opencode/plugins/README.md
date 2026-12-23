@@ -953,8 +953,14 @@ A turn fails when `agy` does not advertise `systemPrompt.append`, since it would
 `agy/cli.ts` strips `GOOGLE_`, `GEMINI_`, `GCLOUD_`, `CLOUDSDK_`, and `AGY_` variables, and a turn fails unless the agent reports a paid Google AI plan: Plus, Pro, or Ultra.
 A turn also fails after 10 minutes without an update from the agent, or 35 minutes while a `run_command` is open; the count pauses while a permission prompt or bridged tool call runs.
 `usage/agy.ts` reads the shared 5-hour and weekly windows from `agy usage --json`, and a lane launch fails and lists open pools when either window is capped.
-`agy` sums usage over every model call in a turn, so `agy/model.ts` splits its last `usage_update` context size across prompt and output tokens, which OpenCode sums against the context window.
-Output keeps the turn's summed count, capped one token below that size because OpenCode ignores zero-prompt readings.
+
+`agy/usage.ts` matches the latest model call in `transcript.jsonl` to the context size in `usage_update`.
+OpenCode's `tokens` show that call's uncached input, cache reads and output, even when several tool steps share one model call.
+Without a matching count, the plugin keeps the context size and leaves the cache split unknown.
+
+For usage totals, sum `native.usage` instead.
+Each tool step reports the input and cache reads for new model calls only.
+The final step reports the rest of the ACP turn total, including all output and reasoning, which only ACP separates.
 
 Pasted PNG, JPEG, GIF, and WebP images go to `agy` as ACP image blocks after the prompt text, taken from the user messages `agy` has not seen yet.
 When `agy/history.ts` replays earlier turns as text because their `agy` session cannot be resumed, those turns' images become `[image]` markers in place, and every user image is attached in order after the text.

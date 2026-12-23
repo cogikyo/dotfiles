@@ -6,6 +6,7 @@ import type { Meta, Plan, Returned } from "./history.ts";
 import { add, closed, Session, type Block, type Result, type Start, type Update } from "./session.ts";
 import { failed } from "./tools.ts";
 import { Transcript } from "./transcript.ts";
+import { Meter } from "./usage.ts";
 
 export type Opening = Start & {
   permission: ConstructorParameters<typeof Gate>[0];
@@ -70,6 +71,7 @@ export class Turn {
   readonly transcript = new Transcript();
   readonly gate: Gate;
   session!: Session;
+  meter!: Meter;
   private work: Promise<Result> | undefined;
   private boundary = Promise.withResolvers<void>();
   private parked: Parked | undefined;
@@ -98,6 +100,7 @@ export class Turn {
       finish: (id) => turn.finish(id),
     });
     turn.transcript.compacted = () => forget(turn.session.id);
+    turn.meter = new Meter(turn.session.id);
     return turn;
   }
 

@@ -27,7 +27,7 @@ beforeAll(() => {
 });
 
 describe("agy turn", () => {
-  test("keeps tool pauses context-only and reports each prompt's usage once at the final finish", () => {
+  test("without a transcript keeps tool pauses context-only and reports summed usage without guessing cache reads", () => {
     expect(results.accounting.pause).toEqual({
       type: "finish",
       finishReason: { unified: "tool-calls", raw: "tool_use" },
@@ -37,7 +37,7 @@ describe("agy turn", () => {
       type: "finish",
       finishReason: { unified: "stop", raw: "end_turn" },
       usage: {
-        inputTokens: { total: 120, noCache: 0, cacheRead: 120, cacheWrite: 0 },
+        inputTokens: { total: 120, noCache: 120, cacheWrite: 0 },
         outputTokens: { total: 30, text: 20, reasoning: 10 },
       },
       providerMetadata: { agy: { usage: { input: 50, output: 20, reasoning: 10, cache: { read: 180, write: 7 } } } },

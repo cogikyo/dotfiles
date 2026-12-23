@@ -8,15 +8,13 @@ import type {
   LanguageModelV3GenerateResult,
   LanguageModelV3StreamPart,
   LanguageModelV3StreamResult,
-  LanguageModelV3Usage,
 } from "@ai-sdk/provider";
 import type { Plugin } from "@opencode/plugin";
-import type { TokenUsage } from "@opencode/schema/token-usage";
 import { temp } from "../guard/paths.ts";
 import type { Listed } from "./bridge.ts";
 import type { Owner } from "./gate.ts";
 import { budget, plan, type Plan } from "./history.ts";
-import { failure, type Result, type Usage } from "./session.ts";
+import { failure, type Result } from "./session.ts";
 import { late, reply, spill } from "./tools.ts";
 import type { Transcript } from "./transcript.ts";
 import { Turn, waiting, type Opening } from "./turn.ts";
@@ -101,7 +99,7 @@ export class Agy implements LanguageModelV3 {
           const current = turn;
           const result = await current.next();
           if (cancelled) return;
-          emit(result ? await this.end(current, result) : park(current));
+          emit(result ? await this.end(current, result) : await park(current));
           controller.close();
         } catch (error) {
           await turn?.cancel();
@@ -161,14 +159,12 @@ export class Agy implements LanguageModelV3 {
     turn.transcript.end();
     const declined = turn.gate.declined;
     if (!declined) this.check(result, turn.transcript, turn.session.tier);
-    const usage = result.usage && tokens(result.usage);
     return {
       type: "finish",
       finishReason: declined
         ? { unified: "stop", raw: "declined" }
         : { unified: stops[result.stopReason] ?? "other", raw: result.stopReason },
-      usage: context(usage, turn.transcript.used),
-      providerMetadata: usage && { agy: { usage } },
+      ...(await turn.meter.report(turn.transcript.used, result.usage)),
     };
   }
 
@@ -192,12 +188,12 @@ export class Agy implements LanguageModelV3 {
   }
 }
 
-function park(turn: Turn): LanguageModelV3StreamPart {
+async function park(turn: Turn): Promise<LanguageModelV3StreamPart> {
   if (!turn.park()) throw new Error("agy agent called an OpenCode tool outside a session step");
   return {
     type: "finish",
     finishReason: { unified: "tool-calls", raw: "tool_use" },
-    usage: context(undefined, turn.transcript.used),
+    ...(await turn.meter.report(turn.transcript.used)),
   };
 }
 
@@ -206,32 +202,4 @@ async function prompt(turn: Turn, conversation: Plan, dir: string) {
     ? [...(await late(conversation.results, dir)), ...conversation.next]
     : conversation.full;
   return spill(blocks, path.join(dir, `prompt-${randomUUID()}.txt`), budget, "prompt");
-}
-
-function tokens(counts: Usage) {
-  const reasoning = counts.thoughtTokens ?? 0;
-  return {
-    input: counts.inputTokens,
-    output: counts.outputTokens - reasoning,
-    reasoning,
-    cache: { read: counts.cachedReadTokens ?? 0, write: counts.cachedWriteTokens ?? 0 },
-  } satisfies TokenUsage.Info;
-}
-
-function context(counts: TokenUsage.Info | undefined, used: number | undefined): LanguageModelV3Usage {
-  if (!counts)
-    return {
-      inputTokens: { total: used, noCache: used, cacheRead: undefined, cacheWrite: undefined },
-      outputTokens: { total: undefined, text: undefined, reasoning: undefined },
-    };
-  const total = counts.output + counts.reasoning;
-  // The host sums input + output for context and skips zero input.
-  const output = used === undefined ? total : Math.min(total, used - 1);
-  const text = Math.min(counts.output, output);
-  const input = used === undefined ? counts.input + counts.cache.read : used - output;
-  const cached = Math.min(counts.cache.read, input);
-  return {
-    inputTokens: { total: input, noCache: input - cached, cacheRead: cached, cacheWrite: 0 },
-    outputTokens: { total: output, text, reasoning: output - text },
-  };
 }
