@@ -41,7 +41,7 @@ Each model's first line sets its default effort; Effort and Agents say when to l
    - It shares Opus's usage, and doesn't count as an independent check on Opus's work.
 
 5. **Helium**, `agy/gemini-helium`
-   - **Default:** `high--xhigh`.
+   - **Default:** `medium`.
    - A fast scout for bounded factual questions.
 
 6. **Fable**, `claude/claude-fable-5-2`
@@ -159,14 +159,20 @@ Scouts return short answers with their evidence, which protects the main context
 
 > [!INFO] Defaults
 >
-> - **Ordinary scouts:** prefer Helium, even under Anthropic overclock.
->   - Use Sonnet only when Helium is unavailable.
+> - **Ask one small question**, with its bounds, the evidence you need, and a stopping point.
+> - **`scout/code`, `scout/web` and `scout/general`:** use the first of these that fits, even under overclock.
+>   1. `opencode/deepseek-v4.1-flash-free#high`
+>   2. `agy/gemini-helium#medium`, when DeepSeek is limited or the work is private
+>   3. `claude/claude-sonnet-5-6#medium`
+> - **`scout/session`:** Helium, then Sonnet, both at `medium`, except its routine checks below.
+> - **Fallback:** outside workflow steps, pass `fallback: []`, and launch the next model yourself when one is limited.
+> - **Private work:** never use DeepSeek, free or on our Go plan, if the directory, the brief or anything the scout may read is private.
+>   - That means `~/LeadPier`, `~/trend`, and any repo whose `AGENTS.md` calls it sensitive.
+> - **Step up** to `high` or `xhigh` only for a wide question or an answer that's costly to get wrong.
+>   - Escalate to Neon or Opus only for a `scout/code` answer that has to be right.
 > - **Main source:** each scout starts from its own source and adds others when they help.
 > - **Parallel scouts** on one problem start from different sources.
 > - **One-shot, always:** a fresh scout per question, never resumed with feedback.
-> - **Escalate** to Neon or Opus only for a `scout/code` answer that has to be right.
-> - **Extra seat:** on non-sensitive work, add a free model, as Seats and Councils describes.
-> - **Brief:** one factual question, its bounds, required evidence, and a stopping point.
 
 - `scout/general`: the first pass when the target is unclear.
   - It finds the edges and names focused scouts.
@@ -380,9 +386,7 @@ One seat is the default: it can cover several concerns with one read and one rep
     - Bring them to the council as suggestions, not requirements.
   - In the synthesis, name the seat behind each finding and say whether it held.
   - Keep material dissent, and pass the seats to the decider as picks on a critical call.
-- **Free and OpenCode Go models:** add one beside the usual seat on scouts and reviews.
-  - **Scouts:** `opencode/deepseek-v4.1-flash-free#max`, which often hits its free daily limit.
-    - When it's limited, use `opencode-go/deepseek-v4.1-flash#max` from our Go plan.
+- **Free and OpenCode Go models:** add one beside the usual seat on reviews.
   - **Second opinions on reviews:** `opencode-go/subq-savant-1.4-free#high`.
     - Its provider keeps requests and may review them.
   - Use them only for non-sensitive work in non-sensitive repos, never for builds or verification.
@@ -390,7 +394,7 @@ One seat is the default: it can cover several concerns with one read and one rep
   - Pass `fallback: []`, so a limited seat doesn't become a pricier one.
   - Never use a paid `opencode/` model, even as a fallback, since Zen bills per use.
   - On a workflow card, give it an `if:` and let nothing wait on it, so it can be skipped when limited.
-  - They don't replace the usual seat, except as the Park, role and title fallback above.
+  - They don't replace the usual seat, except on scouts under the Scout defaults and as the Park, role and title fallback above.
   - Before using a new one, show Cullyn its training and retention terms and get his approval.
 
 ## Refusals
