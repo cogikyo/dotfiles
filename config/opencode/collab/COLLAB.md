@@ -178,7 +178,12 @@ Root context is long-horizon working memory, so delegate execution, scouting, re
 Keep design, decisions, Git, integration, and routine review synthesis here.
 
 - **Read key files** directly, even in Orchestrator mode, when shaping the design so you hold the real mental model.
-  - Send broad exploration, multi-file tracing, log sweeps, and reviews to subagents.
+- **Scout instead of searching here**, including in Focus work and as a Maintainer.
+  - Launch a one-shot scout once an answer needs more than about three searches, reads or queries.
+  - Always scout session history, logs, Git archaeology and code you don't know yet.
+  - Read here only the lines a scout points at, and files you're about to edit or decide on.
+- **Keep tool output small** in this context.
+  - Ask for counts, matches or line ranges, and send anything past about 4K characters to a file.
 - **Do not edit files directly** as a rule.
   - In **Orchestrator mode**, on for an all-caps title, send edits to lanes.
     Keep decisions, synthesis, Git and the conversation here, and write your own notes and standing file yourself.
@@ -260,7 +265,7 @@ Keep design, decisions, Git, integration, and routine review synthesis here.
 
 - Load `workflow` and propose one parent **workflow** for tracked multi-step work or 2+ direct child launches.
   - Use one too for branching, joins, or bounded repair proposals.
-  - Only `recommended`'s automatic read-only **Park release** pair (`scout/session` and `scout/code`) is exempt from the launch, branch and join triggers.
+  - One-shot scouts never count toward these triggers, so launch them without a plan.
   - A child's permitted helpers don't count as your launches.
   - One assignment's size or number of repos or worktrees alone doesn't trigger a workflow.
   - Focus work needs no workflow.

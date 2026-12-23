@@ -1,6 +1,6 @@
 ---
 name: workflow
-description: Use to write, run or change a workflow plan, including any work with parallel lanes, conditions, joins, or bounded repair, and launches of two or more children.
+description: Use to write, run or change a workflow plan, including any work with parallel lanes, conditions, joins, or bounded repair, and launches of two or more children other than scouts.
 ---
 
 # Workflow plan
