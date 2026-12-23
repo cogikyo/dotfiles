@@ -162,9 +162,8 @@ Scouts return short answers with their evidence, which protects the main context
 > - **Ask one small question**, with its bounds, the evidence you need, and a stopping point.
 > - **`scout/code`, `scout/web` and `scout/general`:** use the first of these that fits, even under overclock.
 >   1. `opencode/deepseek-v4.1-flash-free#high`
->   2. `opencode-go/subq-savant-1.4-free#high`, when DeepSeek is limited
->   3. `agy/gemini-helium#medium`, when both are limited or the work is private
->   4. `claude/claude-sonnet-5-6#medium`
+>   2. `agy/gemini-helium#medium`, when DeepSeek is limited or the work is private
+>   3. `claude/claude-sonnet-5-6#medium`
 > - **`scout/session`:** Helium, then Sonnet, both at `medium`, except its routine checks below.
 > - **Fallback:** outside workflow steps, pass `fallback: []`, and launch the next model yourself when one is limited.
 > - **Private work:** never use SubQ or DeepSeek, free or on our Go plan, if the directory, the brief or anything the scout may read is private.
@@ -388,8 +387,9 @@ One seat is the default: it can cover several concerns with one read and one rep
   - In the synthesis, name the seat behind each finding and say whether it held.
   - Keep material dissent, and pass the seats to the decider as picks on a critical call.
 - **Free and OpenCode Go models:** add one beside the usual seat on reviews.
-  - **Second opinions on reviews:** `opencode-go/subq-savant-1.4-free#high`.
-    - Its provider keeps requests and may review them.
+  - **Second opinions on reviews:** `opencode-go/subq-savant-1.5#high`, which uses our Go plan.
+    - Skip it until it works: on Dec 23 OpenCode listed it but refused every request.
+    - OpenCode keeps requests for 30 days and says it doesn't train on them.
   - Use them only for non-sensitive work in non-sensitive repos, never for builds or verification.
   - Ask for a short report, since every extra one fills the main session.
   - Pass `fallback: []`, so a limited seat doesn't become a pricier one.
