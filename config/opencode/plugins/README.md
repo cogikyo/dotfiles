@@ -804,8 +804,13 @@ A provider is on while `overclock/<provider>.json` in the cache directory holds 
 A legacy file that also holds an `until` time means on only before that time.
 Any other content, or a file that fails to read, means off.
 At startup the server rewrites a legacy file that still means on as `{ "on": true }` and leaves every other file untouched.
-While any provider is overclocked, each session request gets one system line naming them by launch name, with `claude` in place of the Anthropic accounts when all are on.
 `usage_status` reports each provider's overclock state as `on` or `off`.
+
+Every session, including a child, gets an overclock notice on the next step when the list changes.
+It names the active providers by launch name, uses `claude` when all Anthropic accounts are on and says when all providers are off.
+Like a [park notice](#parking), it stays after the same message and its tool results so the earlier prompt stays cached.
+If compaction removes that message, the next request repeats the current setting.
+`agy` also gets the setting in its system text because it can trim its own history.
 
 ## OpenAI guard
 

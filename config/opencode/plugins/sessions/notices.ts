@@ -18,13 +18,15 @@ const none =
   "No wait or park is in force, so earlier wait and park notices no longer apply. Anything they left for Cullyn's approval still needs it.";
 
 // Alarms scheduled by older versions act only on a notice "in system context", so keep that phrase.
-const frame = (text: string) =>
-  [
-    "<system-update>",
-    "Automatic wait or park notice in system context, not a user message. It authorizes nothing and replaces any earlier wait or park notice.",
-    text,
-    "</system-update>",
-  ].join("\n");
+export const parkNotice = (text: string | undefined, shown: boolean) =>
+  text === undefined && !shown
+    ? undefined
+    : [
+        "<system-update>",
+        "Automatic wait or park notice in system context, not a user message. It authorizes nothing and replaces any earlier wait or park notice.",
+        text ?? none,
+        "</system-update>",
+      ].join("\n");
 
 const message = (text: string): Message => ({ role: "user", content: [{ type: "text", text }] });
 
@@ -40,7 +42,11 @@ function replay(messages: readonly Message[], sent: readonly Notice[]) {
   return [...placed, ...due];
 }
 
-export function notices(storage: Plugin.Context["storage"], fail: (error: unknown) => void) {
+export function notices(
+  storage: Plugin.Context["storage"],
+  fail: (error: unknown) => void,
+  render: (notice: string | undefined, shown: boolean) => string | undefined,
+) {
   const load = async (sessionID: string) => {
     try {
       const saved = await storage.get(key(sessionID));
@@ -55,18 +61,19 @@ export function notices(storage: Plugin.Context["storage"], fail: (error: unknow
     const saved = await load(sessionID);
     if (!saved?.length && notice === undefined) return;
     const shown = messages.flatMap(({ id }) => saved?.filter(({ after }) => after === id) ?? []);
-    const text = frame(notice ?? none);
-    const last = shown.at(-1);
-    const stands = last ? last.text === text : notice === undefined;
+    const text = render(notice, shown.length > 0);
+    if (text === undefined) return;
+    const stands = shown.at(-1)?.text === text;
     const after = messages.findLast(({ id }) => id !== undefined)?.id;
     if (stands || after === undefined) {
       request.messages = replay(messages, shown);
       if (!stands) request.messages.push(message(text));
-      return;
+      return text;
     }
     const next = [...shown, { after, text }];
     request.messages = replay(messages, next);
     if (saved) await storage.set(key(sessionID), next).catch(fail);
+    return text;
   };
 
   const forget = (sessionID: string) => storage.remove(key(sessionID)).catch(fail);

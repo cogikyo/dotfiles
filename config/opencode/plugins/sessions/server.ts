@@ -19,7 +19,7 @@ import { waits } from "./inventory.ts";
 import { Resolution, Resolve, resolve } from "./issues.ts";
 import { read } from "./messages.ts";
 import { catalog, models, orchestratorDefault, select, setModel, setOrchestratorDefault } from "./model.ts";
-import { notices } from "./notices.ts";
+import { notices, parkNotice } from "./notices.ts";
 import { Asked, kinds, line, Park, parked, proofName, waitAlarm } from "./park.ts";
 import { release, settling } from "./proof.ts";
 import { render } from "./query.ts";
@@ -370,7 +370,7 @@ export default Plugin.define({
     const asks = proposals(ctx, store, parking, fail);
     const aligned = alignment(ctx, store, fail);
     const unparks = releases(ctx, store, parking, fail);
-    const posted = notices(ctx.storage, fail);
+    const posted = notices(ctx.storage, fail, parkNotice);
     const controller = new AbortController();
     const followable = async (under: string, caller: string) => {
       const above = under === caller ? undefined : await ctx.session.get({ sessionID: under });

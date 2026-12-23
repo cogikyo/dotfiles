@@ -3,6 +3,7 @@ import type { ModelInfo } from "@opencode/client/promise";
 import type { RpcHandlers } from "@opencode/plugin/promise/rpc";
 import { located } from "../mail/store.ts";
 import { report } from "../openai/pool.ts";
+import { notices } from "../sessions/notices.ts";
 import { readStats } from "../sessions/stats.ts";
 import { anthropicCullynUsage, anthropicPersonalUsage, anthropicUsage } from "./anthropic.ts";
 import { cursorUsage } from "./cursor.ts";
@@ -170,6 +171,17 @@ export function createUsageService(
   };
 }
 
+const off = "Overclock is off for all providers.";
+
+function overclockNotice(text: string | undefined) {
+  return [
+    "<system-update>",
+    "Automatic overclock update, not a user message. It replaces all earlier overclock instructions.",
+    text ?? off,
+    "</system-update>",
+  ].join("\n");
+}
+
 export default Plugin.define({
   id: "usage",
   async setup(ctx) {
@@ -210,9 +222,13 @@ export default Plugin.define({
     const rpc = await ctx.rpc.register(Definition, service.handlers);
     emit = (snapshot) => rpc.events.emit("updated", snapshot);
 
+    const noticeError = (error: unknown) =>
+      log(Effect.logError("usage: overclock notice failed", { error: String(error) }));
+    const posted = notices(ctx.storage, noticeError, overclockNotice);
     await ctx.session.hook("context", async (event) => {
       const text = await service.contextLine();
-      if (text) event.system.push({ type: "text", text });
+      const shown = await posted.place(event, text);
+      if (shown && event.model.providerID === "agy") event.system.push({ type: "text", text: text ?? off });
     });
 
     await ctx.tool.transform((editor) =>
@@ -227,6 +243,14 @@ export default Plugin.define({
 
     const store = located(ctx.app.channel);
     const controller = new AbortController();
+    void posted.sweep(store).catch(noticeError);
+    const deleted = async () => {
+      for await (const event of ctx.event.subscribe({ types: ["session.deleted"], signal: controller.signal }))
+        await posted.forget(event.data.sessionID);
+    };
+    void deleted().catch((error: unknown) => {
+      if (!controller.signal.aborted) noticeError(error);
+    });
     const background = () => {
       void service.poll().catch(() => undefined);
       void refreshActivity(store, controller.signal)
