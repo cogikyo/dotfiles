@@ -84,9 +84,12 @@ function instructions(initialized: Initialized, start: Start) {
   return { _meta: { antigravity: { systemPrompt: { append } } } };
 }
 
-export function failure(code: "invalid_request" | "insufficient_quota", message: string) {
+export function failure(code: "invalid_request" | "insufficient_quota" | "unavailable", message: string) {
   return Object.assign(new Error(message), { code });
 }
+
+export const unconfirmed =
+  "Google didn't return this account's plan, so its servers are probably failing. agy won't run without confirming the plan.";
 
 const paid = /^Google AI (Plus|Pro|Ultra)\b/;
 const settings = join(profile, "antigravity-cli", "settings.json");
@@ -246,10 +249,11 @@ export class Session {
       opened = prompted;
     }
     this.tier = opened._meta?.antigravity?.tier?.name ?? "";
+    if (!this.tier) throw failure("unavailable", unconfirmed);
     if (!paid.test(this.tier))
       throw failure(
         "invalid_request",
-        `agy agent reports plan "${this.tier || "none"}", not a paid Google AI plan; refusing to run on it`,
+        `agy agent reports plan "${this.tier}", not a paid Google AI plan; refusing to run on it`,
       );
     this.id = opened.sessionId;
     this.config = opened.configOptions ?? [];

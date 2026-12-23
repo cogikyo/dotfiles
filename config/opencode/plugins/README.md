@@ -956,6 +956,7 @@ The append carries OpenCode's system prompt as of the turn, which sets the instr
 `AGENTS.md` edits made mid-session reach the agent as OpenCode's update messages in the turn text, so a lossy replay can drop them.
 A turn fails when `agy` does not advertise `systemPrompt.append`, since it would otherwise run without its role's instructions.
 `agy/cli.ts` strips `GOOGLE_`, `GEMINI_`, `GCLOUD_`, `CLOUDSDK_`, and `AGY_` variables, and a turn fails unless the agent reports a paid Google AI plan: Plus, Pro, or Ultra.
+The agent reports no plan when Google's plan request fails; OpenCode then retries the turn up to 3 times, each in a new `agy` process, and no model runs until a paid plan is confirmed.
 A turn also fails after 10 minutes without an update from the agent, or 35 minutes while a `run_command` is open; the count pauses while a permission prompt or bridged tool call runs.
 `usage/agy.ts` reads the shared 5-hour and weekly windows from `agy usage --json`, and a lane launch fails and lists open pools when either window is capped.
 

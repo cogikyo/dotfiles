@@ -5,6 +5,7 @@ import { finish, settling } from "./finish.ts";
 import { holds, type Owner } from "./gate.ts";
 import { flatten, hosted } from "./history.ts";
 import { Agy } from "./model.ts";
+import { unconfirmed } from "./session.ts";
 import { catalog } from "./tools.ts";
 import { clearFocus, turns } from "./turn.ts";
 
@@ -12,6 +13,7 @@ const id = Provider.ID.make("agy");
 const legacyID = "gemini";
 const STEPS = Symbol.for("opencode.agy.steps");
 const rowDeadline = 5_000;
+const planTries = 4;
 
 type Waiter = (message: string | undefined) => void;
 
@@ -84,6 +86,13 @@ export default Plugin.define({
       (event) => {
         event.headers["x-opencode-agent"] = event.agent;
         event.headers["x-opencode-kind"] = event.kind;
+      },
+      { providerID: id },
+    );
+    await ctx.session.hook(
+      "retry",
+      (event) => {
+        if (event.error.message === unconfirmed && event.attempt > planTries) event.decision = { retry: false };
       },
       { providerID: id },
     );
