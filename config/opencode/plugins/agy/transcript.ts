@@ -47,10 +47,11 @@ export class Transcript {
     this.chunk("text", { text });
   }
 
-  end() {
+  end(cancelled?: string) {
     for (const [id, tool] of this.tools) {
       if (tool.settled) continue;
-      if (tool.name === "run_command") this.settle(id, running, false);
+      if (cancelled) this.settle(id, cancelled, true);
+      else if (tool.name === "run_command") this.settle(id, running, false);
       else this.settle(id, "The agent reported no result", true);
     }
     this.close();

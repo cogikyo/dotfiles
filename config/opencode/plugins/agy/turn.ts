@@ -98,7 +98,7 @@ export class Turn {
       permission: (call) => turn.judge(call),
       tools: { list: opening.tools, call: (name, input) => turn.call(name, input) },
       finish: (id) => turn.finish(id),
-      restart: () => turn.transcript.end(),
+      restart: () => turn.transcript.end("Cancelled when OpenCode restarted a request Gemini never answered"),
     });
     turn.transcript.compacted = () => forget(turn.session.id);
     turn.meter = new Meter(turn.session.id);
