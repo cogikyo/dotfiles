@@ -1108,12 +1108,20 @@ Known gaps:
 The shared tool checks live in `guard/review.ts`, called from `tool.execute.before` and by the [agy](#agy) plugin.
 If a check itself fails, such as on a symlink loop, that hook refuses the call with the error, and the agent's turn continues.
 `guard/review.ts` blocks `opencode_worktree_remove` for child agents (`build/*`, `verify/*`, `review/*`, `scout/*`) and blocks `shell` for `scout/web` and `verify/browser`, giving Gemini lanes an in-turn denial on `run_command`.
-The credential gate covers recognized Claude `.credentials.json`, OpenCode `auth.json`, `service[-…].json`, and `opencode.db[-wal|-shm]`, Firefox profiles, and `agy`'s profile outside `antigravity-cli/brain` in shell arguments, native `read`, `write`, and `edit`, and `grep` pointed directly at a file.
+The credential gate covers recognized Claude `.credentials.json`, OpenCode `auth.json` and `service[-…].json`, Firefox profiles, and `agy`'s profile outside `antigravity-cli/brain` in shell arguments, native `read`, `write`, and `edit`, and `grep` pointed directly at a file.
+Native tools also block `opencode.db` and its `-wal` and `-shm` files.
 Native checks expand `~`, resolve relative paths against the session directory, and check realpaths.
 Shell checks also resolve literal operands and redirect targets against the command's cwd and every literal `cd`/`chdir`/`pushd` destination, checking realpaths only for credential-like basenames; variables, globs, substitutions, and runtime-built paths are not resolved.
 Credential basenames used as text can also reject when resolved against those candidate directories.
 `cd` is allowed; the guard folds one leading `cd <literal path>` into `workdir` after checking that the directory exists.
 It rejects `grep` and `glob` roots at or above home or inside a hidden path, and checks commit-message shape.
+
+Shell commands and scripts may [read the OpenCode database directly](#sessions).
+When a command names the live database, the guard checks its text, including inline scripts, for SQL against `credential`, `account`, `account_state`, `control_account` or `env_secret` and for reads of `machine.home-key`.
+Queries may exclude the machine key with `!=`, `<>`, `NOT LIKE` or `NOT GLOB`.
+The guard skips these text checks only when every command in the call handles text, as `git commit` and `rg` do.
+It still refuses direct attempts to copy, dump, move or overwrite the database.
+It does not inspect saved scripts or resolve runtime-built paths.
 
 Every agent runs the same unified shell `inspect()` checks in `guard/policy.ts`.
 `rm`, `find -delete`, and `find -exec rm` require paths inside `/tmp/opencode/`, written literally or through variables assigned earlier in the command, absolute or relative to a known `workdir` or `cd <dir> &&` target.
@@ -1430,9 +1438,13 @@ Assistant item addresses are `<message ID>#<index>`; bare message IDs read non-a
 The index follows the host's order: `session_part` rows by `ordinal`, then any inline `data.content[]` items.
 Raw `sql` and `opencode-db` accept one bound `SELECT` or `WITH` over `session_v2`, `session_message`, `session_part`, `session_inbox`, `event_sequence`, `automation`, `kv` and `project`.
 `sqlite_schema` shows only the allowed schema. The only table-valued functions are `json_each` and `json_tree`.
-Both readers limit `kv` to plugin storage, excluding core data such as the machine key and push devices.
+Both readers limit `kv` to plugin storage.
 
-For bulk reads, `dctl setup home` on Linux links `opencode-db` into `~/.local/bin`.
+Scripts may open the database directly. Open it read-only with `?mode=ro` or `readonly: true`.
+Select only `plugin:` keys from `kv`, which can also hold the machine key and push device secrets.
+
+For quick reads, `opencode-db` is an optional shortcut that hides `REFUSALS` sessions, unlike a direct database query.
+On Linux, `dctl setup home` links it into `~/.local/bin`.
 Run it from any directory with `opencode-db [--scan] [--timeout 2m] "<SELECT or WITH>" [value…]`.
 Use `-` for SQL on stdin. Each `?` takes the next argument as text.
 Message and part reads require a bounded index seek, such as on `session_id` or a part's `message_id`, unless you pass `--scan` to the command.

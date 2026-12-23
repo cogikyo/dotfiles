@@ -61,11 +61,29 @@ const credentials = [
   /(?:^|[\s/=@<>:])opencode[\w-]*\/(?:opencode\/)?auth\.json(?![\w.-])/u,
   /(?:^|[\s/=@<>:])opencode\/service(?:-[\w.-]+)?\.json(?![\w.-])/u,
 ];
-const database = /(?:^|[\s/=@<>:])opencode[\w-]*\/(?:opencode\/)?opencode\.db(?:-wal|-shm)?(?![\w.-])/u;
-const credentialFiles = [...credentials, database].map((file) => new RegExp(`${file.source}$`, file.flags));
-const credentialName = /^(?:service.*\.json|auth\.json|opencode\.db.*|\.credentials\.json)$/u;
-const databaseReason =
-  "the OpenCode database holds provider credentials; agents must not open it from the shell; use the `sessions` tool for session history";
+const database = /(?:^|[\s/=@<>:])opencode[\w-]*\/(?:opencode\/)?opencode\.db(?:-wal|-shm)?$/u;
+const credentialFiles = credentials.map((file) => new RegExp(`${file.source}$`, file.flags));
+const credentialName = /^(?:service.*\.json|auth\.json|\.credentials\.json)$/u;
+const databasePath = path.join(process.env.XDG_DATA_HOME || path.join(home, ".local/share"), "opencode/opencode.db");
+const liveDatabase = new RegExp(
+  String.raw`(?:${RegExp.escape(databasePath)}|(?:(?:(?:~|\$HOME|\})/|["'\x60]/?)\.local/share|\bXDG_DATA_HOME\}?)/opencode/opencode\.db)(?![\w.-])`,
+  "u",
+);
+const secretTable =
+  /(?:["'`[]?\w+["'`\]]?\s*\.\s*)?["'`[]?(?:credential|account|account_state|control_account|env_secret)\b["'`\]]?/u;
+const secretSQL = new RegExp(
+  String.raw`\b(?:select\b(?:(?!\bselect\b)[^;])*?\b(?:from|join)|delete\s+from|(?:insert|replace)\s+into|(?:alter|drop)\s+table(?:\s+if\s+exists)?)\s+${secretTable.source}|\bupdate\s+${secretTable.source}\s+set\b`,
+  "iu",
+);
+const databaseCopy =
+  /(?:^|[\s'"`])\.(?:dump|backup|clone|restore)\b(?!\s*\()|\bvacuum\s+into\b|\.(?:backup|iterdump)\s*\(/iu;
+const fileCopy = new RegExp(
+  String.raw`\b(?:shutil\.(?:copy(?:2|file)?|move)|copyFile(?:Sync)?)\s*\([^;\n]*${liveDatabase.source}`,
+  "u",
+);
+const databaseHint =
+  "you can read other tables directly; for another database or plain text, run a separate command without this file's path";
+const wholeDatabase = `don't copy, dump, move or overwrite the OpenCode database; ${databaseHint}`;
 const profile = /[\s/=@<>:'"(,`]\.(?:config\/)?mozilla(?:\/firefox(?![\w.-])|\/?(?![^\s'"),;`]))/u;
 const profileReason =
   "Firefox profile folders (`~/.config/mozilla/firefox`, `~/.mozilla/firefox`) hold the user's cookies, saved logins, and site storage; agents must not read, copy, or archive them; browser checks go through `verify/browser`";
@@ -96,20 +114,31 @@ function agyArg(arg: string) {
 }
 
 export function credential(file: string) {
+  if (database.test(file)) return "the OpenCode database holds credentials; use the shell to read other tables";
+  return loginFile(file);
+}
+
+function loginFile(file: string) {
   const target = path.resolve(file);
   if (firefox.some((root) => within(target, root) || target === path.dirname(root))) return profileReason;
   if (within(target, agy) && !within(target, brain)) return agyReason;
   if (!credentialFiles.some((pattern) => pattern.test(file))) return undefined;
-  return database.test(file) ? databaseReason : `\`${file}\` is a credential file; agents must not read it`;
+  return `\`${file}\` is a credential file; agents must not read it`;
 }
 
-function pathCredentials(launched: Launch[]) {
+function queriesSecrets(source: string) {
+  const sql = source.replaceAll('\\"', '"').replace(/["'`]\s*(?:[+,]\s*)?["'`]/gu, " ");
+  return /(?<!(?:!=|<>|\bnot\s+(?:like|glob))\s*["'])machine\.home-key/iu.test(source) || secretSQL.test(sql);
+}
+
+function pathCredentials(launched: Launch[], source: string) {
   const found = new Set<string>();
+  let live = liveDatabase.test(source);
   const check = (file: string) => {
-    let reason = credential(file);
+    let reason = loginFile(file);
     if (!reason && credentialName.test(path.basename(file))) {
       try {
-        reason = credential(realpathSync(file));
+        reason = loginFile(realpathSync(file));
       } catch {
         reason = undefined;
       }
@@ -118,9 +147,14 @@ function pathCredentials(launched: Launch[]) {
   };
   for (const {
     command: [name, ...words],
+    dir: cwd,
     dirs,
   } of launched) {
     if (dirs === undefined) continue;
+    if (argv(words).some((word) => liveDatabase.test(word) || literalPath(word, cwd) === databasePath)) {
+      live = true;
+      if (transfers.has(name)) found.add(wholeDatabase);
+    }
     for (const dir of dirs) check(dir);
     for (const word of words) {
       const file = literalPath(word, "/");
@@ -129,6 +163,11 @@ function pathCredentials(launched: Launch[]) {
       if (path.isAbsolute(full)) check(file);
       else for (const base of dirs) check(path.resolve(base, full));
     }
+  }
+  if (live && launched.some(({ command: [name] }) => !textCommands.has(name))) {
+    if (queriesSecrets(source))
+      found.add(`don't query OpenCode login or secret tables or the machine key; ${databaseHint}`);
+    if (databaseCopy.test(source) || fileCopy.test(source)) found.add(wholeDatabase);
   }
   return found;
 }
@@ -277,6 +316,26 @@ const systemd: Spec = {
   ],
 };
 const copiers = new Set(["tee", "cp", "mv", "ln", "install"]);
+const textCommands = new Set([
+  redirection,
+  "git",
+  "cat",
+  "tee",
+  "echo",
+  "print",
+  "printf",
+  "rg",
+  "grep",
+  "ls",
+  "cd",
+  "mkdir",
+  "wc",
+  "head",
+  "tail",
+  "sort",
+  "date",
+]);
+const transfers = new Set([...copiers, redirection, "rsync", "scp", "tar", "dd", "cat", "truncate"]);
 const nonliteral = /[$`*?[{]|^~/u;
 const expansion = /[$`]/u;
 const globbed = /[*?[{]|^~[^/]/u;
@@ -1305,7 +1364,6 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   for (const secret of args.flatMap((arg) => credentials.map((file) => file.exec(arg)?.[0])).filter(Boolean)) {
     found.add(`\`${secret?.replace(/^[\s/=@<>:]/u, "")}\` is a credential file; agents must not read it`);
   }
-  if (args.some((arg) => database.test(arg))) found.add(databaseReason);
   if (args.some((arg) => profile.test(arg))) found.add(profileReason);
   if (args.some(agyArg)) found.add(agyReason);
   for (const problem of calls.map(program)) if (problem) found.add(problem);
@@ -1339,7 +1397,7 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
       `\`${command[0]}\` may be the command name, expanded at run time, because the guard cannot tell whether \`${guess.flag}\` in \`${guess.wrapper} ${guess.flag}\` takes a value; end the wrapper options with \`--\` before the command, write a value as \`--option=value\`, or drop \`${guess.flag}\`, so the guard can find the command`,
     );
   }
-  for (const reason of pathCredentials(literalLaunches(source, workdir, !owner))) found.add(reason);
+  for (const reason of pathCredentials(literalLaunches(source, workdir, !owner), source)) found.add(reason);
   for (const problem of calls.flatMap(dangers)) found.add(problem);
   const merges: Landing[] = [];
   for (const result of calls.map(linear)) {
