@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { DialogSelectOption, DialogSelectOptions } from "@opencode/plugin/tui/context";
 import { CliRenderEvents, InputRenderable, InputRenderableEvents, type Renderable } from "@opentui/core";
-import { createEffect, createMemo, createRoot, createSignal, onCleanup, untrack } from "solid-js";
+import { batch, createEffect, createMemo, createRoot, createSignal, onCleanup, untrack } from "solid-js";
 import { desks, show, type Desks } from "../hyprd/open.ts";
 import { glyphs } from "../lanes/label.ts";
 import { colors, roles } from "../statusline/palette.ts";
@@ -150,21 +150,22 @@ function spot(context: Context, route: ReturnType<Context["ui"]["router"]["curre
 function searching({ renderer }: Context) {
   const [active, setActive] = createSignal(false);
   let input: InputRenderable | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cleared = (query: string) => {
+    if (!query) setActive(false);
+  };
   const typed = (query: string) => {
-    clearTimeout(timer);
-    if (!query) return void setActive(false);
-    timer = setTimeout(() => setActive(true), 150);
+    if (query) setActive(true);
   };
   const attach = (focused: Renderable | null) => {
     if (input || !(focused instanceof InputRenderable)) return;
     input = focused;
-    input.prependListener(InputRenderableEvents.INPUT, typed);
+    input.prependListener(InputRenderableEvents.INPUT, cleared);
+    input.on(InputRenderableEvents.INPUT, typed);
   };
   renderer.on(CliRenderEvents.FOCUSED_RENDERABLE, attach);
   onCleanup(() => {
-    clearTimeout(timer);
     renderer.off(CliRenderEvents.FOCUSED_RENDERABLE, attach);
+    input?.off(InputRenderableEvents.INPUT, cleared);
     input?.off(InputRenderableEvents.INPUT, typed);
   });
   return active;
@@ -290,8 +291,8 @@ export async function open(picker: Picker, kind: Kind) {
       kinds.filter((name) => list().some((session) => decisions(session)?.counts[name])),
     );
     const searched = here ? searching(context) : () => false;
-    const [page, setPage] = createSignal(PAGE);
-    let edge: string | undefined;
+    const [anchor, setAnchor] = createSignal(current);
+    let edge = new Set<string>();
     let lit: string | undefined;
     const row = rows({
       width,
@@ -300,7 +301,7 @@ export async function open(picker: Picker, kind: Kind) {
       limits,
       lit: (sessionID) => {
         lit = sessionID;
-        if (sessionID === edge) queueMicrotask(() => setPage((size) => size + PAGE));
+        if (edge.has(sessionID)) queueMicrotask(() => setAnchor(sessionID));
       },
     });
     const option = (
@@ -382,10 +383,10 @@ export async function open(picker: Picker, kind: Kind) {
         .toSorted((a, b) => b.time.updated - a.time.updated);
       const start = Math.max(
         0,
-        closed.findIndex(({ id }) => id === current),
+        closed.findIndex(({ id }) => id === anchor()),
       );
-      const drawn = searched() ? closed : closed.slice(0, start + page());
-      edge = drawn.length < closed.length ? drawn.at(-1)?.id : undefined;
+      const drawn = searched() ? closed : closed.slice(0, start + PAGE);
+      edge = new Set(drawn.length < closed.length ? drawn.slice(-10).map(({ id }) => id) : []);
       const idleRows = idle(sorted.get("Idle") ?? [], by, now);
       let ageWidth = 3;
       for (const { age } of idleRows) ageWidth = Math.max(ageWidth, age.length);
@@ -441,7 +442,11 @@ export async function open(picker: Picker, kind: Kind) {
         bind: "tab",
         title: "Filter",
         selection: "none" as const,
-        onTrigger: () => setFilter((shown) => cycle(untrack(present), shown)),
+        onTrigger: () =>
+          batch(() => {
+            setAnchor(lit);
+            setFilter((shown) => cycle(untrack(present), shown));
+          }),
       },
       {
         bind: "ctrl+e",

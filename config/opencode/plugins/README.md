@@ -2004,7 +2004,8 @@ Within each rank, both pickers sort newest first by last update, or by when the 
 Idle footers show elapsed idle time in the statusline's context-pressure colors, from blue under 15 minutes to pink at three days or more.
 If the idle timestamp is missing, both pickers use the last update for ordering, age and color.
 Recent adds a Closed group last, newest first.
-It draws 50 closed sessions, then 50 more each time the selection reaches the last one; a search covers them all.
+It draws 50 closed sessions, then more as the selection nears the last one; a search covers them all.
+A query adds the rest after the host filters, and clearing it drops them before, so neither draws every row at once.
 Closed titles are muted, with `RESEARCH` titles in a faint scout blue, unless selected or current; rows retain pending-input and running markers.
 In both pickers, an envelope after a session title marks parked mail for open, non-`REFUSALS` sessions.
 The marker and mail ranking share one `mail.parked` RPC request on opening, refreshed by [Mail](#mail) instead of querying each session's inbox.
