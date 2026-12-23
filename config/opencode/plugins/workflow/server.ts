@@ -2,7 +2,7 @@ import { Plugin } from "@opencode/plugin/effect";
 import { Session } from "@opencode/schema/session";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
-import { DateTime, Effect, Option, Schema, Stream } from "effect";
+import { Cause, DateTime, Effect, Option, Schema, Stream } from "effect";
 import { ladder } from "../compact/limits.ts";
 import { cite, conflicted, loosened, notice, outline, rewire, stakeless, unfit, unsaid, waived } from "./change.ts";
 import { check as seated, consent, invalidate, marker, rebase } from "./consent.ts";
@@ -10,8 +10,10 @@ import { api as focus } from "../focus/rpc.ts";
 import { measured } from "../lanes/label.ts";
 import { admit } from "../lanes/step.ts";
 import { reconsider } from "../mail/admission.ts";
-import { located } from "../mail/store.ts";
-import { barred } from "../sessions/hold.ts";
+import { located, opened } from "../mail/store.ts";
+import { api as question } from "../question/rpc.ts";
+import { barred, halt, halted } from "../sessions/hold.ts";
+import { serial as exclusive } from "../sessions/writes.ts";
 import { offer, vet } from "./offer.ts";
 import { children, type Child } from "./progress.ts";
 import { flowKey, involvedAt, reviews, reviewStatus, unsettled } from "./review.ts";
@@ -90,6 +92,8 @@ const NONE =
 const PAUSE =
   "`pause` was removed: workflows don't pause, and /regroup leaves the approved revision running. To hold work, park the session with `session_park`; a resume:false park brings the next step back to Cullyn. Nothing changed.";
 
+const STOPPED = "Cullyn stopped the workflow";
+
 const decodeInput = Schema.decodeUnknownOption(Input, { onExcessProperty: "error" });
 
 function parseInput(input: unknown): { readonly value: Input } | { readonly error: Tool.Error } {
@@ -150,6 +154,8 @@ function relinked(before: Flow | undefined, after: Flow) {
     .filter(Boolean)
     .join("\n");
 }
+
+class Stale extends Error {}
 
 function explain(error: unknown) {
   return error instanceof Error ? error.message : JSON.stringify(error);
@@ -263,7 +269,12 @@ export default Plugin.define({
           .filter(Boolean)
           .join("\n");
 
-      const post = async (top: string, rev: number, { line, body }: ReturnType<typeof notice>) => {
+      const post = async (
+        top: string,
+        rev: number,
+        { line, body }: ReturnType<typeof notice>,
+        text = `Shown to the user as a record of what you just did: ${line}\nThis isn't input from them and approves nothing. Don't reply to it.`,
+      ) => {
         const send = async () => {
           const { title } = await session(top);
           await promise(
@@ -271,7 +282,7 @@ export default Plugin.define({
               sessionID: Session.ID.make(top),
               id: SessionMessage.ID.create(),
               description: line,
-              text: `Shown to the user as a record of what you just did: ${line}\nThis isn't input from them and approves nothing. Don't reply to it.`,
+              text,
               metadata: {
                 source: "mail",
                 kind: "info",
@@ -365,6 +376,40 @@ export default Plugin.define({
         return [`Plan changed to rev ${after.rev}.`, missed, unposted, await prepare(top, before, after)]
           .filter(Boolean)
           .join("\n");
+      };
+
+      const stop = async (top: string, form: string) => {
+        const { ended } = await exclusive(top, () =>
+          edit(top, async (flow) => {
+            const held = opened(file, (db) => halted(db, top))?.form === form;
+            if (flow?.approval !== form) {
+              if (held) return flow;
+              throw new Stale();
+            }
+            if (!held) {
+              const { metadata } = await session(top);
+              await promise(
+                ctx.session.update({
+                  sessionID: Session.ID.make(top),
+                  metadata: { ...metadata, ...halt(file, top, form) },
+                }),
+              );
+            }
+            await discard(top);
+            return { end: flow };
+          }),
+        );
+        await promise(ctx.rpc(question).abandon({ root: top, why: STOPPED })).catch((error: unknown) =>
+          fail(`close the cards under ${top}`, error),
+        );
+        if (!ended) return;
+        const line = `${STOPPED} at rev ${ended.rev}`;
+        await post(
+          top,
+          ended.rev,
+          { line, body: line },
+          `${line}. Its agents were interrupted too. Finished work, commits and worktrees stay as they are. Don't restart the plan, relaunch its agents or propose it again unless he asks for it.`,
+        );
       };
 
       const report = async (top: string, sessionID: string) => {
@@ -467,6 +512,15 @@ export default Plugin.define({
               });
               return state(sessionID);
             }),
+          stop: ({ sessionID, formID }, context) =>
+            Effect.tryPromise({ try: () => stop(sessionID, formID), catch: (error) => error }).pipe(
+              Effect.as({}),
+              Effect.catch((error) =>
+                error instanceof Stale
+                  ? Effect.fail(context.error("stale", `workflow: ${sessionID} isn't running that plan`, { sessionID }))
+                  : Effect.die(error),
+              ),
+            ),
           summaries: (input) =>
             Effect.promise(async () => {
               if (!Schema.is(Roots)(input)) throw new Error(`workflow: invalid rootIDs batch (max ${caps.roots})`);
@@ -512,7 +566,7 @@ export default Plugin.define({
         const page = await promise(ctx.storage.scan({ prefix, after, limit: 1000 }));
         return page.next ? [...page.entries, ...(await scan(prefix, page.next))] : [...page.entries];
       };
-      const { activate, propose, withdraw, verifiedFlow } = yield* consent(
+      const { activate, propose, withdraw, discard, verifiedFlow } = yield* consent(
         ctx,
         { file, records, serial, readFlow, save, scan, promise, started: changed },
         {
@@ -523,6 +577,24 @@ export default Plugin.define({
 
       const rpc = yield* register;
       yield* activate;
+
+      const steps = ctx.session as typeof ctx.session & {
+        hook(
+          name: "experimental.step",
+          callback: (event: { readonly sessionID: Session.ID }) => Effect.Effect<void>,
+        ): Effect.Effect<unknown>;
+      };
+      yield* steps.hook("experimental.step", ({ sessionID }) =>
+        Effect.gen(function* () {
+          if (!opened(file, (db) => halted(db, sessionID))) return;
+          yield* ctx.session.interrupt({ sessionID });
+          return yield* Effect.never;
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError("workflow: stop check failed", cause),
+          ),
+        ),
+      );
 
       yield* ctx.tool.hook("execute.before", ({ tool, input }) => {
         if (tool !== "workflow") return Effect.void;

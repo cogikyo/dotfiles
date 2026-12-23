@@ -28,6 +28,7 @@ export function summarize(root: string, flow: Flow, lanes: Readonly<Record<strin
   const summary = Schema.decodeUnknownSync(Summary)({
     root,
     rev: flow.rev,
+    ...(flow.approval && { form_id: flow.approval }),
     title: shorten(clean(title), caps.title),
     ...(stake && { stake }),
     status: flow.status,

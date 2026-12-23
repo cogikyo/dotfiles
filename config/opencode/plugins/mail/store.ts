@@ -208,7 +208,8 @@ export function verifyInbox(db: Database, id: string, hidden: ReadonlySet<string
   const ids = new Set(items.map(({ mail }) => mail.id));
   if (ids.size !== items.length) throw new Error("mail: duplicate receipt");
   const queued = db.query<{ id: string; sender: string }, [string, string]>(
-    `SELECT id,payload ->> '$.metadata.from' AS sender ${inboxRows} LIMIT ${historyLimit + 1}`,
+    `SELECT id,payload ->> '$.metadata.from' AS sender ${inboxRows}
+      AND payload ->> '$.metadata.intake' IS NOT 'workflow' LIMIT ${historyLimit + 1}`,
   );
   for (const row of bounded(queued.all(id, source))) {
     if (!hidden.has(row.sender) && !ids.has(row.id)) throw new Error("mail: incomplete inbox");

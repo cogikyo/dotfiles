@@ -55,6 +55,44 @@ export function frozen(file: string, root: Root) {
   return owns(root.id, root.metadata?.parkHold) && opened(file, (db) => holds(db, root));
 }
 
+const Stop = Schema.Struct({
+  by: Schema.String,
+  seq: Schema.Int,
+  form: Schema.String,
+  queued: Schema.Array(Schema.String),
+});
+const stopping = Schema.is(Stop);
+
+const moment = `
+  SELECT (SELECT seq FROM event_sequence WHERE aggregate_id = ?1) AS seq,
+    (SELECT json_group_array(id) FROM session_inbox WHERE session_id = ?1) AS queued`;
+
+export function halt(file: string, id: string, form: string): { readonly workflowStop: typeof Stop.Type } {
+  const now = opened(file, (db) => db.query<{ seq: number; queued: string }, [string]>(moment).get(id));
+  return { workflowStop: { by: id, seq: now!.seq, form, queued: JSON.parse(now!.queued) } };
+}
+
+const top = `
+  WITH RECURSIVE up(id, parent, metadata) AS (
+    SELECT id, parent_id, metadata FROM session_v2 WHERE id = ?
+    UNION SELECT s.id, s.parent_id, s.metadata FROM up JOIN session_v2 s ON s.id = up.parent
+  )
+  SELECT id, metadata -> '$.workflowStop' AS stop FROM up WHERE parent IS NULL`;
+
+const freed = `
+  WITH input AS (
+    SELECT id, session_id, type, seq, data FROM session_message
+    UNION ALL SELECT id, session_id, type, enqueued_seq, payload FROM session_inbox
+  ), later AS (SELECT * FROM input WHERE id NOT IN (SELECT value FROM json_each(?3)))
+  ${released.replace("FROM session_message", "FROM later")}`;
+
+export function halted(db: Database, sessionID: string) {
+  const root = db.query<{ id: string; stop: string | null }, [string]>(top).get(sessionID);
+  const stop: unknown = root?.stop && JSON.parse(root.stop);
+  if (!root || !stopping(stop) || stop.by !== root.id) return;
+  return db.query(freed).get(root.id, stop.seq, JSON.stringify(stop.queued)) ? undefined : stop;
+}
+
 export function barred(file: string, root: Root): Bar | undefined {
   if (deliberate(parked(root.metadata))) return "parked";
   return frozen(file, root) ? "held" : undefined;

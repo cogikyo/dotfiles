@@ -208,6 +208,10 @@ export const api = Rpc.define({
       errors: { lost, gone, bad_answer: portable(Reason), bad_image: portable(Reason) },
     },
     close: { input: portable(Close), output: portable(One), errors: { lost, gone } },
+    abandon: {
+      input: portable(Schema.Struct({ root: Schema.String, why: Text(caps.why) })),
+      output: portable(Schema.Struct({})),
+    },
     reopen: {
       input: portable(Reopen),
       output: portable(One),

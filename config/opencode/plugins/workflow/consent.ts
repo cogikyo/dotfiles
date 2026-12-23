@@ -676,14 +676,18 @@ async function superseded(run: Run, entry: Entry) {
   if ((await lookup(run, entry))?.status === "answered") await run.records.send(entry.draft, lateNote());
 }
 
+async function supersede(run: Run, row: Draft) {
+  invalidate(row.sessionID, "user");
+  await run.records.save({ ...ref(row), state: "superseded", delivery: "silent" });
+}
+
 async function retire(run: Run, row: Draft) {
   const { sessionID, formID } = row;
   await cancel(run, row);
   const form = await run.promise(run.api.get({ sessionID, formID }).pipe(Effect.option));
   if (Option.isSome(form) && form.value.state.status === "answered" && !edited(run.file, row))
     throw new Error(ANSWERED);
-  invalidate(sessionID, "user");
-  await run.records.save({ ...ref(row), state: "superseded", delivery: "silent" });
+  await supersede(run, row);
 }
 
 async function outstanding(run: Run, entry: Entry) {
@@ -1140,5 +1144,11 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
       await retire(run, row);
       return true;
     });
-  return { activate, propose, withdraw, verifiedFlow: (root: string) => verifiedFlow(run, root) };
+  const discard = async (sessionID: string) => {
+    const row = await run.records.read(sessionID);
+    if (row?.state !== "pending") return;
+    await cancel(run, row);
+    await supersede(run, row);
+  };
+  return { activate, propose, withdraw, discard, verifiedFlow: (root: string) => verifiedFlow(run, root) };
 });

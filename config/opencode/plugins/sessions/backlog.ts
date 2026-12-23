@@ -21,6 +21,7 @@ const message = (episode: Episode) => episode.ref.split("#")[0];
 const unchecked = new Set(["not loaded", "ledger partial"]);
 const flags = [
   ["frozen", "session hold"],
+  ["halted", "stopped by Cullyn"],
   ["proposal", "park proposal"],
   ["stopped", "safety stop"],
 ] as const;
@@ -90,6 +91,7 @@ type Verdict = {
 };
 
 function status(row: Shaped, { waiting, gaps, finish, hold, questions }: Verdict) {
+  if (row.halted) return "held";
   if (row.activity.length) return "active";
   if (waiting) return "waiting";
   if (gaps.some((gap) => !unchecked.has(gap))) return "unknown";

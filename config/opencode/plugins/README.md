@@ -2470,6 +2470,28 @@ It is a synthetic message shaped like incoming mail from **Workflow**, because L
 Its `automation` and `intake` marks keep it out of the mail tools, idle checks and waits.
 If it can't be written, the change stands and the tool tells the agent to report it in chat.
 
+### Stopping a plan
+
+Lab's Stop button calls `workflow.stop({ sessionID, formID })`, then costello interrupts the session and its agents.
+`formID` is the running plan's approval ID, which `summaries` sends as `form_id`; `change` keeps it.
+Any other ID returns `stale`, except that a repeat of the last stop works until the session is free again.
+
+The stop ends the plan as `end: true` does, takes back a waiting revision and closes question cards its agents asked.
+The session's own cards stay open.
+It leaves one line for the agent, which reaches the transcript with Cullyn's next message.
+
+`metadata.workflowStop` on the root keeps the whole tree quiet, across restarts too.
+Before every model step, a hook in `workflow/server.ts` checks the root's mark and interrupts a stopped session.
+It runs before the host delivers input, so agent results, shell notices and automations wait in the inbox.
+Mail stays unread, urgent mail included, and the `idle` query reports the session as `held`.
+
+A message from Cullyn in the root session, his answer to one of its cards, or a plan he starts there frees it.
+Only the root's transcript and inbox count, because a message he types to an agent looks like its parent's.
+A message queued before the stop doesn't free it.
+A compaction that was already queued can still run, but no step follows it.
+
+`halted` in `sessions/hold.ts` reads the mark, which is separate from a park's session hold.
+
 ### Links, status and rendering
 
 `subagent({ …, step: n })` links a child and appends the step's checklist to its brief.
@@ -2479,7 +2501,7 @@ After compaction, recovery reads `workflow` status; the store remains the source
 
 The link checks the revision and approval ID again before the host prompts the child.
 
-Workflows have no pause; to stop step dispatch, park the session as a [session hold](#parking).
+Workflows have no pause; to stop step dispatch and keep the plan, park the session as a [session hold](#parking).
 A record stored as `paused` by an older build reads as active, and the Lab Bridge still receives `active`.
 The [regroup skill](../skills/orchestration/regroup/SKILL.md) owns `/regroup`: it reviews lanes, compacts and audits while the approved revision keeps running, and proposes a new revision only when the plan changes.
 
@@ -2503,7 +2525,7 @@ Files under `workflow/` divide the work by role:
 - `change.ts` compares a changed plan with the running one, checks `said` and writes the thread line's words.
 - `consent.ts` verifies and settles offers; `review.ts` stores review identity, outcomes and notice receipts.
 - `parse.ts` reads fences and dependencies; `progress.ts` derives step phases from child state.
-- `rpc.ts` defines state, link, `summaries`, `reviews`, `parse`, `detail`, and change events; `live.ts` keeps the TUI state current.
+- `rpc.ts` defines state, link, `stop`, `summaries`, `reviews`, `parse`, `detail`, and change events; `live.ts` keeps the TUI state current.
 - `summary.ts` builds what ganglia carries to lab.cogikyo.com: per-root summaries, deferring any past the reply cap, and cards.
   - `parse` turns message texts into fence cards; `detail` returns the stored workflow as a card with phases and ticks.
   - Card and page byte caps count Go's JSON escaping, so ganglia and lab measure the same size.

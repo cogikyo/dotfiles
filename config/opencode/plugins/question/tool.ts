@@ -256,6 +256,7 @@ export function rpcHandlers(core: Service): {
   readonly list: Handler<"list">;
   readonly answer: Handler<"answer">;
   readonly close: Handler<"close">;
+  readonly abandon: Handler<"abandon">;
   readonly reopen: Handler<"reopen">;
 } {
   return {
@@ -298,6 +299,7 @@ export function rpcHandlers(core: Service): {
           return yield* Effect.fail(context.error("lost", refusals.lost, previewLost(result.refuse.data)));
         return yield* Effect.fail(context.error("gone", refusals.gone, { id: input.id }));
       }),
+    abandon: ({ root, why }) => Effect.promise(() => core.abandon(root, why)).pipe(Effect.as({})),
     reopen: (input, context) =>
       Effect.gen(function* () {
         const result = yield* Effect.promise(() => core.settle(input.id, reopen, { asker: input.session }));

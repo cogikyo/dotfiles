@@ -10,6 +10,7 @@ import type { Flow } from "../workflow/state.ts";
 import { deadlines } from "./calm.ts";
 import { flowSnapshot } from "./check.ts";
 import {
+  close,
   create,
   dismissed,
   fits,
@@ -375,6 +376,15 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
       return { next: await commit(next), changed: true, row: shown };
     });
 
+  const abandon = async (root: string, why: string) => {
+    const open = (await book.all()).filter(
+      (question) => question.state === "open" && question.root === root && question.asker !== root,
+    );
+    await Promise.all(
+      open.map(({ id, asker }) => settle(id, (question) => close(question, { by: asker, ancestor: false }, why))),
+    );
+  };
+
   const target = async (item: Ask, root: string) => {
     if (!item.unpark) return { item };
     const { choice, session } = item.unpark;
@@ -515,6 +525,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     list,
     openFor,
     settle,
+    abandon,
     ask,
     deliver,
     forget,

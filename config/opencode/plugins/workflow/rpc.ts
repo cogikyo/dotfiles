@@ -44,6 +44,8 @@ export const bytes = (value: unknown) =>
 
 export const space = String.raw`\p{White_Space}`;
 
+export const FormID = Schema.String.check(Schema.isPattern(/^frm_[A-Za-z0-9_-]{1,60}$/));
+
 const Positive = Schema.Int.check(Schema.isGreaterThan(0));
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Text = (max: number) =>
@@ -65,6 +67,7 @@ const Step = Schema.Struct({
 export const Summary = Schema.Struct({
   root: RootID,
   rev: Positive,
+  form_id: Schema.optionalKey(FormID),
   title: Text(caps.title).check(Schema.isPattern(new RegExp(`[^${space}]`, "u"), { expected: "a nonblank title" })),
   stake: Stake,
   status: Flow.fields.status,
@@ -172,7 +175,7 @@ export const Roots = Schema.Struct({ rootIDs: Schema.Array(RootID).check(Schema.
 export const ReviewMarker = Schema.Struct({
   root: RootID,
   status: Schema.Literals(["interrupted", "unconfirmed"]),
-  formID: Schema.String.check(Schema.isPattern(/^frm_[A-Za-z0-9_-]{1,60}$/)),
+  formID: FormID,
   messageID: Schema.String.check(Schema.isPattern(/^msg_[A-Za-z0-9_-]{1,60}$/)),
 });
 export type ReviewMarker = typeof ReviewMarker.Type;
@@ -200,6 +203,11 @@ export const api = Rpc.define({
         Schema.Struct({ ...session, step: Positive, rev: Positive, approval: Flow.fields.approval }),
       ),
       output,
+    },
+    stop: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: RootID, formID: FormID })),
+      output: Schema.toStandardSchemaV1(Schema.Struct({})),
+      errors: { stale: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: Schema.String })) },
     },
     summaries: { input: Schema.toStandardSchemaV1(Roots), output: Schema.toStandardSchemaV1(Reply) },
     reviews: {

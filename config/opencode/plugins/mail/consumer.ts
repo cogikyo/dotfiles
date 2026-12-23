@@ -3,6 +3,7 @@ import { screen } from "../sessions/inventory.ts";
 import { parked, waitInput } from "../sessions/park.ts";
 import { activity } from "../sessions/query.ts";
 import { serial } from "../sessions/writes.ts";
+import { halted } from "../sessions/hold.ts";
 import type { Forms } from "./advice.ts";
 import { control } from "./control.ts";
 import {
@@ -160,7 +161,7 @@ type State = Location & {
 
 function boundary(db: Database, target: Target, step: boolean) {
   const here = db.query<State, [string, number]>(state).get(target.sessionID, Number(step));
-  if (!here || !located(here)) return;
+  if (!here || !located(here) || halted(db, target.sessionID)) return;
   if (!step && (here.claimed || !here.settled || here.other)) return;
   if (db.query(handoff).get(target.sessionID)) return;
   return here;
@@ -374,6 +375,7 @@ export class Consumer {
     if (typeof row === "string") return row;
     const desk = owner(box, here);
     if (!desk || !located(here) || key(box, here) !== key(box, location)) return "mail_unready";
+    if (halted(db, sessionID)) return "mail_held";
     if (here.busy || here.claimed || here.other || here.user) return "mail_busy";
     if (here.reverting || !here.settled) return "mail_unsettled";
     return loadGuard(db, host, here, row) ?? { row, here, desk };
