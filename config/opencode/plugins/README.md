@@ -1549,7 +1549,8 @@ Use `contributor` with `term: "task"` for a Contributor delivering one result or
 Other roles reject `term`; `scope` is required unless clearing.
 It returns `{ sessionID, role, term?, scope?, title, renamed }`.
 Like `/role`, it checks the title and role again right before saving and fails as stale if either changed.
-A title that doesn't match the role's naming is renamed, and `renamed` reports it; clearing keeps the title.
+A title that doesn't match the role's naming is renamed, and `renamed` reports it.
+Clearing keeps the title, and so does passing `under` with the role and scope the session already has.
 An Owner takes one joined word in caps, a PM takes `NAME PM` in caps, and a Contributor or Maintainer takes the scope in Title Case.
 Title Case keeps a word that already has a capital, so write an acronym in a mixed-case scope; a scope in all caps is lowercased first.
 A Maintainer keeps a mixed-case title that matches its scope apart from capitals.
