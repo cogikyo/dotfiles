@@ -1,6 +1,10 @@
-import { expect, test } from "bun:test";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
+import { Database } from "bun:sqlite";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Effect, Schema } from "effect";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { gemini } from "../agy/schema.ts";
 import { active, icon, propose, recover, roles } from "./roles.ts";
 import type { api, Saved } from "./rpc.ts";
@@ -21,6 +25,23 @@ type Tool = {
   output: Schema.Top;
   execute: (input: object, context: object) => Promise<{ content: string; output: Record<string, unknown> }>;
 };
+const dir = mkdtempSync(path.join(tmpdir(), "roles-"));
+const file = path.join(dir, "test.db");
+const db = new Database(file, { create: true });
+db.run(
+  "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, fork_session_id TEXT, title TEXT, metadata TEXT, time_archived INTEGER)",
+);
+const was = process.env.OPENCODE_DB;
+beforeAll(() => {
+  process.env.OPENCODE_DB = file;
+});
+afterAll(() => {
+  if (was === undefined) delete process.env.OPENCODE_DB;
+  else process.env.OPENCODE_DB = was;
+  db.close();
+  rmSync(dir, { recursive: true });
+});
+
 const sessionID = "ses_here";
 const title = "Plain Notes";
 const owner = propose(sessionID, "owner", title);
@@ -30,6 +51,13 @@ const change: Change = { sessionID, title, current: null, next: owner };
 async function harness(...others: Session[]) {
   const session: Session = { id: sessionID, title, time: {}, metadata: { other: true } };
   const sessions = new Map([session, ...others].map((entry) => [entry.id, entry]));
+  db.run("DELETE FROM session_v2");
+  for (const entry of sessions.values())
+    db.run("INSERT INTO session_v2 (id, parent_id, title) VALUES (?, ?, ?)", [
+      entry.id,
+      entry.parentID ?? null,
+      entry.title ?? null,
+    ]);
   const stored = (id: string) => sessions.get(id) ?? session;
   const tools = new Map<string, Tool>();
   const calls: string[] = [];

@@ -10,6 +10,7 @@ import { located, opened } from "../mail/store.ts";
 import { alignment } from "./align.ts";
 import { events, proposals } from "./ask.ts";
 import { type Shaped, survey } from "./backlog.ts";
+import { hiddenRoot } from "./choices.ts";
 import { measure } from "./context.ts";
 import { readDashboard } from "./dashboard.ts";
 import { admitted, requestedClear } from "./decision.ts";
@@ -399,6 +400,10 @@ export default Plugin.define({
       if (tag(above?.title)?.flags.includes("refusals"))
         throw new Error(`session_role: ${under} is hidden from agents by the refusals flag`);
     };
+    const reachable = (sessionID: string, caller: string) => {
+      if (sessionID !== caller && hiddenRoot(store, sessionID))
+        throw new Error(`session_role: ${sessionID} is hidden from agents by the refusals flag`);
+    };
     const save = async (change: Change, under?: string): Promise<Saved | "cycle" | "off"> => {
       const { sessionID, current, next } = change;
       const session = await ctx.session.get({ sessionID });
@@ -437,6 +442,7 @@ export default Plugin.define({
     };
     const assign = (change: Change, by?: Parameters<typeof unparks.assigned>[1], under?: string) =>
       serial(change.sessionID, async () => {
+        if (by) reachable(change.sessionID, by.id);
         const saved = await save(change, under);
         if (saved !== "saved") return { saved };
         const park = await unparks.assigned(change.sessionID, by).catch((error: unknown) => {
@@ -572,8 +578,7 @@ export default Plugin.define({
           const session = sessionID === caller.id ? caller : await ctx.session.get({ sessionID });
           if (session.parentID)
             throw new Error(`session_role: ${sessionID} is a child session; only top-level sessions take roles`);
-          if (tag(session.title)?.flags.includes("refusals") && session.id !== caller.id)
-            throw new Error(`session_role: ${sessionID} is hidden from agents by the refusals flag`);
+          reachable(sessionID, caller.id);
           if (!eligible(session))
             throw new Error(`session_role: ${sessionID} is ${tag(session.title)?.state ?? "closed or archived"}`);
           const current = recover(session) ?? null;
@@ -583,6 +588,7 @@ export default Plugin.define({
           if (under) await followable(under, caller.id);
           const change = { sessionID, title: session.title, current, next };
           const { saved, park } = await assign(change, caller, under);
+          reachable(sessionID, caller.id);
           if (saved === "cycle")
             throw new Error(`session_role: ${under} is ${sessionID} or already follows it, so this would be a loop`);
           if (saved === "off")

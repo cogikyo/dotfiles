@@ -3,6 +3,7 @@ import type { RpcCallContext } from "@opencode/plugin/promise/rpc";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Schema } from "effect";
 import { opened } from "../mail/store.ts";
+import { hiddenRoot } from "./choices.ts";
 import { frozen, halts } from "./hold.ts";
 import { inventory } from "./inventory.ts";
 import { parked, type Park } from "./park.ts";
@@ -20,6 +21,7 @@ type Context = RpcCallContext<(typeof api)["methods"]["unpark"]>;
 export const Wake = Schema.Struct({
   id: SessionMessage.ID,
   by: Schema.String,
+  from: Schema.optional(Schema.String),
   parkedAt: Schema.Finite,
   held: Schema.Boolean,
   text: Schema.String,
@@ -37,7 +39,7 @@ const receipt = (table: "session_message" | "session_inbox", column: "data" | "p
 const sent = `${receipt("session_message", "data")} UNION ALL ${receipt("session_inbox", "payload")} LIMIT 1`;
 const unsent = "SELECT id FROM session_v2 WHERE parent_id IS NULL AND metadata ->> '$.parkWake.by' = id";
 
-type Ending = { by: string; why?: string; role?: string; own?: true };
+type Ending = { by: string; from?: string; why?: string; role?: string; own?: true };
 type Clear = { expectedAt?: number; evidence?: string; requested: () => boolean };
 
 const notice = (park: Park, { by, why, role }: Ending) => {
@@ -88,9 +90,11 @@ export function releases(
     const sessionID = session.id;
     const wake = pending(session);
     if (!wake) return;
-    const { id, parkedAt, held, text, yields } = wake;
+    const { id, from, parkedAt, held, text, yields } = wake;
     const owed = eligible(session) && session.metadata?.park === undefined && !delivered(sessionID, parkedAt);
-    if (owed && !(yields && stopped(session)))
+    if (owed && !(yields && stopped(session))) {
+      if (from && (hiddenRoot(store, from) || hiddenRoot(store, sessionID)))
+        throw new Error("session_park: the park ended, but its wake is unsent, because one of the sessions is hidden");
       await ctx.session.synthetic({
         sessionID,
         id,
@@ -99,13 +103,14 @@ export function releases(
         metadata: { source: "park", state: "released", parkedAt, held },
         resume: true,
       });
+    }
     const { parkWake: _, ...metadata } = (await ctx.session.get({ sessionID })).metadata ?? {};
     await ctx.session.update({ sessionID, metadata });
   };
 
   const end = async (session: Session, parkedAt: number, ending: Ending) => {
     const sessionID = session.id;
-    const { by, why, role, own } = ending;
+    const { by, from, role, own } = ending;
     const earlier = delivered(sessionID, parkedAt);
     if (earlier) return { held: earlier.held === "true" };
     const unfinished = pending(session);
@@ -118,9 +123,10 @@ export function releases(
     if (session.revert) return "has a staged undo";
     const held = frozen(store, session);
     const text = notice(park, ending);
-    const wake = { id: SessionMessage.ID.create(), by: sessionID, parkedAt, held, text, yields: !own, at: Date.now() };
-    const reason = why ? `${by} ended it: ${why}` : `${by} unparked it`;
-    await parking.clear(session, { evidence: role ? `${by} made this session ${role}` : reason, wake });
+    const id = SessionMessage.ID.create();
+    const wake = { id, by: sessionID, from, parkedAt, held, text, yields: !own, at: Date.now() };
+    const evidence = role ? `${by} made this session ${role}` : `${by} unparked it`;
+    await parking.clear(session, { evidence: from ? undefined : evidence, wake });
     await finish(await ctx.session.get({ sessionID }));
     return { held };
   };
@@ -145,7 +151,7 @@ export function releases(
     if (lead && park) {
       if (!why) throw new Error("session_park: give evidence that says why this park should end");
       if (!visible(caller, session)) throw new Error("session_park: release requires visible open roots");
-      const ended = await end(session, park.at, { by: named(caller), why });
+      const ended = await end(session, park.at, { by: named(caller), from: caller.id, why });
       if (typeof ended === "string") throw new Error(`session_park: ${id} ${ended}`);
       return `Unparked session ${id} and woke it once with your reason.${locked(ended.held)}`;
     }
@@ -169,12 +175,17 @@ export function releases(
     if (session.metadata?.park === undefined) return finish(session);
     const park = parked(session.metadata);
     if (park?.wake.kind === "wait") return;
-    if (caller && caller.id !== sessionID && !visible(caller, session))
+    const peer = caller?.id === sessionID ? undefined : caller;
+    if (peer && !visible(peer, session))
       return "Its park stays, because both sessions must be open and visible to end it.";
     if (!park) return "Its park stays, because it can't be read.";
     if (stopped(session)) return "Its park stays, because Cullyn stopped it.";
-    const by = caller?.id === sessionID ? "You" : caller ? named(caller) : "Cullyn";
-    const ended = await end(session, park.at, { by, role: lead.role === "owner" ? "an Owner" : "a PM" });
+    const by = peer ? named(peer) : caller ? "You" : "Cullyn";
+    const ended = await end(session, park.at, {
+      by,
+      from: peer?.id,
+      role: lead.role === "owner" ? "an Owner" : "a PM",
+    });
     if (typeof ended === "string") return `Its park stays, because it ${ended}.`;
     return `Its park ended, and that woke it once.${locked(ended.held)}`;
   };
