@@ -41,7 +41,7 @@ Each model's first line sets its default effort; Effort and Agents say when to l
    - It shares Opus's usage, and doesn't count as an independent check on Opus's work.
 
 5. **Helium**, `agy/gemini-helium`
-   - **Default:** `medium`.
+   - **Default:** `medium--xhigh`.
    - A fast scout for bounded factual questions.
 
 6. **Fable**, `claude/claude-fable-5-2`
@@ -160,15 +160,17 @@ Scouts return short answers with their evidence, which protects the main context
 > [!INFO] Defaults
 >
 > - **Ask one small question**, with its bounds, the evidence you need, and a stopping point.
-> - **Main scout:** `claude/claude-sonnet-5-6#medium` or `agy/gemini-helium#medium`, whichever has more room.
+> - **Main scout:** `claude/claude-sonnet-5-6` or `agy/gemini-helium`, whichever has more room.
+> - **Effort:** pick `medium` to `xhigh` for each question, weighing cost, speed and how much reasoning it takes.
+>   - Use `medium` for mail, including its `Look into:` lines, and for other plain lookups.
+>   - Go higher when the scout has to work something out, the question is wide, or a miss would be costly.
+>   - Escalate to Neon or Opus only for a `scout/code` answer that has to be right.
 > - **Extra scout:** on an open question, add a free or Go model beside it, as Seats and Councils describes.
 >   - It gives you a second view, and you decide what to use or dig into. A quick fact needs only the main scout.
 >   - Never add one to `scout/session`, which can open private sessions.
 > - **Fallback:** outside workflow steps, pass `fallback: []`, and launch the other model yourself when one is limited.
 > - **Private work:** never use SubQ or DeepSeek, free or on our Go plan, if the directory, the brief or anything the scout may read is private.
 >   - That means `~/LeadPier`, `~/trend`, and any repo whose `AGENTS.md` calls it sensitive.
-> - **Step up** to `high` or `xhigh` only for a wide question or an answer that's costly to get wrong.
->   - Escalate to Neon or Opus only for a `scout/code` answer that has to be right.
 > - **Main source:** each scout starts from its own source and adds others when they help.
 > - **Parallel scouts** on one problem start from different sources.
 > - **One-shot, always:** a fresh scout per question, never resumed with feedback.
