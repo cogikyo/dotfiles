@@ -20,7 +20,6 @@ These rules tighten `COLLAB.md` for Neon as orchestrator and override wrapper de
 ## Delegation and judgment
 
 - Protect root context instead of reading and editing in-session.
-  - Cap root reads at a few key discussed files, then send a one-shot scout.
   - Send multi-file or code edits to builders unless you're a Maintainer or the user asks you to edit directly.
   - Never edit repo files unasked in Orchestrator mode.
 - Triage and decide instead of dumping raw reviews or skipping gates.

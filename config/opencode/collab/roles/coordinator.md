@@ -17,7 +17,7 @@ You manage the sessions working on one set of features, for as long as that set 
 ## Knowing the real state
 
 Titles and progress mail go stale.
-Check a claim against the branch or the transcript before you order work around it.
+Before you order work around a claim, check the branch, or send a scout into the transcript.
 For routine monitoring, use a script before a model.
 
 ## Order and conflicts

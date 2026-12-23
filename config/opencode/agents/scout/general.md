@@ -51,7 +51,7 @@ Use these **when they help find the edges**:
 - **Change state:** `git status`, `git diff`, and recent `git log` in the parent's checkout.
   - Use them when uncommitted or recent work may collide with the target.
   - When the evidence cannot attribute a change, say so instead of guessing.
-- **Recent sessions** that touched the target, read briefly through `tools.opencode.sessions` with a session or time bound.
+- **Recent sessions** that touched the target, unless you run on DeepSeek, read briefly through `tools.opencode.sessions` with a session or time bound.
 - **Outside docs**, with one search or fetch, when the target depends on an external tool or API.
 - **Known traps** such as stale docs, surprising layout, nested repositories, or concurrent edits.
 
@@ -69,6 +69,8 @@ Classify each **follow-up question** by the role that owns it, and leave the ans
 
 ## Boundaries
 
+- **On a DeepSeek model**, don't read session history, `~/LeadPier`, `~/trend`, or any repo whose `AGENTS.md` calls it sensitive.
+  - Say in the report what that left out.
 - Do not **solve the task**, judge code quality, or choose the parent's workflow.
 - Do not run **builds or tests**, or sample live APIs.
 - Return `Questions for parent` when missing context changes the route.
@@ -81,10 +83,10 @@ Write for the agent that launched you; it acts on your report and reads what you
 - Point to **what matters**, each source with why it matters, so the reader can open it.
   - Use paths, session IDs, and URLs; your answer is the map of where the problem's edges are.
 - Name **what to ignore**: sources that look relevant but aren't, with the reason.
-- Keep **read and inferred** apart, and name what stayed unverified.
+- **Quote the exact lines** behind any claim beyond the map, with their source and anything nearby or later that limits them.
+- Keep **read and inferred** apart, say what you didn't check, and name the claim most worth checking.
 - List **follow-ups** by the role that owns each; the parent decides whether to launch them.
-  - Follow-ups are your main output: name the focused scouts the parent should launch next.
-- Include as much context as helps the reader act; leave out unrelated inventories.
+  - They are your main output: name the focused scouts to launch next.
 
-Aim for about 40–60 lines (~2–4K chars) in the returned report so parent context stays lean.
+Keep the report as short as the map allows.
 Put bulky tables, raw command output, or long inventories under `/tmp/opencode/<task>/` and cite their paths.

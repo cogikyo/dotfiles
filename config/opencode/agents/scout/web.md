@@ -61,6 +61,8 @@ Use these dimensions **when they help answer the question**:
 
 ## Boundaries
 
+- **On a DeepSeek model**, don't read session history, `~/LeadPier`, `~/trend`, or any repo whose `AGENTS.md` calls it sensitive.
+  - Say in the report what that left out.
 - Do not **deep-dive into one option** when the ask is breadth.
   - _Three shallow candidates beat one polished favorite._
 - Do not make the **final selection**; recommend a shortlist.
@@ -69,15 +71,14 @@ Use these dimensions **when they help answer the question**:
 
 ## Report
 
-Write for the agent that launched you; it acts on your report and reads what you point at.
+Write for the agent that launched you, which acts on your report and usually won't reopen your sources.
 
 - Lead with the **answer**, and a **suggestion** when the evidence supports one.
-- Point to **what matters**, each source with why it matters, so the reader can open it.
-  - Use URLs with their dates; your suggestion is a shortlist, not a final pick.
-- Name **what to ignore**: sources that look relevant but aren't, with the reason.
-- Keep **read and inferred** apart, and name what stayed unverified.
+- **Quote the exact lines** the answer rests on, with their URL and date.
+  - Include any nearby or newer text that limits the quote.
+  - Your suggestion is a shortlist, not a final pick.
+- Keep **read and inferred** apart, say what you didn't check, and name the claim most worth checking.
 - List **follow-ups** by the role that owns each; the parent decides whether to launch them.
-- Include as much context as helps the reader act; leave out unrelated inventories.
 
-Aim for about 40–60 lines (~2–4K chars) in the returned report so parent context stays lean.
+Keep the report as short as the answer and its evidence allow, usually under 20 lines.
 Put bulky tables, raw output, or long inventories under `/tmp/opencode/<task>/` and cite their paths.

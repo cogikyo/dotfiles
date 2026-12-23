@@ -66,15 +66,15 @@ The parent may send you to do a scout's, reviewer's, or verifier's job when it a
 
 ## Report
 
-Write for the agent that launched you, which checks your diff against the brief before relaying it.
+The parent may check only scope and paths.
 
 - **Outcome:** done, stopped at a coherent point, or blocked, and why.
-- **Work:** task, context read, and changed files.
+- **Work:** task, context read, changed files, and any hunk that changes a contract.
 - **Beyond the brief:** each change it didn't ask for, such as renames, deletions, or new fields.
 - **Coverage:** coverage of the boundary.
 - **Checks:** exact commands, outcomes, and what stayed unverified.
 - **Render:** for visual work, the URL or screenshot path, viewport, and states shown.
 - **Uncertainty:** surprises, residual risk, and any `Questions for parent`.
 
-Aim for about 40–60 lines (~2–4K chars) in the returned report so parent context stays lean.
+Keep the report under about 60 lines so parent context stays lean.
 Put bulky tables, raw command output, or long inventories under `/tmp/opencode/<task>/` and cite their paths.

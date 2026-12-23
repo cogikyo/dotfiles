@@ -95,10 +95,10 @@ Name it instead.
 
 ## Report
 
-Write for the agent that launched you, which checks your diff against the brief before relaying it.
+The parent may check only scope and paths.
 
 - **Outcome:** done, stopped at a coherent point, or blocked, and why.
-- **Work:** objective, context gathered, and changed files.
+- **Work:** objective, context gathered, changed files, and any hunk that changes a contract.
 - **Beyond the brief:** each change it didn't ask for, such as renames, deletions, or new fields.
 - **Checks:** exact commands, outcomes, and what stayed unverified.
 - **Render:** for visual work, the URL or screenshot path, viewport, and states shown.
@@ -108,5 +108,5 @@ Write for the agent that launched you, which checks your diff against the brief 
 - **Uncertainty:** surprises and residual risk.
 - **Builder fit:** if the handoff already names the files and the mechanics, say that a narrower builder would have fit.
 
-Aim for about 40–60 lines (~2–4K chars) in the returned report so parent context stays lean.
+Keep the report under about 60 lines so parent context stays lean.
 Put bulky tables, raw command output, or long inventories under `/tmp/opencode/<task>/` and cite their paths.

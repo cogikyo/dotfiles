@@ -155,9 +155,7 @@ If Neon built the change, it can diagnose and fix it, but another model reviews 
 
 ### ㊐Scout
 
-Scouts manage context: they churn through noisy sources and hand back the signal.
-A report curates what matters, what to ignore, where to read, and a suggestion.
-It's a fast, cheap lead, not the source of truth, so read what it points at before relying on it.
+Scouts return short answers with their evidence, which protects the main context.
 
 > [!INFO] Defaults
 >

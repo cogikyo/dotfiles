@@ -174,16 +174,14 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
 
 ## Delegation
 
-Root context is long-horizon working memory, so delegate execution, scouting, review, and pulls.
-Keep design, decisions, Git, integration, and routine review synthesis here.
+Root context is for deciding: Cullyn's words, decisions and their reasons, who owes what, and the exact text you're about to change or rule on.
+Delegate execution, scouting, review, and pulls, and keep design, Git, integration, and routine review synthesis here.
 
-- **Read key files** directly, even in Orchestrator mode, when shaping the design so you hold the real mental model.
-- **Scout instead of searching here**, including in Focus work and as a Maintainer.
-  - Launch a one-shot scout once an answer needs more than about three searches, reads or queries.
-  - Always scout session history, logs, Git archaeology and code you don't know yet.
-  - Read here only the lines a scout points at, and files you're about to edit or decide on.
-- **Keep tool output small** in this context.
-  - Ask for counts, matches or line ranges, and send anything past about 4K characters to a file.
+- **Send a scout first** when an answer has to be found, to keep the search out of this context.
+  - A single narrow lookup is fine here. Ask for counts, matches or line ranges, not whole outputs.
+  - Then read as much as you need, up to whole files, to verify it or clear up confusion.
+- **Read everything you touch** when editing 1:1 with Cullyn or directly as a Maintainer.
+  - When shaping a design, read its key files yourself, even in Orchestrator mode.
 - **Do not edit files directly** as a rule.
   - In **Orchestrator mode**, on for an all-caps title, send edits to lanes.
     Keep decisions, synthesis, Git and the conversation here, and write your own notes and standing file yourself.
@@ -230,11 +228,13 @@ Keep design, decisions, Git, integration, and routine review synthesis here.
 
 **Results**
 
-- Before relaying a lane or peer **claim** or **design pick** as fact, check source or diff first.
-  - Tag what you did not check.
-  - Put the source in any claim the next step rests on, or say it's inferred.
+- **Check the one claim** your next step can't survive being wrong about in its source, beyond the lines the report quotes.
+  - Name it, and mark the rest as reported or inferred.
   - For a design pick, check its rationale, alternatives, and whether an existing helper fits.
-- Before relaying a **builder's result**, diff against the brief's outcome and name unasked changes.
+- Someone who didn't write a **builder's change** reads it in full once and flags hunks nobody asked for.
+  - With a reviewer, brief it on that, and compare the changed files and scope notes with the builder's brief.
+    Open only hunks it flags, that change a contract, or that you doubt.
+  - Without one, read the full diff. Name unasked changes when you relay the result.
   - If an approved repair stopped at diagnosis, return the remaining work and check to its lane.
   - If blocked, name what is missing; leave out speculative or unverified edits.
 - Before calling **visual work done** or publishing, render locally or in an unpublished preview.
