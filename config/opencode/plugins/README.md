@@ -929,9 +929,13 @@ The plugin logs `anthropic: tool results cleared` with `sessionID`, `toolUses`, 
 
 `anthropic/fingerprint.ts` hashes each tool, system, and moved system-text section of a primary request, and never logs prompt text.
 It labels the Collab model block `collab-model` in `changed`, apart from the host's `instructions` block.
-It logs `anthropic: prefix loss` when a response's cache read falls below half the session's previous primary prompt total, if that total reached 10K tokens.
-The entry carries both accounts, `gap` (seconds between the sends that got the two responses), the expected, read, and written tokens, cleared tool uses, dropped thinking blocks, and the `changed` sections, or `none` when every section matched.
+It logs `anthropic: prefix loss` when a response's cache read falls below half of `expected`, if `expected` is at least 10K tokens.
+`expected` is the session's previous primary prompt total minus `removed`, the tokens newly cleared from this request.
+The previous prompts are kept in server memory across plugin reloads, so the first request after a server restart is not compared.
+The entry carries both accounts, `gap` (seconds between the sends that got the two responses), the expected, removed, read, and written tokens, cleared tool uses, dropped thinking blocks, and the `changed` sections, or `none` when every section matched.
 It logs `anthropic: thinking dropped` with counts by reason whenever a primary response's `input_transformations` reports dropped thinking blocks.
+It logs `anthropic: usage` once for each Claude request of any kind that returns token counts, with the account, model, `kind`, uncached `input`, cache `read`, `write5m` and `write1h` for the two cache lifetimes, and `output`.
+An interrupted stream has `stopped=true` and only the counts received before it ended.
 
 ## agy
 

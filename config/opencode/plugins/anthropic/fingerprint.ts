@@ -15,16 +15,23 @@ type Snapshot = {
   account: string;
   total: number;
   cleared: number;
+  deleted: number;
   started: number;
 };
+
+type Sent = { sections?: Sections; account: { id: string }; model: string; started: number };
+
+type Turn = { sessionID: string; kind: string };
 
 type Usage = {
   input_tokens?: unknown;
   cache_read_input_tokens?: unknown;
   cache_creation_input_tokens?: unknown;
+  cache_creation?: { ephemeral_5m_input_tokens?: unknown; ephemeral_1h_input_tokens?: unknown } | null;
+  output_tokens?: unknown;
 };
 
-type Applied = { cleared_tool_uses?: unknown };
+type Applied = { cleared_tool_uses?: unknown; cleared_input_tokens?: unknown };
 
 type TransformationItem = {
   type?: unknown;
@@ -58,10 +65,15 @@ type Parsed = {
   input?: number;
   read?: number;
   write?: number;
+  write5m?: number;
+  write1h?: number;
+  output?: number;
   cleared: number;
+  deleted: number;
   dropped: Record<string, number>;
   sawTransformations: boolean;
   loggedDropped: boolean;
+  loggedUsage: boolean;
   seen: boolean;
 };
 
@@ -113,7 +125,6 @@ function mergedLabel(text: string, index: number) {
     return "instructions";
   if (text.startsWith("Focus is ") || text.startsWith("Focus state is unavailable")) return "focus";
   if (text.startsWith("Summary rules for this session:")) return "compact";
-  if (text.startsWith("Overclock is on for ")) return "overclock";
   if (text.startsWith('This session is attached to the artifact "')) return "artifact";
   if (text.startsWith("Orchestrator mode: ")) return "retitle";
 }
@@ -145,14 +156,20 @@ function applyUsage(state: Parsed, usage: Usage | undefined) {
     state.write = usage.cache_creation_input_tokens;
     state.seen = true;
   }
+  const { ephemeral_5m_input_tokens, ephemeral_1h_input_tokens } = usage.cache_creation ?? {};
+  if (typeof ephemeral_5m_input_tokens === "number") state.write5m = ephemeral_5m_input_tokens;
+  if (typeof ephemeral_1h_input_tokens === "number") state.write1h = ephemeral_1h_input_tokens;
+  if (typeof usage.output_tokens === "number") state.output = usage.output_tokens;
 }
 
-function clearedCount(edits: unknown) {
-  if (!Array.isArray(edits)) return 0;
-  return edits.reduce<number>(
-    (sum, entry: Applied) => sum + (typeof entry?.cleared_tool_uses === "number" ? entry.cleared_tool_uses : 0),
-    0,
-  );
+function applyEdits(state: Parsed, edits: unknown) {
+  if (edits === undefined) return;
+  const total = (key: keyof Applied) =>
+    Array.isArray(edits)
+      ? edits.reduce<number>((sum, entry: Applied) => sum + (typeof entry?.[key] === "number" ? entry[key] : 0), 0)
+      : 0;
+  state.cleared = total("cleared_tool_uses");
+  state.deleted = total("cleared_input_tokens");
 }
 
 function dropCount(item: TransformationItem) {
@@ -208,9 +225,7 @@ function parseEvent(state: Parsed, raw: string) {
     } else if (data.type === "message_delta") {
       applyUsage(state, data.usage);
       if (!state.sawTransformations) addDropped(state, data.input_transformations);
-      if (data.context_management?.applied_edits !== undefined) {
-        state.cleared = clearedCount(data.context_management.applied_edits);
-      }
+      applyEdits(state, data.context_management?.applied_edits);
     }
   } catch {}
 }
@@ -244,6 +259,7 @@ function wrapBody(
   hooks: {
     onDropped: (parsed: Parsed) => void;
     onDone: (parsed: Parsed) => void;
+    onStopped: (parsed: Parsed) => void;
     onError: (error: unknown) => void;
   },
 ) {
@@ -252,9 +268,11 @@ function wrapBody(
   const decoder = new TextDecoder();
   const parsed: Parsed = {
     cleared: 0,
+    deleted: 0,
     dropped: {},
     sawTransformations: false,
     loggedDropped: false,
+    loggedUsage: false,
     seen: false,
   };
   let text = "";
@@ -267,7 +285,10 @@ function wrapBody(
   // Pull through rather than tee() so a consumer cancel aborts the upstream fetch.
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch((error: unknown) => {
+        hooks.onStopped(parsed);
+        throw error;
+      });
       if (done) {
         try {
           text += decoder.decode();
@@ -275,9 +296,7 @@ function wrapBody(
             const data: EventPayload = JSON.parse(text);
             applyUsage(parsed, data.usage);
             addDropped(parsed, data.input_transformations);
-            if (data.context_management?.applied_edits !== undefined) {
-              parsed.cleared = clearedCount(data.context_management.applied_edits);
-            }
+            applyEdits(parsed, data.context_management?.applied_edits);
           } else {
             scan(text);
           }
@@ -301,13 +320,21 @@ function wrapBody(
       controller.enqueue(value);
     },
     cancel(reason) {
+      hooks.onStopped(parsed);
       return reader.cancel(reason);
     },
   });
 }
 
+const LAST = Symbol.for("opencode.anthropic.fingerprints");
+
+function shared() {
+  const host = globalThis as typeof globalThis & { [LAST]?: Map<string, Snapshot> };
+  return (host[LAST] ??= new Map());
+}
+
 export function fingerprinting(log: (effect: Effect.Effect<void>) => void) {
-  const last = new Map<string, Snapshot>();
+  const last = shared();
   const warn = (stage: string, error: unknown) =>
     log(Effect.logWarning("anthropic: prefix fingerprint failed", { stage, error: String(error) }));
 
@@ -317,33 +344,53 @@ export function fingerprinting(log: (effect: Effect.Effect<void>) => void) {
     log(Effect.logInfo("anthropic: thinking dropped", { sessionID, account, dropped: { ...state.dropped } }));
   };
 
-  const finish = (state: Parsed, sessionID: string, sent: Pick<Snapshot, "sections" | "account" | "started">) => {
-    const { sections, account, started } = sent;
-    emitDropped(state, sessionID, account);
+  const emitUsage = (state: Parsed, { sessionID, kind }: Turn, { account, model }: Sent, stopped = false) => {
+    if (state.loggedUsage || !state.seen) return;
+    state.loggedUsage = true;
+    const { input, read, write5m, write1h, output } = state;
+    log(
+      Effect.logInfo("anthropic: usage", {
+        sessionID,
+        account: account.id,
+        model,
+        kind,
+        input,
+        read,
+        write5m,
+        write1h,
+        output,
+        ...(stopped && { stopped }),
+      }),
+    );
+  };
+
+  const compare = (state: Parsed, sessionID: string, sent: Pick<Snapshot, "sections" | "account" | "started">) => {
     if (!state.seen) return;
-    const read = state.read ?? 0;
-    const write = state.write ?? 0;
-    const total = (state.input ?? 0) + read + write;
+    const { sections, account, started } = sent;
+    const { input = 0, read = 0, write = 0, cleared, deleted } = state;
     const prev = last.get(sessionID);
-    if (prev && prev.total >= LOSS_FLOOR && read < LOSS_RATIO * prev.total) {
-      const changed = diff(prev.sections, sections);
-      log(
-        Effect.logInfo("anthropic: prefix loss", {
-          sessionID,
-          account,
-          prevAccount: prev.account,
-          gap: Math.round((started - prev.started) / 1000),
-          expected: prev.total,
-          read,
-          write,
-          changed: changed.length > 0 ? changed.join(",") : "none",
-          prevCleared: prev.cleared,
-          cleared: state.cleared,
-          dropped: { ...state.dropped },
-        }),
-      );
-    }
-    last.set(sessionID, { sections, account, total, cleared: state.cleared, started });
+    last.set(sessionID, { sections, account, total: input + read + write, cleared, deleted, started });
+    if (!prev) return;
+    const removed = Math.max(0, deleted - prev.deleted);
+    const expected = prev.total - removed;
+    if (expected < LOSS_FLOOR || read >= LOSS_RATIO * expected) return;
+    const changed = diff(prev.sections, sections);
+    log(
+      Effect.logInfo("anthropic: prefix loss", {
+        sessionID,
+        account,
+        prevAccount: prev.account,
+        gap: Math.round((started - prev.started) / 1000),
+        expected,
+        removed,
+        read,
+        write,
+        changed: changed.length > 0 ? changed.join(",") : "none",
+        prevCleared: prev.cleared,
+        cleared,
+        dropped: { ...state.dropped },
+      }),
+    );
   };
 
   return {
@@ -356,17 +403,20 @@ export function fingerprinting(log: (effect: Effect.Effect<void>) => void) {
       }
     },
 
-    watch(
-      state: { sections?: Sections; account: { id: string }; started: number },
-      sessionID: string,
-      response: Response,
-    ) {
-      if (!state.sections || !response.ok || !response.body) return response;
+    watch(state: Sent, turn: Turn, response: Response) {
+      if (!response.ok || !response.body) return response;
+      const { sections, account, model, started } = state;
+      const sent = { sections, account, model, started };
       try {
-        const sent = { sections: state.sections, account: state.account.id, started: state.started };
         const stream = wrapBody(response.body, response.headers.get("content-type") ?? "", {
-          onDropped: (parsed) => emitDropped(parsed, sessionID, sent.account),
-          onDone: (parsed) => finish(parsed, sessionID, sent),
+          onDropped: (parsed) => {
+            if (sections) emitDropped(parsed, turn.sessionID, account.id);
+          },
+          onDone: (parsed) => {
+            emitUsage(parsed, turn, sent);
+            if (sections) compare(parsed, turn.sessionID, { sections, account: account.id, started });
+          },
+          onStopped: (parsed) => emitUsage(parsed, turn, sent, true),
           onError: (error) => warn("response", error),
         });
         return new Response(stream, {

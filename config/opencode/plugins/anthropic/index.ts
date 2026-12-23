@@ -108,8 +108,8 @@ export default Plugin.define({
 
     const clear = clearing(ctx, log);
     const fingerprints = fingerprinting(log);
-    const observe = (state: Signed, sessionID: string, response: Response) =>
-      fingerprints.watch(state, sessionID, clear.watch(state, sessionID, response));
+    const observe = (state: Signed, turn: Turn, response: Response) =>
+      fingerprints.watch(state, turn, clear.watch(state, turn.sessionID, response));
     const registry = new Map<string, Account>(
       Object.values(claudeAccounts).map(({ id, main, configDir, loginCommand }) => [
         id,
@@ -520,7 +520,7 @@ export default Plugin.define({
                     await persist(sessionID, event.model, account.id);
                 });
             }
-            event.response = transformResponseStream(observe(state, sessionID, response));
+            event.response = transformResponseStream(observe(state, event, response));
           };
 
           const settled = await settle(state, state.token, watch(state.account, event.response));
