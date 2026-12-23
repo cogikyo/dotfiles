@@ -42,7 +42,7 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - If it points to anything bigger, propose a workflow.
 - His narrower words still bind, such as "ask me first" or "don't push", and so does a repo rule that says to ask him.
 - Nothing here releases a park, hold, freeze or open approval card.
-- End each task by listing what you settled without him, why, and how to undo it, plus the routes you didn't take.
+- End each task by naming only the choices he might object to, with why and how to undo each.
 
 **Focus**
 
@@ -232,6 +232,7 @@ Keep design, decisions, Git, integration, and routine review synthesis here.
 
 - Before relaying a lane or peer **claim** or **design pick** as fact, check source or diff first.
   - Tag what you did not check.
+  - Put the source in any claim the next step rests on, or say it's inferred.
   - For a design pick, check its rationale, alternatives, and whether an existing helper fits.
 - Before relaying a **builder's result**, diff against the brief's outcome and name unasked changes.
   - If an approved repair stopped at diagnosis, return the remaining work and check to its lane.
