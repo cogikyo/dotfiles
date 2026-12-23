@@ -38,7 +38,7 @@ function expectValid<T>(schema: StandardSchemaV1<unknown, T>, value: unknown): T
 test("usage.status strips raw cache errors, unsafe reset notes, and malformed entries", async () => {
   const wReset = new Date(BASE + 3 * 24 * HOUR_MS).toISOString();
   await writeProviderCache("anthropic", {
-    fetchedAt: BASE,
+    fetchedAt: BASE - usageProviders.anthropic.staleAfterMS - 1,
     error: `Bearer sk-live-secret-token ${"x".repeat(500)}`,
     usage: {
       id: "anthropic",

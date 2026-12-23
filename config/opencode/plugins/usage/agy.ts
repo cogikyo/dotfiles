@@ -15,7 +15,7 @@ export const agyUsage: ProviderAdapter = {
   label,
   poll: {
     minFetchIntervalMS: 5 * 60_000,
-    errorBackoffMS: 5 * 60_000,
+    errorBackoffMS: 60_000,
     warnBackoffMS: 0,
     rateLimitBackoffMS: 60 * 60_000,
     staleAfterMS,

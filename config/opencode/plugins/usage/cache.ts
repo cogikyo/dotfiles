@@ -139,10 +139,10 @@ function cacheIssue(
   staleAfterMS: number,
   now: number,
 ): ProviderCacheIssue | undefined {
+  const unknown = !view.fetchedAt || !view.windows.length;
+  if (!unknown && !isCacheStale(view.fetchedAt, staleAfterMS, now)) return undefined;
   if (error) return "error";
-  if (!view.fetchedAt || !view.windows.length) return "unknown";
-  if (isCacheStale(view.fetchedAt, staleAfterMS, now)) return "stale";
-  return undefined;
+  return unknown ? "unknown" : "stale";
 }
 
 function inspectWindows(windows: UsageWindow[], fetchedAt: number | undefined, now: number) {
