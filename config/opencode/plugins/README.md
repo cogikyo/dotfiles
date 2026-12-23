@@ -1556,8 +1556,10 @@ Title Case keeps a word that already has a capital, so write an acronym in a mix
 A Maintainer keeps a mixed-case title that matches its scope apart from capitals.
 `under` names the top-level session this one works under and saves it as `metadata.origin`, so the session follows its [Focus](#focus).
 It refuses a loop, a child session, another session flagged `REFUSALS`, and any move that would turn Focus off.
-The link and the role save in one write, so a refused call changes neither.
-Only top-level sessions outside automation runs can call it; it refuses child, closed, archived, and research sessions, and other sessions flagged `REFUSALS`.
+The link and the role save in one write.
+If the target becomes hidden by `REFUSALS` before the reply, the call fails without saying whether they were saved.
+Only top-level sessions outside automation runs can call it.
+It refuses child, closed, archived, and research targets, and other sessions hidden by `REFUSALS`, including forks.
 
 The `sessions` RPC's `models` method returns the `picks` from `sessions/picks.ts` with default `variant` and `variants` from the model list, leaving out a pick whose default is unlisted or that has more than eight variants.
 Each pick's `label` is its short label from `picks`.
@@ -1826,7 +1828,7 @@ Clearing `blocked`, `dependency`, `check` or `review` by tool also requires evid
 An active Owner or PM can end any other visible open session's park, including a live `blocked` link, unless Cullyn [stopped that session from Lab](#stopping-a-plan).
 They must always give evidence saying why.
 For everyone else, only the owning session can clear a script-backed dependency.
-Clearing an unparked session writes nothing and returns no receipt.
+Clearing an unparked session returns no receipt and changes nothing, except to retry a wake it is still owed.
 The tool accepts `at` as an ISO string or epoch ms and stores it as ms.
 `resume` is always true for `wait` and defaults to true for `usage`, false otherwise.
 It rejects an unknown usage provider ID or one with no weekly window, a blank `dependency.on` or `review.on`, and a `blocked.on` that is not another existing top-level session or is flagged `REFUSALS`.
@@ -1835,7 +1837,7 @@ Only top-level sessions can call it or be parked; it refuses closed, archived, a
 An active Owner or PM can't be parked by any route, except by its own work `wait`.
 Giving a session either role drops any pending Park offer.
 It also ends a deliberate park and wakes the session once, but leaves its own work `wait` alone.
-The role is saved but the park stays if Cullyn stopped the session, it has a staged undo, or another session gave the role while either one was closed or flagged `REFUSALS`.
+The role is saved but the park stays if Cullyn stopped the session, it has a staged undo, or the role came from another session that is closed or hidden by `REFUSALS`.
 `session_role` reports the outcome in `park`.
 Setting the same role again retries a release that failed.
 
@@ -1951,7 +1953,9 @@ Call it only for his own action. Agents use `session_park`, which has its own cl
 
 `sessions/unpark.ts` clears the park and saves the owed wake as `metadata.parkWake` in one update, then sends one notice that gives the session a turn.
 A `session_park` clear by an Owner or PM and a new Owner or PM role take the same path, and the notice says who did it. No other `session_park` clear wakes the session.
+If another session did it, only that notice gives its name and reason; `metadata.parkReturn` leaves them out.
 On startup, the plugin sends any wake a crash left behind.
+A wake from another session is never sent while either one is hidden by `REFUSALS`; it stays owed until a later retry or startup.
 An owed wake is dropped if Cullyn has since stopped the session, unless it came from his own Unpark.
 Repeating a call for a park it already released returns the first result, sends nothing and leaves a newer park alone.
 
