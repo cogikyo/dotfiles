@@ -77,7 +77,7 @@ Hyprd and ewwd talk over `/tmp/<name>.sock`.
   - If a launch fails with `Unknown agent` during a plugin reload, launch it again.
   - Judge what a plugin can do from the installed host source in the `src` cache, not from `@opencode/plugin` types.
 - Provider plugins stay cached per variant until a restart. Tell Cullyn when `/restart` is needed, and don't hold it back for running work, because sessions and lanes resume by themselves.
-  - Wait only for an open Publish card or a compaction in progress.
+  - Wait only for a compaction in progress, or a push Cullyn just approved that hasn't run yet.
   - Never run `opencode service restart` from a session. It kills running commands and can leave the server down.
   - For anything else, claim a restart is needed only after a reload failed, and quote the log line.
 - Edit loaded plugins in a separate git worktree, then copy finished files into `config/opencode/plugins/` after checks pass, because saves go live in every running session.
