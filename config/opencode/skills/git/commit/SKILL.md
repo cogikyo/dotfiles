@@ -12,10 +12,13 @@ description: Use for any commit, including "commit all" or "commit this", and fo
 Before any Git mutation:
 
 1. Verify the repository root, current branch, selected worktree, and worktree list.
-2. Inspect `git status --short --untracked-files=all`, `git diff`, and `git diff --cached`.
+2. Run `git status --short --untracked-files=all`, `git diff --stat`, and `git diff --cached --stat`.
 3. Check `MERGE_HEAD` and `git diff --name-only --diff-filter=U` for an active merge.
 4. Read each approved untracked file before staging it.
-5. Inspect `git log --oneline -10` and relevant `git show` output for recent message style.
+5. Check `git log --oneline -10` for recent message style.
+
+Read hunks only for conflicts, mixed files, and files this session hasn't read or reviewed or that may hold someone else's work.
+A stat alone never proves what those contain.
 
 Identify the exact approved paths and their semantic story or story sequence.
 Treat pre-existing staged content as separately owned unless the approved scope includes it or an active merge owns it.
@@ -52,7 +55,7 @@ Keep one coherent cross-file behavior together even when it touches many files.
 3. Review all coverage this session added to the staged diff, including expansions in existing files.
    - Verify the evidence for each addition under `COLLAB.md` Checks and keep only the minimum.
    - Exclude unsupported additions from the commit without deleting unrelated work.
-4. Inspect `git diff --cached` and confirm that the index contains exactly one complete story.
+4. Confirm from `git diff --cached --stat`, plus the staged hunks of any split file, that the index contains exactly one complete story.
 5. Commit the reviewed index without pathspecs so partial staging remains authoritative.
 
 An index patch comes from the inspected worktree diff and contains only the selected story.
@@ -64,7 +67,7 @@ Applying it with `git apply --cached` changes the index without changing the wor
 - Do not discard worktree content.
 
 Stop when mixed hunks or pre-existing staged state cannot be isolated with index-only operations.
-After a partial commit, and after every commit in a multi-story workflow, inspect the remaining staged and unstaged changes.
+After a partial commit, and after every commit in a multi-story workflow, check status and both stats for what remains.
 
 ## Write the message
 
@@ -181,7 +184,7 @@ If a rebase is active, stop this workflow without aborting it and return for a s
 2. Resolve from those versions plus the approved intent without choosing a whole side blindly.
 3. Edit only conflicted files and their conflicting concerns.
 4. Stage only explicit resolved paths.
-5. Inspect `git diff --cached` and the remaining unmerged paths after each resolution.
+5. Inspect `git diff --cached -- <path>` for each resolved path, and the remaining unmerged paths.
 6. Complete the merge with one merge commit.
 7. Keep the existing merge message unless the user supplies a replacement.
 
@@ -202,9 +205,9 @@ Removing this session's landed worktree and branch under Finish is the only work
 
 ## Finish
 
-Inspect final status plus staged and unstaged diffs.
+Check the final status.
 
-- After a commit, verify it with `git show` and record its OID with `git rev-parse`.
+- After a commit, compare `git show --stat` with the approved paths and record its OID with `git rev-parse`.
 - After a handoff, report the staged paths, exact command, and that no OID exists yet.
 
 When the commit, a merge, or a fast-forward puts a worktree's branch on the main branch, remove that worktree and delete its branch under `worktrees` without asking.
