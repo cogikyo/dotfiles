@@ -24,10 +24,10 @@ export const agyUsage: ProviderAdapter = {
 };
 
 async function load(): Promise<ProviderUsage> {
-  const { output, code, timedOut } = await run([binary, "usage", "--json"], environment());
+  const { output, errors, code, timedOut } = await run([binary, "usage", "--json"], environment());
   if (timedOut) return note("timeout");
   if (code === 127) return note(`no ${binary}`);
-  if (code !== 0) return note(`exit ${code}`);
+  if (code !== 0) return note(errors.includes("deadline exceeded") ? "timeout" : `exit ${code}`);
 
   const reply = record(parse(output));
   if (reply?.status !== "SUCCESS") return note(str(reply?.status)?.toLowerCase() ?? "unreadable");
