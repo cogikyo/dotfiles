@@ -1638,6 +1638,9 @@ A build from scratch takes about eight runs.
 - **`meta`** holds the file's random `epoch`, the last `rev` given out, and `behind`, the work the last run left over.
   - `orphans` counts the live sessions the upgrade hid because their parent or fork source was already gone.
 
+Saves use `synchronous = EXTRA`, because a power cut can undo the last save under SQLite's default.
+The next run would then give out numbers that a reader has already copied.
+
 > [!IMPORTANT] Add a migration when a change alters what a row holds
 >
 > - Raise `version` in `steps.ts` and upgrade stored rows in the same transaction, without dropping any.

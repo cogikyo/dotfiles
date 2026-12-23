@@ -243,7 +243,7 @@ function connect(file: string) {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   closeSync(openSync(file, "a", 0o600));
   const table = new Database(file, { strict: true });
-  table.run(`PRAGMA busy_timeout = ${budget}`);
+  table.run(`PRAGMA busy_timeout = ${budget}; PRAGMA synchronous = EXTRA`);
   return table;
 }
 
