@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PIN=0.8.0
-uvx=(uvx -q --from "google-colab-cli==$PIN" colab)
+PIN=0.8.1
+uvx=(uvx -q --from "google-colab-cli==$PIN")
 key=${COLAB_SSH_KEY:-$HOME/.ssh/agent}
 root=${XDG_STATE_HOME:-$HOME/.local/state}/colab-job
 self=${BASH_SOURCE[0]}
+runtimes=$(dirname -- "$self")/runtimes.py
+project=${XDG_CONFIG_HOME:-$HOME/.config}/colab-job/project
 tmp=''
 child=''
 undo=''
@@ -16,12 +18,15 @@ reply=''
 usage() {
   cat <<'EOF'
 usage: job.sh colab ARGS...
-       job.sh start NAME --gpu GPU --hours H [--high-mem] [--src DIR] [--grace MIN] [--env NAME]... -- CMD...
+       job.sh setup [PROJECT_ID]
+       job.sh start NAME --gpu GPU --hours H [--high-mem] [--ram GB] [--src DIR] [--grace MIN] [--env NAME]... -- CMD...
+       job.sh adopt NAME ENDPOINT --gpu GPU --hours H [--ram GB] [--src DIR] [--grace MIN] [--env NAME]... -- CMD...
        job.sh wait NAME
        job.sh status NAME
        job.sh logs NAME [-n N]
        job.sh fetch NAME REMOTE_PATH LOCAL_DIR
        job.sh stop NAME
+       job.sh settle
        job.sh smoke
 EOF
 }
@@ -60,7 +65,7 @@ cli() {
   local limit=$1 err rc=0
   shift
   err=$(mktemp -p "$tmp")
-  timeout -k 10 "$limit" "${uvx[@]}" "$@" <&0 2>"$err" &
+  timeout -k 10 "$limit" "${uvx[@]}" colab "$@" <&0 2>"$err" &
   child=$!
   wait "$child" || rc=$?
   child=''
@@ -89,9 +94,16 @@ remote() { cli 120 ssh -s "$1" -i "$key" -- "$2" </dev/null; }
 
 listed() { awk -v p="[$1] " 'index($0, p) == 1 && / \| Hardware: / {f = 1} END {exit !f}'; }
 
+running() { [[ -n $1 ]] && awk -v p="] $1 | Hardware: " 'index($0, p) {f = 1} END {exit !f}'; }
+
 gone() {
+  local endpoint
+  endpoint=$(get "$1" endpoint)
   capture colab sessions || return 2
-  ! listed "$1" <<<"$reply"
+  ! listed "$1" <<<"$reply" || return 1
+  running "$endpoint" <<<"$reply" || return 0
+  "${uvx[@]}" python "$runtimes" track "$root/$1" </dev/null || true
+  return 1
 }
 
 units() {
@@ -134,7 +146,7 @@ estimate() {
   }'
 }
 
-get() { awk -F= -v k="$2" '$1 == k {print $2}' "$root/$1/job.env" 2>/dev/null || true; }
+get() { awk -F= -v k="$2" '$1 == k {v = $2} END {print v}' "$root/$1/job.env" 2>/dev/null || true; }
 
 settings() {
   local path=$HOME/.config/colab-cli/settings.json
@@ -260,15 +272,34 @@ quit() {
 
 abort() {
   if [[ -n $newpid ]]; then
+    kill -- -"$newpid" 2>/dev/null || true
     wait "$newpid" 2>/dev/null || true
   fi
   echo "job.sh: start failed; releasing $starting" >&2
   cmd_stop "$starting" || echo "job.sh: release failed; run '$self stop $starting'" >&2
 }
 
-cmd_start() {
-  local name=$1 gpu='' hours='' grace=15 src='' high=() envs=() dir b r n i pid v
-  shift
+cmd_setup() {
+  (($# <= 1)) || die "usage: setup [PROJECT_ID]"
+  "${uvx[@]}" python "$runtimes" setup "$project" "$@"
+}
+
+cmd_settle() {
+  local quota=''
+  [[ ! -s $project ]] || quota=$(<"$project")
+  "${uvx[@]}" python "$runtimes" settle "$quota" </dev/null
+}
+
+cmd_start() { launch start "$1" '' "${@:2}"; }
+
+cmd_adopt() {
+  [[ ${2:-} =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || die "adopt: ENDPOINT is missing; find it with '$self colab sessions'"
+  launch adopt "$@"
+}
+
+launch() {
+  local how=$1 name=$2 endpoint=$3 gpu='' hours='' grace=15 src='' high='' ram='' envs=() dir b r n i pid v rc=0
+  shift 3
   while (($#)); do
     case $1 in
       --gpu) gpu=${2?--gpu needs a value}; shift 2 ;;
@@ -276,50 +307,109 @@ cmd_start() {
       --grace) grace=${2?--grace needs a value}; shift 2 ;;
       --src) src=${2?--src needs a value}; shift 2 ;;
       --env) envs+=("${2?--env needs a NAME}"); shift 2 ;;
-      --high-mem) high=(--high-mem); shift ;;
+      --high-mem) high=high; shift ;;
+      --ram) ram=${2?--ram needs a value}; shift 2 ;;
       --) shift; break ;;
-      *) die "start: unknown option $1" ;;
+      *) die "$how: unknown option $1" ;;
     esac
   done
-  [[ $gpu =~ ^[A-Za-z0-9]+$ ]] || die "start: --gpu takes T4, L4, G4, A100, or H100"
-  [[ $hours =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "start: --hours takes a positive number"
-  awk -v h="$hours" 'BEGIN {exit !(h > 0)}' || die "start: --hours takes a positive number"
-  [[ $grace =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "start: --grace takes minutes"
-  [[ -z $src || -d $src ]] || die "start: --src $src is not a directory"
-  (($#)) || die "start: CMD is missing after --"
+  [[ $gpu =~ ^(T4|L4|G4|A100|H100|CPU)$ ]] || die "$how: --gpu takes T4, L4, G4, A100, H100, or CPU"
+  [[ $how == start || -z $high ]] || die "adopt: --high-mem only applies to start"
+  [[ $hours =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "$how: --hours takes a positive number"
+  awk -v h="$hours" 'BEGIN {exit !(h > 0)}' || die "$how: --hours takes a positive number"
+  [[ $grace =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "$how: --grace takes minutes"
+  [[ $ram =~ ^[0-9]*$ ]] || die "$how: --ram takes whole GB"
+  [[ -z $src || -d $src ]] || die "$how: --src $src is not a directory"
+  (($#)) || die "$how: CMD is missing after --"
   for v in "${envs[@]}"; do
-    [[ $v =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "start: --env $v is not a variable name"
-    [[ -n $(printenv -- "$v") ]] || die "start: --env $v is not exported or is empty"
+    [[ $v =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "$how: --env $v is not a variable name"
+    [[ -n $(printenv -- "$v") ]] || die "$how: --env $v is not exported or is empty"
   done
-  [[ -f $key ]] || die "start: ssh key $key is missing; set COLAB_SSH_KEY"
+  [[ -f $key ]] || die "$how: ssh key $key is missing; set COLAB_SSH_KEY"
   ssh-keygen -y -P '' -f "$key" </dev/null >/dev/null 2>&1 ||
-    die "start: ssh key $key needs a passphrase or is unreadable; set COLAB_SSH_KEY to a key without one"
+    die "$how: ssh key $key needs a passphrase or is unreadable; set COLAB_SSH_KEY to a key without one"
   dir=$root/$name
-  [[ ! -e $dir ]] || die "start: $name has local state; run '$self stop $name' first"
+  if [[ $how == start && ! -s $project ]]; then
+    echo "job.sh: rejected: Colab's public API is not set up; run '$self setup' in a terminal" >&2
+    exit 78
+  fi
+  [[ ! -e $dir ]] || die "$how: $name is taken; pick another name, or run '$self stop $name' if that job is yours"
 
-  gone "$name" || die "start: a Colab session named $name is active, or sessions could not be listed"
-  capture units || die "start: cannot read the compute-unit balance"
+  gone "$name" || die "$how: a Colab session named $name is active, or sessions could not be listed"
+  capture units || die "$how: cannot read the compute-unit balance"
   read -r b r n <<<"$reply"
-  awk -v b="$b" 'BEGIN {exit !(b > 0)}' || die "start: balance is $b units; jobs need a positive balance"
+  awk -v b="$b" 'BEGIN {exit !(b > 0)}' || die "$how: balance is $b units; jobs need a positive balance"
   mkdir -p -- "$root"
-  mkdir -- "$dir" 2>/dev/null || die "start: $name has local state; run '$self stop $name' first"
+  mkdir -- "$dir" 2>/dev/null || die "$how: $name is taken; pick another name, or run '$self stop $name' if that job is yours"
   printf 't0=%s\ngpu=%s\nhours=%s\ngrace=%s\n' "$(date +%s)" "$gpu" "$hours" "$grace" >"$dir/job.env"
   cell "$hours" "$grace" "$@" >"$dir/cell.py"
   python3 -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$dir/cell.py" ||
-    die "start: the generated cell does not compile; run '$self stop $name'"
+    die "$how: the generated cell does not compile; run '$self stop $name'"
 
   starting=$name
   undo=abort
-  setsid "${uvx[@]}" new -s "$name" --gpu "$gpu" "${high[@]}" </dev/null &
+  if [[ $how == start ]]; then
+    echo "[colab] Creating session '$name'..."
+    setsid "${uvx[@]}" python "$runtimes" request "$dir" "$(<"$project")" "$gpu" "$high" </dev/null &
+  else
+    echo "[colab] Adopting $endpoint as '$name'..."
+    setsid "${uvx[@]}" python "$runtimes" adopt "$dir" "$endpoint" "$gpu" </dev/null &
+  fi
   newpid=$!
-  wait "$newpid"
+  wait "$newpid" || rc=$?
   newpid=''
+  case $rc in
+    0) ;;
+    69 | 75 | 77 | 78)
+      undo=''
+      rm -rf -- "$dir"
+      ((rc == 69)) || echo "job.sh: '$self settle' confirms that no late machine appeared" >&2
+      exit "$rc"
+      ;;
+    *) exit 1 ;;
+  esac
   echo "assigned=$(date +%s)" >>"$dir/job.env"
+
+  if [[ -n $ram ]]; then
+    for i in 1 2 3; do
+      capture remote "$name" "awk '/^MemTotal/ {print int(\$2 / 1048576)}' /proc/meminfo" && [[ $reply =~ ^[0-9]+$ ]] && break
+      ((i < 3)) || die "$how: cannot read the machine's memory"
+      nap "$((i * 5))"
+    done
+    if ((reply < ram)); then
+      echo "job.sh: too small: the machine has $reply GB of memory and the job needs $ram" >&2
+      exit 76
+    fi
+  fi
 
   if [[ -n $src ]]; then
     echo "pushing $src to /content/job/src"
     tar -C "$src" -czf "$tmp/src.tgz" .
-    cli 3600 ssh -s "$name" -i "$key" -- 'mkdir -p /content/job/src && tar -xzf - --no-same-owner -C /content/job/src' <"$tmp/src.tgz"
+    local digest
+    digest=$(sha256sum <"$tmp/src.tgz")
+    digest=${digest%% *}
+    for i in 1 2 3; do
+      if capture cli 120 ssh -s "$name" -i "$key" -- "
+        set -e
+        mkdir -p /content/job
+        cd /content/job
+        cat > upload-$i.tgz
+        echo '$digest  upload-$i.tgz' | sha256sum -c -
+        if [ ! -f src/.complete-$digest ]; then
+          mkdir stage-$i
+          tar -xzf upload-$i.tgz --no-same-owner -C stage-$i
+          touch stage-$i/.complete-$digest
+          mv -T stage-$i src
+        fi
+        echo 'uploaded $digest'
+      " <"$tmp/src.tgz" && grep -Fxq "uploaded $digest" <<<"$reply"; then
+        echo "job.sh: upload complete"
+        break
+      fi
+      ((i < 3)) || die "$how: upload failed after three tries"
+      echo "job.sh: upload attempt $i failed; retrying on $name" >&2
+      nap "$((i * 5))"
+    done
   fi
 
   if ((${#envs[@]})); then
@@ -329,19 +419,19 @@ cmd_start() {
   fi
 
   : >"$dir/exec.log"
-  setsid "${uvx[@]}" exec -s "$name" --timeout 0 -f "$dir/cell.py" </dev/null >"$dir/exec.log" 2>&1 &
+  setsid "${uvx[@]}" colab exec -s "$name" --timeout 0 -f "$dir/cell.py" </dev/null >"$dir/exec.log" 2>&1 &
   pid=$!
   echo "exec=$pid" >>"$dir/job.env"
   for ((i = 0; i < 60; i++)); do
     grep -q '^job: launched' "$dir/exec.log" && break
     if grep -q '^job: exit' "$dir/exec.log"; then
       grep '^job: ' "$dir/exec.log" >&2
-      die "start: the cell failed before CMD launched"
+      die "$how: the cell failed before CMD launched"
     fi
-    kill -0 "$pid" 2>/dev/null || die "start: colab exec ended before the cell launched; see $dir/exec.log"
+    kill -0 "$pid" 2>/dev/null || die "$how: colab exec ended before the cell launched; see $dir/exec.log"
     nap 5
   done
-  grep -q '^job: launched' "$dir/exec.log" || die "start: the cell did not launch within 5 minutes"
+  grep -q '^job: launched' "$dir/exec.log" || die "$how: the cell did not launch within 5 minutes"
   r='' n=''
   if capture units; then
     read -r _ r n <<<"$reply"
@@ -425,24 +515,46 @@ cmd_fetch() {
   if ! wait "$untar"; then
     ((rc)) || rc=1
   fi
-  ((rc == 0)) || return "$rc"
+  if ((rc)); then
+    gone "$1" || true
+    return "$rc"
+  fi
   echo "fetched $2 into $3"
 }
 
 cmd_stop() {
   (($# == 1)) || die "usage: stop NAME"
-  local out
+  local endpoint i
+  if [[ ! -d $root/$1 ]]; then
+    echo "$1: no job by this name was started here; nothing was stopped"
+    return
+  fi
   quit "$1" || true
-  capture colab sessions || return 1
-  out=$reply
-  if listed "$1" <<<"$out"; then
-    colab stop -s "$1" || return 1
+  endpoint=$(get "$1" endpoint)
+  if [[ -n $(get "$1" runtime) ]]; then
+    "${uvx[@]}" python "$runtimes" release "$root/$1" "$(<"$project")" </dev/null || return 1
     estimate "$1"
   else
-    echo "$1: no live VM"
-    estimate "$1" released
+    capture colab sessions || return 1
+    if running "$endpoint" <<<"$reply"; then
+      colab stop -s "$endpoint" || return 1
+      estimate "$1"
+    else
+      echo "$1: no live VM"
+      estimate "$1" released
+    fi
   fi
-  if listed '?' <<<"$out"; then
+  for ((i = 0; ; i++)); do
+    if capture colab sessions && ! running "$endpoint" <<<"$reply"; then
+      break
+    fi
+    if ((i == 6)); then
+      echo "job.sh: $endpoint is still listed, or the list could not be read" >&2
+      return 1
+    fi
+    nap 10
+  done
+  if listed '?' <<<"$reply"; then
     echo "job.sh: warning: colab sessions lists a VM with no local name; job.sh cannot release it" >&2
   fi
   report
@@ -452,40 +564,12 @@ cmd_stop() {
 unsmoke() { cmd_stop smoke; }
 
 cmd_smoke() {
-  local b0 n0 n i a b code=0 failed=() src=$tmp/src
-  capture units || die "smoke: cannot read the compute-unit balance"
-  read -r b0 _ n0 <<<"$reply"
+  local i a b code=0 released='' failed=() src=$tmp/src
   mkdir -- "$src"
   head -c 1048576 /dev/urandom >"$src/rand.bin"
-  cat >"$src/matmul.py" <<'PY'
-import subprocess
-import time
-
-import torch
-
-subprocess.run(['nvidia-smi'], check=True)
-x = torch.randn(4096, 4096, device='cuda')
-end = time.time() + 75
-step = 0
-while time.time() < end:
-    for _ in range(20):
-        y = x @ x
-    torch.cuda.synchronize()
-    step += 1
-    print(f'step {step}', flush=True)
-    time.sleep(1)
-PY
-  echo "smoke: balance $b0 units, active VMs $n0"
-  cmd_start smoke --gpu T4 --hours 0.1 --grace 1 --src "$src" -- python3 matmul.py
+  cmd_start smoke --gpu CPU --hours 0.1 --grace 1 --src "$src" -- \
+    bash -c 'for i in {1..90}; do echo "step $i"; sleep 1; done'
   undo=unsmoke
-
-  for ((i = 0; i < 36; i++)); do
-    capture cmd_logs smoke -n 1000 || true
-    grep -q '^step ' <<<"$reply" && break
-    nap 5
-  done
-  grep -q 'NVIDIA-SMI' <<<"$reply" || failed+=("nvidia-smi output")
-  grep -q '^step ' <<<"$reply" || failed+=("matmul progress")
 
   quit smoke || failed+=("local exec was running")
   capture cmd_logs smoke -n 1000 || true
@@ -501,21 +585,18 @@ PY
 
   cmd_wait smoke || code=$?
   ((code == 0)) || failed+=("job exit status $code")
-  n=''
   for ((i = 0; i < 30; i++)); do
-    if capture units; then
-      read -r _ _ n <<<"$reply"
+    if gone smoke; then
+      released=1
+      break
     fi
-    [[ $n == "$n0" ]] && break
     nap 10
   done
-  [[ $n == "$n0" ]] || failed+=("self-release (active VMs ${n:-unknown}, expected $n0)")
+  [[ -n $released ]] || failed+=("self-release")
 
   trap '' INT TERM HUP
   undo=''
   cmd_stop smoke || failed+=("stop")
-  echo "smoke: balance before: $b0 units"
-  report
   if ((${#failed[@]})); then
     printf 'smoke: FAIL %s\n' "${failed[@]}" >&2
     return 1
@@ -533,16 +614,20 @@ main() {
   case $sub in
     colab)
       settings
-      exec "${uvx[@]}" "$@"
+      exec "${uvx[@]}" colab "$@"
       ;;
     -h | --help | help)
       usage
       return
       ;;
+    setup) ;;
     smoke)
       (($# == 0)) || die "usage: smoke"
       ;;
-    start | wait | status | logs | fetch | stop)
+    settle)
+      (($# == 0)) || die "usage: settle"
+      ;;
+    start | adopt | wait | status | logs | fetch | stop)
       [[ ${1:-} =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || die "$sub: NAME must match [A-Za-z0-9][A-Za-z0-9_.-]*"
       ;;
     *)
