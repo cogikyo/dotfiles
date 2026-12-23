@@ -45,14 +45,15 @@ function* receipts(db: Database, host: string, { roots, at }: Window) {
 }
 
 function confirmed(db: Database, host: string, input: Window) {
+  const senders = new Set(input.roots);
   const deliveries = new Map<string, Delivery>();
   for (const row of receipts(db, host, input)) {
-    if (!input.roots.includes(row.sender)) continue;
+    if (!senders.has(row.sender)) continue;
     deliveries.set(row.id, row);
     if (deliveries.size > weeklyLimit) throw unavailable();
   }
   const receipt = db.query("SELECT 1 FROM receipt WHERE host=? AND id=?");
-  return { deliveries, recorded: (id: string) => !!receipt.get(host, id) };
+  return { senders, deliveries, recorded: (id: string) => !!receipt.get(host, id) };
 }
 
 const matches = (item: Delivery, row: Header) =>
@@ -86,7 +87,7 @@ function* headers(db: Database, { roots, at }: Window) {
   }
 }
 
-function verify(db: Database, input: Window, { deliveries, recorded }: ReturnType<typeof confirmed>) {
+function verify(db: Database, input: Window, { senders, deliveries, recorded }: ReturnType<typeof confirmed>) {
   const { roots } = input;
   const open = screen(db).roots;
   const automated = db.query(`SELECT 1 FROM session_v2 WHERE id=? AND json_type(metadata,'$.automation') IS NOT NULL`);
@@ -95,7 +96,7 @@ function verify(db: Database, input: Window, { deliveries, recorded }: ReturnTyp
   const letters: Header[] = [];
   let size = deliveries.size;
   for (const row of headers(db, input)) {
-    if (row.sender === row.recipient || !roots.includes(row.sender)) continue;
+    if (row.sender === row.recipient || !senders.has(row.sender)) continue;
     if (row.attempt === null) {
       if (row.id !== row.hostID || recorded(row.id)) continue;
       if (++size > weeklyLimit) throw unavailable();

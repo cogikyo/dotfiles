@@ -3,12 +3,20 @@ import { Schema } from "effect";
 import { MAX_ROOT_IDS, RootID } from "../focus/rpc.ts";
 import { kinds, Ledger } from "./mail.ts";
 
-export const caps = { roots: MAX_ROOT_IDS, pairs: 400, conflicts: 200, unread: 256, preview: 50 } as const;
+export const caps = {
+  roots: MAX_ROOT_IDS,
+  fieldRoots: 250,
+  pairs: 400,
+  conflicts: 200,
+  unread: 256,
+  preview: 50,
+} as const;
 
-const Roots = Schema.Array(RootID).check(Schema.isMaxLength(caps.roots), Schema.isUnique());
+const Roots = (max: number) => Schema.Array(RootID).check(Schema.isMaxLength(max), Schema.isUnique());
+const FieldRoots = Roots(caps.fieldRoots);
 const Whole = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
 
-export const Window = Schema.Struct({ roots: Roots, at: Whole });
+export const Window = Schema.Struct({ roots: FieldRoots, at: Whole });
 export type Window = typeof Window.Type;
 
 export const Pair = Schema.Struct({
@@ -23,7 +31,7 @@ export const Pair = Schema.Struct({
 export type Pair = typeof Pair.Type;
 
 export const Field = Schema.Struct({
-  roots: Roots,
+  roots: FieldRoots,
   pairs: Schema.Array(Pair).check(Schema.isMaxLength(caps.pairs)),
   truncated: Schema.Boolean,
 });
@@ -112,7 +120,7 @@ export const api = Rpc.define({
       output: Schema.toStandardSchemaV1(Loaded),
     },
     status: {
-      input: Schema.toStandardSchemaV1(Schema.Struct({ rootIDs: Roots })),
+      input: Schema.toStandardSchemaV1(Schema.Struct({ rootIDs: Roots(caps.roots) })),
       output: Schema.toStandardSchemaV1(Status),
     },
   },
