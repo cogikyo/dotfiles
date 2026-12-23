@@ -1547,7 +1547,7 @@ For any other caller, the tool refuses Owner and PM without `requested: true`, w
 It takes `{ sessionID, role, term?, scope?, requested?, under? }`, where `role` is `owner`, `coordinator`, `contributor`, or `null` to clear.
 Use `contributor` with `term: "task"` for a Contributor delivering one result or `term: "ongoing"` for a Maintainer handling recurring work until retired.
 Other roles reject `term`; `scope` is required unless clearing.
-It returns `{ sessionID, role, term?, scope?, title, renamed }`.
+It returns `{ sessionID, role, term?, scope?, title, renamed, park? }`.
 Like `/role`, it checks the title and role again right before saving and fails as stale if either changed.
 A title that doesn't match the role's naming is renamed, and `renamed` reports it.
 Clearing keeps the title, and so does passing `under` with the role and scope the session already has.
@@ -1835,7 +1835,8 @@ Only top-level sessions can call it or be parked; it refuses closed, archived, a
 An active Owner or PM can't be parked by any route, except by its own work `wait`.
 Giving a session either role drops any pending Park offer.
 It also ends a deliberate park and wakes the session once, but leaves its own work `wait` alone.
-If Cullyn stopped the session or it has a staged undo, the role is saved and the park stays; `session_role` reports the outcome in `park`.
+The role is saved but the park stays if Cullyn stopped the session, it has a staged undo, or another session gave the role while either one was closed or flagged `REFUSALS`.
+`session_role` reports the outcome in `park`.
 Setting the same role again retries a release that failed.
 
 Without `ask`, any other root may park only itself, on `blocked` or on `time` or `soak` 1 minute to 366 days ahead.
