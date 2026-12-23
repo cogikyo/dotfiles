@@ -79,6 +79,11 @@ export function releases(
 
   const stopped = (session: Session) => !!opened(store, (db) => halts(db, session));
 
+  const visible = (...sessions: Session[]) => {
+    const { roots } = inventory(store);
+    return sessions.every(({ id }) => roots.has(id));
+  };
+
   const finish = async (session: Session) => {
     const sessionID = session.id;
     const wake = pending(session);
@@ -139,8 +144,7 @@ export function releases(
       throw new Error("session_park: pass expectedAt from the current park; review it again before clearing");
     if (lead && park) {
       if (!why) throw new Error("session_park: give evidence that says why this park should end");
-      const { roots } = inventory(store);
-      if (!roots.has(id) || !roots.has(caller.id)) throw new Error("session_park: release requires visible open roots");
+      if (!visible(caller, session)) throw new Error("session_park: release requires visible open roots");
       const ended = await end(session, park.at, { by: named(caller), why });
       if (typeof ended === "string") throw new Error(`session_park: ${id} ${ended}`);
       return `Unparked session ${id} and woke it once with your reason.${locked(ended.held)}`;
@@ -165,6 +169,8 @@ export function releases(
     if (session.metadata?.park === undefined) return finish(session);
     const park = parked(session.metadata);
     if (park?.wake.kind === "wait") return;
+    if (caller && caller.id !== sessionID && !visible(caller, session))
+      return "Its park stays, because both sessions must be open and visible to end it.";
     if (!park) return "Its park stays, because it can't be read.";
     if (stopped(session)) return "Its park stays, because Cullyn stopped it.";
     const by = caller?.id === sessionID ? "You" : caller ? named(caller) : "Cullyn";

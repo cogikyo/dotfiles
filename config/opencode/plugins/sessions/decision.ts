@@ -89,7 +89,7 @@ function wakeText(park: Park, peer?: string) {
     case "dependency":
       return `Dependency until you confirm: ${wake.on}`;
     case "review":
-      return `External review until you, an Owner or a PM clears it: ${wake.on}`;
+      return `External review until you clear it: ${wake.on}`;
     case "manual":
       return "Manual hold until you bring this back";
     case "work":
