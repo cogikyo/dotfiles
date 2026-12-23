@@ -46,7 +46,7 @@ type Room = { label: string; left: number; reset?: number };
 
 type Reading = { ref: Ref; spent?: string; reset?: number; room?: Room; unsure?: string; notes: string[] };
 
-export const routing = path.join(import.meta.dirname, "..", "..", "ROUTING.md");
+export const routing = path.join(import.meta.dirname, "..", "..", "collab", "ROUTING.md");
 
 export const format = (ref: Ref) => `${ref.providerID}/${ref.id}${ref.variant ? `#${ref.variant}` : ""}`;
 

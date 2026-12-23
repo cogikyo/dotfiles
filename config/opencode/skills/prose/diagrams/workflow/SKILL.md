@@ -9,7 +9,7 @@ description: Use to write, run or change a workflow plan, including any work wit
 
 Every workflow plan has a title, then a required summary of one to three sentences.
 Open the summary with `Focus · `, `Draft · `, `Land · ` or `Ship · ` and what could go wrong; the tool refuses a summary without that opening.
-Pick the word from **Stakes** in `/home/cullyn/dotfiles/config/opencode/ROUTING.md`.
+Pick the word from **Stakes** in `/home/cullyn/dotfiles/config/opencode/collab/ROUTING.md`.
 Then say what the work achieves and why it matters to the user; never restate the title or describe scope, constraints, shape, or step interactions.
 The transcript wraps the summary; the approval view wraps the entire proposal.
 Blank lines are ignored; the renderer supplies the graph and styling.

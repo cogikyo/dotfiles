@@ -63,7 +63,7 @@ Apply `doubt` when the parent reports failed fixes.
   - Do the reads yourself, return runs as checks for the parent, and leave the failure out of your report.
 - Brief each helper with one question, its bounds, and the evidence wanted.
   - Give helpers a literal `/tmp/opencode/<task>/` path; none of them edits product code.
-- Name a model and effort for each launch from `/home/cullyn/dotfiles/config/opencode/ROUTING.md`, since a launch without one errors.
+- Name a model and effort for each launch from `/home/cullyn/dotfiles/config/opencode/collab/ROUTING.md`, since a launch without one errors.
   - Check `usage_status` before a launch outside `claude` and `cursor`.
 - Verify each helper's lead against source before building on it.
 

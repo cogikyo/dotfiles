@@ -7,7 +7,7 @@ import { isCollab, loaded } from "../collab/rules.ts";
 
 export const configRoot = path.resolve(import.meta.dirname, "..", "..");
 
-const rootFiles = ["AGENTS.md", "COLLAB.md", "ROUTING.md"];
+const rootFiles = ["AGENTS.md", "collab/COLLAB.md", "collab/ROUTING.md"];
 const temporary = ["/tmp/", "/var/tmp/", `${tmpdir()}/`];
 const maxLabel = 36;
 
@@ -100,8 +100,8 @@ export function instructions(context: Plugin.Context, session: Session) {
     name,
     links: {
       soul,
-      collab: prompt("COLLAB.md"),
-      routing: prompt("ROUTING.md"),
+      collab: prompt("collab/COLLAB.md"),
+      routing: prompt("collab/ROUTING.md"),
       project: nested.includes(file) && identity(file) !== identity(soul) ? file : undefined,
     },
   };

@@ -189,7 +189,7 @@ See [Byline](#byline) for transcript boxes and [Hyprd](#hyprd) for desktop notic
 
 ### Question cards
 
-Use `questions` for ordinary decisions under [Asking](../COLLAB.md#asking).
+Use `questions` for ordinary decisions under [Asking](../collab/COLLAB.md#asking).
 For push, deploy or post approval, call [`publish`](#publish) alone with the exact target and content, then end the turn.
 Neither `question` nor `questions` can substitute for it, [Workflow](#workflow) consent, [Done](#done), [Approve](#approve), [Terminal](#terminal) or [Park](#parking).
 
@@ -286,7 +286,7 @@ Only an assigned Owner, PM or Maintainer can stand by between assignments awaiti
 `sessions/roles.ts` validates the assignment against the session ID, and [Focus](#focus) makes no difference.
 As for [quiet compaction](#compact), the workflow RPC must answer with no stored workflow, and any goal must be complete.
 The title does not count. Standby alone cannot excuse ready work, returned results, an elapsed wait or a request for user input.
-At that boundary the session follows **Standby** in [COLLAB.md](../COLLAB.md#turns): it saves a short handoff and requests [quiet compaction](#compact).
+At that boundary the session follows **Standby** in [COLLAB.md](../collab/COLLAB.md#turns): it saves a short handoff and requests [quiet compaction](#compact).
 
 The hook admits one internal correction with `resume: false`: the runner reads it before going idle, without a separate wake.
 A new user message or user answer allows another check, even within the same execution; an automation prompt does not.
@@ -383,7 +383,7 @@ It leaves scratch and its processes to Collab under the [Cleanup rules](../skill
 
 ## Publish
 
-Collab calls `publish` when a push, deploy or post needs the user's yes under [Asking](../COLLAB.md#asking).
+Collab calls `publish` when a push, deploy or post needs the user's yes under [Asking](../collab/COLLAB.md#asking).
 `publish/server.ts` takes 1–4 `effects`, each `{ type, target, body }` with `type` `push`, `deploy` or `post`, and queues one **Publish** form per session for idle.
 Push and Deploy bodies follow the [shape below](#deploy-and-push-bodies), and Post bodies give the exact draft.
 The target is one nonblank line of at most 200 bytes.
@@ -692,7 +692,7 @@ The decider gets only the first sentence, because it cannot ask Cullyn anything.
 A failed session lookup also pushes the unavailable line, so another child can receive it.
 The line is never stored in history, so a flip takes effect at the next request.
 On Anthropic requests, `claude-auth/transforms.js` moves the line with the rest of the non-core system text into the first user message (see [Anthropic](#anthropic)).
-[COLLAB.md's Boundaries](../COLLAB.md#boundaries) own what the line authorizes; permissions are unchanged.
+[COLLAB.md's Boundaries](../collab/COLLAB.md#boundaries) own what the line authorizes; permissions are unchanged.
 
 `focus/rpc.ts` defines the RPC:
 
@@ -948,7 +948,7 @@ An interrupted stream has `stopped=true` and only the counts received before it 
 `agy/server.ts` adds the `agy` provider, which runs Google's `agy` agent over ACP under the lane's assigned OpenCode agent rules.
 It needs `agy` from the AUR package `antigravity-cli`, signed in on a paid Google AI subscription, and `bun` on PATH for its hook and bridge shim.
 `opencode.json` must allow `agy` in its `provider.use` policies, which deny every provider they don't name.
-The plugin lists no models; config declares each model with its `effort` variants, and [ROUTING.md](../ROUTING.md#models) says when to use them.
+The plugin lists no models; config declares each model with its `effort` variants, and [ROUTING.md](../collab/ROUTING.md#models) says when to use them.
 Each turn starts `agy acp` in the lane's session folder, bridging allowed OpenCode tools over MCP.
 `agy/session.ts` uses `session/resume` with `agy`'s `systemPrompt.append` to send a short note (`agy/prompt.ts`) and then the request's system messages in order, so each lane gets its own agent prompt and the `AGENTS.md` instructions OpenCode adds.
 The note maps ordinary shell commands to `run_command` and routes Code Mode tools through `mcp_opencode_execute`.
@@ -2583,6 +2583,7 @@ When nothing matches on a Claude account from `anthropic/accounts.ts`, it pushes
 Other agents, title, compaction, and generate requests get nothing.
 
 A file name is `<stem>.md` directly in `collab/`, with no slash, backslash, or control character, and a non-empty stem.
+`COLLAB.md` and `ROUTING.md` sit there too, but the agent's `system` prompt loads them for every model.
 A file matches when its lowercased stem appears in the lowercased model ID between `/`, `.`, `:`, `-`, or the ends, on any provider.
 So `opus.md` matches `claude-opus-5-5` and later Opus versions, and `astra.md` matches `gpt-6.3-astra`.
 Every matching file with non-blank text loads, in sorted filename order, so an accidental double match stays visible.

@@ -43,7 +43,7 @@ A long objective rots your context, while a scout churns through the noise and h
 - Launch **`review/*`** only when the brief's stakes call for review, on a model other than yours.
 - Brief each helper with one question or bounded check, its bounds, the evidence wanted, and read-only scope.
   - Give helpers a literal `/tmp/opencode/<task>/` path as their only write scope.
-- Name a model and effort for each launch from `/home/cullyn/dotfiles/config/opencode/ROUTING.md`, since a launch without one errors.
+- Name a model and effort for each launch from `/home/cullyn/dotfiles/config/opencode/collab/ROUTING.md`, since a launch without one errors.
   - Use the brief's model picks when it gives them.
   - Check `usage_status` before a launch outside `claude` and `cursor`.
 - Check each helper's finding against source before using it, and never relay it as a verdict.

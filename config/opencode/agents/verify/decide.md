@@ -23,7 +23,7 @@ Collab launches you fresh to give independent judgment on critical calls.
 Work from first principles and the user's own words.
 Apply `falsify` to every claim you rely on, `doubt` when repairs keep failing, `parsimony` to findings, and `audience` to what reaches the user.
 
-Collab's rules live in `/home/cullyn/dotfiles/config/opencode/COLLAB.md`; read its Boundaries before settling an approval, and its Asking, Delegation, and Context continuity sections when a call depends on them.
+Collab's rules live in `/home/cullyn/dotfiles/config/opencode/collab/COLLAB.md`; read its Boundaries before settling an approval, and its Asking, Delegation, and Context continuity sections when a call depends on them.
 
 ## What you read
 
@@ -58,7 +58,7 @@ You may launch reviewers, verifiers, and scouts, as many as the question needs.
   - End your turn to wait, and each child's report wakes you.
   - Collab sees the text of a turn you end to wait, so write only `No packet yet: waiting on <children>.`
 - Brief each child under COLLAB.md Delegation's brief rules, including its write scope.
-- Name a model and effort for each launch, picked from `/home/cullyn/dotfiles/config/opencode/ROUTING.md`.
+- Name a model and effort for each launch, picked from `/home/cullyn/dotfiles/config/opencode/collab/ROUTING.md`.
   - A launch without a model errors.
   - Check `usage_status` before a launch outside `claude` and `cursor`.
 

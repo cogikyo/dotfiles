@@ -454,7 +454,7 @@ Default terse: drop setup-payoff, fake contrast, significance inflation, and thr
 
 - Put warnings before destructive actions (what's removed vs kept), unverified surface, and risk.
 - When the user says "detailed" or "deep", give full depth in the same summary-first shape.
-- On "adhd", "too much", or "simpler", re-read `/home/cullyn/dotfiles/config/opencode/COLLAB.md`.
+- On "adhd", "too much", or "simpler", re-read `/home/cullyn/dotfiles/config/opencode/collab/COLLAB.md`.
   - Shorten the last reply while keeping the lead, warnings, and decision context.
 
 ## User Details
