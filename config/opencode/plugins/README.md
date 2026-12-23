@@ -907,13 +907,18 @@ The copies live in memory, so a server restart or a save of any `anthropic/` fil
 The plugin logs `anthropic: prompt refreshed` with the cold `reason` and changed `parts` (`prompt`, `roster`, `rules`) when a cold point changes kept text; `rules` also counts a model block that appeared or went away.
 It logs `anthropic: agent prompt not in request` when a cold request has no entry equal to the agent's prompt, which then goes unkept.
 
-`anthropic/clearing.ts` adds `clear_tool_uses_20250919` to root-session primary requests: trigger at 150K input tokens, keep the latest five tool uses, and clear at least 50K tokens per batch.
+`anthropic/clearing.ts` adds `clear_tool_uses_20250919` to root-session primary requests: trigger at 200K input tokens, keep the latest five tool uses, and clear at least 100K tokens per batch.
 Child sessions and compaction, title, and generate requests receive no clearing policy.
-Results from `mcp_Question`, `mcp_Subagent`, and `mcp_Skill` are excluded when those names appear in the request's tools or tool-use history.
+Results from `mcp_Question`, `mcp_Questions`, `mcp_Subagent`, and `mcp_Skill` are excluded when those names appear in the request's tools or tool-use history.
 These wire names must track the prefix rewrite in `anthropic/claude-auth/transforms.js`; a mismatch silently removes their protection.
-Clearing invalidates cached prompt prefixes, so the 50K minimum batches cache rebuilds.
+Clearing invalidates cached prompt prefixes, so the 100K minimum batches cache rebuilds.
+Anthropic works out what to clear again on every request, so changed limits would bring results back and rewrite the cache.
+Each session therefore keeps its limits until it compacts.
+They are saved in plugin storage under `clearing/<sessionID>` with the ID of the session's first tool call, and last while that call is in the request.
+A session that Claude has already answered but that has no saved limits first sends 150K and 50K.
+If that response cleared results, the session keeps those limits until it compacts; otherwise it takes the current ones.
 Anthropic reports usage after clearing (probed live 2026-10-15), so native compaction and the compact plugin's thresholds measure the cleared size.
-The plugin logs `anthropic: tool results cleared` with `sessionID`, `toolUses`, and `inputTokens` because V2 discards `applied_edits`.
+The plugin logs `anthropic: tool results cleared` with `sessionID`, `toolUses`, `inputTokens`, and the `trigger` in use because V2 discards `applied_edits`.
 
 `anthropic/fingerprint.ts` hashes each tool, system, and moved system-text section of a primary request, and never logs prompt text.
 It labels the Collab model block `collab-model` in `changed`, apart from the host's `instructions` block.

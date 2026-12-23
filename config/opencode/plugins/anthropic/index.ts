@@ -14,7 +14,7 @@ import { claudeAccounts } from "./accounts.ts";
 import { isLongContextError, LONG_CONTEXT_BETAS } from "./claude-auth/betas.js";
 import { config } from "./claude-auth/model-config.js";
 import { SYSTEM_IDENTITY, transformBody, transformResponseStream } from "./claude-auth/transforms.js";
-import { clearing } from "./clearing.ts";
+import { clearing, type Policy } from "./clearing.ts";
 import { Credentials, type Failure } from "./credentials.ts";
 import { fingerprinting, type Sections } from "./fingerprint.ts";
 import { type Draft, freezing } from "./freeze.ts";
@@ -40,7 +40,7 @@ type Account = {
 
 type Built = {
   body: string | undefined;
-  cleared: boolean;
+  policy?: Policy;
   sections: Sections | undefined;
   commit: (started: number) => void;
 };
@@ -106,7 +106,7 @@ export default Plugin.define({
     const log = Effect.runForkWith(fiber.context);
     log(await detectVersion());
 
-    const clear = clearing(log);
+    const clear = clearing(ctx, log);
     const fingerprints = fingerprinting(log);
     const observe = (state: Signed, sessionID: string, response: Response) =>
       fingerprints.watch(state, sessionID, clear.watch(state, sessionID, response));
@@ -336,15 +336,15 @@ export default Plugin.define({
       const { sessionID, kind, agent } = turn;
       const [top, source] = await Promise.all([root(sessionID), draft && kind !== "title" ? prompt(agent) : undefined]);
       const ttl = lifetime[(top ? cacheControl.root : cacheControl.child).ttl];
+      const policy = draft && top && kind === "primary" ? await clear.policy(sessionID, draft) : undefined;
       return (account: Account): Built => {
-        if (!draft) return { body: undefined, cleared: false, sections: undefined, commit: () => {} };
+        if (!draft) return { body: undefined, sections: undefined, commit: () => {} };
         const staged = freeze(draft, { sessionID, kind, agent, account: account.id, ttl, source });
         const shaped = transformBody(JSON.stringify(staged.draft)) as string;
-        const cleared = clear.inject(kind, shaped, top);
-        const body = cleared ?? shaped;
+        const body = policy ? clear.inject(shaped, policy) : shaped;
         return {
           body,
-          cleared: cleared !== undefined,
+          policy,
           sections: fingerprints.capture(kind, staged.draft.system, body),
           commit: staged.commit,
         };
