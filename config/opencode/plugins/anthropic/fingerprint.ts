@@ -111,7 +111,7 @@ function mergedLabel(text: string, index: number) {
   if (isBlock(text)) return "collab-model";
   if (text.startsWith("Instructions from:") || text.includes("\nInstructions from:") || text.startsWith("<env>"))
     return "instructions";
-  if (text.startsWith("Drive is ") || text.startsWith("Drive state is unavailable")) return "drive";
+  if (text.startsWith("Focus is ") || text.startsWith("Focus state is unavailable")) return "focus";
   if (text.startsWith("Summary rules for this session:")) return "compact";
   if (text.startsWith("Overclock is on for ")) return "overclock";
   if (text.startsWith('This session is attached to the artifact "')) return "artifact";

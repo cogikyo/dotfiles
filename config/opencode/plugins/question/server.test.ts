@@ -9,7 +9,6 @@ import { compileRequest } from "@opencode/ai/testing";
 import { Tool } from "@opencode/schema/tool";
 import { Goal } from "@opencode/schema/goal";
 import { DateTime, Cause, Effect, Exit, Logger, Schema, Scope, Stream } from "effect";
-import { api as drive } from "../drive/rpc.ts";
 import { propose } from "../sessions/roles.ts";
 import { api as sessions } from "../sessions/rpc.ts";
 import parking from "../sessions/server.ts";
@@ -144,8 +143,6 @@ function host(name: string, tables = true) {
     archived: false,
     title: "Release Work",
     metadata: {} as Record<string, unknown>,
-    drive: { root: sessionID, on: false } as { root: string; on: boolean } | undefined,
-    reads: [] as string[],
     peers: new Map<string, { location: { directory: string }; title: string; metadata: Record<string, unknown> }>(),
     unpark: (_input: unknown): Effect.Effect<unknown, unknown> => Effect.die("sessions is not loaded"),
     goal: null as { status: string; updatedAt: number } | null,
@@ -206,13 +203,6 @@ async function load(world: World, module: { readonly default: typeof plugin } = 
     rpc: Object.assign(
       (definition: { id: string }) => {
         if (definition.id === Goal.Definition.id) return { get: () => Effect.succeed(world.goal) };
-        if (definition.id === drive.id)
-          return {
-            state: ({ sessionID }: { sessionID: string }) => {
-              world.reads.push(sessionID);
-              return world.drive ? Effect.succeed(world.drive) : Effect.fail(new Error("Drive unavailable"));
-            },
-          };
         if (definition.id === sessions.id) return { unpark: world.unpark };
         return { state: () => Effect.succeed({ flow: world.flow }) };
       },
@@ -434,36 +424,30 @@ describe("idle hook", () => {
     expect(world.logs.filter((log) => log.level === "Warn")).toEqual([]);
   });
 
-  test("only an assigned root Owner, PM or Maintainer with Drive confirmed on may stand by", async () => {
+  test("only an assigned root Owner, PM or Maintainer may stand by", async () => {
     const owner = propose(sessionID, "owner", "Release");
-    const on = { root: sessionID, on: true };
     const cases = [
-      ["drive-alone", undefined, on, false, false],
-      ["coordinator", propose(sessionID, "coordinator", "Release"), on, true, true],
-      ["ongoing", propose(sessionID, "ongoing", "Release"), on, true, true],
-      ["fork", { ...owner, root: "ses_parent" }, on, false, false],
-      ["owner-off", owner, { ...on, on: false }, true, false],
-      ["owner-wrong-root", owner, { ...on, root: "ses_other" }, true, false],
-      ["owner-unavailable", owner, undefined, true, false],
-      ["owner-on", owner, on, true, true],
+      ["unassigned", undefined, false],
+      ["contributor", propose(sessionID, "task", "Release"), false],
+      ["fork", { ...owner, root: "ses_parent" }, false],
+      ["coordinator", propose(sessionID, "coordinator", "Release"), true],
+      ["ongoing", propose(sessionID, "ongoing", "Release"), true],
+      ["owner", owner, true],
     ] as const;
-    for (const [name, role, state, readsDrive, standby] of cases) {
+    for (const [name, role, standby] of cases) {
       const world = host(name);
-      world.title = name === "owner-on" ? "Release Work" : "WORK";
+      world.title = name === "owner" ? "Release Work" : "WORK";
       world.metadata = { sessionRole: role };
-      world.drive = state;
       const instance = await load(world);
       world.messages.push(user(), reply("Standing by for PM."));
       await instance.idle();
-      expect(world.reads).toEqual(readsDrive ? [sessionID] : []);
       expect(checks(world)).toHaveLength(standby ? 0 : 1);
     }
   });
 
-  test("the Drive Owner still gets a check for actionable work beside a background job", async () => {
+  test("an Owner still gets a check for actionable work beside a background job", async () => {
     const world = host("owner-active");
     world.metadata = { sessionRole: propose(sessionID, "owner", "Release") };
-    world.drive = { root: sessionID, on: true };
     world.flow = link(
       start(undefined, "Release\n1 build/general openai/model: Build\n2 self: Check readiness\n  after: none"),
       "ses_build",

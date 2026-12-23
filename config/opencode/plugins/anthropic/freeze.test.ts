@@ -117,7 +117,7 @@ function ruled(text: string, options: { model?: string; joined?: boolean } = {})
     { type: "text", text: "# Your Model" },
     ...(options.joined ? [{ type: "text", text: artifact }] : []),
     { type: "text", text },
-    { type: "text", text: "Drive is off." },
+    { type: "text", text: "Focus is off." },
   ];
   return {
     model: options.model ?? "claude-opus-5-5",
@@ -216,7 +216,7 @@ describe("collab model rules", () => {
     const { freeze } = watched();
     freeze(ruled(rules("old")), turn("prompt"), NOW).commit(NOW);
     const switched = freeze(ruled(slot, { model: "gemini-4-neon" }), turn("prompt"), NOW + 1);
-    expect(texts(switched.draft)).toEqual([SYSTEM_IDENTITY, "prompt", "# Your Model", "Drive is off."]);
+    expect(texts(switched.draft)).toEqual([SYSTEM_IDENTITY, "prompt", "# Your Model", "Focus is off."]);
   });
 });
 

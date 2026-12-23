@@ -13,18 +13,6 @@ const blur = 0.5;
 const grain = 8;
 const period = 4000;
 
-// Prompts whose edge light drive's chevrons replace; shared across plugin loads and hot-reload generations.
-const key = Symbol.for("statusline.light");
-const scope = globalThis as typeof globalThis & { [key]?: WeakSet<Renderable> };
-const veiled = (scope[key] ??= new WeakSet());
-
-export function veil(prompt: Prompt, on: boolean) {
-  if (veiled.has(prompt.cap) === on) return false;
-  if (on) veiled.add(prompt.cap);
-  else veiled.delete(prompt.cap);
-  return true;
-}
-
 export function light(prompt: Prompt): Painter {
   let on = 0;
   let go = 0;
@@ -34,11 +22,10 @@ export function light(prompt: Prompt): Painter {
 
   return {
     draw(buffer, aim, elapsed) {
-      const hidden = veiled.has(prompt.cap);
-      const lit = aim.hue !== undefined && !hidden;
+      const lit = aim.hue !== undefined;
       const want = { on: lit ? 1 : 0, go: lit && aim.pacing ? 1 : 0 };
       const hue = rgb(aim.hue);
-      on = hidden ? 0 : toward(on, want.on, elapsed / ramp);
+      on = toward(on, want.on, elapsed / ramp);
       go = on === 0 ? 0 : toward(go, want.go, elapsed / ramp);
       if (go === 0) phase = 0;
       else if (Number.isFinite(elapsed)) phase += (2 * Math.PI * elapsed) / period;

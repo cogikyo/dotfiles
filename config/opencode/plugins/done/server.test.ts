@@ -86,9 +86,9 @@ class Host {
   waiting = false;
   failCreate = false;
   failTag = false;
-  driving = false;
-  pauseDrive = false;
-  driveGate = Effect.runSync(Deferred.make<void>());
+  tagging = false;
+  pauseTag = false;
+  tagGate = Effect.runSync(Deferred.make<void>());
   binding?: string;
   flow?: { links: Record<string, number>; marks: Record<number, string> };
 
@@ -138,7 +138,9 @@ class Host {
     {
       id: "opencode_session_tag",
       execute: (change: Change) =>
-        Effect.sync(() => {
+        Effect.gen({ self: this }, function* () {
+          this.tagging = true;
+          if (this.pauseTag) yield* Deferred.await(this.tagGate);
           if (this.failTag) throw new Error("tag failed");
           this.actions.push(change);
           this.title = retag(this.title, revise(tag(this.title), change));
@@ -150,12 +152,6 @@ class Host {
   rpc = ({ id }: { id: string }) => ({
     bindings: () => Effect.sync(() => ({ [sessionID]: this.binding })),
     state: () => Effect.sync(() => ({ flow: this.flow })),
-    set: (change: object) =>
-      Effect.gen({ self: this }, function* () {
-        this.driving = true;
-        if (this.pauseDrive) yield* Deferred.await(this.driveGate);
-        this.actions.push({ id, ...change });
-      }),
     close: (change: object) =>
       Effect.sync(() => {
         this.actions.push({ id, ...change });
@@ -352,10 +348,7 @@ test("closing waits for terminal idle, preserves flags and settles only once", a
   await until(() => host.notes.length === 1);
   await host.answer({ q0: "recheck" });
   await Bun.sleep(5);
-  expect(host.actions).toEqual([
-    { state: "closed", add: ["fix"] },
-    { id: "drive", sessionID, on: false },
-  ]);
+  expect(host.actions).toEqual([{ state: "closed", add: ["fix"] }]);
   expect(host.title).toBe("[CLOSED,FIX,ISSUES,REFUSALS] Work");
   expect(host.notes).toHaveLength(1);
   expect(host.notes[0]).toMatchObject({
@@ -428,10 +421,7 @@ test("Cleanup followed by explicit closed survives reload and instruction notice
   await host.finish();
   await until(() => host.notes.length === 2);
   expect(host.forms).toHaveLength(1);
-  expect(host.actions).toEqual([
-    { state: "closed", add: ["fix", "reviewme"] },
-    { id: "drive", sessionID, on: false },
-  ]);
+  expect(host.actions).toEqual([{ state: "closed", add: ["fix", "reviewme"] }]);
   expect(host.notes[1]).toMatchObject({
     resume: false,
     metadata: { source: "done", state: "closed", formID: host.forms[0].id, callID: followup.id },
@@ -672,17 +662,17 @@ test("a job racing the idle hook explains the stop after wait without waking", a
   expect(host.actions).toEqual([]);
 });
 
-test("scope disposal waits for confirmed drive-off and the receipt", async () => {
-  host.pauseDrive = true;
+test("scope disposal waits for the confirmed tag and the receipt", async () => {
+  host.pauseTag = true;
   await host.open();
   await host.finish();
   await host.answer({ q0: "research" });
-  await until(() => host.driving);
+  await until(() => host.tagging);
   const stopped = host.stop();
   await Bun.sleep(10);
-  await run(Deferred.succeed(host.driveGate, undefined));
+  await run(Deferred.succeed(host.tagGate, undefined));
   await stopped;
-  expect(host.actions.at(-1)).toEqual({ id: "drive", sessionID, on: false });
+  expect(host.actions).toEqual([{ state: "research", add: ["fix"] }]);
   expect(host.notes[0]).toMatchObject({ resume: false, metadata: { state: "research" } });
 });
 
@@ -723,10 +713,7 @@ test("reload keeps the open offer and settles its answer once", async () => {
   await host.stop();
   expect(host.forms).toEqual([info]);
   expect(host.cancelled).toEqual([]);
-  expect(host.actions).toEqual([
-    { state: "closed", add: ["fix"] },
-    { id: "drive", sessionID, on: false },
-  ]);
+  expect(host.actions).toEqual([{ state: "closed", add: ["fix"] }]);
   expect(host.notes).toHaveLength(1);
   expect(host.notes[0].metadata).toMatchObject({ state: "closed", formID: info.id });
 });
@@ -806,7 +793,7 @@ test("closes only finished lanes, detaches only this binding and hands off uncer
   await host.finish();
   await host.answer({ q0: "closed" });
   await until(() => host.notes.length === 1);
-  expect(host.actions.slice(2)).toEqual([{ id: "lanes", sessionID, lanes: ["ses_finished"] }, { detach: true }]);
+  expect(host.actions.slice(1)).toEqual([{ id: "lanes", sessionID, lanes: ["ses_finished"] }, { detach: true }]);
 });
 
 test("a replacement binding stays attached", async () => {
@@ -816,7 +803,7 @@ test("a replacement binding stays attached", async () => {
   host.binding = "new";
   await host.answer({ q0: "archived" });
   await until(() => host.notes.length === 1);
-  expect(host.actions).toHaveLength(2);
+  expect(host.actions).toHaveLength(1);
   expect(host.notes[0].text).toContain("binding changed");
 });
 

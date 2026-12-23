@@ -3,8 +3,8 @@ import { Model } from "@opencode/schema/model";
 import { Effect, Fiber, Option, Schema } from "effect";
 import { fileURLToPath } from "node:url";
 import { isCollab } from "../collab/rules.ts";
-import { api as drive, RootID } from "../drive/rpc.ts";
 import { checkpoint } from "../compact/park.ts";
+import { api as focus, RootID } from "../focus/rpc.ts";
 import { cancel, nextSweep } from "../mail/backstop.ts";
 import { located, opened } from "../mail/store.ts";
 import { alignment } from "./align.ts";
@@ -25,21 +25,8 @@ import { release, settling } from "./proof.ts";
 import { render } from "./query.ts";
 import { recovery, terminal } from "./recovery.ts";
 import { rename } from "./rename.ts";
-import {
-  active,
-  appointment,
-  leads,
-  eligible,
-  kind,
-  naming,
-  note,
-  propose,
-  recover,
-  roles,
-  sameRole,
-  unchanged,
-} from "./roles.ts";
-import { api, limits, type Change, type Limit, type RoleResult, type Saved } from "./rpc.ts";
+import { active, leads, eligible, kind, naming, note, propose, recover, roles, sameRole, unchanged } from "./roles.ts";
+import { api, limits, type Change, type Limit, type Saved } from "./rpc.ts";
 import { requests } from "./request.ts";
 import { readProviderStats } from "./stats.ts";
 import { opening, stops } from "./stops.ts";
@@ -235,6 +222,11 @@ const RoleInput = Schema.Struct({
       description: "True only when the user asked for this Owner or PM role or said yes to it in this conversation.",
     }),
   ),
+  under: Schema.optional(
+    RootID.annotate({
+      description: "Top-level session this one works under, such as its PM; it follows that session's Focus.",
+    }),
+  ),
 });
 
 const RoleOutput = Schema.Struct({
@@ -251,7 +243,8 @@ const roleDescription = [
   'Use `contributor` with `term: "task"` for a Contributor delivering one result or `term: "ongoing"` for a Maintainer keeping one goal going until retired.',
   "Other roles reject `term`; `scope` is required unless clearing.",
   "A title that doesn't match the role's naming rule is renamed (Owner `ONEWORD`, PM `NAME PM`, Contributor and Maintainer `Title Case`); clearing keeps the title.",
-  "It never changes Drive. It checks the title and role again right before saving and fails as stale if either changed; read it again before retrying.",
+  "`under` makes the session follow another top-level session's Focus. It refuses a loop, and any move that would turn Focus off.",
+  "It checks the title and role again right before saving and fails as stale if either changed; read it again before retrying.",
   "Only top-level sessions can call it; refuses closed, archived, research, and other REFUSALS sessions.",
 ].join(" ");
 
@@ -329,7 +322,7 @@ const parkDescription = [
   "A wait cannot replace a deliberate park. For peer-control holds use `blocked` or `dependency`, not `wait`.",
   "Load park. A root may park itself without review only on `blocked` (another open root's result; sends the completion request) or `time` or `soak` (1 minute to 366 days ahead), and only when no work, hold, open decision, dismissal or pending Park card stands in the way.",
   "Every other hold, and any park of another session, needs ask:true, even when Cullyn says park; the Park menu, an accepted handoff, Collab's own work wait and a verified clear are the exceptions. Propose the blocker or dependency, soak duration or QA device in plain words without paths, IDs or commands. Never register a script for a proposal. A proposal neither parks nor arms a wake. Do not repeat a pending or dismissed offer.",
-  "As the assigned Owner, PM or Maintainer, read the direct handoff and the sender’s history before accepting the exact next result with handoff. Assignment and status mail alone never qualify. Leave freezes (resume:false parks) intact. A cleared freeze holds the session until Cullyn’s input or an approved Run or Drive; use resume:false while it holds.",
+  "As the assigned Owner, PM or Maintainer, read the direct handoff and the sender’s history before accepting the exact next result with handoff. Assignment and status mail alone never qualify. Leave freezes (resume:false parks) intact. A cleared freeze holds the session until Cullyn’s input or until he starts a workflow; use resume:false while it holds.",
   "Live blocked links need matching completed info mail, a non-waking retraction by the blocker with expectedAt and evidence, or Cullyn’s explicit release. Clearing grants no approval.",
   "Only top-level sessions can call it; refuses closed, archived, research, and other REFUSALS sessions.",
 ].join(" ");
@@ -379,6 +372,19 @@ export default Plugin.define({
     const unparks = releases(ctx, store, parking, fail);
     const posted = notices(ctx.storage, fail);
     const controller = new AbortController();
+    const follow = async (sessionID: string, under: string, caller: string) => {
+      const above = under === caller ? undefined : await ctx.session.get({ sessionID: under });
+      if (above?.parentID) throw new Error(`session_role: ${under} is a child session; follow a top-level one`);
+      if (tag(above?.title)?.flags.includes("refusals"))
+        throw new Error(`session_role: ${under} is hidden from agents by the refusals flag`);
+      const moved = await ctx.rpc(focus).follow({ sessionID, under });
+      if (moved === "cycle")
+        throw new Error(`session_role: ${under} is ${sessionID} or already follows it, so this would be a loop`);
+      if (moved === "off")
+        throw new Error(
+          `session_role: following ${under} would turn Focus off for ${sessionID}; only the user can do that, with /focus`,
+        );
+    };
     const save = async (change: Change): Promise<Saved> => {
       const { sessionID, current, next } = change;
       const session = await ctx.session.get({ sessionID });
@@ -405,17 +411,7 @@ export default Plugin.define({
       }
     };
     await ctx.rpc.register(api, {
-      setRole: ({ enableDrive, ...change }) =>
-        serial<RoleResult>(change.sessionID, async () => {
-          if (enableDrive && !appointment(change.current, change.next)) return "stale";
-          const saved = await save(change);
-          if (saved !== "saved" || !enableDrive) return saved;
-          try {
-            return await ctx.rpc(drive).enableIfUnset({ sessionID: change.sessionID });
-          } catch {
-            return "uncertain";
-          }
-        }),
+      setRole: (change) => serial(change.sessionID, () => save(change)),
       limited: async ({ roots }) => limited(store, roots),
       stops: async ({ roots }) => stops(store, roots),
       opening: async ({ root, idle }) => opening(store, root, idle),
@@ -548,6 +544,7 @@ export default Plugin.define({
           const current = recover(session) ?? null;
           const name = next && naming(next, session.title ?? "");
           if (name?.issue) throw new Error(`session_role: ${name.issue}`);
+          if (input.under) await follow(sessionID, input.under, caller.id);
           const saved = await serial(sessionID, () => save({ sessionID, title: session.title, current, next }));
           if (saved === "stale")
             throw new Error(`session_role: ${sessionID} is stale; its title or role changed, so read it again`);

@@ -8,7 +8,6 @@ import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { api as artifact } from "../artifact/rpc.ts";
-import { api as drive } from "../drive/rpc.ts";
 import { api as lanes } from "../lanes/rpc.ts";
 import { MAX_WORDS, tokens } from "../retitle/case.ts";
 import { starting } from "../sessions/align.ts";
@@ -109,7 +108,7 @@ const close = Effect.fn("done.close")(function* (run: Run, choice: State | "retr
   yield* finish(run, report).pipe(
     Effect.catchCause((cause) => {
       if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt;
-      report.push("Check Drive, lanes and artifact binding: post-close housekeeping failed.");
+      report.push("Check lanes and artifact binding: post-close housekeeping failed.");
       return Effect.logError("done: housekeeping failed", { sessionID, cause });
     }),
   );
@@ -187,9 +186,6 @@ const finish = Effect.fn("done.finish")(function* (run: Run, report: string[]) {
   const { ctx, offer, current } = run;
   const { context } = offer;
   const { sessionID } = context;
-  if (!current()) return;
-  yield* ctx.rpc(drive).set({ sessionID, on: false });
-  report.push("Drive off.");
   if (!current()) return;
   yield* retire(run, report);
   if (!current() || !offer.binding) return;

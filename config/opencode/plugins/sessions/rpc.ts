@@ -1,6 +1,6 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { Schema } from "effect";
-import { EnableResult, RootID } from "../drive/rpc.ts";
+import { RootID } from "../focus/rpc.ts";
 import { alnum, MAX_CHARS, MAX_WORDS, tokens } from "../retitle/case.ts";
 import { fits } from "./park.ts";
 import { Assignment } from "./roles.ts";
@@ -156,9 +156,6 @@ export type Change = typeof Change.Type;
 const Saved = Schema.Literals(["saved", "stale", "unconfirmed"]);
 export type Saved = typeof Saved.Type;
 
-const RoleResult = Schema.Union([Saved, EnableResult]);
-export type RoleResult = typeof RoleResult.Type;
-
 const menu = [
   "manual",
   "time",
@@ -247,8 +244,8 @@ export const api = Rpc.define({
   id: "sessions",
   methods: {
     setRole: {
-      input: Schema.toStandardSchemaV1(Schema.Struct({ ...Change.fields, enableDrive: Schema.Boolean })),
-      output: Schema.toStandardSchemaV1(RoleResult),
+      input: Schema.toStandardSchemaV1(Change),
+      output: Schema.toStandardSchemaV1(Saved),
     },
     limited: {
       input: Schema.toStandardSchemaV1(Schema.Struct({ roots: Schema.Array(Schema.String) })),

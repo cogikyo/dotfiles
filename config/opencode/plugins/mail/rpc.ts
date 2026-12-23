@@ -1,6 +1,6 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { Schema } from "effect";
-import { MAX_ROOT_IDS, RootID } from "../drive/rpc.ts";
+import { MAX_ROOT_IDS, RootID } from "../focus/rpc.ts";
 import { kinds, Ledger } from "./mail.ts";
 
 export const caps = { roots: MAX_ROOT_IDS, pairs: 400, conflicts: 200, unread: 256, preview: 50 } as const;

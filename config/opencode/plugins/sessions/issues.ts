@@ -1,7 +1,7 @@
 import type { Plugin } from "@opencode/plugin";
 import { Schema } from "effect";
 import { isDeepStrictEqual } from "node:util";
-import { RootID } from "../drive/rpc.ts";
+import { RootID } from "../focus/rpc.ts";
 import { opened } from "../mail/store.ts";
 import { retag, tag } from "./tags.ts";
 

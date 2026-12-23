@@ -6,7 +6,7 @@ import { holds, type Owner } from "./gate.ts";
 import { flatten, hosted } from "./history.ts";
 import { Agy } from "./model.ts";
 import { catalog } from "./tools.ts";
-import { clearDrive, turns } from "./turn.ts";
+import { clearFocus, turns } from "./turn.ts";
 
 const id = Provider.ID.make("agy");
 const legacyID = "gemini";
@@ -63,7 +63,7 @@ export default Plugin.define({
         else if (event.type === "session.tool.failed")
           started(`${event.data.sessionID} ${event.data.id}`, event.data.assistantMessageID);
         else {
-          clearDrive(event.data.sessionID);
+          clearFocus(event.data.sessionID);
           turns()
             .get(event.data.sessionID)
             ?.cancel()

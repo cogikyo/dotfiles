@@ -1,11 +1,8 @@
 import { RGBA } from "@opentui/core";
-import { useTerminalDimensions } from "@opentui/solid";
-import { createSignal, For } from "solid-js";
-import { api as drive, type DriveState } from "../drive/rpc.ts";
+import { createSignal } from "solid-js";
 import { pinned } from "../retitle/rpc.ts";
 import { colors } from "../statusline/palette.ts";
 import {
-  appointment,
   eligible,
   kind,
   naming,
@@ -108,100 +105,18 @@ function pick(context: Context, current: Assignment | null) {
   });
 }
 
-const actions = [
-  { label: "Save and enable Drive", value: "enable" },
-  { label: "Save with Drive off", value: "save" },
-  { label: "Cancel", value: undefined },
-] as const;
-
-function offer(context: Context, title: string, summary: string) {
-  const dialog = context.ui.dialog;
-  return new Promise<(typeof actions)[number]["value"]>((resolve) => {
-    const choose = (index: number) => {
-      resolve(actions[index].value);
-      dialog.clear();
-    };
-    dialog.show(
-      () => {
-        const theme = context.theme.surface("dialog");
-        const dimensions = useTerminalDimensions();
-        const [active, setActive] = createSignal(0);
-        const move = (step: number) => () => {
-          setActive((i) => (i + step + actions.length) % actions.length);
-        };
-        context.keymap.layer(() => ({
-          mode: "modal",
-          commands: [
-            { bind: "return", run: () => choose(active()) },
-            ...["left", "up", "shift+tab"].map((bind) => ({ bind, run: move(-1) })),
-            ...["right", "down", "tab"].map((bind) => ({ bind, run: move(1) })),
-          ],
-        }));
-        return (
-          <box paddingX={3} paddingBottom={1} gap={1}>
-            <box flexDirection="row" justifyContent="space-between">
-              <text fg={theme.text.base}>{title}</text>
-              <text fg={theme.text.muted} onMouseUp={() => dialog.clear()}>
-                esc
-              </text>
-            </box>
-            <text fg={theme.text.muted}>
-              {summary}
-              {"\nPermissions stay unchanged."}
-            </text>
-            <box flexDirection={dimensions().width < 60 ? "column" : "row"} justifyContent="flex-end">
-              <For each={actions}>
-                {(action, index) => (
-                  <box
-                    paddingX={1}
-                    backgroundColor={active() === index() ? theme.background.action.primary.focused : undefined}
-                    onMouseOver={() => setActive(index())}
-                    onMouseUp={() => choose(index())}
-                  >
-                    <text fg={active() === index() ? theme.text.action.primary.focused : theme.text.muted}>
-                      {action.label}
-                    </text>
-                  </box>
-                )}
-              </For>
-            </box>
-          </box>
-        );
-      },
-      () => resolve(undefined),
-    );
-  });
-}
-
-async function confirm(
-  context: Context,
-  current: Assignment | null,
-  { next, summary }: { next: Assignment | null; summary: string },
-  state?: DriveState,
-) {
-  const title = next ? `Save role · ${roles[kind(next)].label}` : "Clear session role?";
-  if (appointment(current, next) && state?.status === "off" && state.at === undefined)
-    return offer(context, title, summary);
-  const notice =
-    !state || state.status === "unavailable"
-      ? "Drive and permissions stay unchanged."
-      : `Drive stays ${state.status}. Permissions stay unchanged.`;
-  const confirmed = await context.ui.dialog.confirm({
-    title,
-    message: `${summary}\n${notice}`,
+function confirm(context: Context, { next, summary }: { next: Assignment | null; summary: string }) {
+  return context.ui.dialog.confirm({
+    title: next ? `Save role · ${roles[kind(next)].label}` : "Clear session role?",
+    message: `${summary}\nPermissions stay unchanged.`,
     label: { confirm: next ? "Save" : "Clear" },
   });
-  return confirmed ? "save" : undefined;
 }
 
 const notices = {
   saved: undefined,
-  enabled: undefined,
   stale: "Session changed. Reopen /role to review it.",
-  unconfirmed: "Couldn’t confirm the role or title. Drive unchanged. Reopen /role.",
-  preserved: "Role saved. Kept the newer Drive setting.",
-  unavailable: "Role saved. Drive unavailable and unchanged.",
-  uncertain: "Role saved. Couldn’t confirm Drive. Check its state.",
+  unconfirmed: "Couldn’t confirm the role or title. Reopen /role.",
 };
 
 async function edit(context: Context, session: Session) {
@@ -226,19 +141,9 @@ async function edit(context: Context, session: Session) {
           value: current?.scope ?? split(title ?? "").plain,
         });
   if (!change) return;
-  const state = await context.client
-    .rpc(drive)
-    .states({ rootIDs: [sessionID] }, options)
-    .then(({ states }) => states.find((entry) => entry.root === sessionID))
-    .catch(() => undefined);
+  if (!(await confirm(context, change))) return;
   if (!live()) return stale();
-  if (context.keymap.mode.current() === "modal") return;
-  const action = await confirm(context, current, change, state);
-  if (!action) return;
-  if (!live()) return stale();
-  const result = await context.client
-    .rpc(api)
-    .setRole({ ...expected, next: change.next, enableDrive: action === "enable" }, options);
+  const result = await context.client.rpc(api).setRole({ ...expected, next: change.next }, options);
   const notice = notices[result];
   if (notice) context.ui.toast.show({ message: notice, variant: "warning" });
 }

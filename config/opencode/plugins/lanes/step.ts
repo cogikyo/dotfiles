@@ -7,7 +7,7 @@ export type Verdict = { step: Step } | { error: string };
 const bars: Record<Bar, (n: number) => string> = {
   parked: (n) => `Step ${n} can't launch while this session is parked. Stay parked until the park clears.`,
   held: (n) =>
-    `Step ${n} can't launch: a cleared resume:false park holds this session until Cullyn's input or an approved Run or Drive. Bring the next step back to him first.`,
+    `Step ${n} can't launch: a cleared resume:false park holds this session until Cullyn's input or until he starts a workflow. Bring the next step back to him first.`,
 };
 
 export function admit(state: { flow?: Flow } | undefined, n: number, linked: boolean, bar?: Bar): Verdict {
@@ -18,7 +18,7 @@ export function admit(state: { flow?: Flow } | undefined, n: number, linked: boo
   const { flow } = state;
   if (!flow)
     return {
-      error: `No active workflow is stored for step ${n}. Pass the whole plan as the propose string of a lone workflow call and wait for the user to choose Run or Drive.`,
+      error: `No active workflow is stored for step ${n}. Pass the whole plan as the propose string of a lone workflow call and wait for the user to start it.`,
     };
   if (bar) return { error: bars[bar](n) };
   const { steps, errors } = parse(flow.source);

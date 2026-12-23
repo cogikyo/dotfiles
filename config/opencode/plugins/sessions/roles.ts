@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { Option, Schema } from "effect";
 import { claudeAccounts } from "../anthropic/accounts.ts";
-import { RootID } from "../drive/rpc.ts";
+import { RootID } from "../focus/rpc.ts";
 import type { Ref } from "../lanes/pick.ts";
 import { MAX_CHARS, MAX_WORDS, titleCase, tokens } from "../retitle/case.ts";
 import { pinned } from "../retitle/rpc.ts";
@@ -204,8 +204,4 @@ export function naming(assignment: Assignment, title: string) {
   if (name.split(" ").length > MAX_WORDS || name.length > MAX_CHARS)
     return { issue: `Use at most ${MAX_WORDS} words and ${MAX_CHARS} characters, including any PM suffix.` };
   return { proposed: prefix + name, matches: plain === name };
-}
-
-export function appointment(current: Assignment | null, next: Assignment | null) {
-  return next !== null && standsBy(next) && (!current || kind(current) !== kind(next));
 }

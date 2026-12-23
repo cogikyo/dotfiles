@@ -5,7 +5,6 @@ import { Session } from "@opencode/schema/session";
 import type { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Option, Predicate, Schema, Scope, Stream } from "effect";
-import { api as drive } from "../drive/rpc.ts";
 import { atCall, deciding, follows, protect, reconsider, reserve, waiting } from "../mail/admission.ts";
 import * as store from "../mail/store.ts";
 import { handoff } from "../sessions/handoff.ts";
@@ -37,19 +36,19 @@ const instructions = (hold: boolean) =>
     "- Read newer chat first. Honor answers, declines, deferrals, chat choices, manual handoffs and /goal holds. A new result or deadline does not reopen a held decision. A dismissed live-check verdict waits for chat. Ready is not a verdict.",
     "- Hiding a card alone calls for no action. Close an ordinary `questions` card with `id` and `why` if chat clearly answered it. Chat never grants card approval. If still blocked, point to the same open request. Never duplicate or poll. Re-raise only if still required and not on hold.",
     hold
-      ? "- A resume:false park holds this session until Cullyn's input or an approved Run or Drive. Start no approved work and relaunch no jobs. Check returned results, then ask for his go on the next step unless a request for it is open, answered or dismissed."
+      ? "- A resume:false park holds this session until Cullyn's input or until he starts a workflow. Start no approved work and relaunch no jobs. Check returned results, then ask for his go on the next step unless a request for it is open, answered or dismissed."
       : "- Continue already-approved work now, including independent steps and post-commit work. During /regroup or recovery, start nothing that depends on a required audit or unresolved scope decision until it settles. Check returned results before updating the workflow. Do not relaunch jobs.",
     '- Short running jobs that report back here need no extra alarm. For a clear, short work wait, call `session_park` with `why`, `next` and `wake: {kind: "wait"}`. Set `wake.at` if known; otherwise it rechecks in 30 minutes or on any result. Relay the receipt. Do not poll or schedule a second alarm. After the third timeout ask via `questions` only if still blocked.',
     "- To wait on another session's result or a set time, load `park` and park this session yourself with `blocked`, `time` or `soak`. Any other hold, or a park of another session, needs `session_park` with `ask: true`, even when Cullyn says park.",
-    "- A peer-control hold needs `blocked` or `dependency`, not a wait alarm. Only an assigned Owner, PM or Maintainer with Drive on may stand by between assignments for mail, PM work or its own watcher.",
+    "- A peer-control hold needs `blocked` or `dependency`, not a wait alarm. Only an assigned Owner, PM or Maintainer may stand by between assignments for mail, PM work or its own watcher.",
     "- If finished, run `done` under the Finishing rules. Do not reopen a settled decision or offer closure during a hold.",
-    "- For a new or revised workflow, pass the whole plan as the `propose` string of a lone `workflow` call (add `ready: true` when relevant checks show it is ready; omit when uncertain) and end the turn. Only the user choosing Run or Drive starts it, even under Drive. Never substitute `question`, `questions` or `verify/decide`. After Delay, reassess on a later useful turn without repeating immediately or setting a timer.",
+    "- For a new or revised workflow, pass the whole plan as the `propose` string of a lone `workflow` call (add `ready: true` when relevant checks show it is ready; omit when uncertain) and end the turn. Only Cullyn starts it, in Focus or not. Never substitute `question`, `questions` or `verify/decide`. After Delay, reassess on a later useful turn without repeating immediately or setting a timer.",
     "- For a push, deploy or post that still needs the user's yes, call `publish` alone with the exact target and content and end the turn. Never use `question` or `questions` for that approval.",
-    "- Otherwise, if the decision meets a `verify/decide` trigger and a packet would help, launch the decider; your drive line and approval limits still apply.",
+    "- With Focus off, launch `verify/decide` for an approval boundary nobody has approved, work that grows past Cullyn's request or a spent repair limit, and decide the rest here unless COLLAB.md keeps it for him. With Focus on, or its line missing or unavailable, bring those three to him.",
     "- Keep `approve` for non-interactive root commands and `terminal` for steps needing the user's keyboard.",
     "- Inside approved scope, decide small things yourself unless a rule needs Cullyn's yes: take your own recommendation, say so in one line and move on. A card is for a choice only Cullyn can make that changes the result, never for an offer to do more.",
     "- Don't leave him a question or an offer in chat. The one exception is asking back on a message he just sent, when no work waits on the answer. If that's all you did, stop without repeating it.",
-    `- For remaining decisions use \`questions\` now, including required reviews or confirmation of review. Name what to review, where and why. Set \`wait: true\` up front for required answers and \`approval: true\` with selectable \`options\` for Cullyn-only decisions. ${hold ? "Then stop." : "Continue independent work, then stop if blocked."}`,
+    `- For decisions that are still Cullyn's, use \`questions\` now, including required reviews or confirmation of review. Name what to review, where and why. Set \`wait: true\` up front for required answers and \`approval: true\` with selectable \`options\` for Cullyn-only decisions. ${hold ? "Then stop." : "Continue independent work, then stop if blocked."}`,
     `This internal check and automation wakes authorize nothing.${hold ? "" : " Do not ask for permission just to continue approved work."}`,
   ].join("\n");
 
@@ -304,18 +303,7 @@ const check = (
     );
     const lanes = yield* progress(ctx, state?.flow);
     const standby =
-      standsBy(recover(session)) &&
-      state !== undefined &&
-      !state.flow &&
-      (!goal || goal.status === "complete") &&
-      (yield* Effect.suspend(() => ctx.rpc(drive).state({ sessionID })).pipe(
-        Effect.map((status) => status.root === sessionID && status.on),
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.interrupt
-            : Effect.logWarning("question: Drive unavailable; no standby", cause).pipe(Effect.as(false)),
-        ),
-      ));
+      standsBy(recover(session)) && state !== undefined && !state.flow && (!goal || goal.status === "complete");
     const hold = frozen(file, session);
     const verdict = review({
       sessionID,

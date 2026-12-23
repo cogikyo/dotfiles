@@ -3,11 +3,11 @@ import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { Effect, Schema } from "effect";
 import { gemini } from "../agy/schema.ts";
 import { active, icon, propose, recover, roles } from "./roles.ts";
-import type { api, RoleResult } from "./rpc.ts";
+import type { api, Saved } from "./rpc.ts";
 import plugin from "./server.ts";
 
 type Change = StandardSchemaV1.InferOutput<typeof api.methods.setRole.input>;
-type Save = (change: Change) => Promise<RoleResult>;
+type Save = (change: Change) => Promise<Saved>;
 type Session = {
   id: string;
   title?: string;
@@ -25,7 +25,7 @@ const sessionID = "ses_here";
 const title = "Plain Notes";
 const owner = propose(sessionID, "owner", title);
 const coordinator = propose(sessionID, "coordinator", title);
-const change: Change = { sessionID, title, current: null, next: owner, enableDrive: true };
+const change: Change = { sessionID, title, current: null, next: owner };
 
 async function harness(...others: Session[]) {
   const session: Session = { id: sessionID, title, time: {}, metadata: { other: true } };
@@ -33,27 +33,17 @@ async function harness(...others: Session[]) {
   const stored = (id: string) => sessions.get(id) ?? session;
   const tools = new Map<string, Tool>();
   const calls: string[] = [];
-  const failure = { update: false, drive: false };
+  const failure = { update: false };
   let save!: Save;
   const ctx = {
     app: { channel: "dev" },
     storage: { scan: async () => ({ entries: [] }) },
     model: { list: async () => ({ data: [] }) },
-    rpc: Object.assign(
-      () => ({
-        enableIfUnset: async (input: unknown) => {
-          calls.push("drive");
-          expect(input).toEqual({ sessionID });
-          if (failure.drive) throw new Error("RPC unavailable");
-          return "enabled";
-        },
-      }),
-      {
-        register: async (_api: unknown, handlers: { setRole: Save }) => {
-          save = handlers.setRole;
-        },
+    rpc: Object.assign(() => ({}), {
+      register: async (_api: unknown, handlers: { setRole: Save }) => {
+        save = handlers.setRole;
       },
-    ),
+    }),
     session: {
       get: async ({ sessionID: id }: { sessionID: string }) => {
         const found = stored(id);
@@ -107,7 +97,7 @@ test("a closed root keeps its historical role icon without activating the mode",
   expect(icon(session)).toBe(roles.owner.icon);
 });
 
-test("stale identity, title, role, closed and child sessions cannot save or enable", async () => {
+test("stale identity, title, role, closed and child sessions cannot save", async () => {
   await using h = await harness();
   expect(await h.save({ ...change, sessionID: "ses_other" })).toBe("stale");
   expect(await h.save({ ...change, next: { ...owner, root: "ses_other" } })).toBe("stale");
@@ -134,20 +124,17 @@ test("fork metadata cannot authorize a change on behalf of the original root", a
   h.session.metadata.sessionRole = inherited;
   expect(recover(h.session)).toBeUndefined();
   expect(await h.save({ ...change, current: inherited })).toBe("stale");
-  expect(await h.save(change)).toBe("enabled");
+  expect(await h.save(change)).toBe("saved");
   expect(recover(h.session)).toEqual(owner);
-  expect(h.calls).toEqual(["update", "pending", "drive"]);
+  expect(h.calls).toEqual(["update", "pending"]);
 });
 
 test.each([null, propose(sessionID, "task", "New task"), propose(sessionID, "owner", "Other")])(
-  "clearing, assigning a Contributor or editing the scope cannot request Drive: %j",
+  "clearing, assigning a Contributor or editing the scope saves the role: %j",
   async (next) => {
     await using h = await harness();
     h.session.metadata.sessionRole = owner;
-    const edit = { ...change, current: owner, next };
-    expect(await h.save(edit)).toBe("stale");
-    expect(h.calls).toEqual([]);
-    expect(await h.save({ ...edit, enableDrive: false })).toBe("saved");
+    expect(await h.save({ ...change, current: owner, next })).toBe("saved");
     expect(h.calls).toEqual(next?.role === "contributor" ? ["update", "pending"] : ["update"]);
     const placement = next?.role === "contributor" ? { roleModel: null } : {};
     expect(h.session.metadata).toEqual(next ? { other: true, sessionRole: next, ...placement } : { other: true });
@@ -156,28 +143,27 @@ test.each([null, propose(sessionID, "task", "New task"), propose(sessionID, "own
 );
 
 test.each([coordinator, propose(sessionID, "ongoing", "Desk")])(
-  "declining Drive leaves it alone and a different appointment can opt in: %j",
+  "a second save from the same reading is stale: %j",
   async (next) => {
     await using h = await harness();
-    expect(await h.save({ ...change, enableDrive: false })).toBe("saved");
+    expect(await h.save(change)).toBe("saved");
     expect(h.calls).toEqual(["update", "pending"]);
     const edit = { ...change, current: owner, next, title: h.session.title };
-    expect(await Promise.all([h.save(edit), h.save(edit)])).toEqual(["enabled", "stale"]);
-    expect(h.calls).toEqual(["update", "pending", "update", "pending", "drive"]);
+    expect(await Promise.all([h.save(edit), h.save(edit)])).toEqual(["saved", "stale"]);
+    expect(h.calls).toEqual(["update", "pending", "update", "pending"]);
   },
 );
 
-test("a partial title update stops before Drive, a lost Drive reply leaves the role saved", async () => {
+test("a partial title update is unconfirmed and a retry saves the role", async () => {
   await using h = await harness();
   h.failure.update = true;
   expect(await h.save(change)).toBe("unconfirmed");
   expect(h.session.title).toBe("PLAINNOTES");
   expect(h.calls).toEqual(["update"]);
   h.failure.update = false;
-  h.failure.drive = true;
-  expect(await h.save({ ...change, title: h.session.title })).toBe("uncertain");
+  expect(await h.save({ ...change, title: h.session.title })).toBe("saved");
   expect(recover(h.session)).toEqual(owner);
-  expect(h.calls).toEqual(["update", "update", "pending", "drive"]);
+  expect(h.calls).toEqual(["update", "update", "pending"]);
 });
 
 const peer = (id: string, label: string, extra: Partial<Session> = {}): Session => ({
@@ -199,7 +185,7 @@ async function refusal(work: Promise<unknown>) {
   }
 }
 
-test("session_role assigns, changes the term and clears another root without touching Drive", async () => {
+test("session_role assigns, changes the term and clears another root", async () => {
   await using h = await harness(peer("ses_peer", "Release Work"));
   const task = await h.role({ sessionID: "ses_peer", role: "contributor", term: "task", scope: "Release Work" });
   expect(task.output).toEqual({
@@ -221,7 +207,7 @@ test("session_role assigns, changes the term and clears another root without tou
   expect(h.calls).toEqual(["update", "pending", "update", "pending", "update"]);
 });
 
-test("session_role renames a mismatched title by the naming rule, repeats write nothing and Drive stays off", async () => {
+test("session_role renames a mismatched title by the naming rule, and repeats write nothing", async () => {
   await using h = await harness();
   const first = await h.role({ sessionID, role: "owner", scope: title, requested: true });
   expect(first.output).toEqual({ sessionID, role: "owner", scope: title, title: "PLAINNOTES", renamed: true });

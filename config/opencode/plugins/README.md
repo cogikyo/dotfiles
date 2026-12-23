@@ -14,7 +14,7 @@ Plugin types under-declare the host; some extra fields, such as `titleView` on `
 The server runs one copy of each plugin per loaded location, and a copy's `ctx.event.subscribe` can receive other locations' session events, so a handler that acts on a session should first check that `event.location` matches `ctx.location`.
 Execution and inbox events can omit `event.location`; `compact/server.ts` handles those with state that is safe to update in any copy.
 
-Sidebar, retitle, drive, and artifact keep named slash and palette commands in `mode: "global"` layers so they remain available during autocomplete.
+Sidebar, retitle, focus, and artifact keep named slash and palette commands in `mode: "global"` layers so they remain available during autocomplete.
 Their four leader binds use separate base-mode inline layers, so they do not fire in dialogs and have no shortcut hints in the palette.
 
 ## Lanes
@@ -281,7 +281,7 @@ A wait or non-subagent job can account for a lone ready `self` or `gate` step wh
 The `Ask check` lists unstarted steps, returned results and ready `you` steps separately, and drops the ready and `you` step nudges while a [session hold](#parking) applies.
 
 Only an assigned Owner, PM or Maintainer can stand by between assignments awaiting mail, PM work or its own watcher.
-`sessions/roles.ts` validates the assignment against the session ID, and the Drive RPC must confirm Drive is on for that same root.
+`sessions/roles.ts` validates the assignment against the session ID, and [Focus](#focus) makes no difference.
 As for [quiet compaction](#compact), the workflow RPC must answer with no stored workflow, and any goal must be complete.
 The title does not count. Standby alone cannot excuse ready work, returned results, an elapsed wait or a request for user input.
 At that boundary the session follows **Standby** in [COLLAB.md](../COLLAB.md#turns): it saves a short handoff and requests [quiet compaction](#compact).
@@ -356,7 +356,8 @@ At tagging, a verified automatic close combines flags from both calls and remove
 An eligible call without proof queues an ordinary offer and inherits no flags from the original call.
 
 Done, Research, Retro and Archive close without another turn in the source session.
-Done rechecks the session and active work before tagging, preserves existing flags, then turns off Drive and closes eligible successful direct lanes.
+Done rechecks the session and active work before tagging, preserves existing flags, then closes eligible successful direct lanes.
+It leaves the session's [Focus](#focus) setting alone, so closing a PM in Focus does not free the sessions under it.
 Tagging and that housekeeping share a 15-second timeout. Failure or interruption can leave the tag or part of the housekeeping in place.
 Worktree cleanup runs last with its own 15 seconds, so it can't keep the session open.
 Close receipts use `resume: false` and can stay in the inbox. Check actual state before retrying.
@@ -600,57 +601,69 @@ Work waits and automatic quota recovery do not request checkpoints.
 
 `limits.ts` treats a missing configuration location as no configured buffer and caches that result without a toast; other config errors still show one.
 
-## Drive
+## Focus
 
-`drive/server.ts` stores one persistent session drive state per root session in plugin KV `root/<root>`: `{ on, at }`, with `at` as a UTC time without milliseconds.
-Effective Drive for a root is persistent session Drive OR an active, unrevoked temporary workflow grant stored on the root's `flow/<root>` record by choosing **Drive** on a [Workflow](#workflow) (bound to `root` and `Flow.approval`, not revision number).
-The user flips it in the TUI with `<leader>d`, `/drive`, or Toggle drive in the palette.
-The user can also enable Drive when [assigning a session role](#sessions).
-No agent tool turns it on.
-`drive_off` turns it off for the caller's tree; only a root session may call it, and children get an error.
-Turning Drive off (via `drive.set(..., false)` or `drive_off`) durably revokes any active or in-flight temporary workflow grant even when persistent session Drive was already off; a later Off wins races with delayed workflow settlement.
-Flipping persistent session Drive from on to off pauses the root's active `/goal` in the background; revoking or expiring temporary workflow Drive when persistent session Drive was already off leaves `/goal` untouched, and turning drive back on leaves a paused goal paused.
-Explicit session On persists independently past workflow expiry; temporary expiry never restores a remembered toggle.
-Temporary workflow Drive survives same-run repairs, compaction, reload, `/regroup`, and holds (freezes never grant), and expires automatically on workflow completion (all steps settled), `end: true`, session deletion, or replacement (including an identical revised plan) without pausing `/goal`.
-State survives compaction and restart, and a session made with `session_create` starts off.
-The plugin removes a key on `session.deleted` and sweeps keys of already-deleted sessions at setup.
+Every session works on its own by default, and Focus is the switch Cullyn turns on when he wants to be involved.
+There is no project setting.
+He flips it for the open session with `<leader>z`, `/focus` or Toggle focus in the palette, and the sessions that follow it change too.
 
-On every primary model request, the `context` hook adds exactly one drive line to the system text of each reader: every root session, and every `verify/decide` whose parent is a root.
+`focus/server.ts` keeps at most one setting per root session in plugin KV `root/<root>`: `{ on, at }`, with `at` as a UTC time without milliseconds.
+`resolve` in `focus/state.ts` works out Focus on every read, and the result is never saved.
+The first match wins:
+
+1. The root's own setting or its running Focus plan, whichever is newer.
+2. The nearest session up the `metadata.origin` chain that has its own setting.
+   - Closed and archived sessions pass the chain through.
+   - A loop, or a session that no longer exists, ends the walk.
+3. Off.
+
+A Focus plan counts only for its own root, so the sessions under it do not follow it.
+`focus/plan.ts` is where Workflow reports running Focus plans; it returns none until that is connected.
+
+A flip compares the new value with what would apply without the root's own setting.
+If they match, the setting is deleted and the root follows again; otherwise it is stored.
+An off stored against a Focus plan also keeps that plan's start time as `plan`.
+It stops counting as soon as that plan ends, and the next workflow event for the root deletes it.
+
+Turning Focus on for a root pauses that root's active `/goal` in the background; sessions that only follow it keep theirs running.
+Flips run one at a time across plugin copies.
+Closing a session leaves its setting alone, and deleting one removes it.
+
+Agents can turn Focus on but never off.
+The root-only `focus` tool takes no input and turns on the root's own setting, even when the root already follows a session in Focus.
+[`session_role`](#sessions) can move a session under another one with `under`, but it refuses a move that would turn Focus off.
+
+On every primary model request, the `context` hook adds exactly one line to the system text of every root session, and of every `verify/decide` whose parent is a root.
 Title, compaction, and generate requests do not run this hook, and other children get no line.
-The line takes one of five forms:
+The line takes one of these forms:
 
-- `Drive is on since <UTC time>.` while persistent session Drive is on.
-  - Root requests add `Load the drive skill and follow Driven runs.` unless their agent is `verify/decide`, as in a forked root.
-- `Drive is on since <UTC time>. Scope: this approved workflow run only (approval <id>, rev <n>); …` while only temporary workflow Drive is active, limiting driven authority to that approved run for both root and direct `verify/decide`.
-- `Drive is off since <UTC time>.` once turned off (or after temporary workflow Drive ends on completion), stating that earlier drive skill rules and `verify/decide` packets no longer authorize anything.
-- `Drive is off.` when the tree has no record and no active or completed temporary workflow grant.
-- `Drive state is unavailable; treat drive as off.` when persistent or workflow drive lookup fails, after logging `drive: context failed`.
+- `Focus is off.`
+- `Focus is on since <UTC time>. Load the focus skill and follow it.`
+- `Focus is on since <UTC time>, from "<title>" (<id>). Load the focus skill and follow it.` when the root follows another session.
+  - The title leaves out its tag, and a source flagged `REFUSALS` reads `from another session`.
+- `Focus is on since <UTC time> for this workflow run. Load the focus skill and follow it.`
+- `Focus state is unavailable; treat Focus as on.` when a read fails, after logging `focus: context failed`.
 
-`drive.state`, `drive.states`, and `drive.changed` events reflect effective Drive and fail closed when workflow drive state is unavailable (`false` on `state`, `unavailable` on `states`).
-
-A failed reader lookup also pushes the unavailable line, so a non-reader can receive it.
-`drive_off` returns `Drive turned off.` or `Drive was already off.`, neither in a line's form.
+The decider gets only the first sentence, because it cannot ask Cullyn anything.
+A failed session lookup also pushes the unavailable line, so another child can receive it.
 The line is never stored in history, so a flip takes effect at the next request.
 On Anthropic requests, `claude-auth/transforms.js` moves the line with the rest of the non-core system text into the first user message (see [Anthropic](#anthropic)).
 [COLLAB.md's Boundaries](../COLLAB.md#boundaries) own what the line authorizes; permissions are unchanged.
 
-`drive/tui.tsx` toasts `Drive on` or `Drive off` after each flip.
-It mounts statusline's `Pace` in a slot appended to `prompt.footer`; while the shown session's root has drive on, `Pace` runs `drive/look.ts`.
-A draw error stops the look and reports `look off, <reason>` through the drive error toast.
-`drive/look.ts` draws the wheel and the chevrons, and hides statusline's work light while the chevrons have room.
-`drive/arrows.ts` draws `❯` chevrons on the prompt's model row, in its longest run of empty cells and 4 cells clear of the text or gauge at either end.
-Each input row above it, from the editor's top padding down, runs its own group of about three chevrons, so the rows move out of step; groups draw only in empty cells 4 cells clear of text, the cursor, and the wheel.
-While a session in the root's family runs, the groups take that family's [work color](#usage) at full brightness and travel left to right at 16 cells per second; otherwise they are dim bright blue at 8 cells per second.
-A group that leaves its row re-enters from the left after a random wait.
-With `animations` off, nothing travels: three chevrons park at the right end of the model row in the same colors.
-With `animations` on, changes in color, brightness, and speed ease over 600 ms; with it off they snap.
-While the chevrons travel, `Pace` holds statusline's shared animation clock, so an idle session renders about 10 frames per second while its terminal has focus.
-When the model row's run is shorter than 7 cells, `drive/arrows.ts` draws no chevrons in any row and the work light shows instead.
-`drive/wheel.ts` puts a steering wheel in the editor's top-right corner when text leaves room, in the work color while the family runs and bright blue otherwise, and preserves the queue glyph.
-`drive/rpc.ts` defines `state` and `set` for the toggle and the `changed` event the TUI follows.
-`/role` reads `states` to distinguish a missing record (off without `at`) from a saved choice or an unavailable setting.
-The root-only `enableIfUnset` RPC checks the raw record again in the same per-root queue as `set` and `drive_off`.
-It writes only if the key is still absent.
+`focus/rpc.ts` defines the RPC:
+
+- `states({ rootIDs })` returns `{ root, status, at?, from? }` for up to 100 roots, with `from` naming the session a setting comes from.
+  - One batch reads the session store, the settings and the running plans once each.
+  - `status` is `unavailable` when a read fails or the session does not exist.
+- `set({ sessionID, on })` flips the session's root and returns `{ root, on, from? }`.
+- `follow({ sessionID, under })` checks and saves the link for `session_role`.
+- The `changed` event sends `{ root, on }` for the flipped root and for every open root whose Focus changed with it.
+
+`focus/tui.tsx` flips only when the state on screen is current; otherwise it updates the mark and says what Focus already is.
+While the shown session's root is in Focus, `focus/mark.ts` puts a magnifying glass in the editor's top-right corner.
+It replaces the steer icon, and gives way to typed text and the queue icon.
+When the root follows another session, `from <title>` shows beside the mark while the first input row has room.
+Focus off shows nothing.
 
 ## Usage
 
@@ -1304,16 +1317,7 @@ There is no tool, key, or TUI slot.
 
 Use `/role` in an open top-level session to preview the scope and title before assigning a role.
 Roles grant no permissions. A fork does not inherit the original session's role.
-When you switch to Owner, PM or Maintainer and the session has no Drive record, choose:
-
-- **Save and enable Drive** (default) saves the role first, then tries to turn on Drive.
-- **Save with Drive off** saves only the role. Switching to another eligible role can offer Drive again.
-- **Cancel** or **Esc** leaves the role, title, and Drive unchanged.
-
-`/role` preserves saved Drive choices, including off, and leaves unavailable settings alone.
-Editing only the scope, assigning a Contributor, or clearing a role never changes Drive.
-Clearing a role keeps the title.
-If Drive cannot be confirmed after the role saves, check its state before toggling it.
+Clearing a role keeps the title, and `/role` never changes [Focus](#focus).
 
 Changing roles with `/role` or `session_role` sets the model and effort to the first Ctrl+M pick in `sessions/picks.ts` for every role.
 Optional `${XDG_STATE_HOME:-~/.local/state}/opencode/role-defaults.json` overrides that baseline per role live without a reload.
@@ -1379,7 +1383,7 @@ Only top-level sessions can call it; it refuses child sessions and other session
 Owners and PMs use `tools.opencode.session_role` to assign, change, or clear the role of a top-level session, including their own.
 Any session can also make one it opens a Contributor or Maintainer, or itself when it has no role and no Owner or PM directs it.
 For any other caller, the tool refuses Owner and PM without `requested: true`, which means the user asked for that role or approved it.
-It takes `{ sessionID, role, term?, scope?, requested? }`, where `role` is `owner`, `coordinator`, `contributor`, or `null` to clear.
+It takes `{ sessionID, role, term?, scope?, requested?, under? }`, where `role` is `owner`, `coordinator`, `contributor`, or `null` to clear.
 Use `contributor` with `term: "task"` for a Contributor delivering one result or `term: "ongoing"` for a Maintainer handling recurring work until retired.
 Other roles reject `term`; `scope` is required unless clearing.
 It returns `{ sessionID, role, term?, scope?, title, renamed }`.
@@ -1388,7 +1392,9 @@ A title that doesn't match the role's naming is renamed, and `renamed` reports i
 An Owner takes one joined word in caps, a PM takes `NAME PM` in caps, and a Contributor or Maintainer takes the scope in Title Case.
 Title Case keeps a word that already has a capital, so write an acronym in a mixed-case scope; a scope in all caps is lowercased first.
 A Maintainer keeps a mixed-case title that matches its scope apart from capitals.
-It never changes Drive.
+`under` names the top-level session this one works under and saves it as `metadata.origin`, so the session follows its [Focus](#focus).
+It refuses a loop, a child session, another session flagged `REFUSALS`, and any move that would turn Focus off.
+The link saves before the role, so a call that then fails as stale has already moved the session; repeating it is safe.
 Only top-level sessions outside automation runs can call it; it refuses child, closed, archived, and research sessions, and other sessions flagged `REFUSALS`.
 
 The `sessions` RPC's `models` method returns the `picks` from `sessions/picks.ts` with default `variant` and `variants` from the model list, leaving out a pick whose default is unlisted or that has more than eight variants.
@@ -1407,7 +1413,7 @@ Its `setTitle` method takes `{ sessionID, expected, title }` and renames an open
 The method keeps the session's tag prefix, applies the [Retitle](#retitle) casing rule for the session's role, and returns the saved title as `{ title }`.
 It refuses with `invalid` when the cased title breaks those limits, and records the saved body as `metadata.userTitle`.
 It also refuses with `invalid` when the cased title would leave an active Maintainer in all caps, as `X` or `V2` would.
-It changes no role, scope, model, Drive, tag or park, and it shares the per-session write queue with role changes and auto-retitle.
+It changes no role, scope, model, Focus, tag or park, and it shares the per-session write queue with role changes and auto-retitle.
 It refuses a child with `child_session` and a session hidden by `REFUSALS` with `refusals`.
 Its `providerStats` method reads the session store for rolling `24h` and `7d` usage per raw `providerID`: root sessions, subagents, assistant steps, tokens, and cost.
 It leaves out `REFUSALS` trees and their forks as `sessions/query.ts` does, and the messages a fork copied from before it was created.
@@ -1789,11 +1795,11 @@ A park with `resume: false` is a **session hold**, the only way to freeze a work
 While a hold applies, `subagent` admission and step links refuse `step` launches, and automatic revive stays off.
 The [Ask check](#idle-check) drops only its ready and `you` step nudges; workflow status still shows progress, and real requests still count.
 One-shot children still launch.
-The hold outlasts the clear until Cullyn's next own input or an approved **Run** or **Drive**.
+The hold outlasts the clear until Cullyn's next own input or until he starts a workflow.
 His input includes a message, a card he answers and a real Publish approval or change.
 Mail, automation, dismissals, **Not now**, restarts, `sessionOrigin` peer prompts and incidental wakes do not end it.
 Scope-specific holds and authorizations stay as they were, and a wake or clear alone grants nothing.
-The session acts within the actual scope of Cullyn's instruction, answer, **Run** or **Drive** choice, asks under **Asking** only about a `next` that is still unapproved, and respects his decisions and deferrals.
+The session acts within the actual scope of Cullyn's instruction, answer or started workflow, asks under **Asking** only about a `next` that is still unapproved, and respects his decisions and deferrals.
 
 Open and Recent sort sessions without a tag state into groups; the first match wins:
 
@@ -1870,6 +1876,7 @@ Review the selection and navigation assumptions after an OpenCode update.
 `launch/server.ts` adds `session_create` to the `opencode` Code Mode namespace, so agents call `tools.opencode.session_create` through `execute`.
 Inputs are `directory`, `title`, and optional `prompt`, `agent`, `model` (`provider/model#variant`), and `requested`; the directory must be absolute or start with `~` and must exist.
 It creates a top-level session with session metadata `origin` set to the caller's session ID and its model set at creation before the first turn, then sends `prompt` as the first message to start a turn.
+Through `origin`, the new session follows the caller's [Focus](#focus).
 Without `agent`, the session uses the configured default primary agent; a named agent must be a visible primary agent at that directory.
 Without `model`, the session uses the calling session's model; an explicit `model` is validated against available models via `sessions/model.ts` and sets `pinned: true` in session metadata so Anthropic first-turn ranking skips that session.
 Only top-level sessions can call it, and the new session is not a lane.
@@ -2029,7 +2036,6 @@ Typing in a focused terminal parks the light at the center as a broad dim glow, 
 The light eases in and out over 600 ms, with the row at three eighths (`🮃`) for the first and last half of that time.
 The row stays the host's own while nothing runs.
 `Pace` in `statusline/pace.tsx` hosts the light: it paints after the prompt, skips `modal` and `menu` keymap modes, and holds the animation clock only while the light moves.
-Another plugin hides the light on a prompt with `veil` from `statusline/light.ts`, as drive does while its chevrons show.
 A draw error stops the light and shows a `Statusline: light off, <reason>` toast.
 The shared clock in `statusline/working.tsx` runs only while the terminal has focus, so every clock-driven animation holds its last frame in a blurred window.
 `statusline/view.ts` uses the shared [hyprd bus](#hyprd) to also pause them in out-of-view panes; unknown view state leaves them running.
