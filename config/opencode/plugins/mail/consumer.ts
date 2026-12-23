@@ -140,6 +140,7 @@ const projection = `
     EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND type <> 'user' AND (${passive}) IS NOT TRUE) AS other,
     EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND type = 'synthetic') AS notes,
     time_suspended IS NOT NULL AS claimed,
+    iif(metadata ->> '$.parkWake.by' = s.id, metadata ->> '$.parkWake.at', NULL) AS owed,
     time_idle IS NULL AND time_busy IS NULL OR idle_outcome = 'succeeded' AS settled,
     coalesce((SELECT max(seq) FROM session_message WHERE session_id=?1),-1) AS floor,
     coalesce((SELECT seq FROM event_sequence WHERE aggregate_id=?1),-1) AS through,
@@ -154,16 +155,19 @@ type State = Location & {
   other: number;
   notes: number;
   claimed: number;
+  owed: number | null;
   settled: number | null;
   floor: number;
   through: number;
   assistant: number;
 };
 
+const releasing = ({ owed }: State) => owed !== null && Date.now() - owed < 60_000;
+
 function boundary(db: Database, target: Target, step: boolean) {
   const here = db.query<State, [string, number]>(state).get(target.sessionID, Number(step));
   if (!here || !located(here) || halted(db, target.sessionID)) return;
-  if (!step && (here.claimed || !here.settled || here.other)) return;
+  if (!step && (here.claimed || releasing(here) || !here.settled || here.other)) return;
   if (db.query(handoff).get(target.sessionID)) return;
   return here;
 }
@@ -367,7 +371,7 @@ export class Consumer {
     const desk = owner(box, here);
     if (!desk || !located(here) || key(box, here) !== key(box, location)) return "mail_unready";
     if (halted(db, sessionID)) return "mail_held";
-    if (here.busy || here.claimed || here.other || here.user) return "mail_busy";
+    if (here.busy || here.claimed || releasing(here) || here.other || here.user) return "mail_busy";
     if (here.reverting || !here.settled) return "mail_unsettled";
     return loadGuard(db, host, here, row) ?? { row, here, desk };
   }

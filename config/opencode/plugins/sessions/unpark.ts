@@ -23,6 +23,8 @@ export const Wake = Schema.Struct({
   parkedAt: Schema.Finite,
   held: Schema.Boolean,
   text: Schema.String,
+  yields: Schema.optional(Schema.Boolean),
+  at: Schema.optional(Schema.Finite),
 });
 export type Wake = typeof Wake.Type;
 
@@ -35,15 +37,26 @@ const receipt = (table: "session_message" | "session_inbox", column: "data" | "p
 const sent = `${receipt("session_message", "data")} UNION ALL ${receipt("session_inbox", "payload")} LIMIT 1`;
 const unsent = "SELECT id FROM session_v2 WHERE parent_id IS NULL AND metadata ->> '$.parkWake.by' = id";
 
-type Ending = { by: string; why?: string };
+type Ending = { by: string; why?: string; role?: string; own?: true };
 type Clear = { expectedAt?: number; evidence?: string; requested: () => boolean };
 
-const notice = (park: Park, { by, why }: Ending) => {
+const notice = (park: Park, { by, why, role }: Ending) => {
   const reason = why ? ` Their reason: ${JSON.stringify(why)}.` : "";
-  return park.wake.kind === "wait"
-    ? `${by} ended this wait early: ${park.why} · next: ${park.next}.${reason} Recheck now. This grants no approval.`
-    : `${by} unparked this session.${reason} Follow the newest park notice in this conversation. This grants no approval.`;
+  if (park.wake.kind === "wait")
+    return `${by} ended this wait early: ${park.why} · next: ${park.next}.${reason} Recheck now. This grants no approval.`;
+  const ended = role
+    ? `${by} made this session ${role}, which ended its park.`
+    : `${by} unparked this session.${reason}`;
+  return `${ended} Follow the newest park notice in this conversation. This grants no approval.`;
 };
+
+const named = (session: Session) => {
+  const role = active(session);
+  return `${role ? roles[kind(role)].label : "Session"} "${retag(title(session), { flags: [] })}" (${session.id})`;
+};
+
+const locked = (held: boolean) =>
+  held ? " Its workflow steps stay frozen until Cullyn's input or until he starts a workflow." : "";
 
 const pending = ({ id, metadata }: Session) => {
   const wake = metadata?.parkWake;
@@ -64,12 +77,15 @@ export function releases(
   const delivered = (id: string, parkedAt: number) =>
     opened(store, (db) => db.query<{ held: string }, [string, number]>(sent).get(id, parkedAt));
 
+  const stopped = (session: Session) => !!opened(store, (db) => halts(db, session));
+
   const finish = async (session: Session) => {
     const sessionID = session.id;
     const wake = pending(session);
     if (!wake) return;
-    const { id, parkedAt, held, text } = wake;
-    if (eligible(session) && session.metadata?.park === undefined && !delivered(sessionID, parkedAt))
+    const { id, parkedAt, held, text, yields } = wake;
+    const owed = eligible(session) && session.metadata?.park === undefined && !delivered(sessionID, parkedAt);
+    if (owed && !(yields && stopped(session)))
       await ctx.session.synthetic({
         sessionID,
         id,
@@ -84,7 +100,7 @@ export function releases(
 
   const end = async (session: Session, parkedAt: number, ending: Ending) => {
     const sessionID = session.id;
-    const { by, why } = ending;
+    const { by, why, role, own } = ending;
     const earlier = delivered(sessionID, parkedAt);
     if (earlier) return { held: earlier.held === "true" };
     const unfinished = pending(session);
@@ -96,8 +112,10 @@ export function releases(
     if (!eligible(session) || park?.at !== parkedAt) return "is closed or no longer in that park";
     if (session.revert) return "has a staged undo";
     const held = frozen(store, session);
-    const wake = { id: SessionMessage.ID.create(), by: sessionID, parkedAt, held, text: notice(park, ending) };
-    await parking.clear(session, { evidence: why ? `${by} ended it: ${why}` : `${by} unparked it`, wake });
+    const text = notice(park, ending);
+    const wake = { id: SessionMessage.ID.create(), by: sessionID, parkedAt, held, text, yields: !own, at: Date.now() };
+    const reason = why ? `${by} ended it: ${why}` : `${by} unparked it`;
+    await parking.clear(session, { evidence: role ? `${by} made this session ${role}` : reason, wake });
     await finish(await ctx.session.get({ sessionID }));
     return { held };
   };
@@ -105,8 +123,8 @@ export function releases(
   const clear = async (caller: Session, session: Session, { expectedAt, evidence, requested }: Clear) => {
     const { id, metadata } = session;
     const peer = id !== caller.id;
-    const lead = peer && leads(caller) && active(caller);
-    if (lead && opened(store, (db) => halts(db, session)))
+    const lead = peer && leads(caller);
+    if (lead && stopped(session))
       throw new Error(
         `session_park: Cullyn stopped ${id}, so it stays quiet until he writes, answers a card or starts a plan there. Nothing changed.`,
       );
@@ -123,13 +141,9 @@ export function releases(
       if (!why) throw new Error("session_park: give evidence that says why this park should end");
       const { roots } = inventory(store);
       if (!roots.has(id) || !roots.has(caller.id)) throw new Error("session_park: release requires visible open roots");
-      const by = `${roles[kind(lead)].label} "${retag(title(caller), { flags: [] })}" (${caller.id})`;
-      const ended = await end(session, park.at, { by, why });
+      const ended = await end(session, park.at, { by: named(caller), why });
       if (typeof ended === "string") throw new Error(`session_park: ${id} ${ended}`);
-      const locked = ended.held
-        ? " Its workflow steps stay frozen until Cullyn's input or until he starts a workflow."
-        : "";
-      return `Unparked session ${id} and woke it once with your reason.${locked}`;
+      return `Unparked session ${id} and woke it once with your reason.${locked(ended.held)}`;
     }
     if (peer && wake?.kind === "dependency" && wake.automation !== undefined)
       throw new Error(
@@ -141,7 +155,22 @@ export function releases(
       );
     if (wake?.kind === "blocked") await release(ctx, store, caller, { id, wake, requested: requested() });
     const cleared = await parking.clear(session, { evidence, self: !peer });
-    return (!peer && cleared?.notice) || `Unparked session ${id}`;
+    return (!peer && cleared) || `Unparked session ${id}`;
+  };
+
+  const assigned = async (sessionID: string, caller?: Session) => {
+    const session = await ctx.session.get({ sessionID });
+    const lead = leads(session) && active(session);
+    if (!lead) return;
+    if (session.metadata?.park === undefined) return finish(session);
+    const park = parked(session.metadata);
+    if (park?.wake.kind === "wait") return;
+    if (!park) return "Its park stays, because it can't be read.";
+    if (stopped(session)) return "Its park stays, because Cullyn stopped it.";
+    const by = caller?.id === sessionID ? "You" : caller ? named(caller) : "Cullyn";
+    const ended = await end(session, park.at, { by, role: lead.role === "owner" ? "an Owner" : "a PM" });
+    if (typeof ended === "string") return `Its park stays, because it ${ended}.`;
+    return `Its park ended, and that woke it once.${locked(ended.held)}`;
   };
 
   const request = ({ sessionID, parkedAt }: Unpark, context: Context) => {
@@ -153,7 +182,7 @@ export function releases(
       if (session.parentID) return refuse("child_session", "is a child session; only roots park");
       if (inventory(store).hidden.has(sessionID))
         return refuse("refusals", "is hidden from agents by the refusals flag");
-      const ended = await end(session, parkedAt, { by: "Cullyn" });
+      const ended = await end(session, parkedAt, { by: "Cullyn", own: true });
       return typeof ended === "string" ? refuse("stale", ended) : ended;
     });
   };
@@ -165,5 +194,5 @@ export function releases(
     );
   };
 
-  return { request, clear, adopt };
+  return { request, clear, assigned, adopt };
 }

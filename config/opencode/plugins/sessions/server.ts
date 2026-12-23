@@ -250,6 +250,7 @@ const RoleOutput = Schema.Struct({
   scope: Schema.optional(Schema.String),
   title: Schema.String,
   renamed: Schema.Boolean.annotate({ description: "Whether the naming rule changed the title." }),
+  park: text("What happened to its park, if it had one."),
 });
 
 const roleDescription = [
@@ -258,6 +259,7 @@ const roleDescription = [
   "Other roles reject `term`; `scope` is required unless clearing.",
   "A title that doesn't match the role's naming rule is renamed (Owner `ONEWORD`, PM `NAME PM`, Contributor and Maintainer `Title Case`); clearing keeps the title.",
   "`under` makes the session follow another top-level session's Focus. It refuses a loop, and any move that would turn Focus off.",
+  "Making a parked session an Owner or PM also ends its park and wakes it once. If Cullyn stopped it or it has a staged undo, the role is saved and the park stays. `park` in the result says which.",
   "It checks the title and role again right before saving and fails as stale if either changed; read it again before retrying.",
   "Only top-level sessions can call it; refuses closed, archived, research, and other REFUSALS sessions.",
 ].join(" ");
@@ -334,7 +336,7 @@ function validateHandoff(input: typeof ParkInput.Type, caller: string) {
 
 const parkDescription = [
   "Park a top-level session with a reason, the exact next step, and a wake condition, or unpark it with `clear: true`.",
-  "Owners and PMs can't be parked, even with ask or a handoff. They stay idle, or offer to close when the work is done. Their own `wait` still works. Giving a parked session either role ends its park, unless its last turn failed or was interrupted; an Owner or PM can then end it.",
+  "Owners and PMs can't be parked, even with ask or a handoff. They stay idle, or offer to close when the work is done. Their own `wait` still works. Giving a parked session either role ends its park and wakes it once, unless Cullyn stopped it or it has a staged undo.",
   "Collab may set its own `wait` for a result when no approved work can proceed. Set `wake.at` if known and relay the receipt. It schedules its own alarm; do not schedule another. After three deadlines, ask via `questions` with `wait: true` only if still blocked.",
   "A wait cannot replace a deliberate park. For peer-control holds use `blocked` or `dependency`, not `wait`.",
   "Load park. A root may park itself without review only on `blocked` (another open root's result; sends the completion request) or `time` or `soak` (1 minute to 366 days ahead), and only when no work, hold, open decision, dismissal or pending Park card stands in the way.",
@@ -401,10 +403,9 @@ export default Plugin.define({
       if (!eligible(session) || !unchanged(session, change)) return "stale";
       const { sessionRole, ...metadata } = session.metadata ?? {};
       if (under) metadata.origin = under;
-      const write = async (title?: string, data: typeof session.metadata = metadata) => {
-        if (under)
-          return ctx.rpc(focus).follow({ sessionID, under, ...(title !== undefined && { title }), metadata: data });
-        await ctx.session.update({ sessionID, title, metadata: data });
+      const write = async (title?: string) => {
+        if (under) return ctx.rpc(focus).follow({ sessionID, under, ...(title !== undefined && { title }), metadata });
+        await ctx.session.update({ sessionID, title, metadata });
         return "followed";
       };
       try {
@@ -421,25 +422,9 @@ export default Plugin.define({
         const assigned = { ...session, metadata };
         const changed = newRole(assigned, current);
         if (changed) delete metadata.roleModel;
-        const renamed = name.matches ? undefined : name.proposed;
-        const lead = leads(assigned);
-        if (lead) delete metadata.parkAsk;
-        const ends =
-          lead &&
-          !leads(session) &&
-          metadata.park !== undefined &&
-          parked(metadata)?.wake.kind !== "wait" &&
-          (session.outcome === "succeeded" || (session.time.busy === undefined && session.time.idle === undefined));
-        const cleared = ends
-          ? await parking.clear(session, {
-              metadata,
-              evidence: `This session became ${next.role === "owner" ? "an Owner" : "a PM"}. ${stayOpen}`,
-              save: (ended) => write(renamed, ended),
-            })
-          : undefined;
-        const moved = cleared ? cleared.saved : await write(renamed);
+        if (leads(assigned)) delete metadata.parkAsk;
+        const moved = await write(name.matches ? undefined : name.proposed);
         if (moved !== "followed") return moved;
-        if (cleared) assigned.metadata = cleared.metadata;
         if (changed) await applyDefault(ctx, assigned).catch(fail);
         return "saved";
       } catch (error) {
@@ -447,8 +432,18 @@ export default Plugin.define({
         return "unconfirmed";
       }
     };
+    const assign = (change: Change, by?: Parameters<typeof unparks.assigned>[1], under?: string) =>
+      serial(change.sessionID, async () => {
+        const saved = await save(change, under);
+        if (saved !== "saved") return { saved };
+        const park = await unparks.assigned(change.sessionID, by).catch((error: unknown) => {
+          fail(error);
+          return "Couldn't finish ending its park. Set the same role again to retry.";
+        });
+        return { saved, park };
+      });
     await ctx.rpc.register(api, {
-      setRole: (change) => serial(change.sessionID, () => save(change)),
+      setRole: async (change) => (await assign(change)).saved,
       limited: async ({ roots }) => limited(store, roots),
       stops: async ({ roots }) => stops(store, roots),
       opening: async ({ root, idle }) => opening(store, root, idle),
@@ -583,7 +578,7 @@ export default Plugin.define({
           if (name?.issue) throw new Error(`session_role: ${name.issue}`);
           const { under } = input;
           if (under) await followable(under, caller.id);
-          const saved = await serial(sessionID, () => save({ sessionID, title: session.title, current, next }, under));
+          const { saved, park } = await assign({ sessionID, title: session.title, current, next }, caller, under);
           if (saved === "cycle")
             throw new Error(`session_role: ${under} is ${sessionID} or already follows it, so this would be a loop`);
           if (saved === "off")
@@ -605,8 +600,8 @@ export default Plugin.define({
             };
           const { root, ...assigned } = next;
           return {
-            output: { sessionID, ...assigned, title: shown, renamed },
-            content: `Set session ${sessionID} to ${roles[kind(next)].label} (${next.scope}); ${renamed ? "renamed to" : "kept title"}: ${shown}`,
+            output: { sessionID, ...assigned, title: shown, renamed, ...(park && { park }) },
+            content: `Set session ${sessionID} to ${roles[kind(next)].label} (${next.scope}); ${renamed ? "renamed to" : "kept title"}: ${shown}${park ? `. ${park}` : ""}`,
           };
         },
       });

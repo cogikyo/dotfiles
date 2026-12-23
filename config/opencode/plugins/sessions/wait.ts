@@ -1,6 +1,5 @@
 import type { Plugin } from "@opencode/plugin";
 import { isDeepStrictEqual } from "node:util";
-import type { Followed } from "../focus/rpc.ts";
 import { protect, reconsider } from "../mail/admission.ts";
 import { current as receipts, opened } from "../mail/store.ts";
 import { available } from "./ask.ts";
@@ -14,7 +13,6 @@ import type { build } from "./wake.ts";
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
 type Draft = Awaited<ReturnType<typeof build>>;
-type Save = (metadata: Session["metadata"]) => Promise<Followed>;
 type Admission = "direct" | "self" | "confirmed" | { handoff: string };
 type Automation = {
   create(input: {
@@ -31,7 +29,7 @@ const prompt =
 const stale = "Ignore this stale alarm. It authorizes nothing and needs no response.";
 
 const routine = (row: string) => `${row}.type='synthetic' AND ${row}.data ->> '$.metadata.source'='mail'
-  AND ${row}.data ->> '$.metadata.kind'='info' AND ${row}.data ->> '$.metadata.id'<>${row}.id
+  AND ${row}.data ->> '$.metadata.kind'='info'
   AND ${row}.data ->> '$.metadata.urgent' IS NOT 1 AND ${row}.data ->> '$.metadata.replyTo' IS NULL
   AND ${row}.data ->> '$.metadata.completed' IS NOT 1`;
 
@@ -167,15 +165,10 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
     return true;
   };
 
-  const write = async (
-    session: Session,
-    metadata: Session["metadata"],
-    { title, save }: { title?: string; save?: Save } = {},
-  ) => {
+  const write = async (session: Session, metadata: Session["metadata"], title?: string) => {
     const sessionID = session.id;
     const previous = parked(session.metadata);
     const next = parked(metadata);
-    let saved: Followed = "followed";
     try {
       if (next || previous?.wake.kind === "blocked") {
         const fresh = await ctx.session.get({ sessionID });
@@ -191,15 +184,13 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
         )
           throw new Error("session_park: session changed while scheduling; check its current state before parking");
       }
-      if (save) saved = await save(metadata);
-      else await ctx.session.update({ sessionID, metadata, title });
+      await ctx.session.update({ sessionID, metadata, title });
     } catch (error) {
       const timer = timerOf(next);
       if (timer && timer !== timerOf(previous)) await remove(sessionID, next, timerOf(previous)).catch(fail);
       throw error;
     }
-    if (saved === "followed") await remove(sessionID, previous, timerOf(next)).catch(fail);
-    return saved;
+    await remove(sessionID, previous, timerOf(next)).catch(fail);
   };
 
   const schedule = async (session: Session, draft: Draft, admission: Admission): Promise<Park> => {
@@ -286,18 +277,9 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
 
   const clear = async (
     session: Session,
-    options: {
-      fork?: boolean;
-      user?: string;
-      title?: string;
-      evidence?: string;
-      wake?: Release;
-      metadata?: Session["metadata"];
-      save?: Save;
-      self?: boolean;
-    } = {},
+    options: { fork?: boolean; user?: string; title?: string; evidence?: string; wake?: Release; self?: boolean } = {},
   ) => {
-    const { park, lapsed, waitInput: anchor, parkReturn, ...rest } = options.metadata ?? session.metadata ?? {};
+    const { park, lapsed, waitInput: anchor, parkReturn, ...rest } = session.metadata ?? {};
     if (park === undefined && !options.fork) return;
     const inherited = options.fork && rest.parkHold !== undefined && !owns(session.id, rest.parkHold);
     if (
@@ -342,8 +324,8 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
       }
     }
     if (options.wake) rest.parkWake = options.wake;
-    const saved = await write(session, rest, options);
-    return { metadata: rest, notice, saved };
+    await write(session, rest, options.title);
+    return notice;
   };
 
   const context = async (session: Session) => {
