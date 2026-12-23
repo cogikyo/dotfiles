@@ -12,7 +12,7 @@ import { admit } from "../lanes/step.ts";
 import { reconsider } from "../mail/admission.ts";
 import { located, opened } from "../mail/store.ts";
 import { api as question } from "../question/rpc.ts";
-import { barred, halt, halted } from "../sessions/hold.ts";
+import { agents, barred, halt, halted } from "../sessions/hold.ts";
 import { serial as exclusive } from "../sessions/writes.ts";
 import { offer, vet } from "./offer.ts";
 import { children, type Child } from "./progress.ts";
@@ -380,11 +380,14 @@ export default Plugin.define({
 
       const stop = async (top: string, form: string) => {
         const held = () => opened(file, (db) => halted(db, top))?.form === form;
-        const { ended } = await exclusive(top, async () => {
-          const done = await edit(top, async (flow) => {
+        const interrupt = (sessionID: string) =>
+          promise(ctx.session.interrupt({ sessionID: Session.ID.make(sessionID) })).catch((error: unknown) =>
+            fail(`interrupt ${sessionID}`, error),
+          );
+        const { ended } = await exclusive(top, () =>
+          edit(top, async (flow) => {
             if (flow ? flow.approval !== form : !held()) throw new Stale();
-            if (!flow) return;
-            if (!held()) {
+            if (flow && !held()) {
               const { metadata } = await session(top);
               await promise(
                 ctx.session.update({
@@ -393,12 +396,15 @@ export default Plugin.define({
                 }),
               );
             }
+            if (held()) {
+              for (const id of agents(file, top)) await interrupt(id);
+              if (held()) await interrupt(top);
+            }
+            if (!flow) return;
             await discard(top);
             return { end: flow };
-          });
-          if (held()) await promise(ctx.session.interrupt({ sessionID: Session.ID.make(top) }));
-          return done;
-        });
+          }),
+        );
         await promise(ctx.rpc(question).abandon({ root: top, why: STOPPED })).catch((error: unknown) =>
           fail(`close the cards under ${top}`, error),
         );

@@ -101,6 +101,16 @@ export function halted(db: Database, sessionID: string) {
   return root?.metadata ? halts(db, { id: root.id, metadata: JSON.parse(root.metadata) }) : undefined;
 }
 
+const below = `
+  WITH RECURSIVE tree(id, depth) AS (
+    SELECT id, 1 FROM session_v2 WHERE parent_id = ?1
+    UNION ALL SELECT s.id, depth + 1 FROM tree JOIN session_v2 s ON s.parent_id = tree.id
+  )
+  SELECT id FROM tree ORDER BY depth DESC`;
+
+export const agents = (file: string, root: string) =>
+  opened(file, (db) => db.query<{ id: string }, [string]>(below).all(root)).map(({ id }) => id);
+
 export function barred(file: string, root: Root): Bar | undefined {
   if (deliberate(parked(root.metadata))) return "parked";
   return frozen(file, root) ? "held" : undefined;

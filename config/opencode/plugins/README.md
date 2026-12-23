@@ -2472,8 +2472,8 @@ If it can't be written, the change stands and the tool tells the agent to report
 
 ### Stopping a plan
 
-Lab's Stop button calls `workflow.stop({ sessionID, formID })`, which ends the plan and interrupts the session.
-Costello then interrupts the agents under it.
+Lab's Stop button calls `workflow.stop({ sessionID, formID })`, which interrupts the session's agents, then the session, and ends the plan.
+Costello interrupts nothing; it waits, then reports what is still running.
 `formID` is the running plan's approval ID, which `summaries` sends as `form_id`; `change` keeps it.
 Any other ID returns `stale`.
 With no plan stored, a repeat of the last stop still works until the session is free again.
