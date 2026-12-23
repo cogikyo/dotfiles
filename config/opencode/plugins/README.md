@@ -888,6 +888,8 @@ It skips a session with a recorded model switch before the first prompt.
 It keeps the model and variant and only considers accounts that list both.
 
 `anthropic/claude-auth/transforms.js` moves non-core system text to the first user message and keeps its cache breakpoint when fewer than four other breakpoints remain.
+Caches last 1 hour for root sessions and for `build/general`, `build/scribe`, and `build/owner` children, and 5 minutes for other children.
+Every breakpoint in a request gets the same lifetime, because Anthropic rejects a 1-hour breakpoint that follows a 5-minute one.
 
 `anthropic/freeze.ts` keeps each session's agent prompt, subagent roster, and [Collab model block](#collab-model-files) as they were at its last cold point, so an edit to an agent or its config does not rewrite every warm cache.
 The agent prompt is the system entry equal to the agent's `system` text from `ctx.agent.get`, and the roster is the `Available subagents:` tail of the `subagent` tool description.

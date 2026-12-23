@@ -22,11 +22,10 @@ import { sign } from "./headers.ts";
 import { cap, capped, cappedUntil, ranked, recordLimit, survey } from "./pool.ts";
 
 const lifetime = { "5m": 5 * 60_000, "1h": 60 * 60_000 };
-// Roots often idle 5-60 min between requests; children rarely pause, so the 1h write premium only pays off for roots.
-const cacheControl = {
-  root: { type: "ephemeral", ttl: "1h" },
-  child: { type: "ephemeral", ttl: "5m" },
-} satisfies Record<string, { type: string; ttl: keyof typeof lifetime }>;
+type Lifetime = keyof typeof lifetime;
+const builders = new Set(["build/general", "build/scribe", "build/owner"]);
+// Roots and builders idle 5-60 min often enough to earn back the 1h write premium; other children rarely pause.
+const lifetimeFor = (top: boolean, agent: string): Lifetime => (top || builders.has(agent) ? "1h" : "5m");
 const renewEvery = 5 * 60_000;
 
 type Account = {
@@ -88,8 +87,8 @@ async function detectVersion() {
   }
 }
 
-function parse(text: string, top: boolean): Draft {
-  const control = top ? cacheControl.root : cacheControl.child;
+function parse(text: string, ttl: Lifetime): Draft {
+  const control = { type: "ephemeral", ttl };
   const body = JSON.parse(text, (key, value) => (key === "cache_control" && value ? control : value));
   if (typeof body.system === "string") body.system = [{ type: "text", text: body.system }];
   body.system ??= [];
@@ -332,14 +331,13 @@ export default Plugin.define({
 
     const freeze = freezing(log, share);
 
-    const composer = async (turn: Turn & { agent: Agent.ID }, draft: Draft | undefined) => {
+    const composer = async (turn: Turn & { agent: Agent.ID }, draft: Draft | undefined, cache: Lifetime) => {
       const { sessionID, kind, agent } = turn;
       const [top, source] = await Promise.all([root(sessionID), draft && kind !== "title" ? prompt(agent) : undefined]);
-      const ttl = lifetime[(top ? cacheControl.root : cacheControl.child).ttl];
       const policy = draft && top && kind === "primary" ? await clear.policy(sessionID, draft) : undefined;
       return (account: Account): Built => {
         if (!draft) return { body: undefined, sections: undefined, commit: () => {} };
-        const staged = freeze(draft, { sessionID, kind, agent, account: account.id, ttl, source });
+        const staged = freeze(draft, { sessionID, kind, agent, account: account.id, ttl: lifetime[cache], source });
         const shaped = transformBody(JSON.stringify(staged.draft)) as string;
         const body = policy ? clear.inject(shaped, policy) : shaped;
         return {
@@ -371,10 +369,13 @@ export default Plugin.define({
           const url = new URL(request.url);
           if (url.pathname === "/v1/messages" && !url.searchParams.has("beta")) url.searchParams.set("beta", "true");
           const text = request.body ? await request.clone().text() : undefined;
-          const top = await root(event.sessionID);
-          const draft = text ? parse(text, top) : undefined;
+          const cache = lifetimeFor(await root(event.sessionID), event.agent);
+          const draft = text ? parse(text, cache) : undefined;
           const model = draft?.model ?? "unknown";
-          const [{ account, found }, build] = await Promise.all([acquire(own, event, model), composer(event, draft)]);
+          const [{ account, found }, build] = await Promise.all([
+            acquire(own, event, model),
+            composer(event, draft, cache),
+          ]);
           if (typeof found === "string") {
             event.request = new Request(request, { headers: base });
             pending.set(event.request, { failure: failure(own, found) });

@@ -7,7 +7,7 @@ Agents must not read credential files or change account state.
 
 ## Request and credential ownership
 
-`index.ts` registers account-bound HTTP hooks, adds the Claude system identity and cache hints (1h for root sessions, 5m for children), and tracks rejected long-context betas per account and model in memory.
+`index.ts` registers account-bound HTTP hooks, adds the Claude system identity and cache hints (1h for root sessions and builders, 5m for other children), and tracks rejected long-context betas per account and model in memory.
 `headers.ts` builds request headers from local settings and the vendored model and beta rules.
 At startup, `index.ts` detects the CLI version with `claude --version` unless `ANTHROPIC_CLI_VERSION` is already set.
 Detection failure logs a warning and keeps the vendored `ccVersion` default.
