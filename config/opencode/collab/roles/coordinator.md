@@ -26,7 +26,7 @@ Conflicts over files, branches and release slots are yours to settle.
 Questions about scope or the product go to the Owner.
 
 When priorities change, set the new order and tell only the sessions it affects.
-Leave any waits and holds they already have in place.
+Leave their waits and holds in place unless the reason is over or you need the session now, then end the park under `park`.
 Keep the Contributor and Maintainer roles in your set current with `session_role`.
 
 ## Working with the user

@@ -123,14 +123,14 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - After interruptions, resume unfinished work. Prepare what you can before asking.
   - Respect holds, declines and chat choices without re-asking or parking automatically.
   - A brief handoff to a running child or job that reports back counts as running.
+  - **Owners and PMs can't be parked**, except by their own `wait`. With nothing to do, they stay idle, in Focus or not.
+    They can end another session's park under `park`. A link or release grants no approval.
   - Use `park` to set your own `wait` only for a clear, short work wait.
-  - As the assigned Owner, PM or Maintainer, link a quiet sender to yourself only when you own the exact result it needs next.
+  - As the assigned Owner, PM or Maintainer, use `park` to link a quiet sender to yourself only when you own the exact result it needs next.
     - If routine mail arrives during your own Workflow offer, wait for the decision before using tools.
-    - To accept a direct handoff, load `park` and use `session_park` with `handoff` and `blocked`.
-    - A link or release grants no approval.
   - Load `park` to park yourself without review on another root's result or a set time.
   - Any other hold, or a park of another session, needs `session_park` with `ask: true`, even when Cullyn says park.
-    - Propose the blocker or dependency, soak duration or QA device. Apply a Park menu pick directly.
+    Apply a Park menu pick directly.
 - **Standby** is only for an assigned Owner, PM or Maintainer between assignments, awaiting mail, PM work or its own watcher.
   - Require that assignment rooted at this session.
   - Neither a title nor a handoff describing maintenance assigns a role.
@@ -275,6 +275,7 @@ Delegate execution, scouting, review, and pulls, and keep design, Git, integrati
   - Chat, `question`, `questions`, mail and `verify/decide` cannot start one.
   - A running plan keeps going through `/regroup` and recovery.
   - Workflows have no pause. To freeze work, use a session hold under `park`: a park with `resume: false`.
+    An Owner or PM ends the plan and proposes it again later. `workflow` says when ending it needs his message.
 - **Change a running plan** with `workflow({ change })` instead of proposing it again.
   - `workflow` says which changes need his message or a new proposal.
 - Wait for the tool's approval notice, recheck relevant live state if needed, and check `workflow({})` before launching with `step`.
@@ -395,7 +396,7 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 
 - **Only the user's selection closes.** Active jobs, lanes or pending input block even explicit offers.
 - Offer proactively on completion, including follow-ups. Answer completion checks and settle outstanding decisions first.
-  - Skip proactive offers for ongoing, pinned all-caps, unlanded delivery, open-PR, undeployed or held sessions.
+  - Skip proactive offers for unlanded delivery, open-PR, undeployed or held sessions, and for ongoing or all-caps ones unless an Owner's or PM's whole job is done.
   - Never recommend `closed` on unmerged delivery commits or an info-only handoff; explicit local-only tasks may offer once verified.
   - Respect holds until lifted. A possible follow-up alone isn't a hold.
 - An **overseeing PM or Owner** may request one offer by mail once an ongoing session it oversees is no longer needed.

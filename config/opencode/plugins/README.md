@@ -142,18 +142,27 @@ After reactivation, `mail/archive.ts` uses the `trail` table to track mail sent 
 If a check reports `mail: checking legacy history; retry after the next sweep`, retry the check after the sweep. Large histories can take several sweeps.
 
 Routine `info` waits for a safe model step.
-It starts a turn only in an idle session with an assigned Owner, PM or Maintainer role and no park, once the oldest unread `info` is 10 minutes old.
+In an unparked session, it starts a turn only if the session is idle with an assigned Owner, PM or Maintainer role and the oldest unread `info` is 10 minutes old.
 Each model step of that turn collects up to four more letters, so a large pile needs another turn only if the first ends early.
 An `ask`, the first reply to a delivered, still-owed `ask`, or urgent mail can wake an eligible idle session once.
 The server rechecks eligibility on events and in a sweep at setup and every 10 seconds.
 If compaction drops delivered mail before an assistant response, a later safe step can restate it once with the original message ID, without a new wake or authority.
 
 Mail never interrupts a tool, dismisses a form or answers a permission prompt, including `terminal`.
-Delivery waits through decision handoffs, open forms, permissions, compaction, staged reverts and [session holds](#parking).
+Delivery waits through decision handoffs, open forms, permissions, compaction and staged reverts.
 Urgent mail is the exception for an open [Workflow](#workflow) card: it wakes the session, and the card stays open.
 Undelivered [question card](#question-cards) answers and closing or reopening notices block a wake, as do competing input, an execution claim or a failed or interrupted last turn.
 An open question card alone does not. It stays open and answerable while the session handles the mail.
-Only the matching [Park completion](#parking) can release a deliberate park by mail.
+
+While a session is [parked](#parking), `mail/judge.ts` has Gemini Helium read each `info`, `ask`, reply and urgent letter once per park, retrying a failed check after five minutes.
+It skips sessions [stopped from Lab](#stopping-a-plan), which no mail can wake.
+A letter can wake the session if it needs action before the park ends or brings something the session waits for.
+Any other letter stays unread until the park ends, as do automation notices.
+During a work `wait`, only routine `info` needs this check; asks, replies and urgent mail follow the ordinary rules above.
+`mail/verdicts.ts` stores each verdict in the receipt database.
+A mail wake approves no work and leaves a deliberate park in place. Only the matching Park completion ends one by itself.
+Once a park ends, it no longer affects mail, even if a [session hold](#parking) still freezes workflow steps.
+
 The local model can warn of a possible conflict with a decision. It cannot change routing, wake a session or decide for Cullyn.
 
 Code automations can save one notice per run for their own session with `tools.opencode.mail_notice({subject, body})`.
@@ -1760,6 +1769,8 @@ Short bursts keep the host's retry policy.
 For `agy`, only the explicit `RESOURCE_EXHAUSTED` notice with code 429 qualifies; a refusal does not.
 
 If no pick remains, a failed root can [park](#parking) until the first known reset from a fresh, capped usage window, with `resume: true`.
+This park sets no alarm: at the reset it only shows as due in `parked`, and someone must release it.
+An Owner or PM gets a work `wait` until that reset instead, which has its own alarm.
 A retry delay alone cannot set a wake time.
 Pending input, running children, and text or tools since the last input prevent automatic parking.
 If a child cannot switch safely, the host sends its usual error report to the parent.
@@ -1809,15 +1820,22 @@ A set needs `why`, `next`, and `wake`; only `clear: true` can omit them.
 `why` fits one line of 120 Unicode code points and `note` holds up to 32 KiB, like a chat reply.
 The notice sent with every request while parked and the park record in checkpoints show only a longer note's first 500 characters; `parked`, the tool result and the clear notice carry it whole.
 Clearing another session or any `blocked` link requires the current `park.at` as `expectedAt`.
-Only the owning session can clear a script-backed dependency with the tool.
 Clearing `blocked`, `dependency`, `check` or `review` by tool also requires evidence.
+An active Owner or PM can end any other visible open session's park, including a live `blocked` link, unless Cullyn [stopped that session from Lab](#stopping-a-plan).
+They must always give evidence saying why.
+For everyone else, only the owning session can clear a script-backed dependency.
 Clearing an unparked session writes nothing and returns no receipt.
 The tool accepts `at` as an ISO string or epoch ms and stores it as ms.
 `resume` is always true for `wait` and defaults to true for `usage`, false otherwise.
 It rejects an unknown usage provider ID or one with no weekly window, a blank `dependency.on` or `review.on`, and a `blocked.on` that is not another existing top-level session or is flagged `REFUSALS`.
 Only top-level sessions can call it or be parked; it refuses closed, archived, and research sessions, and other sessions flagged `REFUSALS`.
 
-Without `ask`, a root may park only itself, on `blocked` or on `time` or `soak` 1 minute to 366 days ahead.
+An active Owner or PM can't be parked by any route, except by its own work `wait`.
+Giving a session either role drops any pending Park offer.
+If the session's last turn succeeded or it has never run, the role also ends a deliberate park without waking the session, though waiting mail can then wake it.
+After a failed or interrupted turn, mail could not wake the session, so the park stays until its alarm or script check, Cullyn, or an Owner or PM ends it.
+
+Without `ask`, any other root may park only itself, on `blocked` or on `time` or `soak` 1 minute to 366 days ahead.
 Cullyn wants to stay in the loop for any hold that another task or a clock will not clear.
 Every other kind, and any park of another session, needs `ask: true` or an accepted handoff, even when Cullyn types park.
 `sessions/decision.ts` also admits a Park menu pick on the caller's own session.
@@ -1827,7 +1845,7 @@ Automation, peer prompts, proposal feedback, mail and child results never count.
 The agent must still verify that Cullyn chose the exact terms.
 The [quota recovery](#quota-recovery) path checks its own evidence separately.
 
-An assigned Owner, PM or Maintainer can [accept a handoff](../skills/orchestration/park/SKILL.md#accept-a-handoff) by linking the sender to itself with `blocked`.
+An assigned Owner, PM or Maintainer can [accept a handoff](../skills/orchestration/park/SKILL.md#accept-a-handoff) by linking a sender that isn't an Owner or PM to itself with `blocked`.
 The caller supplies `handoff`, the direct mail ID, only on that call.
 The server matches the sender’s completed mail tool call to the delivered letter, excluding completion replies and injected requests.
 The caller verifies what the sender needs and accepts responsibility for that specific result.
@@ -1885,7 +1903,7 @@ Exact timing is a single duration, such as `2h`, `in 3 hours` or `one week from 
 A word amount needs a space before its unit, so `am`, `and` and `oneh` are not durations.
 Clock times, weekdays, combined durations and impossible dates such as February 30 queue.
 
-Owners, PMs and Maintainers need their own context before parking.
+Maintainers need their own context before parking.
 Other sessions need it for an open lane, a root blocked on them, open mail, a stored workflow, an unfinished goal, running work, an undelivered unpark return or carried wait lapses, or carry-forward the checkpoint cannot vouch for.
 That carry-forward check needs the last assistant message to be a reply with text that finished with `stop`.
 Only succeeded idles and compactions may follow it, and the turn must have ended before the click.
@@ -1899,7 +1917,7 @@ The note is stored unchanged, `resume` is always false, and no route calls a mod
 
 It refuses `child_session`, `refusals` for hidden sessions and their forks and descendants, and `stale` for everything else that blocks a pick:
 
-- A missing, closed, archived, parked, reverting or moved session.
+- An Owner or PM, or a missing, closed, archived, parked, reverting or moved session.
 - A pending Park review, a pending Publish or workflow offer, or an open question.
 - An open form or permission anywhere in the root's unclosed tree.
 - A hold that the prompt would supersede, such as a dismissed park, a delayed workflow or a question kept open.
@@ -1917,10 +1935,10 @@ Neither menu executes a command.
 
 In the TUI, a parked session shows a bar above the input with the reason and an **Unpark** button, unless a form or permission prompt has replaced the input.
 The button and `/unpark` release the viewed session's park at once, without a confirmation, and appear only while that session is parked.
-Like `/park`, they are hidden for closed sessions, sessions with a staged undo and `REFUSALS` sessions.
+Like `/park`, they are hidden for closed sessions, sessions with a staged undo and `REFUSALS` sessions. `/park` is also hidden for Owners and PMs.
 They and an `unpark` [question card](#question-cards) share the `sessions` RPC's `unpark` method, which takes `{ sessionID, parkedAt }` and returns `{ held }`.
 The method counts as Cullyn's explicit release, so it clears any kind of park, including `blocked` with its blocker still open, and reaches sessions in any directory.
-Call it only for his own action. `session_park` keeps its own clearing rules.
+Call it only for his own action. Agents use `session_park`, which has its own clearing rules.
 
 - `parkedAt` must match the current `park.at`; a changed, ended or unreadable park returns `stale`.
 - A staged undo also returns `stale` before anything is cleared, because the host would not wake the session.
@@ -1928,6 +1946,7 @@ Call it only for his own action. `session_park` keeps its own clearing rules.
 - `held: true` means a session hold still applies after the release.
 
 `sessions/unpark.ts` clears the park and saves the owed wake as `metadata.parkWake` in one update, then sends one notice that gives the session a turn.
+A `session_park` clear by an Owner or PM takes the same path, and the notice names them and their reason. Other clears wake nobody.
 On startup, the plugin sends any wake a crash left behind.
 Repeating a call for a park it already released returns the first result, sends nothing and leaves a newer park alone.
 
@@ -1936,7 +1955,7 @@ Explicit peer holds keep their requested wake condition, such as `blocked` or `d
 `sessions/wait.ts` schedules one native alarm at the requested time (at least one minute ahead) or in 30 minutes by default.
 The `Waiting` receipt and notice give the reason, recheck time and next step.
 New results, including a failed job or a peer's reply, clear the wait for reassessment and take priority over a simultaneous alarm.
-Without a matching alarm, routine `info` attached to a natural step can clear the wait on its own.
+Without a matching alarm, routine `info` that passes the [mail check](#mail) can clear the wait on its own.
 If the alarm arrives with that `info` or its restatement after compaction, the deadline still counts.
 Neither resets the count of consecutive alarms afterward.
 Storing mail does not clear a wait. Automation notices, even with `work: true`, wait until it ends.
@@ -1954,9 +1973,9 @@ After three consecutive alarms the tool refuses another wait and directs Collab 
   - Only delivered `info` from that peer with `replyTo` set to `wake.request`, `completed: true` and evidence in `body` can clear the link by mail.
   - The server rechecks the park timestamp, condition and request ID against the current link.
   - Progress, acknowledgments and replies to older requests do not qualify.
-  - A live link also allows Cullyn’s explicit release or a retraction by the blocker with evidence and no wake.
+  - A live link also allows Cullyn’s explicit release, an Owner or PM ending it, or a retraction by the blocker with evidence. A retraction wakes the session only if the blocker is an Owner or PM.
   - For a missing, closed or unreachable peer or a legacy link without `request`, verify the result before clearing.
-    The parked root, an assigned Owner, PM or Maintainer, or a session acting on Cullyn’s current instruction can clear it.
+    The parked root, an assigned Maintainer or a session acting on Cullyn’s current instruction can then clear it too.
 - **Dependency:** set `human: true` for Cullyn's signal or register a fresh self-owned `Park proof` code automation.
   - The [park skill](../skills/orchestration/park/SKILL.md#observable-conditions) specifies the authorized check and result contract.
   - Admission checks the owner, condition, recurring schedule and unused active ID in the host `automation` table.
@@ -1978,7 +1997,7 @@ Due rules by kind:
   - A scheduled check's first counted failure and an in-flight proof do not trigger the alert.
   - A failed or interrupted delivery still needs repair, even if the proof remains queued.
   - The alert is not proof. Keep the hold until verified delivery or explicit release.
-- **review:** never due; someone other than Cullyn is checking the work, and only Cullyn clears it.
+- **review:** never due; someone other than Cullyn is checking the work, and Cullyn, an Owner or a PM clears it.
 - **work** and **personal:** never due; PM waits for Cullyn to say he's back on paid work or on personal time, matching any narrower scope in `why`.
 - **time** and **soak:** due once `wake.at` has passed; soak marks a wait for data to build up before a measurement.
 - **usage:** due on overclock, or when every current weekly window of the provider is `spare`.
@@ -1989,18 +2008,18 @@ Due rules by kind:
 - **check:** never due here; PM reviews the authorized read-only test and runs it through the guarded shell.
 
 A user message without `metadata.automation`, including `/regroup`, clears only that session's park.
-A `time` or `soak` park arms one native `Park time` alarm at `wake.at` in `sessions/wait.ts`.
+A `time` or `soak` park set through `session_park` or the menu arms one native `Park time` alarm at `wake.at` in `sessions/wait.ts`; an automatic [quota park](#quota-recovery) arms none.
 When the plugin verifies that alarm's delivery at or after `at` by its own clock, the park clears as "time reached" and the session gets a turn; `resume: false` leaves a session hold.
 An earlier Run now is ignored.
-On startup, reopen and unarchive, the plugin checks the host's alarm records: a park still ahead keeps or adopts its matching alarm or gets a new one, and the session's extra `Park time` alarms are deleted.
-It never re-arms an overdue park, which stays parked for PM.
+On startup, reopen and unarchive, the plugin checks the host's alarm records: such a park still ahead keeps or adopts its matching alarm or gets a new one, and the session's extra `Park time` alarms are deleted.
+It never arms a quota park or re-arms an overdue one, which stays parked for PM.
 A fork drops `park` from the new session.
-Except on retraction, PM mails only after a successful clear receipt, with the evidence and next step.
 Release grants no approval and leaves release freezes intact.
 PM wakes matching focus holds only with `resume: true` and an approved `next`.
 It leaves the rest parked and brings them to Cullyn once as a group.
 For parks other than `wait`, the notice carries the reason, condition, next step, resume policy and optional note.
-It tells the session to handle mail without resuming until release, when a new notice carries the handoff and any explicit clear evidence.
+It tells the session to handle mail without resuming, and to check and clear the park first if mail shows it is over.
+On release, a new notice carries the handoff and any explicit clear evidence.
 `resume: false` brings the decision to Cullyn. A wake grants no approval.
 
 `sessions/notices.ts` adds a wait or park notice to a root's messages when its text changes, after the newest message and its tool results.
@@ -2011,7 +2030,7 @@ The transcript does not show notices; they live in plugin storage under `notices
 If that storage fails, the current notice still goes out, but notices can move or drop out, so the cache may be rewritten.
 Gemini also gets the current notice in its system text each turn, because `agy` can trim or summarize messages; the message is what reaches a turn already in progress.
 
-While any park other than `wait` applies, no workflow step dispatches, and routine mail cannot resume it, even with `resume: true`.
+While any park other than `wait` applies, no workflow step dispatches, even with `resume: true` or after a mail wake.
 After an actual clear, `resume: true` continues the already-approved, unchanged `next`, and a `wait` holds nothing.
 A park with `resume: false` is a **session hold**, the only way to freeze a workflow.
 While a hold applies, `subagent` admission and step links refuse `step` launches, and automatic revive stays off.
@@ -2033,7 +2052,7 @@ Open and Recent sort sessions without a tag state into groups; the first match w
   - Work waits show a shortened reason and local recheck time, with a weekday or date for later days.
   - Search also matches the kind label: manual, rechecks <time> or on any result, until <date>, soak · until <date>, usage · <provider>, blocked · <peer title>, qa · <device>, check, dependency · <on>, external review · <on>, work, personal, or backburner.
 - **Idle:** updated less than 7 days ago; footers lead with "workflow 3/7" for an unfinished stored workflow.
-- **Stale:** updated 7 or more days ago; PM re-evaluates or respawns these by hand.
+- **Stale:** updated 7 or more days ago; PM re-evaluates or respawns these by hand, except Owners and PMs, which may stay idle.
 
 Each Waiting row shows one decision mark in the gutter, the first of these the session tree holds:
 
@@ -2649,6 +2668,7 @@ After compaction, recovery reads `workflow` status; the store remains the source
 The link checks the revision and approval ID again before the host prompts the child.
 
 Workflows have no pause; to stop step dispatch and keep the plan, park the session as a [session hold](#parking).
+An Owner or PM can't be parked, so it ends the workflow and proposes it again later, passing `said` where [Changing a running plan](#changing-a-running-plan) requires it.
 A record stored as `paused` by an older build reads as active, and the Lab Bridge still receives `active`.
 The [regroup skill](../skills/orchestration/regroup/SKILL.md) owns `/regroup`: it reviews lanes, compacts and audits while the approved revision keeps running, and proposes a new revision only when the plan changes.
 
