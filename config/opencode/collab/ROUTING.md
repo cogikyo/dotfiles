@@ -160,12 +160,11 @@ Scouts return short answers with their evidence, which protects the main context
 > [!INFO] Defaults
 >
 > - **Ask one small question**, with its bounds, the evidence you need, and a stopping point.
-> - **`scout/code`, `scout/web` and `scout/general`:** use the first of these that fits, even under overclock.
->   1. `opencode/deepseek-v4.1-flash-free#high`
->   2. `agy/gemini-helium#medium`, when DeepSeek is limited or the work is private
->   3. `claude/claude-sonnet-5-6#medium`
-> - **`scout/session`:** Helium, then Sonnet, both at `medium`, except its routine checks below.
-> - **Fallback:** outside workflow steps, pass `fallback: []`, and launch the next model yourself when one is limited.
+> - **Main scout:** `claude/claude-sonnet-5-6#medium` or `agy/gemini-helium#medium`, whichever has more room.
+> - **Extra scout:** on an open question, add a free or Go model beside it, as Seats and Councils describes.
+>   - It gives you a second view, and you decide what to use or dig into. A quick fact needs only the main scout.
+>   - Never add one to `scout/session`, which can open private sessions.
+> - **Fallback:** outside workflow steps, pass `fallback: []`, and launch the other model yourself when one is limited.
 > - **Private work:** never use SubQ or DeepSeek, free or on our Go plan, if the directory, the brief or anything the scout may read is private.
 >   - That means `~/LeadPier`, `~/trend`, and any repo whose `AGENTS.md` calls it sensitive.
 > - **Step up** to `high` or `xhigh` only for a wide question or an answer that's costly to get wrong.
@@ -386,7 +385,8 @@ One seat is the default: it can cover several concerns with one read and one rep
     - Bring them to the council as suggestions, not requirements.
   - In the synthesis, name the seat behind each finding and say whether it held.
   - Keep material dissent, and pass the seats to the decider as picks on a critical call.
-- **Free and OpenCode Go models:** add one beside the usual seat on reviews.
+- **Free and OpenCode Go models:** add one beside the usual seat on scouts and reviews, for a different view.
+  - **Scouts:** `opencode/deepseek-v4.1-flash-free#high`, or `opencode-go/deepseek-v4.1-flash#high` from our Go plan when it's limited.
   - **Second opinions on reviews:** `opencode-go/subq-savant-1.5#high`, which uses our Go plan.
     - Skip it until it works: on Dec 23 OpenCode listed it but refused every request.
     - OpenCode keeps requests for 30 days and says it doesn't train on them.
@@ -395,7 +395,7 @@ One seat is the default: it can cover several concerns with one read and one rep
   - Pass `fallback: []`, so a limited seat doesn't become a pricier one.
   - Never use a paid `opencode/` model, even as a fallback, since Zen bills per use.
   - On a workflow card, give it an `if:` and let nothing wait on it, so it can be skipped when limited.
-  - They don't replace the usual seat, except on scouts under the Scout defaults and as the Park, role and title fallback above.
+  - They don't replace the usual seat, except as the Park, role and title fallback above.
   - Before using a new one, show Cullyn its training and retention terms and get his approval.
 
 ## Refusals
