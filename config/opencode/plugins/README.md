@@ -1044,6 +1044,7 @@ Known gaps:
 
 `guard/server.ts` enforces host-side guardrails across native tools, shell commands, and web fetches.
 The shared tool checks live in `guard/review.ts`, called from `tool.execute.before` and by the [agy](#agy) plugin.
+If a check itself fails, such as on a symlink loop, that hook refuses the call with the error, and the agent's turn continues.
 `guard/review.ts` blocks `opencode_worktree_remove` for child agents (`build/*`, `verify/*`, `review/*`, `scout/*`) and blocks `shell` for `scout/web` and `verify/browser`, giving Gemini lanes an in-turn denial on `run_command`.
 The credential gate covers recognized Claude `.credentials.json`, OpenCode `auth.json`, `service[-…].json`, and `opencode.db[-wal|-shm]`, Firefox profiles, and `agy`'s profile outside `antigravity-cli/brain` in shell arguments, native `read`, `write`, and `edit`, and `grep` pointed directly at a file.
 Native checks expand `~`, resolve relative paths against the session directory, and check realpaths.

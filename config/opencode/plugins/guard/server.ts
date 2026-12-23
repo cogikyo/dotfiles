@@ -282,7 +282,11 @@ export default Plugin.define({
           if (result.push) {
             pushes.set(`${event.sessionID} ${event.messageID} ${event.id}`, { reason: result.push, time: now });
           }
-        }),
+        }).pipe(
+          Effect.catchDefect(
+            (error) => new Tool.Error({ message: `the guard could not check this call: ${String(error)}` }),
+          ),
+        ),
       );
 
       yield* ctx.permission.hook("evaluate", (event) =>
