@@ -8,6 +8,7 @@ import { type approve, withdraw } from "../guard/release.ts";
 import type { ledger } from "./ledger.ts";
 import type { candidate, Input } from "./offer.ts";
 import type { Row } from "./rpc.ts";
+import type { Saved, saves } from "./saved.ts";
 
 export type Run = {
   ctx: Plugin.Context;
@@ -16,11 +17,12 @@ export type Run = {
   owned: Set<Entry>;
   scope: Scope.Scope;
   records: ReturnType<typeof ledger>;
+  saves: ReturnType<typeof saves>;
   closed?: boolean;
 };
 
 export type Entry = {
-  context: Tool.Context;
+  context: Pick<Tool.Context, "sessionID" | "messageID" | "id" | "agent">;
   input: Input;
   local?: ReturnType<typeof candidate>;
   pushes?: readonly (Prepared | undefined)[];
@@ -44,6 +46,8 @@ export type Entry = {
   grant?: ReturnType<typeof approve>;
   reason?: Row["reason"];
   detached?: ReturnType<typeof setTimeout>;
+  restored?: Saved;
+  kept?: boolean;
 };
 
 type Listener = (sessionID: string) => void;

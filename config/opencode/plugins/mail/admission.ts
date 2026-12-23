@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { Schema } from "effect";
 import { admission, onPublishReleased, publishPending, tryReserveAdmission } from "../publish/pending.ts";
+import { holding } from "../publish/saved.ts";
 import { dismissed, Question, releasing } from "../question/ledger.ts";
 import { reviewing } from "../workflow/review.ts";
 import { opened } from "./store.ts";
@@ -63,12 +64,13 @@ export function protect(id: string, kind?: "workflow") {
 }
 
 export const deciding = (file: string | undefined, id: string) =>
-  decisions.has(id) || publishPending(id) || (file !== undefined && !!reviewing(file, id));
+  decisions.has(id) || publishPending(id) || (file !== undefined && (!!holding(file, id) || !!reviewing(file, id)));
 
 export function yields(file: string, id: string) {
   const owners = decisions.get(id);
   return (
     !publishPending(id) &&
+    !holding(file, id) &&
     (!owners || [...owners].every((token) => token.description === "workflow")) &&
     reviewing(file, id) === "open"
   );

@@ -30,6 +30,9 @@ export const close = Effect.fn("publish.close")(function* (run: Run, entry: Entr
   }
 });
 
+const closed = (entry: Entry) =>
+  Effect.sleep("5 seconds").pipe(Effect.andThen(Effect.sync(() => invalidate(entry, "cancelled"))));
+
 const monitor = Effect.fn("publish.monitor")(function* (run: Run, entry: Entry, info: Form.Info) {
   const { sessionID } = entry.context;
   while (true) {
@@ -37,7 +40,7 @@ const monitor = Effect.fn("publish.monitor")(function* (run: Run, entry: Entry, 
     if (!valid(entry) || ineligible(yield* run.ctx.session.get({ sessionID }))) return invalidate(entry, "session");
     const state = yield* detail(run, entry, info);
     if (!state) return invalidate(entry, "unknown");
-    if (state.status === "cancelled") return invalidate(entry, "cancelled");
+    if (state.status === "cancelled") return yield* closed(entry);
     if (state.status === "answered") return;
     const reason = yield* drift(entry);
     if (reason) return invalidate(entry, reason);
@@ -53,7 +56,7 @@ export const answer = Effect.fn("publish.answer")(function* (
   const initial = yield* detail(run, entry, info).pipe(Effect.option);
   const stored = Option.getOrUndefined(initial);
   if (!stored) return invalidate(entry, adopted ? "reload" : "unknown");
-  if (stored.status === "cancelled") return invalidate(entry, "cancelled");
+  if (stored.status === "cancelled") return yield* closed(entry);
   if (!valid(entry)) return invalidate(entry, "session");
   if (stored.status === "pending" && !Deferred.isDoneUnsafe(entry.signal)) {
     entry.confirmed = true;
@@ -61,7 +64,7 @@ export const answer = Effect.fn("publish.answer")(function* (
     yield* Effect.raceFirst(Deferred.await(entry.signal), monitor(run, entry, info));
   }
   entry.confirmed = false;
-  if (!valid(entry)) return;
+  if (!valid(entry)) return invalidate(entry, "session");
   const event = yield* Deferred.await(entry.signal).pipe(Effect.timeoutOption("1 second"));
   if (Option.isNone(event)) return invalidate(entry, adopted ? "reload" : "unknown");
   const state = yield* detail(run, entry, info);

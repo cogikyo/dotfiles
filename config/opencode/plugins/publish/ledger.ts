@@ -7,6 +7,7 @@ import { history, valid } from "./history.ts";
 import { candidate, type Decision, type Input } from "./offer.ts";
 import { type Entry, offers } from "./pending.ts";
 import { active, Reason, type Row, State } from "./rpc.ts";
+import { holding } from "./saved.ts";
 
 const key = "releases";
 const initialized = "releases/initialized";
@@ -119,13 +120,16 @@ function outcome(observed: Release["observed"]): Change {
   return interrupted("unknown");
 }
 
+const matches = ({ form, restored }: Entry, { formID }: Release) => (form ? form.id === formID : !!restored);
+
 function reconcile(file: string, rows: Release[]) {
   let dirty = false;
   const next = rows.map((row) => {
     if (!active(row)) return row;
     const entry = offers.get(row.sessionID);
-    if (entry?.file === file && owns(entry, row) && (row.state !== "review" || entry.form?.id === row.formID))
-      return row;
+    if (entry?.file === file && owns(entry, row) && (row.state !== "review" || matches(entry, row))) return row;
+    const held = entry ? undefined : holding(file, row.sessionID);
+    if (held === "foreign" || (held && row.state !== "landing" && row.state !== "answered")) return row;
     dirty = true;
     return transition(row, interrupted(row.state === "landing" || row.state === "answered" ? "unknown" : "reload"));
   });
@@ -136,7 +140,9 @@ function verify(store: Store, data: unknown) {
   const rows = decode(data);
   if (
     store.committed &&
-    decode(store.committed).some((prior) => active(prior) && !rows.some((row) => isDeepStrictEqual(prior, row)))
+    decode(store.committed).some(
+      (prior) => active(prior) && offers.has(prior.sessionID) && !rows.some((row) => isDeepStrictEqual(prior, row)),
+    )
   )
     throw new Error("Publish lost an active registration.");
   return rows;
@@ -245,6 +251,23 @@ export function ledger(file: string, ctx: Plugin.Context, changed: Effect.Effect
     });
   };
 
+  const restore = (entry: Entry, running: boolean) => {
+    const { busy, startedAt, input, local } = entry;
+    const { sessionID, messageID, id: callID } = entry.context;
+    const state = running ? "registering" : local ? "queued" : "opening";
+    const fresh = create({ sessionID, messageID, callID, busy, startedAt, input }, { state });
+    if (!fresh.length) return Effect.void;
+    const again = ({ observed: _, attempt: __, ...before }: Release) => transition(before, { state });
+    return edit((rows) => {
+      const mine = rows.filter((row) => owns(entry, row));
+      if (mine.length !== fresh.length || !mine.every(active))
+        return rows.filter((row) => !mine.includes(row)).concat(fresh);
+      if (!running && mine.some((row) => row.state === "registering"))
+        return rows.filter((row) => !mine.includes(row)).concat(mine.map(again));
+      return rows.map((row) => (mine.includes(row) ? again(row) : row));
+    });
+  };
+
   const observed = (entry: Entry, decisions: Decision[]) =>
     update(entry, ({ index }) => ({ state: "settling", observed: decisions[index].kind }));
 
@@ -256,7 +279,7 @@ export function ledger(file: string, ctx: Plugin.Context, changed: Effect.Effect
 
   const concluded = (entry: Entry, result: Change) =>
     update(entry, (row) => (row.local ? result : outcome(entry.delivered ? row.observed : undefined)));
-  return { load, register, update, observed, delivered, concluded, list };
+  return { load, register, restore, update, observed, delivered, concluded, list };
 }
 
 const ancestry = `

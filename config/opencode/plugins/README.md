@@ -419,6 +419,33 @@ The server finishes every wait before its last check of the offer, then claims i
 An approval covers that exact effect once; changes need a fresh offer, and the plugin runs no remote action.
 For an approved push, the note also gives the [one command to run](#approved-pushes).
 
+### Cards after a restart
+
+Before a card can open, the server saves the offer in plugin KV `offer/<sessionID>`.
+It removes that record when the offer ends, and never saves an answer or approval in it.
+
+After a restart, crash or `/reload`, an unanswered card comes back once with the same content.
+It gets a new form ID, because Ganglia ignores an ID it has already seen answered.
+Some folder must load first; that folder's plugin then loads the others with saved offers.
+If the restart cut off the turn, the card opens when the resumed turn ends.
+
+The saved copy is only compared, never run.
+The server repeats the offer checks, and the card returns only if all of these still hold:
+
+- The session's stored call has the same input and is still the turn's last tool.
+- The push commands, including the commit a force push replaces, and the local base are the same.
+- The session has no newer input. A notice that the restart cancelled a background job doesn't count.
+
+If the server stops after he answers but before the note is in the session, nothing runs and the card comes back unanswered.
+
+When a card can't come back, or its base moves while it waits, one note tells the session that it is gone and nothing ran, and wakes it to offer again if still wanted.
+Newer input ends the offer without a note, and so does closing, archiving or parking the session.
+
+Queued local landings keep their order across a restart.
+[Mail](#mail) and the [Ask check](#question) leave the session alone until its card is back.
+If nothing reopens a saved offer within two minutes, mail goes through and the offer loses its place in the queue; the next restart tries it again.
+An offer that another running server owns is left alone for as long as that server runs.
+
 ### Deploy and push bodies
 
 A new Deploy or Push request must use these headings in this order, with one blank line between sections:
@@ -504,6 +531,7 @@ One call at a time can use the approval:
 - An unused approval expires after 24 hours.
 
 Approvals live in the server's memory, so they survive a plugin reload but not a restart.
+Only an unanswered card [comes back](#cards-after-a-restart).
 Gemini's `run_command` can't use them because guard checks it in another process, so a Gemini Collab runs the command with `mcp_opencode_shell`.
 
 ## Compact

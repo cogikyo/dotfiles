@@ -40,6 +40,7 @@ export function decided(value: unknown): Settled {
 
 function published(note: Input): Settled {
   if (note.state === "rejected") return { state: "answered", detail: "incomplete" };
+  if (note.state === "withdrawn") return { state: "withdrawn", detail: "gone" };
   const decisions = array(note.decisions);
   if (note.state !== "answered" || !decisions.length || decisions.some((value) => !verdicts.has(String(value))))
     return { state: "unknown", detail: "unrecognized" };
