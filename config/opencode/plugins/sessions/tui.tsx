@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin/tui";
 import { TextAttributes, TextNodeRenderable, type BaseRenderable, type TextRenderable } from "@opentui/core";
-import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createRoot, createSignal, onCleanup, Show } from "solid-js";
 import { Rail } from "../question/sidebar.tsx";
 import { title as sidebarTitle } from "../retitle/title.ts";
 import { colors } from "../statusline/palette.ts";
@@ -10,6 +10,7 @@ import { detail } from "./park-detail.ts";
 import { park, ParkBar, unpark } from "./park-menu.tsx";
 import { Proposal } from "./park-proposal.tsx";
 import { parked, when } from "./park.ts";
+import { pending } from "./pending.ts";
 import { role, roleColors } from "./role.tsx";
 import { icon } from "./roles.ts";
 import { requestMarks, stopped, type Kind, type Picker } from "./rows.tsx";
@@ -203,9 +204,12 @@ export default Plugin.define({
     let shown: { kind: Kind } | undefined;
     let generation = 0;
     const route = () => JSON.stringify(context.ui.router.current());
+    const list = source(context);
+    const [waiting, dispose] = createRoot((dispose) => [pending(context, list.load()), dispose] as const);
     const picker: Picker = {
       context,
-      source: source(context),
+      source: list,
+      pending: waiting,
       claim() {
         const mine = ++generation;
         const at = route();
@@ -281,6 +285,10 @@ export default Plugin.define({
       ],
     }));
 
-    return picker.source.watch();
+    const stop = list.watch();
+    return () => {
+      stop();
+      dispose();
+    };
   },
 });

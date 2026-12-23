@@ -1974,6 +1974,7 @@ A filtered row leads with the matching decision, even when another would lead.
 Search also matches decision words, such as publish, push or review.
 
 Open sorts Waiting in the table's order, then sessions without a decision.
+Each TUI tracks these requests from startup, so Open lists Waiting at once, then rechecks it with the server.
 Recent puts permissions first, then other requests and the remaining sessions.
 Search matches the group name and the detail line, so "parked usage" or "stale" filters.
 

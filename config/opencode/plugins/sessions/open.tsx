@@ -8,7 +8,7 @@ import { flows, reviews } from "./flows.ts";
 import { browse, links } from "./links.ts";
 import { detail } from "./park-detail.ts";
 import { glyph, parked, tone } from "./park.ts";
-import { kinds, lead, pending, tally, total, watchLedger, type Kind as Decision } from "./pending.ts";
+import { kinds, lead, tally, total, watchLedger, type Kind as Decision } from "./pending.ts";
 import { eligible } from "./roles.ts";
 import {
   idle,
@@ -51,10 +51,8 @@ function seat(desk: Desks): Rank {
   };
 }
 
-function seats(context: Context, fallback: Rank, loading: Promise<void>, directories: () => string[]) {
+function seats(context: Context, fallback: Rank, directories: () => string[]) {
   const [desk, setDesk] = createSignal(last);
-  const [ready, setReady] = createSignal(false);
-  void loading.finally(() => setReady(true));
   let done = false;
   onCleanup(() => {
     done = true;
@@ -88,7 +86,7 @@ function seats(context: Context, fallback: Rank, loading: Promise<void>, directo
     }
   };
   createEffect(() => {
-    if (!ready() || done) return;
+    if (done) return;
     const fresh = [...new Set(directories())].filter((directory) => !asked.has(directory));
     if (!fresh.length) return;
     fresh.forEach((directory) => asked.add(directory));
@@ -226,11 +224,12 @@ export async function open(picker: Picker, kind: Kind) {
     const all = () => sessions(context, source.loaded());
     const find = (sessionID: string) => all().find((session) => session.id === sessionID);
     const loading = source.load();
-    const requests = watch(context, source.loaded, here ? undefined : pending(context, loading));
+    if (!here) picker.pending.refresh();
+    const requests = watch(context, source.loaded, here ? undefined : picker.pending.roots);
     const ledger = here && watchLedger(context, loading);
     const needs = (id: string) => {
       const found = requests(id);
-      const count = ledger?.().get(id);
+      const count = ledger?.counts().get(id);
       return count ? tally(found, "question", [], count) : found;
     };
     const mailed = inbox(context);
@@ -246,7 +245,7 @@ export async function open(picker: Picker, kind: Kind) {
     onCleanup(() => context.renderer.off("resize", resize));
     const seated = here
       ? undefined
-      : seats(context, fallback, loading, () => live().map((session) => session.location.directory));
+      : seats(context, fallback, () => live().map((session) => session.location.directory));
     const rank = seated?.rank ?? (() => fallback);
     const limits = limited(context, () => live().map((session) => session.id));
     const marker = flows(context, () => live().map((session) => session.id));

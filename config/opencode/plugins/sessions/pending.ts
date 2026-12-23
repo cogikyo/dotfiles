@@ -125,8 +125,11 @@ function settleScan(scan: Scan, sessionID: string) {
 export function watchLedger({ client, data }: Context, loading: Promise<void>) {
   const [counts, setCounts] = createSignal(new Map<string, number>());
   let controller: AbortController | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
   const load = async (): Promise<void> => {
+    clearTimeout(timer);
+    timer = undefined;
     controller?.abort();
     const current = new AbortController();
     controller = current;
@@ -155,14 +158,17 @@ export function watchLedger({ client, data }: Context, loading: Promise<void>) {
   const offs = [
     data.on("server.connected", refresh),
     data.on("plugin.updated", refresh),
-    client.rpc(questionApi).events.on("changed", refresh),
+    data.on(`rpc.${questionApi.id}.changed`, () => {
+      timer ??= setTimeout(refresh, 300);
+    }),
   ];
   refresh();
   onCleanup(() => {
+    clearTimeout(timer);
     controller?.abort();
     offs.forEach((off) => off());
   });
-  return counts;
+  return { counts, refresh };
 }
 
 function combineRoots(
@@ -243,5 +249,11 @@ export function pending(context: Context, loading: Promise<void>) {
     scan?.controller.abort();
     offs.forEach((off) => off());
   });
-  return createMemo(() => combineRoots(requests(), ledger(), (id) => data.session.root(id)));
+  return {
+    roots: createMemo(() => combineRoots(requests(), ledger.counts(), (id) => data.session.root(id))),
+    refresh() {
+      void load();
+      ledger.refresh();
+    },
+  };
 }

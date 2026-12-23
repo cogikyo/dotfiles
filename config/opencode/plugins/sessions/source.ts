@@ -34,16 +34,18 @@ export function source(context: Context) {
       pending = undefined;
     }));
 
+  const rename = (sessionID: string, title: string) =>
+    setLoaded((list) => list.map((session) => (session.id === sessionID ? { ...session, title } : session)));
+
   return {
     loaded,
     load,
     drop,
-    rename(sessionID: string, title: string) {
-      setLoaded((list) => list.map((session) => (session.id === sessionID ? { ...session, title } : session)));
-    },
+    rename,
     watch() {
       const offs = [
         context.data.on("session.deleted", (event) => drop(event.data.sessionID)),
+        context.data.on("session.renamed", ({ data }) => rename(data.sessionID, data.title)),
         context.data.on("session.metadata.updated", ({ data }) =>
           setLoaded((list) =>
             list.map((session) => (session.id === data.sessionID ? { ...session, metadata: data.metadata } : session)),

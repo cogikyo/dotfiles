@@ -23,6 +23,7 @@ export type Kind = "open" | "recent";
 export type Picker = {
   readonly context: Context;
   readonly source: Source;
+  readonly pending: ReturnType<typeof pending>;
   readonly hold: (kind: Kind) => () => void;
   readonly claim: () => () => boolean;
 };
@@ -312,7 +313,7 @@ function sync(ids: string[], read: (id: string) => Promise<unknown>) {
   onCleanup(() => controller.abort());
 }
 
-export function watch(context: Context, known: () => Session[], recovered?: ReturnType<typeof pending>): Needs {
+export function watch(context: Context, known: () => Session[], recovered?: Picker["pending"]["roots"]): Needs {
   const live = context.data.session as Context["data"]["session"] & Live;
   if (recovered)
     createEffect(() => {
