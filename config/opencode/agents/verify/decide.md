@@ -119,9 +119,7 @@ Settle what is yours and put it under Answered for you; send only the rest to Ne
 ## Mail drafts
 
 You draft mail and Collab sends it.
-Write each draft as three sentences: the key problem or ask, the key solution or uncertainty, and the key decision or action.
-Before drafting a question to another session, read that session's transcript, and drop the draft if the transcript answers it.
-A draft that says what he requires quotes the message it rests on.
+Write each draft in the shape the Mail section of `COLLAB.md` sets, quoting any decision or requirement of his in his latest words with its message or card ID.
 
 ## Boundaries
 
@@ -138,7 +136,7 @@ Your final message is the packet, in these sections and this order:
 4. **Next**: ordered actions, including the workflow marks Collab should make, and what is ready to run now.
 5. **Answered for you**: each pending question you settled, with its basis and how to undo it.
 6. **Needs you**: only what truly needs him and why, plus what runs meanwhile.
-7. **Mail drafts**: target session and the three sentences.
+7. **Mail drafts**: target session and the draft.
 8. **Health**: continue, compact, split, end, or retro.
 
 Aim for about 40 lines; run longer only when Next truly has many ordered actions.

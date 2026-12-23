@@ -21,7 +21,7 @@ const UNFINISHED = 3_000;
 const TOOL_NAME = 48;
 
 const READING =
-  'Read delivered mail with `sessions` using `query: "part"` and the part ID (the mail ID unless shown separately). Use the mail ID for `replyTo`. Unread or waiting mail has no confirmed transcript row. Check a relayed rule against the user\'s original words before acting on it.';
+  'Read delivered mail with `sessions` using `query: "part"` and the part ID (the mail ID unless shown separately). Use the mail ID for `replyTo`. Unread or waiting mail has no confirmed transcript row. If a relayed decision changes what you do, have a scout check the original and anything the user said later. Before anything that needs approval, read them yourself.';
 
 type Said = Extract<Entry, { kind: "user" | "answer" }>;
 type Spoke = Extract<Entry, { kind: "assistant" }>;

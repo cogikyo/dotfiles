@@ -16,7 +16,7 @@ const description = [
   "Routine info waits for the next natural step, or about 10 minutes if the target is an idle, unparked Owner, PM or Maintainer. An ask, urgent mail or the first reply to a blocking ask can wake an eligible idle session once.",
   "Mail waits through open decisions and holds, but urgent mail does wake a session whose only open decision is its Workflow card. The card stays open. A receipt confirms storage only, not delivery, reading or approval.",
   "Use kind info for a handoff that needs no response and ask only when your work depends on the reply. Answer each ask with replyTo set to its mail ID. A follow-up to mail you sent is a new send without replyTo.",
-  "Before sending, check what the target already knows or has pending, and name what it must do or decide now. Send no mail that only acknowledges or confirms receipt. Settle a shared instruction once before fanning it out, and send it only to affected owners.",
+  "Say in one to three sentences what the target must do or what changed, and why. Quote any decision of Cullyn's in his latest exact words, with its message or card ID and anything he said later that changes it. If there's more to find out, end with a `Look into:` line naming exact commits, files or IDs. Send no mail that only acknowledges or confirms receipt. Settle a shared instruction once before fanning it out, and send it only to affected owners.",
   "Only open top-level sessions can send or receive mail. Close a session only after its final handoff.",
   "Subjects are one line of at most 80 characters. Bodies are at most 4000 characters.",
 ].join(" ");

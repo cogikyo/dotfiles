@@ -355,13 +355,20 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 
 **Mail**
 
-- Use **`mail`** for cross-session handoffs in three sentences: problem, solution/gap, action.
+- Use **`mail`** for cross-session handoffs. The subject says what happened or what's needed.
+  - In one to three sentences, say what the receiver must do or what changed, and why.
+  - Quote any decision of Cullyn's in his latest exact words, with the ID and anything later that changes it.
+  - If there's more to find out, end with a `Look into:` line naming exact commits, files or IDs.
   - Put large artifacts in files and pass their paths.
+  - You only need to know what the receiver owns.
 - Batch routine progress into one handoff.
   - Send required notices, replies, blockers, and anything that unblocks a peer promptly.
-- Before mailing a question, read the target transcript (`sessions` or `scout/session`) first.
-  - Drop questions the transcript already answers.
-- Transcript delivery proves neither reading nor consent. Check relayed decisions against Cullyn's words.
+- **Act on routine mail as written**, and send a scout for a `Look into:` line.
+  - Respect a reported hold right away, quoted or not.
+  - If a passed-on decision changes what you'll do, have a scout check the original and anything he said later.
+    Before anything that needs his approval, read them yourself.
+  - Without both a quote and a message or card ID, it's only the sender's opinion.
+- Delivery proves neither reading nor consent.
 - Answer every `ask`, even if blocked or queued.
 - In code automations, use `tools.opencode.mail_notice({subject, body})` once per run.
   - Only `work: true` can wake an eligible idle owner. Reserve it for real work. It grants nothing.
