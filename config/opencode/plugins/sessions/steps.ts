@@ -4,8 +4,9 @@ import { closeSync, mkdirSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { opened } from "../mail/store.ts";
+import { changes, columns, unfinished, type Changes, type Live } from "./changes.ts";
 import { syncGrok } from "./grok.ts";
-import type { Link } from "./query.ts";
+import { below, conceal } from "./query.ts";
 import { ProviderID, type Tokens } from "./rpc.ts";
 
 export const stepsFile = path.join(
@@ -14,21 +15,19 @@ export const stepsFile = path.join(
   "steps.db",
 );
 
-const version = 2;
+const version = 3;
 const hour = 3_600_000;
 const day = 24 * hour;
 const budget = 4_000;
 const sweep = 2_000;
-const unfinished = -1;
+const backlog = 100_000;
+const chunk = 10_000;
+const batch = 100;
 
-export type Session = Link & {
-  created: number;
-  updated: number;
-  archived: number | null;
-  closed: unknown;
-  seq: number | null;
-};
+type Listing = Live & { archived: number | null; closed: unknown };
+export type Session = Listing & { hidden: boolean };
 
+type Coverage = "reported" | "deferred" | "recovered" | "unreported";
 export type Row = Tokens & {
   source: "opencode" | "grok";
   session: string;
@@ -41,14 +40,14 @@ export type Row = Tokens & {
   provider: string;
   model: string | null;
   cost_usd: number;
-  coverage: ReturnType<typeof coverage>;
+  coverage: Coverage;
   recovered_output: number;
   recovered_reasoning: number;
   recovered_cache_read: number;
 };
 
 type Listed = { id: string; position: number; updated: number; tool: number | null };
-type Cursor = { id: string; seq: number | null; updated: number; checked: number };
+type Known = Listed & { removed: string | null };
 type Counts = { input?: unknown; output?: unknown; reasoning?: unknown; cache?: { read?: unknown; write?: unknown } };
 type Data = {
   model?: { providerID?: unknown; id?: unknown };
@@ -59,30 +58,6 @@ type Data = {
   time?: { streamed?: unknown; completed?: unknown };
   content?: { type?: string; time?: { created?: unknown } }[];
 };
-
-const columns = [
-  "source",
-  "session",
-  "updated",
-  "created",
-  "completed",
-  "streamed",
-  "tool",
-  "inline_tool",
-  "provider",
-  "model",
-  "input_tokens",
-  "output_tokens",
-  "reasoning_tokens",
-  "cache_read_tokens",
-  "cache_write_tokens",
-  "cost_usd",
-  "coverage",
-  "recovered_output",
-  "recovered_reasoning",
-  "recovered_cache_read",
-] as const satisfies (keyof Row)[];
-const stored = ["id", "position", ...columns];
 
 const late = `completed >= created + ${hour}`;
 
@@ -105,7 +80,7 @@ const schema = `
 export class StepTableError extends Error {}
 export class Building extends StepTableError {}
 
-function upgrade(table: Database) {
+function upgrade(source: Database, table: Database, live: Live[]) {
   const { user_version: previous } = table.query<{ user_version: number }, []>("PRAGMA user_version").get()!;
   if (previous === version) return;
   if (previous > version)
@@ -115,10 +90,68 @@ function upgrade(table: Database) {
     table.run(`
     ALTER TABLE steps ADD COLUMN source TEXT NOT NULL DEFAULT 'opencode';
     CREATE TABLE grok_files (session TEXT PRIMARY KEY, stamp TEXT NOT NULL) WITHOUT ROWID;
+    PRAGMA user_version = 2;`);
+  addNumbers(source, table, live);
+}
+
+function addNumbers(source: Database, table: Database, live: Live[]) {
+  table.run(`
+    ALTER TABLE steps ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE steps ADD COLUMN removed TEXT;
+    ALTER TABLE steps ADD COLUMN stale INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE sessions ADD COLUMN parent TEXT;
+    ALTER TABLE sessions ADD COLUMN fork TEXT;
+    ALTER TABLE sessions ADD COLUMN since INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE sessions ADD COLUMN flagged INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE sessions ADD COLUMN gone INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE sessions ADD COLUMN hidden INTEGER;
+    ALTER TABLE sessions ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE sessions ADD COLUMN first INTEGER;
+    CREATE TABLE meta (epoch TEXT NOT NULL, rev INTEGER NOT NULL, behind INTEGER NOT NULL, orphans INTEGER NOT NULL);`);
+
+  const ids = new Set(live.map(({ id }) => id));
+  const list = JSON.stringify(Array.from(ids));
+  const other = "NOT IN (SELECT value FROM json_each(?1))";
+  table.query(`DELETE FROM steps WHERE source = 'opencode' AND session ${other}`).run(list);
+  table.query(`DELETE FROM sessions WHERE id ${other}`).run(list);
+
+  const largest = Number.MAX_SAFE_INTEGER;
+  const odd = (name: string) => `(typeof(${name}) = 'real' OR ${name} NOT BETWEEN -${largest} AND ${largest}) IS TRUE`;
+  const times = ["tool", "inline_tool"];
+  const counts = columns.filter((name) => name.endsWith("_tokens") || name.startsWith("recovered_"));
+  const fixes = [
+    ...times.map((name) => `${name} = iif(${odd(name)}, -1, ${name})`),
+    ...counts.map(
+      (name) => `${name} = iif(round(${name}) BETWEEN 0 AND ${largest}, CAST(round(${name}) AS INTEGER), 0)`,
+    ),
+  ];
+  table.run(`
+    DELETE FROM steps WHERE created <= 0 OR ${odd("created")};
+    UPDATE steps SET ${fixes.join()} WHERE ${[...times, ...counts].map(odd).join(" OR ")};
     UPDATE steps SET coverage = 'unreported' WHERE provider = 'cursor' AND completed IS NOT NULL
       AND input_tokens = 0 AND output_tokens = 0 AND reasoning_tokens = 0
-      AND cache_read_tokens = 0 AND cache_write_tokens = 0;
-    PRAGMA user_version = 2;`);
+      AND cache_read_tokens = 0 AND cache_write_tokens = 0;`);
+
+  const owner = source.query<{ session: string }, [string]>(
+    "SELECT session_id AS session FROM session_message WHERE id = ?1",
+  );
+  const twice = table.query<{ id: string }, []>("SELECT id FROM steps GROUP BY id HAVING count(*) > 1");
+  const stale = table.query("DELETE FROM steps WHERE id = ?1 AND session IS NOT ?2");
+  for (const { id } of twice.all()) stale.run(id, owner.get(id)?.session ?? null);
+  table.run(`
+    CREATE UNIQUE INDEX steps_id ON steps (id);
+    CREATE INDEX steps_rev ON steps (rev);
+    CREATE INDEX steps_stale ON steps (id) WHERE stale AND removed IS NULL AND source = 'opencode';`);
+
+  const lost = new Set<string>();
+  for (const { parent, fork } of live) for (const id of [parent, fork]) if (id !== null && !ids.has(id)) lost.add(id);
+  const doubt = table.query(
+    "INSERT INTO sessions (id, updated, checked, flagged, gone, hidden) VALUES (?1, 0, 0, 1, 1, 1)",
+  );
+  for (const id of lost) doubt.run(id);
+  const orphans = below(live, lost).difference(lost).difference(conceal(live)).size;
+  table.query("INSERT INTO meta VALUES (?1, 0, 0, ?2)").run(crypto.randomUUID(), orphans);
+  table.run("PRAGMA user_version = 3");
 }
 
 const links = `
@@ -137,15 +170,17 @@ const amount = (value: unknown) => (typeof value === "number" && Number.isFinite
 
 const whole = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) ? value : null);
 
+const count = (value: unknown) => whole(Math.round(amount(value))) ?? 0;
+
 export const native = (provider: string) => provider === "agy" || provider === "gemini";
 
 function reported(provider: unknown, usage: Counts) {
   const counts = [usage.input, usage.output, usage.reasoning, usage.cache?.read, usage.cache?.write];
-  if (provider === "cursor") return counts.some(amount);
+  if (provider === "cursor") return counts.some(count);
   return counts.some((v) => typeof v === "number" && Number.isFinite(v) && v >= 0);
 }
 
-function coverage(data: Data, usage: Counts, own: boolean) {
+function coverage(data: Data, usage: Counts, own: boolean): Coverage {
   if (reported(data.model?.providerID, usage)) return "reported";
   if (own && data.finish === "tool-calls") return "deferred";
   if (data.time && !data.time.completed && !data.finish) return "deferred";
@@ -158,18 +193,18 @@ function inlineTool(content: Data["content"]) {
   let first: number | null = null;
   for (const { type, time } of content ?? []) {
     if (type !== "tool") continue;
-    const created = typeof time?.created === "number" ? time.created : -1;
+    const created = whole(time?.created) ?? -1;
     first = Math.min(first ?? created, created);
   }
   return first;
 }
 
 const tokens = ({ input, output, reasoning, cache }: Counts): Tokens => ({
-  input_tokens: amount(input),
-  output_tokens: amount(output),
-  reasoning_tokens: amount(reasoning),
-  cache_read_tokens: amount(cache?.read),
-  cache_write_tokens: amount(cache?.write),
+  input_tokens: count(input),
+  output_tokens: count(output),
+  reasoning_tokens: count(reasoning),
+  cache_read_tokens: count(cache?.read),
+  cache_write_tokens: count(cache?.write),
 });
 
 function parse(text: string) {
@@ -208,31 +243,30 @@ function connect(file: string) {
   return table;
 }
 
-function writer(source: Database, table: Database, deadline: number) {
+function reader({ source, table, deadline }: Run, { put, revert }: Changes) {
   const message = source.query<{ created: number; data: string }, [number]>(
     "SELECT time_created AS created, data FROM session_message WHERE rowid = ?1",
   );
   const byID = source.query<Listed, [string, boolean, string]>(listed("id = ?1 AND session_id = ?3"));
   const bySession = source.query<Listed, [string, boolean]>(listed("session_id = ?1"));
-  const known = table.query<Listed, [string]>(
-    "SELECT id, position, updated, tool FROM steps WHERE source = 'opencode' AND session = ?1",
+  const known = table.query<Known, [string]>(
+    "SELECT id, position, updated, tool, removed FROM steps WHERE source = 'opencode' AND session = ?1",
   );
-  const remove = table.query("DELETE FROM steps WHERE source = 'opencode' AND session = ?1 AND id = ?2");
-  const insert = table.query(
-    `INSERT OR REPLACE INTO steps (${stored.join()}) VALUES (${stored.map((name) => `$${name}`).join()})`,
-  );
-  function replace(session: string, step: Listed) {
-    remove.run(session, step.id);
+  function read(session: string, step: Listed) {
     const { created, data } = message.get(step.position)!;
     const parsed = parse(data);
-    if (parsed) insert.run({ ...step, ...parsed, source: "opencode", session, created });
-    return parsed !== undefined;
+    if (parsed && created > 0 && whole(created) !== null) {
+      const tool = step.tool === null ? null : (whole(step.tool) ?? -1);
+      return put({ ...step, ...parsed, source: "opencode", session, created, tool });
+    }
+    revert(step.id);
+    return false;
   }
   return {
     refresh: (session: string, id: string, root: boolean) => {
       const step = byID.get(id, root, session);
-      if (step) replace(session, step);
-      else remove.run(session, id);
+      if (step) read(session, step);
+      else revert(id);
     },
     compare: (session: string, root: boolean) => {
       const old = new Map(known.all(session).map((step) => [step.id, step]));
@@ -241,66 +275,83 @@ function writer(source: Database, table: Database, deadline: number) {
       for (const step of steps) {
         const had = old.get(step.id);
         old.delete(step.id);
-        if (had?.updated === step.updated && had.position === step.position && had.tool === step.tool) continue;
+        if (
+          had?.removed === null &&
+          had.updated === step.updated &&
+          had.position === step.position &&
+          had.tool === step.tool
+        )
+          continue;
         if (progress && performance.now() > deadline) return;
-        progress = replace(session, step) || progress;
+        progress = read(session, step) || progress;
       }
-      for (const id of old.keys()) remove.run(session, id);
+      for (const id of old.keys()) revert(id);
       return steps.length;
     },
   };
 }
 
-type Run = { source: Database; table: Database; sessions: Session[]; now: number; deadline: number };
+type Run = { source: Database; table: Database; live: Live[]; now: number; deadline: number };
 
-function update({ source, table, sessions, now, deadline }: Run) {
-  const { refresh, compare } = writer(source, table, deadline);
-  const roots = new Set(sessions.filter(({ parent }) => parent === null).map(({ id }) => id));
-  const open = table.query<{ id: string; session: string }, []>(
-    "SELECT id, session FROM steps WHERE source = 'opencode' AND completed IS NULL",
-  );
-  for (const { id, session } of open.all()) refresh(session, id, roots.has(session));
+function update(run: Run, book: Changes) {
+  const { table, live, now, deadline } = run;
+  const { sessions, vanished } = book;
+  const { refresh, compare } = reader(run, book);
+  const expired = () => performance.now() > deadline;
+  const roots = new Map(live.map(({ id, parent }) => [id, parent === null]));
 
-  const cursors = new Map(
-    table
-      .query<Cursor, []>("SELECT id, seq, updated, checked FROM sessions")
-      .all()
-      .map((cursor) => [cursor.id, cursor]),
-  );
-  const checked = ({ id }: Session) => cursors.get(id)?.checked ?? 0;
-  const waiting = sessions.toSorted((a, b) => checked(a) - checked(b));
-  const changed: Session[] = [];
-  const overdue: Session[] = [];
-  for (const session of waiting) {
-    const cursor = cursors.get(session.id);
-    cursors.delete(session.id);
-    if (cursor?.seq !== session.seq || cursor.updated !== session.updated) changed.push(session);
-    else if (now - cursor.checked > day) overdue.push(session);
-  }
-  for (const id of cursors.keys()) {
-    table.query("DELETE FROM steps WHERE source = 'opencode' AND session = ?1").run(id);
-    table.query("DELETE FROM sessions WHERE id = ?1").run(id);
+  function reread(where: string, limit: number) {
+    const steps = table
+      .query<{ id: string; session: string }, [number]>(
+        `SELECT id, session FROM steps WHERE source = 'opencode' AND removed IS NULL AND ${where} LIMIT ?1`,
+      )
+      .all(limit)
+      .filter(({ session }) => roots.has(session));
+    for (const { id, session } of steps) refresh(session, id, roots.get(session)!);
+    return steps.length;
   }
 
-  const save = table.query("INSERT OR REPLACE INTO sessions (id, seq, updated, checked) VALUES (?1, ?2, ?3, ?4)");
-  function check({ id, seq, updated }: Session) {
-    const steps = compare(id, roots.has(id));
-    save.run(id, steps === undefined ? unfinished : seq, updated, now);
+  function check({ id, seq, updated }: Live) {
+    const steps = compare(id, roots.get(id)!);
+    book.save(Object.assign(sessions.get(id)!, { seq: steps === undefined ? unfinished : seq, updated, checked: now }));
     return steps;
   }
+
+  const checked = ({ id }: Live) => sessions.get(id)!.checked;
+  const waiting = live.toSorted((a, b) => checked(a) - checked(b));
+
+  function daily() {
+    for (let room = backlog; room > 0 && !expired(); room -= chunk) if (book.backfill(chunk) < chunk) break;
+    let room = sweep;
+    while (room > 0 && !expired()) {
+      const steps = reread("stale", batch);
+      if (!steps) break;
+      room -= steps;
+    }
+    for (const session of waiting.filter((entry) => now - checked(entry) > day)) {
+      if (room <= 0 || expired()) break;
+      const steps = check(session);
+      if (steps === undefined) return 1;
+      room -= steps;
+    }
+    return 0;
+  }
+
+  while (vanished.length) {
+    book.remove(vanished.pop()!);
+    if (expired()) break;
+  }
+  reread("completed IS NULL", -1);
+  const changed = waiting.filter(({ id, seq, updated }) => {
+    const seen = sessions.get(id)!;
+    return seen.seq !== seq || seen.updated !== updated;
+  });
   let left = changed.length;
   for (const session of changed) {
     if (check(session) !== undefined) left--;
-    if (performance.now() > deadline) return left;
+    if (expired()) return left;
   }
-  let room = sweep;
-  for (const session of overdue) {
-    if (room <= 0 || performance.now() > deadline) break;
-    const steps = check(session);
-    if (steps === undefined) return 1;
-    room -= steps;
-  }
-  return 0;
+  return daily();
 }
 
 type Read<T> = (source: Database, table: Database, sessions: Session[]) => T;
@@ -308,21 +359,26 @@ type Read<T> = (source: Database, table: Database, sessions: Session[]) => T;
 export function current<T>(file: string, steps: string, now: number, read: Read<T>): T {
   const deadline = performance.now() + budget;
   const table = connect(steps);
-  const run = table.transaction(() => {
-    upgrade(table);
-    syncGrok(table);
-    return opened(file, (source) => {
+  const run = table.transaction(() =>
+    opened(file, (source) => {
       source.run("BEGIN");
       try {
-        const sessions = source.query<Session, []>(links).all();
-        const left = update({ source, table, sessions, now, deadline });
-        if (left) return new Building(`step table still building: ${left} of ${sessions.length} sessions left`);
+        const live = source.query<Listing, []>(links).all();
+        upgrade(source, table, live);
+        const book = changes(table, live);
+        syncGrok(table, book);
+        const left = update({ source, table, live, now, deadline }, book);
+        book.close(left + book.vanished.length);
+        if (left) return new Building(`step table still building: ${left} of ${live.length} sessions left`);
+        const sessions = live.map((session) =>
+          Object.assign(session, { hidden: book.sessions.get(session.id)!.hidden === 1 }),
+        );
         return { value: read(source, table, sessions) };
       } finally {
         source.run("ROLLBACK");
       }
-    });
-  });
+    }),
+  );
   try {
     const result = run.immediate();
     if (result instanceof Building) throw result;
@@ -335,7 +391,8 @@ export function current<T>(file: string, steps: string, now: number, read: Read<
 export const started = (table: Database, from: number, to: number) =>
   table
     .query<Row, [number, number]>(
-      `SELECT ${columns.join()} FROM steps WHERE created >= ?1 AND created < ?2 ORDER BY created, position`,
+      `SELECT ${columns.join()} FROM steps
+       WHERE created >= ?1 AND created < ?2 AND removed IS NULL ORDER BY created, position`,
     )
     .iterate(from, to);
 
@@ -343,7 +400,7 @@ export function* overlapping(table: Database, from: number, to: number) {
   yield* table
     .query<Row, [number, number]>(
       `SELECT ${columns.join()} FROM steps INDEXED BY steps_open
-       WHERE completed > ?1 AND ${late} AND created < ?2 ORDER BY created, position`,
+       WHERE completed > ?1 AND ${late} AND created < ?2 AND removed IS NULL ORDER BY created, position`,
     )
     .iterate(from, from - hour);
   yield* started(table, from - hour, to);

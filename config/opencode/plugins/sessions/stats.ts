@@ -1,7 +1,6 @@
 import { Option, Schema, type Types } from "effect";
 import { fileURLToPath } from "node:url";
 import { pricing } from "./pricing.ts";
-import { conceal } from "./query.ts";
 import { busiest, ProviderStats, type Tokens } from "./rpc.ts";
 import { current, started, stepsFile, type Row, type Session } from "./steps.ts";
 import { tag } from "./tags.ts";
@@ -21,10 +20,9 @@ type Tally = Hour & { steps: number; sessions: Set<string>; subagents: Set<strin
 
 export function inventory(sessions: Session[]) {
   const roots = { open: 0, closed: 0 };
-  const hidden = conceal(sessions);
   const known = new Map<string, Session>();
   for (const session of sessions) {
-    if (hidden.has(session.id)) continue;
+    if (session.hidden) continue;
     known.set(session.id, session);
     if (session.parent !== null || session.archived !== null) continue;
     const state = tag(session.title ?? undefined)?.state;

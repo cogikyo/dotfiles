@@ -373,17 +373,23 @@ function list(values: Iterable<string>) {
 
 export type Link = { id: string; parent: string | null; fork: string | null; title: string | null };
 
-export function conceal(sessions: readonly Link[]) {
-  const hidden = new Set(
-    sessions.filter((session) => tag(session.title ?? undefined)?.flags.includes("refusals")).map(({ id }) => id),
-  );
+export const flagged = (link: Link) => !!tag(link.title ?? undefined)?.flags.includes("refusals");
+
+export function below(links: readonly Pick<Link, "id" | "parent" | "fork">[], roots: Iterable<string>) {
+  const found = new Set(roots);
   const children = Map.groupBy(
-    sessions.flatMap((session) => [session.parent, session.fork].map((source) => ({ source, id: session.id }))),
+    links.flatMap(({ id, parent, fork }) => [parent, fork].map((source) => ({ source, id }))),
     (edge) => edge.source,
   );
-  for (const id of hidden) for (const child of children.get(id) ?? []) hidden.add(child.id);
-  return hidden;
+  for (const id of found) for (const child of children.get(id) ?? []) found.add(child.id);
+  return found;
 }
+
+export const conceal = (sessions: readonly Link[]) =>
+  below(
+    sessions,
+    sessions.filter(flagged).map(({ id }) => id),
+  );
 
 function visibility(db: Database, table: string, hidden: Set<string>) {
   const column = filters[table];

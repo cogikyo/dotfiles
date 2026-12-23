@@ -3,6 +3,7 @@ import { Schema } from "effect";
 import { lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import type { Changes } from "./changes.ts";
 
 const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Turn = Schema.Struct({
@@ -27,7 +28,7 @@ function changed(file: string, previous?: string) {
     const { turns } = decode(readFileSync(file, "utf8"));
     const seen = new Set<number>();
     for (const t of turns) {
-      if (seen.has(t.turnNumber) || !Number.isFinite(Date.parse(t.endedAt))) return;
+      if (seen.has(t.turnNumber) || !(Date.parse(t.endedAt) > 0)) return;
       seen.add(t.turnNumber);
       if (t.inputTokens + t.outputTokens !== t.totalTokens) return;
       if (t.cachedReadTokens + t.cacheCreationTokens > t.inputTokens || t.reasoningTokens > t.outputTokens) return;
@@ -39,7 +40,7 @@ function changed(file: string, previous?: string) {
   }
 }
 
-export function syncGrok(table: Database) {
+export function syncGrok(table: Database, { put, revert }: Changes) {
   let files: string[];
   try {
     const usage = new Bun.Glob(".grok/sessions/*/*/usage.json");
@@ -49,32 +50,42 @@ export function syncGrok(table: Database) {
   }
   const known = table.query<{ stamp: string }, [string]>("SELECT stamp FROM grok_files WHERE session = ?1");
   const save = table.query("INSERT OR REPLACE INTO grok_files (session, stamp) VALUES (?1, ?2)");
-  const remove = table.query("DELETE FROM steps WHERE source = 'grok' AND session = ?1");
-  const insert = table.query(`
-    INSERT INTO steps (source, session, id, position, created, updated, completed, provider, model,
-      input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd,
-      coverage, recovered_output, recovered_reasoning, recovered_cache_read)
-    VALUES ('grok', $session, $id, $turn, $ended, $ended, $ended, 'xai', 'grok-4.7',
-      $input, $output, $reasoning, $read, $write, $cost, 'reported', 0, 0, 0)`);
+  const held = table.query<{ id: string }, [string]>("SELECT id FROM steps WHERE source = 'grok' AND session = ?1");
   for (const file of files) {
     const session = path.basename(path.dirname(file));
     const usage = changed(file, known.get(session)?.stamp);
     if (!usage) continue;
-    remove.run(session);
+    const lost = new Set(held.all(session).map(({ id }) => id));
     for (const t of usage.turns) {
-      insert.run({
+      const id = `grok:${session}:${t.turnNumber}`;
+      const ended = Date.parse(t.endedAt);
+      lost.delete(id);
+      put({
+        source: "grok",
         session,
-        id: `grok:${session}:${t.turnNumber}`,
-        turn: t.turnNumber,
-        ended: Date.parse(t.endedAt),
-        input: t.inputTokens - t.cachedReadTokens - t.cacheCreationTokens,
-        output: t.outputTokens - t.reasoningTokens,
-        reasoning: t.reasoningTokens,
-        read: t.cachedReadTokens,
-        write: t.cacheCreationTokens,
-        cost: (t.costUsdTicks ?? 0) / 1e10,
+        id,
+        position: t.turnNumber,
+        created: ended,
+        updated: ended,
+        completed: ended,
+        streamed: null,
+        tool: null,
+        inline_tool: null,
+        provider: "xai",
+        model: "grok-4.7",
+        input_tokens: t.inputTokens - t.cachedReadTokens - t.cacheCreationTokens,
+        output_tokens: t.outputTokens - t.reasoningTokens,
+        reasoning_tokens: t.reasoningTokens,
+        cache_read_tokens: t.cachedReadTokens,
+        cache_write_tokens: t.cacheCreationTokens,
+        cost_usd: (t.costUsdTicks ?? 0) / 1e10,
+        coverage: "reported",
+        recovered_output: 0,
+        recovered_reasoning: 0,
+        recovered_cache_read: 0,
       });
     }
+    for (const id of lost) revert(id);
     save.run(session, usage.stamp);
   }
 }

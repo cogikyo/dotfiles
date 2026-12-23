@@ -1584,10 +1584,16 @@ It refuses an unknown session with `missing`, and one hidden by `REFUSALS` or wi
 `providerStats` and `dashboard` read IDs, times, models, token counts and cost from it, with no titles, directories or message text.
 The `source` column tells `opencode` steps from `grok` turns.
 
+> [!CAUTION] Don't delete `steps.db`
+>
+> - It holds the only copy of undone and deleted steps, and of Grok turns whose files are gone.
+> - It remembers which deleted sessions were hidden, so their children and forks stay hidden.
+> - Its change numbers start over in a new file, and a copy that followed the old one refuses the new one.
+
 Every run takes the write lock and checks `~/.grok/sessions/*/*/usage.json`.
-`sessions/grok.ts` reads only changed files and replaces the turns for each Grok session after the whole file passes validation.
+`sessions/grok.ts` reads only changed files and updates a Grok session's turns after the whole file passes validation.
+A turn the new file lacks is marked `reverted`.
 Missing or malformed files leave stored turns intact.
-Deleting `steps.db` loses any turns whose files are gone.
 
 Grok turns add tokens and the CLI's dollar cost to `xai/grok-4.7` at `endedAt`.
 They don't add sessions, subagents, steps or work time.
@@ -1597,24 +1603,47 @@ The run then updates OpenCode steps and answers from one read-only snapshot of t
 
 - **Changed sessions** are those whose event `seq` or `time_updated` moved.
   - Their steps are compared by ID and `time_updated`, and a root's first tool times are read again.
-- **Vanished sessions** lose only their OpenCode rows.
+- **Vanished sessions** keep their rows, marked `deleted`.
 - **Unfinished steps** are read again on every run.
 - **Every session** is compared again once a day, a couple of thousand steps per run.
   - Sessions still due when a run stops wait for the next one, and the run still answers.
 
-Hidden sessions, forks and prices are worked out when the table is read, so a later `REFUSALS` flag or price change also applies to old steps.
+Forks and prices are worked out when the table is read, so a price change also applies to old steps.
+Hidden sessions are worked out on every run over every session the table has seen, so a later `REFUSALS` flag also applies to old steps.
 Cursor steps with all zero token counts are `unreported` once finished and `deferred` while unfinished.
+
+Token counts and times are stored as safe integers, because one other value stops a reader that expects whole numbers.
+
+- A **count** is rounded, and one past the largest safe integer becomes 0.
+- A **tool time** that isn't a safe integer becomes -1, which means the start is unknown.
+- A **stream or finish time** that isn't a safe integer is stored as missing.
+- A step whose **creation time** isn't a safe integer above 0 is left out, like one that doesn't parse.
 
 A run stops updating after 4 seconds and saves what it has, even partway through a session.
 If changed sessions are still left, or the daily check stopped partway through one, it fails with `step table still building` instead of returning partial numbers.
 The next run continues with the sessions that have waited longest.
 A build from scratch takes about eight runs.
 
+#### Change numbers
+
+`sessions/changes.ts` gives every change to a row the next number, so a reader can copy the table by asking for rows whose `rev` is past the last one it has.
+
+- **A step** is one row per ID and is never deleted.
+  - An undone step, or one that no longer parses, keeps its last values with `removed = 'reverted'`.
+  - A step whose session is gone gets `removed = 'deleted'`.
+  - A rewrite with the same values keeps its `rev`, and `rev` 0 means not numbered yet.
+- **A session** row stays after the session is deleted.
+  - It gets a `rev` when it becomes hidden, but none if it was hidden when first seen.
+  - `first` is the first number given to a step of it that may be copied.
+- **`meta`** holds the file's random `epoch`, the last `rev` given out, and `behind`, the work the last run left over.
+  - `orphans` counts the live sessions the upgrade hid because their parent or fork source was already gone.
+
 > [!IMPORTANT] Add a migration when a change alters what a row holds
 >
-> Raise `version` in `steps.ts` and upgrade stored rows in the same transaction.
-> Version 2 keeps version 1 rows and corrects Cursor coverage in place.
-> The plugin refuses newer versions without changing the file.
+> - Raise `version` in `steps.ts` and upgrade stored rows in the same transaction, without dropping any.
+> - To parse old steps again, set `stale = 1` on their rows; runs work through them without holding back an answer.
+>   - Limit that update to `source = 'opencode'`, because nothing parses Grok rows again.
+> - The plugin refuses newer versions without changing the file.
 
 ### Default model
 
