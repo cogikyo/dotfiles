@@ -230,7 +230,7 @@ export async function release(
   if (wake.request && roots.has(wake.on) && reachable(await ctx.session.get({ sessionID: wake.on }))) {
     if (caller.id !== wake.on)
       throw new Error(
-        "session_park: wait for the blocking peer's verified completion or retraction, or Cullyn's explicit release",
+        "session_park: wait for the blocking peer's verified completion or retraction, Cullyn's explicit release, or an Owner or PM to end it",
       );
     return;
   }

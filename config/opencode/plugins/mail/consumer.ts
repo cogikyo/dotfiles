@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { screen } from "../sessions/inventory.ts";
-import { parked, waitInput } from "../sessions/park.ts";
+import { parked } from "../sessions/park.ts";
 import { activity } from "../sessions/query.ts";
 import { serial } from "../sessions/writes.ts";
 import { halted } from "../sessions/hold.ts";
@@ -20,6 +20,7 @@ import {
 import type { Load, Loaded, Refusal } from "./rpc.ts";
 import { place } from "./store.ts";
 import { incarnation, message, type Message, waking } from "./transcript.ts";
+import { workWait, woken } from "./verdicts.ts";
 
 export type Location = { directory: string; workspaceID?: string | null };
 type Desk = {
@@ -29,12 +30,12 @@ type Desk = {
 };
 type Target = { sessionID: string; location: Location };
 type Admission = Target & { receipt: string; route: Receipt["route"]; generation: number | null; urgent: boolean };
-type Guard = "clear" | "review" | "registering" | "open" | "settling" | "grant" | "terminal" | "held" | "unknown";
+type Guard = "clear" | "review" | "registering" | "open" | "settling" | "grant" | "terminal" | "unknown";
 type Wake = Message & { sessionID: string; id: string; delivery: "queue" | "steer"; resume: true };
 export type Host = {
   cold(target: Target): Promise<boolean> | boolean | undefined;
   clearOfCards(db: Database, id: string, scope?: "tree"): boolean;
-  guard(target: Target, metadata: Record<string, unknown>, owned: boolean): Guard;
+  guard(target: Target, owned: boolean): Guard;
   authorize(input: Admission, db: Database, row: Receipt): boolean | undefined;
   reserve(input: Admission): (() => void) | undefined;
   synthetic(wake: Wake): Promise<unknown>;
@@ -220,30 +221,20 @@ async function clearTree({ box }: Consumer, sessionID: string, desk: Desk) {
   }
 }
 
-function workWait(id: string, metadata: Record<string, unknown>) {
-  const park = parked(metadata);
-  return (
-    park?.wake.kind === "wait" &&
-    park.by === id &&
-    park.resume &&
-    !!park.wake.timer &&
-    waitInput(metadata.waitInput) &&
-    !!metadata.waitInput.id
-  );
-}
+type Stance = { step: boolean; held: boolean; waiting: boolean; collecting: boolean; judged: boolean; user: number };
 
-type Stance = { step: boolean; held: boolean; collecting: boolean; user: number };
-
-function select(row: Receipt, { step, held, collecting, user }: Stance): Plan | undefined {
-  if (held && row.route !== "completion") return;
+function select(row: Receipt, { step, held, waiting, collecting, judged, user }: Stance): Plan | undefined {
+  if (held && row.route !== "completion" && !judged) return;
   if (step && row.status === "delivered" && row.unseen && !row.repeat) {
     if (row.route === "completion" && row.hostID !== row.mail.id) return;
     return { row, original: row.hostID! };
   }
   if (row.status !== "pending") return;
   const quiet =
-    row.route === "info" ? !(collecting && overdue(row)) : row.route === "notice" && !row.mail.automation?.work;
-  if (step ? row.route === "completion" : !exact(row) && (user || quiet)) return;
+    row.route === "info"
+      ? !judged && !(collecting && overdue(row))
+      : row.route === "notice" && !row.mail.automation?.work;
+  if (step ? row.route === "completion" || (waiting && quiet) : !exact(row) && (user || quiet)) return;
   return { row };
 }
 
@@ -296,9 +287,9 @@ const refused = (reason: Refusal): Loaded => ({ result: "refused", reason });
 function loadGuard(db: Database, host: Host, here: State, row: Receipt): Refusal | undefined {
   const sessionID = row.mail.to;
   const metadata: Record<string, unknown> = JSON.parse(here.metadata ?? "{}");
-  const guard = host.guard({ sessionID, location: here }, metadata, true);
+  const guard = host.guard({ sessionID, location: here }, true);
   const waiting = workWait(sessionID, metadata);
-  if (guard === "held" || (metadata.park !== undefined && !waiting)) return "mail_held";
+  if (metadata.park !== undefined && !waiting) return "mail_held";
   if (guard === "unknown") return "mail_unready";
   if (guard !== "clear" || metadata.parkAsk !== undefined || db.query(handoff).get(sessionID)) return "mail_decision";
   if (waiting && row.route === "notice") return "mail_notice";
@@ -432,8 +423,10 @@ export class Consumer {
     const here = boundary(db, target, step);
     if (!here || key(box, here) !== key(box, location) || owner(box, here) !== desk) return;
     const metadata: Record<string, unknown> = JSON.parse(here.metadata ?? "{}");
-    const guard = host.guard(target, metadata, desk !== undefined);
+    const guard = host.guard(target, desk !== undefined);
     if (guard !== "clear" && guard !== "review") return;
+    const park = parked(metadata);
+    box.detach(sessionID, park?.at);
     const rows = box.incoming(sessionID, step ? here.assistant : Number.MAX_SAFE_INTEGER);
     if (!rows.length) return;
     if (!step && rows.some((row) => row.status === "waking" || row.status === "queued")) return;
@@ -450,7 +443,8 @@ export class Consumer {
     const candidates = rows.flatMap((row): Plan[] => {
       if (hidden.has(row.mail.from) || (waiting && row.route === "notice")) return [];
       if ((review || guard === "review") && !urgent(row)) return [];
-      const plan = select(row, { step, held, collecting, user: here.user });
+      const judged = woken(box, row.mail.id, park);
+      const plan = select(row, { step, held, waiting, collecting, judged, user: here.user });
       if (!plan) return [];
       if (exact(row) && (!plan.original || held || row.route === "request")) {
         if (!control(db, box, row, roots.has(row.mail.from))) return [];

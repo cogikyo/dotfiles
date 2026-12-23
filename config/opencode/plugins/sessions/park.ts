@@ -244,7 +244,7 @@ function wakes({ wake, at }: Park) {
     case "dependency":
       return `${wake.automation ?? (wake.human ? "Cullyn" : "confirmation")}: ${wake.on}`;
     case "review":
-      return `Cullyn clearing the external review: ${wake.on}`;
+      return `Cullyn, an Owner or a PM clearing the external review: ${wake.on}`;
     case "work":
       return "Cullyn saying he's back on paid work";
     case "personal":
@@ -260,7 +260,7 @@ export const handoff = (park: Park) =>
 export const line = (park: Park) =>
   park.wake.kind === "wait"
     ? `Waiting: ${park.why} · ${wakes(park)} · next: ${park.next}`
-    : `Parked: ${handoff(park)}. Stay parked; handle mail without resuming the work.`;
+    : `Parked: ${handoff(park)}. Stay parked and handle mail without resuming the work. If mail shows this park is over, check it and clear the park first.`;
 
 const EXCERPT = 500;
 const characters = new Intl.Segmenter();

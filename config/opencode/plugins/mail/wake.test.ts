@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { propose } from "../sessions/roles.ts";
 import { Consumer, type Host, register } from "./consumer.ts";
+import { decisions } from "./host.ts";
 import { Receipts } from "./receipts.ts";
 
 const pm = "ses_pm";
@@ -17,27 +18,28 @@ const schema = `
   CREATE TABLE session_part (session_id TEXT, message_id TEXT, type TEXT, data TEXT);
   CREATE TABLE session_inbox (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, payload TEXT, delivery TEXT,
     wake_on_restart INTEGER, time_created INTEGER);
-  CREATE TABLE event_sequence (aggregate_id TEXT, seq INTEGER);`;
+  CREATE TABLE event_sequence (aggregate_id TEXT, seq INTEGER);
+  CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT);`;
 
-test("waiting info wakes an idle PM once for the whole pile", async () => {
+function fixture(target: string, metadata: object, guard?: (file: string) => Host["guard"]) {
   const directory = mkdtempSync(path.join(tmpdir(), "mail-wake-"));
   const file = path.join(directory, "host.db");
   const db = new Database(file);
   db.run(schema);
-  for (const [id, metadata] of [
-    [pm, { sessionRole: propose(pm, "coordinator", "Miller") }],
+  for (const [id, saved] of [
+    [target, metadata],
     [sender, {}],
   ] as const)
     db.run(
       `INSERT INTO session_v2 (id, title, directory, metadata, idle_outcome, time_created, time_busy, time_idle)
        VALUES (?, ?, ?, ?, 'succeeded', 1, 1, 2)`,
-      [id, id, directory, JSON.stringify(metadata)],
+      [id, id, directory, JSON.stringify(saved)],
     );
   let seq = 0;
   const publish = (id: string, item: object) =>
     db.run("INSERT INTO session_message VALUES (?, ?, 'synthetic', ?, ?, ?)", [
       id,
-      pm,
+      target,
       ++seq,
       Date.now(),
       JSON.stringify(item),
@@ -48,7 +50,7 @@ test("waiting info wakes an idle PM once for the whole pile", async () => {
   const consumer = new Consumer(box, {
     cold: () => false,
     clearOfCards: () => true,
-    guard: () => "clear",
+    guard: guard?.(file) ?? (() => "clear"),
     authorize: () => false,
     reserve: () => () => {},
     outcome: () => "in-flight",
@@ -58,31 +60,67 @@ test("waiting info wakes an idle PM once for the whole pile", async () => {
     },
   });
   const unregister = register(box, { directory }, { forms: async () => [], permissions: async () => [] });
+  return {
+    directory,
+    db,
+    publish,
+    box,
+    wakes,
+    consumer,
+    [Symbol.dispose]: () => {
+      unregister();
+      box.db.close();
+      db.close();
+      rmSync(directory, { recursive: true });
+    },
+  };
+}
+
+test("waiting info wakes an idle PM once for the whole pile", async () => {
+  using world = fixture(pm, { sessionRole: propose(pm, "coordinator", "Miller") });
+  const { directory, db, publish, box, wakes, consumer } = world;
+  for (const id of ["1", "2", "3", "4"])
+    box.send(
+      { sessionID: sender, messageID: `msg_${id}`, id },
+      { to: pm, kind: "info", subject: `Report ${id}`, body: "Finished." },
+    );
+  await consumer.sweep();
+  expect(wakes).toHaveLength(0);
+
+  box.db.run("UPDATE receipt SET mail = json_set(mail, '$.sent', ?)", [Date.now() - 11 * 60_000]);
+  await consumer.sweep();
+  expect(wakes.map(({ metadata }) => "subject" in metadata && metadata.subject)).toEqual(["Report 1"]);
+
+  db.run("UPDATE session_v2 SET time_busy = 3 WHERE id = ?", [pm]);
+  const step = { sessionID: pm, messages: [] };
+  await consumer.step(step, { directory });
+  expect(step.messages).toHaveLength(3);
+  step.messages.forEach((item, index) => publish(`msg_step${index}`, item));
+  db.run("UPDATE session_v2 SET time_idle = 4 WHERE id = ?", [pm]);
+  await consumer.sweep();
+  expect(wakes).toHaveLength(1);
+});
+
+test("waiting mail wakes an Owner whose resume:false park was cleared without word from Cullyn", async () => {
+  const owner = "ses_apps";
+  const before = process.env.OPENCODE_DB;
+  using world = fixture(
+    owner,
+    { sessionRole: propose(owner, "owner", "Apps"), parkHold: { by: owner, seq: 0 } },
+    (file) => {
+      process.env.OPENCODE_DB = file;
+      return decisions({ app: { channel: "dev" } } as never).guard;
+    },
+  );
   try {
-    for (const id of ["1", "2", "3", "4"])
-      box.send(
-        { sessionID: sender, messageID: `msg_${id}`, id },
-        { to: pm, kind: "info", subject: `Report ${id}`, body: "Finished." },
-      );
-    await consumer.sweep();
-    expect(wakes).toHaveLength(0);
-
-    box.db.run("UPDATE receipt SET mail = json_set(mail, '$.sent', ?)", [Date.now() - 11 * 60_000]);
-    await consumer.sweep();
-    expect(wakes.map(({ metadata }) => "subject" in metadata && metadata.subject)).toEqual(["Report 1"]);
-
-    db.run("UPDATE session_v2 SET time_busy = 3 WHERE id = ?", [pm]);
-    const step = { sessionID: pm, messages: [] };
-    await consumer.step(step, { directory });
-    expect(step.messages).toHaveLength(3);
-    step.messages.forEach((item, index) => publish(`msg_step${index}`, item));
-    db.run("UPDATE session_v2 SET time_idle = 4 WHERE id = ?", [pm]);
-    await consumer.sweep();
-    expect(wakes).toHaveLength(1);
+    world.box.send(
+      { sessionID: sender, messageID: "msg_1", id: "1" },
+      { to: owner, kind: "ask", subject: "Which slot?", body: "Which release slot should I take?" },
+    );
+    await world.consumer.sweep();
+    expect(world.wakes.map(({ sessionID }) => sessionID)).toEqual([owner]);
   } finally {
-    unregister();
-    box.db.close();
-    db.close();
-    rmSync(directory, { recursive: true });
+    if (before === undefined) delete process.env.OPENCODE_DB;
+    else process.env.OPENCODE_DB = before;
   }
 });

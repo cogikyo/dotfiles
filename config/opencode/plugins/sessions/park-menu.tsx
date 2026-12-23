@@ -5,7 +5,7 @@ import { colors } from "../statusline/palette.ts";
 import { feedback } from "./decision.ts";
 import { prose } from "./park-detail.ts";
 import { fits, glyph, parked, tone, validReason, type Wake } from "./park.ts";
-import { eligible } from "./roles.ts";
+import { eligible, leads } from "./roles.ts";
 import { api, refusal } from "./rpc.ts";
 import type { Context, Session } from "./source.ts";
 import { tag } from "./tags.ts";
@@ -116,7 +116,7 @@ function reachable(session: Session) {
   );
 }
 
-const available = (session: Session) => reachable(session) && session.metadata?.park === undefined;
+const available = (session: Session) => reachable(session) && !leads(session) && session.metadata?.park === undefined;
 
 function viewed(context: Context) {
   const route = context.ui.router.current();
@@ -127,7 +127,7 @@ function viewed(context: Context) {
 
 function shown(context: Context) {
   const session = viewed(context);
-  return session?.metadata?.park === undefined ? session : undefined;
+  return session && available(session) ? session : undefined;
 }
 
 function held(context: Context) {

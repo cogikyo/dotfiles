@@ -53,6 +53,8 @@ const schema = `
     host TEXT NOT NULL, recipient TEXT NOT NULL, warning TEXT,stamp TEXT,links TEXT);
   CREATE INDEX IF NOT EXISTS window ON triage(started);
   CREATE INDEX IF NOT EXISTS snapshots ON triage(host,recipient);
+  CREATE TABLE IF NOT EXISTS verdict (host TEXT NOT NULL, id TEXT NOT NULL, park INTEGER NOT NULL,
+    started INTEGER NOT NULL, until INTEGER NOT NULL, decision TEXT, note TEXT, ms INTEGER, PRIMARY KEY(host,id,park));
 `;
 
 const decode = Schema.decodeUnknownSync(Input, { onExcessProperty: "error" });
@@ -507,8 +509,7 @@ export class Receipts {
   ready(id: string) {
     if (
       this.db
-        .query(`SELECT 1 FROM receipt WHERE host=?1 AND recipient=?2 AND status IN ('step','waking','queued')
-      UNION ALL SELECT 1 FROM receipt WHERE host=?1 AND recipient=?2 AND status='pending' AND route <> 'completion'
+        .query(`SELECT 1 FROM receipt WHERE host=?1 AND recipient=?2 AND status IN ('pending','step','waking','queued')
       UNION ALL SELECT 1 FROM receipt WHERE host=?1 AND recipient=?2 AND unseen=1 LIMIT 1`)
         .get(this.host, id)
     )
@@ -524,19 +525,27 @@ export class Receipts {
 
   due(id?: string) {
     const holders = this.db
-      .query<{ recipient: string }, (string | number)[]>(`SELECT DISTINCT recipient FROM receipt INDEXED BY unread
-      WHERE host=? AND mail ->> '$.sent'<=? AND status NOT IN ('delivered','abandoned')
-        AND status='pending' AND route='info' ${id ? "AND recipient=?" : ""}`)
-      .all(this.host, Date.now() - patience, ...(id ? [id] : []))
-      .map(({ recipient }) => recipient);
+      .query<{ recipient: string; aged: number; parks: string }, (string | number)[]>(`
+        SELECT recipient, max(mail ->> '$.sent'<=?) AS aged, json_group_array(park) FILTER (WHERE park IS NOT NULL) AS parks
+        FROM receipt INDEXED BY unread
+        LEFT JOIN verdict ON verdict.host=receipt.host AND verdict.id=receipt.id AND decision='wake'
+        WHERE receipt.host=? AND status NOT IN ('delivered','abandoned')
+          AND status='pending' AND route='info' ${id ? "AND recipient=?" : ""}
+        GROUP BY recipient HAVING aged OR parks<>'[]'`)
+      .all(Date.now() - patience, this.host, ...(id ? [id] : []));
     if (!holders.length) return [];
+    const found = new Map(holders.map(({ recipient, aged, parks }) => [recipient, { aged, parks: JSON.parse(parks) }]));
     return opened(this.host, (db) =>
       db
         .query<{ id: string; title: string | null; metadata: string | null }, [string]>(`
           SELECT id, title, metadata FROM session_v2
           WHERE id IN (SELECT value FROM json_each(?)) AND parent_id IS NULL AND time_archived IS NULL`)
-        .all(JSON.stringify(holders))
-        .filter((row) => collects(row.id, row.title, JSON.parse(row.metadata ?? "{}")))
+        .all(JSON.stringify([...found.keys()]))
+        .filter((row) => {
+          const { aged, parks } = found.get(row.id)!;
+          const metadata = JSON.parse(row.metadata ?? "{}");
+          return parks.includes(parked(metadata)?.at) || (aged && collects(row.id, row.title, metadata));
+        })
         .map((row) => row.id),
     );
   }
@@ -580,6 +589,14 @@ export class Receipts {
       AND hostID IN (SELECT value FROM json_each(?))`,
         [this.host, id, JSON.stringify(missing.map((row) => row.hostID))],
       );
+  }
+
+  detach(id: string, park?: number) {
+    this.db.run(
+      `UPDATE receipt SET route=iif(json_extract(mail,'$.urgent'),'urgent','info'),generation=NULL,condition=NULL
+        WHERE host=? AND recipient=? AND status='pending' AND route='completion' AND generation IS NOT ?`,
+      [this.host, id, park ?? null],
+    );
   }
 
   incoming(id: string, since: number) {

@@ -10,8 +10,10 @@ import { interrupted } from "../openai/pool.ts";
 import { assign } from "./choices.ts";
 import { recordRecovery } from "./defaults.ts";
 import { content } from "./query.ts";
+import { leads } from "./roles.ts";
 import { limit } from "./rpc.ts";
 import { tag } from "./tags.ts";
+import type { timers } from "./wait.ts";
 import { build } from "./wake.ts";
 import { serial } from "./writes.ts";
 
@@ -144,7 +146,7 @@ const failedChild = Schema.is(
   Schema.Struct({ source: Schema.Literal("subagent"), state: Schema.Literal("error"), childID: Schema.String }),
 );
 
-async function handoff(store: string, event: SessionContext) {
+async function handoff(store: string, event: SessionContext, lead: boolean) {
   const messages: Message[] = event.messages;
   const start = messages.findLastIndex((message) => message.role === "assistant") + 1;
   for (let i = start; i < messages.length; i++) {
@@ -157,29 +159,38 @@ async function handoff(store: string, event: SessionContext) {
     const text = [
       `Quota stopped ${metadata.childID} on ${format(child)}. Check lanes, writes, tools and outstanding work before resuming only the remaining work.`,
       "Honor user pins and council seats. Exclude every actual builder model from review. Never replay partial steps or duplicate a writer.",
-      "Only park a blocked root if no safe choice remains and a quota reset is confirmed. Use a time wake at that reset with resume:true and the exact remaining step; otherwise surface the blocker.",
+      `Only if no safe choice remains and a quota reset is confirmed, ${lead ? "set your own short work wait (wake kind wait)" : "park the blocked root with a time wake and resume:true"} at that reset, with the exact remaining step as next; otherwise surface the blocker.`,
     ].join(" ");
     const message = messages[i];
     messages[i] = { ...message, content: [...message.content, { type: "text", text: `\n\n${text}` }] };
   }
 }
 
-async function parkBlocked(ctx: Plugin.Context, store: string, pending: Blocked, event: SessionExecutionFailed) {
+async function parkBlocked(
+  ctx: Plugin.Context,
+  store: string,
+  parking: ReturnType<typeof timers>,
+  { pending, event }: { pending: Blocked; event: SessionExecutionFailed },
+) {
   const { sessionID } = event.data;
+  const session = await ctx.session.get({ sessionID });
+  const lead = leads(session);
   const park = await build(
     {
       why: "Quota blocked all available fallback models",
       next: `Check which model reopened. Resume the approved work from ${pending.input} where ${format(pending.model)} stopped, without repeating completed steps.`,
-      wake: { kind: "time", at: pending.reset },
+      wake: lead
+        ? { kind: "wait", at: Math.max(pending.reset, Date.now() + 61_000) }
+        : { kind: "time", at: pending.reset },
       resume: true,
     },
     sessionID,
   );
-  const session = await ctx.session.get({ sessionID });
   if (!current(session, pending.model) || session.time.busy !== pending.busy || session.outcome !== "failed") return;
   const last = inspect(store, sessionID, event.durable.seq);
   if (last?.id !== pending.input || last.partial || pending.reset <= Date.now()) return;
-  await ctx.session.update({ sessionID, metadata: { ...session.metadata, park } });
+  if (lead) await parking.set(session, park, "direct");
+  else await ctx.session.update({ sessionID, metadata: { ...session.metadata, park } });
 }
 
 function attempt(run: Turn, event: SessionRetry) {
@@ -282,7 +293,8 @@ export async function recovery(ctx: Plugin.Context, store: string, fail: (error:
   await ctx.session.hook("retry", (event) => retry(event).catch(fail));
 
   return {
-    notify: (session: Session, event: SessionContext) => eligible(session) && handoff(store, event).catch(fail),
+    notify: (session: Session, event: SessionContext) =>
+      eligible(session) && handoff(store, event, leads(session)).catch(fail),
     settle: (event: Extract<OpenCodeEvent, { type: (typeof terminal)[number] }>) => {
       const { sessionID } = event.data;
       const pending = blocked.get(sessionID);
@@ -294,7 +306,7 @@ export async function recovery(ctx: Plugin.Context, store: string, fail: (error:
         event.data.error.message !== pending.error.message
       )
         return;
-      return () => parkBlocked(ctx, store, pending, event);
+      return (parking: ReturnType<typeof timers>) => parkBlocked(ctx, store, parking, { pending, event });
     },
   };
 }

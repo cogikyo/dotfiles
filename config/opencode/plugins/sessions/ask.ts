@@ -19,7 +19,7 @@ import { loaded, waiting, type opener } from "./handoff.ts";
 import { frozen, humanInput } from "./hold.ts";
 import { Asked, line, parked, Park } from "./park.ts";
 import { blocker, type Handoff } from "./proof.ts";
-import { eligible } from "./roles.ts";
+import { eligible, leads } from "./roles.ts";
 import { tag } from "./tags.ts";
 import type { timers } from "./wait.ts";
 import { draft } from "./wake.ts";
@@ -137,6 +137,7 @@ const occupied = ({ id, active }: ReturnType<typeof members>[number]) =>
 function valid(session: Session) {
   return (
     eligible(session) &&
+    !leads(session) &&
     !session.id.startsWith("ses_aut_") &&
     !session.metadata?.automation &&
     !session.revert &&

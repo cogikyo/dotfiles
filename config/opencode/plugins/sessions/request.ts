@@ -11,7 +11,7 @@ import { picker } from "./decision.ts";
 import { opener } from "./handoff.ts";
 import { inventory } from "./inventory.ts";
 import type { Park } from "./park.ts";
-import { active, eligible, standsBy } from "./roles.ts";
+import { active, eligible, leads, maintainer, stayOpen } from "./roles.ts";
 import type { api, Request, Routed } from "./rpc.ts";
 import { stamp, terms, type Terms } from "./terms.ts";
 import { draft } from "./wake.ts";
@@ -82,7 +82,7 @@ function stale(ctx: Plugin.Context, store: string, session: Session, at: number)
 
 function owes(store: string, session: Session) {
   const { parkReturn, lapsed } = session.metadata ?? {};
-  if (parkReturn !== undefined || lapsed !== undefined || standsBy(active(session))) return true;
+  if (parkReturn !== undefined || lapsed !== undefined || maintainer(active(session))) return true;
   if (opened(store, (db) => db.query(lanes).get(session.id))) return true;
   if ([...inventory(store).roots.values()].some(({ on }) => on === session.id)) return true;
   return outstanding(ledger(session.id, store)).length > 0;
@@ -116,6 +116,7 @@ async function assess(ctx: Plugin.Context, store: string, session: Session, inpu
   if (session.parentID) return { refuse: "child_session", why: "is a child session; only roots park" };
   if (inventory(store).hidden.has(session.id))
     return { refuse: "refusals", why: "is hidden from agents by the refusals flag" };
+  if (leads(session)) return { refuse: "stale", why: `is an Owner or PM. ${stayOpen}` };
   const issue = stale(ctx, store, session, input.at);
   if (issue) return { refuse: "stale", why: issue };
   const { blocker, flow } = await obstacle(ctx, store, session);

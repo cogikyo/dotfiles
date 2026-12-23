@@ -9,7 +9,7 @@ import { atCall, deciding, follows, protect, reconsider, reserve, waiting } from
 import * as store from "../mail/store.ts";
 import { handoff } from "../sessions/handoff.ts";
 import { frozen } from "../sessions/hold.ts";
-import { recover, standsBy } from "../sessions/roles.ts";
+import { leads, recover, standsBy, stayOpen } from "../sessions/roles.ts";
 import { api as sessions, refusal } from "../sessions/rpc.ts";
 import { fact, type Lane } from "../workflow/progress.ts";
 import { api as workflow } from "../workflow/rpc.ts";
@@ -30,7 +30,7 @@ const TWICE = "A form is already queued for this turn; ask every question in one
 const DISMISSED =
   "The legacy form ended without an answer. Cancellation alone is no decision. Check chat first. Re-ask only if still blocked and no request remains open. Honor refusals, deferrals and chat choices. A dismissed live-check verdict waits for chat.";
 
-const instructions = (hold: boolean) =>
+const instructions = (hold: boolean, lead: boolean) =>
   [
     "Ask check: a status update, commit or ended workflow is not a handoff. Resolve the next step now.",
     "- Read newer chat first. Honor answers, declines, deferrals, chat choices, manual handoffs and /goal holds. A new result or deadline does not reopen a held decision. A dismissed live-check verdict waits for chat. Ready is not a verdict.",
@@ -39,8 +39,10 @@ const instructions = (hold: boolean) =>
       ? "- A resume:false park holds this session until Cullyn's input or until he starts a workflow. Start no approved work and relaunch no jobs. Check returned results, then ask for his go on the next step unless a request for it is open, answered or dismissed."
       : "- Continue already-approved work now, including independent steps and post-commit work. During /regroup or recovery, start nothing that depends on a required audit or unresolved scope decision until it settles. Check returned results before updating the workflow. Do not relaunch jobs.",
     '- Short running jobs that report back here need no extra alarm. For a clear, short work wait, call `session_park` with `why`, `next` and `wake: {kind: "wait"}`. Set `wake.at` if known; otherwise it rechecks in 30 minutes or on any result. Relay the receipt. Do not poll or schedule a second alarm. After the third timeout ask via `questions` only if still blocked.',
-    "- To wait on another session's result or a set time, load `park` and park this session yourself with `blocked`, `time` or `soak`. Any other hold, or a park of another session, needs `session_park` with `ask: true`, even when Cullyn says park.",
-    "- A peer-control hold needs `blocked` or `dependency`, not a wait alarm. Only an assigned Owner, PM or Maintainer may stand by between assignments for mail, PM work or its own watcher.",
+    lead
+      ? `- ${stayOpen} To wait on another session, stay idle; its reply can wake this session.`
+      : "- To wait on another session's result or a set time, load `park` and park this session yourself with `blocked`, `time` or `soak`. Any other hold, or a park of another session, needs `session_park` with `ask: true`, even when Cullyn says park.",
+    `- ${lead ? "" : "A peer-control hold needs `blocked` or `dependency`, not a wait alarm. "}Only an assigned Owner, PM or Maintainer may stand by between assignments for mail, PM work or its own watcher.`,
     "- If finished, run `done` under the Finishing rules. Do not reopen a settled decision or offer closure during a hold.",
     "- To revise the running plan, pass it whole in a lone `workflow({ change })` call and keep working. For a new one, pass the whole plan as the `propose` string of a lone `workflow` call (add `ready: true` when relevant checks show it is ready; omit when uncertain) and end the turn. Only Cullyn starts it, in Focus or not. Never substitute `question`, `questions` or `verify/decide`. After Delay, reassess on a later useful turn without repeating immediately or setting a timer.",
     "- For a push, deploy or post that still needs the user's yes, call `publish` alone with the exact target and content and end the turn. Never use `question` or `questions` for that approval.",
@@ -326,7 +328,7 @@ const check = (
         verdict.ready && `Ready unstarted steps: ${verdict.ready.join(", ")}.`,
         verdict.returned && `Returned results to check: ${verdict.returned.join(", ")}.`,
         verdict.steps && `Ready \`you\` steps: ${verdict.steps.join(", ")}.`,
-        instructions(hold),
+        instructions(hold, leads(session)),
       ]
         .filter(Boolean)
         .join("\n"),

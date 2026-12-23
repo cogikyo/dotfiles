@@ -135,7 +135,7 @@ async function judge(wake: Wake, peer: { id: string | null; title: string | null
     case "dependency":
       return { due: false, because: `waiting for confirmation: ${wake.on}` };
     case "review":
-      return { due: false, because: `external review: ${wake.on}. Only Cullyn clears it.` };
+      return { due: false, because: `external review: ${wake.on}. Cullyn, an Owner or a PM clears it.` };
     case "work":
       return { due: false, because: "waiting for Cullyn to say he's back on paid work" };
     case "personal":

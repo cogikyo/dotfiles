@@ -1,11 +1,11 @@
 import type { OpenCodeEvent } from "@opencode/client/promise";
 import type { SessionApi } from "@opencode/client/promise/api";
 import type { Plugin } from "@opencode/plugin";
-import { barred } from "../sessions/hold.ts";
 import { parked } from "../sessions/park.ts";
 import { clearOfCards, deciding, follows, released, reserve, yields } from "./admission.ts";
 import { type Forms, hints, review } from "./advice.ts";
 import { gemma } from "./gemma.ts";
+import { helium } from "./judge.ts";
 import { sweep } from "./backstop.ts";
 import { Consumer, deskFor, type Host, register } from "./consumer.ts";
 import { read } from "./mail.ts";
@@ -13,6 +13,7 @@ import { type Receipts, root as endpoint } from "./receipts.ts";
 import type { Load } from "./rpc.ts";
 import { attach, current, located } from "./store.ts";
 import type { Local } from "./triage.ts";
+import { assess } from "./verdicts.ts";
 
 export type Guards = Pick<Host, "guard" | "reserve" | "authorize" | "cold" | "clearOfCards"> & {
   released(signal: (sessionID: string) => void): () => void;
@@ -94,11 +95,10 @@ function hasForms(session: Plugin.Context["session"]): session is Plugin.Context
 export function decisions(ctx: Plugin.Context): Guards {
   const file = located(ctx.app.channel);
   return {
-    guard: ({ sessionID }, metadata, owned) => {
+    guard: ({ sessionID }, owned) => {
       const open = deciding(owned ? file : undefined, sessionID);
-      if (open && !yields(file, sessionID)) return "open";
-      if (barred(file, { id: sessionID, metadata }) === "held") return "held";
-      return open ? "review" : "clear";
+      if (!open) return "clear";
+      return yields(file, sessionID) ? "review" : "open";
     },
     reserve: ({ sessionID, urgent }) => reserve(file, sessionID, urgent),
     clearOfCards,
@@ -225,8 +225,7 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
   const consumer = new Consumer(box, {
     cold: (target) => !signal.aborted && guards?.cold(target),
     clearOfCards: (db, id, scope) => !signal.aborted && !!guards && guards.clearOfCards(db, id, scope),
-    guard: (target, metadata, owned) =>
-      signal.aborted ? "unknown" : (guards?.guard(target, metadata, owned) ?? "unknown"),
+    guard: (target, owned) => (signal.aborted ? "unknown" : (guards?.guard(target, owned) ?? "unknown")),
     authorize: (input, db, row) => !signal.aborted && guards?.authorize(input, db, row),
     reserve: (input) => (signal.aborted ? undefined : guards?.reserve(input)),
     synthetic: (wake) => ctx.session.synthetic(wake),
@@ -255,9 +254,23 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
     if (signal.aborted) return;
     void track("reconcile", consumer.signal(id, eventID, reason));
   }
+  const judge = helium(ctx);
+  let judging = false;
+  function weigh() {
+    if (judging || !guards || signal.aborted) return;
+    judging = true;
+    void track(
+      "judge",
+      assess(box, judge, signal, reconsider).finally(() => {
+        judging = false;
+      }),
+    );
+  }
   function received(id: string, wake = true) {
     changed();
-    if (wake) reconsider(id);
+    if (!wake) return;
+    reconsider(id);
+    weigh();
   }
   box.received = received;
   const release = guards?.released((id) => {
@@ -285,7 +298,10 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
       }),
     );
   }
-  const timer = setInterval(tick, interval);
+  const timer = setInterval(() => {
+    tick();
+    if (current(box.host) === box) weigh();
+  }, interval);
   tick();
   const close = async () => {
     controller.abort();

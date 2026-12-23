@@ -1,18 +1,20 @@
 import type { Plugin } from "@opencode/plugin";
 import { isDeepStrictEqual } from "node:util";
+import type { Followed } from "../focus/rpc.ts";
 import { protect, reconsider } from "../mail/admission.ts";
 import { current as receipts, opened } from "../mail/store.ts";
 import { available } from "./ask.ts";
 import { parked, proofName, reminder, timeName, waitInput, waitName, type Park, type Wake } from "./park.ts";
 import { hold, owns } from "./hold.ts";
 import { accept, activeProof, blocker, cutoff, register, returned, settling, verified } from "./proof.ts";
-import { active, eligible, standsBy } from "./roles.ts";
+import { active, eligible, leads, standsBy, stayOpen } from "./roles.ts";
 import type { Wake as Release } from "./unpark.ts";
 import { serial } from "./writes.ts";
 import type { build } from "./wake.ts";
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
 type Draft = Awaited<ReturnType<typeof build>>;
+type Save = (metadata: Session["metadata"]) => Promise<Followed>;
 type Admission = "direct" | "self" | "confirmed" | { handoff: string };
 type Automation = {
   create(input: {
@@ -132,16 +134,18 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
     if (automationID) await drop(automationID);
   };
 
-  const arm = async (session: Session, wake: Wake): Promise<Wake> => {
-    if (!timed(wake)) return wake;
-    const { id: timer } = await experimental.automation.create({
+  const alarm = async (session: Session, name: string, at: number) => {
+    const { id } = await experimental.automation.create({
       directory: session.location.directory,
-      name: timeName,
-      trigger: { type: "at", at: new Date(Math.ceil(wake.at)).toISOString() },
+      name,
+      trigger: { type: "at", at: new Date(Math.ceil(at)).toISOString() },
       action: { type: "prompt", prompt, to: { session: session.id } },
     });
-    return { ...wake, timer };
+    return id;
   };
+
+  const arm = async (session: Session, wake: Wake): Promise<Wake> =>
+    timed(wake) ? { ...wake, timer: await alarm(session, timeName, wake.at) } : wake;
 
   const stop = async (session: Session) => {
     if (allowed(session)) return false;
@@ -163,10 +167,15 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
     return true;
   };
 
-  const write = async (session: Session, metadata: Session["metadata"], title?: string) => {
+  const write = async (
+    session: Session,
+    metadata: Session["metadata"],
+    { title, save }: { title?: string; save?: Save } = {},
+  ) => {
     const sessionID = session.id;
     const previous = parked(session.metadata);
     const next = parked(metadata);
+    let saved: Followed = "followed";
     try {
       if (next || previous?.wake.kind === "blocked") {
         const fresh = await ctx.session.get({ sessionID });
@@ -182,13 +191,15 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
         )
           throw new Error("session_park: session changed while scheduling; check its current state before parking");
       }
-      await ctx.session.update({ sessionID, metadata, title });
+      if (save) saved = await save(metadata);
+      else await ctx.session.update({ sessionID, metadata, title });
     } catch (error) {
       const timer = timerOf(next);
       if (timer && timer !== timerOf(previous)) await remove(sessionID, next, timerOf(previous)).catch(fail);
       throw error;
     }
-    await remove(sessionID, previous, timerOf(next)).catch(fail);
+    if (saved === "followed") await remove(sessionID, previous, timerOf(next)).catch(fail);
+    return saved;
   };
 
   const schedule = async (session: Session, draft: Draft, admission: Admission): Promise<Park> => {
@@ -196,6 +207,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
     const { wake } = draft;
     if (wake.kind !== "wait") {
       if (!eligible(session)) throw new Error("session_park: cannot park a closed session");
+      if (leads(session)) throw new Error(`session_park: ${stayOpen}`);
       const previous = parked(session.metadata);
       if (
         wake.kind === "dependency" &&
@@ -258,13 +270,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
     const [input] = read(session.id);
     if (!input || (input.timer && !(waitInput(anchor) && anchor.id === input.id)))
       throw new Error("session_park: cannot start a wait without current input or from a stale alarm");
-    const { id: timer } = await experimental.automation.create({
-      directory: session.location.directory,
-      name: waitName,
-      trigger: { type: "at", at: new Date(wake.at).toISOString() },
-      action: { type: "prompt", prompt, to: { session: session.id } },
-    });
-    const park = { ...draft, wake: { ...wake, timer, lapses } };
+    const park = { ...draft, wake: { ...wake, timer: await alarm(session, waitName, wake.at), lapses } };
     await write(session, { ...rest, park, waitInput: { id: input.id } });
     return park;
   };
@@ -280,9 +286,18 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
 
   const clear = async (
     session: Session,
-    options: { fork?: boolean; user?: string; title?: string; evidence?: string; wake?: Release } = {},
+    options: {
+      fork?: boolean;
+      user?: string;
+      title?: string;
+      evidence?: string;
+      wake?: Release;
+      metadata?: Session["metadata"];
+      save?: Save;
+      self?: boolean;
+    } = {},
   ) => {
-    const { park, lapsed, waitInput: anchor, parkReturn, ...rest } = session.metadata ?? {};
+    const { park, lapsed, waitInput: anchor, parkReturn, ...rest } = options.metadata ?? session.metadata ?? {};
     if (park === undefined && !options.fork) return;
     const inherited = options.fork && rest.parkHold !== undefined && !owns(session.id, rest.parkHold);
     if (
@@ -299,6 +314,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
     if (options.fork) delete rest.parkHandoff;
     if (inherited) delete rest.parkHold;
     if (waitInput(anchor) && options.user === anchor.id) return;
+    let notice: string | undefined;
     if (current?.wake.kind === "wait" && current.by === session.id) {
       if (options.user) rest.waitInput = { id: options.user, notice: arrived(current) };
       else if (!options.title && current.wake.lapses > 0 && anchor) {
@@ -315,16 +331,19 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
       if (options.user) rest.waitInput = { id: options.user, notice: returned(current, "user input") };
       else {
         const evidence = options.evidence?.trim();
-        rest.parkReturn = returned(
+        notice = returned(
           current,
           evidence ? `explicit unpark with evidence ${JSON.stringify(evidence)}` : "explicit unpark",
         );
         const [input] = read(session.id);
-        if (input) rest.waitInput = { id: input.id };
+        const reading = options.self && input;
+        if (!reading) rest.parkReturn = notice;
+        if (input) rest.waitInput = { id: input.id, ...(reading && { notice }) };
       }
     }
     if (options.wake) rest.parkWake = options.wake;
-    await write(session, rest, options.title);
+    const saved = await write(session, rest, options);
+    return { metadata: rest, notice, saved };
   };
 
   const context = async (session: Session) => {

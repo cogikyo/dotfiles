@@ -21,11 +21,24 @@ import { read } from "./messages.ts";
 import { catalog, models, orchestratorDefault, select, setModel, setOrchestratorDefault } from "./model.ts";
 import { notices, parkNotice } from "./notices.ts";
 import { Asked, kinds, line, Park, parked, proofName, waitAlarm } from "./park.ts";
-import { release, settling } from "./proof.ts";
+import { settling } from "./proof.ts";
 import { render } from "./query.ts";
 import { recovery, terminal } from "./recovery.ts";
 import { rename } from "./rename.ts";
-import { active, leads, eligible, kind, naming, note, propose, recover, roles, sameRole, unchanged } from "./roles.ts";
+import {
+  active,
+  leads,
+  eligible,
+  kind,
+  naming,
+  note,
+  propose,
+  recover,
+  roles,
+  sameRole,
+  stayOpen,
+  unchanged,
+} from "./roles.ts";
 import { api, limits, type Change, type Limit, type Saved } from "./rpc.ts";
 import { requests } from "./request.ts";
 import { readProviderStats } from "./stats.ts";
@@ -277,17 +290,19 @@ const ParkInput = Schema.Struct({
   handoff: Schema.optional(
     Schema.String.check(Schema.isPattern(/^msg_[A-Za-z0-9]+$/u)).annotate({
       description:
-        "Only for an assigned Owner, PM or Maintainer accepting a specific result. ID of the direct mail from the waiting session. Set blocked.on to yourself. Never combine with ask or clear.",
+        "Only for an assigned Owner, PM or Maintainer accepting a specific result from a session that isn't an Owner or PM. ID of the direct mail from the waiting session. Set blocked.on to yourself. Never combine with ask or clear.",
     }),
   ),
   expectedAt: Schema.optional(
     Schema.Finite.annotate({ description: "Current park.at; required to clear a blocked link or another session." }),
   ),
-  evidence: text("What proves the exact condition when clearing blocked, dependency, check or review holds."),
+  evidence: text(
+    "What proves the exact condition when clearing blocked, dependency, check or review holds. An Owner or PM ending another session's park always says why here.",
+  ),
   wake: Schema.optional(
     Asked.annotate({
       description:
-        "When it comes back: wait (any result or optional `at` like time, at least one minute out, default 30 minutes), manual (ready work deferred), time or soak (`at` as ISO string or ms epoch), usage (`provider` usage ID), blocked (`on` session ID and `condition`; sends the completion request), qa (`on` desk or phone), check (authorized read-only `command`, optional `cwd`; PM verifies), dependency (`on` exact condition and `automation` ID or `human:true` for Cullyn's signal), review (`on` who or what is reviewing, when someone other than Cullyn checks the work; only Cullyn clears it), work, personal, or backburner.",
+        "When it comes back: wait (any result or optional `at` like time, at least one minute out, default 30 minutes), manual (ready work deferred), time or soak (`at` as ISO string or ms epoch), usage (`provider` usage ID), blocked (`on` session ID and `condition`; sends the completion request), qa (`on` desk or phone), check (authorized read-only `command`, optional `cwd`; PM verifies), dependency (`on` exact condition and `automation` ID or `human:true` for Cullyn's signal), review (`on` who or what is reviewing, when someone other than Cullyn checks the work; Cullyn, an Owner or a PM clears it), work, personal, or backburner.",
     }),
   ),
   resume: flag(
@@ -319,12 +334,13 @@ function validateHandoff(input: typeof ParkInput.Type, caller: string) {
 
 const parkDescription = [
   "Park a top-level session with a reason, the exact next step, and a wake condition, or unpark it with `clear: true`.",
+  "Owners and PMs can't be parked, even with ask or a handoff. They stay idle, or offer to close when the work is done. Their own `wait` still works. Giving a parked session either role ends its park, unless its last turn failed or was interrupted; an Owner or PM can then end it.",
   "Collab may set its own `wait` for a result when no approved work can proceed. Set `wake.at` if known and relay the receipt. It schedules its own alarm; do not schedule another. After three deadlines, ask via `questions` with `wait: true` only if still blocked.",
   "A wait cannot replace a deliberate park. For peer-control holds use `blocked` or `dependency`, not `wait`.",
   "Load park. A root may park itself without review only on `blocked` (another open root's result; sends the completion request) or `time` or `soak` (1 minute to 366 days ahead), and only when no work, hold, open decision, dismissal or pending Park card stands in the way.",
   "Every other hold, and any park of another session, needs ask:true, even when Cullyn says park; the Park menu, an accepted handoff, Collab's own work wait and a verified clear are the exceptions. Propose the blocker or dependency, soak duration or QA device in plain words without paths, IDs or commands. Never register a script for a proposal. A proposal neither parks nor arms a wake. Do not repeat a pending or dismissed offer.",
   "As the assigned Owner, PM or Maintainer, read the direct handoff and the sender’s history before accepting the exact next result with handoff. Assignment and status mail alone never qualify. Leave freezes (resume:false parks) intact. A cleared freeze holds the session until Cullyn’s input or until he starts a workflow; use resume:false while it holds.",
-  "Live blocked links need matching completed info mail, a non-waking retraction by the blocker with expectedAt and evidence, or Cullyn’s explicit release. Clearing grants no approval.",
+  "An active Owner or PM can end any other session's park with clear, expectedAt and evidence saying why, unless Cullyn stopped that session. That wakes the session once with the reason, so send no extra mail to wake it. For everyone else, live blocked links need matching completed info mail, a non-waking retraction by the blocker with expectedAt and evidence, or Cullyn’s explicit release. Clearing grants no approval. Clearing your own park returns its release notice; follow it now.",
   "Only top-level sessions can call it; refuses closed, archived, research, and other REFUSALS sessions.",
 ].join(" ");
 
@@ -385,9 +401,10 @@ export default Plugin.define({
       if (!eligible(session) || !unchanged(session, change)) return "stale";
       const { sessionRole, ...metadata } = session.metadata ?? {};
       if (under) metadata.origin = under;
-      const write = async (title?: string) => {
-        if (under) return ctx.rpc(focus).follow({ sessionID, under, ...(title !== undefined && { title }), metadata });
-        await ctx.session.update({ sessionID, title, metadata });
+      const write = async (title?: string, data: typeof session.metadata = metadata) => {
+        if (under)
+          return ctx.rpc(focus).follow({ sessionID, under, ...(title !== undefined && { title }), metadata: data });
+        await ctx.session.update({ sessionID, title, metadata: data });
         return "followed";
       };
       try {
@@ -404,8 +421,25 @@ export default Plugin.define({
         const assigned = { ...session, metadata };
         const changed = newRole(assigned, current);
         if (changed) delete metadata.roleModel;
-        const moved = await write(name.matches ? undefined : name.proposed);
+        const renamed = name.matches ? undefined : name.proposed;
+        const lead = leads(assigned);
+        if (lead) delete metadata.parkAsk;
+        const ends =
+          lead &&
+          !leads(session) &&
+          metadata.park !== undefined &&
+          parked(metadata)?.wake.kind !== "wait" &&
+          (session.outcome === "succeeded" || (session.time.busy === undefined && session.time.idle === undefined));
+        const cleared = ends
+          ? await parking.clear(session, {
+              metadata,
+              evidence: `This session became ${next.role === "owner" ? "an Owner" : "a PM"}. ${stayOpen}`,
+              save: (ended) => write(renamed, ended),
+            })
+          : undefined;
+        const moved = cleared ? cleared.saved : await write(renamed);
         if (moved !== "followed") return moved;
+        if (cleared) assigned.metadata = cleared.metadata;
         if (changed) await applyDefault(ctx, assigned).catch(fail);
         return "saved";
       } catch (error) {
@@ -605,35 +639,13 @@ export default Plugin.define({
             if (current?.flags.includes("refusals") && session.id !== caller.id)
               throw new Error("session_park: the target is hidden from agents by the refusals flag");
             if (current?.state) throw new Error(`session_park: ${sessionID} is ${current.state}`);
+            if (draft && draft.wake.kind !== "wait" && leads(session)) throw new Error(`session_park: ${stayOpen}`);
             if (!draft) {
-              if (session.metadata?.park === undefined)
-                return { output: { sessionID }, content: `Session ${sessionID} is not parked` };
-              const held = parked(session.metadata);
-              if (sessionID !== caller.id && held?.wake.kind === "dependency" && held.wake.automation !== undefined)
-                throw new Error(
-                  "session_park: only the owning session can clear a script-backed dependency; repair alerts are not proof",
-                );
-              if (
-                (sessionID !== caller.id || held?.wake.kind === "blocked" || input.expectedAt !== undefined) &&
-                (!held || input.expectedAt !== held.at)
-              )
-                throw new Error("session_park: pass expectedAt from the current park; review it again before clearing");
-              if (
-                held &&
-                ["blocked", "dependency", "check", "review"].includes(held.wake.kind) &&
-                !input.evidence?.trim()
-              )
-                throw new Error(
-                  "session_park: give evidence of the exact result or Cullyn's explicit release; closure is not proof",
-                );
-              if (held?.wake.kind === "blocked")
-                await release(ctx, store, caller, {
-                  id: sessionID,
-                  wake: held.wake,
-                  requested: requestedClear(store, context, session),
-                });
-              await parking.clear(session, { evidence: input.evidence });
-              const receipt = `Unparked session ${sessionID}`;
+              const receipt = await unparks.clear(caller, session, {
+                ...input,
+                requested: () => requestedClear(store, context, session),
+              });
+              if (!receipt) return { output: { sessionID }, content: `Session ${sessionID} is not parked` };
               return { output: { sessionID, receipt }, content: receipt };
             }
             if (input.ask) {
@@ -806,7 +818,7 @@ export default Plugin.define({
         if (event.type !== "session.inbox.enqueued") {
           cancel(event.data.sessionID);
           const park = quota.settle(event);
-          if (park) void serial(event.data.sessionID, park).catch(fail);
+          if (park) void serial(event.data.sessionID, () => park(parking)).catch(fail);
           continue;
         }
         const { sessionID, item } = event.data;

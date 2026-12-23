@@ -143,6 +143,9 @@ export function leads(session: LiveSession) {
   return role === "owner" || role === "coordinator";
 }
 
+export const stayOpen =
+  "Owners and PMs can't be parked. They stay idle, or offer to close when the work is done. Only their own short work `wait` is allowed.";
+
 export const sameRole = Schema.toEquivalence(Schema.NullOr(Assignment));
 
 export function unchanged(
