@@ -71,7 +71,6 @@ Apply `parsimony` before choosing what to cut; apply `legibility` before judging
 
 Builders add text and chrome to make a feature feel finished, and most of it gives the user nothing back.
 
-- Load **`design`** and **`copy`**, plus the subskills `design` names that the change touches.
 - Inspect supplied renders first, and read each element with its neighbors and states.
   - Without renders, mark layout findings **unverified** and ask the parent for `verify/browser`.
 - Cut redundant choices, repeated content, extra steps, and competing emphasis before adding anything.

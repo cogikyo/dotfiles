@@ -17,7 +17,6 @@ Read the subskills the task needs; they combine freely:
 - `workflow` (`prose/diagrams/workflow/SKILL.md`) for declarative workflow plans in proposals and runs.
 
 Attention-friendly presentation keeps a document's necessary explanation and safety context.
-User-facing product text belongs to `copy` (`design/copy/SKILL.md`), under the `design` skills.
 
 ## Style
 

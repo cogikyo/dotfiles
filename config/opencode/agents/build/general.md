@@ -30,7 +30,6 @@ Apply `cutover` when a change would leave an old path, and `mechanize` to repeti
   - For a user request, require Cullyn's own words asking to keep the case.
 - Add no comments, since `build/scribe` owns them; fix or delete any comment your change makes wrong in the same edit.
 - Load `prose` and the subskills it names before editing docs.
-- Load `design` and its subskills before building or redesigning a screen, view, or component; small UI fixes skip them.
 - Leave unrelated failures alone.
 - Let formatters own formatting, then re-read files tooling changed.
 - Put scratch files and browser profiles under `/tmp/opencode/<task>/`.
