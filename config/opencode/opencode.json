@@ -32,7 +32,7 @@
       "mode": "primary",
       "model": "anthropic-personal/claude-opus-5-6#xhigh",
       "color": "#f8b486",
-      "system": "{file:./COLLAB.md}\n\nInstructions from: ROUTING.md\n{file:./ROUTING.md}",
+      "system": "{file:./collab/COLLAB.md}\n\nInstructions from: ROUTING.md\n{file:./collab/ROUTING.md}",
       "permissions": [
         { "action": "usage_status", "resource": "*", "effect": "allow" },
         { "action": "lanes", "resource": "*", "effect": "allow" },
