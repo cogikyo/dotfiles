@@ -71,9 +71,14 @@ Hyprd and ewwd talk over `/tmp/<name>.sock`.
 - Use `terminal` for `dctl` stages that need the user's keyboard, with a `reason` that says what the stage will do, such as `extra`'s full `pacman -Syu`, background mode, and its log path.
 - Use Bash only for shell-shaped helpers with `#!/usr/bin/env bash` and `set -euo pipefail`; quote literal `#`, `^`, and `~` in sourced zsh files with `EXTENDED_GLOB`.
 - Run Python one-offs with `uv run --with <package> python <script>`.
-- OpenCode applies `opencode.json`, `cli.json`, and plugin edits (including new plugin directories) live, except for provider plugins, which stay cached per variant until restart; test the change live before suggesting `/reload`.
-  - Edit `opencode.json` only when no lanes are running: host live reload has twice raced running children and killed them with `Agent not found`; no upstream fix is planned.
-  - Claim a restart is needed only after a reload failed, and quote the log line.
+- OpenCode applies `opencode.json`, `cli.json` and plugin edits live, including new plugin directories. Land them without waiting for running sessions or lanes.
+  - Test the change live before suggesting `/reload`.
+  - Write `opencode.json` in one valid save, because a broken one hides agents until it's fixed.
+  - If a launch fails with `Unknown agent` during a plugin reload, launch it again.
   - Judge what a plugin can do from the installed host source in the `src` cache, not from `@opencode/plugin` types.
+- Provider plugins stay cached per variant until a restart. Tell Cullyn when `/restart` is needed, and don't hold it back for running work, because sessions and lanes resume by themselves.
+  - Wait only for an open Publish card or a compaction in progress.
+  - Never run `opencode service restart` from a session. It kills running commands and can leave the server down.
+  - For anything else, claim a restart is needed only after a reload failed, and quote the log line.
 - Edit loaded plugins in a separate git worktree, then copy finished files into `config/opencode/plugins/` after checks pass, because saves go live in every running session.
 - Commit `config/opencode/cli.json` setting toggles, such as thinking or verbosity, without asking; fold them into a nearby opencode commit or commit them alone.

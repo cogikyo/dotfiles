@@ -1071,7 +1071,7 @@ The host caches each provider's SDK and language models for the server's lifetim
 Both native checks load `agy/hook.ts`, `agy/calls.ts`, and guard from disk, so they refuse marked commands even when a cached provider's catalog lacks `mcp_opencode_shell`.
 An older cached gate cannot check unmarked merges against the host's pending release, so do not use that variant for a release.
 The gate and the modules it imports, `agy/calls.ts`, `agy/finish.ts`, `agy/tools.ts`, `agy/turn.ts`, and `agy/prompt.ts` included, load once per SDK, and every Gemini model with the same `effort` shares one SDK because its key leaves out the model.
-Their edits reach only an `effort` that no Gemini model has used since the server started; to reload a used one, restart the background server with `opencode service restart`.
+Their edits reach only an `effort` that no Gemini model has used since the server started; to reload a used one, run `/restart` in the TUI.
 
 Known gaps:
 
