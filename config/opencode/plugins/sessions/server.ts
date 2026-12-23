@@ -253,11 +253,13 @@ const RoleOutput = Schema.Struct({
   park: text("What happened to its park, if it had one."),
 });
 
+const linking = ({ current, next }: Change, under?: string) => under !== undefined && sameRole(current, next);
+
 const roleDescription = [
   "Assign, change, or clear (`role: null`) a top-level session's role. Owners and PMs manage roles with it. Any session can make one it opens a Contributor or Maintainer, or itself when it has no role and no Owner or PM directs it. Any other session needs the user's yes to assign Owner or PM.",
   'Use `contributor` with `term: "task"` for a Contributor delivering one result or `term: "ongoing"` for a Maintainer keeping one goal going until retired.',
   "Other roles reject `term`; `scope` is required unless clearing.",
-  "A title that doesn't match the role's naming rule is renamed (Owner `ONEWORD`, PM `NAME PM`, Contributor and Maintainer `Title Case`); clearing keeps the title.",
+  "A title that doesn't match the role's naming rule is renamed (Owner `ONEWORD`, PM `NAME PM`, Contributor and Maintainer `Title Case`); clearing keeps the title, and so does `under` with the same role and scope.",
   "`under` makes the session follow another top-level session's Focus. It refuses a loop, and any move that would turn Focus off.",
   "Making a parked session an Owner or PM also ends its park and wakes it once. If Cullyn stopped it or it has a staged undo, the role is saved and the park stays. `park` in the result says which.",
   "It checks the title and role again right before saving and fails as stale if either changed; read it again before retrying.",
@@ -417,13 +419,14 @@ export default Plugin.define({
         const name = naming(next, session.title ?? "");
         if (next.root !== sessionID || !name.proposed) return "stale";
         const linked = !under || session.metadata?.origin === under;
-        if (linked && name.matches && sameRole(current, next)) return "saved";
+        const keep = name.matches || linking(change, under);
+        if (linked && keep && sameRole(current, next)) return "saved";
         metadata.sessionRole = next;
         const assigned = { ...session, metadata };
         const changed = newRole(assigned, current);
         if (changed) delete metadata.roleModel;
         if (leads(assigned)) delete metadata.parkAsk;
-        const moved = await write(name.matches ? undefined : name.proposed);
+        const moved = await write(keep ? undefined : name.proposed);
         if (moved !== "followed") return moved;
         if (changed) await applyDefault(ctx, assigned).catch(fail);
         return "saved";
@@ -578,7 +581,8 @@ export default Plugin.define({
           if (name?.issue) throw new Error(`session_role: ${name.issue}`);
           const { under } = input;
           if (under) await followable(under, caller.id);
-          const { saved, park } = await assign({ sessionID, title: session.title, current, next }, caller, under);
+          const change = { sessionID, title: session.title, current, next };
+          const { saved, park } = await assign(change, caller, under);
           if (saved === "cycle")
             throw new Error(`session_role: ${under} is ${sessionID} or already follows it, so this would be a loop`);
           if (saved === "off")
@@ -591,8 +595,8 @@ export default Plugin.define({
             throw new Error(
               `session_role: couldn't confirm the role or title on ${sessionID}; read it before retrying`,
             );
-          const shown = name?.proposed ?? title(session);
-          const renamed = name?.matches === false;
+          const renamed = name?.matches === false && !linking(change, under);
+          const shown = (renamed && name?.proposed) || title(session);
           if (!next)
             return {
               output: { sessionID, role: null, title: shown, renamed },
