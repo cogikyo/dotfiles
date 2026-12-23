@@ -153,6 +153,7 @@ Delivery waits through decision handoffs, open forms, permissions, compaction an
 Urgent mail is the exception for an open [Workflow](#workflow) card: it wakes the session, and the card stays open.
 Undelivered [question card](#question-cards) answers and closing or reopening notices block a wake, as do competing input, an execution claim or a failed or interrupted last turn.
 An open question card alone does not. It stays open and answerable while the session handles the mail.
+While a [park release](#parking) still owes its wake, mail starts no turn and **Load now** is refused for up to a minute, but mail can join the release's turn.
 
 While a session is [parked](#parking), `mail/judge.ts` has Gemini Helium read each `info`, `ask`, reply and urgent letter once per park, retrying a failed check after five minutes.
 It skips sessions [stopped from Lab](#stopping-a-plan), which no mail can wake.
@@ -1832,8 +1833,9 @@ Only top-level sessions can call it or be parked; it refuses closed, archived, a
 
 An active Owner or PM can't be parked by any route, except by its own work `wait`.
 Giving a session either role drops any pending Park offer.
-If the session's last turn succeeded or it has never run, the role also ends a deliberate park without waking the session, though waiting mail can then wake it.
-After a failed or interrupted turn, mail could not wake the session, so the park stays until its alarm or script check, Cullyn, or an Owner or PM ends it.
+It also ends a deliberate park and wakes the session once, but leaves its own work `wait` alone.
+If Cullyn stopped the session or it has a staged undo, the role is saved and the park stays; `session_role` reports the outcome in `park`.
+Setting the same role again retries a release that failed.
 
 Without `ask`, any other root may park only itself, on `blocked` or on `time` or `soak` 1 minute to 366 days ahead.
 Cullyn wants to stay in the loop for any hold that another task or a clock will not clear.
@@ -1946,8 +1948,9 @@ Call it only for his own action. Agents use `session_park`, which has its own cl
 - `held: true` means a session hold still applies after the release.
 
 `sessions/unpark.ts` clears the park and saves the owed wake as `metadata.parkWake` in one update, then sends one notice that gives the session a turn.
-A `session_park` clear by an Owner or PM takes the same path, and the notice names them and their reason. Other clears wake nobody.
+A `session_park` clear by an Owner or PM and a new Owner or PM role take the same path, and the notice says who did it. No other `session_park` clear wakes the session.
 On startup, the plugin sends any wake a crash left behind.
+An owed wake is dropped if Cullyn has since stopped the session, unless it came from his own Unpark.
 Repeating a call for a park it already released returns the first result, sends nothing and leaves a newer park alone.
 
 Only Collab can set a short work `wait` on its own session, and it cannot replace a deliberate park.

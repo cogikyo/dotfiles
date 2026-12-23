@@ -67,7 +67,7 @@ Leave collection to the schedule. Never poll from Collab.
   `lastOutput` describes delivery or errors, not the child's report.
 - **Suspend:** use `tools.automation.pause({ id })`. Resume with `tools.automation.resume({ id })` after checking the assignment.
 - **Retire:** use `tools.automation.delete({ id })` and confirm absence before replacing the saved code, model or scope.
-  Owners that are busy, on a work wait or still parked skip delivery. A retired or moved Owner cannot transfer a job.
+  Parked or busy Owners skip delivery. A retired or moved Owner cannot transfer a job.
 
 ## On a finding
 

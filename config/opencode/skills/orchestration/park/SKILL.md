@@ -17,7 +17,7 @@ It shows desk QA under Waiting without clearing the park.
 > For every other hold, even when Cullyn says park or SESSION PM suggests one, use `session_park` with `ask: true`.
 > Never park to make a session look done.
 
-An assigned Owner or PM can't be parked, except by its own work wait or a park it already had when it took the role.
+An assigned Owner or PM can't be parked, except by its own work wait or a park that stayed because Cullyn stopped the session or an undo was staged.
 With nothing to do, it stays idle, in Focus or not, and offers to close once its whole job is done.
 To follow a date or an outside event, it sets an automation or asks the other session to mail it.
 
