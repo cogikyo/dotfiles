@@ -47,7 +47,6 @@ export type Row = Tokens & {
 };
 
 type Listed = { id: string; position: number; updated: number; tool: number | null };
-type Known = Listed & { removed: string | null };
 type Counts = { input?: unknown; output?: unknown; reasoning?: unknown; cache?: { read?: unknown; write?: unknown } };
 type Data = {
   model?: { providerID?: unknown; id?: unknown };
@@ -135,9 +134,14 @@ function addNumbers(source: Database, table: Database, live: Live[]) {
   const owner = source.query<{ session: string }, [string]>(
     "SELECT session_id AS session FROM session_message WHERE id = ?1",
   );
-  const twice = table.query<{ id: string }, []>("SELECT id FROM steps GROUP BY id HAVING count(*) > 1");
-  const stale = table.query("DELETE FROM steps WHERE id = ?1 AND session IS NOT ?2");
-  for (const { id } of twice.all()) stale.run(id, owner.get(id)?.session ?? null);
+  const twice = table.query<{ id: string; sessions: string }, []>(
+    "SELECT id, json_group_array(session) AS sessions FROM steps GROUP BY id HAVING count(*) > 1",
+  );
+  const extra = table.query("DELETE FROM steps WHERE session = ?1 AND id = ?2");
+  for (const { id, sessions } of twice.all()) {
+    const kept = owner.get(id)?.session;
+    for (const session of JSON.parse(sessions) as string[]) if (session !== kept) extra.run(session, id);
+  }
   table.run(`
     CREATE UNIQUE INDEX steps_id ON steps (id);
     CREATE INDEX steps_rev ON steps (rev);
@@ -249,8 +253,8 @@ function reader({ source, table, deadline }: Run, { put, revert }: Changes) {
   );
   const byID = source.query<Listed, [string, boolean, string]>(listed("id = ?1 AND session_id = ?3"));
   const bySession = source.query<Listed, [string, boolean]>(listed("session_id = ?1"));
-  const known = table.query<Known, [string]>(
-    "SELECT id, position, updated, tool, removed FROM steps WHERE source = 'opencode' AND session = ?1",
+  const known = table.query<Listed, [string]>(
+    "SELECT id, position, updated, tool FROM steps WHERE source = 'opencode' AND session = ?1 AND removed IS NULL",
   );
   function read(session: string, step: Listed) {
     const { created, data } = message.get(step.position)!;
@@ -275,13 +279,7 @@ function reader({ source, table, deadline }: Run, { put, revert }: Changes) {
       for (const step of steps) {
         const had = old.get(step.id);
         old.delete(step.id);
-        if (
-          had?.removed === null &&
-          had.updated === step.updated &&
-          had.position === step.position &&
-          had.tool === step.tool
-        )
-          continue;
+        if (had?.updated === step.updated && had.position === step.position && had.tool === step.tool) continue;
         if (progress && performance.now() > deadline) return;
         progress = read(session, step) || progress;
       }
