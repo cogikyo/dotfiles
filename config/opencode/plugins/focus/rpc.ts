@@ -3,6 +3,8 @@ import { Schema } from "effect";
 
 export const MAX_ROOT_IDS = 100;
 export const RootID = Schema.String.check(Schema.isPattern(/^ses_[A-Za-z0-9_-]{1,60}$/));
+export const HIDDEN = "hidden";
+const From = Schema.optionalKey(Schema.Union([RootID, Schema.Literal(HIDDEN)]));
 export const At = Schema.String.check(
   Schema.isMaxLength(32),
   Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/),
@@ -12,7 +14,7 @@ export const FocusState = Schema.Struct({
   root: RootID,
   status: Schema.Literals(["on", "off", "unavailable"]),
   at: Schema.optionalKey(At),
-  from: Schema.optionalKey(RootID),
+  from: From,
 });
 export type FocusState = typeof FocusState.Type;
 
@@ -32,9 +34,7 @@ export const api = Rpc.define({
     },
     set: {
       input: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: RootID, on: Schema.Boolean })),
-      output: Schema.toStandardSchemaV1(
-        Schema.Struct({ root: RootID, on: Schema.Boolean, from: Schema.optionalKey(RootID) }),
-      ),
+      output: Schema.toStandardSchemaV1(Schema.Struct({ root: RootID, on: Schema.Boolean, from: From })),
     },
     follow: {
       input: Schema.toStandardSchemaV1(

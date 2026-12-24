@@ -1,12 +1,12 @@
 import { Schema } from "effect";
-import { split, tag } from "../sessions/tags.ts";
+import { split } from "../sessions/tags.ts";
 import type { Plan } from "./plan.ts";
-import { At } from "./rpc.ts";
+import { At, HIDDEN } from "./rpc.ts";
 
 export const Setting = Schema.Struct({ on: Schema.Boolean, at: At, plan: Schema.optionalKey(At) });
 export type Setting = typeof Setting.Type;
 
-export type Above = { readonly root: string; readonly title: string | null; readonly setting?: Setting | Error };
+export type Above = { readonly from: string; readonly title: string | null; readonly setting?: Setting | Error };
 export type Facts = { readonly own?: Setting | Error; readonly plan?: Plan | Error; readonly chain: readonly Above[] };
 export type Focus = { readonly on: boolean; readonly at?: string; readonly from?: string; readonly run?: true };
 
@@ -16,8 +16,11 @@ export function resolve({ own, plan, chain }: Facts): Focus {
   if (plan && (!own || Date.parse(own.at) < Date.parse(plan.at))) return { on: true, at: plan.at, run: true };
   if (own) return { on: own.on, at: own.at };
   const nearest = chain.find(({ setting }) => setting);
-  if (nearest?.setting instanceof Error) throw nearest.setting;
-  return nearest?.setting ? { on: nearest.setting.on, at: nearest.setting.at, from: nearest.root } : { on: false };
+  if (nearest?.setting instanceof Error) {
+    if (nearest.from === HIDDEN) throw new Error("the inherited Focus setting can't be read");
+    throw nearest.setting;
+  }
+  return nearest?.setting ? { on: nearest.setting.on, at: nearest.setting.at, from: nearest.from } : { on: false };
 }
 
 const inherited = ({ plan, chain }: Facts) => resolve({ plan, chain });
@@ -52,15 +55,15 @@ export function frees(now: Facts, then: Facts) {
 
 export const unavailable = "Focus state is unavailable; treat Focus as on.";
 
-function source({ root, title }: Above) {
-  if (tag(title ?? undefined)?.flags.includes("refusals")) return "another session";
-  return title ? `${JSON.stringify(split(title).plain)} (${root})` : root;
+function source({ from, title }: Above) {
+  if (from === HIDDEN) return "another session";
+  return title ? `${JSON.stringify(split(title).plain)} (${from})` : from;
 }
 
 export function line(facts: Facts, decider: boolean) {
   const { on, at, from, run } = resolve(facts);
   if (!on) return "Focus is off.";
-  const above = facts.chain.find(({ root }) => root === from);
+  const above = facts.chain.find((entry) => entry.from === from);
   const scope = run ? " for this workflow run" : above ? `, from ${source(above)}` : "";
   const state = `Focus is on since ${at}${scope}.`;
   return decider ? state : `${state} Load the focus skill and follow it.`;

@@ -1,7 +1,13 @@
 import { opened } from "../mail/store.ts";
+import { hiddenRoots } from "../sessions/choices.ts";
 import { tag } from "../sessions/tags.ts";
 
-export type Link = { readonly id: string; readonly title: string | null; readonly origin: string | null };
+export type Link = {
+  readonly id: string;
+  readonly title: string | null;
+  readonly origin: string | null;
+  readonly hidden?: boolean;
+};
 export type Links = ReadonlyMap<string, Link>;
 
 const origin = "iif(json_valid(s.metadata), s.metadata ->> '$.origin', NULL)";
@@ -22,7 +28,18 @@ const roots = `
 const index = <T extends Link>(rows: readonly T[]) => new Map(rows.map((row) => [row.id, row]));
 
 export const above = (file: string, ids: readonly string[]): Map<string, Link> =>
-  opened(file, (db) => index(db.query<Link, [string]>(ancestry).all(JSON.stringify(ids))));
+  opened(file, (db) => {
+    db.run("BEGIN");
+    const rows = db.query<Link, [string]>(ancestry).all(JSON.stringify(ids));
+    const links = index(rows);
+    const origins = rows.flatMap((row) => (row.origin ? [row.origin] : []));
+    if (!origins.length) return links;
+    for (const id of hiddenRoots(db, origins)) {
+      const row = links.get(id);
+      if (row) links.set(id, { ...row, hidden: true, title: null });
+    }
+    return links;
+  });
 
 export function chain(id: string, links: Links) {
   const seen = new Set([id]);

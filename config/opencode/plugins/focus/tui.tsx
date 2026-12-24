@@ -1,11 +1,11 @@
 import { Plugin } from "@opencode/plugin/tui";
-import { createEffect } from "solid-js";
+import { createEffect, onCleanup } from "solid-js";
 import { Schema } from "effect";
 import { createStore, reconcile } from "solid-js/store";
 import { split } from "../sessions/tags.ts";
 import { Pace } from "../statusline/pace.tsx";
 import { mark } from "./mark.ts";
-import { api, type FocusState } from "./rpc.ts";
+import { api, HIDDEN, type FocusState } from "./rpc.ts";
 
 type Context = Plugin.Context;
 
@@ -24,7 +24,9 @@ export default Plugin.define({
         const root = () => (input.sessionID ? context.data.session.root(input.sessionID) : undefined);
         createEffect(() => {
           const id = root();
-          if (id) void focus.load(id);
+          if (!id) return;
+          focus.refresh(id);
+          onCleanup(context.data.on("session.renamed", () => focus.refresh(id)));
         });
         const state = () => focus.states[root() ?? ""];
         return (
@@ -100,8 +102,14 @@ function connect(context: Context) {
     }
   };
 
+  const refresh = (root: string) => {
+    setStates(root, (state) => (state?.from ? { ...state, from: HIDDEN } : state));
+    void load(root);
+  };
+
   const source = (state: FocusState | undefined) => {
     if (!state?.from) return undefined;
+    if (state.from === HIDDEN) return "another session";
     const session = context.data.session.get(state.from);
     if (!session) void context.data.session.sync(state.from).catch(() => undefined);
     return session?.title ? split(session.title).plain : "another session";
@@ -127,14 +135,15 @@ function connect(context: Context) {
     await rpc.set({ sessionID: root, on: !shown }, options(root));
     const next = await sync(root);
     if (next.status === "off") return say(now.from ? "Focus off here" : "Focus off");
-    say(next.from ? `Focus on, from ${source(next)}` : "Focus on");
+    const name = source(states[root]);
+    say(name ? `Focus on, from ${name}` : "Focus on");
   };
 
   const changed = rpc.events.on("changed", ({ data }) => {
     if (states[data.root]) void load(data.root);
   });
   const connected = context.data.on("server.connected", () => {
-    for (const root of Object.keys(states)) void load(root);
+    for (const root of Object.keys(states)) refresh(root);
   });
   const close = () => {
     closed = true;
@@ -142,5 +151,5 @@ function connect(context: Context) {
     connected();
   };
 
-  return { states, load, source, toggle, fail, close };
+  return { states, refresh, source, toggle, fail, close };
 }

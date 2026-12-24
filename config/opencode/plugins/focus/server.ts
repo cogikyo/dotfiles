@@ -8,7 +8,7 @@ import { api as workflow } from "../workflow/rpc.ts";
 import { utc } from "../workflow/state.ts";
 import { above, below, chain, open, type Links } from "./links.ts";
 import { running } from "./plan.ts";
-import { api, type Followed, type FocusState } from "./rpc.ts";
+import { api, HIDDEN, type Followed, type FocusState } from "./rpc.ts";
 import { flip, frees, line, resolve, Setting, standing, stored, unavailable, type Facts } from "./state.ts";
 
 const PREFIX = "root/";
@@ -63,7 +63,7 @@ function reader(ctx: Plugin.Context, file: string) {
             own: own(id),
             plan: plans.get(id),
             chain: chain(id, links).map((root) => ({
-              root,
+              from: links.get(root)?.hidden ? HIDDEN : root,
               title: links.get(root)?.title ?? null,
               setting: own(root),
             })),

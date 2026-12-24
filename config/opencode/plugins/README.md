@@ -747,9 +747,12 @@ The line takes one of these forms:
 - `Focus is off.`
 - `Focus is on since <UTC time>. Load the focus skill and follow it.`
 - `Focus is on since <UTC time>, from "<title>" (<id>). Load the focus skill and follow it.` when the root follows another session.
-  - The title leaves out its tag, and a source flagged `REFUSALS` reads `from another session`.
+  - The title leaves out its tag.
 - `Focus is on since <UTC time> for this workflow run. Load the focus skill and follow it.`
 - `Focus state is unavailable; treat Focus as on.` when a read fails, after logging `focus: context failed`.
+
+If the source or any of its parents or fork ancestors has the `REFUSALS` flag, the root still inherits Focus.
+The line, TUI mark and toggle notice say `from another session` instead of naming the source.
 
 The decider gets only the first sentence, because it cannot ask Cullyn anything.
 A failed session lookup also pushes the unavailable line, so another child can receive it.
@@ -759,12 +762,15 @@ On Anthropic requests, `claude-auth/transforms.js` moves the line with the rest 
 
 `focus/rpc.ts` defines the RPC:
 
-- `states({ rootIDs })` returns `{ root, status, at?, from? }` for up to 100 roots, with `from` naming the session a setting comes from.
-  - One batch reads the session store, the settings and the running plans once each.
+- `states({ rootIDs })` returns `{ root, status, at?, from? }` for up to 100 roots.
+  - One batch reads the origin links, the settings and the running plans once each.
+  - If any link has an origin, one extra query checks all their parents and forks in the same snapshot.
   - `status` is `unavailable` when a read fails or the session does not exist.
 - `set({ sessionID, on })` flips the session's root and returns `{ root, on, from? }`.
 - `follow({ sessionID, under, title?, metadata })` checks the link for `session_role` and saves it with the role in one write.
 - The `changed` event sends `{ root, on }` for the flipped root and for every open root whose Focus changed with it.
+
+For both `states` and `set`, `from` is the source ID for an inherited setting, `"hidden"` for a hidden source, and absent for a local setting or plan.
 
 `focus/tui.tsx` flips only when the state on screen is current; otherwise it updates the mark and says what Focus already is.
 While the plugin is still loading for a session's project, it retries every 2 seconds without a message.

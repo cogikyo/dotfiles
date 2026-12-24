@@ -1,5 +1,6 @@
 import type { Plugin } from "@opencode/plugin";
 import { Model } from "@opencode/schema/model";
+import type { Database } from "bun:sqlite";
 import { Schema } from "effect";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -185,13 +186,12 @@ const ancestry = `
       JOIN ancestors a ON s.id IN (a.parent, a.fork)
   )`;
 
+export function hiddenRoots(db: Database, ids: readonly string[]) {
+  return conceal(db.query<Link, [string]>(`${ancestry} SELECT * FROM ancestors`).all(JSON.stringify(ids)));
+}
+
 export function hiddenRoot(store: string, id: string) {
-  return opened(store, (db) =>
-    db
-      .query<{ title: string | null }, [string]>(`${ancestry} SELECT title FROM ancestors`)
-      .all(JSON.stringify([id]))
-      .some(({ title }) => tag(title ?? undefined)?.flags.includes("refusals")),
-  );
+  return opened(store, (db) => hiddenRoots(db, [id]).has(id));
 }
 
 const open = (session: Parameters<typeof eligible>[0]) =>
