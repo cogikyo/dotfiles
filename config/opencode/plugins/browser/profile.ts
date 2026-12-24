@@ -1,4 +1,5 @@
-import { statSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { existsSync, statSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -7,7 +8,10 @@ const root = path.join(homedir(), ".config/mozilla/firefox");
 const template = path.join(root, "opencode-agent");
 const runs = path.join(root, "opencode-agent-runs");
 
-// Keep cookies and site storage so copied profiles retain site sign-ins.
+// Cullyn answers cards and types into runs on Lab, so no copy may carry a sign-in there.
+const barred = "lab.cogikyo.com";
+
+// Keep other cookies and site storage so copied profiles retain site sign-ins.
 const skipped = new Set([
   "lock",
   ".parentlock",
@@ -34,7 +38,22 @@ const skipped = new Set([
   "minidumps",
   "datareporting",
   "saved-telemetry-pings",
+  "serviceworker.txt",
 ]);
+
+/** Deletes Lab's rows, and rewrites the file so none of their bytes stay in it. */
+function forget(file: string, table: string, column: string) {
+  if (!existsSync(file)) return;
+  const db = new Database(file, { readwrite: true });
+  try {
+    if (!db.query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)) return;
+    db.query(`DELETE FROM ${table} WHERE ${column} LIKE ?`).run(`%${barred}%`);
+    db.run("VACUUM");
+    db.run("PRAGMA journal_mode=DELETE");
+  } finally {
+    db.close();
+  }
+}
 
 export async function copy(sessionID: string) {
   if (!statSync(template, { throwIfNoEntry: false })?.isDirectory()) return undefined;
@@ -43,8 +62,13 @@ export async function copy(sessionID: string) {
   try {
     await cp(template, dir, {
       recursive: true,
-      filter: (source) => !skipped.has(path.relative(template, source)),
+      filter: (source) => {
+        const inside = path.relative(template, source);
+        return !skipped.has(inside) && !inside.includes(barred);
+      },
     });
+    forget(path.join(dir, "cookies.sqlite"), "moz_cookies", "host");
+    forget(path.join(dir, "storage.sqlite"), "origin", "origin");
     await writeFile(path.join(dir, ".firefox-devtools-mcp"), "");
   } catch (error) {
     await remove(dir);

@@ -2318,6 +2318,7 @@ The size shows tokens and their share of the session's scale, such as `311.1K (7
 Click it to open the [context breakdown](#context-breakdown).
 The sidebar footer shows the OpenCode version and [instruction shortcuts](#markdown-context).
 A linked worktree shows its main repository path and a worktree glyph in place of the branch glyph.
+The copy also drops every cookie and all stored data for `lab.cogikyo.com`, where Cullyn answers cards and types into runs, so agents only see its sign-in page.
 While the session runs, `statusline/working.tsx` widens the prompt's left border to a half cell and pulses it in a brightened agent color.
 The border pulse, fire fade, and gauge wave stop when `animations` is off in `cli.json`; the wide border stays.
 `lead` in `statusline/working.tsx` gives a session its work color: the role color of the running sessions in its family, read from each agent name's prefix, with build before review, scout, and verify.
