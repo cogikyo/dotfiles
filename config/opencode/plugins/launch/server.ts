@@ -76,7 +76,7 @@ export default Plugin.define({
         description,
         input: Input,
         output: Output,
-        options: { namespace: "opencode", codemode: true, pinned: true },
+        options: { namespace: "opencode", codemode: true },
         execute: async (input, context) => {
           const caller = await ctx.session.get({ sessionID: context.sessionID });
           if (caller.parentID)

@@ -390,6 +390,16 @@ const parkedDescription = [
   "Reconsider manual parks at review, wait for confirmation of a dependency, and raise backburner work only when worth pairing with active work.",
 ].join(" ");
 
+// Host tools main sessions almost never call, listed without signatures so not every request carries them.
+const unpinned = [
+  "generate_image",
+  "generate_video",
+  "opencode_session_move",
+  "opencode_worktree_create",
+  "opencode_worktree_list",
+  "opencode_worktree_remove",
+];
+
 export default Plugin.define({
   id: "sessions",
   async setup(ctx) {
@@ -493,6 +503,10 @@ export default Plugin.define({
       setTitle: rename(ctx, store),
     });
     await ctx.tool.transform((editor) => {
+      for (const id of unpinned)
+        editor.update(id, (tool) => {
+          tool.options = { ...tool.options, codemode: true };
+        });
       editor.add({
         name: "sessions",
         description,
@@ -515,7 +529,7 @@ export default Plugin.define({
         description: tagDescription,
         input: TagInput,
         output: TagOutput,
-        options: { namespace: "opencode", codemode: true, pinned: true },
+        options: { namespace: "opencode", codemode: true },
         execute: (input, context) => {
           const sessionID = input.sessionID ?? context.sessionID;
           return serial(sessionID, async () => {
@@ -559,7 +573,7 @@ export default Plugin.define({
         description: modelDescription,
         input: ModelInput,
         output: ModelOutput,
-        options: { namespace: "opencode", codemode: true, pinned: true },
+        options: { namespace: "opencode", codemode: true },
         execute: async (input, context) => {
           const caller = await ctx.session.get({ sessionID: context.sessionID });
           if (caller.parentID) throw new Error("session_model: only top-level sessions can switch models");
@@ -580,7 +594,7 @@ export default Plugin.define({
         description: roleDescription,
         input: RoleInput,
         output: RoleOutput,
-        options: { namespace: "opencode", codemode: true, pinned: true },
+        options: { namespace: "opencode", codemode: true },
         execute: async (input, context) => {
           const { sessionID } = input;
           const caller = await ctx.session.get({ sessionID: context.sessionID });
@@ -636,7 +650,7 @@ export default Plugin.define({
         description: "PMs only: save the order of your sessions for Lab, replacing the last one.",
         input: OrderInput,
         output: OrderOutput,
-        options: { namespace: "opencode", codemode: true, pinned: true },
+        options: { namespace: "opencode", codemode: true },
         execute: ({ sessions }, context) =>
           serial(context.sessionID, async () => {
             const caller = await ctx.session.get({ sessionID: context.sessionID });
