@@ -2860,6 +2860,13 @@ It holds the counter's own error and text the view can't see, such as one-line n
 
 To add a counter for another provider, return one from `counterFor` in `context/count.ts`.
 
+## Step
+
+`step/server.ts` makes a `read` wait for the `shell` calls before it in the same step, so a picture or log the command writes is there and current.
+Calls in a step otherwise run at once, and the next turn waits for all of them anyway, so this adds no time.
+A shell sent to the background releases the read at once, and no read waits longer than two minutes.
+Code Mode calls and Neon's native tools are not covered.
+
 ## Shell environment
 
 `env.ts` restores or clears `XDG_DATA_HOME`, `XDG_STATE_HOME`, and `XDG_CACHE_HOME` from supplied `HOST_` variables before shell creation, and removes `KITTY_*` so an agent's shell can't find Cullyn's terminal.
