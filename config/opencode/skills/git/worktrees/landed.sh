@@ -20,13 +20,13 @@ if (($# == 2)); then
 else
   branch=$(git -C "$main" symbolic-ref --quiet --short HEAD) || refuse "main checkout is detached; pass a target ref"
   targets=("$branch")
-  up=$(git -C "$main" rev-parse --abbrev-ref "$branch@{upstream}" 2>/dev/null) || up=origin/$branch
+  up=$(git -C "$main" rev-parse --abbrev-ref "$branch@{upstream}" 2>/dev/null) || up=refs/remotes/origin/$branch
   if git -C "$wt" rev-parse --quiet --verify "$up^{commit}" >/dev/null &&
     [[ $(git -C "$wt" rev-parse "$up^{commit}") != $(git -C "$wt" rev-parse "$branch^{commit}") ]]; then
     targets+=("$up")
   fi
 fi
-own=$(git -C "$wt" rev-parse --symbolic-full-name HEAD)
+own=$(git -C "$wt" rev-parse --symbolic-full-name HEAD 2>/dev/null) || own=HEAD
 for target in "${targets[@]}"; do
   git -C "$wt" rev-parse --quiet --verify "$target^{commit}" >/dev/null || refuse "unknown target $target"
   [[ $(git -C "$wt" rev-parse --symbolic-full-name "$target") != "$own" ]] || refuse "$target is what $wt has checked out"
