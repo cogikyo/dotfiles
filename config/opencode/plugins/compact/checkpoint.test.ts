@@ -92,14 +92,14 @@ describe("checkpoint Older user words cap", () => {
 });
 
 describe("checkpoint Standing and Automations budgets", () => {
-  test("clips standing file past 8,000 characters and keeps <= 8,000 verbatim", () => {
+  test("clips standing file past 16,000 characters and keeps <= 16,000 verbatim", () => {
     const exact = build([], {
-      notes: { state: "written", file: "/tmp/ses_root.md", at: at + 1000, text: "s".repeat(8_000) },
+      notes: { state: "written", file: "/tmp/ses_root.md", at: at + 1000, text: "s".repeat(16_000) },
     });
     expect(section(exact, "Standing")).not.toContain("[clipped:");
 
     const over = build([], {
-      notes: { state: "written", file: "/tmp/ses_root.md", at: at + 1000, text: "s".repeat(8_500) },
+      notes: { state: "written", file: "/tmp/ses_root.md", at: at + 1000, text: "s".repeat(16_500) },
     });
     const body = section(over, "Standing");
     expect(body).toContain("[clipped: 500 characters omitted from the end of this file");

@@ -679,7 +679,7 @@ When the compaction hook's messages include an image, as a user media part or an
 
 The Standing section, right after Boundary, quotes the session's standing file, `~/.local/state/opencode/standing/<sessionID>.md`, verbatim with its write time.
 It is labeled as the session's own notes, which approve nothing and yield to the user's words.
-Past 8,000 characters it keeps the head and adds a clip marker naming the file; a missing file gets one line telling the session to create it if it owes anything past the turn.
+Past 16,000 characters it keeps the head and adds a clip marker naming the file; a missing file gets one line telling the session to create it if it owes anything past the turn.
 
 The Automations section, between Lanes and Mail, lists active and paused rows of the `automation` table in `opencode.db` that this session owns or whose prompt action targets it, active first, then by next due time.
 Each line shows the ID, status, name, a trigger summary, next due and expiry times in UTC, and the action kind with its target session or subagent; prompts, scripts, and arguments are left out.
