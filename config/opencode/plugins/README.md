@@ -667,7 +667,7 @@ Its first line names the session ID and directs Collab to the [`recommended` ski
 Child sessions keep model summaries and delegate-scope instructions.
 
 The checkpoint uses the latest successfully ended workflow as its boundary, or session start if none has ended.
-It records stored workflow status with its stake, open lanes and a count of closed lanes, automations, mail, live `git status --short --branch` and `git worktree list`, and the last reply (tagged with its primary `part` `<messageID>#<index>` and `seq`).
+It records stored workflow status with its stake, open lanes and running one-shots with a count of the rest, automations, mail, live `git status --short --branch` and `git worktree list`, and the last reply (tagged with its primary `part` `<messageID>#<index>` and `seq`).
 When tool work ran after the last turn-final reply with no final report (including across a workflow end), the checkpoint marks `## Boundary` and `## Last reply` as unreported or stale and adds `## Unfinished turn` (capped at 3,000 characters) with the total count, `seq` range, and addressable `<messageID>#<index>` pointers; it omits hidden reasoning, raw tool outputs, and non-workflow inputs.
 When substantial earlier assistant text (at least 1,000 characters) exists outside `## Last reply`, the checkpoint adds `## Earlier replies` (up to 6 historical pointers within 2,000 characters, newest since the boundary first, not guaranteed final or delivered) with `<messageID>#<index>`, `seq`, length, and a 120-character lead.
 It quotes user messages and question-form answers since the boundary verbatim, newest first, and puts older user words in a separate `## Older user words` section.

@@ -15,6 +15,7 @@ import { children, fact } from "../workflow/progress.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { status } from "../workflow/state.ts";
 import { render } from "./checkpoint.ts";
+import { runningChildren } from "./guard.ts";
 import { history } from "./history.ts";
 import type { Root } from "./peers.ts";
 
@@ -209,18 +210,18 @@ export async function list(ctx: Context, parentID: string, cursor?: string): Pro
 
 export async function lanes(ctx: Context, sessionID: string) {
   const found = await list(ctx, sessionID);
+  const working = new Set(runningChildren(found));
   const open = found.filter(
-    (child): child is Info & { metadata: { lane: string } } =>
-      typeof child.metadata?.lane === "string" && child.metadata.closed === undefined,
+    (child) => working.has(child) || (typeof child.metadata?.lane === "string" && child.metadata.closed === undefined),
   );
-  const closed = found.length - open.length;
-  const rows = open.map(
-    (child) =>
-      `- \`${child.metadata.lane}\` (${child.agent ?? "no agent"}, \`${child.id}\`): ${fact(child)?.lane ?? "not started"}`,
-  );
+  const rest = found.length - open.length;
+  const rows = open.map((child) => {
+    const name = typeof child.metadata?.lane === "string" ? child.metadata.lane : `unnamed: ${flat(child.title ?? "")}`;
+    return `- \`${name}\` (${child.agent ?? "no agent"}, \`${child.id}\`): ${fact(child)?.lane ?? "not started"}`;
+  });
   return [
     rows.length ? rows.join("\n") : "No open lanes.",
-    ...(closed ? [`${closed} closed lanes not listed.`] : []),
+    ...(rest ? [`${rest} closed lanes and finished one-shots not listed.`] : []),
   ].join("\n");
 }
 
