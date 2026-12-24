@@ -7,7 +7,8 @@ import { workWait } from "./verdicts.ts";
 
 const minute = 60_000;
 const lead = 5 * minute;
-const patience = { claude: 240 * minute, other: 10 * minute };
+// A cold Claude session rewrites its whole prompt to wake, so standard mail waits a day for a turn it can join.
+const patience = { claude: 24 * 60 * minute, other: 10 * minute };
 
 export type Rest = { park?: Park; held: boolean; expires: number; patience: number };
 
