@@ -448,7 +448,11 @@ Invalid input fails instead of being trimmed or clipped, and an `execute.before`
 Only a running top-level Collab can call it, and only one offer or running set can exist per session.
 The form opens at idle only if the completed local call is the turn's last tool, with stored input and `{ handoff: "publish" }` metadata matching the offer.
 New input, a new execution, inbox items, a move or a deletion drop the offer and cancel an open form.
-A model switch doesn't.
+A model switch, an instruction update (a `system` message) or a compaction within the turn doesn't.
+After a restart, [only Cullyn's input drops it](#cards-after-a-restart).
+
+When a card closes and Cullyn didn't cause it, one note names the card, gives the reason and wakes the session.
+His own message, interrupt, `/skill`, `!command` or agent switch closes the card without a note, and so does closing, archiving or parking the session.
 
 ### The offer and its answer
 
@@ -536,21 +540,26 @@ It removes that record when the offer ends, and never saves an answer or approva
 After a restart, crash or `/reload`, an unanswered card comes back once with the same content.
 It gets a new form ID, because Ganglia ignores an ID it has already seen answered.
 Some folder must load first; that folder's plugin then loads the others with saved offers.
-If the restart cut off the turn, the card opens when the resumed turn ends.
+If the session is working by then, the card opens when that turn ends.
 
 The saved copy is only compared, never run.
 The server repeats the offer checks, and the card returns only if all of these still hold:
 
-- The session's stored call has the same input and is still the turn's last tool.
+- The session's stored call has the same input, and no other tool ran after it before the turn ended or an automatic message arrived.
 - The push targets, including the commit a force push replaces, the posts' forge state and the local base are the same.
-- The session has no newer input. A notice that the restart cancelled a background job doesn't count.
+- The session has no newer input from Cullyn, as `humanInput` in `sessions/hold.ts` defines it, and hasn't moved.
+
+Automatic messages never close or replace this card, before or after it opens.
+These include a child's result, mail, an Ask check, an automation, an answer to another card and the host's restart notice.
+The turn they start can use tools or fail, and Cullyn can answer the card while it runs.
+A new `publish` call is refused until he answers the card or it closes.
 
 If the server stops after he answers but before the set is saved, nothing runs and the card comes back unanswered.
 Once the set is saved, the card never comes back.
 An answer from Lab to the card the restart removed gets `invalid`, which means OpenCode never took it.
 
-When a card can't come back, or its base moves while it waits, one note tells the session that it is gone and nothing ran, and wakes it to offer again if still wanted.
-Newer input ends the offer without a note, and so does closing, archiving or parking the session.
+When a card can't come back, or its base moves while it waits, the session gets the same single note, which says nothing ran.
+If the server stops before it removes the saved offer, the note isn't sent again and the card stays closed.
 
 Queued local landings keep their order across a restart.
 [Mail](#mail) and the [Ask check](#question) leave the session alone until its card is back.

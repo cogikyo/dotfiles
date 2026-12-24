@@ -6,7 +6,7 @@ import { Cause, Deferred, Effect, Schedule } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { candidates } from "../guard/release.ts";
 import { sequence } from "../mail/admission.ts";
-import { latest, registration, replaced } from "./history.ts";
+import { latest, mourned, registration, replaced } from "./history.ts";
 import { candidate } from "./offer.ts";
 import { current, type Entry, invalidate, offers, registerOffer, type Run, tryReserveAdmission } from "./pending.ts";
 import { finish, start } from "./review.ts";
@@ -53,6 +53,7 @@ function revive(run: Run, session: Session.Info, saved: Saved): Entry {
     signal: Deferred.makeUnsafe(),
     stop: Deferred.makeUnsafe(),
     restored: saved,
+    offered: true,
   };
 }
 
@@ -74,7 +75,7 @@ const later = (run: Run, sessionID: string, tries: number) =>
     : Effect.logError("publish: saved offer still in use", { sessionID });
 
 const resume = Effect.fn("publish.resume")(function* (run: Run, entry: Entry) {
-  const { sessionID, messageID } = entry.context;
+  const { sessionID, messageID, id: callID } = entry.context;
   if (!isDeepStrictEqual(yield* run.saves.read(sessionID), entry.restored)) {
     entry.restored = undefined;
     entry.kept = true;
@@ -83,7 +84,9 @@ const resume = Effect.fn("publish.resume")(function* (run: Run, entry: Entry) {
   }
   yield* run.saves.write(entry);
   if (entry.local) candidates.set(sessionID, entry.local);
-  if (registration(entry) === "gone" || replaced(run.file, sessionID, messageID)) invalidate(entry, "session");
+  const { file } = run;
+  if (registration(entry) === "gone" || replaced(file, sessionID, messageID) || mourned(file, sessionID, callID))
+    invalidate(entry, "session");
   if (!current(entry)) return yield* finish(run, entry);
   yield* run.records.restore(entry, registration(entry) === "busy");
   if (current(entry) && !entry.worker && registration(entry) !== "busy") yield* start(run, entry);

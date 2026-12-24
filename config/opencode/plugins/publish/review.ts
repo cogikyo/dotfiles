@@ -15,14 +15,12 @@ import { tell } from "./tell.ts";
 
 const causes = {
   refs: "its commits or base moved",
-  session: "it no longer matched this session after a restart",
+  session: "another tool call followed it, or its session changed",
   unknown: "its commits or its answer could not be confirmed",
 };
 
-const mourn = (run: Run, { reason, worker, restored, context, rows, form: shown }: Entry) => {
-  if (reason === "cancelled") return Effect.void;
-  const cause = reason === "refs" || reason === "session" ? reason : "unknown";
-  if (cause === "session" ? !restored || shown : !restored && !worker) return Effect.void;
+const mourn = (run: Run, { reason, cause, offered, context, rows, form: shown }: Entry) => {
+  if (reason === "cancelled" || !offered) return Effect.void;
   const { sessionID, messageID, id: callID } = context;
   return tell(run, {
     sessionID,
@@ -30,7 +28,7 @@ const mourn = (run: Run, { reason, worker, restored, context, rows, form: shown 
     callID,
     items: rows.map(({ item }) => item),
     formID: shown?.id,
-    why: causes[cause],
+    why: cause ?? causes[reason === "refs" || reason === "session" ? reason : "unknown"],
   });
 };
 

@@ -46,6 +46,8 @@ export type Entry = {
   sending?: boolean;
   delivered?: boolean;
   reason?: Row["reason"];
+  cause?: string;
+  offered?: boolean;
   detached?: ReturnType<typeof setTimeout>;
   restored?: Saved;
   kept?: boolean;
@@ -114,7 +116,10 @@ export function reply(entry: Entry, id: string, answer?: Form.Answer) {
   Deferred.doneUnsafe(entry.signal, Effect.succeed(structuredClone(answer)));
 }
 
-export function invalidate(entry: Entry, reason: Row["reason"]) {
-  entry.reason ??= reason;
+export function invalidate(entry: Entry, reason: Row["reason"], cause?: string) {
+  if (!entry.reason) {
+    entry.reason = reason;
+    entry.cause = cause;
+  }
   Deferred.doneUnsafe(entry.stop, Effect.void);
 }

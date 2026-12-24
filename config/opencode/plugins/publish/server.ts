@@ -8,7 +8,7 @@ import { atCall, follows } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { check } from "./check.ts";
-import { lostJob } from "./history.ts";
+import { replaced } from "./history.ts";
 import { interrupted, ledger } from "./ledger.ts";
 import { Call, guidance, type Input, instructions, name } from "./offer.ts";
 import { current, type Entry, invalidate, offers, registerOffer, reply, type Run } from "./pending.ts";
@@ -38,6 +38,14 @@ const description = [
 
 const QUEUED =
   "Queued Publish review. End the turn now. Nothing is approved until the user answers. Do not ask a separate question or repeat the effects.";
+
+const AUTOMATIC = "an automatic message reached this session before Cullyn answered";
+const endings: Record<string, string | undefined> = {
+  "session.inbox.enqueued": AUTOMATIC,
+  "session.execution.started": AUTOMATIC,
+  "session.execution.failed": "the turn that offered it failed",
+  "session.moved": "its session moved",
+};
 
 function forms(session: Plugin.Context["session"]): session is Plugin.Context["session"] & { form: Forms } {
   return "form" in session;
@@ -82,15 +90,19 @@ const watch = (run: Run) =>
           if (!follows(event, entry.sequence)) return;
           if (event.type === "session.execution.succeeded") return yield* idle(run, sessionID);
           if (event.type === "session.execution.interrupted" && event.data.reason === "shutdown") return;
-          if (event.type === "session.execution.started" && entry.restored && !entry.worker) return;
-          if (event.type === "session.inbox.enqueued" && entry.restored && lostJob(run.file, event.data.item)) return;
+          if (entry.restored && event.type !== "session.moved" && endings[event.type]) {
+            const his = yield* Effect.try(() => replaced(run.file, sessionID, entry.context.messageID)).pipe(
+              Effect.orElseSucceed(() => true),
+            );
+            if (!his) return event.type === "session.execution.failed" ? yield* idle(run, sessionID) : undefined;
+          }
           if (
             entry.sending &&
             (event.type === "session.execution.started" ||
               (event.type === "session.inbox.enqueued" && event.data.item?.type !== "user"))
           )
             return;
-          invalidate(entry, "session");
+          invalidate(entry, "session", endings[event.type]);
           if (!entry.worker) yield* finish(run, entry);
         }),
       ),
@@ -98,12 +110,6 @@ const watch = (run: Run) =>
     );
 
 const register = Effect.fn("publish.register")(function* (run: Run, offer: Omit<Entry, "sequence">) {
-  const prior = offers.get(offer.context.sessionID);
-  if (prior?.restored && !prior.worker && run.owned.has(prior)) {
-    prior.restored = undefined;
-    invalidate(prior, "session");
-    yield* finish(run, prior);
-  }
   const entry = { ...offer, sequence: atCall(run.file, offer.context).sequence };
   const {
     context: { sessionID },
@@ -118,6 +124,7 @@ const register = Effect.fn("publish.register")(function* (run: Run, offer: Omit<
     yield* finish(run, entry);
     return yield* new Tool.Error({ message: "Could not register the Publish review." });
   }
+  entry.offered = true;
   const message = local ? `${QUEUED} Local plugin reviews take turns. If approved, Publish lands it itself.` : QUEUED;
   return { content: message, metadata: { handoff: "publish" } };
 }, Effect.uninterruptible);
@@ -147,6 +154,11 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
     (ended && DateTime.toEpochMillis(ended) >= DateTime.toEpochMillis(busy))
   )
     return yield* new Tool.Error({ message: "Only a running top-level Collab can offer Publish." });
+  if (offers.get(sessionID)?.restored)
+    return yield* new Tool.Error({
+      message:
+        "Cullyn's Publish card from before the restart is still his to answer, for exactly what it showed. It is open, or opens when this turn ends. Don't offer it again.",
+    });
   if (yield* run.ships.busy(sessionID))
     return yield* new Tool.Error({
       message: "The last approved set is still running. Report its deploy, or wait for its result.",
