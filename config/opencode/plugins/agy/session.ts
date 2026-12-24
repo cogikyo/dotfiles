@@ -100,6 +100,8 @@ const hooks = join(profile, "config", "hooks.json");
 const grace = 5_000;
 // Healthy turns almost never go silent this long; Google has accepted the request and won't answer it.
 const stall = 90_000;
+// agy sends nothing while Gemini writes a tool call, and a long file takes minutes.
+const writing = 5 * 60_000;
 const quiet = 35 * 60_000;
 const opening = 30_000;
 const unopened = `agy didn't open a conversation within ${opening / 1000} seconds, so Google's servers are probably failing`;
@@ -123,7 +125,8 @@ export class Session {
   private readonly commands = new Set<string>();
   private stalled: ((error: Error) => void) | undefined;
   private dropped = false;
-  private heard = false;
+  private answering = false;
+  private progressed = false;
   private ended = false;
 
   private constructor(
@@ -145,7 +148,8 @@ export class Session {
       notify: (method, params) => {
         if (method !== "session/update") return;
         this.track(params.update);
-        this.heard ||= progress(params.update);
+        this.answering = params.update.sessionUpdate.startsWith("agent_");
+        this.progressed ||= !this.dropped && params.update.status === "completed";
         this.touch();
         sink.update(params.update);
       },
@@ -221,12 +225,14 @@ export class Session {
     let usage: Usage | undefined;
     let left = restarts;
     for (let blocks = prompt; ; blocks = again) {
-      this.heard = false;
+      this.answering = false;
+      this.progressed = false;
       const result = await this.send(blocks);
       usage = add(usage, result.usage);
       if (!this.dropped || this.ended || result.stopReason !== "cancelled") return { ...result, usage };
-      if (this.heard) left = restarts;
-      if (left-- === 0) throw silent(stall * (restarts + 1));
+      if (this.progressed) left = restarts;
+      if (left-- === 0)
+        throw new Error(`Gemini stopped responding ${restarts + 1} times without finishing a tool call`);
       this.commands.clear();
       this.sink.restart();
     }
@@ -343,18 +349,19 @@ export class Session {
     clearTimeout(this.timer);
     if (this.asks > 0) return;
     const stalled = this.stalled;
+    const limit = this.answering ? writing : stall;
     this.timer =
       this.commands.size > 0
         ? setTimeout(() => stalled(silent(quiet)), quiet)
-        : setTimeout(() => this.drop(stalled), stall);
+        : setTimeout(() => this.drop(stalled, limit), limit);
   }
 
   // Cancelling frees a hung request at once and keeps the conversation; agy itself would wait 5 minutes to retry it.
-  private drop(stalled: (error: Error) => void) {
+  private drop(stalled: (error: Error) => void, limit: number) {
     this.dropped = true;
     this.agent.notify("session/cancel", { sessionId: this.id });
     this.timer = setTimeout(() => {
-      stalled(silent(stall));
+      stalled(silent(limit));
       this.agent.kill();
     }, grace);
   }
@@ -364,10 +371,6 @@ export class Session {
     if (closed(status)) this.commands.delete(toolCallId);
     else if (name === "run_command") this.commands.add(toolCallId);
   }
-}
-
-function progress({ sessionUpdate, toolCallId }: Update) {
-  return toolCallId !== undefined || sessionUpdate.startsWith("agent_");
 }
 
 function silent(ms: number) {
