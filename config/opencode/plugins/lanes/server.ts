@@ -3,9 +3,10 @@ import { isDeepStrictEqual } from "node:util";
 import { Plugin } from "@opencode/plugin/effect";
 import { Goal } from "@opencode/schema/goal";
 import type { Session } from "@opencode/schema/session";
-import type { SessionMessage } from "@opencode/schema/session-message";
+import { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Effect, Option, Schema, Stream } from "effect";
+import { deciding } from "../mail/admission.ts";
 import { held, located, opened } from "../mail/store.ts";
 import { barred } from "../sessions/hold.ts";
 import type { Child } from "../workflow/progress.ts";
@@ -70,8 +71,9 @@ const fields = {
 
 const inbox = "SELECT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1) AS pending";
 
-const refills = `SELECT count(*) AS n FROM session_message WHERE session_id = ?1 AND type = 'compaction'
-  AND seq > (SELECT max(seq) FROM session_message WHERE session_id = ?1 AND type = 'user')`;
+const refills = `WITH brief AS (SELECT max(seq) AS seq FROM session_message WHERE session_id = ?1 AND type = 'user')
+  SELECT brief.seq AS brief, count(*) AS n FROM brief JOIN session_message m ON m.session_id = ?1 AND m.seq > brief.seq
+  WHERE m.type = 'compaction' AND m.data ->> 'reason' = 'auto' AND m.data ->> 'status' = 'completed'`;
 
 const Closed = Schema.Struct({
   lane: Schema.optionalKey(Schema.String),
@@ -540,13 +542,17 @@ export default Plugin.define({
       const looping = Effect.fn("lanes.looping")(function* (childID: string) {
         const child = yield* get(childID);
         if (!child?.parentID || child.agent?.startsWith("build/")) return;
-        const count = opened(file, (db) => db.query<{ n: number }, [string]>(refills).get(childID)?.n);
-        if (count !== 2) return;
-        const name = `${laneOf(child) ?? child.title} (${child.agent}, ${childID})`;
+        const { brief, n } = opened(file, (db) =>
+          db.query<{ brief: number; n: number }, [string]>(refills).get(childID),
+        ) ?? { brief: 0, n: 0 };
+        if (n < 2 || deciding(file, child.parentID)) return;
+        const name = laneOf(child) ?? child.title;
         yield* ctx.session.synthetic({
+          // One ID per brief, so the host keeps only the first notice.
+          id: SessionMessage.ID.make(`msg_loop_${childID.slice(4)}_${brief}`),
           sessionID: child.parentID,
-          description: `${laneOf(child) ?? child.title} may be looping`,
-          text: `${name} has filled its context twice on one brief without reporting, so it may be looping. Read its last steps, then steer it, close it or let it finish. Don't hold other lanes' proven findings for it.`,
+          description: `${name} may be looping`,
+          text: `${name} (${child.agent}, ${childID}) has filled its context twice on one brief without reporting, so it may be looping. Read its last steps, and if it is, steer it to report what it has. Don't hold other lanes' proven findings for it.`,
           metadata: { source: "lanes", state: "looping", childID },
         });
       });

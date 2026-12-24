@@ -96,7 +96,8 @@ Closing moves the name from `lane` to `closed: { lane, by, at }` in child metada
 `subagent` refuses the `sessionID` of a closed child; naming the old lane starts a fresh child.
 Children linked through `step` close when their workflow ends; running children close when they settle, and unlinked children stay open.
 
-When a reader, reviewer or verifier compacts a second time on one brief, the plugin tells its parent once that it may be looping.
+When a reader, reviewer or verifier fills its context a second time on one brief, the plugin tells its parent once that it may be looping.
+It holds the notice while the parent has an open plan or push card, and tries again at the next compaction.
 Builders are exempt, because their long jobs compact normally.
 
 `lanes_compact` takes `{ lanes }` with lane names or child session IDs and returns `compacted <entry>`, `skipped <entry>: <reason>`, or `failed <entry>: <reason>` per entry.
