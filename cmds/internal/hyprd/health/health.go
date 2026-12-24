@@ -125,29 +125,46 @@ func (m *Monitor) tick(ctx context.Context) {
 	}
 }
 
-func (m *Monitor) Check(ctx context.Context, window time.Duration) ([]Finding, error) {
+func (m *Monitor) Check(ctx context.Context, window time.Duration) (open []Finding, recorded bool, err error) {
 	m.mu.Lock()
 	if m.procs == nil {
 		m.mu.Unlock()
-		return nil, errors.New("no sample since hyprd started; the first is due within a minute")
+		return nil, false, errors.New("no sample since hyprd started; the first is due within a minute")
+	}
+	if window < Window {
+		open = m.preview(ctx, window)
+		m.mu.Unlock()
+		return open, false, nil
 	}
 	opened, err := m.evaluate(ctx, time.Now(), window, m.procs)
-	open := m.sorted()
+	open = sorted(m.open)
 	m.mu.Unlock()
 
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(opened) > 0 {
 		m.onOpen(ctx, opened)
 	}
-	return open, nil
+	return open, true, nil
+}
+
+func (m *Monitor) preview(ctx context.Context, window time.Duration) []Finding {
+	found, held := m.hist.findings(ctx, window, m.procs)
+	open := maps.Clone(m.open)
+	maps.DeleteFunc(open, func(_ string, f Finding) bool { return !held[f.Check] })
+	for _, f := range found {
+		prev := m.open[f.key()]
+		f.ID, f.Opened = prev.ID, prev.Opened
+		open[f.key()] = f
+	}
+	return sorted(open)
 }
 
 func (m *Monitor) Lookup(ids []string) ([]Finding, error) {
 	if len(ids) == 0 {
 		m.mu.Lock()
-		open := m.sorted()
+		open := sorted(m.open)
 		m.mu.Unlock()
 		if len(open) == 0 {
 			return nil, errors.New("no open findings")
@@ -176,8 +193,8 @@ func (m *Monitor) Lookup(ids []string) ([]Finding, error) {
 	return found, nil
 }
 
-func (m *Monitor) sorted() []Finding {
-	return slices.SortedFunc(maps.Values(m.open), func(a, b Finding) int {
+func sorted(open map[string]Finding) []Finding {
+	return slices.SortedFunc(maps.Values(open), func(a, b Finding) int {
 		return strings.Compare(a.key(), b.key())
 	})
 }

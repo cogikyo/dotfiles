@@ -60,19 +60,29 @@ func (d *Daemon) handleHealth(arg string) string {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	open, err := d.health.Check(ctx, window)
+	open, recorded, err := d.health.Check(ctx, window)
 	if err != nil {
 		return fmt.Sprintf("error: %v", err)
 	}
 
 	var b strings.Builder
-	if len(open) == 0 {
+	switch {
+	case len(open) == 0 && recorded:
 		b.WriteString("no open findings\n")
+	case len(open) == 0:
+		fmt.Fprintf(&b, "no findings over %s\n", window)
 	}
 	for _, f := range open {
+		if f.ID == "" {
+			fmt.Fprintf(&b, "new  %s\n  evidence: %s\n", f.Summary, f.Evidence)
+			continue
+		}
 		fmt.Fprintf(&b, "%s  %s\n  evidence: %s\n  opened: %s\n", f.ID, f.Summary, f.Evidence, f.Opened.Format(time.DateTime))
 	}
 	fmt.Fprintf(&b, "log: %s", d.health.Log())
+	if !recorded {
+		fmt.Fprintf(&b, "\nnot recorded: only a full %s check opens or resolves findings", health.Window)
+	}
 	return b.String()
 }
 
