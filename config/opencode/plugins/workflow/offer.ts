@@ -295,7 +295,7 @@ export function interruptedNote(): Note {
   return {
     state: "interrupted",
     description: INTERRUPTED_NOTICE,
-    text: "The workflow review was interrupted. No start was confirmed. Do not repeat the offer automatically. If the user returns to it, propose the full plan again for them to start.",
+    text: "The workflow review was cut off before a start took effect. No start was confirmed and no dismissal was recorded. Handle anything newer first. If the plan is still wanted, propose it in full once more for the user to start.",
     resume: false,
   };
 }
@@ -321,7 +321,7 @@ export function dismissedNote(): Note {
   return {
     state: "dismissed",
     description: "Dismissed workflow",
-    text: "The user dismissed this workflow proposal. Nothing started. Do not offer it again automatically unless the user returns to it.",
+    text: "The user dismissed this workflow proposal. Nothing started. Do not offer the same plan again on your own. If they say what they want instead, revise it and propose that if a plan is still needed.",
     resume: false,
   };
 }

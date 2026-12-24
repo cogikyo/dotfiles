@@ -221,8 +221,11 @@ export function reviews(
 
 function instruction(row: Result, marker: ReviewMarker | undefined) {
   if (row.state === "delayed") return "Do not repeat immediately. Reassess on a later useful turn.";
-  if (row.interrupted || row.state === "dismissed" || marker)
-    return "Do not repeat automatically. Wait for the user to return before a fresh review.";
+  if (row.state === "dismissed")
+    return "Do not offer the same plan again on your own. If the user says what they want instead, revise it and propose that if a plan is still needed.";
+  if (row.interrupted) return "Do not repeat automatically. Wait for the user to return before a fresh review.";
+  if (marker)
+    return "It was cut off and no dismissal was recorded. Handle anything newer first. If the plan is still wanted, propose it in full once more.";
   return "Only the user can start a fresh proposal.";
 }
 
