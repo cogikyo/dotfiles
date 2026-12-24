@@ -121,7 +121,7 @@ export function submitted(entry: Offer, messages: readonly Message[]) {
   if (index < 0) return;
   const message = messages[index];
   if (message.type !== "assistant" || message.agent !== entry.context.agent) return;
-  const tools = message.content?.filter((part) => part.type === "tool");
+  const tools = message.content?.filter((part) => part.type === "tool" && !part.executed);
   if (tools?.length !== 1 || !matches(entry, tools[0])) return;
   if (submittedPlan(message, entry.context.id) === entry.after.source) return index;
 }
