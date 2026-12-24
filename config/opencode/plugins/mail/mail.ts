@@ -64,7 +64,7 @@ export const Ledger = Schema.Struct({
 export type Ledger = typeof Ledger.Type;
 
 export type State = "unread" | "owed" | "waiting" | "asked";
-export type Open = { state: State; mail: Mail; peer: string; name: string; hostMessageID?: string };
+export type Open = { state: State; mail: Mail; peer: string; name: string };
 
 export const plain = (session: Parameters<typeof title>[0]) => retag(title(session), { flags: [] });
 
@@ -127,14 +127,14 @@ export function open({ received, sent, unreachable }: Ledger): Open[] {
   const pending = (ask: Letter, peer: string, replies: readonly Letter[]) =>
     ask.mail.kind === "ask" && !unreachable.includes(peer) && !answered(replies, ask);
   const inbound = received.flatMap((letter): Open[] => {
-    const { mail, hostMessageID } = letter;
-    const item = { mail, hostMessageID, peer: mail.from, name: mail.sender };
+    const { mail } = letter;
+    const item = { mail, peer: mail.from, name: mail.sender };
     if (unread(letter)) return [{ ...item, state: "unread" }];
     return pending(letter, mail.from, sent) ? [{ ...item, state: "owed" }] : [];
   });
   const outbound = sent.flatMap((letter): Open[] => {
-    const { mail, hostMessageID } = letter;
-    const item = { mail, hostMessageID, peer: mail.to, name: mail.recipient };
+    const { mail } = letter;
+    const item = { mail, peer: mail.to, name: mail.recipient };
     if (letter.parked) return [{ ...item, state: "waiting" }];
     return pending(letter, mail.to, received) ? [{ ...item, state: "asked" }] : [];
   });
