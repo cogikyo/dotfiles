@@ -1018,6 +1018,7 @@ Copies of the plugin loaded from different checkouts share this folder and overw
 It refuses to start when the session folder, or a parent up to the repository root, holds `hooks.json`, `mcp_config.json`, `plugins.json`, or `plugins/` under `.agents`, `.agent`, `_agents`, or `_agent`, because those can run code outside OpenCode's permission checks.
 
 A `model.request` hook in `agy/server.ts` passes the lane's agent in `x-opencode-agent`, and `agy/session.ts` passes owner metadata to the hook in `OPENCODE_AGY_OWNER`.
+`agy/session.ts` also sets `OPENCODE_SESSION_ID`, as OpenCode's own shell does, so a script run by `run_command` knows it is in an agent shell.
 `agy/calls.ts` translates `read_file`, `write_file`, `edit_file`, `run_command`, `manage_task` (`list`, `status`, and `kill` only), and `search_web` into OpenCode tool inputs and permission checks.
 Both `agy/hook.ts` and `agy/calls.ts` admit only those six tools and bridged `mcp_opencode_*` names; `agy`'s own sub-agents, interaction requests, other `manage_task` actions, other MCP servers, and unknown tools are refused.
 For native tools, `agy/hook.ts` denies calls with no session, then runs `agy/calls.ts` and [guard's](#guard) shared `guard/review.ts` for every agent, denying refusals in-turn.

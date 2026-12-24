@@ -137,6 +137,7 @@ export class Session {
       GIT_PAGER: "cat",
       PAGER: "cat",
       [ownerEnv]: JSON.stringify(start.owner),
+      OPENCODE_SESSION_ID: start.owner.session ?? "",
       [finishEnv]: bridge.finish,
     };
     const command = [start.command, "acp", "--gemini-dir", profile];
