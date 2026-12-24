@@ -143,7 +143,10 @@ function announce(text: string, choice: string, title: string, held: boolean) {
 const outbox = (to: string, text: { readonly text: string; readonly description: string }) =>
   ({ id: SessionMessage.ID.create(), to, ...text, delivered: false }) as const;
 
+const unsent = ({ notices }: Question) => notices.some(({ delivered, forwarded }) => !delivered && !forwarded);
 const owed = ({ notices }: Question) => notices.some(({ state, delivered }) => state === "ended" && !delivered);
+
+const active = () => new Set(activeRuns().map(({ id }) => id));
 
 const fresh = (question: Question, since?: number) =>
   question.state === "open" || (since !== undefined && (question.settled?.at ?? 0) >= since);
@@ -196,17 +199,24 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     });
   };
 
-  const listed = async (scope: (question: Question) => boolean, since?: number) =>
-    view((await book.all()).filter((question) => scope(question) && fresh(question, since)));
+  const listed = async (scope: (question: Question) => boolean, since?: number, going = active()) =>
+    view(
+      (await book.all()).filter(
+        (question) => scope(question) && (fresh(question, since) || (since !== undefined && going.has(question.id))),
+      ),
+    );
 
   const list = async (input: Scope) => {
+    const going = active();
     const found = await listed(
       (question) =>
         input.root ? question.root === input.root : input.session ? question.asker === input.session : true,
       input.since,
+      going,
     );
     const rows = order(found.map((item) => previewRow(item.row)));
-    const shown = fits(rows, caps.reply, caps.rows);
+    const urgent = rows.toSorted((a, b) => Number(going.has(b.id)) - Number(going.has(a.id)));
+    const shown = order(fits(urgent, caps.reply, caps.rows));
     return { questions: shown, omitted: rows.length - shown.length };
   };
 
@@ -423,9 +433,12 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
 
   /** Resolves once the session has the result, or Cullyn knows that it can't. */
   const ended = async (id: string, result: Result) => {
-    if (await book.load(id)) {
-      await report(id, (question) => ({ text: tell.ended(question, result), closed: false }));
-      return deliver(id);
+    await report(id, (question) => ({ text: tell.ended(question, result), closed: false }));
+    await deliver(id);
+    const question = await book.load(id);
+    if (question) {
+      if (owed(question)) throw new Error(`the result of ${id} isn't delivered yet`);
+      return;
     }
     const { session_id, reason, commands } = spec(id);
     const text = tell.ended({ id, terminal: { command: commands.join("\n") } }, result);
@@ -607,20 +620,34 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     );
   };
 
+  const expire = async (id: string, reachable: boolean) => {
+    const removed = await serial(id, async () => {
+      const current = await book.load(id);
+      if (current && reachable && unsent(current)) return false;
+      await book.remove(id);
+      return true;
+    });
+    if (removed) await drop(id);
+  };
+
   const sweep = async () => {
     const all = await book.all();
     const live = new Set((await view(all)).map(({ question }) => question.id));
+    const going = active();
     await Promise.all(
       all.map(async (question) => {
-        const age = Date.now() - (question.settled?.at ?? question.at);
-        if ((question.state !== "open" || !live.has(question.id)) && age > kept && !owed(question)) {
-          await serial(question.id, () => book.remove(question.id));
-          await drop(question.id);
-        } else if (releasing(question)) {
-          await release(question.id);
-        } else if (owed(question) || (live.has(question.id) && question.notices.some((item) => !item.delivered))) {
-          await deliver(question.id);
-        }
+        const { id } = question;
+        const reachable = live.has(id);
+        const old =
+          (question.state !== "open" || !reachable) &&
+          Date.now() - (question.settled?.at ?? question.at) > kept &&
+          !going.has(id);
+        if (releasing(question)) return release(id);
+        const waiting = unsent(question);
+        const pending = reachable && question.notices.some(({ delivered }) => !delivered);
+        if (pending || owed(question) || (waiting && old)) await deliver(id);
+        // A notice sent just now may point at images kept with the row, so that row stays until the next sweep.
+        if (old && !(waiting && reachable)) await expire(id, reachable);
       }),
     );
     const keptImages = all.filter((question) => question.settled?.images?.length).map(({ id }) => id);

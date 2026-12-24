@@ -258,6 +258,12 @@ export function flags([name, ...args]: Command) {
   return scan(args, 0, reach(args, 0, wrappers[name]).end);
 }
 
+export function units(command: Command) {
+  return flags(command).flatMap((found) =>
+    named(found, ["u", "unit"]) && found.value !== undefined ? [found.value] : [],
+  );
+}
+
 export function wrapped([name, ...args]: Command) {
   if (!Object.hasOwn(wrappers, name)) return [];
   return reach(args, 0, wrappers[name]).heads.map((at) => args[at]);
@@ -387,7 +393,12 @@ function peel(words: string[], scope: Scope, from: Start[] = [{ at: 0 }]) {
       if (next !== undefined) dir = next;
     }
     moved ||= resets.has(name) || (name === "emulate" && emulation(words, index + 1).script);
-    if (flags(command).some((option) => named(option, chdirs[name] ?? []))) dir = undefined;
+    for (const option of flags(command)) {
+      if (!named(option, chdirs[name] ?? [])) continue;
+      const to = scope.paths && option.value ? literalPath(option.value, dir) : undefined;
+      if (to !== undefined) scope.paths?.dirs.add(to);
+      dir = to;
+    }
     const next = unwrap(words, index, { ...scope, dir }, launched);
     if (next === undefined) {
       leaves.push({ index, dir });

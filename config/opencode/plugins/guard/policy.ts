@@ -25,10 +25,11 @@ import {
   shells,
   type Spec,
   streamed,
+  units,
   unseen,
   wrapped,
 } from "./shell.ts";
-import { runsFile, runsReason, surface } from "./surfaces.ts";
+import { runsFile, runsReason, spelled, surface } from "./surfaces.ts";
 
 const unchecked = `the command nests substitutions, arithmetic, or inner shells more than ${maxDepth} levels deep, or contains arithmetic the guard cannot parse, so the guard cannot check every command; flatten it or split it into separate calls`;
 
@@ -658,12 +659,6 @@ function collected([, ...args]: Command) {
       flag === "G" ||
       flag === "collect" ||
       ((flag === "p" || flag === "property") && value?.startsWith("CollectMode=")),
-  );
-}
-
-function units(command: Command) {
-  return flags(command).flatMap((found) =>
-    named(found, ["u", "unit"]) && found.value !== undefined ? [found.value] : [],
   );
 }
 
@@ -1340,7 +1335,10 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
     );
   }
   if ([source, ...[...launched, ...spaced].flatMap(({ command }) => command)].some(redeems)) found.add(redeemReason);
-  for (const reason of [...launched, ...spaced].map(({ command }) => surface(command))) if (reason) found.add(reason);
+  for (const launch of [...launched, ...spaced, ...literalLaunches(spelled(source), workdir, !owner)]) {
+    const reason = surface(launch);
+    if (reason) found.add(reason);
+  }
   if (commands.some(([name]) => name === "grok"))
     found.add("grok is disabled in the shell; use the `x` tool for X search");
   if ([...launched, ...spaced].some(({ command }) => selfMatches(command))) {

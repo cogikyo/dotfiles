@@ -8,7 +8,7 @@ export const state = process.env.XDG_STATE_HOME || path.join(homedir(), ".local/
 export const root = path.join(state, "run");
 
 export const Phase = Schema.Literals(["offered", "starting", "live", "ended", "lost"]);
-export type Phase = typeof Phase.Type;
+type Phase = typeof Phase.Type;
 
 const Saved = Schema.fromJsonString(
   Schema.Struct({ phase: Phase, queued: Schema.optionalKey(Schema.Boolean), told: Schema.optionalKey(Schema.Boolean) }),

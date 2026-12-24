@@ -1253,12 +1253,14 @@ The read routes, `oauth/usage` and `rate-limit-reset-credits` without `/consume`
 `guard/surfaces.ts` keeps every agent away from what only Cullyn may approve, type into or stop:
 
 - **Runs:** the `cardrun` program except `cardrun list`, `~/.local/state/run` and the runner's sockets.
-- **Services:** starting, stopping, signalling or editing `cardrun-*`, `ganglia-*` and `turnkey*` units; `status`, `show` and logs stay allowed.
-- **Desktop input:** `wtype`, `ydotool`, `dotool`, `xdotool`, Hyprland's command socket, and `hyprctl` calls that run programs, send keys, change binds or load plugins.
-  - Reads such as `hyprctl clients` and screenshots stay allowed.
+- **Services:** starting, stopping, signalling or editing `cardrun-*`, `ganglia-*` and `turnkey*` units.
+  - `systemctl` may read them with `status`, `show`, `cat`, `is-active` or `list-units` and common options, and logs stay allowed.
+- **Desktop input:** `wtype`, `ydotool`, `dotool`, `xdotool`, Hyprland's command socket, and `hyprctl` except to read.
+  - `hyprctl clients`, `monitors`, `getoption`, `locked` and the like stay allowed, and so do screenshots.
 - **Terminals:** `kitty`, `kitten @` and Kitty's sockets, plus `tmux` and `screen` except to list or read.
 
-It reads the command's text, so a script that builds one of these names at run time still gets past it.
+It follows `cd`, `workdir` and links to the file an argument really names.
+A script that finds one of these by itself still gets past it.
 
 `guard/sudo.ts` rejects `shell` calls to `sudo` without `-n` or `--non-interactive`, and points to [`run`](#run).
 It adds the same pointer when shell output says sudo needed a terminal or a password.
@@ -1342,7 +1344,7 @@ After a crash or reboot, a card nobody started still works; one that may have st
 
 At most 4 runs can be live and 8 unstarted cards can hold a process.
 A later card still opens, and gets its process when one is free or he presses **`Run it`** or **Open**.
-If he opens it early and doesn't start it, it goes back in the queue.
+If he opens it early and it doesn't start, it goes back in the queue.
 
 `run/watch.ts` follows each runner, records the start on the card and delivers the result once.
 `question.answer` refuses **`Run it`** from every caller, because only the runner knows whether anything started.
@@ -2319,6 +2321,7 @@ mkdir -p ~/.config/mozilla/firefox/opencode-agent && firefox-developer-edition -
 
 If that template exists, `browser/profile.ts` copies it into a unique directory under `~/.config/mozilla/firefox/opencode-agent-runs/` for each Firefox session, excluding saved passwords, Sync state, and locks.
 The copy also drops every cookie and all stored data for `lab.cogikyo.com`, where Cullyn answers cards and types into runs, so agents only see its sign-in page.
+It leaves out `serviceworker.txt` too, since that one file lists the workers of every site; the others register again on the next visit.
 The plugin closes both engines and forgets preview login state on execution success, failure, interruption, or session deletion, and removes the Firefox copy after process exit.
 The user `headless-reap.timer` runs every 15 minutes: it kills headless Chromium and Firefox older than 3 hours and runs `profile-reap` to remove orphaned copies older than 10 minutes.
 Headed browsers and profiles still referenced by a user process are excluded from reaping.
