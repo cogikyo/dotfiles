@@ -59,7 +59,7 @@ export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards) 
   try {
     rpc = ctx.rpc.register(api, {
       field: (input, context) =>
-        field(file, input, context.signal).catch(() => context.error("unavailable", "mail: field unavailable", {})),
+        field(box, input).catch(() => context.error("unavailable", "mail: field unavailable", {})),
       ledger: async ({ sessionID }) => box.ledger(sessionID),
       load: runtime.load,
       parked: async () => parked(box),

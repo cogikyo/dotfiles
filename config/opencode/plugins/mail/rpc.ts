@@ -15,10 +15,10 @@ const Roots = (max: number) => Schema.Array(RootID).check(Schema.isMaxLength(max
 const FieldRoots = Roots(caps.fieldRoots);
 const Whole = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
 
-export const Window = Schema.Struct({ roots: FieldRoots, at: Whole });
+const Window = Schema.Struct({ roots: FieldRoots, at: Whole });
 export type Window = typeof Window.Type;
 
-export const Pair = Schema.Struct({
+const Pair = Schema.Struct({
   a: RootID,
   b: RootID,
   ab: Whole,
@@ -29,7 +29,7 @@ export const Pair = Schema.Struct({
 });
 export type Pair = typeof Pair.Type;
 
-export const Field = Schema.Struct({
+const Field = Schema.Struct({
   roots: FieldRoots,
   pairs: Schema.Array(Pair).check(Schema.isMaxLength(caps.pairs)),
   truncated: Schema.Boolean,

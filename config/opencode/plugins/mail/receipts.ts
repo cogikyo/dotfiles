@@ -32,6 +32,7 @@ const schema = `
   CREATE INDEX IF NOT EXISTS inbound ON receipt(host, recipient, status, hostSeq);
   CREATE INDEX IF NOT EXISTS outbound ON receipt(host, sender);
   CREATE INDEX IF NOT EXISTS recent_in ON receipt(host,recipient,seq);
+  CREATE INDEX IF NOT EXISTS recent ON receipt(host,delivered,sender,recipient) WHERE status='delivered';
   CREATE INDEX IF NOT EXISTS pending_out ON receipt(host,sender) WHERE status NOT IN ('delivered','abandoned');
   CREATE INDEX IF NOT EXISTS peers ON receipt(host,sender,recipient) WHERE status<>'abandoned';
   CREATE INDEX IF NOT EXISTS open_in ON receipt(host,recipient) WHERE owed=1 OR unseen=1;
