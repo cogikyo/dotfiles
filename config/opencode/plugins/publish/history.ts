@@ -74,7 +74,7 @@ const completed = `
       AND NOT (?2 IS NULL AND (i.type = 'system' OR ${restart} OR ${lost("i.type", "i.data")})))
     AND NOT EXISTS (SELECT 1 FROM session_message i, json_each(${content("i")}) t
       WHERE i.session_id = s.id AND i.seq >= m.seq AND i.type = 'assistant'
-        AND json_extract(t.value, '$.type') = 'tool' AND (i.seq > m.seq OR t.key != p.key))`;
+        AND json_extract(t.value, '$.type') = 'tool' AND (i.seq > m.seq OR t.key > p.key))`;
 
 export function here(entry: Entry) {
   const location = place(entry.context.sessionID, entry.file);
@@ -176,8 +176,8 @@ const recent = `
       AND i.type NOT IN ('assistant', 'idle', 'model-switched'))
     AND NOT EXISTS (SELECT 1 FROM session_message i, json_each(${content("i")}) t
       WHERE i.session_id = s.id AND i.time_created >= s.time_busy AND i.type = 'assistant'
-        AND t.value ->> '$.type' = 'tool' AND (i.seq > m.seq OR (i.seq = m.seq AND t.key != p.key)
-          OR (i.seq < m.seq AND t.value ->> '$.name' = 'publish')))`;
+        AND t.value ->> '$.type' = 'tool' AND (i.seq > m.seq OR (i.seq = m.seq AND t.key > p.key)
+          OR (t.value ->> '$.name' = 'publish' AND (i.seq < m.seq OR t.key < p.key))))`;
 
 type Prior = {
   sessionID: string;
