@@ -21,7 +21,7 @@ const UNFINISHED = 3_000;
 const TOOL_NAME = 48;
 
 const READING =
-  'Read delivered mail with `sessions` using `query: "part"` and the part ID (the mail ID unless shown separately). Use the mail ID for `replyTo`. Unread or waiting mail has no confirmed transcript row. If a relayed decision changes what you do, have a scout check the original and anything the user said later. Before anything that needs approval, read them yourself.';
+  'Read delivered mail with `sessions` using `query: "part"` and the mail ID. Unread or waiting mail has no confirmed transcript row. If a relayed decision changes what you do, have a scout check the original and anything the user said later. Before anything that needs approval, read them yourself.';
 
 type Said = Extract<Entry, { kind: "user" | "answer" }>;
 type Spoke = Extract<Entry, { kind: "assistant" }>;
@@ -29,7 +29,7 @@ type Part = Spoke["parts"][number];
 type TextPart = Extract<Part, { type: "text" }>;
 type ToolPart = Extract<Part, { type: "tool" }>;
 type ToolCall = { readonly entry: Spoke; readonly part: ToolPart };
-type Row = { state?: State; mail: Mail; peer: string; name: string; hostMessageID?: string };
+type Row = { state?: State; mail: Mail; peer: string; name: string };
 type Anchor = { at: number; what: string };
 
 export const Ends = Schema.Struct({ end: Schema.Literal(true) });
@@ -239,17 +239,15 @@ function mailbox(ledger: Ledger | string, since: Anchor, pending: readonly Open[
   if (typeof ledger === "string") return `## Mail\n\n${ledger}`;
   const known = new Set(pending.map((item) => item.mail.id));
   const recent = [
-    ...ledger.received.map(({ mail, delivered, hostMessageID }) => ({
+    ...ledger.received.map(({ mail, delivered }) => ({
       at: delivered ?? mail.sent,
       mail,
-      hostMessageID,
       peer: mail.from,
       name: mail.sender,
     })),
-    ...ledger.sent.map(({ mail, hostMessageID }) => ({
+    ...ledger.sent.map(({ mail }) => ({
       at: mail.sent,
       mail,
-      hostMessageID,
       peer: mail.to,
       name: mail.recipient,
     })),
@@ -298,13 +296,12 @@ function mailbox(ledger: Ledger | string, since: Anchor, pending: readonly Open[
   return draft(low, shown, newer);
 }
 
-function letter({ state, mail, peer, name, hostMessageID }: Row, cap = Number.POSITIVE_INFINITY) {
+function letter({ state, mail, peer, name }: Row, cap = Number.POSITIVE_INFINITY) {
   const kind = mail.replyTo ? `${mail.kind} reply` : mail.kind;
   const way = peer === mail.from ? "from" : "to";
   const subject = flat(mail.subject);
   const cut = subject.length <= cap ? subject : cap ? `${subject.slice(0, cap - 1)}…`.toWellFormed() : "";
-  const part = hostMessageID && hostMessageID !== mail.id ? `, part: \`${hostMessageID}\`` : "";
-  return `- ${state ? `${state}: ` : ""}${kind} ${way} ${flat(name)} (\`${peer}\`), \`${mail.id}\`${part}${cut && `: ${cut}`}`;
+  return `- ${state ? `${state}: ` : ""}${kind} ${way} ${flat(name)} (\`${peer}\`), \`${mail.id}\`${cut && `: ${cut}`}`;
 }
 
 function omission(dropped: readonly Said[], what: string) {

@@ -517,7 +517,9 @@ if (import.meta.main) {
   try {
     const path = process.argv[2];
     if (!path) throw new Error("usage: query.ts <opencode.db> < query.json");
-    const args: Query = JSON.parse(await Bun.stdin.text());
+    const input: Query = JSON.parse(await Bun.stdin.text());
+    const mail = input.query === "part" && input.part ? await import("../mail/store.ts") : undefined;
+    const args = mail ? { ...input, part: mail.landed(input.part!, path) } : input;
     const read = args.query === "idle" ? (await import("./idle.ts")).scan : queries[args.query];
     process.stdout.write(JSON.stringify(run(path, args, read)));
   } catch (error) {

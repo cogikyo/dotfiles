@@ -16,6 +16,19 @@ export function mailbox(file: string) {
   return `${realpathSync(file)}.mail.db`;
 }
 
+/** Batched letters share one transcript row, so a mail ID isn't always the ID of the message that holds it. */
+export function landed(id: string, file: string) {
+  if (!existsSync(mailbox(file))) return id;
+  const row = opened(mailbox(file), (db) =>
+    db
+      .query<{ host: string }, [string]>(
+        "SELECT hostID AS host FROM receipt WHERE id=? AND status='delivered' AND hostID IS NOT NULL",
+      )
+      .get(id),
+  );
+  return row?.host ?? id;
+}
+
 export function bounded<T>(rows: T[]) {
   if (rows.length > historyLimit) throw new Error("mail: history exceeds the safe read limit");
   return rows;

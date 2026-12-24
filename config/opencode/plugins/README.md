@@ -1475,6 +1475,7 @@ Queries default to 12 rows for `list` and 20 otherwise, accept `limit` up to 100
 `since` and `until` bound `list` by update time, and `text`, `reasoning` and `tools` by creation time.
 Code Mode strings stop at 50,000 characters with `…`; `text` and `part` rows include `length`, and `part` pages output with `from`.
 The direct tool keeps 800-character excerpts.
+A mail ID works as a `part`, and opens the message it was delivered in, along with any mail batched with it.
 Host-visible tool output stops at 2,000 lines or 50 KiB; return counts, IDs, and short excerpts rather than raw rows from scripts.
 Use `list`, `text`, `reasoning`, `tools`, `part`, or `activity` before raw `sql`.
 `activity` takes a `session` and lists it and its visible descendants that have activity [Done](#done) waits on, root first.
