@@ -170,6 +170,12 @@ function boundary(db: Database, target: Target, step: boolean) {
 
 const priority = ({ row }: Plan) => (exact(row) ? -1 : levels.indexOf(row.mail.level));
 
+const context = `
+  SELECT id FROM session_message WHERE session_id=?1 AND type='synthetic' AND seq>?2 AND seq>=coalesce((
+    SELECT iif(c.data ->> '$.metadata.keepID' IS NULL, c.seq, kept.seq) FROM session_message c
+    LEFT JOIN session_message kept ON kept.session_id=c.session_id AND kept.id=c.data ->> '$.metadata.keepID'
+    WHERE c.session_id=?1 AND c.type='compaction' AND c.data ->> '$.status'='completed' ORDER BY c.seq DESC LIMIT 1
+  ), 0)`;
 const limit = { letters: 12, characters: 24_000 };
 
 function batch(plans: Plan[], shown: Receipt[]) {
@@ -439,10 +445,17 @@ export class Consumer {
       }
       return [plan];
     });
-    const shown = rows.filter(
-      ({ status, unseen, hostSeq }) =>
-        status !== "pending" && status !== "ambiguous" && (unseen || (hostSeq ?? Infinity) > here.assistant),
+    const present = new Set(
+      db
+        .query<{ id: string }, [string, number]>(context)
+        .all(sessionID, here.assistant)
+        .map(({ id }) => id),
     );
+    const repeated = new Set(candidates.filter((plan) => plan.original).map((plan) => plan.row));
+    const shown = rows.filter((row) => {
+      if (row.status === "delivered") return repeated.has(row) || present.has((row.repeatID ?? row.hostID)!);
+      return row.status !== "pending" && row.status !== "ambiguous";
+    });
     return { here, shown, candidates: candidates.toSorted((a, b) => priority(a) - priority(b)) };
   }
 
