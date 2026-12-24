@@ -118,6 +118,20 @@ export function root(db: Database, id: string) {
 
 const named = (title?: string | null) => retag(title ?? "", { flags: [] });
 
+function unopened(db: Database, id: string, hidden: ReadonlySet<string>) {
+  const row = db
+    .query<{ title: string | null; parent: string | null; archived: number }, [string]>(
+      "SELECT title, parent_id AS parent, time_archived IS NOT NULL AS archived FROM session_v2 WHERE id=?",
+    )
+    .get(id);
+  if (!row || hidden.has(id)) return { why: "is not a known session", next: "check the ID" };
+  if (row.parent) return { why: "is a child session", next: `go through its parent ${row.parent}` };
+  const next = "mail its Owner or drop the note";
+  if (id.startsWith("ses_aut_")) return { why: "is an automation run", next };
+  const state = row.archived ? "archived" : (tag(row.title ?? undefined)?.state ?? "closed");
+  return { why: state === "research" ? "is closed as research" : `is ${state}`, next };
+}
+
 function destination(
   db: Database,
   input: typeof Input.Type,
@@ -165,7 +179,8 @@ function destination(
         );
     }
   }
-  throw new Error("mail: two open roots required");
+  const { why, next } = unopened(db, address, hidden);
+  throw new Error(`mail: recipient ${address} ${why}; ${next}`);
 }
 
 function retry(row: Receipt, input: typeof Input.Type, request?: Request) {
@@ -355,7 +370,8 @@ export class Receipts {
         if (hidden.has(row.mail.to)) throw new Error("mail: unavailable session");
         return retry(row, input, request);
       }
-      if (!roots.has(from)) throw new Error("mail: an open sending root is required");
+      if (!roots.has(from))
+        throw new Error(`mail: this session, ${from}, ${unopened(db, from, hidden).why} and can't send; drop the note`);
       const to = destination(db, input, from, { roots, hidden });
       if (from === to) throw new Error("mail: a session cannot mail itself");
       const caller = root(db, from);
