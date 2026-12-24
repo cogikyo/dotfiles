@@ -367,7 +367,7 @@ test("compaction hook passes pre-compaction image presence into root checkpoints
     };
     await h.compactionHook()(plain);
     expect(plain.result?.summary).toContain("# Checkpoint");
-    expect(plain.result?.summary).not.toContain("image attachments");
+    expect(plain.result?.summary).not.toContain("leaves out images");
 
     const withImage: CompactionEvent = {
       sessionID: "ses_root",
@@ -390,7 +390,7 @@ test("compaction hook passes pre-compaction image presence into root checkpoints
       ],
     };
     await h.compactionHook()(withImage);
-    expect(withImage.result?.summary).toContain("Pre-compaction turns included image attachments");
+    expect(withImage.result?.summary).toContain("leaves out images");
   } finally {
     stop();
   }

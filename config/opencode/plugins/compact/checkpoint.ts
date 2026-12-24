@@ -74,7 +74,8 @@ function renderHead(facts: Facts, found: Spoke | string | undefined, unreportedE
     `The compact plugin built this checkpoint at ${stamp(facts.at)} from stored session history and live probes, without a model call. Sections are cut only where an omission note says so.`,
     ...(facts.hasImages
       ? [
-          "Pre-compaction turns included image attachments, which checkpoints do not carry forward. Re-read any needed image files before relying on visual details from memory.",
+          "This checkpoint leaves out images. Before relying on one, save it and read the file. For a message marked `files`, count images from 0:",
+          `\`opencode-db "SELECT json_extract(data,'$.files[0].data') d FROM session_message WHERE id='MESSAGE_ID'" | jq -r .d | base64 -d > /tmp/opencode/MESSAGE_ID-0.png\``,
         ]
       : []),
     `## Boundary\n\n${edge(found, unreportedEnd)}`,

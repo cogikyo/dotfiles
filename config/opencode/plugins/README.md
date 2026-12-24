@@ -677,7 +677,7 @@ Bare dismissals stay out, because an old "do not offer it again" can hold a sess
 The renderer trims history toward a 64,000-character budget, roughly 16K tokens.
 History cuts show `[omitted: …]` with a message ID range or `[clipped: …]` inside a message.
 Failed sections show `Unavailable: <reason>`.
-When the compaction hook's messages include an image, as a user media part or an image file in a tool result, the checkpoint adds a line telling the session to re-read needed image files, since checkpoints do not carry attachments.
+When the compaction hook's messages include an image, as a user media part or an image file in a tool result, the checkpoint says it left images out and gives the command that saves a pasted one to a file.
 
 The Standing section, right after Boundary, quotes the session's standing file, `~/.local/state/opencode/standing/<sessionID>.md`, verbatim with its write time.
 It is labeled as the session's own notes, which approve nothing and yield to the user's words.
