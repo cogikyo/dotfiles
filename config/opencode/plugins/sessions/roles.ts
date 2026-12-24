@@ -27,33 +27,25 @@ export const Named = Schema.Literals(["owner", "coordinator", "contributor"]);
 export const Term = Schema.Literals(["task", "ongoing"]);
 
 const fields = {
-  term: Schema.optional(
-    Term.annotate({
-      description: "Required for `contributor`: `task` for a Contributor, `ongoing` for a Maintainer.",
-    }),
-  ),
-  scope: Schema.optional(
-    Schema.String.annotate({
-      description:
-        "Required unless clearing: the work the role covers, shown in the title; a coordinator's set of features without `PM`.",
-    }),
-  ),
-  requested: Schema.optional(
-    Schema.Boolean.annotate({
-      description: "True only when the user asked for this Owner or PM role or said yes to it in this conversation.",
-    }),
-  ),
+  term: Schema.optional(Term).annotate({
+    description: "Required for `contributor`: `task` for a Contributor, `ongoing` for a Maintainer.",
+  }),
+  scope: Schema.optional(Schema.String).annotate({
+    description:
+      "Required unless clearing: the work the role covers, shown in the title; a coordinator's set of features without `PM`.",
+  }),
+  requested: Schema.optional(Schema.Boolean).annotate({
+    description: "True only when the user asked for this Owner or PM role or said yes to it in this conversation.",
+  }),
 };
 
 export const RoleInput = Schema.Struct({
   sessionID: RootID.annotate({ description: "Top-level session to assign; may be this session." }),
   role: Schema.NullOr(Named).annotate({ description: "Role to assign, or null to clear the role." }),
   ...fields,
-  under: Schema.optional(
-    RootID.annotate({
-      description: "Top-level session this one works under, such as its PM; it follows that session's Focus.",
-    }),
-  ),
+  under: Schema.optional(RootID).annotate({
+    description: "Top-level session this one works under, such as its PM; it follows that session's Focus.",
+  }),
 });
 
 export const Birth = Schema.Struct({
