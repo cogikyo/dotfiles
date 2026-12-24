@@ -6,25 +6,19 @@ const names = ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"];
 
 // zsh reads `$rev:cmds/x` as a modifier and drops the `c`. A lone one, as in `$file:t` or `$file:r.png`, is meant.
 const eaten = /\$(?<name>[A-Za-z_]\w*|\d+)(?=:[fFgw]?[aAcehlPqQrstu][A-Za-z])/;
-const every = new RegExp(eaten, "g");
-const bare = /<<-?[ \t]*(?<tag>[\w.-]+)[^]*?\n\t*\k<tag>(?=\n|$)/;
+// Heredocs stay as written, even the few zsh expands.
 const literal = [
   /\\[^]/,
   /\$'(?:\\[^]|[^'\\])*'/,
   /'[^']*'/,
   /(?<=^|[\s;()|&])#.*/,
-  /<<-?[ \t]*(?:(?<mark>['"])(?<end>.+?)\k<mark>|\\(?<word>[\w.-]+))[^]*?\n\t*\k<end>\k<word>(?=\n|$)/,
+  /<<-?[ \t]*(?:(?<mark>['"])(?<end>.+?)\k<mark>|\\?(?<word>[\w.-]+))[^]*?\n\t*\k<end>\k<word>(?=\n|$)/,
 ];
 const tokens = (...patterns: RegExp[]) => new RegExp(patterns.map(({ source }) => source).join("|"), "y");
-const outside = tokens(
-  ...literal,
-  new RegExp(`(?<body>${bare.source})`),
-  eaten,
-  /(?<open>\$?\()|(?<close>\))|(?<quote>")|[^]/,
-);
+const outside = tokens(...literal, eaten, /(?<open>\$?\()|(?<close>\))|(?<quote>")|[^]/);
 const inside = tokens(/\\[^]/, eaten, /(?<open>\$\()|(?<quote>")|[^]/);
 
-/** Writes `$rev:path` as `${rev}:path` wherever zsh would expand it. */
+/** Writes `$rev:path` as `${rev}:path` in the parts of a command that zsh expands. */
 export function braced(command: string) {
   const outer: boolean[] = [];
   let quoted = false;
@@ -32,9 +26,9 @@ export function braced(command: string) {
   for (let at = 0; at < command.length;) {
     const token = quoted ? inside : outside;
     token.lastIndex = at;
-    const { 0: text, groups: { name, body, open, close, quote } = {} } = token.exec(command)!;
+    const { 0: text, groups: { name, open, close, quote } = {} } = token.exec(command)!;
     at = token.lastIndex;
-    out += name ? `\${${name}}` : body ? body.replace(every, "${$1}") : text;
+    out += name ? `\${${name}}` : text;
     if (open) outer.push(quoted);
     if (open) quoted = false;
     else if (close) quoted = outer.pop() ?? false;
