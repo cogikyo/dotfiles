@@ -254,7 +254,10 @@ const RoleOutput = Schema.Struct({
   park: text("What happened to its park, if it had one."),
 });
 
-const linking = ({ current, next }: Change, under?: string) => under !== undefined && sameRole(current, next);
+function roleName({ current, next, title: shown }: Change, under?: string) {
+  if (!next || (under !== undefined && sameRole(current, next))) return;
+  return naming(next, shown ?? "");
+}
 
 const roleDescription = [
   "Assign, change, or clear (`role: null`) a top-level session's role. Owners and PMs manage roles with it. Any session can make one it opens a Contributor or Maintainer, or itself when it has no role and no Owner or PM directs it. Any other session needs the user's yes to assign Owner or PM.",
@@ -433,11 +436,11 @@ export default Plugin.define({
           const moved = current || under ? await write() : "followed";
           return moved === "followed" ? "saved" : moved;
         }
-        const name = naming(next, session.title ?? "");
-        if (next.root !== sessionID || !name.proposed) return "stale";
+        const name = roleName(change, under);
+        if (next.root !== sessionID || (name && !name.proposed)) return "stale";
         const linked = !under || session.metadata?.origin === under;
-        const keep = name.matches || linking(change, under);
-        if (linked && keep && sameRole(current, next)) return "saved";
+        const proposed = name?.matches === false ? name.proposed : undefined;
+        if (linked && !proposed && sameRole(current, next)) return "saved";
         metadata.sessionRole = next;
         if (sessionOrder !== undefined && current?.role === "coordinator" && next.role === "coordinator")
           metadata.sessionOrder = sessionOrder;
@@ -445,7 +448,7 @@ export default Plugin.define({
         const changed = newRole(assigned, current);
         if (changed) delete metadata.roleModel;
         if (leads(assigned)) delete metadata.parkAsk;
-        const moved = await write(keep ? undefined : name.proposed);
+        const moved = await write(proposed);
         if (moved !== "followed") return moved;
         if (changed) await applyDefault(ctx, assigned).catch(fail);
         return "saved";
@@ -596,11 +599,11 @@ export default Plugin.define({
           if (!eligible(session))
             throw new Error(`session_role: ${sessionID} is ${tag(session.title)?.state ?? "closed or archived"}`);
           const current = recover(session) ?? null;
-          const name = next && naming(next, session.title ?? "");
-          if (name?.issue) throw new Error(`session_role: ${name.issue}`);
           const { under } = input;
-          if (under) await followable(under, caller.id);
           const change = { sessionID, title: session.title, current, next };
+          const name = roleName(change, under);
+          if (name?.issue) throw new Error(`session_role: ${name.issue}`);
+          if (under) await followable(under, caller.id);
           const { saved, park } = await assign(change, caller, under);
           reachable(sessionID, caller.id);
           if (saved === "cycle")
@@ -615,7 +618,7 @@ export default Plugin.define({
             throw new Error(
               `session_role: couldn't confirm the role or title on ${sessionID}; read it before retrying`,
             );
-          const renamed = name?.matches === false && !linking(change, under);
+          const renamed = name?.matches === false;
           const shown = (renamed && name?.proposed) || title(session);
           if (!next)
             return {
