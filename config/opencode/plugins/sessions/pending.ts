@@ -29,7 +29,6 @@ const needsAttention = (row: QuestionRow) =>
 
 export function formKind(form: Ref) {
   const kind = form.metadata?.kind;
-  if (kind === "approve") return "permission";
   return kind === "done" || kind === "publish" || kind === "workflow" || kind === "park" ? kind : "question";
 }
 

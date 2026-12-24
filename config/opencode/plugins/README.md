@@ -226,7 +226,7 @@ See [Byline](#byline) for transcript boxes and [Hyprd](#hyprd) for desktop notic
 
 Use `questions` for ordinary decisions under [Asking](../collab/COLLAB.md#asking).
 For push, deploy or post approval, call [`publish`](#publish) alone with the exact target and content, then end the turn.
-Neither `question` nor `questions` can substitute for it, [Workflow](#workflow) consent, [Done](#done), [Approve](#approve), [Run](#run) or [Park](#parking).
+Neither `question` nor `questions` can substitute for it, [Workflow](#workflow) consent, [Done](#done), [Run](#run) or [Park](#parking).
 
 `ask` returns IDs immediately for up to six independent cards per call.
 The sidebar uses `header` to identify each card.
@@ -1135,7 +1135,7 @@ Messages OpenCode adds after the result, such as a steered user message, follow 
 Each bridged call takes its own step, and a second call made while one waits gets a retry message.
 
 `agy` fails an MCP call after 3 minutes, and MCP progress notifications do not extend that limit.
-When a result takes over 170 seconds, as when a prompt or `approve` waits on the user, `agy/turn.ts` cancels the `agy` turn.
+When a result takes over 170 seconds, as when a prompt waits on the user, `agy/turn.ts` cancels the `agy` turn.
 The next request resumes the `agy` session in a new process and sends the late results as text before any new user messages.
 That path also delivers results after an OpenCode restart.
 When OpenCode stops running a session whose turn still runs or waits, as after a decline or a stop, `agy/server.ts` cancels that turn, and `agy` stops the turn's open commands.
@@ -1310,6 +1310,7 @@ Shell writes (`cp`, `tee`, `>`) are not covered.
 `run` asks Cullyn to run 1 to 8 commands, from his phone or his desk, and returns a [question card](#question-cards) ID at once.
 Use it for anything that needs root or his input, and `shell` for the rest.
 Only top-level sessions can call it; a child returns the commands to its parent as a blocker.
+If it fails before it asks for root, there is no second root tool: the agent reports the failure, and Cullyn can still use `sudo` in his own terminal.
 
 The card shows every command in order, the reason and the directory. **Details** shows `expects`, which says what he'll have to type.
 The commands take at most 1,500 characters together and the directory 512; a longer call fails before a card opens.
@@ -1332,6 +1333,7 @@ The commands take at most 1,500 characters together and the directory 512; a lon
 While a run is live, a line above the composer shows its command and whether it wants input, a password or a root approval.
 **Open** shows its window, **Take over** moves typing from the phone to the desk, and **Stop** ends it.
 When it asks for root, the window lists everything he would sign, then `p` approves with his password.
+The window has class `opencode-terminal`, which `config/hypr/hyprland.lua` floats, centers and borders in red.
 
 ### Runner and result
 
@@ -1361,84 +1363,6 @@ That version can't deliver a result, and a card still open there would never set
 ```sh
 ~/.local/state/cogictl/organs/ganglia.lab/bin/cardrun list
 ```
-
-## Approve
-
-`approve/server.ts` exposes `approve` with `argv` and a one-line `reason` of at most 500 characters.
-It asks the user to approve one root command through the `turnkey` client at `/usr/local/bin/turnkey`, at the desk with sudo or with a passkey on their phone.
-Use [`run`](#run) for root commands, and `approve` only for one non-interactive command when `run` failed for a technical reason before it asked for root.
-His refusal, his Stop and a failed command are never that.
-Get any approval the user or repository requires first, such as ask-first root stages; the form does not replace it.
-The command runs as root in a transient `turnkey-<id>.service` unit with cwd `/`, no stdin or tty, and a clean environment.
-
-Only the root `turnkey` daemon starts the command, after a passkey assertion from the phone or `sudo turnkey approve <id>` at the desk.
-No OpenCode reply, permission click, or lab "permit once" completes it.
-The plugin calls `ctx.permission.assert` with action `approve`, so configured deny rules still block, while the default allow rule passes without a prompt.
-
-Only top-level sessions can call it; children get an error and must return the command to their parent as a blocker.
-The plugin rejects control characters in `argv` and `reason`, and fails when `turnkey` is not installed.
-It runs `turnkey run --json --session <session id> --reason <reason> -- <argv…>` and blocks until the client exits; that one event stream decides the result.
-Aborting the call kills the client, which abandons a pending request; a unit that already started keeps running.
-An identical retry attaches to the same pending request, and three denials within an hour start a 15-minute cooldown.
-
-### Prompt
-
-When `turnkey` reports a pending request, the plugin checks that the id is 32 lowercase hex characters and that the signed record carries the same id and the call's exact `argv`; any mismatch, or a later event naming another id, fails the call.
-It then claims a seat for that id and sends `argv`, `exe`, `flags`, and `expires` as tool progress metadata.
-`approve/prompt.ts` opens a native form through `ctx.session.form`, titled `Run as root`, with metadata exactly `{ kind: "approve", turnkeyID, tool: { messageID, id } }`.
-The form shows the record's reason, the expiry, `runs <exe>`, each record flag in plain words, and the stored command last.
-`approve/tui.tsx` turns the form's left border and `Questions` title the theme's error red when its metadata names a running `approve` call with the same pending id.
-It renders the last command as a bash code block with code-blocks' Vagari style and bash parser, or leaves it plain when the exact text isn't found.
-That command is the `turnkey approve` line when `Run manually` shows it, and otherwise the call's stored `argv`.
-When an `approve` call reports `running` or ends, the plugin resyncs the session's permission list if it still holds that call's own request for the `turnkey approve` line.
-The host drops a permission request whose wait was interrupted without publishing `permission.replied`, so a phone approval could otherwise leave that prompt on screen; the resync never replies to or cancels a request.
-The host pushes only `question` forms to the phone, and neither the question plugin nor mail withdraws this form.
-The plugin API has no wait for a form answer, so the prompt reads the form's state every 500 ms.
-
-The form offers these answers:
-
-- **`Run it`** opens a Kitty window that runs only `sudo -k turnkey approve <id>`, through `approve/window.sh`.
-  - The window has class `opencode-terminal`, which `config/hypr/hyprland.lua` floats, centers and borders in red, and remote control is disabled.
-  - The id comes from the client's own `pending` event; the window shows the stored command and never handles the password.
-  - It is offered only when the server has a display and `kitty`.
-- **`Run manually`** reopens the form with `/usr/bin/sudo -k /usr/local/bin/turnkey approve <id>` as its last line, for the user to run in their own terminal.
-  - That line approves only this request; nothing is launched, and the stream, the record review, and the phone stay live.
-  - The reopened form drops `Run manually` and keeps `Deny`, plus `Run it` when it is offered.
-- **`Deny`** sends an `answer` with `deny: true` for that id to `/run/turnkey/sock`, then waits for the stream's `denied`.
-- A typed answer or Esc abandons the request by closing the client, which counts no denial; typed text is feedback, never approval.
-
-`Run it` and `Run manually` first assert the `approve` permission for `/usr/bin/sudo -k /usr/local/bin/turnkey approve <id>` from the same call, once per call.
-A policy block reopens the form without either, so only the phone and `Deny` remain; a user decline or correction ends the call.
-Option values carry a random token per form, so a typed `Deny`, `Run it`, or `Run manually` counts as a typed answer.
-If the window closes, including after a failed sudo, or a deny fails while the request is still pending, the form reopens under a fresh form ID.
-The host keeps settled form IDs for 10 minutes, so a reused ID would fail.
-
-Calls attached to the same request share a process-wide record of that id: only the first shows a form or window, and the next takes over when it abandons.
-`running`, `done`, `denied`, `expired`, `failed`, `start-failed`, or `wait-failed` seen by any call settles the id, as does a successful deny.
-Settling withdraws every form and window for the id, stops queued and later prompts for it, and passes no turn; each call still waits for its own stream's result.
-Transport errors such as `stopping` or `disconnected` end only that call, and the next call takes over.
-Settled ids are kept for 15 minutes, at most 64 at a time, to stop late prompts.
-Abort and teardown withdraw the call's form and kill its window, so the result never waits for the window to close.
-The phone passkey stays valid while sudo asks for a password.
-
-An abandon result says whether the command runs is unknown, since another waiting client or an earlier approval can still run it.
-It tells the agent not to run the command another way, and gives no command to copy; a missing unit or status entry is no proof that nothing ran.
-A failed prompt, such as a form the host refuses, fails the call.
-Without `ctx.session.form`, the plugin shows nothing and waits for the phone.
-Non-interactive `opencode run` cancels every form it cannot answer, which reads as Esc, so there the call abandons at once.
-
-### Results
-
-The result's first line is the outcome: `approved and ran: exit N`, `denied`, `expired after 15 min`, `failed: three bad assertions`, or `turnkey error: <code> <detail>`.
-An error line adds advice for codes where the next step differs, such as waiting out `cooldown` or passing an absolute path after `not-found`.
-`stopping`, `disconnected`, and `interrupted` always report the outcome as unknown, because an approval can start the unit before the client sees `running`, and an attaching caller can get `stopping` first.
-With an id from any event they name `turnkey-<id>.service` to check before asking again; without one they point to `turnkey status` and `systemctl list-units 'turnkey-*'`.
-Only `unreachable`, where the client never connected, says nothing was submitted.
-A run adds `Log: journalctl -u <unit>` and the journal output tail, cleaned and trimmed to its last 6,000 characters, or `Output unavailable: <why>` when the journal could not be read.
-An abandoned request returns `outcome: "abandoned"` with `choice: "typed" | "dismissed"` only when the stream ended with no outcome or with the client's own `interrupted`; a run, settlement, or other error from the stream is reported as itself.
-Result and progress metadata omit absent keys, because the host stores tool metadata as JSON and rejects `undefined` values.
-A client exit with no outcome, such as a crash or usage error, fails with the exit code and `turnkey`'s stderr.
-`approve/server.test.ts` covers these paths against a fake `turnkey` script; run it with `bun test plugins/approve`.
 
 ## Retitle
 
@@ -2149,7 +2073,7 @@ Each Waiting row shows one decision mark in the gutter, the first of these the s
 | Park       | bright blue pause circle | Review park              |
 | Question   | purple `?`               |                          |
 
-These marks are pending requests, and Permission includes Run as root forms from [Approve](#approve).
+These marks are pending requests.
 A ready `you` step alone does not make a row Waiting; the session asks its card under **Asking**.
 With two or more, the row adds a circled count after the label, or a 9+ circle above nine.
 Each form counts once, whatever its fields, and so does each permission prompt.

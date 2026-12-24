@@ -52,7 +52,6 @@ function owns(form: Ref, row: Shaped, episode: Episode) {
 
 function label(form: Ref, row: Shaped) {
   const shown = form.metadata?.kind;
-  if (shown === "approve") return "permission";
   if (shown === "park" || shown === "publish" || shown === "workflow") return shown;
   if (shown !== "done") return "question";
   return row.finish && owns(form, row, row.finish) ? "done" : "unmatched done";

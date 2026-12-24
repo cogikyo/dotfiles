@@ -83,8 +83,7 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - `publish` for a push, deploy or post needing the user's yes.
   - `workflow` for a new or revised workflow, under **Workflows**.
   - `run` for commands that need root or his input. It doesn't block, so keep working until its result arrives.
-    `approve` is the fallback for one non-interactive root command, and only when `run` failed for a technical reason before it asked for root.
-    His refusal, his Stop and a failed command are never that.
+    If `run` fails before it asks for root, report the failure and don't work around it.
   - `done` for closure, and `session_park` for Park.
   - Hiding Workflow or Publish leaves it in **Waiting**. Sending chat can invalidate it.
   - Never replay or duplicate an old review, and respect **Not now**.
