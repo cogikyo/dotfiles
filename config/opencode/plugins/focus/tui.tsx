@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin/tui";
-import { createEffect, onCleanup } from "solid-js";
+import { createEffect } from "solid-js";
 import { Schema } from "effect";
 import { createStore, reconcile } from "solid-js/store";
 import { split } from "../sessions/tags.ts";
@@ -24,10 +24,7 @@ export default Plugin.define({
         const root = () => (input.sessionID ? context.data.session.root(input.sessionID) : undefined);
         createEffect(() => {
           const id = root();
-          if (!id) return;
-          focus.refresh(id);
-          onCleanup(context.data.on("session.renamed", () => focus.refresh(id)));
-          onCleanup(context.data.on("session.deleted", () => focus.refresh(id)));
+          if (id) void focus.load(id);
         });
         const state = () => focus.states[root() ?? ""];
         return (
@@ -103,11 +100,6 @@ function connect(context: Context) {
     }
   };
 
-  const refresh = (root: string) => {
-    setStates(root, (state) => (state?.from ? { ...state, from: HIDDEN } : state));
-    void load(root);
-  };
-
   const source = (state: FocusState | undefined) => {
     if (!state?.from) return undefined;
     if (state.from === HIDDEN) return "another session";
@@ -136,15 +128,14 @@ function connect(context: Context) {
     await rpc.set({ sessionID: root, on: !shown }, options(root));
     const next = await sync(root);
     if (next.status === "off") return say(now.from ? "Focus off here" : "Focus off");
-    const name = source(states[root]);
-    say(name ? `Focus on, from ${name}` : "Focus on");
+    say(next.from ? `Focus on, from ${source(next)}` : "Focus on");
   };
 
   const changed = rpc.events.on("changed", ({ data }) => {
     if (states[data.root]) void load(data.root);
   });
   const connected = context.data.on("server.connected", () => {
-    for (const root of Object.keys(states)) refresh(root);
+    for (const root of Object.keys(states)) void load(root);
   });
   const close = () => {
     closed = true;
@@ -152,5 +143,5 @@ function connect(context: Context) {
     connected();
   };
 
-  return { states, refresh, source, toggle, fail, close };
+  return { states, load, source, toggle, fail, close };
 }
