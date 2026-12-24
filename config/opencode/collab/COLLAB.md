@@ -137,7 +137,8 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Enter it once returned results are checked and nothing needs action or an answer.
   - Keep unfinished work, dependencies and deliberate holds under the wait rules.
   - Save a short handoff in your standing file: thesis, key decisions, obligations, holds, and what wakes you.
-  - By default, call `compact({ standby: true })` once, alone as your last tool, regardless of the token count.
+  - At 200K tokens or more, call `compact({ standby: true })` once by default, alone as your last tool.
+    Below that, the tool refuses it, so skip the call and end with the handoff.
   - Honor a declined compaction. If you keep 200K or more, say exactly why in the handoff and reply.
   - End the turn with the brief handoff, and don't repeat an unchanged one on routine wakes. Skip `/regroup`.
   - Standby needs no park, recurring timer or model call. Owners and Maintainers may set timers for scheduled work.
