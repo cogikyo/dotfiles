@@ -484,7 +484,7 @@ The set also records that the plan's matching Goes still have to be used up, and
 It starts each effect only after the last one is confirmed, and shows approved, running, done, failed and not reached above the composer.
 
 - **Pushes** run from the server, which then reads the branch back from the remote.
-- **Local landings** fast-forward `~/dotfiles` master from the server.
+- **Local landings** put the approved commits on `~/dotfiles` master, as [Local landings](#local-landings) describes.
 - **Posts** go through the forge's own CLI, as [Posts](#posts) describes.
 - **Other deploys** go to the agent, which runs the deploy once and calls `publish({ report: { item, outcome, note } })`.
   - The result marks them as reported, since the server didn't check them.
@@ -507,6 +507,57 @@ Costello shows the same states on the phone, with each item's note cut to one li
 While a set runs, the `publish.live` RPC gives its current states, and the `changed` event fires each time one changes.
 A note can't do that, because it either wakes the agent or waits until the session next runs.
 The notes sent when a deploy starts and when the set ends carry the states in `metadata.items`, so they stay in the thread.
+
+### Local landings
+
+Landing cards from any number of sessions can be open at once, and he can answer them in any order.
+His yes covers the commits on the card: their order, content, messages and authors.
+It doesn't cover which master commit they sit on, so a card stays open when master moves.
+If the topic branch moves, the card goes away and a note tells the session.
+
+`publish/landing.ts` lands one approved change at a time, in no guaranteed order.
+It first checks that every approved commit follows the one before it and changes something, so a merge or empty commit lands nothing.
+If master is still at the card's base, it fast-forwards to the approved tip.
+If master has moved forward, the server does this instead:
+
+1. It cherry-picks the approved commits onto master in a temporary checkout under `~/.cache/opencode-landing`.
+2. It compares each commit's message, author and `git patch-id --verbatim` with the approved one.
+3. It runs two checks in the checkout's `config/opencode`, in this order:
+   - `bun node_modules/typescript/bin/tsc -p .` gets 1 minute.
+   - `bun test --timeout=30000 plugins` gets 4 minutes, and one more try if it fails.
+4. It saves the new tip in the set, then runs `git merge --ff-only`.
+   - If master moved in the meantime, it starts over, at most three times.
+
+Each test gets 30 seconds, because a busy machine can push one past Bun's default of 5.
+If only the second test run passes, the note names the test that failed in the first.
+
+Any difference, conflict, failed typecheck or second failed test run ends the landing with nothing landed, and so does a rewritten master.
+Git refuses to overwrite local changes in `~/dotfiles`, including untracked and ignored files, so those end it too.
+The note gives the cause and the files, and the change needs a new offer.
+When it lands, the note names the approved commit and the one on master.
+A replayed commit has a new ID, so the topic branch's own tip isn't on master.
+
+A plan's Go covers a landing only while master is at its base.
+If master has already moved when the change is offered, a card opens instead.
+If it moves before the landing's turn, the Go is still spent, nothing lands, and the note asks the session to offer it again.
+That offer can't use the spent Go, so it opens a card whatever commit it names, unless the plan has another unused Go for the same target.
+
+The temporary checkout has its own Git config, so hooks, filters and drivers set in the `~/dotfiles` repo don't run there.
+The last fast-forward runs in `~/dotfiles` with hooks off, but a filter set in that repo's config still runs.
+His global Git config applies in both places, so replayed commits are signed as usual and a filter set there runs too.
+The checkout stays out of `/tmp/opencode`, because [guard](#guard) treats a repo there as scratch and its tests would fail.
+The checks use the main checkout's `node_modules` and a short environment without the server's variables.
+
+> [!WARNING] The checks aren't sandboxed
+>
+> They run the approved code as his user, so it can reach his files, sockets and the network.
+
+A plugin reload stops a landing that is still preparing, and the reloaded plugin starts it again.
+After a crash, the saved tip shows whether the change landed, and the server never lands it a second time.
+If the server can't read master, or the merge changed files without moving master, the outcome is unknown.
+Leftover checkouts are removed the next time the plugin loads or a landing needs one.
+If `~/.cache/opencode-landing` is a link or belongs to someone else, nothing there is removed and no replay starts.
+No replay starts either if the server can't read its own start time, which marks a checkout as its own.
 
 ### Posts
 
@@ -546,7 +597,8 @@ The saved copy is only compared, never run.
 The server repeats the offer checks, and the card returns only if all of these still hold:
 
 - The session's stored call has the same input, and no other tool ran after it before the turn ended or an automatic message arrived.
-- The push targets, including the commit a force push replaces, the posts' forge state and the local base are the same.
+- The push targets, including the commit a force push replaces, and the posts' forge state are the same.
+- A local landing's topic branch is still at the offered commit, and master still contains its base.
 - The turn that made the offer wasn't interrupted.
 - The session hasn't moved since the offer, and no move is waiting.
 - The session has no newer input from Cullyn, which means what `humanInput` in `sessions/hold.ts` defines, a skill, a `!command`, an agent switch or a new `/goal`.
@@ -563,12 +615,11 @@ A "just send it" already in the chat for that card doesn't close it or approve i
 Once the set is saved, the card never comes back.
 An answer from Lab to the card the restart removed gets `invalid`, which means OpenCode never took it.
 
-When a card can't come back, or its base moves while it waits, the session gets the same single note, which says nothing ran.
+When a card can't come back, or its topic branch moves while it waits, the session gets the same single note, which says nothing ran.
 If the server stops before it removes the saved offer, the note isn't sent again and the card stays closed.
 
-Queued local landings keep their order across a restart.
 [Mail](#mail) and the [Ask check](#question) leave the session alone until its card is back.
-If nothing reopens a saved offer within two minutes, mail goes through and the offer loses its place in the queue; the next restart tries it again.
+If nothing reopens a saved offer within two minutes, mail goes through, and the next restart tries the offer again.
 An offer that another running server owns is left alone for as long as that server runs.
 
 ### Before switching dotfiles versions

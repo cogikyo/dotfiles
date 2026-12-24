@@ -2,7 +2,7 @@ import type { Form } from "@opencode/schema/form";
 import { Cause, Deferred, Effect, Exit } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { ineligible } from "../done/state.ts";
-import { candidates, turn } from "../guard/release.ts";
+import { candidates } from "../guard/release.ts";
 import { answer, bound, close } from "./answer.ts";
 import { unchanged } from "./check.ts";
 import { standing, strayed, valid } from "./history.ts";
@@ -14,7 +14,7 @@ import { approved, kinds } from "./set.ts";
 import { tell } from "./tell.ts";
 
 const causes = {
-  refs: "its commits or base moved",
+  refs: "its commits or destinations changed",
   session: "another tool call followed it, or its session changed",
   unknown: "its commits or its answer could not be confirmed",
 };
@@ -56,10 +56,9 @@ export const finish = Effect.fn("publish.finish")(function* (run: Run, entry: En
       ),
     ),
     Effect.ensuring(
-      Effect.gen(function* () {
+      Effect.sync(() => {
         if (!entry.delivered && entry.local && candidates.get(sessionID) === entry.local) candidates.delete(sessionID);
         release(entry);
-        if (entry.permit) yield* turn.release(1);
       }),
     ),
     Effect.catchCause((cause) => Effect.logError("publish: cleanup failed", { sessionID, cause })),
@@ -122,9 +121,10 @@ const settle = Effect.fn("publish.settle")(function* (run: Run, entry: Entry, in
 
 const ask = Effect.fn("publish.ask")(function* (run: Run, entry: Entry) {
   const { sessionID } = entry.context;
+  if (!entry.form) yield* run.ctx.session.wait({ sessionID });
+  if (!valid(entry) || ineligible(yield* run.ctx.session.get({ sessionID }))) return invalidate(entry, "session");
   const reason = yield* drift(entry);
   if (reason) return invalidate(entry, reason);
-  if (ineligible(yield* run.ctx.session.get({ sessionID })) || !valid(entry)) return invalidate(entry, "session");
   const adopted = !!entry.form;
   if (!entry.form) {
     yield* run.records.update(entry, { state: "opening" });
@@ -141,36 +141,6 @@ const ask = Effect.fn("publish.ask")(function* (run: Run, entry: Entry) {
   yield* settle(run, entry, entry.form, adopted);
 });
 
-const review = Effect.fn("publish.review")(function* (run: Run, entry: Entry) {
-  const { sessionID } = entry.context;
-  if (!entry.queued && !entry.form) {
-    yield* run.ctx.session.wait({ sessionID });
-    if (!valid(entry) || ineligible(yield* run.ctx.session.get({ sessionID }))) return invalidate(entry, "session");
-    if (entry.local) {
-      if (!(yield* unchanged(entry))) return invalidate(entry, "refs");
-      yield* run.records.update(entry, { state: "queued" });
-      entry.queued = true;
-    }
-  }
-  if (entry.local && !entry.permit) {
-    if (!valid(entry)) return invalidate(entry, "session");
-    const reason = yield* drift(entry);
-    if (reason) return invalidate(entry, reason);
-    yield* Deferred.await(entry.ready);
-    if (!current(entry)) return;
-    yield* Effect.uninterruptibleMask((restore) =>
-      restore(turn.take(1)).pipe(
-        Effect.tap(() =>
-          Effect.sync(() => {
-            entry.permit = true;
-          }),
-        ),
-      ),
-    );
-  }
-  yield* ask(run, entry);
-});
-
 export function detach(run: Run, entry: Entry) {
   entry.confirmed = false;
   entry.detached = setTimeout(() => {
@@ -185,7 +155,7 @@ export function detach(run: Run, entry: Entry) {
 
 export const start = (run: Run, entry: Entry) => {
   entry.worker = true;
-  return Effect.raceFirst(review(run, entry), Deferred.await(entry.stop)).pipe(
+  return Effect.raceFirst(ask(run, entry), Deferred.await(entry.stop)).pipe(
     Effect.onExit((exit) =>
       Effect.suspend(() => {
         if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) && current(entry)) {

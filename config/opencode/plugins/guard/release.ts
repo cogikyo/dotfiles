@@ -1,21 +1,20 @@
-import { Effect, Semaphore } from "effect";
-import { execFile } from "node:child_process";
+import { Effect } from "effect";
+import { execFile, type ExecFileException } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { candidate } from "../publish/offer.ts";
 import { home } from "./paths.ts";
 import type { Landing } from "./policy.ts";
 
-type Candidate = NonNullable<ReturnType<typeof candidate>>;
-type State = { turn: Semaphore.Semaphore; known: Map<string, Candidate> };
+export type Candidate = NonNullable<ReturnType<typeof candidate>>;
+type State = { known: Map<string, Candidate> };
 
 const RELEASE = Symbol.for("opencode.publish.turn");
 const host = globalThis as typeof globalThis & { [RELEASE]?: State };
-const state: State = (host[RELEASE] ??= { turn: Semaphore.makeUnsafe(1), known: new Map() });
-export const turn = state.turn;
+const state: State = (host[RELEASE] ??= { known: new Map() });
 export const candidates = state.known;
 
-const root = path.join(home, "dotfiles");
+export const root = path.join(home, "dotfiles");
 const run = promisify(execFile);
 export const env = {
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))),
@@ -26,7 +25,7 @@ export const env = {
 };
 
 export const exec = (signal: AbortSignal, ...args: string[]) =>
-  run("git", args, { cwd: root, signal, timeout: args[0] === "merge" ? 60_000 : 3000, env });
+  run("git", args, { cwd: root, signal, timeout: 3000, env });
 
 async function git(signal: AbortSignal, ...args: string[]) {
   const { stdout, stderr } = await exec(signal, ...args);
@@ -34,42 +33,67 @@ async function git(signal: AbortSignal, ...args: string[]) {
   return stdout;
 }
 
-export function inspect({ base, branch, tip }: Candidate) {
-  return Effect.tryPromise(async (signal) => {
-    const source = `refs/heads/${branch}`;
-    const output = await git(
-      signal,
-      "rev-parse",
-      "--show-toplevel",
-      "--absolute-git-dir",
-      "HEAD",
-      "--symbolic-full-name",
-      "HEAD",
-    );
-    const [dir, admin, current, ref] = output.split("\n");
-    if (dir !== root || admin !== path.join(root, ".git") || ref !== "refs/heads/master") return "unknown" as const;
-    if (current === tip) return "tip" as const;
-    if (current !== base) return "master" as const;
-    const topic = await git(signal, "rev-parse", source, "--symbolic-full-name", source);
-    return topic === `${tip}\n${source}\n` ? ("same" as const) : ("topic" as const);
-  }).pipe(Effect.orElseSucceed(() => "unknown" as const));
-}
-
-export function stale(local: Candidate) {
-  return inspect(local).pipe(
-    Effect.map((refs) => {
-      if (refs === "same") return;
-      if (refs === "unknown") return "Cannot verify the local dotfiles refs.";
-      if (refs === "topic") return `The ${local.branch} tip moved.`;
-      return "The dotfiles master base moved.";
-    }),
+export async function master(signal: AbortSignal) {
+  const output = await git(
+    signal,
+    "rev-parse",
+    "--show-toplevel",
+    "--absolute-git-dir",
+    "HEAD",
+    "--symbolic-full-name",
+    "HEAD",
   );
+  const [dir, admin, commit, ref] = output.split("\n");
+  if (dir !== root || admin !== path.join(root, ".git") || ref !== "refs/heads/master")
+    throw new Error("~/dotfiles is not on master.");
+  return commit;
 }
 
-export function preflight({ base, tip }: Candidate) {
+export async function contains(signal: AbortSignal, head: string, commit: string) {
+  try {
+    await exec(signal, "merge-base", "--is-ancestor", commit, head);
+    return true;
+  } catch (error) {
+    if ((error as ExecFileException).code === 1) return false;
+    throw error;
+  }
+}
+
+export async function moved(signal: AbortSignal, { branch, tip }: Candidate) {
+  const source = `refs/heads/${branch}`;
+  return (await git(signal, "rev-parse", source, "--symbolic-full-name", source)) !== `${tip}\n${source}\n`;
+}
+
+export const based = ({ base }: Candidate) =>
+  Effect.tryPromise(master).pipe(
+    Effect.map((head) => head === base),
+    Effect.orElseSucceed(() => false),
+  );
+
+export const stale = (local: Candidate) =>
+  Effect.tryPromise(async (signal) => {
+    if (await moved(signal, local)) return `The ${local.branch} tip moved.`;
+    if (!(await contains(signal, await master(signal), local.base))) return "That base is not on the dotfiles master.";
+  }).pipe(Effect.orElseSucceed(() => "Cannot verify the local dotfiles refs."));
+
+export async function uneven(signal: AbortSignal, { base, tip }: Candidate) {
+  const flags = ["--reverse", "--topo-order", "--no-commit-header", "--format=%H %T %P"];
+  const rows = (await git(signal, "rev-list", ...flags, `${base}..${tip}`)).split("\n").filter(Boolean);
+  let last = { id: base, tree: (await git(signal, "rev-parse", `${base}^{tree}`)).trim() };
+  for (const [id, tree, ...parents] of rows.map((row) => row.split(" "))) {
+    if (parents.length !== 1 || parents[0] !== last.id) return "The approved commits include a merge.";
+    if (tree === last.tree) return `${id.slice(0, 12)} is an empty commit.`;
+    last = { id, tree };
+  }
+}
+
+export function preflight(local: Candidate) {
+  const { base, tip } = local;
   return Effect.tryPromise(async (signal) => {
     if ((await git(signal, "merge-base", base, tip)).trim() !== base)
       return "This is not a fast-forward from the stated base.";
+    const odd = await uneven(signal, local);
+    if (odd) return `${odd} Offer a straight line of commits that each change something.`;
     const files = await git(
       signal,
       "diff",
@@ -87,19 +111,6 @@ export function preflight({ base, tip }: Candidate) {
       return "This revision does not change local OpenCode plugin code. Use the ordinary destination instead.";
   }).pipe(Effect.orElseSucceed(() => "Cannot verify this local plugin fast-forward."));
 }
-
-export const land = Effect.fn("guard.land")(function* (local: Candidate) {
-  const reason = yield* stale(local);
-  if (reason) return { state: "failed", note: `${reason} Nothing landed.` } as const;
-  const merged = yield* Effect.tryPromise(() =>
-    exec(AbortSignal.timeout(60_000), "merge", "--ff-only", local.tip),
-  ).pipe(Effect.exit);
-  const refs = yield* inspect(local);
-  if (refs === "tip") return { state: "done", note: `master is at ${local.tip}` } as const;
-  if (refs === "same" && merged._tag === "Failure")
-    return { state: "failed", note: `Git refused the fast-forward: ${String(merged.cause)}`.slice(0, 300) } as const;
-  return { state: "unknown", note: "Check master before another landing." } as const;
-});
 
 export const tracked = Effect.fn("guard.tracked")(function* (sessionID: string, merges: Landing[]) {
   const known = candidates.get(sessionID);

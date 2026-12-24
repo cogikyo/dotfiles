@@ -11,7 +11,7 @@ export default Plugin.define({
         {
           id: "publish.queue",
           title: "Release Queue",
-          description: "See Deploy reviews, blockers and recent outcomes across sessions",
+          description: "See Deploy reviews and recent outcomes across sessions",
           group: "Session",
           palette: true,
           run: () => openQueue(context),

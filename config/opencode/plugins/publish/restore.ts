@@ -49,7 +49,6 @@ function revive(run: Run, session: Session.Info, saved: Saved): Entry {
     directory: location.directory,
     workspaceID: location.workspaceID,
     owner: run.owned,
-    ready: Deferred.makeUnsafe(),
     signal: Deferred.makeUnsafe(),
     stop: Deferred.makeUnsafe(),
     restored: saved,

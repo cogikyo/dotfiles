@@ -93,12 +93,10 @@ const interrupted = {
   failed: "Technical failure",
 };
 
-function next(row: Row, holder?: string) {
+function next(row: Row) {
   switch (row.state) {
     case "registering":
       return "Session finishing its turn";
-    case "queued":
-      return holder ? `Queued behind ${holder}` : "Queued for the local plugin slot";
     case "opening":
       return "Opening review · wait for confirmation";
     case "review":
@@ -106,7 +104,7 @@ function next(row: Row, holder?: string) {
     case "settling":
       return "Verifying the response · wait for confirmation";
     case "answered":
-      return row.local ? "Approved · waiting for the owner to land" : "Approved · check the deployment result";
+      return row.local ? "Approved · waiting to land" : "Approved · check the deployment result";
     case "landing":
       return "Landing · wait for verification";
     case "landed":
@@ -125,7 +123,6 @@ function next(row: Row, holder?: string) {
 function Entry(props: {
   context: Context;
   row: Row;
-  holder?: string;
   selected: boolean;
   refreshing: boolean;
   now: number;
@@ -137,7 +134,7 @@ function Entry(props: {
     active(props.row)
       ? duration(props.now - props.row.startedAt)
       : `Took ${duration(props.row.updatedAt - props.row.startedAt)}`;
-  const status = () => (available() ? "Checking review…" : next(props.row, props.holder));
+  const status = () => (available() ? "Checking review…" : next(props.row));
   return (
     <box id={props.row.id} flexDirection="row" flexShrink={0}>
       <text fg={text().action.primary.selected} flexShrink={0}>
@@ -285,7 +282,6 @@ function dialog(context: Context) {
                 <Entry
                   context={context}
                   row={row()}
-                  holder={rows().find((item) => item.id === row().blockedBy)?.title}
                   selected={index() === i()}
                   refreshing={queue.refreshing()}
                   now={now()}

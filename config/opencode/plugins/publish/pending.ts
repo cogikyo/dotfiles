@@ -36,12 +36,9 @@ export type Entry = {
   directory: string;
   workspaceID?: string;
   owner: Set<Entry>;
-  ready: Deferred.Deferred<void>;
   signal: Deferred.Deferred<Form.Answer | undefined>;
   stop: Deferred.Deferred<void>;
   worker?: boolean;
-  queued?: boolean;
-  permit?: boolean;
   form?: Form.Info;
   confirmed?: boolean;
   sending?: boolean;

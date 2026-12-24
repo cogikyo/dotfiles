@@ -4,7 +4,6 @@ import { kinds } from "./item.ts";
 
 export const State = Schema.Literals([
   "registering",
-  "queued",
   "opening",
   "review",
   "settling",
@@ -29,12 +28,11 @@ export const Row = Schema.Struct({
   state: State,
   reason: Schema.optionalKey(Reason),
   formID: Schema.optionalKey(Schema.String),
-  blockedBy: Schema.optionalKey(Schema.String),
 });
 export type Row = typeof Row.Type;
 
 export const active = (row: Pick<Row, "state" | "local">) =>
-  ["registering", "queued", "opening", "review", "settling", "landing"].includes(row.state) ||
+  ["registering", "opening", "review", "settling", "landing"].includes(row.state) ||
   (row.local && row.state === "answered");
 
 export const Stage = Schema.Literals(["held", "waiting", "started", "done", "failed", "unknown", "unreached"]);

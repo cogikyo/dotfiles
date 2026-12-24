@@ -3,12 +3,13 @@ import { Plugin } from "@opencode/plugin/effect";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Deferred, Effect, Exit, Option, Schedule, Schema, Scope, Stream } from "effect";
 import { ineligible } from "../done/state.ts";
-import { candidates } from "../guard/release.ts";
+import { based, candidates } from "../guard/release.ts";
 import { atCall, follows } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { check } from "./check.ts";
 import { dropped } from "./history.ts";
+import { tidy } from "./landing.ts";
 import { interrupted, ledger } from "./ledger.ts";
 import { Call, guidance, type Input, instructions, name } from "./offer.ts";
 import { current, type Entry, invalidate, offers, registerOffer, reply, type Run } from "./pending.ts";
@@ -129,12 +130,19 @@ const register = Effect.fn("publish.register")(function* (run: Run, offer: Omit<
     return yield* new Tool.Error({ message: "Could not register the Publish review." });
   }
   entry.offered = true;
-  const message = local ? `${QUEUED} Local plugin reviews take turns. If approved, Publish lands it itself.` : QUEUED;
+  const message = local
+    ? `${QUEUED} If approved, Publish lands it itself, even if master has moved forward by then.`
+    : QUEUED;
   return { content: message, metadata: { handoff: "publish" } };
 }, Effect.uninterruptible);
 
-const goes = Effect.fn("publish.goes")(function* (run: Run, sessionID: string, rows: Entry["rows"]) {
+const goes = Effect.fn("publish.goes")(function* (
+  run: Run,
+  sessionID: string,
+  { local, rows }: Pick<Entry, "local" | "rows">,
+) {
   if (rows.some(({ push }) => push?.old)) return;
+  if (local && !(yield* based(local))) return;
   const { goes } = yield* run.ctx
     .rpc(workflow)
     .match({ sessionID, items: rows.map(({ item }) => item) })
@@ -168,7 +176,7 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
       message: "The last approved set is still running. Report its deploy, or wait for its result.",
     });
   const { local, rows } = yield* check(input, session.location.workspaceID);
-  const allowed = yield* goes(run, sessionID, rows);
+  const allowed = yield* goes(run, sessionID, { local, rows });
   if (allowed) {
     if (local) candidates.set(sessionID, local);
     yield* run.ships.save(run.ships.create({ root: sessionID, callID, since: Date.now() }, allowed));
@@ -186,7 +194,6 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
     directory: session.location.directory,
     workspaceID: session.location.workspaceID,
     owner: run.owned,
-    ready: Deferred.makeUnsafe(),
     signal: Deferred.makeUnsafe(),
     stop: Deferred.makeUnsafe(),
   });
@@ -307,6 +314,10 @@ export default Plugin.define({
           run.closed = true;
           for (const entry of run.owned) if (!entry.detached) detach(run, entry);
         }),
+      );
+      yield* tidy.pipe(
+        Effect.catchCause((cause) => Effect.logError("publish: old landing checkouts not removed", cause)),
+        Effect.forkScoped,
       );
       yield* watch(run);
       for (const entry of offers.values()) {

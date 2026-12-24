@@ -3,13 +3,14 @@ import { Session } from "@opencode/schema/session";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Cause, Effect, Option, Schedule, Schema, Semaphore } from "effect";
 import { ineligible } from "../done/state.ts";
-import { landed, send as push } from "../guard/push.ts";
-import { candidates, inspect, land } from "../guard/release.ts";
+import { landed as pushed, send as push } from "../guard/push.ts";
+import { candidates } from "../guard/release.ts";
 import { located, opened } from "../mail/store.ts";
 import { workWait } from "../mail/verdicts.ts";
 import { alert, arrived } from "../question/arrived.ts";
 import { halts, stopped } from "../sessions/hold.ts";
 import { Item } from "./item.ts";
+import { type Attempt, land, settled as landed, turn } from "./landing.ts";
 import { candidate, Effect as Action, headers, name, type Decision, type Report } from "./offer.ts";
 import { confirm, fresh, send as post } from "./post.ts";
 import { type Progress, Stage } from "./rpc.ts";
@@ -33,6 +34,8 @@ export const Row = Schema.Struct({
   account: Schema.optionalKey(Schema.String),
   revision: Schema.optionalKey(Schema.String),
   go: Schema.optionalKey(Schema.String),
+  tip: Schema.optionalKey(Schema.String),
+  remark: Schema.optionalKey(Schema.String),
   state: Stage,
   reported: Schema.optionalKey(Schema.Boolean),
   note: Schema.optionalKey(Schema.String),
@@ -62,7 +65,7 @@ export const Ship = Schema.Struct({
 });
 export type Ship = typeof Ship.Type;
 
-type Result = { readonly state: Stage; readonly note?: string; readonly reported?: boolean };
+type Result = Pick<Row, "state" | "tip" | "remark" | "note" | "reported">;
 type Hooks = {
   readonly spend: (root: string, go: string, item: Item, by: string) => Effect.Effect<string | undefined>;
   readonly retire: (root: string, form: string, items: readonly Item[]) => Effect.Effect<void, unknown>;
@@ -268,8 +271,15 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     yield* deliver(ended);
   });
 
-  const perform = (ship: Ship, at: number): Effect.Effect<Result> => {
-    const { effect, item, push: prepared, account } = ship.rows[at];
+  const record = (ship: Ship) => {
+    const at = ship.rows.findIndex((row) => local(row));
+    const state = ship.rows[at]?.state;
+    if (state === "done") return hooks.landing(ship, at, "landed");
+    return state === "failed" || state === "unknown" ? hooks.landing(ship, at, state) : Effect.void;
+  };
+
+  const perform = (ship: Ship, at: number): Effect.Effect<Result, unknown> => {
+    const { effect, item, push: prepared, account, go } = ship.rows[at];
     if (prepared) return Effect.promise(() => push(prepared));
     if (effect.type === "post")
       return Effect.promise(async () => {
@@ -279,8 +289,20 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
           return { state: "failed", note: "Not sent. The signed-in account changed." };
         return post(effect, checked.now);
       });
-    return land(local(ship.rows[at])!).pipe(
-      Effect.tap(({ state }) => hooks.landing(ship, at, state === "done" ? "landed" : state)),
+    let kept: Attempt | undefined;
+    const keep = (attempt: Attempt) => {
+      kept = attempt;
+      return save(put(ship, at, { state: "started", ...attempt }));
+    };
+    return land(local(ship.rows[at])!, { exact: !!go, save: keep }).pipe(
+      Effect.map((outcome) => ({ ...outcome, ...kept })),
+      Effect.onInterrupt(() =>
+        save(put(ship, at, { state: "waiting" })).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logError("publish: stopped landing not put back", { root: ship.root, cause }),
+          ),
+        ),
+      ),
     );
   };
 
@@ -310,6 +332,7 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     if (local(row)) yield* hooks.landing(ship, at, "landing");
     const next = put(started, at, yield* perform(started, at));
     yield* save(next);
+    yield* record(next);
     return next;
   }, Effect.uninterruptible);
 
@@ -331,7 +354,7 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
       if (told.ended || told.rows.some(({ state }) => state === "started")) return;
       const at = told.rows.findIndex(({ state }) => state === "waiting");
       if (at < 0 || told.rows.some(stops)) return yield* end(told);
-      const next = yield* step(told, at);
+      const next = yield* local(told.rows[at]) ? turn(step(told, at)) : step(told, at);
       if (next) yield* advance(next);
     });
 
@@ -356,24 +379,21 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
 
   const check = Effect.fn("publish.recheck")(function* (row: Row) {
     if (row.push) {
-      const seen = yield* Effect.promise(() => landed(row.push!));
+      const seen = yield* Effect.promise(() => pushed(row.push!));
       return seen ?? { state: "unknown" as const, note: "The server restarted while it was pushing." };
     }
     if (row.effect.type === "post" && row.account) {
       const { effect, account, revision } = row;
       return yield* Effect.promise(() => confirm(effect, { account, revision }));
     }
-    const refs = yield* inspect(local(row)!);
-    return refs === "tip"
-      ? { state: "done" as const, note: "Verified after a restart." }
-      : { state: "unknown" as const, note: "The server restarted while it was landing." };
+    return yield* Effect.promise(() => landed(local(row)!, row));
   });
 
   const verified = Effect.fn("publish.verified")(function* (ship: Ship) {
     const at = ship.rows.findIndex((row) => row.state === "started" && !handed(row));
-    if (at < 0) return ship;
-    const next = put(ship, at, yield* check(ship.rows[at]));
-    yield* save(next);
+    const next = at < 0 ? ship : put(ship, at, yield* check(ship.rows[at]));
+    if (next !== ship) yield* save(next);
+    yield* record(next);
     return next;
   });
 

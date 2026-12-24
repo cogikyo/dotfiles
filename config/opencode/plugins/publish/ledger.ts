@@ -40,7 +40,6 @@ type Release = typeof Release.Type;
 type Change = Pick<Release, "state" | "reason" | "formID" | "observed" | "attempt">;
 type Identity = Pick<Release, "sessionID" | "busy" | "messageID" | "callID" | "startedAt">;
 
-const ordered = (row: Release) => row.local && active(row) && row.state !== "registering";
 const retained = (row: Release) => active(row) || row.updatedAt >= Date.now() - week;
 
 const check = Schema.is(Release);
@@ -189,10 +188,6 @@ function writer(file: string, storage: Plugin.Context["storage"], changed: Effec
       if (missing || next !== kept || rows.length !== kept.length || store.unavailable)
         yield* save([...next, ...data.filter((row) => !readable(row))], empty);
       else store.committed = data;
-      const first = next.find(ordered);
-      if (first?.state !== "queued") return;
-      const entry = offers.get(first.sessionID);
-      if (entry && owns(entry, first)) Deferred.doneUnsafe(entry.ready, Effect.void);
     }).pipe((write) => store.lock.withPermit(write), Effect.uninterruptible);
 
   const list = () =>
@@ -239,23 +234,20 @@ export function ledger(file: string, ctx: Plugin.Context, changed: Effect.Effect
   const update = (entry: Entry, change: Change | ((row: Release) => Change)) => {
     if (!entry.input.effects.some(({ type }) => type === "deploy")) return Effect.void;
     return edit((rows) => {
-      const moving = typeof change !== "function" && change.state === "queued";
       const pending = rows.filter((row) => active(row) && owns(entry, row));
       if (!pending.length) {
         if (typeof change !== "function" && change.reason) return rows;
         throw new Error("Missing active Publish registration.");
       }
       const after = (row: Release) => transition(row, typeof change === "function" ? change(row) : change);
-      if (moving && pending.every((row) => row.state === "queued")) return rows;
-      if (moving) return rows.filter((row) => !pending.includes(row)).concat(pending.map(after));
       return rows.map((row) => (pending.includes(row) ? after(row) : row));
     });
   };
 
   const restore = (entry: Entry, running: boolean) => {
-    const { busy, startedAt, input, local } = entry;
+    const { busy, startedAt, input } = entry;
     const { sessionID, messageID, id: callID } = entry.context;
-    const state = running ? "registering" : local ? "queued" : "opening";
+    const state = running ? "registering" : "opening";
     const fresh = create({ sessionID, messageID, callID, busy, startedAt, input }, { state });
     if (!fresh.length) return Effect.void;
     const again = ({ observed: _, attempt: __, ...before }: Release) => transition(before, { state });
@@ -263,8 +255,6 @@ export function ledger(file: string, ctx: Plugin.Context, changed: Effect.Effect
       const mine = rows.filter((row) => owns(entry, row));
       if (mine.length !== fresh.length || !mine.every(active))
         return rows.filter((row) => !mine.includes(row)).concat(fresh);
-      if (!running && mine.some((row) => row.state === "registering"))
-        return rows.filter((row) => !mine.includes(row)).concat(mine.map(again));
       return rows.map((row) => (mine.includes(row) ? again(row) : row));
     });
   };
@@ -282,11 +272,11 @@ export function ledger(file: string, ctx: Plugin.Context, changed: Effect.Effect
     );
 
   const mark = (sessionID: string, callID: string, index: number, change: Change) =>
-    edit((rows) =>
-      rows.map((row) =>
-        row.sessionID === sessionID && row.callID === callID && row.index === index ? transition(row, change) : row,
-      ),
-    );
+    edit((rows) => {
+      const at = rows.findIndex((row) => row.sessionID === sessionID && row.callID === callID && row.index === index);
+      if (at < 0 || (rows[at].state === change.state && rows[at].reason === change.reason)) return rows;
+      return rows.with(at, transition(rows[at], change));
+    });
   return { load, register, restore, update, observed, decided, mark, list };
 }
 
@@ -336,14 +326,13 @@ function phase(row: Release) {
 
 function project(file: string, rows: Release[]) {
   const titles = visible(file, rows);
-  const holder = rows.find((row) => ordered(row) && row.state !== "queued");
-  const recent = rows
-    .filter((row) => !ordered(row))
-    .toSorted((a, b) => Number(active(b)) - Number(active(a)) || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+  const recent = rows.toSorted(
+    (a, b) => Number(active(b)) - Number(active(a)) || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id),
+  );
   const releases: Row[] = [];
   let size = Buffer.byteLength(JSON.stringify({ releases, omitted: rows.length }));
   let omitted = 0;
-  for (const item of [...rows.filter(ordered), ...recent]) {
+  for (const item of recent) {
     const { id, sessionID, target, local, startedAt, updatedAt, reason, formID } = item;
     const title = titles.get(sessionID);
     if (!title) continue;
@@ -359,10 +348,6 @@ function project(file: string, rows: Release[]) {
       state,
       ...(reason && { reason }),
       ...(state === "review" && { formID }),
-      ...(state === "queued" &&
-        local &&
-        holder &&
-        releases.some((r) => r.id === holder.id) && { blockedBy: holder.id }),
     };
     const bytes = Buffer.byteLength(JSON.stringify(row).replaceAll(/[<>&\u2028\u2029]/gu, "xxxxxx")) + 1;
     if (omitted || releases.length >= 64 || size + bytes > 64 * 1024) {
