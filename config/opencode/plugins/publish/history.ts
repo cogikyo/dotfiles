@@ -127,8 +127,9 @@ const strays = `
   WITH later AS (SELECT seq, type, data FROM session_message WHERE session_id = ?1
     AND seq > (SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2))
   SELECT CASE
-    WHEN EXISTS (SELECT 1 FROM later WHERE type = 'location-switched')
-      OR EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND type = 'move') THEN 'its session moved'
+    WHEN EXISTS (SELECT 1 FROM later WHERE type = 'location-switched') THEN 'its session moved'
+    WHEN EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND type = 'move')
+      THEN 'a move of its session was requested'
     WHEN (SELECT data ->> '$.outcome' FROM later WHERE type = 'idle' ORDER BY seq LIMIT 1) = 'interrupted'
       THEN 'the turn that offered it was interrupted' END AS why`;
 

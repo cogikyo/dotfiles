@@ -90,7 +90,11 @@ const watch = (run: Run) =>
           if (event.type === "session.execution.succeeded") return yield* idle(run, sessionID);
           if (event.type === "session.execution.interrupted" && event.data.reason === "shutdown") return;
           if (entry.restored && event.type !== "session.archived" && event.type !== "session.deleted") {
-            const gone = yield* Effect.try(() => dropped(entry)).pipe(Effect.orElseSucceed(() => true));
+            const gone = yield* Effect.try(() => dropped(entry)).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logError("publish: kept a restored card unchecked", { sessionID, cause }).pipe(Effect.as(false)),
+              ),
+            );
             const ended = event.type === "session.execution.failed" || event.type === "session.execution.interrupted";
             if (!gone) return ended ? yield* idle(run, sessionID) : undefined;
           }
