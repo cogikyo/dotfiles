@@ -23,6 +23,8 @@ export function ineligible(session: Session.Info) {
   );
 }
 
+const is = activity("s");
+
 const completed = `
   json_extract(p.value, '$.type') = 'tool' AND json_extract(p.value, '$.name') = 'done'
   AND json_extract(p.value, '$.id') = ?4 AND json_extract(p.value, '$.state.status') = 'completed'
@@ -35,7 +37,7 @@ const current = `
   WHERE s.id = ?1 AND s.parent_id IS NULL AND s.time_busy = ?2
     AND s.time_archived IS NULL AND s.revert IS NULL AND s.time_compacting IS NULL
     AND m.id = ?3 AND m.type = 'assistant' AND ${completed}
-    AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = s.id)
+    AND NOT EXISTS (SELECT 1 FROM ${is.inbox})
     AND NOT EXISTS (SELECT 1 FROM session_message newer WHERE newer.session_id = s.id AND newer.seq > m.seq
       AND newer.type IN ('user', 'synthetic', 'location-switched', 'compaction'))
     AND (SELECT count(*) FROM session_message i WHERE i.session_id = s.id AND i.seq > m.seq AND i.type = 'idle') = ?5
@@ -121,8 +123,6 @@ export function confirmed(
   const call = { sessionID, messageID: tool.messageID, id: note.callID };
   if (isDeepStrictEqual(info, form(call, input, note.formID))) return { formID: note.formID, flags: input.flags };
 }
-
-const is = activity("s");
 
 const family = `
   WITH RECURSIVE tree(id) AS (

@@ -35,11 +35,25 @@ export const content = (message: string) => `(
     SELECT 1, key, value FROM json_each(${message}.data, '$.content') WHERE json_type(${message}.data, '$.content') = 'array'
   ) AS item)`;
 
+const notice = (attributes: string, body: string) =>
+  `'<background-result ${attributes}>\n${body}\n</background-result>'`;
+
+export const lost = (type: string, data: string) => `coalesce(${type} = 'synthetic'
+  AND ${data} ->> '$.metadata.state' = 'cancelled'
+  AND ${data} ->> '$.text' = CASE ${data} ->> '$.metadata.source'
+    WHEN 'shell' THEN printf(${notice('kind="shell" id="%s" state="cancelled" command="%s"', "Command cancelled because the server restarted")},
+      ${data} ->> '$.metadata.jobID', ${data} ->> '$.description')
+    WHEN 'codemode' THEN printf(${notice('kind="codemode" id="%s" state="cancelled"', "Interrupted by server restart.")},
+      ${data} ->> '$.metadata.jobID')
+    WHEN 'generate_image' THEN printf(${notice('kind="image" id="%s" state="cancelled"', "Image request for %s was cancelled because the server restarted.")},
+      ${data} ->> '$.metadata.jobID', ${data} ->> '$.metadata.path')
+  END, 0)`;
+
 export const activity = (session: string, schema = "main") => ({
   busy: `coalesce(${session}.time_busy, -1) > coalesce(${session}.time_idle, -1)`,
   suspended: `${session}.time_suspended IS NOT NULL`,
   compacting: `${session}.time_compacting IS NOT NULL`,
-  inbox: `${schema}.session_inbox WHERE session_id = ${session}.id`,
+  inbox: `${schema}.session_inbox WHERE session_id = ${session}.id AND (${session}.doorbell OR NOT ${lost("type", "payload")})`,
   jobs: `${schema}.job WHERE session_id = ${session}.id AND status = 'running'`,
 });
 

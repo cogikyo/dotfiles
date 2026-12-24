@@ -38,7 +38,8 @@ function database(dir: string) {
   const db = new Database(file, { create: true });
   db.run(`
     CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, path TEXT, metadata TEXT, time_busy INTEGER,
-      time_idle INTEGER, idle_outcome TEXT, time_suspended INTEGER, time_archived INTEGER, time_compacting INTEGER, revert TEXT);
+      time_idle INTEGER, idle_outcome TEXT, time_suspended INTEGER, time_archived INTEGER, time_compacting INTEGER, revert TEXT,
+      doorbell INTEGER DEFAULT 0);
     CREATE TABLE session_message (id TEXT, session_id TEXT, seq INTEGER, type TEXT, data TEXT);
     CREATE TABLE event_sequence (aggregate_id TEXT PRIMARY KEY, seq INTEGER);
     CREATE TRIGGER advance AFTER INSERT ON session_message BEGIN
@@ -46,7 +47,7 @@ function database(dir: string) {
         ON CONFLICT(aggregate_id) DO UPDATE SET seq = max(seq, excluded.seq);
     END;
     CREATE TABLE session_part (message_id TEXT, ordinal INTEGER, data TEXT, session_id TEXT, type TEXT);
-    CREATE TABLE session_inbox (session_id TEXT);
+    CREATE TABLE session_inbox (session_id TEXT, type TEXT, payload TEXT);
     CREATE TABLE job (session_id TEXT, status TEXT);
     INSERT INTO session_v2 (id, directory, time_busy, time_suspended) VALUES ('ses_owner', '/repo', 10, 10);
     INSERT INTO session_message VALUES ('msg_done', 'ses_owner', 1, 'assistant', '{}');
@@ -113,7 +114,7 @@ class Host {
       }),
     synthetic: (note: Note) =>
       Effect.sync(() => {
-        this.store.db.run("INSERT INTO session_inbox VALUES ('ses_owner')");
+        this.store.db.run("INSERT INTO session_inbox (session_id) VALUES ('ses_owner')");
         this.notes.push(note);
       }),
     form: {
@@ -540,7 +541,7 @@ for (const reason of ["evicted form", "changed original flags"]) {
 for (const [reason, sql] of Object.entries({
   compaction: "INSERT INTO session_message VALUES ('msg_compact', 'ses_owner', 6, 'compaction', '{}')",
   user: "INSERT INTO session_message VALUES ('msg_new', 'ses_owner', 6, 'user', '{}')",
-  inbox: "INSERT INTO session_inbox VALUES ('ses_owner')",
+  inbox: "INSERT INTO session_inbox (session_id) VALUES ('ses_owner')",
   "incomplete follow-up": "DELETE FROM session_part WHERE message_id = 'msg_followup'",
   "changed recommendation":
     "UPDATE session_part SET data = json_set(data, '$.state.input.recommend', 'keep') WHERE message_id = 'msg_followup'",
@@ -639,7 +640,7 @@ test("wrong agent or already closed cannot queue", async () => {
 
 for (const sql of [
   "INSERT INTO job VALUES ('ses_owner','running')",
-  "INSERT INTO session_inbox VALUES ('ses_owner')",
+  "INSERT INTO session_inbox (session_id) VALUES ('ses_owner')",
   "INSERT INTO session_v2 (id, parent_id, time_suspended) VALUES ('ses_lane','ses_owner',10)",
 ]) {
   test(`refuses to queue for active work: ${sql}`, async () => {

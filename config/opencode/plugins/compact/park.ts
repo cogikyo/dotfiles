@@ -1,9 +1,11 @@
 import type { Plugin } from "@opencode/plugin";
 import { opened } from "../mail/store.ts";
 import { parked, type Park } from "../sessions/park.ts";
+import { lost } from "../sessions/query.ts";
 import { eligible } from "../sessions/roles.ts";
 import { askedQuestion } from "./guard.ts";
 
+// Root inbox notices are delivered as steers before a queued compaction and would start a model turn.
 const ready = `
   WITH RECURSIVE tree(id) AS (
     SELECT ?1 UNION SELECT s.id FROM session_v2 s JOIN tree ON s.parent_id = tree.id
@@ -12,7 +14,8 @@ const ready = `
     AND NOT EXISTS (SELECT 1 FROM session_message WHERE id = ?2)
     AND NOT EXISTS (SELECT 1 FROM session_v2 WHERE id IN tree
       AND (time_suspended IS NOT NULL OR time_busy > coalesce(time_idle, -1)))
-    AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id IN tree)
+    AND NOT EXISTS (SELECT 1 FROM session_inbox i JOIN session_v2 s ON s.id = i.session_id
+      WHERE i.session_id IN tree AND (i.session_id = ?1 OR s.doorbell OR NOT ${lost("i.type", "i.payload")}))
     AND NOT EXISTS (SELECT 1 FROM job WHERE session_id IN tree)`;
 
 export async function checkpoint(ctx: Plugin.Context, file: string, sessionID: string, park: Park) {
