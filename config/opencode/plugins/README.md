@@ -2856,9 +2856,17 @@ To add a counter for another provider, return one from `counterFor` in `context/
 It is a standalone source module, not a plugin directory, so verify its load path when using an isolated launch environment.
 It has no tool, key, TUI slot, or state file.
 
-On Linux, `env.ts` also swaps the shell for the wrapper of the same name in `limit/`, `zsh` or `bash`, so each command runs in its own memory group outside the server's.
+On Linux, `env.ts` also swaps the shell for the wrapper of the same name in `limit/`, `zsh` or `bash`, so each command from the shell tool runs in its own memory group outside the server's.
 Commands for another machine arrive without a `PATH` and keep their shell.
 [`agy`](#agy) runs commands with the `bash` it finds on `PATH`, so `agy/session.ts` puts `limit/` first there, and the wrapper takes it off again before the command starts.
+
+Programs the server starts itself stay in its group, without these limits:
+
+- scheduled shell commands, because OpenCode puts the original shell back after the hook
+- shell snippets in slash commands
+- formatters and worktree startup commands
+- MCP servers
+- the sessions tool's SQL worker
 
 `limit/zsh` holds the numbers: 8 GB for one command, 24 GB for all commands together, and a CPU weight of 20 for them all against 100 for a kitty tab.
 The weight only matters when the processor is full.
@@ -2866,9 +2874,12 @@ The first command starts the `opencode-commands` user unit, and every command ge
 A new limit for one command applies to the next command.
 For the other two, also run `systemctl --user set-property --runtime opencode-commands MemoryMax=… CPUWeight=…`, because the unit is already running.
 
-- When a limit kills a process, the rest of the command keeps going, and `limit/report` ends its output with a line that names the limit.
+- A limit kills one process, and the rest of the command keeps going.
+  - When the command ends, `limit/report` adds a line to its output that names the limit.
+  - A background process killed after that gets no line.
 - When the group can't be set up, the command runs without a limit and its output says so.
   - If the user manager hangs before the unit exists, each command first waits up to 10 seconds.
 - Anything a command starts through `systemd-run` or as a browser scope leaves the group, so these limits don't cover it.
   - Use `systemd-run --user --scope --collect -p MemoryMax=…` for a job that needs more, such as loading a large model.
-- Files left in `/tmp` count toward the 24 GB until deleted, because they live in memory; `/tmp/opencode` is on disk.
+- Files that commands leave in `/tmp` or `/dev/shm` live in memory and count toward the 24 GB until deleted.
+  - `/tmp/opencode` is on disk, so only its cache counts, and the kernel drops that when it needs room.

@@ -1,10 +1,9 @@
-#!/bin/bash
+#!/bin/bash -p
 
 pid=$1 group=$2 limit=$3 total=$4
 root=${group%/*}
 
 cd /
-echo 0 >"$root/keeper/cgroup.procs"
 waitpid --exited "$pid"
 
 declare -A events
@@ -19,6 +18,7 @@ if ((events[oom_kill])); then
 fi >&2
 exec <&- >&- 2>&-
 
+echo 0 >"$root/keeper/cgroup.procs"
 ended=("$group")
 for other in "$root"/*-*; do
   ((EPOCHSECONDS - ${other##*-} > 60)) && ended+=("$other")
