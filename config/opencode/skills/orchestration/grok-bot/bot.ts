@@ -135,7 +135,7 @@ const chat = (since) => {
     requestId: e.requestId,
     timestampMs: e.timestampMs,
   }));
-  return { planeKey: p.planeKey, loadState: p.loadState, busy: p.isGenerating || p.trailingRow != null, entries };
+  return { planeKey: p.planeKey, loadState: p.loadState, busy: p.isGenerating, entries };
 };
 `;
 
