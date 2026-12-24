@@ -13,6 +13,11 @@ At startup, `index.ts` detects the CLI version with `claude --version` unless `A
 Detection failure logs a warning and keeps the vendored `ccVersion` default.
 `claude-auth/` holds request transforms, signing, beta rules, and model configuration from upstream 2.2.1.
 Keep vendored files byte-identical when updating them, and put local policy in the wrapper modules.
+`transforms.js` is the exception, so carry its local changes over when updating:
+
+- `transformResponseStream` sends all complete events in one chunk, because one chunk per event slows Claude when the server is busy.
+- It also passes a cancelled response on to the upstream request.
+- The system text move keeps its cache breakpoint.
 
 `credentials.ts` reads `.credentials.json` from the fixed account directory and refreshes expired or rejected tokens.
 It locks refresh per account, re-reads disk under the lock, and adopts a token refreshed by another process before exchanging the old one.

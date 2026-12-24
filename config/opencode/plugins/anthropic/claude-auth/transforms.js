@@ -459,11 +459,12 @@ export function transformResponseStream(response) {
     const stream = new ReadableStream({
         async pull(controller) {
             for (;;) {
-                const boundary = buffer.indexOf("\n\n");
+                // OpenCode reads one chunk per event-loop turn, so send every complete event at once.
+                const boundary = buffer.lastIndexOf("\n\n");
                 if (boundary !== -1) {
-                    const completeEvent = buffer.slice(0, boundary + 2);
+                    const completeEvents = buffer.slice(0, boundary + 2);
                     buffer = buffer.slice(boundary + 2);
-                    controller.enqueue(encoder.encode(stripToolPrefix(completeEvent)));
+                    controller.enqueue(encoder.encode(stripToolPrefix(completeEvents)));
                     return;
                 }
                 const { done, value } = await reader.read();
