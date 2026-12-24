@@ -2250,6 +2250,7 @@ While running, the fire glyph fades between the gauge color and up to 35% red ov
 V2 has no slot on the prompt's model row, so the bar is absolutely positioned two rows up into the prompt box; a prompt layout change upstream can misplace it.
 It replaces the built-in prompt footer, disabled in `cli.json`, with running subagent and shell counts and context size, without session cost.
 The size shows tokens and their share of the session's scale, such as `311.1K (78%)` for a root, or tokens alone when a lane's model limits are unknown.
+Click it to open the [context breakdown](#context-breakdown).
 The sidebar footer shows the OpenCode version and [instruction shortcuts](#markdown-context).
 A linked worktree shows its main repository path and a worktree glyph in place of the branch glyph.
 While the session runs, `statusline/working.tsx` widens the prompt's left border to a half cell and pulses it in a brightened agent color.
@@ -2748,6 +2749,57 @@ Click the project name to edit its `AGENTS.md` when present, or hover over a cli
 The library icon shows when the file exists on disk; it turns blue when `experimental.session.contextUsage` also lists the path in the initial system instructions after a measured reply, and stays muted otherwise.
 That index may reconstruct instructions from disk, so blue is not proof of delivery.
 The plugin does not change loaded context and has no tool, key, or state file.
+
+### Context breakdown
+
+The status line's total dispatches `context.breakdown`, and `context/view.tsx` shows what fills the window.
+Groups open on a click, or with the arrow keys and Enter.
+Opening the view never sends a prompt or changes the session.
+
+For a session on a Claude account, `context/count.ts` sizes the text with Anthropic's `count_tokens`, which Anthropic calls an estimate.
+Each request adds one more group to the last, so the groups sum to one full count.
+A group's rows are counted the same way when it first opens.
+Results are cached by content until the TUI exits, and nothing is counted before a click.
+Closing the view or leaving the session stops its Claude requests, but OpenCode may still finish reading the history and prompt.
+
+Requests go only to `api.anthropic.com`, signed with the account that made the latest reply.
+After a switch, the new account signs nothing until it has replied, because its first request already carries the whole conversation.
+The counter reads that account's current access token and never refreshes or writes one.
+It refuses to read a login where `OPENCODE_SESSION_ID` is set, as the [Anthropic plugin](anthropic/README.md#verification) does.
+
+Another provider's conversation must never reach Claude, so the view checks these before it sends anything:
+
+- The latest reply must be from a Claude account.
+- That reply must be in the history OpenCode returns, which a staged undo across a compaction breaks.
+- The prompt OpenCode returns must be for that same account, and the session must still be on a Claude model, because GPT models get different tools.
+
+If a check fails, the view shows only the fields the provider reported for that reply.
+Sessions on other providers show the same fields, and a zero field is hidden because it can mean "not reported".
+A missing or expired login, a refused request, no network or no live prompt adds a short state above those fields and hides every count.
+Only another click tries again.
+
+`context/breakdown.ts` assembles the text from these sources:
+
+- `experimental.session.contextUsage` gives the system text and tool definitions, but only its text is used, never its token estimates.
+  - Only a `live` prompt counts, because an `estimated` one has no tools.
+  - `mail` is dropped for child sessions, because the [mail plugin](#mail) removes it after that call reads the tools.
+- The model rules, role file and `subagent` roster are rebuilt here, because they join the request after that call reads it.
+- Conversation is the counted opening message or checkpoint, plus the growth between the totals Claude reported for each turn.
+  - A turn's row is that net change, so it has a sign and turns negative when Anthropic clears old tool results.
+
+**`≈`** marks what the view rebuilds from the current files: every tool, the agent prompt, the model rules, the role file, and the Tools and Instructions groups.
+Claude may have received something else, because [Anthropic](#anthropic) keeps sending the old text while its cache is warm, other plugins edit tool descriptions, and a role can be assigned after the last reply.
+
+`AGENTS.md`, skills, the Code Mode catalog, the environment and the date are unmarked, because OpenCode normally stores the text it sent.
+In two cases it returns newer text instead, and the view can't tell:
+
+- An undo across a compaction was committed.
+- The session was forked from before its parent's last compaction.
+
+**Difference** is the status line's total minus every other row, and it can be negative.
+It holds the counter's own error and text the view can't see, such as one-line notes and tool descriptions changed by other plugins, attachments and tool changes since the first request.
+
+To add a counter for another provider, return one from `counterFor` in `context/count.ts`.
 
 ## Shell environment
 

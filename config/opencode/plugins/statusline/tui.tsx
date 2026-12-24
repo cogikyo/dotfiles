@@ -331,7 +331,6 @@ function gauge(value: number, now: number, lit: number, running: boolean) {
 }
 
 function Usage(props: { context: Context; sessionID?: string; mode: "normal" | "shell"; details: boolean }) {
-  const [hovered, setHovered] = createSignal(false);
   const theme = () => props.context.theme.text;
   const live = createMemo(() => {
     const id = props.sessionID;
@@ -360,22 +359,33 @@ function Usage(props: { context: Context; sessionID?: string; mode: "normal" | "
     >
       <box flexDirection="row" flexShrink={0}>
         <Show when={live()}>
-          <text
-            fg={hovered() ? theme().base : theme().muted}
-            wrapMode="none"
-            onMouseOver={() => setHovered(true)}
-            onMouseOut={() => setHovered(false)}
-            onMouseUp={() => props.context.keymap.dispatch("session.child.first")}
-          >
-            {`${props.context.keymap.shortcuts("session.child.first")[0] ?? ""} ${live()}`.trim()}
-          </text>
+          <Command
+            context={props.context}
+            id="session.child.first"
+            label={`${props.context.keymap.shortcuts("session.child.first")[0] ?? ""} ${live()}`.trim()}
+          />
         </Show>
-        <text fg={theme().muted} wrapMode="none">
-          <Show when={live() && props.details && size()}>{" · "}</Show>
-          <Show when={props.details}>{size()}</Show>
-        </text>
+        <Show when={props.details && size()}>
+          <text fg={theme().muted}>{live() ? " · " : ""}</text>
+          <Command context={props.context} id="context.breakdown" label={size()} />
+        </Show>
       </box>
     </Show>
+  );
+}
+
+function Command(props: { context: Context; id: string; label: string }) {
+  const [hovered, setHovered] = createSignal(false);
+  return (
+    <text
+      fg={hovered() ? props.context.theme.text.base : props.context.theme.text.muted}
+      wrapMode="none"
+      onMouseOver={() => setHovered(true)}
+      onMouseOut={() => setHovered(false)}
+      onMouseUp={() => props.context.keymap.dispatch(props.id)}
+    >
+      {props.label}
+    </text>
   );
 }
 

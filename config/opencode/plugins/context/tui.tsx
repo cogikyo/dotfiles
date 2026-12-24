@@ -22,6 +22,7 @@ import {
   label,
   preview,
 } from "./source.ts";
+import { openBreakdown } from "./view.tsx";
 
 type Context = Plugin.Context;
 type Session = NonNullable<ReturnType<Context["data"]["session"]["get"]>>;
@@ -91,6 +92,10 @@ export default Plugin.define({
       after: "sidebar.content",
       render: (input) => <Sidebar context={context} sessionID={input.sessionID} prompts={prompts} />,
     });
+    context.keymap.layer(() => ({
+      mode: "global",
+      commands: [{ id: "context.breakdown", title: "Context breakdown", run: () => openBreakdown(context) }],
+    }));
   },
 });
 

@@ -112,11 +112,15 @@ const Usage = Schema.Struct({
   prompt: Schema.Struct({ system: Schema.Array(Schema.Struct({ source: Schema.String, label: Schema.String })) }),
 });
 
+export async function contextUsage(context: Plugin.Context, sessionID: string, includeText = false): Promise<unknown> {
+  const api = context.client.experimental.session;
+  if (!("contextUsage" in api) || typeof api.contextUsage !== "function") return undefined;
+  return api.contextUsage({ sessionID, topItems: 1, includeText });
+}
+
 export async function indexed(context: Plugin.Context, sessionID: string, file: string) {
   try {
-    const api = context.client.experimental.session;
-    if (!("contextUsage" in api) || typeof api.contextUsage !== "function") return false;
-    const usage: unknown = await api.contextUsage({ sessionID, topItems: 1 });
+    const usage = await contextUsage(context, sessionID);
     if (!Schema.is(Usage)(usage) || !usage.window.measured) return false;
     return usage.prompt.system.some(
       (part) =>
