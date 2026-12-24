@@ -109,10 +109,19 @@ const queries: Record<Exclude<Query["query"], "idle">, Reader> = {
            AND m.type = 'assistant'
            AND json_extract(c.value, '$.type') = 'tool'
            AND (?2 IS NULL OR json_extract(c.value, '$.name') = ?2)
+           AND (?3 IS NULL OR created >= ?3)
+           AND (?4 IS NULL OR created <= ?4)
          ORDER BY m.seq, c.key
-         LIMIT ?3 OFFSET ?4`,
+         LIMIT ?5 OFFSET ?6`,
       )
-      .all(required(args.session, "session"), args.tool ?? null, args.limit, args.offset ?? 0),
+      .all(
+        required(args.session, "session"),
+        args.tool ?? null,
+        time(args.since, "since"),
+        time(args.until, "until"),
+        args.limit,
+        args.offset ?? 0,
+      ),
   part: (db, args) => {
     const address = required(args.part, "part");
     const [id, index] = address.split("#");
@@ -179,8 +188,10 @@ function excerpts(db: Database, args: Query) {
        WHERE length(text) > 0
          AND (?3 IS NULL OR role = ?3)
          AND (?5 IS NULL OR instr(lower(text), lower(?5)) > 0)
+         AND (?6 IS NULL OR created >= ?6)
+         AND (?7 IS NULL OR created <= ?7)
        ORDER BY seq, position
-       LIMIT ?6 OFFSET ?7`,
+       LIMIT ?8 OFFSET ?9`,
     )
     .all(
       required(args.session, "session"),
@@ -188,6 +199,8 @@ function excerpts(db: Database, args: Query) {
       args.role ?? null,
       args.synthetic ? 1 : 0,
       args.match ?? null,
+      time(args.since, "since"),
+      time(args.until, "until"),
       args.limit,
       args.offset ?? 0,
     );

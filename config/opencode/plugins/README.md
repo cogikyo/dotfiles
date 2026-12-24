@@ -1471,6 +1471,7 @@ Scope edits leave the model alone, and later model or effort changes from Ctrl+M
 Agents denied `execute`, such as `verify/browser`, get the direct `opencode_sessions` tool with rendered text instead.
 The Code Mode catalog lists only the tools main sessions use often with their signatures; `sessions/server.ts` also unpins the host's image, video, worktree and session-move tools, and agents find the rest with `search`.
 Queries default to 12 rows for `list` and 20 otherwise, accept `limit` up to 1000, and keep a 30-second subprocess deadline.
+`since` and `until` bound `list` by update time, and `text`, `reasoning` and `tools` by creation time.
 Code Mode strings stop at 50,000 characters with `…`; `text` and `part` rows include `length`, and `part` pages output with `from`.
 The direct tool keeps 800-character excerpts.
 Host-visible tool output stops at 2,000 lines or 50 KiB; return counts, IDs, and short excerpts rather than raw rows from scripts.

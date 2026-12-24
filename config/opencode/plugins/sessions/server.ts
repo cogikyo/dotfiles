@@ -95,7 +95,7 @@ const Input = Schema.Struct({
   agent: text("list: exact session agent, such as `collab`; sessions left on the default agent store none."),
   parent: text("list: children of this session ID."),
   nested: flag("list: include child sessions at every level."),
-  since: text("list: earliest time_updated, ISO 8601."),
+  since: text("list: earliest time_updated; text, reasoning, tools: earliest created. ISO 8601."),
   until: text("list: latest time_updated, ISO 8601."),
   role: Schema.optional(
     Schema.Literals(["user", "assistant"]).annotate({ description: "text, reasoning: message role." }),
