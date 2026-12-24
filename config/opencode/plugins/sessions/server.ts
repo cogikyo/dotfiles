@@ -96,7 +96,7 @@ const Input = Schema.Struct({
   parent: text("list: children of this session ID."),
   nested: flag("list: include child sessions at every level."),
   since: text("list: earliest time_updated; text, reasoning, tools: earliest created. ISO 8601."),
-  until: text("list: latest time_updated, ISO 8601."),
+  until: text("list: latest time_updated; text, reasoning, tools: latest created. ISO 8601."),
   role: Schema.optional(
     Schema.Literals(["user", "assistant"]).annotate({ description: "text, reasoning: message role." }),
   ),
