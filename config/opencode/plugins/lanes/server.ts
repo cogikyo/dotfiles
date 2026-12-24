@@ -6,7 +6,7 @@ import type { Session } from "@opencode/schema/session";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Effect, Option, Schema, Stream } from "effect";
-import { deciding } from "../mail/admission.ts";
+import { reserve } from "../mail/admission.ts";
 import { held, located, opened } from "../mail/store.ts";
 import { barred } from "../sessions/hold.ts";
 import type { Child } from "../workflow/progress.ts";
@@ -545,16 +545,22 @@ export default Plugin.define({
         const { brief, n } = opened(file, (db) =>
           db.query<{ brief: number; n: number }, [string]>(refills).get(childID),
         ) ?? { brief: 0, n: 0 };
-        if (n < 2 || deciding(file, child.parentID)) return;
+        if (n < 2) return;
+        const { parentID } = child;
         const name = laneOf(child) ?? child.title;
-        yield* ctx.session.synthetic({
+        const notice = {
           // One ID per brief, so the host keeps only the first notice.
           id: SessionMessage.ID.make(`msg_loop_${childID.slice(4)}_${brief}`),
-          sessionID: child.parentID,
+          sessionID: parentID,
           description: `${name} may be looping`,
           text: `${name} (${child.agent}, ${childID}) has filled its context twice on one brief without reporting, so it may be looping. Read its last steps, and if it is, steer it to report what it has. Don't hold other lanes' proven findings for it.`,
           metadata: { source: "lanes", state: "looping", childID },
-        });
+        };
+        yield* Effect.acquireUseRelease(
+          Effect.sync(() => reserve(file, parentID)),
+          (release) => (release ? ctx.session.synthetic(notice).pipe(Effect.asVoid) : Effect.void),
+          (release) => Effect.sync(() => release?.()),
+        );
       });
 
       const watched = [
@@ -568,7 +574,7 @@ export default Plugin.define({
         Stream.runForEach((event) =>
           Effect.gen(function* () {
             if (event.type === "session.compaction.ended") {
-              if (event.location?.directory === ctx.location.directory)
+              if (event.data.reason === "auto" && event.location?.directory === ctx.location.directory)
                 yield* looping(event.data.sessionID).pipe(Effect.catchCause(Effect.logError));
               return;
             }
