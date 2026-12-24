@@ -32,12 +32,16 @@ db.run(
   "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, fork_session_id TEXT, title TEXT, metadata TEXT, time_archived INTEGER)",
 );
 const was = process.env.OPENCODE_DB;
+const state = process.env.XDG_STATE_HOME;
 beforeAll(() => {
   process.env.OPENCODE_DB = file;
+  process.env.XDG_STATE_HOME = dir;
 });
 afterAll(() => {
   if (was === undefined) delete process.env.OPENCODE_DB;
   else process.env.OPENCODE_DB = was;
+  if (state === undefined) delete process.env.XDG_STATE_HOME;
+  else process.env.XDG_STATE_HOME = state;
   db.close();
   rmSync(dir, { recursive: true });
 });

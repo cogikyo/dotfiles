@@ -31,10 +31,13 @@ const cap = (id: string) =>
 let dir: string;
 let db: Database;
 let cache: string | undefined;
+let state: string | undefined;
 beforeEach(async () => {
   cache = process.env.XDG_CACHE_HOME;
+  state = process.env.XDG_STATE_HOME;
   dir = mkdtempSync("/tmp/opencode/child-fallback-");
   process.env.XDG_CACHE_HOME = dir;
+  process.env.XDG_STATE_HOME = dir;
   await writeProviderCache("openai", {
     account: dir,
     fetchedAt: Date.now(),
@@ -54,6 +57,8 @@ afterEach(() => {
   db.close();
   if (cache === undefined) delete process.env.XDG_CACHE_HOME;
   else process.env.XDG_CACHE_HOME = cache;
+  if (state === undefined) delete process.env.XDG_STATE_HOME;
+  else process.env.XDG_STATE_HOME = state;
   rmSync(dir, { recursive: true, force: true });
 });
 
