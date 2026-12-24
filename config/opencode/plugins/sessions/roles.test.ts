@@ -91,8 +91,8 @@ async function harness(...others: Session[]) {
       hook: async () => {},
     },
     tool: {
-      transform: async (fn: (editor: { add: (def: Tool) => void }) => void) =>
-        fn({ add: (def) => tools.set(def.name, def) }),
+      transform: async (fn: (editor: { add: (def: Tool) => void; update: () => void }) => void) =>
+        fn({ add: (def) => tools.set(def.name, def), update: () => {} }),
     },
     event: { async *subscribe() {} },
   };

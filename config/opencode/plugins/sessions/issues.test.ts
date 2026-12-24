@@ -77,8 +77,8 @@ async function setup(afterWrite?: (past: Session) => void) {
     },
     event: { subscribe: async function* () {} },
     tool: {
-      transform: async (fn: (editor: { add: (tool: Tool) => void }) => void) =>
-        fn({ add: (tool) => tools.set(tool.name, tool) }),
+      transform: async (fn: (editor: { add: (tool: Tool) => void; update: () => void }) => void) =>
+        fn({ add: (tool) => tools.set(tool.name, tool), update: () => {} }),
     },
   };
   const previous = process.env.OPENCODE_DB;

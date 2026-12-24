@@ -188,8 +188,8 @@ async function load(world: ReturnType<typeof fixture>) {
       },
     },
     tool: {
-      transform: async (fn: (editor: { add: (def: Tool) => void }) => void) =>
-        fn({ add: (def) => tools.set(def.name, def) }),
+      transform: async (fn: (editor: { add: (def: Tool) => void; update: () => void }) => void) =>
+        fn({ add: (def) => tools.set(def.name, def), update: () => {} }),
     },
     event: {
       async *subscribe({ signal, types }: { signal: AbortSignal; types: string[] }) {

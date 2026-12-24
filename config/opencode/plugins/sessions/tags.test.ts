@@ -53,11 +53,12 @@ async function setupTagTool(initial: MockSession[]) {
     },
     event: { subscribe: async function* () {} },
     tool: {
-      transform: async (fn: (editor: { add: (def: ToolDef) => void }) => void) => {
+      transform: async (fn: (editor: { add: (def: ToolDef) => void; update: () => void }) => void) => {
         fn({
           add(def) {
             if (def.name === "session_tag") registered = def;
           },
+          update() {},
         });
       },
     },

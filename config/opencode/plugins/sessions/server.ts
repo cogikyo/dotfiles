@@ -505,7 +505,11 @@ export default Plugin.define({
     await ctx.tool.transform((editor) => {
       for (const id of unpinned)
         editor.update(id, (tool) => {
-          tool.options = { ...tool.options, codemode: true };
+          tool.options = {
+            ...tool.options,
+            codemode: Object.assign({}, tool.options?.codemode, { pinned: false }),
+            pinned: undefined,
+          };
         });
       editor.add({
         name: "sessions",
