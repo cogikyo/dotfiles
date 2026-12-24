@@ -1619,11 +1619,12 @@ The CLI includes cache reads and writes in input and reasoning in output, so the
 
 The run then updates OpenCode steps and answers from one read-only snapshot of the session store:
 
-- **Changed sessions** are those whose event `seq` or `time_updated` moved.
-  - Their steps are compared by ID and `time_updated`, and a root's first tool times are read again.
+- **Changed sessions** are those whose event `seq` or `time_updated` moved, ordered by their last saved `time_updated`.
+  - If a session has stored steps and its last check finished, only steps past its saved `seq` are read.
+  - It gets a full comparison by ID, row position and `time_updated` otherwise, or when `seq` is missing or went backwards, or an active step is gone.
 - **Vanished sessions** keep their rows, marked `deleted`.
 - **Unfinished steps** are read again on every run.
-- **Every session** is compared again once a day, a couple of thousand steps per run.
+- **Every session** comes due for a full comparison after a day, a couple of thousand steps per run, and starts only with at least half the 4-second budget left.
   - Sessions still due when a run stops wait for the next one, and the run still answers.
 
 Forks and prices are worked out when the table is read, so a price change also applies to old steps.

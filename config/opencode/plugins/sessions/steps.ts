@@ -46,7 +46,7 @@ export type Row = Tokens & {
   recovered_cache_read: number;
 };
 
-type Listed = { id: string; position: number; updated: number; tool: number | null };
+type Listed = { id: string; position: number; updated: number };
 type Counts = { input?: unknown; output?: unknown; reasoning?: unknown; cache?: { read?: unknown; write?: unknown } };
 type Data = {
   model?: { providerID?: unknown; id?: unknown };
@@ -163,10 +163,8 @@ const links = `
     time_archived AS archived, iif(json_valid(metadata), json_extract(metadata, '$.closed'), NULL) AS closed, seq
   FROM session_v2 LEFT JOIN event_sequence ON aggregate_id = id`;
 
-const listed = (where: string) => `
-  SELECT rowid AS position, id, time_updated AS updated,
-    iif(?2, (SELECT min(time_created) FROM session_part WHERE message_id = m.id AND type = 'tool'), NULL) AS tool
-  FROM session_message AS m WHERE ${where} AND type = 'assistant'`;
+const listed = (where: string) =>
+  `SELECT rowid AS position, id, time_updated AS updated FROM session_message WHERE ${where} AND type = 'assistant'`;
 
 const valid = Schema.is(ProviderID);
 
@@ -248,19 +246,25 @@ function connect(file: string) {
 }
 
 function reader({ source, table, deadline }: Run, { put, revert }: Changes) {
-  const message = source.query<{ created: number; data: string }, [number]>(
-    "SELECT time_created AS created, data FROM session_message WHERE rowid = ?1",
+  const message = source.query<{ created: number; data: string; tool: unknown }, [number, boolean]>(
+    `SELECT time_created AS created, data,
+       iif(?2, (SELECT min(time_created) FROM session_part WHERE message_id = m.id AND type = 'tool'), NULL) AS tool
+     FROM session_message AS m WHERE rowid = ?1`,
   );
-  const byID = source.query<Listed, [string, boolean, string]>(listed("id = ?1 AND session_id = ?3"));
-  const bySession = source.query<Listed, [string, boolean]>(listed("session_id = ?1"));
+  const byID = source.query<Listed, [string, string]>(listed("id = ?1 AND session_id = ?2"));
+  const since = source.query<Listed, [string, number]>(listed("session_id = ?1 AND seq > ?2"));
+  const bySession = source.query<Listed, [string]>(listed("session_id = ?1"));
+  const ids = source.query<{ id: string }, [string]>("SELECT id FROM session_message WHERE session_id = ?1");
   const known = table.query<Listed, [string]>(
-    "SELECT id, position, updated, tool FROM steps WHERE source = 'opencode' AND session = ?1 AND removed IS NULL",
+    "SELECT id, position, updated FROM steps WHERE source = 'opencode' AND session = ?1 AND removed IS NULL",
   );
-  function read(session: string, step: Listed) {
-    const { created, data } = message.get(step.position)!;
+  const held = table.query<{ id: string }, [string]>("SELECT id FROM steps WHERE session = ?1");
+  const active = table.query("SELECT 1 FROM steps WHERE id = ?1 AND source = 'opencode' AND removed IS NULL");
+  function read(session: string, step: Listed, root: boolean) {
+    const { created, data, tool: raw } = message.get(step.position, root)!;
     const parsed = parse(data);
     if (parsed && created > 0 && whole(created) !== null) {
-      const tool = step.tool === null ? null : (whole(step.tool) ?? -1);
+      const tool = raw === null ? null : (whole(raw) ?? -1);
       return put({ ...step, ...parsed, source: "opencode", session, created, tool });
     }
     revert(step.id);
@@ -268,20 +272,35 @@ function reader({ source, table, deadline }: Run, { put, revert }: Changes) {
   }
   return {
     refresh: (session: string, id: string, root: boolean) => {
-      const step = byID.get(id, root, session);
-      if (step) read(session, step);
+      const step = byID.get(id, session);
+      if (step) read(session, step, root);
       else revert(id);
+    },
+    intact: (session: string) => {
+      const rows = held.all(session);
+      if (!rows.length) return false;
+      const live = new Set(ids.all(session).map(({ id }) => id));
+      return rows.every(({ id }) => live.has(id) || !active.get(id));
+    },
+    catchup: (session: string, root: boolean, after: number) => {
+      const steps = since.all(session, after);
+      let progress = false;
+      for (const step of steps) {
+        if (progress && performance.now() > deadline) return;
+        progress = read(session, step, root) || progress;
+      }
+      return steps.length;
     },
     compare: (session: string, root: boolean) => {
       const old = new Map(known.all(session).map((step) => [step.id, step]));
-      const steps = bySession.all(session, root);
+      const steps = bySession.all(session);
       let progress = false;
       for (const step of steps) {
         const had = old.get(step.id);
         old.delete(step.id);
-        if (had?.updated === step.updated && had.position === step.position && had.tool === step.tool) continue;
+        if (had?.updated === step.updated && had.position === step.position) continue;
         if (progress && performance.now() > deadline) return;
-        progress = read(session, step) || progress;
+        progress = read(session, step, root) || progress;
       }
       for (const id of old.keys()) revert(id);
       return steps.length;
@@ -294,7 +313,7 @@ type Run = { source: Database; table: Database; live: Live[]; now: number; deadl
 function update(run: Run, book: Changes) {
   const { table, live, now, deadline } = run;
   const { sessions, vanished } = book;
-  const { refresh, compare } = reader(run, book);
+  const { refresh, intact, catchup, compare } = reader(run, book);
   const expired = () => performance.now() > deadline;
   const roots = new Map(live.map(({ id, parent }) => [id, parent === null]));
 
@@ -309,14 +328,20 @@ function update(run: Run, book: Changes) {
     return steps.length;
   }
 
-  function check({ id, seq, updated }: Live) {
-    const steps = compare(id, roots.get(id)!);
-    book.save(Object.assign(sessions.get(id)!, { seq: steps === undefined ? unfinished : seq, updated, checked: now }));
+  function check({ id, seq, updated }: Live, force = false) {
+    const seen = sessions.get(id)!;
+    const after = seen.seq;
+    const full = force || after === null || after < 0 || seq === null || seq < after || !intact(id);
+    const steps = full ? compare(id, roots.get(id)!) : catchup(id, roots.get(id)!, after);
+    seen.seq = steps === undefined ? unfinished : seq;
+    seen.updated = updated;
+    if (full || steps === undefined) seen.checked = now;
+    book.save(seen);
     return steps;
   }
 
   const checked = ({ id }: Live) => sessions.get(id)!.checked;
-  const waiting = live.toSorted((a, b) => checked(a) - checked(b));
+  const saved = ({ id }: Live) => sessions.get(id)!.updated;
 
   function daily() {
     for (let room = backlog; room > 0 && !expired(); room -= chunk) if (book.backfill(chunk) < chunk) break;
@@ -326,9 +351,10 @@ function update(run: Run, book: Changes) {
       if (!steps) break;
       room -= steps;
     }
-    for (const session of waiting.filter((entry) => now - checked(entry) > day)) {
-      if (room <= 0 || expired()) break;
-      const steps = check(session);
+    const due = live.filter((entry) => now - checked(entry) > day).toSorted((a, b) => checked(a) - checked(b));
+    for (const session of due) {
+      if (room <= 0 || deadline - performance.now() < budget / 2) break;
+      const steps = check(session, true);
       if (steps === undefined) return 1;
       room -= steps;
     }
@@ -340,10 +366,12 @@ function update(run: Run, book: Changes) {
     if (expired()) break;
   }
   reread("completed IS NULL", -1);
-  const changed = waiting.filter(({ id, seq, updated }) => {
-    const seen = sessions.get(id)!;
-    return seen.seq !== seq || seen.updated !== updated;
-  });
+  const changed = live
+    .filter(({ id, seq, updated }) => {
+      const seen = sessions.get(id)!;
+      return seen.seq !== seq || seen.updated !== updated;
+    })
+    .toSorted((a, b) => saved(a) - saved(b));
   let left = changed.length;
   for (const session of changed) {
     if (check(session) !== undefined) left--;
