@@ -41,7 +41,7 @@ import {
   unchanged,
 } from "./roles.ts";
 import { api, limits, type Change, type Limit, type Saved } from "./rpc.ts";
-import { requests } from "./request.ts";
+import { missing, requests } from "./request.ts";
 import { readProviderStats } from "./stats.ts";
 import { opening, stops } from "./stops.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
@@ -277,6 +277,18 @@ function proposal({ sessionID, role, term, scope }: typeof RoleInput.Type) {
   return propose(sessionID, choice, scope);
 }
 
+const orderCap = 40;
+
+const OrderInput = Schema.Struct({
+  sessions: Schema.Array(RootID)
+    .check(Schema.isMaxLength(orderCap))
+    .annotate({
+      description: `Session IDs, most important first, at most ${orderCap}; [] clears.`,
+    }),
+});
+
+const OrderOutput = Schema.Struct({ sessions: Schema.Array(Schema.String) });
+
 const ParkInput = Schema.Struct({
   ask: Schema.optional(
     Schema.Literal(true).annotate({
@@ -394,6 +406,11 @@ export default Plugin.define({
     const unparks = releases(ctx, store, parking, fail);
     const posted = notices(ctx.storage, fail, parkNotice);
     const controller = new AbortController();
+    const load = (sessionID: string) =>
+      ctx.session.get({ sessionID }).catch((error: unknown) => {
+        if (missing(error)) return undefined;
+        throw error;
+      });
     const followable = async (under: string, caller: string) => {
       const above = under === caller ? undefined : await ctx.session.get({ sessionID: under });
       if (above?.parentID) throw new Error(`session_role: ${under} is a child session; follow a top-level one`);
@@ -408,7 +425,7 @@ export default Plugin.define({
       const { sessionID, current, next } = change;
       const session = await ctx.session.get({ sessionID });
       if (!eligible(session) || !unchanged(session, change)) return "stale";
-      const { sessionRole, ...metadata } = session.metadata ?? {};
+      const { sessionRole, sessionOrder, ...metadata } = session.metadata ?? {};
       if (under) metadata.origin = under;
       const write = async (title?: string) => {
         if (under) return ctx.rpc(focus).follow({ sessionID, under, ...(title !== undefined && { title }), metadata });
@@ -427,6 +444,8 @@ export default Plugin.define({
         const keep = name.matches || linking(change, under);
         if (linked && keep && sameRole(current, next)) return "saved";
         metadata.sessionRole = next;
+        if (sessionOrder !== undefined && current?.role === "coordinator" && next.role === "coordinator")
+          metadata.sessionOrder = sessionOrder;
         const assigned = { ...session, metadata };
         const changed = newRole(assigned, current);
         if (changed) delete metadata.roleModel;
@@ -614,6 +633,35 @@ export default Plugin.define({
             content: `Set session ${sessionID} to ${roles[kind(next)].label} (${next.scope}); ${renamed ? "renamed to" : "kept title"}: ${shown}${park ? `. ${park}` : ""}`,
           };
         },
+      });
+      editor.add({
+        name: "session_order",
+        description: "PMs only: save the order of your sessions for Lab, replacing the last one.",
+        input: OrderInput,
+        output: OrderOutput,
+        options: { namespace: "opencode", codemode: true, pinned: true },
+        execute: ({ sessions }, context) =>
+          serial(context.sessionID, async () => {
+            const caller = await ctx.session.get({ sessionID: context.sessionID });
+            if (("automation" in context && context.automation) || active(caller)?.role !== "coordinator")
+              throw new Error("session_order: only a top-level PM session can save an order");
+            const repeated = sessions.filter((id, at) => sessions.indexOf(id) !== at);
+            if (repeated.length) throw new Error(`session_order: listed twice: ${[...new Set(repeated)].join(", ")}`);
+            if (sessions.includes(caller.id)) throw new Error(`session_order: leave out this session, ${caller.id}`);
+            const found = await Promise.all(sessions.map(load));
+            const bad = sessions.filter((_, at) => {
+              const session = found[at];
+              return !session || !eligible(session) || tag(session.title)?.flags.includes("refusals");
+            });
+            if (bad.length) throw new Error(`session_order: not open top-level sessions: ${bad.join(", ")}`);
+            const { sessionOrder, ...metadata } = caller.metadata ?? {};
+            if (sessions.length) metadata.sessionOrder = [...sessions];
+            await ctx.session.update({ sessionID: caller.id, metadata });
+            return {
+              output: { sessions },
+              content: sessions.length ? `Saved the order of ${sessions.length} sessions` : "Cleared the order",
+            };
+          }),
       });
       editor.add({
         name: "session_park",

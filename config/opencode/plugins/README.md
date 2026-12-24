@@ -1585,6 +1585,11 @@ If the target becomes hidden by `REFUSALS` before the reply, the call fails with
 Only top-level sessions outside automation runs can call it.
 It refuses child, closed, archived, and research targets, and other sessions hidden by `REFUSALS`, including forks.
 
+A PM saves the order of its sessions with `tools.opencode.session_order({ sessions })`, most important first, and Lab shows that order on the app's page.
+Each call replaces the caller's own list in `metadata.sessionOrder`, and an empty list removes it.
+It takes at most 40 open top-level sessions and refuses repeats, the PM itself, and sessions flagged `REFUSALS`.
+Losing the PM role removes the list.
+
 The `sessions` RPC's `models` method returns the `picks` from `sessions/picks.ts` with default `variant` and `variants` from the model list, leaving out a pick whose default is unlisted or that has more than eight variants.
 Each pick's `label` is its short label from `picks`.
 Its `setModel` method takes any listed model and switches to the model's default when `variant` is omitted.
