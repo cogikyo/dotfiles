@@ -229,4 +229,4 @@ export function history(file: string, since: number, location?: { directory: str
   });
 }
 
-export const standing = (entry: Entry) => (entry.chat?.admitted ? current(entry) : valid(entry));
+export const standing = (entry: Entry) => (entry.chat?.admitted && !entry.restored ? current(entry) : valid(entry));
