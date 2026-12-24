@@ -1937,7 +1937,7 @@ The router never writes or quotes the standing file, and the existing quiet chec
 
 `why` names the pick, such as "Picked Work in the Park menu"; it never uses the note or the title.
 `next` cites that reply by the checkpoint's own timestamp: "Review the 2026-12-18 09:58 reply, standing notes and later input before any work."
-When the standing file is over the checkpoint's 8,000-character cut, `next` also recommends a regroup; nothing starts one.
+When the standing file is over the checkpoint's 16,000-character cut, `next` also recommends a regroup; nothing starts one.
 The note is stored unchanged, `resume` is always false, and no route calls a model.
 
 It refuses `child_session`, `refusals` for hidden sessions and their forks and descendants, and `stale` for everything else that blocks a pick:

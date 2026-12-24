@@ -24,7 +24,7 @@ type Plan = { route: "queued" } | { route: "parked" | "proposed"; park: Park & P
 
 const budget = 20_000;
 const skew = 5 * 60_000;
-const clipped = 8_000;
+const clipped = 16_000;
 const chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 export const missing = Schema.is(
   Schema.Struct({ _tag: Schema.Literals(["Session.NotFoundError", "SessionNotFoundError"]) }),
