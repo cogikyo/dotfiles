@@ -23,6 +23,47 @@ export const Assignment = Schema.Union([
 ]);
 export type Assignment = typeof Assignment.Type;
 
+export const Named = Schema.Literals(["owner", "coordinator", "contributor"]);
+export const Term = Schema.Literals(["task", "ongoing"]);
+
+const fields = {
+  term: Schema.optional(
+    Term.annotate({
+      description: "Required for `contributor`: `task` for a Contributor, `ongoing` for a Maintainer.",
+    }),
+  ),
+  scope: Schema.optional(
+    Schema.String.annotate({
+      description:
+        "Required unless clearing: the work the role covers, shown in the title; a coordinator's set of features without `PM`.",
+    }),
+  ),
+  requested: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "True only when the user asked for this Owner or PM role or said yes to it in this conversation.",
+    }),
+  ),
+};
+
+export const RoleInput = Schema.Struct({
+  sessionID: RootID.annotate({ description: "Top-level session to assign; may be this session." }),
+  role: Schema.NullOr(Named).annotate({ description: "Role to assign, or null to clear the role." }),
+  ...fields,
+  under: Schema.optional(
+    RootID.annotate({
+      description: "Top-level session this one works under, such as its PM; it follows that session's Focus.",
+    }),
+  ),
+});
+
+export const Birth = Schema.Struct({
+  role: Named.annotate({ description: "Role the session starts with." }),
+  ...fields,
+  scope: Schema.String.annotate({
+    description: "The work the role covers, shown in the title; a coordinator's set of features without `PM`.",
+  }),
+});
+
 export const roles = {
   owner: {
     label: "Owner",
@@ -143,6 +184,12 @@ export function leads(session: LiveSession) {
   return role === "owner" || role === "coordinator";
 }
 
+export const automated = (caller: Session, context: object) =>
+  caller.id.startsWith("ses_aut_") || ("automation" in context && !!context.automation);
+
+export const grants = (caller: LiveSession, { role }: Assignment, requested?: boolean) =>
+  role === "contributor" || !!requested || leads(caller);
+
 export const stayOpen =
   "Owners and PMs can't be parked. They stay idle, or offer to close when the work is done. Only their own short work `wait` is allowed.";
 
@@ -184,6 +231,20 @@ export function propose(root: string, role: Role, label: string): Assignment {
   return role === "task" || role === "ongoing"
     ? { root, scope, role: "contributor", term: role }
     : { root, scope, role };
+}
+
+type Wanted = Pick<typeof RoleInput.Type, "role" | "term" | "scope">;
+
+export function proposal(tool: string, root: string, input: typeof Birth.Type): Assignment;
+export function proposal(tool: string, root: string, input: Wanted): Assignment | null;
+export function proposal(tool: string, root: string, { role, term, scope }: Wanted) {
+  if (term !== undefined && role !== "contributor") throw new Error(`${tool}: \`term\` applies only to contributor`);
+  if (role === null) return null;
+  const choice = role === "contributor" ? term : role;
+  if (!choice)
+    throw new Error(`${tool}: \`contributor\` needs \`term\`: \`task\` for Contributor or \`ongoing\` for Maintainer`);
+  if (scope === undefined) throw new Error(`${tool}: \`scope\` is required unless clearing`);
+  return propose(root, choice, scope);
 }
 
 export function naming(assignment: Assignment, title: string) {

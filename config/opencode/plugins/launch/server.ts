@@ -1,11 +1,13 @@
 import { Plugin } from "@opencode/plugin";
+import { Session } from "@opencode/schema/session";
 import { Schema } from "effect";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { located } from "../mail/store.ts";
 import { available } from "../sessions/model.ts";
-import { leads } from "../sessions/roles.ts";
+import { automated, Birth, grants, kind, leads, naming, proposal, roles } from "../sessions/roles.ts";
+import { tag } from "../sessions/tags.ts";
 import { ran } from "../workflow/review.ts";
 
 const Input = Schema.Struct({
@@ -28,6 +30,12 @@ const Input = Schema.Struct({
     Schema.Trim.check(Schema.isNonEmpty()).annotate({
       description:
         "`provider/model#variant`; omit `#variant` for the default. Omit for the saved default model, or this session's model if none is saved.",
+    }),
+  ),
+  role: Schema.optional(
+    Birth.annotate({
+      description:
+        "Role to save on the session before its first turn, with `session_role`'s rules. A title that doesn't match the role's naming rule is renamed. `requested` here is the user's yes to Owner or PM, separate from the yes to the session.",
     }),
   ),
   requested: Schema.optional(
@@ -67,6 +75,22 @@ async function resolve(directory: string) {
   return resolved;
 }
 
+function birth(input: typeof Birth.Type, title: string, caller: Parameters<typeof leads>[0], context: object) {
+  if (automated(caller, context)) throw new Error("session_create: automation runs can't assign roles");
+  const id = Session.ID.create();
+  const sessionRole = proposal("session_create", id, input);
+  if (!grants(caller, sessionRole, input.requested))
+    throw new Error(
+      "session_create: only Owners and PMs can assign Owner or PM without the user's yes; ask with `questions`, then pass `requested: true` inside `role`",
+    );
+  const mark = tag(title);
+  if (mark?.state || mark?.flags.includes("refusals"))
+    throw new Error("session_create: a session with a closing state or REFUSALS in its title takes no role");
+  const name = naming(sessionRole, title);
+  if (name.issue) throw new Error(`session_create: ${name.issue}`);
+  return { id, title: name.proposed, sessionRole };
+}
+
 export default Plugin.define({
   id: "launch",
   async setup(ctx) {
@@ -102,8 +126,11 @@ export default Plugin.define({
               throw new Error(`session_create: ${input.agent} is not a selectable primary agent`);
           }
           const model = input.model ? await available(ctx, "session_create", input.model) : caller.model;
+          const born = input.role && birth(input.role, input.title, caller, context);
+          const title = born?.title ?? input.title;
           const session = await ctx.session.create({
-            title: input.title,
+            ...(born && { id: born.id }),
+            title,
             agent: input.agent,
             model,
             location: { directory },
@@ -111,6 +138,7 @@ export default Plugin.define({
               origin: context.sessionID,
               ...(input.model ? { pinned: true } : {}),
               ...(input.requested ? {} : { unasked: true }),
+              ...(born && { sessionRole: born.sessionRole }),
             },
           });
           if (input.prompt)
@@ -125,8 +153,8 @@ export default Plugin.define({
               });
           const started = input.prompt !== undefined;
           return {
-            output: { sessionID: session.id, title: input.title, directory, started },
-            content: `Created session ${session.id} "${input.title}" in ${directory}${started ? " and started a turn" : ""}.`,
+            output: { sessionID: session.id, title, directory, started },
+            content: `Created session ${session.id} "${title}" in ${directory}${born ? ` as ${roles[kind(born.sessionRole)].label}` : ""}${started ? " and started a turn" : ""}.`,
             metadata: { sessionID: session.id },
           };
         },

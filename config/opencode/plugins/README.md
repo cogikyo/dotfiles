@@ -1458,6 +1458,7 @@ Roles grant no permissions. A fork does not inherit the original session's role.
 Clearing a role keeps the title, and `/role` never changes [Focus](#focus).
 
 Changing roles with `/role` or `session_role` sets the model and effort to the first Ctrl+M pick in `sessions/picks.ts` for every role.
+A role given to [`session_create`](#launch) does the same at the session's first prompt.
 Optional `${XDG_STATE_HOME:-~/.local/state}/opencode/role-defaults.json` overrides that baseline per role live without a reload.
 It holds a partial JSON object mapping role keys (`owner`, `coordinator`, `task`, `ongoing`) to pick names from `sessions/picks.ts` (`astra`, `neon`, `opus`), deriving the model, effort, and pool from those picks.
 A missing, unreadable, malformed, or non-object file falls back to the first Ctrl+M pick, and unknown keys or invalid values are ignored per role without failing the session.
@@ -1544,6 +1545,7 @@ Only top-level sessions can call it; it refuses child sessions and other session
 Owners and PMs use `tools.opencode.session_role` to assign, change, or clear the role of a top-level session, including their own.
 Any session can also make one it opens a Contributor or Maintainer, or itself when it has no role and no Owner or PM directs it.
 For any other caller, the tool refuses Owner and PM without `requested: true`, which means the user asked for that role or approved it.
+To give a new session its role before its first turn, pass `role` to [`session_create`](#launch) instead.
 It takes `{ sessionID, role, term?, scope?, requested?, under? }`, where `role` is `owner`, `coordinator`, `contributor`, or `null` to clear.
 Use `contributor` with `term: "task"` for a Contributor delivering one result or `term: "ongoing"` for a Maintainer handling recurring work until retired.
 Other roles reject `term`; `scope` is required unless clearing.
@@ -2133,9 +2135,15 @@ Review the selection and navigation assumptions after an OpenCode update.
 ## Launch
 
 `launch/server.ts` adds `session_create` to the `opencode` Code Mode namespace, so agents call `tools.opencode.session_create` through `execute`.
-Inputs are `directory`, `title`, and optional `prompt`, `agent`, `model` (`provider/model#variant`), and `requested`; the directory must be absolute or start with `~` and must exist.
+Inputs are `directory`, `title`, and optional `prompt`, `agent`, `model` (`provider/model#variant`), `role`, and `requested`; the directory must be absolute or start with `~` and must exist.
 It creates a top-level session with session metadata `origin` set to the caller's session ID and its model set at creation before the first turn, then sends `prompt` as the first message to start a turn.
 Through `origin`, the new session follows the caller's [Focus](#focus).
+`role` takes `{ role, scope, term?, requested? }` and creates the session with that role, so its first request already loads the role file.
+It follows the [`session_role`](#sessions) rules and stores the same `metadata.sessionRole`, but takes no `under`; use `session_role` to move the session under another one later.
+A title that doesn't match the role's naming is renamed, and the result returns the new title.
+An invalid role or name fails before any session exists.
+So does a title with a closing state or `REFUSALS`, or a call from an automation run.
+`role.requested` means the user asked for that Owner or PM role or approved it; the outer `requested` covers only opening the session.
 Without `agent`, the session uses the configured default primary agent; a named agent must be a visible primary agent at that directory.
 Without `model`, the session uses the calling session's model; an explicit `model` is validated against available models via `sessions/model.ts` and sets `pinned: true` in session metadata so Anthropic first-turn ranking skips that session.
 Only top-level sessions can call it, and the new session is not a lane.

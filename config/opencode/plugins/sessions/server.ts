@@ -28,16 +28,21 @@ import { recovery, terminal } from "./recovery.ts";
 import { rename } from "./rename.ts";
 import {
   active,
+  automated,
   leads,
   eligible,
+  grants,
   kind,
+  Named,
   naming,
   note,
-  propose,
+  proposal,
   recover,
+  RoleInput,
   roles,
   sameRole,
   stayOpen,
+  Term,
   unchanged,
 } from "./roles.ts";
 import { api, limits, type Change, type Limit, type Saved } from "./rpc.ts";
@@ -218,32 +223,6 @@ const modelDescription = [
   "Only top-level sessions can call it.",
 ].join(" ");
 
-const Named = Schema.Literals(["owner", "coordinator", "contributor"]);
-const Term = Schema.Literals(["task", "ongoing"]);
-
-const RoleInput = Schema.Struct({
-  sessionID: RootID.annotate({ description: "Top-level session to assign; may be this session." }),
-  role: Schema.NullOr(Named).annotate({ description: "Role to assign, or null to clear the role." }),
-  term: Schema.optional(
-    Term.annotate({
-      description: "Required for `contributor`: `task` for a Contributor, `ongoing` for a Maintainer.",
-    }),
-  ),
-  scope: text(
-    "Required unless clearing: the work the role covers, shown in the title; a coordinator's set of features without `PM`.",
-  ),
-  requested: Schema.optional(
-    Schema.Boolean.annotate({
-      description: "True only when the user asked for this Owner or PM role or said yes to it in this conversation.",
-    }),
-  ),
-  under: Schema.optional(
-    RootID.annotate({
-      description: "Top-level session this one works under, such as its PM; it follows that session's Focus.",
-    }),
-  ),
-});
-
 const RoleOutput = Schema.Struct({
   sessionID: Schema.String,
   role: Schema.NullOr(Named),
@@ -269,16 +248,6 @@ const roleDescription = [
   "It checks the title and role again right before saving and fails as stale if either changed; read it again before retrying.",
   "Only top-level sessions can call it; refuses closed, archived, research, and other REFUSALS sessions.",
 ].join(" ");
-
-function proposal({ sessionID, role, term, scope }: typeof RoleInput.Type) {
-  if (term !== undefined && role !== "contributor") throw new Error("session_role: `term` applies only to contributor");
-  if (role === null) return null;
-  const choice = role === "contributor" ? term : role;
-  if (!choice)
-    throw new Error("session_role: `contributor` needs `term`: `task` for Contributor or `ongoing` for Maintainer");
-  if (scope === undefined) throw new Error("session_role: `scope` is required unless clearing");
-  return propose(sessionID, choice, scope);
-}
 
 const orderCap = 40;
 
@@ -602,10 +571,10 @@ export default Plugin.define({
         execute: async (input, context) => {
           const { sessionID } = input;
           const caller = await ctx.session.get({ sessionID: context.sessionID });
-          if (caller.parentID || caller.id.startsWith("ses_aut_") || ("automation" in context && context.automation))
+          if (caller.parentID || automated(caller, context))
             throw new Error("session_role: only top-level sessions can change roles");
-          const next = proposal(input);
-          if (next && next.role !== "contributor" && !input.requested && !leads(caller))
+          const next = proposal("session_role", sessionID, input);
+          if (next && !grants(caller, next, input.requested))
             throw new Error(
               "session_role: only Owners and PMs can assign Owner or PM without the user's yes; ask with `questions`, then pass `requested: true`",
             );
