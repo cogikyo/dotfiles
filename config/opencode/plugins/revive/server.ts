@@ -4,6 +4,7 @@ import { Effect, Fiber, Schema } from "effect";
 import { located } from "../mail/store.ts";
 import { api as openai } from "../openai/rpc.ts";
 import { Failure, forms, free, inspect, started } from "./guard.ts";
+import { report } from "./jobs.ts";
 
 const types = ["session.execution.failed", "credential.switched", "session.step.ended"] as const;
 type Event = Extract<OpenCodeEvent, { type: (typeof types)[number] }>;
@@ -289,13 +290,22 @@ export default Plugin.define({
     const fail: Fail = (stage) => {
       log(Effect.logWarning(`revive: ${stage} failed`));
     };
-    const { signal, receive, close } = attach(ctx, located(ctx.app.channel), fail);
+    const file = located(ctx.app.channel);
+    const { signal, receive, close } = attach(ctx, file, fail);
+    const unreported = () => {
+      if (!signal.aborted) fail("job report");
+    };
+    const jobs = () => void report(ctx, file, unreported).catch(unreported);
     const watch = async () => {
-      for await (const event of ctx.event.subscribe({ types: [...types], signal })) void receive(event);
+      for await (const event of ctx.event.subscribe({ types: [...types, "session.inbox.enqueued"], signal })) {
+        if (event.type !== "session.inbox.enqueued") void receive(event);
+        else if (event.data.item.type === "synthetic" && event.data.item.payload.metadata?.jobID) jobs();
+      }
     };
     watch().catch(() => {
       if (!signal.aborted) fail("event stream");
     });
+    jobs(); // After `watch`, so a notice that lands in between isn't missed.
     return close;
   },
 });

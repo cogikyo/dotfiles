@@ -1805,6 +1805,16 @@ If a child cannot switch safely, the host sends its usual error report to the pa
 The context hook asks the parent to check prior work before continuing.
 Recovery never parks or replaces a child.
 
+### Jobs cut off by a restart
+
+If the server dies during a background job, the next server leaves the job's notice in the session's inbox without starting a turn.
+`revive/jobs.ts` then starts one turn for an idle root session, so it learns that the job ended.
+That turn covers all of the session's notices from the restart, and no job gets a second one.
+
+Sessions that are parked, stopped, closed, archived or run by an automation stay as they are.
+So do sessions with an open form or permission prompt, a staged undo, an active or paused goal, or a ready `you` step.
+Their notices wait for the next turn, as do any from before the current server started.
+
 ### Parking
 
 A parked session is set aside with a reason and a wake condition; the [park skill](../skills/orchestration/park/SKILL.md) says when agents park.
