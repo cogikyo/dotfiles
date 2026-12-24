@@ -751,7 +751,7 @@ The line takes one of these forms:
 - `Focus is on since <UTC time> for this workflow run. Load the focus skill and follow it.`
 - `Focus state is unavailable; treat Focus as on.` when a read fails, after logging `focus: context failed`.
 
-If the source or any of its parents or fork ancestors has the `REFUSALS` flag, the root still inherits Focus.
+The root still inherits Focus if the source or any ancestor has the `REFUSALS` flag, or if a parent or fork ancestor is missing.
 The line, TUI mark and toggle notice say `from another session` instead of naming the source.
 
 The decider gets only the first sentence, because it cannot ask Cullyn anything.

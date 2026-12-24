@@ -11,7 +11,7 @@ import type { Ref } from "../lanes/pick.ts";
 import { located, opened } from "../mail/store.ts";
 import { known, load, place, stalled } from "./locations.ts";
 import { pool } from "./picks.ts";
-import { conceal, type Link } from "./query.ts";
+import { conceal, flagged, type Link } from "./query.ts";
 import { claude, eligible, provider } from "./roles.ts";
 import { tag } from "./tags.ts";
 
@@ -186,12 +186,12 @@ const ancestry = `
       JOIN ancestors a ON s.id IN (a.parent, a.fork)
   )`;
 
-export function hiddenRoots(db: Database, ids: readonly string[]) {
-  return conceal(db.query<Link, [string]>(`${ancestry} SELECT * FROM ancestors`).all(JSON.stringify(ids)));
+export function ancestors(db: Database, ids: readonly string[]) {
+  return db.query<Link, [string]>(`${ancestry} SELECT * FROM ancestors`).all(JSON.stringify(ids));
 }
 
 export function hiddenRoot(store: string, id: string) {
-  return opened(store, (db) => hiddenRoots(db, [id]).has(id));
+  return opened(store, (db) => ancestors(db, [id]).some(flagged));
 }
 
 const open = (session: Parameters<typeof eligible>[0]) =>

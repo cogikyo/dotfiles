@@ -27,6 +27,7 @@ export default Plugin.define({
           if (!id) return;
           focus.refresh(id);
           onCleanup(context.data.on("session.renamed", () => focus.refresh(id)));
+          onCleanup(context.data.on("session.deleted", () => focus.refresh(id)));
         });
         const state = () => focus.states[root() ?? ""];
         return (

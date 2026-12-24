@@ -1,5 +1,6 @@
 import { opened } from "../mail/store.ts";
-import { hiddenRoots } from "../sessions/choices.ts";
+import { ancestors } from "../sessions/choices.ts";
+import { below as descendants, flagged } from "../sessions/query.ts";
 import { tag } from "../sessions/tags.ts";
 
 export type Link = {
@@ -34,7 +35,13 @@ export const above = (file: string, ids: readonly string[]): Map<string, Link> =
     const links = index(rows);
     const origins = rows.flatMap((row) => (row.origin ? [row.origin] : []));
     if (!origins.length) return links;
-    for (const id of hiddenRoots(db, origins)) {
+    const family = ancestors(db, origins);
+    const known = new Set(family.map((row) => row.id));
+    const missing = (id: string | null) => id !== null && !known.has(id);
+    const hidden = family
+      .filter((row) => flagged(row) || missing(row.parent) || missing(row.fork))
+      .map((row) => row.id);
+    for (const id of descendants(family, hidden)) {
       const row = links.get(id);
       if (row) links.set(id, { ...row, hidden: true, title: null });
     }
