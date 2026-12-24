@@ -1260,7 +1260,7 @@ The read routes, `oauth/usage` and `rate-limit-reset-credits` without `/consume`
 - **Terminals:** `kitty`, `kitten @` and Kitty's sockets, plus `tmux` and `screen` except to list or read.
 
 It follows `cd`, `workdir` and links to the file an argument really names.
-A script that finds one of these by itself still gets past it.
+It's an early refusal and not a boundary, since a shell can always spell a command another way.
 
 `guard/sudo.ts` rejects `shell` calls to `sudo` without `-n` or `--non-interactive`, and points to [`run`](#run).
 It adds the same pointer when shell output says sudo needed a terminal or a password.
@@ -1337,10 +1337,12 @@ When it asks for root, the window lists everything he would sign, then `p` appro
 
 Each card has its own `cardrun` process in the user unit `cardrun-<card ID>.service`, which holds the commands, the terminal and the result.
 Its source is `cmds/internal/cardrun` in cogikyo, and the plugin runs the copy installed with `ganglia-lab`.
-Every start first checks that OpenCode still lists the card as open, so a settled card never runs, and nothing starts while OpenCode can't answer.
+Every start first asks OpenCode whether the card is still open and which commands it was made from.
+A settled card never runs, an edited one is refused, and nothing starts while OpenCode can't answer.
 The runner saves the start before it runs anything, and never starts the same commands twice.
 After a crash or reboot, a card nobody started still works; one that may have started reports `Lost: it may have run.`
-`~/.local/state/run/<card ID>/` keeps the commands, the state and an undelivered result, never live output.
+`~/.local/state/run/<card ID>/` keeps the commands and the state, never output or a result.
+Agents can write there, so a result exists only in the runner until the session has it, and a runner that dies first reports the run as lost.
 
 At most 4 runs can be live and 8 unstarted cards can hold a process.
 A later card still opens, and gets its process when one is free or he presses **`Run it`** or **Open**.

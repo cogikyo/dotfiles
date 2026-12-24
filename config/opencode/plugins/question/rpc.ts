@@ -208,6 +208,11 @@ export const api = Rpc.define({
       errors: { lost, gone, unconfirmed, bad_answer: portable(Reason), bad_image: portable(Reason) },
     },
     close: { input: portable(Close), output: portable(One), errors: { lost, gone, unconfirmed } },
+    /** What a runner checks before it starts: whether its card still waits, and the digest of the spec the card shows. */
+    run: {
+      input: portable(Schema.Struct({ id: QuestionID })),
+      output: portable(Schema.Struct({ open: Schema.Boolean, digest: Schema.String })),
+    },
     abandon: {
       input: portable(Schema.Struct({ root: Schema.String, why: Text(caps.why) })),
       output: portable(Schema.Struct({})),

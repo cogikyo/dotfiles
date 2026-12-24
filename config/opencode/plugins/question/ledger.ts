@@ -69,6 +69,7 @@ export const Question = Schema.Struct({
   check: Schema.optionalKey(Check),
   reraises: Schema.optionalKey(Schema.String),
   terminal: Schema.optionalKey(Terminal),
+  digest: Schema.optionalKey(Schema.String),
   unpark: Schema.optionalKey(Unpark),
   state: State,
   settled: Schema.optionalKey(Settled),
@@ -98,7 +99,7 @@ export function create(
   asker: { id: string; parent?: string; root: string },
   call: Question["call"],
   unpark?: Unpark,
-  run?: { id: string; terminal: Terminal },
+  run?: { id: string; terminal: Terminal; digest: string },
 ) {
   const held = ask.check !== undefined;
   const approval = held || (ask.approval ?? false);
@@ -119,7 +120,7 @@ export function create(
     approval,
     ...(ask.check ? { check: ask.check } : {}),
     ...(ask.reraises ? { reraises: ask.reraises } : {}),
-    ...(run ? { terminal: run.terminal } : {}),
+    ...(run ? { terminal: run.terminal, digest: run.digest } : {}),
     ...(unpark ? { unpark } : {}),
     state: "open",
     notices: [],
@@ -214,7 +215,7 @@ export function reopen(question: Question): Decision {
 }
 
 export function row(question: Question, title: string, idle?: "idle" | "blocking"): Row {
-  const { call: _call, notices: _notices, unpark: _unpark, settled, ...rest } = question;
+  const { call: _call, notices: _notices, unpark: _unpark, digest: _digest, settled, ...rest } = question;
   if (!settled) {
     const waiting = question.state === "open" && idle !== undefined;
     return { ...rest, title, wait: question.wait || waiting, blocking: waiting && idle === "blocking" };

@@ -35,7 +35,7 @@ const View = Schema.Struct({
 export type View = typeof View.Type;
 
 const Reply = Schema.Struct({ ok: Schema.Boolean, error: Schema.optionalKey(Schema.String) });
-const Opened = Schema.Struct({ cwd: Schema.String });
+const Opened = Schema.Struct({ cwd: Schema.String, digest: Schema.String });
 
 type Spec = {
   readonly run: string;

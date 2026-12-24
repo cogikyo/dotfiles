@@ -401,6 +401,12 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     return new Map(cards.map(({ id, state }) => [id, state]));
   };
 
+  const run = async (id: string) => {
+    const question = await book.load(id);
+    const [found] = question ? await view([question]) : [];
+    return { open: found?.question.state === "open", digest: question?.digest ?? "" };
+  };
+
   /** Copies a start from the runner. He is told nothing and the session isn't woken. */
   const starting = (id: string, via: typeof Via.Type) =>
     serial(id, async () => {
@@ -433,7 +439,10 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
 
   /** Resolves once the session has the result, or Cullyn knows that it can't. */
   const ended = async (id: string, result: Result) => {
-    await report(id, (question) => ({ text: tell.ended(question, result), closed: false }));
+    await report(id, (question) => ({
+      text: tell.ended(question, result),
+      closed: question.state === "open",
+    }));
     await deliver(id);
     const question = await book.load(id);
     if (question) {
@@ -522,7 +531,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
   const ask = async (
     asks: readonly Ask[],
     call: Call,
-    run?: { readonly id: string; readonly start: () => Promise<Terminal> },
+    run?: { readonly id: string; readonly start: () => Promise<{ terminal: Terminal; digest: string }> },
   ) => {
     const chain = await lineage(call.sessionID);
     const asker = { id: call.sessionID, parent: chain[1], root: chain.at(-1) ?? call.sessionID };
@@ -545,7 +554,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
       ? { messageID: call.messageID, callID: call.id, flow: snap }
       : { messageID: call.messageID, callID: call.id };
     const targets = await Promise.all(asks.map((item) => target(item, asker.root)));
-    const held = run && { id: run.id, terminal: await run.start() };
+    const held = run && { id: run.id, ...(await run.start()) };
     const made = targets.map(({ item, unpark }) => create(item, asker, callInfo, unpark, held));
     const [first, ...rest] = made;
     const told = asker.parent
@@ -665,6 +674,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     list,
     openFor,
     settle,
+    run,
     runs,
     starting,
     ended,

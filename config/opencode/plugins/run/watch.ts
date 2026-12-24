@@ -20,7 +20,9 @@ export function watcher(core: Service, fail: (what: string, error: unknown) => v
 
   /** Copies a run into the ledger. Its result is acknowledged only once it's out of this process's hands. */
   const record = async (id: string, view: View) => {
-    if (view.phase !== "offered") await core.starting(id, view.by === "phone" ? "phone" : "tui");
+    // A restarted runner says `lost` because of a file agents can write to, so that alone is no answer from him.
+    if (view.phase !== "offered" && view.phase !== "lost")
+      await core.starting(id, view.by === "phone" ? "phone" : "tui");
     if (!over(view) || !view.result || view.told) return;
     await core.ended(id, view.result);
     await call(id, "told");

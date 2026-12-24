@@ -90,7 +90,7 @@ export const tool = (ctx: Plugin.Context, core: Service, adopt: (id: string) => 
           shell: shell(),
           path: process.env.PATH ?? "/usr/local/bin:/usr/bin",
         });
-        return { command: input.commands.join("\n"), cwd: opened.cwd };
+        return { terminal: { command: input.commands.join("\n"), cwd: opened.cwd }, digest: opened.digest };
       };
       const card = {
         header: input.commands.every((command) => command.startsWith("sudo ")) ? "Run as root" : "Run",
