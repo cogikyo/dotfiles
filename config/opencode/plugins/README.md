@@ -2870,6 +2870,7 @@ Code Mode calls and Neon's native tools are not covered.
 ## Shell environment
 
 `env.ts` restores or clears `XDG_DATA_HOME`, `XDG_STATE_HOME`, and `XDG_CACHE_HOME` from supplied `HOST_` variables before shell creation, and removes `KITTY_*` so an agent's shell can't find Cullyn's terminal.
+Before a `shell` call runs, it also rewrites `$rev:cmds/x` as `${rev}:cmds/x`, because zsh reads `:c` there as a modifier and drops the letter; `$file:t` and `$file:r.png` stay as written.
 It is a standalone source module, not a plugin directory, so verify its load path when using an isolated launch environment.
 It has no tool, key, TUI slot, or state file.
 
