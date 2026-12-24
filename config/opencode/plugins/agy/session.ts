@@ -148,8 +148,10 @@ export class Session {
       notify: (method, params) => {
         if (method !== "session/update") return;
         this.track(params.update);
-        this.answering = params.update.sessionUpdate.startsWith("agent_");
-        this.progressed ||= !this.dropped && params.update.status === "completed";
+        const { sessionUpdate, status } = params.update;
+        if (sessionUpdate.startsWith("agent_")) this.answering = true;
+        else if (closed(status)) this.answering = false;
+        this.progressed ||= !this.dropped && status === "completed";
         this.touch();
         sink.update(params.update);
       },
