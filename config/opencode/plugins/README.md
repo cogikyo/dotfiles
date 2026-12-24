@@ -2573,22 +2573,28 @@ During a session hold, an interrupted review stays visible without an inbox noti
 The server omits other outcomes, superseded offers and closed sessions.
 A missing marker says nothing about approval or whether a form is open.
 
-While the card is open, only urgent [mail](#mail) can wake the session or join its turn. Other mail waits for the offer to settle.
+While the card is open, urgent [mail](#mail), background results and automation notices can wake the session or join its turn.
+Other mail waits for the offer to settle.
 A receipt or conflict warning cannot withdraw or accept the offer.
-Once urgent mail arrives, the card outlasts tool use, failed turns, compaction and later notices.
-Only the user's answer or new input, or the session replacing or withdrawing its plan, then ends it.
+`wakes` in `workflow/offer.ts` recognizes these notices by the metadata OpenCode gives them: subagent, background shell, Code Mode, image and video results, and automations.
+Each notice excuses only itself and the turn it causes or joins.
+That turn can use tools, fail, be stopped or compact automatically, and the session can replace or withdraw its plan.
+Anything that arrives during or after that turn is judged as if the notice had never come.
+More of these notices, routine mail and model switches keep the card.
+A notice left in the inbox without waking the session, such as a job cancelled by a restart or a stop, holds up neither the card nor a saved start.
+Other input ends it, such as a user message, `/goal`, a `!` command, `/compact` or an unknown notice, and a saved start then starts nothing.
 The usual ends below, such as closing or parking the session, still apply.
 To withdraw the plan without a replacement, the session calls `workflow({ withdraw: true })`. An approved earlier revision stays active.
 Neither is allowed after the user has answered, unless they have since sent a new message, which cancels the answer.
 An answer that lands just as its card is being replaced starts nothing and leaves a notice, which does not affect the new card.
 
-A plan started during a mail turn begins once the turn ends, after the server rechecks the base revision, later input, proposal and seats.
+A plan started during such a turn begins once the turn ends, after the server rechecks the base revision, later input, proposal and seats.
 No more mail wakes the session before that.
 If the approved seats are unavailable, nothing starts, and a `blocked` note reports that the approval is spent.
 The server records every verified answer before waiting for an active turn to finish.
 Routine mail cannot replace a review while that answer settles.
 A new user message or replacement proposal invalidates the offer silently so the root can propose a replacement even before the turn ends.
-Without urgent mail, an unrelated interruption before an answer (failed or interrupted execution, compaction or other input) withdraws an open offer with a non-waking `withdrawn` note rather than implying dismissal.
+An unrelated interruption before an answer (other input, or a failed turn, stop or compaction that no notice excuses) withdraws an open offer with a non-waking `withdrawn` note rather than implying dismissal.
 Marks, ticks and links on the approved revision carry over to the waiting plan.
 That revision cannot be changed or ended while the plan waits: `change` and any call with `end` are refused and change nothing.
 A new user message retires the waiting plan first, so a `change` that quotes it goes ahead.

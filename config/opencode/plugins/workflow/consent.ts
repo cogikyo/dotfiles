@@ -18,17 +18,17 @@ import {
   blockedNote,
   choiceNote,
   decision,
+  expected,
   form,
   interruptedNote,
   late,
   lateNote,
   latest,
   offer,
-  routine,
   submitted,
   submittedPlan,
   trace,
-  urgent,
+  wakes,
   withdrawnNote,
   type Message,
   type Note,
@@ -174,29 +174,13 @@ function yielded(file: string, { sessionID, sequence }: Review) {
     db
       .query<{ metadata: string }, [string, number]>(
         `SELECT data -> '$.metadata' AS metadata FROM session_message
-           WHERE session_id = ?1 AND seq > ?2 AND type = 'synthetic' AND data ->> '$.metadata.source' = 'mail'
+           WHERE session_id = ?1 AND seq > ?2 AND type = 'synthetic' AND json_type(data, '$.metadata') = 'object'
          UNION ALL SELECT payload -> '$.metadata' FROM session_inbox
-           WHERE session_id = ?1 AND type = 'synthetic' AND payload ->> '$.metadata.source' = 'mail'`,
+           WHERE session_id = ?1 AND type = 'synthetic' AND json_type(payload, '$.metadata') = 'object'`,
       )
       .all(sessionID, sequence)
-      .some(({ metadata }) => urgent(sessionID, JSON.parse(metadata))),
+      .some(({ metadata }) => wakes(sessionID, JSON.parse(metadata))),
   );
-}
-
-function throughMail(
-  entry: Entry,
-  { messages, inbox, busy, resting }: { messages: Message[]; inbox: Input[]; busy: number; resting: boolean },
-) {
-  const letter = ({ type, metadata }: Input) => type === "synthetic" && urgent(entry.context.sessionID, metadata);
-  const index = messages.findIndex(letter);
-  if (index < 0 && !inbox.some(letter)) return;
-  const before = index < 0 ? messages : messages.slice(0, index);
-  const ended = [...messages.slice(before.length), ...inbox].some(
-    ({ id, type, metadata }) =>
-      type === "move" || type === "location-switched" || (type === "user" && fromUser(id, metadata)),
-  );
-  if (ended || !trace(entry, before, busy, true)) return { ended: true };
-  return { idle: resting ? messages.findLast(({ type }) => type === "idle")?.id : undefined };
 }
 
 function snapshot(file: string, entry: Entry): { idle: string | undefined } | undefined {
@@ -227,14 +211,13 @@ function snapshot(file: string, entry: Entry): { idle: string | undefined } | un
       .all(sessionID)
       .map(({ metadata, ...item }): Input => ({ ...item, metadata: metadata ? JSON.parse(metadata) : undefined }))
       .filter((item) => !late(entry, item));
-    const mail = throughMail(entry, { messages, inbox, busy, resting: !!resting });
-    if (mail) return "ended" in mail ? undefined : mail;
-    if (compacting) return;
-    if (inbox.some(({ id, type, metadata }) => type !== "synthetic" || !routine(sessionID, id, metadata))) return;
-    const queued = inbox.length > 0;
-    const state = trace(entry, messages, busy, queued);
-    if (!state) return;
-    if (queued) return { idle: undefined };
+    if (!inbox.every((item) => expected(sessionID, item))) return;
+    const quiet = resting && inbox.every(({ metadata }) => wakes(sessionID, metadata));
+    const coming = quiet ? [] : inbox;
+    const state = trace(entry, [...messages, ...coming], busy);
+    if (!state || (compacting && !state.woken)) return;
+    if (coming.length) return { idle: undefined };
+    if (state.woken) return { idle: resting ? state.idle : undefined };
     if (ready && state.idle) return { idle: state.idle };
     if (!ready && (!state.idle || (state.mailed && at >= busy))) return { idle: undefined };
   });
@@ -347,6 +330,11 @@ function drop(entry: Entry, reason: Withdraw) {
 
 const GONE_EVENTS = new Set(["session.archived", "session.moved", "session.deleted", "session.revert.staged"]);
 const FORM_EVENTS = new Set(["form.replied", "form.cancelled"]);
+const TURN_EVENTS = new Set([
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.compaction.started",
+]);
 
 function held(file: string, sessionID: string, metadata: Session.Metadata) {
   return (
@@ -378,14 +366,14 @@ function onEvent(
   }
   if (event.type === "session.inbox.enqueued") {
     const { sessionID, inboxID, item } = event.data;
-    if (item.type === "synthetic" && routine(sessionID, inboxID, item.payload.metadata)) return;
-    if (late(entry, { type: item.type, metadata: item.payload.metadata })) return;
-    if (item.type === "user" && fromUser(inboxID, item.payload.metadata)) return drop(entry, "user");
+    const input: Input = { id: inboxID, type: item.type, metadata: item.payload.metadata };
+    if (expected(sessionID, input) || late(entry, input)) return;
+    if (item.type === "user" && fromUser(inboxID, input.metadata)) return drop(entry, "user");
   }
   if (GONE_EVENTS.has(event.type)) return drop(entry, "gone");
   if (FORM_EVENTS.has(event.type)) return onForm(entry, event);
   if (event.type === "session.execution.interrupted" && event.data.reason === "shutdown") return;
-  if (!yielded(run.file, entry.draft)) drop(entry, "interrupted");
+  if (!TURN_EVENTS.has(event.type) || !snapshot(run.file, entry)) drop(entry, "interrupted");
 }
 
 function onForm(entry: Entry, event: { readonly type: string; readonly created: number; readonly data: any }) {

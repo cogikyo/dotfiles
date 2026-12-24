@@ -90,7 +90,7 @@ export function vet(plan: string) {
   return text;
 }
 
-export function routine(sessionID: string, id: string, metadata: unknown) {
+function routine(sessionID: string, id: string, metadata: unknown) {
   const mail = read(metadata);
   return (
     mail?.kind === "info" &&
@@ -102,9 +102,26 @@ export function routine(sessionID: string, id: string, metadata: unknown) {
   );
 }
 
-export function urgent(sessionID: string, metadata: unknown) {
+const jobs = ["shell", "codemode", "generate_image", "generate_video"] as const;
+const reports = Schema.is(
+  Schema.Union([
+    Schema.Struct({ source: Schema.Literal("subagent"), childID: Schema.String }),
+    Schema.Struct({ source: Schema.Literals(jobs), jobID: Schema.String }),
+    Schema.Struct({
+      source: Schema.optionalKey(Schema.Literal("automation")),
+      automation: Schema.Struct({ id: Schema.String, name: Schema.String }),
+    }),
+  ]),
+);
+
+export function wakes(sessionID: string, metadata: unknown) {
+  if (reports(metadata)) return true;
   const mail = read(metadata);
   return mail?.level === "urgent" && !mail.completed && mail.to === sessionID && mail.from !== sessionID;
+}
+
+export function expected(sessionID: string, { id, type, metadata }: Pick<Message, "id" | "type" | "metadata">) {
+  return type === "synthetic" && (wakes(sessionID, metadata) || routine(sessionID, id, metadata));
 }
 
 export function late({ workflow }: Offer, { type, metadata }: Pick<Message, "type" | "metadata">) {
@@ -154,13 +171,24 @@ function followup(message: Message) {
   );
 }
 
+const instructed = Schema.is(Schema.Struct({ instruction: Schema.Struct({ paths: Schema.Array(Schema.String) }) }));
+
+function working({ type, metadata }: Message) {
+  return type === "assistant" || type === "compaction" || (type === "synthetic" && instructed(metadata));
+}
+
 function followups(entry: Offer, messages: readonly Message[]) {
   let idle: string | undefined;
   let resumed = false;
   let mailed = false;
+  let woken = false;
+  let turn = false;
   for (const message of messages) {
-    if (control(message) || late(entry, message)) continue;
-    if (message.type === "synthetic" && message.metadata?.notice === "restart") {
+    if (control(message) || late(entry, message) || (turn && working(message))) continue;
+    if (message.type === "synthetic" && wakes(entry.context.sessionID, message.metadata)) {
+      woken = turn = resumed = mailed = true;
+      idle = undefined;
+    } else if (message.type === "synthetic" && message.metadata?.notice === "restart") {
       resumed = true;
       idle = undefined;
     } else if (message.type === "synthetic" && routine(entry.context.sessionID, message.id, message.metadata)) {
@@ -168,20 +196,22 @@ function followups(entry: Offer, messages: readonly Message[]) {
       if (idle) resumed = true;
       idle = undefined;
     } else if (idle) return;
-    else if (message.type === "idle" && message.outcome === "succeeded") idle = message.id;
-    else if (!followup(message)) return;
+    else if (message.type === "idle" && (turn || message.outcome === "succeeded")) {
+      idle = message.id;
+      turn = false;
+    } else if (!followup(message)) return;
   }
-  return { idle, mailed, resumed };
+  return { idle, mailed, resumed, woken };
 }
 
-export function trace(entry: Offer, messages: readonly Message[], busy: number, queued = false) {
+export function trace(entry: Offer, messages: readonly Message[], busy: number) {
   const call = submitted(entry, messages);
   if (call === undefined) return;
   const state = followups(entry, messages.slice(call + 1));
   if (!state) return;
-  const { idle, mailed, resumed } = state;
-  if (resumed ? busy < entry.busy : busy !== entry.busy && !(idle && queued && busy > entry.busy)) return;
-  return { idle, mailed };
+  const { resumed, ...rest } = state;
+  if (resumed ? busy < entry.busy : busy !== entry.busy) return;
+  return rest;
 }
 
 export function offer(before: Flow | undefined, source: string, id = Form.ID.create()) {
