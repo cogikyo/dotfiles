@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parked } from "../sessions/park.ts";
 import { confirms, kinds, type Ledger, type Letter, levels, type Mail, open, routine } from "./mail.ts";
 
-const trimmed = (description: string, ...checks: Parameters<typeof Schema.String.check>) =>
+export const trimmed = (description: string, ...checks: Parameters<typeof Schema.String.check>) =>
   Schema.String.check(...checks)
     .annotate({ description })
     .pipe(Schema.decodeTo(Schema.Trimmed.check(Schema.isNonEmpty(), ...checks), SchemaTransformation.trim()));

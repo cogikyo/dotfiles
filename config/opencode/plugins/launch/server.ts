@@ -4,6 +4,7 @@ import { Schema } from "effect";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import { trimmed } from "../mail/letter.ts";
 import { located } from "../mail/store.ts";
 import { available } from "../sessions/model.ts";
 import { automated, Birth, grants, kind, leads, naming, proposal, roles } from "../sessions/roles.ts";
@@ -11,38 +12,26 @@ import { tag } from "../sessions/tags.ts";
 import { ran } from "../workflow/review.ts";
 
 const Input = Schema.Struct({
-  directory: Schema.Trim.check(Schema.isNonEmpty()).annotate({
-    description: "Absolute path, `~`, or `~/...` of an existing directory.",
+  directory: trimmed("Absolute path, `~`, or `~/...` of an existing directory.", Schema.isNonEmpty()),
+  title: trimmed("Session title.", Schema.isNonEmpty()),
+  prompt: Schema.optional(Schema.Trim.check(Schema.isNonEmpty())).annotate({
+    description:
+      "First message, which starts a turn. Make it self-contained; the new session has none of this conversation. Omit to leave the session idle.",
   }),
-  title: Schema.Trim.check(Schema.isNonEmpty()).annotate({ description: "Session title." }),
-  prompt: Schema.optional(
-    Schema.Trim.check(Schema.isNonEmpty()).annotate({
-      description:
-        "First message, which starts a turn. Make it self-contained; the new session has none of this conversation. Omit to leave the session idle.",
-    }),
-  ),
-  agent: Schema.optional(
-    Schema.Trim.check(Schema.isNonEmpty()).annotate({
-      description: "Primary agent ID. Omit to use the configured default primary agent.",
-    }),
-  ),
-  model: Schema.optional(
-    Schema.Trim.check(Schema.isNonEmpty()).annotate({
-      description:
-        "`provider/model#variant`; omit `#variant` for the default. Omit for the saved default model, or this session's model if none is saved.",
-    }),
-  ),
-  role: Schema.optional(
-    Birth.annotate({
-      description:
-        "Role to save on the session before its first turn, with `session_role`'s rules. A title that doesn't match the role's naming rule is renamed. `requested` here is the user's yes to Owner or PM, separate from the yes to the session.",
-    }),
-  ),
-  requested: Schema.optional(
-    Schema.Boolean.annotate({
-      description: "True only when the user asked for this session or said yes to it in this conversation.",
-    }),
-  ),
+  agent: Schema.optional(Schema.Trim.check(Schema.isNonEmpty())).annotate({
+    description: "Primary agent ID. Omit to use the configured default primary agent.",
+  }),
+  model: Schema.optional(Schema.Trim.check(Schema.isNonEmpty())).annotate({
+    description:
+      "`provider/model#variant`; omit `#variant` for the default. Omit for the saved default model, or this session's model if none is saved.",
+  }),
+  role: Schema.optional(Birth).annotate({
+    description:
+      "Role to save on the session before its first turn, with `session_role`'s rules. A title that doesn't match the role's naming rule is renamed. `requested` here is the user's yes to Owner or PM, separate from the yes to the session.",
+  }),
+  requested: Schema.optional(Schema.Boolean).annotate({
+    description: "True only when the user asked for this session or said yes to it in this conversation.",
+  }),
 });
 
 const Output = Schema.Struct({
