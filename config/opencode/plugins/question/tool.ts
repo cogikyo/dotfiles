@@ -1,5 +1,6 @@
 import type { Rpc } from "@opencode/schema/rpc";
 import { Effect, Schema } from "effect";
+import { confirmed, type Claim } from "./confirm.ts";
 import { answer, close, order, previewLost, previewRow, reopen } from "./ledger.ts";
 import { api, Ask, caps, Choices, Prose, QuestionID, refusals, Row, State, Text } from "./rpc.ts";
 import { DAY, type Call, type Service, type Settled, type Viewed } from "./service.ts";
@@ -37,7 +38,7 @@ type Input = typeof Input.Type;
 
 export const description = [
   "Use `questions` for ordinary asks instead of the legacy `question` form. A question for Cullyn is a card or it isn't asked: decide small things yourself and say so. Only a reply to a message he just sent may ask back in chat, when no work waits on the answer.",
-  "Push, deploy or post approval belongs to `publish` alone, never `question` or `questions`. Keep `done`, `approve`, `terminal` and Park separate.",
+  "Push, deploy or post approval belongs to `publish` alone, never `question` or `questions`. Keep `done`, `approve`, `run` and Park separate.",
   "`ask` returns IDs at once. Continue independent work. A required wait permits idle immediately once blocked. Optional applies only during active work. All open cards show Blocking after 15 quiet seconds in the asker's subtree. Answers arrive as notices; do not poll.",
   "Set `approval: true` for Cullyn's approval or required review, including scope and permission decisions without a dedicated tool. Approvals and live checks need selectable `options`. Chat never grants card approval.",
   "To ask whether to restart a parked session outside your own tree, add `unpark: { choice, session }` to an approval card. Cullyn's pick of `choice` releases that park, so never clear it yourself.",
@@ -252,6 +253,15 @@ const upload = (uris: readonly string[]): Promise<Upload[] | BadImage> =>
     throw error;
   });
 
+const unsent = (input: Claim) =>
+  Effect.tryPromise(() => confirmed(input)).pipe(
+    Effect.tapError((error) =>
+      Effect.logWarning("question: answer not confirmed", { ref: input.ref, error: String(error) }),
+    ),
+    Effect.orElseSucceed(() => false),
+    Effect.map((sent) => !sent),
+  );
+
 export function rpcHandlers(core: Service): {
   readonly list: Handler<"list">;
   readonly answer: Handler<"answer">;
@@ -266,6 +276,10 @@ export function rpcHandlers(core: Service): {
         : Effect.promise(() => core.list(input)),
     answer: (input, context) =>
       Effect.gen(function* () {
+        if (yield* unsent(input))
+          return yield* Effect.fail(
+            context.error("unconfirmed", refusals.unconfirmed, { reason: refusals.unconfirmed }),
+          );
         const missing = () => context.error("gone", refusals.gone, { id: input.id });
         const loaded = yield* Effect.promise(() => core.book.load(input.id));
         if (!loaded || loaded.asker !== input.session) return yield* Effect.fail(missing());
@@ -289,6 +303,10 @@ export function rpcHandlers(core: Service): {
       }),
     close: (input, context) =>
       Effect.gen(function* () {
+        if (yield* unsent(input))
+          return yield* Effect.fail(
+            context.error("unconfirmed", refusals.unconfirmed, { reason: refusals.unconfirmed }),
+          );
         const result = yield* Effect.promise(() =>
           core.settle(input.id, (question) => close(question, { by: "user", via: input.via }, input.why, input.ref), {
             asker: input.session,
@@ -302,6 +320,10 @@ export function rpcHandlers(core: Service): {
     abandon: ({ root, why }) => Effect.promise(() => core.abandon(root, why)).pipe(Effect.as({})),
     reopen: (input, context) =>
       Effect.gen(function* () {
+        if (yield* unsent(input))
+          return yield* Effect.fail(
+            context.error("unconfirmed", refusals.unconfirmed, { reason: refusals.unconfirmed }),
+          );
         const result = yield* Effect.promise(() => core.settle(input.id, reopen, { asker: input.session }));
         if ("next" in result) return { question: previewRow(result.row) };
         if ("gone" in result) return yield* Effect.fail(context.error("gone", refusals.gone, { id: input.id }));

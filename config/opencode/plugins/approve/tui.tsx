@@ -2,7 +2,7 @@ import { Plugin } from "@opencode/plugin/tui";
 import { CodeRenderable, type CliRenderer, type Renderable } from "@opentui/core";
 import { Schema } from "effect";
 import { createRoot, onCleanup } from "solid-js";
-import { approver, command as quoted, Waiting } from "../approve/record.ts";
+import { approver, command as quoted, Waiting } from "./record.ts";
 import { leaves, Ledger, owned, textual, type Text } from "../byline/ledger.ts";
 import { load as language } from "../code-blocks/parsers.ts";
 import { load, type Vagari } from "../code-blocks/vagari.ts";
@@ -14,7 +14,7 @@ type Leaf = ReturnType<typeof leaves>[number];
 type Shell = { renderer: CliRenderer; vagari: Vagari; filetype: string };
 
 export default Plugin.define({
-  id: "terminal",
+  id: "approve",
   setup(context) {
     const vagari = load(context.renderer.nativeScene);
     const shell = { renderer: context.renderer, vagari, filetype: language("bash").filetype };
@@ -40,7 +40,7 @@ function resyncs(data: Context["data"]) {
       .list(sessionID)
       ?.some(
         (request) =>
-          request.action === "terminal" &&
+          request.action === "approve" &&
           request.source?.messageID === messageID &&
           request.source.id === id &&
           request.resources.every((resource) => resource === approver(resource.slice(-32))),
@@ -102,10 +102,6 @@ function locate({ data }: Context, anchor: Renderable, sessionID?: string) {
 function call(data: Context["data"], sessionID: string, metadata: unknown) {
   if (!record(metadata) || !record(metadata.tool)) return;
   const part = tool(data, sessionID, metadata.tool);
-  if (metadata.kind === "question" && part?.name === "terminal") {
-    const command = record(part.state.input) ? part.state.input.command : undefined;
-    return typeof command === "string" ? [command] : undefined;
-  }
   if (metadata.kind !== "approve" || part?.name !== "approve" || part.state.status !== "running") return;
   const waiting = part.state.metadata;
   if (!Schema.is(Waiting)(waiting) || waiting.id !== metadata.turnkeyID) return;
@@ -121,7 +117,7 @@ function tool(data: Context["data"], sessionID: string, { messageID, id }: Recor
 }
 
 function highlight(ledger: Ledger, frame: Renderable, commands: readonly string[], shell: Shell) {
-  // This match depends on ask() in server.ts and approve/prompt.ts placing the command last, after a blank line.
+  // This match depends on prompt.ts placing the command last, after a blank line.
   for (const command of commands) {
     const body = find(frame, (value) => value.endsWith(`\n\n${command}`), 4);
     const box = body?.text.parent;

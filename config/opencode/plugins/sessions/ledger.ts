@@ -18,7 +18,7 @@ export type Asked = {
 
 type Root = Pick<Scanned, "id" | "members" | "notices" | "spoke">;
 
-const waits = new Set(["check", "terminal", "approval", "blocking", "wait"]);
+const waits = new Set(["check", "run", "approval", "blocking", "wait"]);
 const notified = new Set(["asked", "restated", "answered", "closed", "reopened"]);
 
 export const holds = /^(?:hold|keep open|not done|not now|decline)(?:\s+\(recommended\))?$/iu;
@@ -94,7 +94,7 @@ export const named = (asked: Asked) => `${asked.from === "child" ? "child questi
 
 function kind(row: Row) {
   if (row.check) return "check";
-  if (row.terminal) return "terminal";
+  if (row.terminal) return "run";
   if (row.approval) return "approval";
   if (row.blocking) return "blocking";
   return row.wait ? "wait" : "advisory";

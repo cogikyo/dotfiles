@@ -82,7 +82,9 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
 - **Dedicated gates** stay separate from both `questions` and `question`:
   - `publish` for a push, deploy or post needing the user's yes.
   - `workflow` for a new or revised workflow, under **Workflows**.
-  - `approve` for non-interactive root commands, and `terminal` for steps needing the user's keyboard.
+  - `run` for commands that need root or his input. It doesn't block, so keep working until its result arrives.
+    `approve` is the fallback for one non-interactive root command, and only when `run` failed for a technical reason before it asked for root.
+    His refusal, his Stop and a failed command are never that.
   - `done` for closure, and `session_park` for Park.
   - Hiding Workflow or Publish leaves it in **Waiting**. Sending chat can invalidate it.
   - Never replay or duplicate an old review, and respect **Not now**.
@@ -451,7 +453,6 @@ Default terse: drop setup-payoff, fake contrast, significance inflation, and thr
 ### Summary-first replies
 
 - Put user-facing text after the turn's last tool call so it lands as final text.
-  - Exception: synchronous `terminal` handoffs still explain the command first.
 - **Lead with the outcome, decision, or blocker in lines 1–2.**
 - Keep detail below the lead short and scannable: `##` headings (never `#`), shallow bullets.
   - Use Markdown checkboxes to track task completion: `- [ ]` for open work, `- [x]` only when confirmed done.

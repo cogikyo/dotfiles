@@ -2,7 +2,7 @@ import type { SessionApi } from "@opencode/client/effect/api";
 import type { Tool } from "@opencode/schema/tool";
 import { Effect, Option, Predicate, Schema } from "effect";
 import { connect } from "node:net";
-import { desktop, window } from "../terminal/server.ts";
+import { desktop, window } from "./window.ts";
 import { approver, command, explain, type Stored } from "./record.ts";
 
 type Forms = SessionApi<unknown>["form"];
@@ -150,7 +150,7 @@ function ask(input: Offer, view: View): Effect.Effect<Answer> {
 
 function approve(kitty: string, input: Offer) {
   const reason = clean(input.stored.claim.reason);
-  const args = ["--approve", input.session, reason, command(input.stored.argv), input.id];
+  const args = [input.session, reason, command(input.stored.argv), input.id];
   return Effect.acquireRelease(
     Effect.sync(() => window(kitty, { title: `${input.session} — ${reason}`, args, cwd: "/" })),
     (child) =>

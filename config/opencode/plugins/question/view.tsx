@@ -1,5 +1,8 @@
+import { homedir } from "node:os";
 import { useTerminalDimensions } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
+import { runIt } from "../run/runner.ts";
+import { Runs } from "../run/strip.tsx";
 import { live, required, TAP_GUARD_MS, winnerLabel, type LiveStore, type Receipt } from "./live.ts";
 import { replies, type Replies } from "./quote.ts";
 import { ReturnActions } from "./return.tsx";
@@ -17,6 +20,9 @@ import {
   type Context,
 } from "./sidebar.tsx";
 
+const place = (dir: string) =>
+  dir === homedir() || dir.startsWith(`${homedir()}/`) ? `~${dir.slice(homedir().length)}` : dir;
+
 function DockMeta(props: { context: Context; sessionID: string; row: Row }) {
   const theme = () => props.context.theme;
   const cue = () => urgencyCue(props.row, theme());
@@ -24,7 +30,7 @@ function DockMeta(props: { context: Context; sessionID: string; row: Row }) {
 
   return (
     <>
-      <Show when={props.row.approval}>
+      <Show when={props.row.approval && !props.row.terminal}>
         <text fg={theme().text.feedback.error.base} wrapMode="none">
           {approvalLabel(props.row)}
         </text>
@@ -54,8 +60,8 @@ function DockBody(props: { context: Context; row: Row; details: boolean; maxHeig
       <Show when={props.row.terminal}>
         {(term) => (
           <box flexDirection="column" marginTop={1}>
-            <text fg={theme().text.feedback.info.base}>{`$ ${term().command}`}</text>
-            <text fg={secondary(theme())}>{`in ${term().cwd}`}</text>
+            <text fg={theme().text.feedback.info.base}>{term().command.replaceAll(/^/gmu, () => "$ ")}</text>
+            <text fg={secondary(theme())}>{place(term().cwd)}</text>
           </box>
         )}
       </Show>
@@ -109,7 +115,7 @@ function DockChoices(props: {
                   context={props.context}
                   choice={roomy() ? "roomy" : "compact"}
                   prefix={prefix()}
-                  label={option.label}
+                  label={props.row.terminal && option.label === runIt ? "Open" : option.label}
                   primary={!props.row.multiple || chosen()}
                   disabled={busy()}
                   run={() =>
@@ -198,11 +204,13 @@ function Dock(props: DockProps) {
         <Pager context={props.context} store={props.store} sessionID={props.sessionID} row={props.row} />
         <box flexGrow={1} />
         <box flexDirection="row" flexWrap="wrap" columnGap={3}>
-          <Action
-            context={props.context}
-            label={details() ? "Details ▴" : "Details ▾"}
-            run={() => show((open) => !open)}
-          />
+          <Show when={props.row.context || props.row.options.some((item) => item.description?.trim())}>
+            <Action
+              context={props.context}
+              label={details() ? "Details ▴" : "Details ▾"}
+              run={() => show((open) => !open)}
+            />
+          </Show>
           <Show when={!required(props.row)}>
             <Action
               context={props.context}
@@ -245,7 +253,7 @@ function receiptSummary(context: Context, receipt: Receipt) {
   const { row } = receipt;
   const settled = row.settled;
   if (!settled) return `${row.header} · ${row.state}`;
-  const detail = settled.why ? `Dismissed (${settled.why})` : "Dismissed";
+  const detail = settled.why && !row.terminal ? `Dismissed (${settled.why})` : "Dismissed";
   const external = settled.by !== "user" || settled.via === "phone";
   const by = external ? ` by ${winnerLabel(context, settled.by, settled.via)}` : "";
   return `${row.header} · ${detail}${by}`;
@@ -254,7 +262,8 @@ function receiptSummary(context: Context, receipt: Receipt) {
 function ReceiptView(props: { context: Context; store: LiveStore; sessionID: string; receipt: Receipt }) {
   const theme = () => props.context.theme;
   const open = () => props.store.open(props.sessionID);
-  const reopenable = () => (props.receipt.kind === "closed" ? props.receipt.row : undefined);
+  const reopenable = () =>
+    props.receipt.kind === "closed" && !props.receipt.row.terminal ? props.receipt.row : undefined;
 
   return (
     <box flexDirection="row" flexWrap="wrap" columnGap={2} paddingLeft={3} paddingRight={2}>
@@ -307,6 +316,7 @@ function ComposerTop(props: { context: Context; store: LiveStore; sessionID: str
   return (
     <box ref={reply.attach} flexDirection="column" flexShrink={0}>
       <ReturnActions context={props.context} items={actions()} />
+      <Runs context={props.context} store={props.store} sessionID={props.sessionID} />
       <Show when={current().row || current().receipt || reply.stale() || reply.unsent()}>
         <box marginBottom={target() ? 0 : 1} flexShrink={0}>
           <Show when={current().row} keyed>

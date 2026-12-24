@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as mail from "../mail/mail.ts";
+import { api as questions } from "../question/rpc.ts";
 import { filtered, api as sessions } from "../sessions/rpc.ts";
 import { tag } from "../sessions/tags.ts";
 import { store } from "./focus.ts";
@@ -244,6 +245,25 @@ export default Plugin.define({
       const top = await root(sessionID);
       if (!abort.signal.aborted && !quiet(top)) send(kind, { title: title(top), message: label });
     };
+
+    // Only run cards alert here. Other cards wait in the session until it goes idle.
+    const cards = async () => {
+      const rpc = client.rpc(questions);
+      while (!abort.signal.aborted) {
+        try {
+          for await (const { data: card } of rpc.events.subscribe("changed", { signal: abort.signal })) {
+            if (seen.has(card.id)) continue;
+            const { questions: rows } = await rpc.list({ root: card.root });
+            const row = rows.find(({ id }) => id === card.id);
+            if (row?.state === "open" && row.terminal) await ask("question", row.id, row.asker, row.text);
+          }
+        } catch (error) {
+          if (!abort.signal.aborted) console.error("notify: run cards failed", error);
+        }
+        await sleep(SYNC_MS, undefined, { signal: abort.signal }).catch(() => undefined);
+      }
+    };
+    void cards();
 
     const finish = async (sessionID: string, outcome: "succeeded" | "woke" | "failed", error = "") => {
       if (ended.has(sessionID)) return;

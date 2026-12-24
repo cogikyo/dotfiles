@@ -23,7 +23,7 @@ export type State =
 
 export type Episode = {
   ref: string;
-  tool: "question" | "finished" | "done" | "publish" | "workflow" | "terminal" | "park";
+  tool: "question" | "finished" | "done" | "publish" | "workflow" | "park";
   call?: string;
   seq: number;
   settled?: number;
@@ -102,8 +102,6 @@ const tools = {
   publish: "publish",
   mcp_opencode_publish: "publish",
   workflow: "workflow",
-  terminal: "terminal",
-  mcp_opencode_terminal: "terminal",
 } as const;
 
 const known = (name?: string): name is keyof typeof tools => name !== undefined && Object.hasOwn(tools, name);
@@ -198,10 +196,6 @@ function offer(row: Call): Draft | undefined {
   };
   const tool = known(item.name) ? tools[item.name] : undefined;
   if (tool === "question") return asked(base, item);
-  if (tool === "terminal")
-    return completed && meta(item, "choice") === "manual"
-      ? { ...base, tool, state: "held", detail: "manual" }
-      : undefined;
   if (tool === "done" || tool === "publish" || tool === "workflow")
     return completed && meta(item, "handoff") === tool ? { ...base, tool } : undefined;
 }

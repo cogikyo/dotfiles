@@ -11,6 +11,7 @@ import { publicWeb, redeemReason, redeemRequest, type WorktreeAdd } from "./poli
 import { claim, settle } from "./push.ts";
 import { finished, guard } from "./release.ts";
 import { review, text } from "./review.ts";
+import { blocked, hinted, prompts } from "./sudo.ts";
 
 const ttl = 24 * 60 * 60 * 1000;
 const pushes = new Map<string, { reason: string; time: number }>();
@@ -268,6 +269,7 @@ export default Plugin.define({
           if (event.tool !== "shell") return;
           const command = text(event.input, "command");
           if (!command) return;
+          if (prompts(command)) return yield* new Tool.Error({ message: blocked });
           if (result.worktrees?.length && !owner.parentID && !owner.location.workspaceID) {
             const problem = checkoutProblem(
               command,
@@ -326,6 +328,11 @@ export default Plugin.define({
           pushes.delete(`${event.sessionID} ${event.messageID} ${event.id}`);
           finished(event);
           settle(event);
+          if (event.status !== "completed") return;
+          const { content } = event.result;
+          const items = typeof content === "string" ? [{ type: "text" as const, text: content }] : (content ?? []);
+          const hint = hinted(items.map((item) => (item.type === "text" ? item.text : "")).join("\n"));
+          if (hint) event.result = { ...event.result, content: [...items, { type: "text", text: hint }] };
         }),
       );
     }),

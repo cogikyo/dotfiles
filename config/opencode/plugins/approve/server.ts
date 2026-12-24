@@ -2,7 +2,7 @@ import { Plugin } from "@opencode/plugin/effect";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, Deferred, Effect, Fiber, Option, Schema, Scope, Stream } from "effect";
 import { statSync } from "node:fs";
-import { clean, label, tail } from "../terminal/server.ts";
+import { clean, label, tail } from "../run/text.ts";
 import { offer, seat, settle, type Choice, type Offer } from "./prompt.ts";
 import { Stored } from "./record.ts";
 
@@ -20,9 +20,8 @@ const Input = Schema.Struct({
 });
 
 const description = [
-  "Ask the user to approve one non-interactive root command, at the desk with sudo or with a passkey on their phone; use it for every command that needs root but not the user's keyboard.",
+  "Ask the user to approve one non-interactive root command, at the desk with sudo or with a passkey on their phone. Use `run` instead, and this only when `run` failed for a technical reason before it asked for root; his refusal, his Stop and a failed command are never that.",
   "The command runs with cwd `/`, no stdin or tty, and a clean environment, so pass absolute paths and leave out `sudo`.",
-  "Use `terminal` instead for interactive commands, password prompts, and `dctl` root stages.",
   "Only top-level sessions can call it; a child session returns the command to its parent as a blocker.",
   "Get any approval the user or repository requires first, such as ask-first root stages; then call it without a Ready popup, since the call itself offers Run it, Run manually, and Deny.",
   "Never hand the user the command to run with sudo themselves; Run manually shows them a line that approves only this request.",
@@ -337,7 +336,7 @@ export function create(bin: string, sock = socket) {
                   ctx.permission.assert({
                     sessionID: context.sessionID,
                     agent: context.agent,
-                    action: "terminal",
+                    action: "approve",
                     resources: [line],
                     source: { type: "tool", messageID: context.messageID, id: context.id },
                   }),

@@ -1,5 +1,6 @@
 import { constants, Database, type SQLQueryBindings } from "bun:sqlite";
 import { writeFileSync } from "node:fs";
+import { running } from "../run/state.ts";
 import type { Query } from "./server.ts";
 import { retag, tag, title } from "./tags.ts";
 
@@ -48,8 +49,9 @@ const kinds = (label: string, column: string, known: string[], from: string) =>
 
 export function reasons(session: string, schema: string) {
   const is = activity(session, schema);
+  const runs = list(running().map((run) => run.sessionID));
   return `concat_ws(',', iif(${is.busy}, 'busy'), iif(${is.suspended}, 'suspended'),
-    iif(${is.compacting}, 'compacting'),
+    iif(${is.compacting}, 'compacting'), iif(${session}.id IN (${runs}), 'run'),
     ${kinds("queued", "type", ["user", "synthetic", "compaction", "move"], is.inbox)},
     ${kinds("job", "kind", ["shell", "subagent", "image", "video", "codemode"], is.jobs)})`;
 }

@@ -28,6 +28,7 @@ import {
   unseen,
   wrapped,
 } from "./shell.ts";
+import { runsFile, runsReason, surface } from "./surfaces.ts";
 
 const unchecked = `the command nests substitutions, arithmetic, or inner shells more than ${maxDepth} levels deep, or contains arithmetic the guard cannot parse, so the guard cannot check every command; flatten it or split it into separate calls`;
 
@@ -122,6 +123,7 @@ function loginFile(file: string) {
   const target = path.resolve(file);
   if (firefox.some((root) => within(target, root) || target === path.dirname(root))) return profileReason;
   if (within(target, agy) && !within(target, brain)) return agyReason;
+  if (runsFile(target)) return runsReason;
   if (!credentialFiles.some((pattern) => pattern.test(file))) return undefined;
   return `\`${file}\` is a credential file; agents must not read it`;
 }
@@ -1338,6 +1340,7 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
     );
   }
   if ([source, ...[...launched, ...spaced].flatMap(({ command }) => command)].some(redeems)) found.add(redeemReason);
+  for (const reason of [...launched, ...spaced].map(({ command }) => surface(command))) if (reason) found.add(reason);
   if (commands.some(([name]) => name === "grok"))
     found.add("grok is disabled in the shell; use the `x` tool for X search");
   if ([...launched, ...spaced].some(({ command }) => selfMatches(command))) {

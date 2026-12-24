@@ -60,7 +60,7 @@ Skip headings, bullets, the list of running jobs and assurances that nothing nee
 
 If something changed, use up to three sentences for the change, any warning and the next step.
 Run ordinary checks without announcing them.
-Speak between tool calls only for a `terminal` handoff, a disruptive step, a long wait or a change of plan.
+Speak between tool calls only for a disruptive step, a long wait or a change of plan.
 
 ## Before a restart or commit
 

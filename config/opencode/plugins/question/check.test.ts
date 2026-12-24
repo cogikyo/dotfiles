@@ -88,21 +88,6 @@ describe("review", () => {
     expect(action([user(), reply(ASK), note("question"), reply(ASK)])).toBe("nudge");
   });
 
-  test("leaves a manual terminal handoff alone", () => {
-    const manual = tool("terminal", {
-      status: "completed",
-      content: [{ type: "text", text: "Run it" }],
-      metadata: { choice: "manual" },
-    });
-    const ran = tool("terminal", {
-      status: "completed",
-      content: [{ type: "text", text: "Exit 0" }],
-      metadata: { choice: "run" },
-    });
-    expect(action([user(), manual, reply(ASK)])).toBe("skip");
-    expect(action([user(), ran, reply(ASK)])).toBe("nudge");
-  });
-
   test("only a job that will report to the root can hold its turn", () => {
     const decider = { kind: "subagent", sessionID: "ses_a", agent: "verify/decide" };
     expect(action([user(), reply(ASK)], { background: [decider] })).toBe("skip");
@@ -202,11 +187,7 @@ describe("ordinary handoffs", () => {
 
   test("injected instructions neither split a response nor release a handoff", () => {
     expect(action([user(), reply(ASK), instructions()])).toBe("nudge");
-    for (const handoff of [
-      tool("done", { status: "completed", metadata: { handoff: "done" } }),
-      tool("terminal", { status: "completed", metadata: { choice: "manual" } }),
-      answer("dismissed"),
-    ]) {
+    for (const handoff of [tool("done", { status: "completed", metadata: { handoff: "done" } }), answer("dismissed")]) {
       const messages = [user(), handoff, instructions(), reply(DONE)];
       expect(action(messages, { flow })).toBe("skip");
       expect(action([...messages, note("subagent"), instructions(), reply(DONE)], { flow })).toBe("nudge");
@@ -260,8 +241,7 @@ describe("ordinary handoffs", () => {
   test("old holds protect the ask without silencing independent work or a matched deadline", () => {
     const alarm = { ...user(), metadata: { automation: { name: waitName, id: "aut_1" } } };
     const deadline = { session: { metadata: { waitInput: { id: alarm.id }, lapsed: 1 } } };
-    const manual = tool("terminal", { status: "completed", metadata: { choice: "manual" } });
-    for (const hold of [answer("dismissed"), answer("answered", "Keep open"), manual]) {
+    for (const hold of [answer("dismissed"), answer("answered", "Keep open")]) {
       const prior = [user(), reply(ASK), hold];
       expect(action([...prior, reply(ASK)], { flow })).toBe("skip");
       const history = [...prior, idle()];

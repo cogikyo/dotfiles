@@ -82,6 +82,6 @@ This has only been tested on CPU machines our own tool started, never on one sta
 
 ## Setup and checks
 
-If a command asks for sign-in or setup, ask Collab to run `job.sh colab usage` or `job.sh setup` through the terminal tool.
+If a command asks for sign-in or setup, ask Collab to run `job.sh colab usage` or `job.sh setup` with the `run` tool.
 SSH uses `~/.ssh/agent` without a passphrase, or the key in `COLAB_SSH_KEY`.
 `job.sh smoke` tests a job from start to self-release on a CPU machine in about 3 minutes; it never asks for a GPU.

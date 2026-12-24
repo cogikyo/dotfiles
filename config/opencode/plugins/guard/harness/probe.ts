@@ -1,5 +1,5 @@
-import { prompts } from "../../terminal/server.ts";
 import * as current from "../policy.ts";
+import { prompts } from "../sudo.ts";
 import { baseline, flat, rank, rev, verdict, write } from "./base.ts";
 import { benign, bypass, cwd, holes, prompted, unprompted } from "./cases.ts";
 
@@ -29,7 +29,7 @@ for (const [set, list] of [
     if (set === "benign" && /rm /u.test(command) && now !== "allow") failed.push(command);
   }
 }
-lines.push("== terminal prompts()");
+lines.push("== sudo prompts()");
 for (const [command, expected] of [
   ...prompted.map((line) => [line, true] as const),
   ...unprompted.map((line) => [line, false] as const),

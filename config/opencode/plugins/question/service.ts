@@ -6,19 +6,25 @@ import { opened } from "../mail/store.ts";
 import { frozen, halted } from "../sessions/hold.ts";
 import { inventory } from "../sessions/inventory.ts";
 import { parked } from "../sessions/park.ts";
+import { runIt, withdraw, type Result } from "../run/runner.ts";
+import { running as activeRuns, spec } from "../run/state.ts";
+import * as tell from "../run/tell.ts";
 import { tag } from "../sessions/tags.ts";
 import type { Flow } from "../workflow/state.ts";
 import { deadlines } from "./calm.ts";
 import { flowSnapshot } from "./check.ts";
 import {
+  begun,
   close,
   create,
   dismissed,
   fits,
   order,
   previewRow,
+  ran,
   releasing,
   row,
+  settledAlready,
   type Decision,
   type Notice,
   type Question,
@@ -26,7 +32,7 @@ import {
   type Unpark,
 } from "./ledger.ts";
 import * as notice from "./notice.ts";
-import { caps, type Ask, type Row, type Scope } from "./rpc.ts";
+import { caps, type Ask, type Row, type Scope, type Terminal, type Via } from "./rpc.ts";
 import { drop, keep, ledger, orphans, serial, type Storage, type Upload } from "./store.ts";
 
 export type Info = {
@@ -56,7 +62,9 @@ export type Synthetic = {
 export type Host = {
   readonly storage: Storage;
   readonly get: (sessionID: Session.ID) => Promise<Info | null>;
-  readonly synthetic: (input: Synthetic) => Promise<void>;
+  /** Whether the session has the note now, from this call or an earlier one. */
+  readonly synthetic: (input: Synthetic) => Promise<boolean>;
+  readonly alert: (title: string, text: string) => Promise<void>;
   readonly workflow?: (sessionID: Session.ID) => Promise<Flow | null | undefined>;
   readonly unpark: (input: { sessionID: string; parkedAt: number }) => Promise<"released" | "held" | "refused">;
 };
@@ -94,6 +102,7 @@ export type Settled =
 
 function wakes(question: Question, item: Notice, target: Info) {
   if (item.state === "asked") return item.to !== question.asker;
+  if (item.state === "ended") return !closed(target);
   if (item.to === question.asker && target.parentID) return false;
   return item.state === "answered" || dismissed(question, item);
 }
@@ -133,6 +142,8 @@ function announce(text: string, choice: string, title: string, held: boolean) {
 
 const outbox = (to: string, text: { readonly text: string; readonly description: string }) =>
   ({ id: SessionMessage.ID.create(), to, ...text, delivered: false }) as const;
+
+const owed = ({ notices }: Question) => notices.some(({ state, delivered }) => state === "ended" && !delivered);
 
 const fresh = (question: Question, since?: number) =>
   question.state === "open" || (since !== undefined && (question.settled?.at ?? 0) >= since);
@@ -199,16 +210,20 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     return { questions: shown, omitted: rows.length - shown.length };
   };
 
-  const openFor = async (sessionID: string) =>
-    (await book.all())
+  const openFor = async (sessionID: string) => [
+    ...(await book.all())
       .filter((question) => question.asker === sessionID && question.state === "open")
       .map((question) => ({
         id: question.id,
         wait: question.wait,
-        approval: question.approval,
+        approval: question.approval && !question.terminal,
         check: question.check,
         flow: question.call.flow,
-      }));
+      })),
+    ...activeRuns()
+      .filter((run) => run.sessionID === sessionID)
+      .map(({ id }) => ({ id, wait: true, approval: false })),
+  ];
 
   const plan = async (question: Question): Promise<Notice[]> => {
     const by = question.settled?.by ?? "user";
@@ -235,6 +250,9 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
       await book.save({ ...current, notices });
     });
 
+  const undelivered = (reason: string, { description }: notice.Text) =>
+    host.alert("Run result not delivered", `${reason}\n${description}. Its session is closed or deleted.`);
+
   const deliver = async (id: string): Promise<void> => {
     const waiting = await serial<string[]>(`deliver:${id}`, async () => {
       const question = await book.load(id);
@@ -248,14 +266,15 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
             if (!item.forwarded) pending.push(item.id);
             continue;
           }
-          if (target)
-            await host.synthetic({
+          const recorded =
+            target &&
+            (await host.synthetic({
               sessionID: Session.ID.make(target.id),
               id: SessionMessage.ID.make(item.id),
               text: item.text,
               description: item.description,
               metadata: {
-                source: "question",
+                source: item.state === "ended" ? "run" : "question",
                 id: question.id,
                 state: item.state,
                 by: item.by,
@@ -264,7 +283,8 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
               },
               delivery: "steer",
               resume: wakes(question, item, target),
-            });
+            }));
+          if (item.state === "ended" && !recorded) await undelivered(question.text, item);
           sent.push(item.id);
         }
       } finally {
@@ -359,6 +379,78 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     return next;
   };
 
+  const start = async (question: Question, via: typeof Via.Type) => {
+    const next = begun(question, via);
+    await book.save(next);
+    after(next);
+    return next;
+  };
+
+  const runs = async () => {
+    const cards = (await book.all()).filter((question) => question.terminal);
+    return new Map(cards.map(({ id, state }) => [id, state]));
+  };
+
+  /** Copies a start from the runner. He is told nothing and the session isn't woken. */
+  const starting = (id: string, via: typeof Via.Type) =>
+    serial(id, async () => {
+      const question = await book.load(id);
+      if (question?.state === "open") await start(question, via);
+    });
+
+  const report = (id: string, write: (question: Question) => { text: notice.Text; closed: boolean } | undefined) =>
+    serial(id, async () => {
+      const question = await book.load(id);
+      const said = question && !ran(question) && write(question);
+      if (!question || !said) return;
+      const told = {
+        id: SessionMessage.ID.make(`msg_${id.slice(4)}`),
+        to: question.asker,
+        ...said.text,
+        delivered: false,
+        state: "ended",
+        by: "run",
+      } as const;
+      const settled = { by: question.asker, at: Date.now(), why: said.text.description };
+      const next: Question = {
+        ...question,
+        ...(said.closed ? { state: "closed", settled } : {}),
+        notices: [...question.notices, told],
+      };
+      await book.save(next);
+      after(next);
+    });
+
+  /** Resolves once the session has the result, or Cullyn knows that it can't. */
+  const ended = async (id: string, result: Result) => {
+    if (await book.load(id)) {
+      await report(id, (question) => ({ text: tell.ended(question, result), closed: false }));
+      return deliver(id);
+    }
+    const { session_id, reason, commands } = spec(id);
+    const text = tell.ended({ id, terminal: { command: commands.join("\n") } }, result);
+    const target = await find(session_id);
+    const recorded =
+      target &&
+      (await host.synthetic({
+        sessionID: Session.ID.make(target.id),
+        id: SessionMessage.ID.make(`msg_${id.slice(4)}`),
+        ...text,
+        metadata: { source: "run", id, state: "ended", by: "run" },
+        delivery: "steer",
+        resume: !closed(target),
+      }));
+    if (!recorded) await undelivered(reason, text);
+  };
+
+  /** Closes the books on a run whose folder is gone. One that was answered or dismissed is already settled. */
+  const vanished = (id: string) =>
+    report(id, (question) => {
+      const started = question.settled?.choices?.includes(runIt) ?? false;
+      if (question.state !== "open" && !started) return;
+      return { text: tell.vanished(question, started), closed: !started };
+    });
+
   const settle = (
     id: string,
     decide: (question: Question) => Decision,
@@ -373,6 +465,8 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
       if ("refuse" in decision) return decision;
       if (!decision.changed) return { ...decision, row: found.row };
       const { next } = decision;
+      const started = question.terminal && question.state === "open" ? await withdraw(id) : undefined;
+      if (started) return settledAlready(await start(question, started.by === "phone" ? "phone" : "tui"));
       if (next.state === "answered") await keep(id, images);
       const shown = row(next, found.row.title, quiet.read([next]).get(next.asker));
       return { next: await commit(next), changed: true, row: shown };
@@ -412,7 +506,11 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     return { item: { ...item, text }, unpark: { choice, session, at: park.at } };
   };
 
-  const ask = async (asks: readonly Ask[], call: Call) => {
+  const ask = async (
+    asks: readonly Ask[],
+    call: Call,
+    run?: { readonly id: string; readonly start: () => Promise<Terminal> },
+  ) => {
     const chain = await lineage(call.sessionID);
     const asker = { id: call.sessionID, parent: chain[1], root: chain.at(-1) ?? call.sessionID };
     const infos = await Promise.all([...new Set([asker.id, asker.root])].map(find));
@@ -434,7 +532,8 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
       ? { messageID: call.messageID, callID: call.id, flow: snap }
       : { messageID: call.messageID, callID: call.id };
     const targets = await Promise.all(asks.map((item) => target(item, asker.root)));
-    const made = targets.map(({ item, unpark }) => create(item, asker, callInfo, unpark));
+    const held = run && { id: run.id, terminal: await run.start() };
+    const made = targets.map(({ item, unpark }) => create(item, asker, callInfo, unpark, held));
     const [first, ...rest] = made;
     const told = asker.parent
       ? [
@@ -460,6 +559,8 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     await Promise.all(
       all.map(async (question) => {
         if (question.asker === sessionID) {
+          if (question.terminal && question.state === "open") await withdraw(question.id);
+          if (owed(question)) await deliver(question.id);
           await serial(question.id, () => book.remove(question.id));
           await drop(question.id);
           await emit(question).catch((error: unknown) => fail("emit changed", error));
@@ -512,12 +613,12 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     await Promise.all(
       all.map(async (question) => {
         const age = Date.now() - (question.settled?.at ?? question.at);
-        if ((question.state !== "open" || !live.has(question.id)) && age > kept) {
+        if ((question.state !== "open" || !live.has(question.id)) && age > kept && !owed(question)) {
           await serial(question.id, () => book.remove(question.id));
           await drop(question.id);
         } else if (releasing(question)) {
           await release(question.id);
-        } else if (live.has(question.id) && question.notices.some((item) => !item.delivered)) {
+        } else if (owed(question) || (live.has(question.id) && question.notices.some((item) => !item.delivered))) {
           await deliver(question.id);
         }
       }),
@@ -537,6 +638,10 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     list,
     openFor,
     settle,
+    runs,
+    starting,
+    ended,
+    vanished,
     abandon,
     ask,
     deliver,

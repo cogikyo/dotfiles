@@ -6,6 +6,7 @@ import { realpathSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { opened } from "../mail/store.ts";
+import { running } from "../run/state.ts";
 import { activity, content } from "../sessions/query.ts";
 import { tag } from "../sessions/tags.ts";
 import { choice, form, Input } from "./offer.ts";
@@ -149,7 +150,10 @@ type Member = {
 };
 
 export function members(file: string, sessionID: string, offering?: number) {
-  return opened(file, (db) => db.query<Member, [string, number | null]>(family).all(sessionID, offering ?? null));
+  const runs = new Set(running().map((run) => run.sessionID));
+  return opened(file, (db) => db.query<Member, [string, number | null]>(family).all(sessionID, offering ?? null)).map(
+    (member) => (runs.has(member.id) ? { ...member, active: 1 } : member),
+  );
 }
 
 const locations = `

@@ -1,5 +1,6 @@
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Schema } from "effect";
+import { runIt } from "../run/runner.ts";
 import { caps, Check, Option, refusals, State, Terminal, Via, type Ask, type Lost, type Row } from "./rpc.ts";
 
 export const Image = Schema.Struct({ mime: Schema.String, size: Schema.Int, sha256: Schema.String });
@@ -18,7 +19,7 @@ const Notice = Schema.Struct({
   to: Schema.String,
   text: Schema.String,
   description: Schema.String,
-  state: Schema.Literals(["asked", "answered", "closed", "reopened"]),
+  state: Schema.Literals(["asked", "answered", "closed", "reopened", "ended"]),
   by: Schema.String,
   via: Schema.optionalKey(Via),
   delivered: Schema.Boolean,
@@ -97,12 +98,13 @@ export function create(
   asker: { id: string; parent?: string; root: string },
   call: Question["call"],
   unpark?: Unpark,
+  run?: { id: string; terminal: Terminal },
 ) {
   const held = ask.check !== undefined;
   const approval = held || (ask.approval ?? false);
   const { flow, ...meta } = call;
   return {
-    id: mint(),
+    id: run?.id ?? mint(),
     asker: asker.id,
     ...(asker.parent ? { parent: asker.parent } : {}),
     root: asker.root,
@@ -117,6 +119,7 @@ export function create(
     approval,
     ...(ask.check ? { check: ask.check } : {}),
     ...(ask.reraises ? { reraises: ask.reraises } : {}),
+    ...(run ? { terminal: run.terminal } : {}),
     ...(unpark ? { unpark } : {}),
     state: "open",
     notices: [],
@@ -154,7 +157,7 @@ export function lost(question: Question): Lost {
 
 const refuse = (type: Kind): Decision => ({ refuse: { type, message: refusals[type] } });
 
-const settledAlready = (question: Question): Decision => ({
+export const settledAlready = (question: Question): { readonly refuse: Refusal } => ({
   refuse: { type: "lost", message: refusals.lost, data: lost(question) },
 });
 
@@ -166,10 +169,26 @@ export function invalid(question: Question, given: Given) {
   return !question.multiple && choices.length > 1;
 }
 
-export function answer(question: Question, actor: Actor, given: Given, ref?: string): Decision {
+/** A run its runner has started. Only the runner can say so, so no answer ever picks Run it. */
+export const begun = (question: Question, via: typeof Via.Type): Question => ({
+  ...question,
+  state: "answered",
+  settled: { by: "user", via, at: Date.now(), choices: [runIt] },
+});
+
+export const ran = (question: Question) => question.notices.some(({ state }) => state === "ended");
+
+/** On a run card, any text or image makes the answer a comment. */
+function commented(question: Question, given: Given): Given {
+  if (!question.terminal || !(given.text?.trim() || given.images?.length)) return given;
+  return { text: given.text, images: given.images };
+}
+
+export function answer(question: Question, actor: Actor, reply: Given, ref?: string): Decision {
+  const given = commented(question, reply);
   if (!user(actor) && actor.by === question.asker) return refuse("own_question");
   if (!user(actor) && question.approval) return refuse("approval_only");
-  if (invalid(question, given)) return refuse("bad_answer");
+  if (invalid(question, given) || (question.terminal && given.choices?.includes(runIt))) return refuse("bad_answer");
   if (question.state !== "open") return settledAlready(question);
   const settled: Settled = {
     ...stamp(actor, ref),
@@ -189,7 +208,7 @@ export function close(question: Question, actor: Actor, why?: string, ref?: stri
 
 export function reopen(question: Question): Decision {
   if (question.state === "open") return { next: question, changed: false };
-  if (question.state === "answered") return refuse("not_reopenable");
+  if (question.state === "answered" || question.terminal) return refuse("not_reopenable");
   const { settled: _, ...rest } = question;
   return { next: { ...rest, state: "open", reopened: Date.now() }, changed: true };
 }

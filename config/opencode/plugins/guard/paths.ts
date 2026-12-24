@@ -44,6 +44,7 @@ const fixed = [
   ".local/state/hyprd/firefox-profiles",
   ".local/state/hyprd/browser-sessions",
   ".local/state/firefox-sessions",
+  ".local/state/run",
   ".local/state/dotfiles/secrets-manifest.approved",
   ".docker/config.json",
   ".histfile",

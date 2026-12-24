@@ -10,6 +10,8 @@ import * as store from "../mail/store.ts";
 import { handoff } from "../sessions/handoff.ts";
 import { frozen } from "../sessions/hold.ts";
 import { leads, recover, standsBy, stayOpen } from "../sessions/roles.ts";
+import { tool as runTool } from "../run/tool.ts";
+import { watcher } from "../run/watch.ts";
 import { api as sessions, refusal } from "../sessions/rpc.ts";
 import { fact, type Lane } from "../workflow/progress.ts";
 import { api as workflow } from "../workflow/rpc.ts";
@@ -47,7 +49,7 @@ const instructions = (hold: boolean, lead: boolean) =>
     "- To revise the running plan, pass it whole in a lone `workflow({ change })` call and keep working. For a new one, pass the whole plan as the `propose` string of a lone `workflow` call (add `ready: true` when relevant checks show it is ready; omit when uncertain) and end the turn. Only Cullyn starts it, in Focus or not. Never substitute `question`, `questions` or `verify/decide`. After Delay, reassess on a later useful turn without repeating immediately or setting a timer.",
     "- For a push, deploy or post that still needs the user's yes, call `publish` alone with the exact target and content and end the turn. Never use `question` or `questions` for that approval.",
     "- With Focus off, launch `verify/decide` for an approval boundary nobody has approved, work that grows past Cullyn's request or a spent repair limit, and decide the rest here unless COLLAB.md keeps it for him. With Focus on, or its line missing or unavailable, bring those three to him.",
-    "- Keep `approve` for non-interactive root commands and `terminal` for steps needing the user's keyboard.",
+    "- Use `run` for anything that needs root or Cullyn's input. A run he started counts as work until its result arrives.",
     "- Inside approved scope, decide small things yourself unless a rule needs Cullyn's yes: take your own recommendation, say so in one line and move on. A card is for a choice only Cullyn can make that changes the result, never for an offer to do more.",
     "- Don't leave him a question or an offer in chat. The one exception is asking back on a message he just sent, when no work waits on the answer. If that's all you did, stop without repeating it.",
     `- For decisions that are still Cullyn's, use \`questions\` now, including required reviews or confirmation of review. Name what to review, where and why. Set \`wait: true\` up front for required answers and \`approval: true\` with selectable \`options\` for Cullyn-only decisions. ${hold ? "Then stop." : "Continue independent work, then stop if blocked."}`,
@@ -209,16 +211,13 @@ const hasRecommended = (messages: readonly SessionMessage.Info[]) =>
 
 const missing = Schema.is(Schema.Struct({ _tag: Schema.Literals(["Session.NotFoundError", "SessionNotFoundError"]) }));
 
-const settledNotice = Schema.is(
+const shut = Schema.is(
   Schema.Struct({
-    _tag: Schema.Literals([
-      "Session.NotFoundError",
-      "SessionNotFoundError",
-      "Session.ClosedError",
-      "Session.SyntheticConflictError",
-      "ConflictError",
-    ]),
+    _tag: Schema.Literals(["Session.NotFoundError", "SessionNotFoundError", "Session.ClosedError"]),
   }),
+);
+const repeated = Schema.is(
+  Schema.Struct({ _tag: Schema.Literals(["Session.SyntheticConflictError", "ConflictError"]) }),
 );
 
 function hostFor(ctx: Plugin.Context, run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>): Host {
@@ -236,10 +235,18 @@ function hostFor(ctx: Plugin.Context, run: <A, E>(effect: Effect.Effect<A, E>) =
     synthetic: (input) =>
       run(
         ctx.session.synthetic(input).pipe(
-          Effect.asVoid,
-          Effect.catchIf(settledNotice, () => Effect.void),
+          Effect.as(true),
+          Effect.catchIf(repeated, () => Effect.succeed(true)),
+          Effect.catchIf(shut, () => Effect.succeed(false)),
         ),
       ),
+    alert: async (title, text) => {
+      const proc = Bun.spawn(["notify-send", "--app-name=OpenCode", "--urgency=critical", title, text], {
+        stderr: "pipe",
+      });
+      const said = await new Response(proc.stderr).text();
+      if ((await proc.exited) !== 0) throw new Error(`notify-send: ${said.trim()}`);
+    },
     workflow: (sessionID) =>
       run(
         Effect.suspend(() => ctx.rpc(workflow).state({ sessionID })).pipe(
@@ -421,6 +428,9 @@ export default Plugin.define({
       emit = (question) =>
         run(rpc.events.emit("changed", { id: question.id, root: question.root }).pipe(Effect.asVoid));
 
+      const runs = watcher(core, fail);
+      yield* Effect.addFinalizer(() => Effect.sync(runs.stop));
+
       const queued = new Map<string, Queued>();
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
@@ -523,6 +533,7 @@ export default Plugin.define({
               catch: asToolError,
             }),
         });
+        editor.add(runTool(ctx, core, runs.adopt));
         editor.add({
           name: "question_list",
           description: listDescription,
@@ -587,8 +598,9 @@ export default Plugin.define({
       yield* subscribe(ctx, core, queued, fail);
 
       const runSweep = () => {
-        if (claim(`sweep/${Math.floor(Date.now() / SWEEP)}`))
-          void core.sweep().catch((error: unknown) => fail("sweep", error));
+        if (!claim(`sweep/${Math.floor(Date.now() / SWEEP)}`)) return;
+        void runs.sweep();
+        void core.sweep().catch((error: unknown) => fail("sweep", error));
       };
       runSweep();
       const timer = setInterval(runSweep, SWEEP);

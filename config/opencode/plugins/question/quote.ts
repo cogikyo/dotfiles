@@ -1,5 +1,6 @@
 import { TextareaRenderable, type Renderable } from "@opentui/core";
 import { createMemo, createSignal, onCleanup } from "solid-js";
+import { reach, runIt } from "../run/runner.ts";
 import { prompts } from "../statusline/prompt.ts";
 import { required, type LiveStore, type Reply } from "./live.ts";
 import { caps, type Row } from "./rpc.ts";
@@ -172,6 +173,11 @@ export function replies(context: Context, store: LiveStore, sessionID: string) {
     try {
       const reply = snapshot && input ? content(input, snapshot) : {};
       if (!choices.length && !reply.text && !reply.images) return;
+      if (row.terminal && choices.includes(runIt) && !reply.text && !reply.images) {
+        const { ok, error } = await reach(row.id, "window");
+        if (!ok) warn(error ?? "It has already started.");
+        return;
+      }
       const sent = await store.answer(sessionID, row, { ...reply, ...(choices.length && { choices }) });
       if (sent && snapshot && input && draft.attached(row) && unchanged(input, snapshot)) {
         restore(input);

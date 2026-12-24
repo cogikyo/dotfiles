@@ -145,7 +145,8 @@ export const refusals = {
   lost: "the question was already settled",
   bad_answer: "an answer needs distinct listed choices, one unless the question takes several, or text or images",
   bad_image: "an image must be a png, jpeg or webp data URI or a file under /tmp/opencode/, of 1 byte to 8 MiB",
-  not_reopenable: "an answered question stays answered",
+  not_reopenable: "an answered question stays answered, and a closed run stays closed",
+  unconfirmed: "it can't be confirmed as Cullyn's, from his phone or a TUI at his desk",
   own_question: "a session cannot answer its own question",
   approval_only: "only Cullyn may answer an approval question",
   not_allowed: "only the asker, an ancestor of it, or Cullyn may close a question",
@@ -160,9 +161,7 @@ export const Scope = Schema.Struct({
 });
 export type Scope = typeof Scope.Type;
 
-const Ref = Schema.optionalKey(
-  Schema.String.check(Schema.isPattern(new RegExp(`^[A-Za-z0-9._:-]{1,${caps.ref}}$`, "u"))),
-);
+const Ref = Schema.String.check(Schema.isPattern(new RegExp(`^[A-Za-z0-9._:-]{1,${caps.ref}}$`, "u")));
 
 export const Choices = Schema.Array(Schema.String).check(Schema.isMaxLength(caps.options), Schema.isUnique());
 
@@ -186,13 +185,14 @@ const Close = Schema.Struct({
   via: Via,
   ref: Ref,
 });
-const Reopen = Schema.Struct({ id: QuestionID, session: Schema.String, via: Via });
+const Reopen = Schema.Struct({ id: QuestionID, session: Schema.String, via: Via, ref: Ref });
 const Listed = Schema.Struct({ questions: Schema.Array(Row), omitted: Schema.Int });
 const One = Schema.Struct({ question: Row });
 
 const portable = Schema.toStandardSchemaV1;
 const lost = portable(Lost);
 const gone = portable(Schema.Struct({ id: Schema.String }));
+const unconfirmed = portable(Reason);
 
 export const api = Rpc.define({
   id: "question",
@@ -205,9 +205,9 @@ export const api = Rpc.define({
     answer: {
       input: portable(Answer),
       output: portable(One),
-      errors: { lost, gone, bad_answer: portable(Reason), bad_image: portable(Reason) },
+      errors: { lost, gone, unconfirmed, bad_answer: portable(Reason), bad_image: portable(Reason) },
     },
-    close: { input: portable(Close), output: portable(One), errors: { lost, gone } },
+    close: { input: portable(Close), output: portable(One), errors: { lost, gone, unconfirmed } },
     abandon: {
       input: portable(Schema.Struct({ root: Schema.String, why: Text(caps.why) })),
       output: portable(Schema.Struct({})),
@@ -215,7 +215,7 @@ export const api = Rpc.define({
     reopen: {
       input: portable(Reopen),
       output: portable(One),
-      errors: { gone, not_reopenable: portable(Schema.Struct({ state: State, by: Schema.String })) },
+      errors: { gone, unconfirmed, not_reopenable: portable(Schema.Struct({ state: State, by: Schema.String })) },
     },
   },
   events: {

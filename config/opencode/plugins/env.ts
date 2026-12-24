@@ -13,6 +13,8 @@ export default Plugin.define({
         if (host) shell.env[name] = host;
         else delete shell.env[name];
       }
+      // kitty's own variables lead to the terminal Cullyn answers cards in.
+      for (const name of Object.keys(shell.env)) if (name.startsWith("KITTY_")) delete shell.env[name];
     });
   },
 });

@@ -139,7 +139,7 @@ function SidebarRow(props: { context: Context; store: LiveStore; sessionID: stri
           ▸
         </text>
       </Show>
-      <Show when={props.row.approval}>
+      <Show when={props.row.approval && !props.row.terminal}>
         <text fg={theme().text.feedback.error.base} wrapMode="none" flexShrink={0}>
           ◆
         </text>

@@ -3,6 +3,7 @@ import { Option, Schema } from "effect";
 import { batch } from "solid-js";
 import { createStore, reconcile, type SetStoreFunction } from "solid-js/store";
 import { api, Lost, type Answer, type Row } from "./rpc.ts";
+import { vouched } from "./sent.ts";
 
 type Context = Plugin.Context;
 export type Reply = Pick<Answer, "choices" | "text" | "images">;
@@ -14,6 +15,7 @@ export const TAP_GUARD_MS = 350;
 const dismissal = {
   why: "Not important to Cullyn. Decide it yourself if you're allowed to, otherwise leave it. Don't ask again.",
 };
+const runDismissal = { why: "Dismissed. Don't run it another way, and don't ask again." };
 
 export type Group = {
   readonly asker: string;
@@ -164,9 +166,14 @@ function createActions(env: StoreEnv) {
     if (row.state !== (action === "reopen" ? "closed" : "open") || !guardTap(row.id)) return false;
     const root = env.rootOf(sessionID);
     try {
-      const { question } = await env.rpc[action](
-        { ...(action === "close" ? dismissal : reply), id: row.id, session: row.asker, via: "tui" },
-        locationOf(env.context, root),
+      const { question } = await vouched(
+        {
+          ...(action !== "close" ? reply : row.terminal ? runDismissal : dismissal),
+          id: row.id,
+          session: row.asker,
+          via: "tui" as const,
+        },
+        (input) => env.rpc[action](input, locationOf(env.context, root)),
       );
       env.splice(root, question);
       return true;

@@ -173,7 +173,7 @@ Other releases that land during a turn, such as a Park completion or alarm, leav
 The server rechecks eligibility on events and in a sweep at setup and every 10 seconds.
 If compaction drops delivered mail before an assistant response, a later safe step can restate all of it once, each with its original message ID, without a new wake or authority.
 
-Mail never interrupts a tool, dismisses a form or answers a permission prompt, including `terminal`.
+Mail never interrupts a tool, dismisses a form or answers a permission prompt.
 Delivery waits through decision handoffs, open forms, permissions, compaction and staged reverts.
 Urgent mail is the exception for an open [Workflow](#workflow) card: it wakes the session, and the card stays open.
 Undelivered [question card](#question-cards) answers and closing or reopening notices block a wake, as do competing input, an execution claim or a failed or interrupted last turn.
@@ -226,7 +226,7 @@ See [Byline](#byline) for transcript boxes and [Hyprd](#hyprd) for desktop notic
 
 Use `questions` for ordinary decisions under [Asking](../collab/COLLAB.md#asking).
 For push, deploy or post approval, call [`publish`](#publish) alone with the exact target and content, then end the turn.
-Neither `question` nor `questions` can substitute for it, [Workflow](#workflow) consent, [Done](#done), [Approve](#approve), [Terminal](#terminal) or [Park](#parking).
+Neither `question` nor `questions` can substitute for it, [Workflow](#workflow) consent, [Done](#done), [Approve](#approve), [Run](#run) or [Park](#parking).
 
 `ask` returns IDs immediately for up to six independent cards per call.
 The sidebar uses `header` to identify each card.
@@ -267,7 +267,7 @@ When the whole subtree goes idle, all of the asker's open cards become **Require
 After 15 quiet seconds they become **Blocking** (`blocking: true`).
 Resuming work restores the original wait and clears blocking.
 The server emits `question.changed` at execution start, end and the quiet deadline without waking the asker.
-Sessions counts an open card as **Waiting** only for blocking, approval or terminal requests.
+Sessions counts an open card as **Waiting** only for blocking, approval or run requests.
 
 Set `approval: true` for Cullyn's approval or required review, including scope and permission decisions without a dedicated tool.
 For attended checks, `check: "ready"` and `check: "verdict"` each imply both approval and wait.
@@ -291,6 +291,12 @@ If the call fails, it retries for about 30 seconds, then on each one-minute swee
 The saved card carries the pending release through a restart.
 A refusal, such as an undo staged since the ask, is final and skips the retries.
 The notice's `Unpark:` line gives the outcome and tells the asker not to clear the park.
+
+Before it settles a card as Cullyn's, the server checks with the app that sent the answer, dismissal or reopening.
+Each one carries a `ref` that names its sender, and the sender must repeat the same input over its own socket.
+A desk `ref` holds the TUI's process ID, which must run in a terminal of the login session at costello's screen.
+A phone `ref` is confirmed by `ganglia-opencode`.
+Anything else fails with `unconfirmed` and changes nothing, including an RPC or HTTP call from an agent's shell and a TUI over ssh.
 
 Answers arrive as notices. First answer wins.
 A parent can `answer` a child's ordinary card by ID with `choices` or `text`.
@@ -339,7 +345,6 @@ If the handoff still looks unresolved after the correction, the plugin logs a wa
 Answers resume the session as the next message and remain visible in the transcript.
 Chat can start a turn while a hidden legacy `question` still needs a native answer. It has no ledger card to `close`.
 An older client's cancellation can record `Dismissed` without resuming. Host interruption or failure can clear the form without a decision.
-The `terminal` tool's popup stays synchronous.
 
 Outcome descriptions use `Answered`, `Dismissed`, `Withdrew`, or `Dropped` plus the question count.
 Without Byline, the host shows a line such as `◈ Dismissed 1 question`.
@@ -1244,6 +1249,20 @@ For every agent, it denies recognized shell Grok launches, `opencode api` calls,
 The permission `evaluate` hook also denies these routes by URL for Code Mode fetches and each redirect hop, and by command for automation shell actions.
 Shell matching is text-only, after decoding `%XX` escapes and dropping quotes and backslashes, so a command that builds the URL at run time still gets past it.
 The read routes, `oauth/usage` and `rate-limit-reset-credits` without `/consume`, stay allowed.
+
+`guard/surfaces.ts` keeps every agent away from what only Cullyn may approve, type into or stop:
+
+- **Runs:** the `cardrun` program except `cardrun list`, `~/.local/state/run` and the runner's sockets.
+- **Services:** starting, stopping, signalling or editing `cardrun-*`, `ganglia-*` and `turnkey*` units; `status`, `show` and logs stay allowed.
+- **Desktop input:** `wtype`, `ydotool`, `dotool`, `xdotool`, Hyprland's command socket, and `hyprctl` calls that run programs, send keys, change binds or load plugins.
+  - Reads such as `hyprctl clients` and screenshots stay allowed.
+- **Terminals:** `kitty`, `kitten @` and Kitty's sockets, plus `tmux` and `screen` except to list or read.
+
+It reads the command's text, so a script that builds one of these names at run time still gets past it.
+
+`guard/sudo.ts` rejects `shell` calls to `sudo` without `-n` or `--non-interactive`, and points to [`run`](#run).
+It adds the same pointer when shell output says sudo needed a terminal or a password.
+
 For every agent, it denies shell assignments of `GOCACHE` or `GOMODCACHE`, or of `XDG_CACHE_HOME` on a `go` command, since a per-task Go cache starts every build cold.
 For every agent and tool, it rejects inputs naming nonexistent default XDG user dirs relocated by `user-dirs.dirs`, except fields used to find or fix stale references and `subagent` prompts, and lists the configured dirs in the denial.
 Use `x` for X search, `tools.opencode.sessions` inside `execute` for history, `session_create` for new sessions, and `session_role` for session roles.
@@ -1272,7 +1291,7 @@ The [agy](#agy) bridge offers `web_fetch` only inside `execute`, since a direct 
 `/tmp/opencode` is a disk-backed bind mount of `~/.cache/opencode-tmp` and survives reboots.
 System tmpfiles (`system/etc/tmpfiles.d/opencode-tmp.conf`) remove unused entries in `/tmp/opencode` as root after 3 days.
 
-`guard/harness/` compares the guard against a baseline rev with `bun`: `probe.ts` checks curated cases (`cases.ts`) and terminal `prompts()`, `fuzz.ts` checks generated mutations, and `replay.ts <history.json…>` replays recorded shell calls.
+`guard/harness/` compares the guard against a baseline rev with `bun`: `probe.ts` checks curated cases (`cases.ts`) and `prompts()` from `guard/sudo.ts`, `fuzz.ts` checks generated mutations, and `replay.ts <history.json…>` replays recorded shell calls.
 Set `BASE` (default `cd7d96c1`), `OUT` (default `/tmp/opencode/guard-harness`), or `AGENTS` for `fuzz.ts` (default `collab,build/general,review/general`) to adjust a run.
 
 ## Cogikyo
@@ -1284,57 +1303,67 @@ Notices are deduplicated in memory per session and top-level dotfiles path withi
 The plugin never blocks or changes the write; hook errors log `cogikyo: dotfiles notice skipped`.
 Shell writes (`cp`, `tee`, `>`) are not covered.
 
-## Terminal
+## Run
 
-`terminal/server.ts` exposes `terminal` with `command`, `reason`, and optional `workdir`, which defaults to the session directory.
-Use it only for commands that need the user's keyboard, including passwords, interactive prompts, and `dctl` root stages.
-Send non-interactive root commands to [`approve`](#approve), and run other commands in `shell`.
-Only top-level sessions can call it; children get an error before any question or window and must return the command to their parent as a blocker.
-The `reason` tells the user what the command does and what they must type or answer.
-Before calling, state your results, show the command in a bash fence, and explain what the user must do, because the window covers the session.
-Before asking, the plugin rejects control characters except newline and tab in `command`; `reason` and `workdir` allow none.
-It calls `ctx.permission.assert`, so configured deny rules still block.
+`run` asks Cullyn to run 1 to 8 commands, from his phone or his desk, and returns a [question card](#question-cards) ID at once.
+Use it for anything that needs root or his input, and `shell` for the rest.
+Only top-level sessions can call it; a child returns the commands to its parent as a blocker.
 
-After its guards, the plugin calls the registered `question` tool after transforms, so the question plugin's wrapper applies; a missing tool fails with `Tool.Error`.
-The popup has one question with header `Terminal`, showing the reason, `in <dir>` when the workdir differs from the session directory, then the command.
-It offers `Run it`, `Run manually`, and the question tool's built-in typed answer.
-`Run manually` opens no window and runs nothing; the result tells the model to reply with a copyable bash fence, short context, and then end its turn.
-A typed answer also opens no window and runs nothing; the user's text returns to the model.
-Esc propagates the question's dismissal and ends the step.
-Completed results carry `choice: "run" | "manual" | "typed"` metadata.
+The card shows every command in order, the reason and the directory. **Details** shows `expects`, which says what he'll have to type.
+The commands take at most 1,500 characters together and the directory 512; a longer call fails before a card opens.
+[Guard](#guard) checks each command as it would in `shell`. It refuses a push or landing that needs approval, which belongs to [`publish`](#publish).
 
-`terminal/tui.tsx` follows `metadata.tool` to a tool part named `terminal`, then turns the docked form's left border and `Questions` title the theme's error red.
-It tints [`approve`](#approve) forms the same way when `metadata.kind` is `approve` and `metadata.tool` names a running `approve` part whose pending `id` matches `turnkeyID`.
-Their command is the `turnkey approve` line when `Run manually` shows it, and otherwise that part's stored `argv`.
-When an `approve` call reports `running` or ends, the plugin resyncs the session's permission list if it still holds that call's own `terminal` request for the `turnkey approve` line.
-The host drops a permission request whose wait was interrupted without publishing `permission.replied`, so a phone approval could otherwise leave that prompt on screen; the resync never replies to or cancels a request.
-It renders the command as a bash code block with code-blocks' Vagari style and bash parser, matching transcript fences; if the exact command text is not found, the command stays plain.
-Other forms keep host colors, and the plugin restores its changes when the form goes away.
+- **Root:** when every command is `sudo` and plain words, one passkey tap approves the whole set.
+  - Shell syntax, a `sudo` option or `expects` rules this out.
+  - These commands can't read input.
+- **Shell:** anything else runs in one terminal, in order, and stops at the first failure.
+  - Each `sudo` inside asks him for its own tap.
 
-`Run it` opens a fresh Kitty window with class `opencode-terminal`, `--title` set to `<session title> — <reason>`, and remote control disabled.
-Session-title control characters become spaces; a title that is empty after trimming becomes `OpenCode`.
-`config/hypr/hyprland.lua` floats and centers it with a red border.
-`terminal/run.sh` sets the Kitty tab title to the session title with OSC 2 and prints a header with the session badge, wrapped reason, and working directory (`~`-abbreviated and `%q`-escaped).
-The command uses `bat` highlighting with a plain-text fallback and `$` on its first line; a rule separates the header from command output.
-The runner executes the command in a real tty without another confirmation.
-The footer shows `✓ exit N · Enter to close`, with `✗` for a nonzero exit; runner failures show a separate message.
-Queued input is discarded before the Enter wait; only a fresh Enter or closing the window dismisses it.
-The call blocks until the window exits, then returns the recorded command exit code, cleaned output tail, and log path under `/tmp/opencode/terminal/<call id>/` when available.
-The report distinguishes a window closed before startup from one closed during execution without an exit code.
-For debugging, inspect the call directory's `result` record and `runner.err`; runner failures are reported separately from command exit codes.
+### Answering a run card
 
-[`approve`](#approve) runs the same runner with `--approve <session> <reason> <command> <id>`, which prints the header with `#` before the command and no working directory.
-It rejects an id that is not 32 lowercase hex characters, then runs only `/usr/bin/sudo -k /usr/local/bin/turnkey approve <id>`, with no log or result record.
+- **`Run it`** starts it from the phone.
+- **Open**, at the desk, shows the runner's window. Enter there starts it, and Esc or `q` closes the window and runs nothing.
+- **`I'll run it myself`** runs nothing, and the agent replies with the commands to copy.
+- Any text or image is a comment: it runs nothing and closes the card.
+- **Dismiss** also runs nothing, and tells the agent not to run it another way or ask again. A closed run card can't be reopened.
 
-The plugin rejects recognized `shell` calls to `sudo` without `-n` or `--non-interactive` before execution.
-The rejection points to [`approve`](#approve) for non-interactive root commands, and to `terminal` for interactive ones.
-It also appends that pointer when shell output contains `sudo: a terminal is required` or `sudo: a password is required`, with `ssh -t` inside `terminal` suggested for remote sudo.
+While a run is live, a line above the composer shows its command and whether it wants input, a password or a root approval.
+**Open** shows its window, **Take over** moves typing from the phone to the desk, and **Stop** ends it.
+When it asks for root, the window lists everything he would sign, then `p` approves with his password.
+
+### Runner and result
+
+Each card has its own `cardrun` process in the user unit `cardrun-<card ID>.service`, which holds the commands, the terminal and the result.
+Its source is `cmds/internal/cardrun` in cogikyo, and the plugin runs the copy installed with `ganglia-lab`.
+Every start first checks that OpenCode still lists the card as open, so a settled card never runs, and nothing starts while OpenCode can't answer.
+The runner saves the start before it runs anything, and never starts the same commands twice.
+After a crash or reboot, a card nobody started still works; one that may have started reports `Lost: it may have run.`
+`~/.local/state/run/<card ID>/` keeps the commands, the state and an undelivered result, never live output.
+
+At most 4 runs can be live and 8 unstarted cards can hold a process.
+A later card still opens, and gets its process when one is free or he presses **`Run it`** or **Open**.
+If he opens it early and doesn't start it, it goes back in the queue.
+
+`run/watch.ts` follows each runner, records the start on the card and delivers the result once.
+`question.answer` refuses **`Run it`** from every caller, because only the runner knows whether anything started.
+A started run counts as work until its session has the result, so [Done](#done), [Park](#parking) and the [idle check](#idle-check) wait for it.
+The result is a notice with source `run`: which command stopped it, its exit code and the last 6,000 characters of output.
+If Cullyn typed into the run, the output stops at his first key.
+If the session is closed or deleted, a desktop alert gives him the result instead, and the plugin retries until one of the two works.
+
+Before you load a version of these plugins without `run`, wait until `cardrun list` prints nothing.
+That version can't deliver a result, and a card still open there would never settle its runner.
+
+```sh
+~/.local/state/cogictl/organs/ganglia.lab/bin/cardrun list
+```
 
 ## Approve
 
 `approve/server.ts` exposes `approve` with `argv` and a one-line `reason` of at most 500 characters.
 It asks the user to approve one root command through the `turnkey` client at `/usr/local/bin/turnkey`, at the desk with sudo or with a passkey on their phone.
-Use it for every non-interactive root command, wherever the user is; use `terminal` for interactive commands, password prompts, and `dctl` root stages.
+Use [`run`](#run) for root commands, and `approve` only for one non-interactive command when `run` failed for a technical reason before it asked for root.
+His refusal, his Stop and a failed command are never that.
 Get any approval the user or repository requires first, such as ask-first root stages; the form does not replace it.
 The command runs as root in a transient `turnkey-<id>.service` unit with cwd `/`, no stdin or tty, and a clean environment.
 
@@ -1354,13 +1383,18 @@ When `turnkey` reports a pending request, the plugin checks that the id is 32 lo
 It then claims a seat for that id and sends `argv`, `exe`, `flags`, and `expires` as tool progress metadata.
 `approve/prompt.ts` opens a native form through `ctx.session.form`, titled `Run as root`, with metadata exactly `{ kind: "approve", turnkeyID, tool: { messageID, id } }`.
 The form shows the record's reason, the expiry, `runs <exe>`, each record flag in plain words, and the stored command last.
-[Terminal](#terminal)'s TUI tints it like a `terminal` prompt and highlights its last command.
+`approve/tui.tsx` turns the form's left border and `Questions` title the theme's error red when its metadata names a running `approve` call with the same pending id.
+It renders the last command as a bash code block with code-blocks' Vagari style and bash parser, or leaves it plain when the exact text isn't found.
+That command is the `turnkey approve` line when `Run manually` shows it, and otherwise the call's stored `argv`.
+When an `approve` call reports `running` or ends, the plugin resyncs the session's permission list if it still holds that call's own request for the `turnkey approve` line.
+The host drops a permission request whose wait was interrupted without publishing `permission.replied`, so a phone approval could otherwise leave that prompt on screen; the resync never replies to or cancels a request.
 The host pushes only `question` forms to the phone, and neither the question plugin nor mail withdraws this form.
 The plugin API has no wait for a form answer, so the prompt reads the form's state every 500 ms.
 
 The form offers these answers:
 
-- **`Run it`** opens a Kitty window with `terminal`'s flags that runs only `sudo -k turnkey approve <id>`.
+- **`Run it`** opens a Kitty window that runs only `sudo -k turnkey approve <id>`, through `approve/window.sh`.
+  - The window has class `opencode-terminal`, which `config/hypr/hyprland.lua` floats, centers and borders in red, and remote control is disabled.
   - The id comes from the client's own `pending` event; the window shows the stored command and never handles the password.
   - It is offered only when the server has a display and `kitty`.
 - **`Run manually`** reopens the form with `/usr/bin/sudo -k /usr/local/bin/turnkey approve <id>` as its last line, for the user to run in their own terminal.
@@ -1369,7 +1403,7 @@ The form offers these answers:
 - **`Deny`** sends an `answer` with `deny: true` for that id to `/run/turnkey/sock`, then waits for the stream's `denied`.
 - A typed answer or Esc abandons the request by closing the client, which counts no denial; typed text is feedback, never approval.
 
-`Run it` and `Run manually` first assert the `terminal` permission for `/usr/bin/sudo -k /usr/local/bin/turnkey approve <id>` from the same call, once per call.
+`Run it` and `Run manually` first assert the `approve` permission for `/usr/bin/sudo -k /usr/local/bin/turnkey approve <id>` from the same call, once per call.
 A policy block reopens the form without either, so only the phone and `Deny` remain; a user decline or correction ends the call.
 Option values carry a random token per form, so a typed `Deny`, `Run it`, or `Run manually` counts as a typed answer.
 If the window closes, including after a failed sudo, or a deny fails while the request is still pending, the form reopens under a fresh form ID.
@@ -1396,7 +1430,7 @@ An error line adds advice for codes where the next step differs, such as waiting
 `stopping`, `disconnected`, and `interrupted` always report the outcome as unknown, because an approval can start the unit before the client sees `running`, and an attaching caller can get `stopping` first.
 With an id from any event they name `turnkey-<id>.service` to check before asking again; without one they point to `turnkey status` and `systemctl list-units 'turnkey-*'`.
 Only `unreachable`, where the client never connected, says nothing was submitted.
-A run adds `Log: journalctl -u <unit>` and the journal output tail, cleaned and trimmed like `terminal` output, or `Output unavailable: <why>` when the journal could not be read.
+A run adds `Log: journalctl -u <unit>` and the journal output tail, cleaned and trimmed to its last 6,000 characters, or `Output unavailable: <why>` when the journal could not be read.
 An abandoned request returns `outcome: "abandoned"` with `choice: "typed" | "dismissed"` only when the stream ended with no outcome or with the client's own `interrupted`; a run, settlement, or other error from the stream is reported as itself.
 Result and progress metadata omit absent keys, because the host stores tool metadata as JSON and rejects `undefined` values.
 A client exit with no outcome, such as a crash or usage error, fails with the exit code and `turnkey`'s stderr.
@@ -1456,6 +1490,7 @@ Each notice except mail carries the root session's title, which hyprd shows as t
 Its detail becomes the body: the reply for `complete`, the first question for `question`, the action for `permission`, and the error text for `error`; idle reminders have none.
 It needs `KITTY_PID` and `KITTY_WINDOW_ID` and follows child requests to their root.
 Except for mail, desktop notices are limited to open sessions outside the focused view.
+A [run card](#run) sends its `question` notice as soon as it opens; other cards wait until the session goes idle.
 Successful children send a `lane` notice with the detail `<lane> done`; one-shot children use their agent name, such as `verify/test done`.
 Root turns skip completion notices when no user message started the turn and all lane notices that woke it report `completed`, because each lane already sent its own notice; if the TUI has not loaded the start of the turn, the notice is sent anyway.
 User turns, turns woken by failed or cancelled lanes, and turns woken only by other notices still send completion notices.
@@ -1510,7 +1545,7 @@ Host-visible tool output stops at 2,000 lines or 50 KiB; return counts, IDs, and
 Use `list`, `text`, `reasoning`, `tools`, `part`, or `activity` before raw `sql`.
 `activity` takes a `session` and lists it and its visible descendants that have activity [Done](#done) waits on, root first.
 Closed descendants count, and the caller's own running turn is not excused.
-Each row holds only `id` and `reasons`: `busy`, `suspended`, `compacting`, `queued <type>` for inbox items, and `job <kind>` for running jobs.
+Each row holds only `id` and `reasons`: `busy`, `suspended`, `compacting`, `run` for a [run](#run) whose result hasn't arrived, `queued <type>` for inbox items, and `job <kind>` for running jobs.
 Inbox types and job kinds outside the host's fixed sets read as `other`; titles, payloads, commands and job output never appear.
 An empty first page means only that the visible tree is quiet, and an unknown session ID is an error.
 It does not mean Done is eligible: Done has its own checks and still waits on hidden `REFUSALS` descendants.
@@ -2283,6 +2318,7 @@ mkdir -p ~/.config/mozilla/firefox/opencode-agent && firefox-developer-edition -
 ```
 
 If that template exists, `browser/profile.ts` copies it into a unique directory under `~/.config/mozilla/firefox/opencode-agent-runs/` for each Firefox session, excluding saved passwords, Sync state, and locks.
+The copy also drops every cookie and all stored data for `lab.cogikyo.com`, where Cullyn answers cards and types into runs, so agents only see its sign-in page.
 The plugin closes both engines and forgets preview login state on execution success, failure, interruption, or session deletion, and removes the Firefox copy after process exit.
 The user `headless-reap.timer` runs every 15 minutes: it kills headless Chromium and Firefox older than 3 hours and runs `profile-reap` to remove orphaned copies older than 10 minutes.
 Headed browsers and profiles still referenced by a user process are excluded from reaping.
@@ -2318,7 +2354,6 @@ The size shows tokens and their share of the session's scale, such as `311.1K (7
 Click it to open the [context breakdown](#context-breakdown).
 The sidebar footer shows the OpenCode version and [instruction shortcuts](#markdown-context).
 A linked worktree shows its main repository path and a worktree glyph in place of the branch glyph.
-The copy also drops every cookie and all stored data for `lab.cogikyo.com`, where Cullyn answers cards and types into runs, so agents only see its sign-in page.
 While the session runs, `statusline/working.tsx` widens the prompt's left border to a half cell and pulses it in a brightened agent color.
 The border pulse, fire fade, and gauge wave stop when `animations` is off in `cli.json`; the wide border stays.
 `lead` in `statusline/working.tsx` gives a session its work color: the role color of the running sessions in its family, read from each agent name's prefix, with build before review, scout, and verify.
@@ -2884,6 +2919,6 @@ To add a counter for another provider, return one from `counterFor` in `context/
 
 ## Shell environment
 
-`env.ts` restores or clears `XDG_DATA_HOME`, `XDG_STATE_HOME`, and `XDG_CACHE_HOME` from supplied `HOST_` variables before shell creation.
+`env.ts` restores or clears `XDG_DATA_HOME`, `XDG_STATE_HOME`, and `XDG_CACHE_HOME` from supplied `HOST_` variables before shell creation, and removes `KITTY_*` so an agent's shell can't find Cullyn's terminal.
 It is a standalone source module, not a plugin directory, so verify its load path when using an isolated launch environment.
 It has no tool, key, TUI slot, or state file.

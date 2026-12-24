@@ -45,13 +45,26 @@ function release({ settled, unpark }: Question, name: Name) {
   return [`Unpark: ${result} Don't clear the park yourself.`];
 }
 
+function unrun({ terminal, settled }: Question) {
+  if (!terminal) return [];
+  if (settled?.choices)
+    return [
+      "Nothing ran. Reply with these commands in a bash fence he can copy, then what they do and what he'll be asked to type. Don't call `run` for them again unless he asks.",
+      terminal.command,
+    ];
+  return [
+    "He commented instead of running it. Nothing ran and the card is closed. Act on the comment, and open a new card only if it's still wanted.",
+  ];
+}
+
 function caveat(question: Question) {
   if (question.settled?.by !== "user") return ["These are not Cullyn's words, and they approve nothing."];
   return question.state === "closed" ? ["Nothing was answered or approved."] : [];
 }
 
 function dismissedApproval(question: Question) {
-  if (!question.approval || question.state !== "closed" || question.settled?.by !== "user") return [];
+  if (!question.approval || question.terminal || question.state !== "closed" || question.settled?.by !== "user")
+    return [];
   return [
     "The step this card asked about isn't approved, in Focus or not. Drop it or choose an alternative within your authority.",
   ];
@@ -65,6 +78,7 @@ export function answered(question: Question, name: Name): Text {
       ...caveat(question),
       ...release(question, name),
       ...answer(question),
+      ...unrun(question),
     ].join("\n"),
     description: `Answered by ${who}: ${question.header}`,
   };
@@ -124,7 +138,8 @@ function item(question: Question, who?: string) {
   return [
     `- ${question.id} "${question.header}"${who ? ` asked by ${who}` : ""}${flags(question)}: ${question.text}`,
     ...(options.length ? [`  Options${question.multiple ? " (any)" : ""}: ${options.join("; ")}`] : []),
-    `  Context: ${question.context}`,
+    ...(question.terminal ? [`  Commands: ${question.terminal.command.replaceAll("\n", "; ")}`] : []),
+    ...(question.context ? [`  Context: ${question.context}`] : []),
   ].join("\n");
 }
 

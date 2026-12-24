@@ -19,7 +19,6 @@ type Part = {
   readonly id?: string;
   readonly text?: string;
   readonly name?: string;
-  readonly native?: { readonly metadata?: Readonly<Record<string, unknown>> };
   readonly state?: {
     readonly status: string;
     readonly input?: unknown;
@@ -148,13 +147,6 @@ function closing(message: Message): string {
     .join("\n\n");
 }
 
-function choice(part: Part) {
-  if (part.name === "terminal") return part.state?.metadata?.choice;
-  if (part.name === "mcp_opencode_terminal") return part.native?.metadata?.choice;
-}
-
-const handedOff = (message: Message) => (message.content ?? []).some((part) => choice(part) === "manual");
-
 const parkOffer = Schema.is(
   Schema.Struct({
     tool: Schema.Literal("opencode.session_park"),
@@ -227,7 +219,7 @@ function input(message: Message) {
 
 function hold(message: Message) {
   const decisions = published(message);
-  if (handedOff(message) || outcome(message) === "dismissed" || workflowHold(message)) return true;
+  if (outcome(message) === "dismissed" || workflowHold(message)) return true;
   if (Array.isArray(decisions)) return decisions.includes("hold");
   if (outcome(message) === "closed" && message.metadata?.by === "user") return true;
   const answers = message.metadata?.answers;

@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -344,6 +344,9 @@ beforeEach(() => {
   seq += 100;
 });
 afterEach(() => Effect.runPromise(Scope.close(fixtures, Exit.void)));
+
+// No app stands behind these answers, so nothing could vouch for them.
+void mock.module("./confirm.ts", () => ({ confirmed: async () => true }));
 
 describe("idle hook", () => {
   test("opens a queued form first and adds no check", async () => {
