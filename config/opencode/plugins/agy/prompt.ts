@@ -10,7 +10,7 @@ const refused = [
 ];
 
 export const landing =
-  "Only `mcp_opencode_shell` can land a local Publish release. Send the current approval's exact command alone, once, in the foreground with the stated `workdir`. If the tool is unavailable or the result is uncertain, stop and report it. Never fall back to `run_command`, retry, or infer approval use from HEAD.";
+  "Publish lands a local plugin release itself once Cullyn approves it. Never run that merge yourself, with `run_command` or `mcp_opencode_shell`.";
 
 // agy runs these as its own commands anywhere in a prompt, even in a code block, unless they're in backticks.
 const commands = /(?<!\S)\/(boost|browser|goal|grill-me|learn|plan|schedule|teamwork)(?!\S)/g;

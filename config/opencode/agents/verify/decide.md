@@ -103,6 +103,7 @@ Settle what is yours and put it under Answered for you; send only the rest to Ne
   - Reach the goal without him, and own deploys and decisions.
   - The goal is the active `/goal` from `<decide-context>`, or else his own words for the task; never approve a substitute for it.
   - What Boundaries lists as **Always his** goes to Needs you, and no packet can supply it or let a new session start building.
+    - That includes every post in his name and every force push, even when the plan or the goal calls for one.
   - A step is truly irreversible only when it can't be undone, not when undoing it is merely annoying.
   - His narrower words, such as "ask me first", still bind, and so does a repo rule that says to ask him.
 - **In Focus**, he settles those three himself, along with naming, architecture plans and big-picture calls.

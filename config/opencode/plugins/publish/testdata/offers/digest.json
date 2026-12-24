@@ -1,0 +1,119 @@
+[
+  {
+    "name": "one push",
+    "offer": {
+      "form": "frm_01",
+      "root": "ses_01",
+      "items": [
+        {
+          "id": "i1",
+          "kind": "push",
+          "target": "git@github.com:cogikyo/dotfiles.git refs/heads/master",
+          "body": "Ship: Land it\nOne line.\n\nSteps:\n- Push",
+          "ask": false
+        }
+      ]
+    },
+    "digest": "581ae36dc07b77580af1663b7e2cf4e41b55b1ca2fe22fb792e3ffb10749b95d"
+  },
+  {
+    "name": "escapes, separators, accents and emoji",
+    "offer": {
+      "form": "frm_02",
+      "root": "ses_02",
+      "items": [
+        {
+          "id": "i1",
+          "kind": "post",
+          "target": "github.com/cogikyo/dotfiles#12 issue.comment",
+          "body": "Tab\there \"quoted\" back\\slash </script> &   café 🚀\r\n\u0001",
+          "ask": true
+        }
+      ]
+    },
+    "digest": "3ccdf3351ef09ba02e5c974009233828c6bd440f8708af94345ba44579ac6131"
+  },
+  {
+    "name": "eight items",
+    "offer": {
+      "form": "frm_03",
+      "root": "ses_03",
+      "items": [
+        {
+          "id": "i1",
+          "kind": "push",
+          "target": "target 1",
+          "body": "body 1",
+          "ask": false
+        },
+        {
+          "id": "i2",
+          "kind": "deploy",
+          "target": "target 2",
+          "body": "body 2",
+          "ask": true
+        },
+        {
+          "id": "i3",
+          "kind": "post",
+          "target": "target 3",
+          "body": "body 3",
+          "ask": false
+        },
+        {
+          "id": "i4",
+          "kind": "push",
+          "target": "target 4",
+          "body": "body 4",
+          "ask": true
+        },
+        {
+          "id": "i5",
+          "kind": "deploy",
+          "target": "target 5",
+          "body": "body 5",
+          "ask": false
+        },
+        {
+          "id": "i6",
+          "kind": "post",
+          "target": "target 6",
+          "body": "body 6",
+          "ask": true
+        },
+        {
+          "id": "i7",
+          "kind": "push",
+          "target": "target 7",
+          "body": "body 7",
+          "ask": false
+        },
+        {
+          "id": "i8",
+          "kind": "deploy",
+          "target": "target 8",
+          "body": "body 8",
+          "ask": true
+        }
+      ]
+    },
+    "digest": "24b7ba00799e3a0049b949f550a86e866ffd5423bcacce56b9957facdac2f1cc"
+  },
+  {
+    "name": "blank body stays Ask me",
+    "offer": {
+      "form": "frm_04",
+      "root": "ses_04",
+      "items": [
+        {
+          "id": "i1",
+          "kind": "post",
+          "target": "PR text to come",
+          "body": "",
+          "ask": true
+        }
+      ]
+    },
+    "digest": "6372cb0cb28f44549e8a116201e9c331509265f841f958c0ea21ff74436e48ea"
+  }
+]

@@ -1,7 +1,18 @@
 import { clip } from "../byline/notice.ts";
 import { family } from "../lanes/label.ts";
 import { draw, type Graph } from "./graph.ts";
-import { plain, roles, tagline, topic, type Detail, type Owner, type Step, type Workflow } from "./parse.ts";
+import {
+  plain,
+  roles,
+  shipped,
+  tagline,
+  topic,
+  type Detail,
+  type Line,
+  type Owner,
+  type Step,
+  type Workflow,
+} from "./parse.ts";
 import type { Proposal } from "./rpc.ts";
 import { complete, symbols, type Progress } from "./progress.ts";
 import { emblem } from "./stake.ts";
@@ -192,10 +203,12 @@ function section(step: Step, index: number, scene: Scene): Section {
     ...(scene.graph
       ? undrawn(step, scene.graph, progress)
       : [...waits(step, scene.steps[index - 1]), ...repairs(step, progress)]),
-    ...step.details.map((detail) =>
-      detail.kind === "item" && ticks.includes(detail.n)
-        ? mark(detail, gate ? seen : checked, "muted")
-        : mark(detail, gate ? watch : box),
+    ...step.details.map((detail, at) =>
+      shipped(detail)
+        ? ship(detail, progress && (progress.goes?.find((go) => go.step === step.n && go.at === at) ?? "ask"))
+        : detail.kind === "item" && ticks.includes(detail.n)
+          ? mark(detail, gate ? seen : checked, "muted")
+          : mark(detail, gate ? watch : box),
     ),
   ];
   const badge =
@@ -269,7 +282,7 @@ function wrappedSeat(seat: Row, indent: Row, bodyWidth: number): Row[] {
 
 function wrappedNote(note: Row, indentWidth: number, width: number): Row[] {
   const [first, ...rest] = note;
-  const marked = first && /^[☐◎☑◉⚑↺⇠⑂] /.test(first.text);
+  const marked = first && /^[☐◎☑◉⚑↺⇠⑂⇡] /.test(first.text);
   const prefix: Row = marked ? [{ ...first, text: first.text.slice(0, 2) }] : [];
   const body: Row = marked ? [{ ...first, text: first.text.slice(2) }, ...rest] : note;
   const hang = span(prefix);
@@ -403,7 +416,27 @@ function repairs({ n, repair }: Step, progress: Progress | undefined): Row[] {
   ];
 }
 
-function mark({ kind, text }: Detail, bullet: Segment, tone: Segment["tone"] = "text"): Row {
+function ship({ kind, text }: Line, go: { spent: boolean } | "ask" | undefined): Row {
+  const [, word, named] = /^(?:(go|ask) )?(.*)$/u.exec(text)!;
+  const [, operation, repo] = [
+    text,
+    ...["operation", "repo"].map((key) => new RegExp(`"${key}":"([^"]+)"`).exec(text)?.[1]),
+  ];
+  const given = go === undefined ? word === "go" && kind !== "post" : go !== "ask";
+  const state: Segment =
+    typeof go === "object" && go.spent
+      ? { text: " · Used", tone: "muted" }
+      : given
+        ? { text: " · Go", tone: "success" }
+        : { text: " · Ask me", tone: "yellow" };
+  return [
+    { text: `⇡ ${kind} `, tone: "muted" },
+    { text: kind === "post" && operation ? `${operation} ${repo ?? ""}`.trim() : named, tone: "text" },
+    state,
+  ];
+}
+
+function mark({ kind, text }: Exclude<Detail, Line>, bullet: Segment, tone: Segment["tone"] = "text"): Row {
   switch (kind) {
     case "item":
       return [bullet, { text, tone }];

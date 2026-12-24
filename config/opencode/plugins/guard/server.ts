@@ -6,10 +6,10 @@ import { lstatSync } from "node:fs";
 import path from "node:path";
 import { creation, trackable } from "../done/worktree.ts";
 import { check, fetchPublic, formats, type Request } from "./fetch.ts";
+import { forgeRequest, postReason, serverReason, serverWrite } from "./forge.ts";
 import { screen, temp } from "./paths.ts";
 import { publicWeb, redeemReason, redeemRequest, type WorktreeAdd } from "./policy.ts";
-import { claim, settle } from "./push.ts";
-import { finished, guard } from "./release.ts";
+import { guard } from "./release.ts";
 import { review, text } from "./review.ts";
 import { blocked, hinted, prompts } from "./sudo.ts";
 
@@ -253,9 +253,6 @@ export default Plugin.define({
       yield* ctx.tool.hook("execute.before", (event) =>
         Effect.gen(function* () {
           const owner = yield* session(event.sessionID);
-          const claimed = claim(event);
-          if (claimed?.problem) return yield* new Tool.Error({ message: claimed.problem });
-          if (claimed) return;
           const result = yield* Effect.promise(() =>
             review({
               tool: event.tool,
@@ -280,7 +277,7 @@ export default Plugin.define({
             if (problem) return yield* new Tool.Error({ message: problem });
           }
           if (result.merges?.length) {
-            const problem = yield* guard(event, result.merges, command, !!ctx.location.workspaceID);
+            const problem = yield* guard(event.sessionID, result.merges);
             if (problem) return yield* new Tool.Error({ message: problem });
           }
           const now = Date.now();
@@ -300,6 +297,16 @@ export default Plugin.define({
           if (redeemRequest(event.action, event.resources, event.metadata)) {
             event.effect = "deny";
             event.message = redeemReason;
+            return;
+          }
+          if (forgeRequest(event.action, event.resources, event.metadata)) {
+            event.effect = "deny";
+            event.message = postReason;
+            return;
+          }
+          if (serverWrite(event.action, event.resources)) {
+            event.effect = "deny";
+            event.message = serverReason;
             return;
           }
           prune(Date.now());
@@ -326,8 +333,6 @@ export default Plugin.define({
         Effect.sync(() => {
           if (event.tool !== "shell") return;
           pushes.delete(`${event.sessionID} ${event.messageID} ${event.id}`);
-          finished(event);
-          settle(event);
           if (event.status !== "completed") return;
           const { content } = event.result;
           const items = typeof content === "string" ? [{ type: "text" as const, text: content }] : (content ?? []);

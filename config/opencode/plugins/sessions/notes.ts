@@ -6,7 +6,6 @@ type Settled = Pick<Draft, "state" | "detail">;
 
 const choices = new Set(["closed", "research", "archived", "cleanup", "recheck", "retro"]);
 const verdicts = new Set(["approved", "hold", "changes"]);
-const landings = new Set(["unused", "unknown"]);
 const parks: Readonly<Record<string, State>> = {
   declined: "held",
   dismissed: "held",
@@ -73,8 +72,7 @@ export const settlers: Record<"question" | "done" | "publish" | "workflow", (not
 
 export const landing = (note: Input, matched: readonly Input[]) =>
   note.source === "publish" &&
-  note.state !== null &&
-  landings.has(note.state) &&
+  note.state === "result" &&
   matched.some((prior) => prior.seq < note.seq && prior.state === "answered");
 
 export function noted(note: Input): Draft | undefined {

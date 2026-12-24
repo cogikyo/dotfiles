@@ -3,12 +3,12 @@ import type { Plugin } from "@opencode/plugin/effect";
 import type { Form } from "@opencode/schema/form";
 import type { Tool } from "@opencode/schema/tool";
 import { Deferred, Effect, type Scope } from "effect";
-import type { Prepared } from "../guard/push.ts";
-import { type approve, withdraw } from "../guard/release.ts";
+import type { Offered } from "./check.ts";
 import type { ledger } from "./ledger.ts";
 import type { candidate, Input } from "./offer.ts";
 import type { Row } from "./rpc.ts";
 import type { Saved, saves } from "./saved.ts";
+import type { Ships } from "./set.ts";
 
 export type Run = {
   ctx: Plugin.Context;
@@ -18,6 +18,7 @@ export type Run = {
   scope: Scope.Scope;
   records: ReturnType<typeof ledger>;
   saves: ReturnType<typeof saves>;
+  ships: Ships;
   closed?: boolean;
 };
 
@@ -25,7 +26,8 @@ export type Entry = {
   context: Pick<Tool.Context, "sessionID" | "messageID" | "id" | "agent">;
   input: Input;
   local?: ReturnType<typeof candidate>;
-  pushes?: readonly (Prepared | undefined)[];
+  rows: readonly Offered[];
+  chat?: { readonly messageID: string; admitted?: boolean; settled?: boolean };
   busy: number;
   sequence: number;
   startedAt: number;
@@ -43,7 +45,6 @@ export type Entry = {
   confirmed?: boolean;
   sending?: boolean;
   delivered?: boolean;
-  grant?: ReturnType<typeof approve>;
   reason?: Row["reason"];
   detached?: ReturnType<typeof setTimeout>;
   restored?: Saved;
@@ -51,7 +52,7 @@ export type Entry = {
 };
 
 type Listener = (sessionID: string) => void;
-const OFFERS = Symbol.for("opencode.publish.offers");
+const OFFERS = Symbol.for("opencode.publish.offers2");
 const LISTENERS = Symbol.for("opencode.publish.released");
 const ADMISSIONS = Symbol.for("opencode.publish.admissions");
 const host = globalThis as typeof globalThis & {
@@ -116,5 +117,4 @@ export function reply(entry: Entry, id: string, answer?: Form.Answer) {
 export function invalidate(entry: Entry, reason: Row["reason"]) {
   entry.reason ??= reason;
   Deferred.doneUnsafe(entry.stop, Effect.void);
-  if (entry.grant) withdraw(entry.context.sessionID);
 }

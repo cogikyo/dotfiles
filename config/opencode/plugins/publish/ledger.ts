@@ -8,6 +8,7 @@ import { candidate, type Decision, type Input } from "./offer.ts";
 import { type Entry, offers } from "./pending.ts";
 import { active, Reason, type Row, State } from "./rpc.ts";
 import { holding } from "./saved.ts";
+import { shipping } from "./set.ts";
 
 const key = "releases";
 const initialized = "releases/initialized";
@@ -24,7 +25,7 @@ const Release = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(/^rel_[\w-]{8,60}$/u)),
   sessionID: Schema.String.check(Schema.isPattern(/^ses_[\w-]{1,60}$/u)),
   busy: stamp,
-  index: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3 })),
+  index: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 7 })),
   target: Schema.String,
   local: Schema.Boolean,
   startedAt: stamp,
@@ -73,8 +74,8 @@ function backfill(file: string, rows: Release[], location?: Plugin.Context["loca
 
 function create({ input, ...identity }: Identity & { input: Input }, change: Change) {
   const local = candidate(input);
-  return input.effects.flatMap(({ type, target }, index) =>
-    type === "deploy"
+  return input.effects.flatMap((effect, index) =>
+    effect.type === "deploy"
       ? [
           {
             ...identity,
@@ -82,7 +83,7 @@ function create({ input, ...identity }: Identity & { input: Input }, change: Cha
             id: `rel_${crypto.randomUUID()}`,
             updatedAt: identity.startedAt,
             index,
-            target,
+            target: effect.target,
             local: index === local?.index,
           },
         ]
@@ -98,8 +99,8 @@ function owns(entry: Entry | undefined, row: Release) {
     entry.context.sessionID === row.sessionID &&
     entry.context.messageID === row.messageID &&
     entry.context.id === row.callID &&
-    entry.input.effects[row.index]?.type === "deploy" &&
-    entry.input.effects[row.index].target === row.target &&
+    entry.rows[row.index]?.item.kind === "deploy" &&
+    entry.rows[row.index].item.target === row.target &&
     (entry.local?.index === row.index) === row.local
   );
 }
@@ -125,7 +126,7 @@ const matches = ({ form, restored }: Entry, { formID }: Release) => (form ? form
 function reconcile(file: string, rows: Release[]) {
   let dirty = false;
   const next = rows.map((row) => {
-    if (!active(row)) return row;
+    if (!active(row) || shipping(row.sessionID, row.callID)) return row;
     const entry = offers.get(row.sessionID);
     if (entry?.file === file && owns(entry, row) && (row.state !== "review" || matches(entry, row))) return row;
     const held = entry ? undefined : holding(file, row.sessionID);
@@ -271,15 +272,16 @@ export function ledger(file: string, ctx: Plugin.Context, changed: Effect.Effect
   const observed = (entry: Entry, decisions: Decision[]) =>
     update(entry, ({ index }) => ({ state: "settling", observed: decisions[index].kind }));
 
-  const delivered = (entry: Entry, decisions: Decision[], reason?: Row["reason"]) =>
-    update(entry, (row) => {
-      if (row.state === "landing") return row;
-      return row.local && reason ? interrupted(reason) : outcome(decisions[row.index].kind);
-    });
+  const delivered = (entry: Entry, decisions: Decision[]) =>
+    update(entry, ({ index }) => outcome(decisions[index].kind));
 
-  const concluded = (entry: Entry, result: Change) =>
-    update(entry, (row) => (row.local ? result : outcome(entry.delivered ? row.observed : undefined)));
-  return { load, register, restore, update, observed, delivered, concluded, list };
+  const mark = (sessionID: string, callID: string, index: number, change: Change) =>
+    edit((rows) =>
+      rows.map((row) =>
+        row.sessionID === sessionID && row.callID === callID && row.index === index ? transition(row, change) : row,
+      ),
+    );
+  return { load, register, restore, update, observed, delivered, mark, list };
 }
 
 const ancestry = `

@@ -1,24 +1,25 @@
-import type { ExecFileException } from "node:child_process";
+import { execFile, type ExecFileException } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 import type { Push } from "../publish/offer.ts";
 import { expand } from "./paths.ts";
-import { owners, plain } from "./policy.ts";
-import { type Completion, exec } from "./release.ts";
-import { text } from "./review.ts";
+import { plain } from "./policy.ts";
+import { env, exec } from "./release.ts";
 
-type Attempt = Pick<Completion, "sessionID" | "agent" | "messageID" | "id" | "input">;
-export type Prepared = { command: string; target: string };
-type Grant = { sessionID: string; command: string; time: number; call?: string };
+export type Prepared = {
+  readonly target: string;
+  readonly dir: string;
+  readonly remote: string;
+  readonly endpoint: string;
+  readonly ref: string;
+  readonly commit: string;
+  readonly old?: string;
+};
+export type Result = { readonly state: "done" | "failed" | "unknown"; readonly note: string };
 
-const PUSHES = Symbol.for("opencode.publish.pushes");
-const host = globalThis as typeof globalThis & { [PUSHES]?: Map<string, Grant> };
-const grants = (host[PUSHES] ??= new Map());
-const lifetime = 24 * 60 * 60 * 1000;
-
-const expired = ({ time }: Grant) => Date.now() - time > lifetime;
-const keyed = (sessionID: string, target: string) => `${sessionID} ${target}`;
-const called = ({ messageID, id }: Attempt) => `${messageID} ${id}`;
+const run = promisify(execFile);
+const patience = 30 * 60 * 1000;
 
 async function read(signal: AbortSignal, dir: string, ...args: string[]) {
   try {
@@ -31,7 +32,7 @@ async function read(signal: AbortSignal, dir: string, ...args: string[]) {
   }
 }
 
-export async function prepare({ repo, remote, branch, commit, force }: Push, signal: AbortSignal): Promise<Prepared> {
+export async function locate({ repo, remote, branch }: Pick<Push, "repo" | "remote" | "branch">, signal: AbortSignal) {
   const from = await realpath(expand(repo));
   const place = await read(signal, from, "rev-parse", "--is-inside-work-tree", "--absolute-git-dir");
   const [inside, gitdir] = place.split("\n");
@@ -51,62 +52,53 @@ export async function prepare({ repo, remote, branch, commit, force }: Push, sig
   if (branch.startsWith("refs/")) throw new Error(`Give the branch ${branch} without refs/heads/.`);
   if (!(await read(signal, dir, "check-ref-format", "--branch", branch)))
     throw new Error(`${branch} is not a valid branch name.`);
+  const ref = `refs/heads/${branch}`;
+  const urls = (await read(signal, dir, "remote", "get-url", "--push", "--all", remote)).split("\n");
+  if (urls.length !== 1) throw new Error(`${remote} pushes to ${urls.length} places. Name a remote with one push URL.`);
+  return { target: `${common} ${remote} ${branch}`, dir, remote, endpoint: urls[0], ref };
+}
+
+export async function prepare({ commit, force, ...named }: Push, signal: AbortSignal): Promise<Prepared> {
+  const place = await locate(named, signal);
+  const { dir, remote, ref } = place;
+  const { branch } = named;
   if (!(await read(signal, dir, "rev-parse", "--verify", "--quiet", `${commit}^{commit}`)))
     throw new Error(`${dir} has no commit ${commit}.`);
-  const ref = `refs/heads/${branch}`;
-  const target = `${common} ${remote} ${branch}`;
-  if (!force) return { target, command: `git -C ${dir} push ${remote} ${commit}:${ref}` };
+  const prepared = { ...place, commit };
+  if (!force) return prepared;
   const tracking = `refs/remotes/${remote}/${branch}`;
   const old = await read(signal, dir, "rev-parse", "--verify", "--quiet", tracking);
   if (!old)
     throw new Error(
       `${dir} has no ${tracking}, so this force push cannot name the commit it replaces. Run \`git -C ${dir} fetch ${remote} +${ref}:${tracking}\`, then offer it again.`,
     );
-  return { target, command: `git -C ${dir} push --force-with-lease=${ref}:${old} ${remote} ${commit}:${ref}` };
+  return { ...prepared, old };
 }
 
-export function approve(sessionID: string, { command, target }: Prepared) {
-  for (const [key, grant] of grants) if (expired(grant)) grants.delete(key);
-  grants.set(keyed(sessionID, target), { sessionID, command, time: Date.now() });
-  return `Run this exact command alone in the foreground with OpenCode's own \`shell\` (\`mcp_opencode_shell\` on Gemini): \`${command}\`. Leave out \`workdir\`; set a \`timeout\` that covers its push hooks. If it fails, you can run it again unchanged. The approval ends when the push succeeds, when its result is unknown (interrupted, or moved to the background), when you offer another push to the same branch, or after 24 hours.`;
+async function tip({ dir, endpoint, ref }: Prepared) {
+  const { stdout } = await run("git", ["-C", dir, "ls-remote", endpoint, ref], { env, timeout: 60_000 });
+  return stdout.split("\t")[0].trim();
 }
 
-export function end(sessionID: string, pushes: readonly (Prepared | undefined)[] = []) {
-  for (const push of pushes) if (push) grants.delete(keyed(sessionID, push.target));
+export async function landed(push: Prepared): Promise<Result | undefined> {
+  const now = await tip(push).catch(() => undefined);
+  if (now === undefined)
+    return { state: "unknown", note: `Could not read ${push.ref} on ${push.endpoint}. Check it before another push.` };
+  if (now === push.commit) return { state: "done", note: `${push.ref} is at ${push.commit}` };
 }
 
-function misfit(input: unknown) {
-  const { background = false, persistent = false, workdir, timeout = 0 } = input as Record<string, unknown>;
-  if (background !== false) return "background";
-  if (persistent !== false) return "persistent";
-  if (workdir !== undefined) return "workdir";
-  return typeof timeout === "number" && Number.isSafeInteger(timeout) && timeout >= 0 ? undefined : "timeout";
-}
-
-export function claim(call: Attempt & { tool: string; codemode?: boolean }): { problem?: string } | undefined {
-  if (call.tool !== "shell" || call.codemode || !owners.has(call.agent)) return undefined;
-  const command = text(call.input, "command");
-  const grant = grants.values().find((held) => held.sessionID === call.sessionID && held.command === command);
-  if (!grant || grant.call || expired(grant)) return undefined;
-  const drop = misfit(call.input);
-  if (drop)
-    return {
-      problem: `the user approved this push, but it cannot run with this \`${drop}\`; drop \`${drop}\` and run the same command again; the approval still stands`,
-    };
-  grant.call = called(call);
-  return {};
-}
-
-export function settle(call: Completion) {
-  const [key, grant] = grants.entries().find(([, held]) => held.call === called(call)) ?? [];
-  if (!key || !grant) return;
-  const meta = call.status === "completed" ? call.result.metadata : undefined;
-  const failed =
-    meta?.status === "completed" &&
-    !(meta.signal || meta.timeout || meta.killed) &&
-    typeof meta.exit === "number" &&
-    meta.exit > 0 &&
-    meta.exit <= 128;
-  if (failed) grant.call = undefined;
-  else grants.delete(key);
+export async function send(push: Prepared): Promise<Result> {
+  const { dir, remote, ref, commit, old } = push;
+  const force = old ? [`--force-with-lease=${ref}:${old}`] : [];
+  const args = ["-C", dir, "push", "--no-follow-tags", "--recurse-submodules=no", ...force, remote, `${commit}:${ref}`];
+  const reason = await run("git", args, { env, timeout: patience, maxBuffer: 16 * 1024 * 1024 }).then(
+    () => undefined,
+    ({ killed, stderr, message }: ExecFileException & { stderr?: string }) =>
+      killed ? "it took over 30 minutes" : (stderr?.trim() || message).slice(-600),
+  );
+  const seen = await landed(push);
+  if (seen) return seen;
+  return reason
+    ? { state: "failed", note: reason }
+    : { state: "unknown", note: `Git reported success, but ${ref} on ${push.endpoint} is not at ${commit}.` };
 }

@@ -434,41 +434,85 @@ It leaves scratch and its processes to Collab under the [Cleanup rules](../skill
 
 ## Publish
 
-Collab calls `publish` when a push, deploy or post needs the user's yes under [Asking](../collab/COLLAB.md#asking).
-`publish/server.ts` takes 1–4 `effects`, each `{ type, target, body }` with `type` `push`, `deploy` or `post`, and queues one **Publish** form per session for idle.
-Push and Deploy bodies follow the [shape below](#deploy-and-push-bodies), and Post bodies give the exact draft.
-The target is one nonblank line of at most 200 bytes.
-The body is nonblank, allows only newlines and tabs as control characters, and fits with the target in 4000 bytes.
+Collab calls `publish` for a push or deploy that needs the user's yes, and for every post in his name, under [Asking](../collab/COLLAB.md#asking).
+One call offers a set of 1–8 `effects` in the order they run, and queues one **Publish** form per session for idle.
+
+- **Push** and **Deploy** effects are `{ type, target, body }`, and their bodies follow the [shape below](#deploy-and-push-bodies).
+  - The target is one nonblank line of at most 200 bytes.
+- **Post** effects name the forge, the object and the exact text, as [Posts](#posts) lists.
+- A body holds at most 16 KiB and an offer 64 KiB, with newlines and tabs as the only control characters.
+
 Invalid input fails instead of being trimmed or clipped, and an `execute.before` hook rejects extra properties before the tool runs.
 
-Only a running top-level Collab can call it, and only one offer can wait per session.
+Only a running top-level Collab can call it, and only one offer or running set can exist per session.
 The form opens at idle only if the completed local call is the turn's last tool, with stored input and `{ handoff: "publish" }` metadata matching the offer.
 New input, a new execution, inbox items, a move or a deletion drop the offer and cancel an open form.
 A model switch doesn't.
 
-The form carries `metadata: { kind: "publish", tool }` so the phone bridge can verify the offer.
-It has one required custom field per effect in input order, `q0` first, titled Push, Deploy or Post.
-Each description is the target, a blank line and the body.
-The options are the approval `<type>:<formID>`, then `hold` (**Not now**), and `default` is `hold`.
-The host highlights the default, so Enter on a fresh form holds even in a terminal without `publish/tui.tsx`, and `1` approves.
-With several effects, the host submits `hold` for any effect the user skips.
-Ganglia accepts only this shape and the earlier one, **Not now** first with no default.
+### The offer and its answer
 
-When a draft is taller than the terminal, `publish/tui.tsx` limits the native description to the rows left and shows `PgUp/PgDn scroll · lines a–b of n` above the form.
-PgUp and PgDn page through the description, and the options stay on screen.
-Other forms are unchanged.
-It finds the description node by its exact text and assumes the session pane's one-row bottom padding, so a host layout change can leave a long draft unscrolled.
+The form's metadata is `{ kind: "publish", tool, offer: 2, items }`.
+Each item has an `id` from `i1` to `i8`, a `kind`, a `target`, a `body`, and `ask`, which is true when it starts as Ask me.
+`publish/item.ts` hashes the form ID, root session and items into a digest, so an answer fits only that exact offer.
+Costello and Lab compute the same digest, and `publish/testdata/offers/` holds the vectors all three repos share byte for byte.
 
-Each effect gets its own answer: only its exact approval value approves it, `hold` holds it, and other nonblank text requests changes.
-The terminal sends typed reserved values as picks; Lab rejects them.
-The server checks the stored form, the recorded answer and the offer before sending one note.
-Hiding the form leaves every effect pending. **Not now** holds the selected effect.
-An answer that leaves an effect undecided approves nothing and leaves a note without resuming.
-The note restates each decision with its exact target and content, and resumes the session only for an approval or a change request.
-Its `metadata.decisions` lists `approved`, `hold` or `changes` per effect for the [Ask check](#question).
-The server finishes every wait before its last check of the offer, then claims it and sends the note, so input that arrives meanwhile cancels the decision.
-An approval covers that exact effect once; changes need a fresh offer, and the plugin runs no remote action.
-For an approved push, the note also gives the [one command to run](#approved-pushes).
+- **`decision`** is a closed multiselect with `ok:<digest>:<id>` for each item, plus `hold`, its default.
+  - Items must be in order. A repeat, another offer's digest, or `hold` beside an item approves nothing.
+- **`changes`** is free text that asks for changes and holds every item, whatever `decision` says.
+  - Leave it out when it's empty, because a blank one is refused.
+
+The server checks the stored form, the recorded answer and the offer before it saves the set.
+Hiding the form leaves the whole set pending.
+
+`publish/card.tsx` draws the desk card above the composer in place of the host's form:
+
+- Ctrl+Y approves the items still ticked. Enter in an empty composer means Not now.
+- Alt+1 to Alt+8 or a click holds an item back.
+- **Request changes** covers the whole card.
+- PgUp, PgDn and the mouse scroll a card that takes more than its share of the screen.
+
+### Running a set
+
+`publish/set.ts` saves the approved set under plugin KV `set/<root>` before anything runs.
+It starts each effect only after the last one is confirmed, and shows approved, running, done, failed and not reached above the composer.
+
+- **Pushes** run from the server, which then reads the branch back from the remote.
+- **Local landings** fast-forward `~/dotfiles` master from the server.
+- **Posts** go through the forge's own CLI, as [Posts](#posts) describes.
+- **Other deploys** go to the agent, which runs the deploy once and calls `publish({ report: { item, outcome, note } })`.
+  - The result marks them as reported, since the server didn't check them.
+
+A failure or an unclear outcome stops the set, and nothing after it runs.
+After a restart, the server checks an effect that had started instead of repeating it, and an unclear one stops the set.
+One note then gives each item's outcome and exact target, and its `metadata.decisions` lists `approved`, `hold` or `changes` per item for the [Ask check](#question).
+Every approval works once, so anything held back, failed or not reached needs a new offer.
+
+Costello shows the same states on the phone, with each item's note cut to one line of 300 characters.
+While a set runs, the `publish.live` RPC gives its current states, and the `changed` event fires each time one changes.
+A note can't do that, because it either wakes the agent or waits until the session next runs.
+The notes sent when a deploy starts and when the set ends carry the states in `metadata.items`, so they stay in the thread.
+
+### Posts
+
+A post names the `forge` host, `repo` and `operation`, plus only the fields that operation takes, and `publish/post.ts` lists them.
+It covers creating, editing and commenting on issues and PRs, PR reviews, and releases for a tag that already exists.
+
+Before the card opens, the server reads the forge and puts what matters above the text: the account, who can see it, the issue or PR, and a PR's commits, a review's verdict or a release's tag.
+It refuses a new post whose exact text is already there.
+
+Once approved, the server reads the forge again and sends nothing if any of that changed.
+It calls `gh api` for GitHub and `gt api` for Gitea with fixed arguments and the approved text on stdin, so no file or shell string can change it.
+If the reply is lost, it looks for the post, and an unclear result counts as spent.
+[Guard](#guard) refuses every other way of posting that it can see.
+
+### Just send it
+
+When the open offer is one post, the message "just send it" approves it, in any case and with an optional final period or exclamation mark.
+The composer adds the form ID and digest the user is looking at as `metadata.post`, and `publish/said.ts` checks both before the message is stored.
+Quotes, attachments, automations and any other text approve nothing.
+If the check fails, the server refuses the message and the card stays.
+The chat reply and the card's buttons settle the same form, so only one of them counts.
+The result note names the message that approved it.
 
 ### Cards after a restart
 
@@ -484,10 +528,10 @@ The saved copy is only compared, never run.
 The server repeats the offer checks, and the card returns only if all of these still hold:
 
 - The session's stored call has the same input and is still the turn's last tool.
-- The push commands, including the commit a force push replaces, and the local base are the same.
+- The push targets, including the commit a force push replaces, the posts' forge state and the local base are the same.
 - The session has no newer input. A notice that the restart cancelled a background job doesn't count.
 
-If the server stops after he answers but before the note is in the session, nothing runs and the card comes back unanswered.
+If the server stops after he answers but before the set is saved, nothing runs and the card comes back unanswered.
 
 When a card can't come back, or its base moves while it waits, one note tells the session that it is gone and nothing ran, and wakes it to offer again if still wanted.
 Newer input ends the offer without a note, and so does closing, archiving or parking the session.
@@ -538,10 +582,10 @@ The first Details line of a push names the exact push, and each effect holds one
 ```
 
 - Single spaces separate the fields, and no field contains whitespace.
-  - The first three use only letters, digits and `_ . / @ + -`, because they go into a shell command.
+  - The first three use only letters, digits and `_ . / @ + -`.
   - The remote and branch start with a letter, digit or `_`.
 - The **repo path** is absolute or starts with `~/`, and points into a Git repo.
-- The **remote** is one of that repo's named remotes.
+- The **remote** is one of that repo's named remotes, with one push URL.
 - The **branch** is its name on the remote, without `refs/heads/`.
 - The **commit** is what the branch will point to, as 40 lowercase hex characters, and exists in that repo.
 - The word `force` marks a force push.
@@ -549,41 +593,23 @@ The first Details line of a push names the exact push, and each effect holds one
   - It needs the branch's remote-tracking ref, which names the commit it replaces.
 
 `sections` in `publish/offer.ts` is the only parser for this shape, and `pushBrief` adds the push as typed `{ repo, remote, branch, commit, force }`.
-The tool's `Offer` schema uses it to refuse a wrong body before anything is queued, and the error names what is wrong in the first bad section and shows the shape.
+The tool's `Call` schema uses it to refuse a wrong body before anything is queued, and the error names what is wrong in the first bad section and shows the shape.
 Stored requests decode with the looser `Input` schema, so older ones stay readable; `deployBrief` reads their first line as the title and the text before `Details:` as a note.
 `pushBrief` returns nothing for an older push, so the terminal shows its text unchanged.
 
-The terminal shows the type, name, context, target, Steps and Risks, and `d` opens Details with the push line or any local revision lines.
+The terminal shows the type, name, context, target, Steps and Risks, and **Details** opens the push line or any local revision lines.
 
 ### Approved pushes
 
 Before `publish` queues a push, `prepare` in `guard/push.ts` checks its [push line](#deploy-and-push-bodies) against the local repo without contacting the remote.
 If a check fails, the call returns the reason, in Git's own words when Git failed, and no form opens.
-A push can be offered only from a local session, and a form can't list two pushes to the same branch of one remote.
+A push can be offered only from a local session, and a set can't list two pushes to the same branch of one remote.
 
-Once approved, the note gives the agent one command, with the bracketed part only for a force push:
-
-```text
-git -C <repo> push [--force-with-lease=refs/heads/<branch>:<old commit>] <remote> <commit>:refs/heads/<branch>
-```
-
-The repo path is the real top level of the checkout, or the Git directory when there is no working tree, so swapping a symlink or subdirectory after approval can't change which repo is pushed.
-The old commit is read when the push is offered, so Git rejects the force push if the remote branch has moved by the time it runs.
-
-In any repo, [Guard](#guard) allows that exact command without a prompt, only for `collab`, in the session that offered it and outside Code Mode.
-Guard returns a call that sets `workdir`, `background` or `persistent`, or a `timeout` that isn't a safe non-negative integer, and keeps the approval.
-One call at a time can use the approval:
-
-- If Git exits with 1–128, the push failed and the same command can run again.
-- Success spends the approval, and so does an unknown result, such as an interrupt, a timeout or a move to the background.
-- Offering another push to the same branch ends the earlier approval, whatever the new answer is.
-  - It counts as the same branch from any worktree or subdirectory of the repo, with any commit, forced or not.
-- An approval also ends if its note can't be delivered.
-- An unused approval expires after 24 hours.
-
-Approvals live in the server's memory, so they survive a plugin reload but not a restart.
-Only an unanswered card [comes back](#cards-after-a-restart).
-Gemini's `run_command` can't use them because guard checks it in another process, so a Gemini Collab runs the command with `mcp_opencode_shell`.
+The item's target is the remote's real push URL and the full branch ref, so renaming a remote can't redirect it.
+The repo path is the real top level of the checkout, or the Git directory when there is no working tree.
+The server pushes only the named commit to that ref, without tags or submodules.
+A force push uses `--force-with-lease` with the commit read when it was offered, so Git rejects it if the remote branch has moved.
+Force pushes always need a card.
 
 ## Compact
 
@@ -1093,10 +1119,7 @@ Both native checks refuse `run_command` when guard recognizes a `git merge --ff-
 For unmarked merges, `--check` returns guard's merge targets to `agy/gate.ts` in the host process.
 The gate and OpenCode's `shell` check for the session's pending release revision, including refs that resolve to it in the merge directory.
 The gate refuses a match before asking for shell permission.
-Only OpenCode's own `shell` runs the hooks that claim a local plugin approval and report the attempt to Publish.
-Collab sends the current approval's exact command alone to `mcp_opencode_shell` once, in the foreground with the stated `workdir`.
-If the tool is unavailable or the result is uncertain, stop and report it.
-Never retry, substitute `run_command`, or treat a matching `HEAD` as proof that Publish recorded the attempt.
+Publish lands an approved local plugin release itself, so no Collab runs that merge.
 
 Calls refused at approval (such as permission-rule denials or approval-time changes the hook cannot see) are answered `reject_once`, and after `agy` ends its turn, `agy/turn.ts` sends the refusal reasons back as a follow-up prompt.
 At most two follow-ups run per turn, and their output adds to the turn's total; after that, the turn ends with the last reasons shown.
@@ -1239,7 +1262,11 @@ The parser inspects nested arithmetic, including command substitutions and base 
 It also walks literal script bodies passed through `flock`, `watch` (even with a later `-x`), and `strace`/`ltrace -o '|cmd'`, and always unwraps `unshare` and `uv run`, denying unknown or chroot starts it cannot see.
 Unrecoverable script handoffs (including `xargs -I` with a shell body and `find -exec sh -c '…{}…'`), active `trap` bodies, and `parallel` are rejected for every agent except `collab`.
 The guard rejects `git push` and `git send-pack` calls whose repo paths (`-C`, `--git-dir`, or `--work-tree`) or arguments expand at run time; write them literally or through variables assigned earlier in the command.
-An [approved push](#approved-pushes) skips the checks in this section.
+`guard/forge.ts` stops every agent from posting to GitHub or Gitea outside [Publish](#posts).
+It reads `gh`, `gt`, `tea` and other forge CLIs, HTTP clients, `refs/for/` pushes, inline scripts, `ssh` commands, Code Mode scripts and fetches, and the `run` and `terminal` tools.
+Reads pass, and so do edits that change only labels, assignees, milestones or projects, and `gt issue move`.
+It also refuses `opencode api` calls that write, because an answer sent that way would pass for the user's.
+It can't see into saved scripts or text built at run time.
 For `collab`, guard refuses any other branch push or `send-pack` from a repo under `~/LeadPier` or `~/trend`, forced ones included, and tells the agent to offer it with `publish`.
 A repo counts as under them when its working tree, Git directory or common directory is, so a linked worktree elsewhere is covered too.
 Pushes there that the form can't express still raise OpenCode's own prompt, such as branch deletes, tags, `--atomic`, `--no-verify`, `--push-option`, a URL as the remote or a name with other characters.
@@ -2562,11 +2589,11 @@ It also refuses a new plan whose tagline, the heading's text after the first `: 
 New proposals also require a summary line opening with `Focus · `, `Draft · `, `Land · `, or `Ship · ` followed by text; already-pending and stored workflows without a stake still open, run, and finish.
 
 At idle, the native Workflow form opens below the chat with one custom `q0` field and no `default` key, never showing **Not now**.
+A plan with [ship lines](#ships-in-a-plan) adds fields to that form.
 The start option's label comes from the plan's stake: **Lock in** for Focus, **Build it** for Draft, **Land it** or **Ship it**.
 When `ready: true`, the options are `run:<id>` (such as **Land it (Recommended)**), `recheck:<id>` (**Double-check**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**), so Enter immediately approves that exact version.
 Otherwise, the options lead with `recheck:<id>` (**Double-check (Recommended)**), followed by `run:<id>` (such as **Land it**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**).
 A review saved without a stake keeps the label **Run this**.
-A form opened while there was still a **Drive** option (`drive:<id>`) stays valid, and that option starts the plan like the normal button.
 If the host loses that form, it reopens with the four options above.
 The closed card sits between the conversation and the form while that form is showing.
 It shows the stake icon and short title in the stake's color, the revision, the tagline on one line and the `<leader>w` hint.
@@ -2673,6 +2700,39 @@ An `if:` step that wasn't picked has to be skipped before what follows it can ru
 While a workflow is active, the tool refuses a plan with a different short title, the heading's text before any `: `, so a new task cannot silently replace it.
 To revise it, keep the short title; to switch tasks, end it in a separate call first.
 
+### Ships in a plan
+
+`push:`, `deploy:` and `post:` lines under a step list what the plan will ship, and `workflow/ship.ts` resolves each to its real target when the plan is proposed.
+The [workflow skill](../skills/prose/diagrams/workflow/SKILL.md) gives their form.
+A plan with any of them is a versioned offer, with the same `offer: 2`, `items` and digest as [Publish](#the-offer-and-its-answer).
+An item with a blank body can never be Go: a force push, or a post without its text.
+
+The form then has three fields:
+
+- **`start`** is a closed choice with one option, `start:<digest>`.
+- **`go`** is a closed multiselect like `decision`, with an option for each item that can be Go.
+  - Leave it out or send `hold` alone when nothing is Go.
+- **`q0`** keeps Double-check, Delay, Dismiss and typed changes.
+
+An answer is either `start` with an optional `go`, or `q0`.
+Such a plan refuses `run:<id>`, so nothing typed can start it or grant a Go.
+
+The desk shows the form as usual, with a switch for each item above it and each post's full text under its switch.
+Click a switch, or press `g` to switch them all.
+
+The choices live under plugin KV `ship/<root>`, apart from the plan, so an older build can still read `flow/<root>`.
+Before `publish` opens a card, it asks `workflow.match` whether an unused Go covers every item in the set.
+If one does, the set starts without a card. Otherwise the user reviews all of it.
+A Go needs its step ready, and the same kind and target. A post also needs the same preview and text, and a force push never matches.
+`workflow.spend` checks it again and uses it up right before its effect starts.
+
+Go items only ever go away:
+
+- A change to the plan keeps an item only if it, its step and every step before that are the same.
+- Skipping a step before it turns it back to Ask me, unless that step has an `if:` and isn't a check.
+- Proposing again, ending or stopping the plan cancels them all.
+- A reload or restart keeps unused ones and never restores a used one.
+
 ### Changing a running plan
 
 `workflow({ change: "<whole plan>", said?: "msg_…" })` replaces the running plan at once, under the same lock and plan checks as a start.
@@ -2777,8 +2837,9 @@ Files under `workflow/` divide the work by role:
 - `server.ts` owns storage and the tool; `state.ts` owns revisions, marks, ticks, and repair rules.
 - `change.ts` compares a changed plan with the running one, checks `said` and writes the thread line's words.
 - `consent.ts` verifies and settles offers; `review.ts` stores review identity, outcomes and notice receipts.
+- `ship.ts` resolves ship lines and owns the Go items; `go.ts` holds the desk's switches and builds its start answer.
 - `parse.ts` reads fences and dependencies; `progress.ts` derives step phases from child state.
-- `rpc.ts` defines state, link, `stop`, `summaries`, `reviews`, `parse`, `detail`, and change events; `live.ts` keeps the TUI state current.
+- `rpc.ts` defines state, link, `match`, `spend`, `stop`, `summaries`, `reviews`, `parse`, `detail`, and change events; `live.ts` keeps the TUI state current.
 - `summary.ts` builds what ganglia carries to lab.cogikyo.com: per-root summaries, deferring any past the reply cap, and cards.
   - `parse` turns message texts into fence cards; `detail` returns the stored workflow as a card with phases and ticks.
   - Card and page byte caps count Go's JSON escaping, so ganglia and lab measure the same size.

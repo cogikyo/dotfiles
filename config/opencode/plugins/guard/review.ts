@@ -3,6 +3,7 @@ import { realpath } from "node:fs/promises";
 import path from "node:path";
 import { commitRejection } from "./commit.ts";
 import { relocated } from "./dirs.ts";
+import { posting, postReason, scripted } from "./forge.ts";
 import { confine, expand, home, located, screen, within } from "./paths.ts";
 import {
   childAgent,
@@ -15,7 +16,7 @@ import {
   shellDenied,
   type WorktreeAdd,
 } from "./policy.ts";
-import { enter } from "./shell.ts";
+import { enter, launches } from "./shell.ts";
 
 const files: Record<string, { key: string; recursive: boolean; required: boolean }> = {
   read: { key: "path", recursive: false, required: true },
@@ -73,6 +74,13 @@ export async function review(call: Call): Promise<Review> {
   const stray = relocated(call.tool, call.input);
   if (stray) return { problem: stray };
   if (call.tool === "execute" && redeems(text(call.input, "code") ?? "")) return { problem: redeemReason };
+  if (call.tool === "execute" && scripted(text(call.input, "code") ?? "")) return { problem: postReason };
+  if (call.tool === "run" || call.tool === "terminal") {
+    const { command, commands = command } = call.input as { command?: unknown; commands?: unknown };
+    for (const line of [commands].flat())
+      if (typeof line === "string" && posting(line, launches(line, undefined, {}, false)))
+        return { problem: postReason };
+  }
   if (call.tool === "opencode_worktree_remove" && childAgent(call.agent)) {
     return { problem: "child agents cannot remove worktrees; return worktree cleanup to Collab" };
   }

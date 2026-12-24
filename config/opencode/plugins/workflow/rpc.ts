@@ -1,12 +1,16 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { Schema } from "effect";
 import { MAX_ROOT_IDS, RootID } from "../focus/rpc.ts";
+import { Item } from "../publish/item.ts";
 import { plain, roles } from "./parse.ts";
 import { Phase } from "./progress.ts";
 import { stakes } from "./stake.ts";
 import { Flow } from "./state.ts";
 
-export const State = Schema.Struct({ flow: Schema.optionalKey(Flow) });
+export const State = Schema.Struct({
+  flow: Schema.optionalKey(Flow),
+  goes: Schema.optionalKey(Schema.Array(Schema.Struct({ step: Schema.Int, at: Schema.Int, spent: Schema.Boolean }))),
+});
 export type State = typeof State.Type;
 
 const Owner = Schema.Literals([...plain, ...roles] as const);
@@ -208,6 +212,14 @@ export const api = Rpc.define({
       input: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: RootID, formID: FormID })),
       output: Schema.toStandardSchemaV1(Schema.Struct({})),
       errors: { stale: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: Schema.String })) },
+    },
+    match: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({ ...session, items: Schema.Array(Item) })),
+      output: Schema.toStandardSchemaV1(Schema.Struct({ goes: Schema.Array(Schema.String) })),
+    },
+    spend: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({ ...session, go: Schema.String, item: Item })),
+      output: Schema.toStandardSchemaV1(Schema.Struct({ refused: Schema.optionalKey(Schema.String) })),
     },
     summaries: { input: Schema.toStandardSchemaV1(Roots), output: Schema.toStandardSchemaV1(Reply) },
     reviews: {

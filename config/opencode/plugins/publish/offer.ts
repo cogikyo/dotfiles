@@ -1,16 +1,15 @@
 import { Form } from "@opencode/schema/form";
 import type { Tool } from "@opencode/schema/tool";
 import { Schema } from "effect";
-
-const types = ["push", "deploy", "post"] as const;
-type Type = (typeof types)[number];
+import { digest, Items, most, picked, yes, type Bound, type Item, type Type } from "./item.ts";
+import { misshapen, Post } from "./post.ts";
 
 export const headers = { push: "Push", deploy: "Deploy", post: "Post" } satisfies Record<Type, string>;
 
 const bytes = (text: string) => Buffer.byteLength(text);
 const filled = (text: string) => text.trim() !== "" && text.isWellFormed();
 
-const destination = "~/dotfiles master (OpenCode plugins)";
+export const destination = "~/dotfiles master (OpenCode plugins)";
 const kinds = ["Ship", "Rocket", "Package"] as const;
 export type Kind = (typeof kinds)[number];
 const shape = (kind: string, details: string) => `${kind}: <name, 1–40 characters>
@@ -31,7 +30,7 @@ const shapes = {
 };
 const forceRisk = (branch: string, remote: string) =>
   `Force push: replaces ${branch} on ${remote} and can drop commits there`;
-export const guidance = `Put the environment in target (one line naming environment, destination, branch or ref). Body — Post: the exact draft. Deploy: pick Ship for several changes going out together, even to production, Rocket for one change reaching production, or Package for anything else (preview, tool, library, local plugin landing). Push: always Ship, one push per effect; its first Details line is "${pushLine}", with an absolute or ~/ path, the branch name on the remote, the 40-character lowercase commit it will point to, and "force" only for a force push, whose first risk is "${forceRisk("<branch>", "<remote>")}". Deploy and push use exactly this shape, after any required local revision preamble:\n${shape("<type>", "<exact revision or push line, then optional background>")}`;
+export const guidance = `Put the environment in target (one line naming environment, destination, branch or ref). Body — Deploy: pick Ship for several changes going out together, even to production, Rocket for one change reaching production, or Package for anything else (preview, tool, library, local plugin landing). Push: always Ship, one push per effect; its first Details line is "${pushLine}", with an absolute or ~/ path, the branch name on the remote, the 40-character lowercase commit it will point to, and "force" only for a force push, whose first risk is "${forceRisk("<branch>", "<remote>")}". Deploy and push use exactly this shape, after any required local revision preamble:\n${shape("<type>", "<exact revision or push line, then optional background>")}`;
 export const instructions = `Offer a local OpenCode plugin fast-forward only when ready to land on approval. Ask separately for prerequisites, unrelated or conditional effects. Use one deploy with target "${destination}" and body starting "master BASE\\nTOPIC TIP\\n" directly before the deploy body. Use full lowercase commit IDs and a local topic branch name.`;
 
 const revisionPrefix = /^master [a-f0-9]{40}\n[\w][\w./-]* [a-f0-9]{40}\n/u;
@@ -188,7 +187,7 @@ function revision(body: string) {
   return { base, branch, tip };
 }
 
-const local = ({ type, target }: { type: Type; target: string }) => type === "deploy" && target.trim() === destination;
+const local = (effect: Effect) => effect.type === "deploy" && effect.target.trim() === destination;
 
 const Target = Schema.String.annotate({
   description: "One line naming the environment, destination, branch or ref.",
@@ -200,131 +199,129 @@ const Target = Schema.String.annotate({
   ),
 );
 
+export const caps = { body: 16 * 1024, offer: 64 * 1024 };
+
 const Body = Schema.String.annotate({ description: "Exactly what the user approves." }).check(
   Schema.makeFilter(
     (text: string) =>
-      (filled(text) && !/(?![\n\t])\p{Cc}/u.test(text)) ||
-      "Give a nonblank body without control characters other than newlines and tabs.",
+      (filled(text) && !/(?![\n\t])\p{Cc}/u.test(text) && bytes(text) <= caps.body) ||
+      "Give a nonblank body of at most 16 KiB without control characters other than newlines and tabs.",
   ),
 );
 
-const Action = Schema.Struct({ type: Schema.Literals(types), target: Target, body: Body }).check(
-  Schema.makeFilter((effect) => {
-    const { target, body } = effect;
-    if (bytes(`${target}\n\n${body}`) > 4000) return "Keep each target and body within 4000 bytes together.";
-    return !local(effect) || (target === destination && !!revision(body)) || instructions;
-  }),
+const Action = Schema.Struct({ type: Schema.Literals(["push", "deploy"]), target: Target, body: Body }).check(
+  Schema.makeFilter(
+    (effect) => !local(effect) || (effect.target === destination && !!revision(effect.body)) || instructions,
+  ),
 );
 
+export const Effect = Schema.Union([Action, Post]);
+export type Effect = typeof Effect.Type;
+
 export const Input = Schema.Struct({
-  effects: Schema.Array(Action)
-    .annotate({ description: "1–4 effects, each answered on its own, in the order the user should review them." })
+  effects: Schema.Array(Effect)
+    .annotate({ description: "1–8 effects, in the order they run. Each one starts only after the last is confirmed." })
     .check(
       Schema.isMinLength(1),
-      Schema.isMaxLength(4),
+      Schema.isMaxLength(most),
       Schema.makeFilter((effects) => effects.filter(local).length <= 1 || instructions),
     ),
 });
 export type Input = typeof Input.Type;
 
-export const Offer = Input.check(
-  Schema.makeFilter(({ effects }) =>
-    effects.flatMap(({ type, target, body }, index) => {
-      if (type === "post") return [];
-      const problem = type === "push" ? pushSections(body) : sections("deploy", split(target, body).text);
-      return typeof problem === "string"
-        ? [{ path: ["effects", index, "body"], issue: `${problem} A ${type} body has this shape:\n${shapes[type]}` }]
-        : [];
-    }),
-  ),
-);
+export const Report = Schema.Struct({
+  item: Schema.String.check(Schema.isPattern(/^i[1-8]$/)).annotate({ description: "The deploy's ID in the set." }),
+  outcome: Schema.Literals(["done", "failed", "unknown"]),
+  note: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)).annotate({
+    description: "One line of evidence, such as the revision now serving.",
+  }),
+}).annotate({ description: "Result of the approved deploy you were told to run. Pass it alone, without effects." });
+export type Report = typeof Report.Type;
 
-type Effect = Input["effects"][number];
+const problems = (effects: readonly Effect[]) =>
+  effects.flatMap((effect, index) => {
+    if (effect.type === "post") {
+      const issue = misshapen(effect);
+      return issue ? [{ path: ["effects", index], issue }] : [];
+    }
+    const { type, target, body } = effect;
+    const problem = type === "push" ? pushSections(body) : sections("deploy", split(target, body).text);
+    return typeof problem === "string"
+      ? [{ path: ["effects", index, "body"], issue: `${problem} A ${type} body has this shape:\n${shapes[type]}` }]
+      : [];
+  });
+
+export const Call = Schema.Struct({
+  effects: Schema.optionalKey(Input.fields.effects),
+  report: Schema.optionalKey(Report),
+}).check(
+  Schema.makeFilter(({ effects, report }) => {
+    if (!effects === !report) return "Pass either effects or report, not both.";
+    return effects ? problems(effects) : true;
+  }),
+);
+export type Call = typeof Call.Type;
 
 export function candidate({ effects }: Input) {
   const index = effects.findIndex(local);
-  if (index < 0) return;
-  const refs = revision(effects[index].body);
+  const effect = effects[index];
+  if (effect?.type !== "deploy") return;
+  const refs = revision(effect.body);
   if (!refs) throw new Error(instructions);
   return { ...refs, index };
 }
 
+export function name({ kind, target, body }: Pick<Item, "kind" | "target" | "body">) {
+  if (kind === "post") return target;
+  const brief = kind === "push" ? pushBrief(target, body) : deployBrief(target, body);
+  return brief && "name" in brief ? brief.name : target;
+}
+
+export function ballot(bound: Bound, items: readonly Item[], none: string): Form.Option[] {
+  const mark = digest(bound);
+  return [
+    ...items.map(({ id, kind, target }) => ({ value: yes(mark, id), label: `${headers[kind]} ${target}` })),
+    { value: "hold", label: none },
+  ];
+}
+
+const size = (items: readonly Item[]) => items.reduce((sum, { target, body }) => sum + bytes(target) + bytes(body), 0);
+
 export function form(
   { sessionID, messageID, id }: Pick<Tool.Context, "sessionID" | "messageID" | "id">,
-  { effects: [first, ...rest] }: Input,
+  items: readonly Item[],
   formID = Form.ID.create(),
 ): Form.Info {
-  const field = ({ type, target, body }: Effect, index: number): Form.Field => ({
-    key: `q${index}`,
-    type: "string",
-    title: headers[type],
-    description: `${target}\n\n${body}`,
-    custom: true,
-    required: true,
-    default: "hold",
-    options: [
-      { value: `${type}:${formID}`, label: headers[type] },
-      { value: "hold", label: "Not now" },
-    ],
-  });
+  if (!Schema.is(Items)(items) || size(items) > caps.offer) throw new Error("A publish offer holds 64 KiB at most.");
   return {
     id: formID,
     sessionID,
     title: "Publish",
-    metadata: { kind: "publish", tool: { messageID, id } },
-    fields: [field(first, 0), ...rest.map((effect, index) => field(effect, index + 1))],
+    metadata: { kind: "publish", tool: { messageID, id }, offer: 2, items },
+    fields: [
+      {
+        key: "decision",
+        type: "multiselect",
+        title: "Publish",
+        custom: false,
+        required: true,
+        default: ["hold"],
+        options: ballot({ form: formID, root: sessionID, items }, items, "Not now"),
+      },
+      { key: "changes", type: "string", title: "Changes" },
+    ],
   };
 }
 
 export type Decision = { kind: "approved" } | { kind: "hold" } | { kind: "changes"; request: string };
 
-export function decide({ effects }: Input, formID: string, answer: Form.Answer) {
-  if (Object.keys(answer).length !== effects.length) return;
-  const decisions: Decision[] = [];
-  for (const [index, { type }] of effects.entries()) {
-    const value = answer[`q${index}`];
-    if (typeof value !== "string" || !filled(value) || value.includes("\0") || bytes(value) > 32 * 1024) return;
-    if (value === `${type}:${formID}`) decisions.push({ kind: "approved" });
-    else if (value === "hold") decisions.push({ kind: "hold" });
-    else decisions.push({ kind: "changes", request: value });
+export function decide(bound: Bound, answer: Form.Answer): Decision[] | undefined {
+  const { decision, changes, ...rest } = answer;
+  if (Object.keys(rest).length) return;
+  if (changes !== undefined) {
+    if (typeof changes !== "string" || !filled(changes) || changes.includes("\0") || bytes(changes) > 32 * 1024) return;
+    return bound.items.map((_, index) => (index ? { kind: "hold" } : { kind: "changes", request: changes }));
   }
-  return decisions;
-}
-
-const outcomes = { approved: "approved", hold: "not now", changes: "changes requested" } satisfies Record<
-  Decision["kind"],
-  string
->;
-
-const steps = {
-  approved: "Run exactly this effect once.",
-  hold: "Do not run it or offer it again unless the user returns to it.",
-  changes: "Do not run it. Apply the request, then call publish again for a fresh approval.",
-} satisfies Record<Decision["kind"], string>;
-
-export function note(
-  { effects }: Input,
-  decisions: readonly Decision[],
-  formID: string,
-  given: ReadonlyMap<number, string>,
-) {
-  const lines = effects.flatMap(({ type, target, body }, index) => {
-    const decision = decisions[index];
-    return [
-      `${index + 1}. ${headers[type]} ${outcomes[decision.kind]}. ${given.get(index) ?? steps[decision.kind]}`,
-      `   Target: ${JSON.stringify(target)}`,
-      `   Content: ${JSON.stringify(body)}`,
-      ...(decision.kind === "changes" ? [`   Request: ${JSON.stringify(decision.request)}`] : []),
-    ];
-  });
-  return {
-    text: [
-      `The user answered Publish form ${formID}. The plugin ran nothing.`,
-      ...lines,
-      "An approval covers only that exact target and content, once. It does not cover other effects or changed versions.",
-    ].join("\n"),
-    description: `Publish: ${effects.map(({ type }, index) => `${headers[type]} ${outcomes[decisions[index].kind]}`).join(", ")}`,
-    resume: decisions.some(({ kind }) => kind !== "hold"),
-    decisions: decisions.map(({ kind }) => kind),
-  };
+  const ids = picked(bound, decision);
+  return ids && bound.items.map(({ id }) => ({ kind: ids.includes(id) ? "approved" : "hold" }));
 }

@@ -73,16 +73,18 @@ const eligible = `
   AND json_extract(s.metadata, '$.closed') IS NULL
   AND json_extract(s.metadata, '$.park') IS NULL AND json_extract(s.metadata, '$.automation') IS NULL
   AND s.idle_outcome = 'succeeded' AND s.time_idle >= s.time_busy AND s.time_suspended IS NULL
-  AND NOT ${queued("s.id")}`;
+`;
 
 const completed = `
   SELECT p.value AS part, s.title FROM session_v2 s JOIN session_message m ON m.session_id = s.id,
     json_each(${content("m")}) p
-  WHERE ${eligible} AND s.id = ?1 AND (?2 IS NULL OR s.time_busy = ?2) AND s.directory = ?5 AND s.workspace_id IS ?6
+  WHERE ${eligible} AND s.id = ?1
+    AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = s.id AND id IS NOT ?7 AND NOT ${lost("type", "payload")})
+    AND (?2 IS NULL OR s.time_busy = ?2) AND s.directory = ?5 AND s.workspace_id IS ?6
     AND m.id = ?3 AND m.type = 'assistant' AND json_extract(p.value, '$.id') = ?4
     AND (SELECT count(*) FROM session_message i WHERE i.session_id = s.id AND i.seq > m.seq AND i.type = 'idle') = 1
     AND NOT EXISTS (SELECT 1 FROM session_message i WHERE i.session_id = s.id AND i.seq > m.seq
-      AND i.type NOT IN ('assistant', 'idle', 'model-switched')
+      AND i.type NOT IN ('assistant', 'idle', 'model-switched') AND i.id IS NOT ?7
       AND NOT (?2 IS NULL AND (i.type = 'system' OR ${restart} OR ${lost("i.type", "i.data")})))
     AND NOT EXISTS (SELECT 1 FROM session_message i, json_each(${content("i")}) t
       WHERE i.session_id = s.id AND i.seq >= m.seq AND i.type = 'assistant'
@@ -136,47 +138,30 @@ export function valid(entry: Entry) {
   const { sessionID, messageID, id } = entry.context;
   const rows = opened(entry.file, (db) =>
     db
-      .query<{ part: string; title: string | null }, [string, number | null, string, string, string, string | null]>(
-        completed,
-      )
-      .all(sessionID, entry.restored ? null : entry.busy, messageID, id, entry.directory, entry.workspaceID ?? null),
+      .query<
+        { part: string; title: string | null },
+        [string, number | null, string, string, string, string | null, string | null]
+      >(completed)
+      .all(
+        sessionID,
+        entry.restored ? null : entry.busy,
+        messageID,
+        id,
+        entry.directory,
+        entry.workspaceID ?? null,
+        entry.chat?.messageID ?? null,
+      ),
   );
   return (
     rows.length === 1 && !tag(rows[0].title ?? undefined)?.state && matches(id, entry.input, JSON.parse(rows[0].part))
   );
 }
 
-const execution = `
-  SELECT 1 FROM session_v2 s
-  JOIN session_message m ON m.session_id = s.id AND m.id = ?2
-  JOIN session_message n ON n.session_id = s.id AND n.type = 'synthetic' AND n.seq > m.seq
-  WHERE s.id = ?1 AND s.directory = ?5 AND s.workspace_id IS NULL AND s.time_busy > s.time_idle
-    AND s.time_archived IS NULL AND s.revert IS NULL
-    AND n.data ->> '$.metadata.source' = 'publish' AND n.data ->> '$.metadata.state' = 'answered'
-    AND n.data ->> '$.metadata.callID' = ?3 AND n.data ->> '$.metadata.formID' = ?4
-    AND (SELECT count(*) FROM session_message i WHERE i.session_id = s.id AND i.seq > m.seq AND i.type = 'idle') = 1
-    AND NOT EXISTS (SELECT 1 FROM session_message i WHERE i.session_id = s.id AND i.seq > m.seq
-      AND (i.type IN ('user', 'location-switched') OR (i.seq > n.seq AND i.type = 'idle')))
-    AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = s.id AND type IN ('user', 'move'))`;
-
-export function authorized(entry: Entry, formID: string) {
-  const { sessionID, messageID, id } = entry.context;
-  try {
-    return (
-      entry.owner.has(entry) &&
-      current(entry) &&
-      opened(entry.file, (db) => !!db.query(execution).get(sessionID, messageID, id, formID, entry.directory))
-    );
-  } catch {
-    return false;
-  }
-}
-
 const recent = `
   SELECT s.id AS sessionID, s.title, s.time_busy AS busy, s.workspace_id AS workspaceID, m.id AS messageID,
     m.time_created AS startedAt, p.value AS part
   FROM session_v2 s CROSS JOIN session_message m CROSS JOIN json_each(${content("m")}) p
-  WHERE ${eligible} AND s.time_busy >= ?1 AND m.session_id = s.id AND m.type = 'assistant'
+  WHERE ${eligible} AND NOT ${queued("s.id")} AND s.time_busy >= ?1 AND m.session_id = s.id AND m.type = 'assistant'
     AND (?2 IS NULL OR (s.directory = ?2 AND s.workspace_id IS ?3))
     AND m.time_created >= s.time_busy AND m.data ->> '$.agent' = 'collab'
     AND (instr(m.data, '"publish"') OR EXISTS (SELECT 1 FROM session_part t WHERE t.message_id = m.id
@@ -215,3 +200,5 @@ export function history(file: string, since: number, location?: { directory: str
     return [{ sessionID, messageID, callID: call.id, busy, startedAt, input }];
   });
 }
+
+export const standing = (entry: Entry) => (entry.chat?.admitted ? current(entry) : valid(entry));

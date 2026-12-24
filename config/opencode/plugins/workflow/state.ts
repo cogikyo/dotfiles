@@ -326,7 +326,7 @@ export function checks(step: Step) {
   return judges(step) || step.owner.kind === "gate" || step.owner.kind === "you";
 }
 
-function wording({ headline, details, owner }: Step) {
+export function wording({ headline, details, owner }: Step) {
   return JSON.stringify([headline, details, owner]);
 }
 

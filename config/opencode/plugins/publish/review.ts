@@ -2,15 +2,15 @@ import type { Form } from "@opencode/schema/form";
 import { Cause, Deferred, Effect, Exit } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { ineligible } from "../done/state.ts";
-import { approve, end } from "../guard/push.ts";
 import { candidates, turn } from "../guard/release.ts";
-import { answer, close } from "./answer.ts";
+import { answer, bound, close } from "./answer.ts";
 import { unchanged } from "./check.ts";
-import { valid } from "./history.ts";
-import { approved, conclude, drift, grantFor, revoke, untilSpent } from "./landing.ts";
+import { standing, valid } from "./history.ts";
+import { drift } from "./landing.ts";
 import { interrupted } from "./ledger.ts";
-import { decide, type Decision, form, note } from "./offer.ts";
+import { decide, type Decision, form } from "./offer.ts";
 import { current, type Entry, invalidate, offers, release, type Run } from "./pending.ts";
+import { changes } from "./set.ts";
 import { tell } from "./tell.ts";
 
 const causes = {
@@ -19,12 +19,19 @@ const causes = {
   unknown: "its commits or its answer could not be confirmed",
 };
 
-const mourn = (run: Run, { reason, worker, restored, context, input, form: shown }: Entry) => {
+const mourn = (run: Run, { reason, worker, restored, context, rows, form: shown }: Entry) => {
   if (reason === "cancelled") return Effect.void;
   const cause = reason === "refs" || reason === "session" ? reason : "unknown";
   if (cause === "session" ? !restored || shown : !restored && !worker) return Effect.void;
   const { sessionID, messageID, id: callID } = context;
-  return tell(run, { sessionID, messageID, callID, input, formID: shown?.id, why: causes[cause] });
+  return tell(run, {
+    sessionID,
+    messageID,
+    callID,
+    items: rows.map(({ item }) => item),
+    formID: shown?.id,
+    why: causes[cause],
+  });
 };
 
 export const finish = Effect.fn("publish.finish")(function* (run: Run, entry: Entry) {
@@ -33,7 +40,6 @@ export const finish = Effect.fn("publish.finish")(function* (run: Run, entry: En
   entry.kept ||= run.closed && !entry.delivered;
   const { sessionID } = entry.context;
   const cleanup = Effect.gen(function* () {
-    if (entry.grant) return yield* conclude(run.ctx, run.records, entry, entry.grant);
     if (entry.delivered) return;
     yield* close(run, entry).pipe(Effect.ignore);
     if (entry.kept) return;
@@ -52,83 +58,77 @@ export const finish = Effect.fn("publish.finish")(function* (run: Run, entry: En
     ),
     Effect.ensuring(
       Effect.gen(function* () {
-        entry.grant?.close();
-        if (entry.local && candidates.get(sessionID) === entry.local) candidates.delete(sessionID);
+        if (!entry.delivered && entry.local && candidates.get(sessionID) === entry.local) candidates.delete(sessionID);
         release(entry);
         if (entry.permit) yield* turn.release(1);
       }),
     ),
     Effect.catchCause((cause) => Effect.logError("publish: cleanup failed", { sessionID, cause })),
   );
-  if (entry.grant?.approval.attempt && !entry.grant.approval.result)
-    return yield* cleanup.pipe(Effect.forkDetach({ startImmediately: true }), Effect.asVoid);
   yield* cleanup;
 }, Effect.uninterruptible);
 
-function grantPushes({ pushes, context }: Entry, decisions: Decision[]) {
-  const given = new Map<number, string>();
-  for (const [index, { kind }] of decisions.entries()) {
-    const push = pushes?.[index];
-    if (push && kind === "approved") given.set(index, approve(context.sessionID, push));
-  }
-  return given;
-}
-
-const spent = {
-  refs: "Its commits or base moved before it could land, so nothing landed. This approval is spent. Check the current state and call publish again only if it is still wanted.",
-  unknown:
-    "Its refs could not be confirmed, so the landing did not run. This approval is spent. Check master before you call publish again.",
-};
-
 const settle = Effect.fn("publish.settle")(function* (run: Run, entry: Entry, info: Form.Info, adopted: boolean) {
-  const { ctx, records } = run;
+  const { ctx, records, ships } = run;
   const { sessionID, id: callID } = entry.context;
   const response = yield* answer(run, entry, info, adopted);
   if (!response) return;
-  const decisions = decide(entry.input, info.id, response);
-  if (decisions) {
-    const observed = records.observed(entry, decisions);
-    yield* decisions.every(({ kind }) => kind === "hold") ? observed.pipe(Effect.ignoreCause) : observed;
-  }
-  const local = approved(entry, decisions);
-  const reason = local && (yield* drift(entry));
-  if (ineligible(yield* ctx.session.get({ sessionID })) || !valid(entry)) return invalidate(entry, "session");
+  const offer = bound(entry, info.id);
+  const decisions = decide(offer, response);
+  if (decisions) yield* records.observed(entry, decisions);
+  if (ineligible(yield* ctx.session.get({ sessionID })) || !standing(entry)) return invalidate(entry, "session");
   const metadata = { source: "publish", formID: info.id, callID };
   entry.sending = true;
-  if (!decisions)
-    return yield* ctx.session.synthetic({
-      sessionID,
-      description: "Publish not approved: incomplete answer",
-      text: "Publish not approved: the answer did not decide every effect. Nothing ran. Offer again only if the user still wants it.",
-      resume: false,
-      metadata: { ...metadata, state: "rejected" },
-    });
-  const grant = local && !reason ? grantFor(records, entry, info.id, local) : undefined;
-  entry.grant = grant;
-  const landing = grant ?? (local && reason && { index: local.index, step: spent[reason] });
-  const given = grantPushes(entry, decisions);
-  if (landing) given.set(landing.index, landing.step);
-  const { decisions: kinds, ...result } = note(entry.input, decisions, info.id, given);
+  const kinds = decisions?.map(({ kind }) => kind);
+  if (decisions?.some(({ kind }) => kind === "approved")) {
+    const ship = ships.create(
+      { root: sessionID, callID, form: info.id, ...(entry.chat?.settled && { said: entry.chat.messageID }) },
+      entry.rows,
+      decisions,
+    );
+    yield* ships.save(ship).pipe(
+      Effect.andThen(() => {
+        entry.delivered = true;
+        return records.delivered(entry, decisions);
+      }),
+      Effect.andThen(ships.drive(sessionID).pipe(Effect.forkIn(run.scope))),
+      Effect.uninterruptible,
+    );
+    return;
+  }
+  const request = decisions?.find((item): item is Extract<Decision, { kind: "changes" }> => item.kind === "changes");
+  const notice = !decisions
+    ? {
+        state: "rejected",
+        description: "Publish not approved: unreadable answer",
+        text: "Publish not approved: the answer didn't match this offer. Nothing ran. Offer again only if the user still wants it.",
+      }
+    : request
+      ? {
+          state: "answered",
+          description: "Publish: changes requested",
+          text: changes(info.id, offer.items, request.request),
+        }
+      : {
+          state: "answered",
+          description: "Publish: not now",
+          text: `The user chose Not now on Publish form ${info.id}. Nothing ran. Don't offer it again unless the user returns to it.`,
+        };
+  const { state, ...shown } = notice;
   yield* ctx.session
     .synthetic({
       sessionID,
-      ...result,
-      metadata: { ...metadata, state: "answered", decisions: kinds },
+      ...shown,
+      resume: !!request,
+      metadata: { ...metadata, state, ...(kinds && { decisions: kinds }) },
     })
     .pipe(
-      Effect.onError(() =>
-        Effect.sync(() => {
-          end(sessionID, entry.pushes);
-          revoke(entry);
-        }),
-      ),
       Effect.andThen(() => {
         entry.delivered = true;
-        return records.delivered(entry, decisions, reason);
+        return decisions ? records.delivered(entry, decisions) : Effect.void;
       }),
       Effect.uninterruptible,
     );
-  if (grant) yield* untilSpent(ctx, entry, grant);
 });
 
 const ask = Effect.fn("publish.ask")(function* (run: Run, entry: Entry) {
@@ -141,7 +141,10 @@ const ask = Effect.fn("publish.ask")(function* (run: Run, entry: Entry) {
     yield* run.records.update(entry, { state: "opening" });
     if (!(yield* unchanged(entry))) return invalidate(entry, "refs");
     if (!valid(entry)) return invalidate(entry, "session");
-    entry.form = form(entry.context, entry.input);
+    entry.form = form(
+      entry.context,
+      entry.rows.map(({ item }) => item),
+    );
     const created = yield* run.api.create(structuredClone(entry.form));
     if (!isDeepStrictEqual(entry.form, created)) return;
   }

@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import { offered } from "../publish/item.ts";
 import { headers } from "../publish/offer.ts";
 import { api as questionApi, type Row as QuestionRow } from "../question/rpc.ts";
 import type { Context } from "./source.ts";
@@ -14,7 +15,6 @@ type Ref = {
   readonly id: string;
   readonly sessionID: string;
   readonly metadata?: Readonly<Record<string, unknown>>;
-  readonly fields?: readonly { readonly title?: string }[];
 };
 type Scan = {
   controller: AbortController;
@@ -32,11 +32,9 @@ export function formKind(form: Ref) {
   return kind === "done" || kind === "publish" || kind === "workflow" || kind === "park" ? kind : "question";
 }
 
-const labels = new Set<string>(Object.values(headers));
-
 export function variants(form: Ref) {
   if (formKind(form) !== "publish") return [];
-  return (form.fields ?? []).flatMap(({ title }) => (title && labels.has(title) ? [title] : []));
+  return (offered(form) ?? []).map(({ kind }) => headers[kind]);
 }
 
 export function tally(current: Attention | undefined, kind: Kind, found: readonly string[] = [], count = 1): Attention {

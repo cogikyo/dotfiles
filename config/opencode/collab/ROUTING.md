@@ -120,7 +120,7 @@ Nobody depends on it yet: UI drafts, preview pages, design rounds, and read-only
 - A private deploy for the user's feedback stays in Draft, including on Lab.
   - Commit and push first if the authorized deployment requires it.
   - Keep all required checks, safeguards, and push approvals.
-  - Deployment approval alone doesn't authorize a sensitive push.
+  - Deployment approval alone doesn't authorize a sensitive push, a force push or a post.
   - Auth and schema changes still follow Land or Ship.
 
 ### Land: unlikely to break anything

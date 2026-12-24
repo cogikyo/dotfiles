@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { family } from "../lanes/label.ts";
-import { fences, items, parse, type Step, type Workflow } from "./parse.ts";
+import { fences, items, parse, shipped, type Detail as Note, type Line, type Step, type Workflow } from "./parse.ts";
 import { complete, phases, type Child } from "./progress.ts";
 import { bytes, Card, caps, Detail, space, Summary, type Reply } from "./rpc.ts";
 import { ready, type Flow } from "./state.ts";
@@ -73,13 +73,16 @@ function check(value: string | undefined, limit: number, label: string) {
     throw new Error(`${label} needs 1–${limit} characters without control characters.`);
 }
 
+const plain = (detail: Note): detail is Exclude<Note, Line> => !shipped(detail);
+
 export function proposal(workflow: Workflow): Card {
   const { title, summary, steps, errors } = workflow;
   if (!title || errors.length || !steps.length || steps.length > caps.steps)
     throw new Error("A proposal needs a title and 1–40 valid steps.");
   check(title, caps.title, "Workflow title");
   check(summary, caps.card.summary, "Summary");
-  for (const { n, owner, headline, details, after, repair } of steps) {
+  for (const { n, owner, headline, details: all, after, repair } of steps) {
+    const details = all.filter(plain);
     check(headline, caps.headline, `Step ${n} headline`);
     if (details.length > caps.card.details || after.length > caps.after || (repair && repair.to.length > caps.after))
       throw new Error(`Step ${n} exceeds the card limits for details or dependencies.`);
@@ -153,6 +156,7 @@ function plot(step: Step): Card["steps"][number] {
     headline: shorten(clean(headline), caps.headline),
     after: after.slice(0, caps.after),
     details: details
+      .filter(plain)
       .slice(0, caps.card.details)
       .map((item) => ({ kind: item.kind, text: shorten(clean(item.text), caps.card.detail) })),
     ...(repair ? { repair: { to: repair.to.slice(0, caps.after), max: repair.max } } : {}),

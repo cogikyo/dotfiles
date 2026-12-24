@@ -1,15 +1,19 @@
 import type { Plugin } from "@opencode/plugin/tui";
 import type { BoxRenderable, Renderable, ScrollBoxRenderable, TextRenderable } from "@opentui/core";
+import { useTerminalDimensions } from "@opentui/solid";
 import { Schema } from "effect";
-import { createEffect, createMemo, createRenderEffect, createSignal, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createRenderEffect, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import { createStore } from "solid-js/store";
 import { leaves, textual } from "../byline/ledger.ts";
 import { locate } from "../byline/scroll.ts";
 import { spinner } from "../context/section.tsx";
 import { activeForm, type Native } from "../question/native.ts";
+import { goable } from "../publish/item.ts";
 import { NativeActions } from "../question/return.tsx";
+import { Action } from "../question/sidebar.tsx";
 import { framed } from "../statusline/prompt.ts";
 import { card, closed, proposal } from "./card.ts";
+import { flip, going, listed } from "./go.ts";
 import { INTERRUPTED_NOTICE } from "./offer.ts";
 import { Proposal } from "./rpc.ts";
 import type { Live } from "./live.ts";
@@ -21,6 +25,7 @@ type Review = ReturnType<Live["review"]>;
 export type View = ReturnType<typeof view>;
 
 const pane = "session-pane";
+const ships = "workflow-ships";
 const stored = Symbol("stored");
 const indent = 3;
 const chrome = 2;
@@ -77,12 +82,15 @@ export function view(context: Context, live: Live, forms: Native) {
             }
           >
             {(next) => (
-              <Show
-                when={shown[input.sessionID] === next.id}
-                fallback={<Card context={context} live={live} sessionID={input.sessionID} proposal={next} inline />}
-              >
-                <Card context={context} live={live} sessionID={input.sessionID} proposal={next} />
-              </Show>
+              <>
+                <Show
+                  when={shown[input.sessionID] === next.id}
+                  fallback={<Card context={context} live={live} sessionID={input.sessionID} proposal={next} inline />}
+                >
+                  <Card context={context} live={live} sessionID={input.sessionID} proposal={next} />
+                </Show>
+                <Switches context={context} sessionID={input.sessionID} />
+              </>
             )}
           </Show>
         </>
@@ -96,6 +104,88 @@ export function view(context: Context, live: Live, forms: Native) {
       setShown(sessionID, shown[sessionID] === next ? undefined : next);
     },
   };
+}
+
+function Switches(props: { context: Context; sessionID: string }) {
+  const { context, sessionID } = untrack(() => ({ ...props }));
+  const form = createMemo(() => activeForm(context.data.session.form, sessionID));
+  const items = () => {
+    const shown = form();
+    return shown ? listed(shown) : [];
+  };
+  const able = () => items().filter(goable);
+  const size = useTerminalDimensions();
+  let scroll: ScrollBoxRenderable | undefined;
+  const page = (way: 1 | -1) => () => {
+    if (!scroll) return false;
+    const { scrollTop } = scroll;
+    scroll.scrollBy(way * Math.max(1, scroll.height - 1));
+    return scroll.scrollTop === scrollTop ? false : undefined;
+  };
+  context.keymap.layer(() => ({
+    mode: "form",
+    priority: 1,
+    enabled: () => able().length > 0,
+    commands: [
+      { bind: "pageup", run: page(-1) },
+      { bind: "pagedown", run: page(1) },
+      {
+        bind: "g",
+        title: "Switch Go or Ask me",
+        group: "Form",
+        run: () => {
+          const shown = form();
+          if (!shown) return;
+          const all = able().every(({ id }) => going(shown, id));
+          for (const { id } of able()) if (going(shown, id) === all) flip(shown, id);
+        },
+      },
+    ],
+  }));
+  return (
+    <Show when={items().length ? form() : undefined} keyed>
+      {(shown) => (
+        <box
+          id={ships}
+          ref={(node: BoxRenderable) => follow(context, node, () => shown.title)}
+          paddingLeft={indent}
+          paddingRight={indent}
+          flexDirection="column"
+          flexShrink={0}
+        >
+          <scrollbox
+            ref={(node: ScrollBoxRenderable) => (scroll = node)}
+            maxHeight={Math.max(4, Math.floor(size().height * 0.35))}
+            contentOptions={{ minHeight: 0 }}
+            horizontalScrollbarOptions={{ visible: false }}
+          >
+            <For each={items()}>
+              {(item) => (
+                <>
+                  <Action
+                    context={context}
+                    prefix={going(shown, item.id) ? "Go      " : "Ask me  "}
+                    label={`${item.kind} ${item.target}`}
+                    primary={going(shown, item.id)}
+                    disabled={!goable(item)}
+                    run={() => flip(shown, item.id)}
+                  />
+                  <Show when={item.kind === "post" && goable(item)}>
+                    <text paddingLeft={8} fg={context.theme.text.base}>
+                      {item.body}
+                    </text>
+                  </Show>
+                </>
+              )}
+            </For>
+          </scrollbox>
+          <Show when={able().length}>
+            <text fg={context.theme.text.muted}>g switches all</text>
+          </Show>
+        </box>
+      )}
+    </Show>
+  );
 }
 
 function top(node: Renderable) {
@@ -211,8 +301,9 @@ function Card(props: {
         if (room() <= 0 && this.width > 0) setRoom(fit(this.width));
         if (props.inline) return void setHeight(Math.min(lines(), limit(this, below)));
         const form = props.proposal && hosted(this, title());
-        setBottom(form ? below.y + below.height - form.y : "100%");
-        setHeight(Math.max(0, (form ?? below).y - top(below)));
+        const foot = (form && below.getChildren().find((node) => node.id === ships && node.visible)) ?? form;
+        setBottom(foot ? below.y + below.height - foot.y : "100%");
+        setHeight(Math.max(0, (foot ?? below).y - top(below)));
         restore ??= hide(this);
       }}
       onSizeChange={function () {

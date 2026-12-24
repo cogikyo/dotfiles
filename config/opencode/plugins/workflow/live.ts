@@ -85,13 +85,13 @@ export function live(context: Context) {
   };
 
   const shown = (sessionID: string): Shown | undefined => {
-    const flow = state(sessionID)?.flow;
+    const { flow, goes } = state(sessionID) ?? {};
     if (!flow) return;
     const workflow = parse(flow.source);
     const phased = phases(flow, workflow.steps, ready(flow, workflow.steps), lane);
     return {
       workflow,
-      progress: { ...flow, phases: phased },
+      progress: { ...flow, goes, phases: phased },
       agents: agents(context, lane, { workflow, links: flow.links, phased }),
     };
   };

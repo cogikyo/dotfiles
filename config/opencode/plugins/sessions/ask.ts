@@ -130,13 +130,13 @@ const superseded = `
       WHEN 'question' THEN data ->> '$.metadata.state' IN ('answered','reopened')
         AND coalesce(data ->> '$.metadata.by','user') = 'user'
       WHEN 'workflow' THEN data ->> '$.metadata.state' IN ('approved','revise','recheck','blocked')
-      WHEN 'publish' THEN data ->> '$.metadata.state' IN ('answered','rejected','unused')
+      WHEN 'publish' THEN data ->> '$.metadata.state' IN ('answered','rejected')
       WHEN 'done' THEN data ->> '$.metadata.state' IN ('closed','research','archived','cleanup','recheck','retro')
       WHEN 'park' THEN data ->> '$.metadata.state' = 'confirmed'
       WHEN 'mail' THEN json_type(data, '$.metadata.completed') = 'true'
     END LIMIT 1`;
 
-const publishOffers = Symbol.for("opencode.publish.offers");
+const publishOffers = Symbol.for("opencode.publish.offers2");
 const workflowOffers = Symbol.for("opencode.workflow.offers");
 const host = globalThis as typeof globalThis & {
   [publishOffers]?: ReadonlyMap<string, unknown>;

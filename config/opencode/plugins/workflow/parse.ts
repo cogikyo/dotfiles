@@ -2,7 +2,9 @@ import { looks, stakes, type Stake } from "./stake.ts";
 
 export const roles = ["build", "review", "scout", "verify"] as const;
 export const plain = ["self", "gate", "you"] as const;
-const texts = ["done", "if"] as const;
+export const ships = ["push", "deploy", "post"] as const;
+const notes = ["done", "if"] as const;
+const texts = [...notes, ...ships] as const;
 
 export type Role = (typeof roles)[number];
 
@@ -24,7 +26,9 @@ export type Owner =
 
 export type Item = { kind: "item"; n: number; text: string };
 
-export type Detail = Item | { kind: (typeof texts)[number]; text: string };
+export type Line = { kind: (typeof ships)[number]; text: string };
+
+export type Detail = Item | Line | { kind: (typeof notes)[number]; text: string };
 
 export type Step = {
   n: number;
@@ -83,6 +87,8 @@ export function fences(input: string) {
 export function items({ details }: Pick<Step, "details">) {
   return details.filter((item): item is Item => item.kind === "item");
 }
+
+export const shipped = (detail: Detail): detail is Line => ships.some((kind) => kind === detail.kind);
 
 export function conditional(step: Step) {
   return step.details.some(({ kind }) => kind === "if");
@@ -213,7 +219,7 @@ function detail(draft: Draft, body: string, line: number, fail: Fail) {
   const [, key, value = ""] = match;
   const kind = texts.find((name) => name === key);
   if (!value.trim()) fail(`\`${key}\` needs a value`);
-  else if (kind) draft.details.push({ kind, text: value.trim() });
+  else if (kind) draft.details.push({ kind, text: value.trim() } as Detail);
   else if (key === "after") depend(draft, value.trim(), line, fail);
   else if (key === "repair") repair(draft, value.trim(), line, fail);
   else fail(`unknown key \`${key}\``);

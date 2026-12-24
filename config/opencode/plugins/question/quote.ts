@@ -24,7 +24,7 @@ function read(editor: TextareaRenderable, header: string): Draft {
   return { header, text: editor.plainText, cursor: editor.cursorOffset, marks: editor.extmarks.getAll() };
 }
 
-function restore(editor: TextareaRenderable, draft?: Draft) {
+export function restore(editor: TextareaRenderable, draft?: Draft) {
   editor.clearSelection();
   editor.setText(draft?.text ?? "");
   if (!draft) return;
@@ -67,7 +67,7 @@ function content(editor: TextareaRenderable, draft: Draft): Reply {
   return { ...(text.trim() && { text }), ...(images.length && { images }) };
 }
 
-function chatEditor(anchor: Renderable) {
+export function chatEditor(anchor: Renderable) {
   if (!anchor.parent) return;
   for (const node of prompts(anchor.parent)) {
     if (!(node instanceof TextareaRenderable) || node.isDestroyed) continue;

@@ -1,0 +1,183 @@
+import type { Plugin } from "@opencode/plugin/effect";
+import { type Effect, Option, Schema } from "effect";
+import { locate } from "../guard/push.ts";
+import { goable, Item, most } from "../publish/item.ts";
+import { destination } from "../publish/offer.ts";
+import { misshapen, Post, prepare } from "../publish/post.ts";
+import { sensitive } from "../publish/sensitive.ts";
+import { ancestors, conditional, parse, shipped, topic, type Line, type Step } from "./parse.ts";
+import { checks, ready, wording, type Flow } from "./state.ts";
+
+const Entry = Schema.Struct({
+  ...Item.fields,
+  step: Schema.Int,
+  at: Schema.Int,
+  before: Schema.String,
+  spent: Schema.optionalKey(Schema.Literal(true)),
+});
+type Entry = typeof Entry.Type;
+
+const Ship = Schema.Struct({ form: Schema.String, started: Schema.Boolean, items: Schema.Array(Entry) });
+export type Ship = typeof Ship.Type;
+
+const decode = Schema.decodeUnknownOption(Ship, { onExcessProperty: "error" });
+const key = (root: string) => `ship/${root}`;
+const hash = (value: unknown) => new Bun.CryptoHasher("sha256").update(JSON.stringify(value)).digest("hex");
+
+function histories(steps: readonly Step[]) {
+  const before = ancestors(steps);
+  return new Map(
+    steps.map((step) => {
+      const earlier = steps.filter(({ n }) => before.get(step.n)!.has(n));
+      return [step.n, hash([wording(step), earlier.map(wording).toSorted()])];
+    }),
+  );
+}
+
+type Offered = Pick<Item, "target" | "body" | "ask">;
+const line = (text: string) => {
+  let kept = "";
+  for (const char of text.replaceAll(/\p{Cc}/gu, " ")) {
+    if (Buffer.byteLength(kept + char) > 200) break;
+    kept += char;
+  }
+  return kept;
+};
+const wild = (text: string) => {
+  if (/[*?[\]]/u.test(text)) throw new Error("name one exact destination, without wildcards");
+};
+
+async function push(text: string, signal: AbortSignal): Promise<Offered> {
+  const [, word, repo, remote, branch, force] = /^(?:(go|ask) )?(~?\/\S*) (\S+) (\S+)( force)?$/u.exec(text) ?? [];
+  if (!repo) throw new Error("write it as `push: [go|ask] <repo path> <remote> <branch>[ force]`");
+  wild(branch);
+  const { dir, endpoint, ref } = await locate({ repo, remote, branch }, signal);
+  return {
+    target: `${endpoint} ${ref}`,
+    body: force ? "" : `${dir} ${remote} ${branch}`,
+    ask: word !== "go" || !!force || (await sensitive(dir, endpoint)),
+  };
+}
+
+function deploy(text: string, step: Step): Offered {
+  const [, word, target] = /^(?:(go|ask) )?(.+)$/u.exec(text)!;
+  if (target !== destination && !/^\S+ ~?\/\S+ \S.*$/u.test(target))
+    throw new Error(`write it as \`deploy: [go|ask] <action> <repo path> <environment>\` or \`${destination}\``);
+  wild(target);
+  return { target, body: topic(step.headline), ask: word !== "go" };
+}
+
+const posted = Schema.decodeUnknownOption(Schema.fromJsonString(Post), { onExcessProperty: "error" });
+
+async function post(text: string): Promise<Offered> {
+  if (!text.startsWith("{")) return { target: line(text), body: "", ask: true };
+  const effect = Option.getOrUndefined(posted(text));
+  const problem = effect ? misshapen(effect) : "write it as one line of JSON with the fields a `publish` post takes";
+  if (!effect || problem) throw new Error(problem);
+  const { forge, repo, number, operation } = effect;
+  const named = `${forge}/${repo}${number === undefined ? "" : `#${number}`} ${operation}`;
+  return prepare(effect).then(
+    ({ target, body }) => ({ target, body, ask: true }),
+    () => ({ target: named, body: "", ask: true }),
+  );
+}
+
+const offered = (step: Step, { kind, text }: Line, signal: AbortSignal) =>
+  kind === "push" ? push(text, signal) : kind === "deploy" ? deploy(text, step) : post(text);
+
+export async function resolve(source: string, signal = AbortSignal.timeout(90_000)): Promise<Entry[]> {
+  const { steps } = parse(source);
+  const before = histories(steps);
+  const lines = steps.flatMap((step) =>
+    step.details.flatMap((detail, at) => (shipped(detail) ? [{ step, detail, at }] : [])),
+  );
+  if (lines.length > most) throw new Error(`A plan lists at most ${most} pushes, deploys and posts.`);
+  return Promise.all(
+    lines.map(async ({ step, detail, at }, index) => {
+      const found = await Promise.resolve()
+        .then(() => offered(step, detail, signal))
+        .catch((error: Error) => {
+          throw new Error(`Step ${step.n} \`${detail.kind}\`: ${error.message}.`);
+        });
+      return { id: `i${index + 1}`, kind: detail.kind, ...found, step: step.n, at, before: before.get(step.n)! };
+    }),
+  );
+}
+
+export const plain = (entries: readonly Entry[]): Item[] =>
+  entries.map(({ id, kind, target, body, ask }) => ({ id, kind, target, body, ask }));
+
+function keep({ items, ...ship }: Ship, flow: Flow): Ship {
+  const { steps } = parse(flow.source);
+  const upstream = ancestors(steps);
+  const before = histories(steps);
+  const waived = steps.filter((step) => flow.marks[step.n] === "skipped" && (checks(step) || !conditional(step)));
+  return {
+    ...ship,
+    items: items.flatMap((item) => {
+      const step = steps.find(({ n }) => before.get(n) === item.before);
+      if (!step || waived.some(({ n }) => upstream.get(step.n)!.has(n))) return [];
+      return [{ ...item, step: step.n }];
+    }),
+  };
+}
+
+const usable = (flow: Flow, item: Entry, wanted: Item) =>
+  !item.spent &&
+  item.kind === wanted.kind &&
+  item.target === wanted.target &&
+  (item.kind !== "post" || item.body === wanted.body) &&
+  ready(flow).includes(item.step);
+
+export function vault({ storage }: Pick<Plugin.Context, "storage">, promise: typeof Effect.runPromise) {
+  const read = async (root: string) => Option.getOrUndefined(decode(await promise(storage.get(key(root)))));
+  const save = (root: string, ship: Ship) =>
+    ship.items.length ? promise(storage.set(key(root), structuredClone(ship))) : promise(storage.remove(key(root)));
+
+  const live = async (root: string, flow: Flow | undefined) => {
+    const ship = await read(root);
+    return flow && ship?.started && ship.form === flow.approval ? keep(ship, flow) : undefined;
+  };
+
+  return {
+    read,
+    remove: (root: string) => promise(storage.remove(key(root))),
+    offer: (root: string, form: string, items: readonly Entry[]) => save(root, { form, started: false, items }),
+    start: async (root: string, form: string, chosen: readonly string[]) => {
+      const ship = await read(root);
+      if (ship?.form !== form) return;
+      const items = ship.items.filter((item) => chosen.includes(item.id) && goable(item));
+      await save(root, { form, started: true, items });
+    },
+    settle: async (root: string, flow: Flow | undefined) => {
+      const ship = await read(root);
+      if (!ship || (!ship.started && flow)) return;
+      await save(root, (await live(root, flow)) ?? { ...ship, items: [] });
+    },
+    goes: async (root: string, flow: Flow | undefined) =>
+      (await live(root, flow))?.items.map(({ step, at, spent }) => ({ step, at, spent: !!spent })) ?? [],
+    go: async (root: string, flow: Flow) =>
+      (await live(root, flow))?.items.flatMap(({ step, kind, target, spent }) =>
+        spent ? [] : [`step ${step} ${kind} ${target}`],
+      ) ?? [],
+    match: async (root: string, flow: Flow | undefined, wanted: readonly Item[]) => {
+      const ship = await live(root, flow);
+      const used = new Set<string>();
+      const found = wanted.flatMap((want) => {
+        const item = ship?.items.find((item) => !used.has(item.id) && usable(flow!, item, want));
+        if (!item) return [];
+        used.add(item.id);
+        return [`${ship!.form}:${item.id}`];
+      });
+      return found.length === wanted.length ? found : [];
+    },
+    spend: async (root: string, flow: Flow | undefined, go: string, wanted: Item) => {
+      const ship = await live(root, flow);
+      const item = ship?.items.find(({ id }) => `${ship.form}:${id}` === go);
+      if (!ship || !item || !usable(flow!, item, wanted))
+        return "The plan no longer approves this. Offer it again for the user to approve.";
+      await save(root, { ...ship, items: ship.items.map((row) => (row === item ? { ...row, spent: true } : row)) });
+    },
+  };
+}
+export type Vault = ReturnType<typeof vault>;

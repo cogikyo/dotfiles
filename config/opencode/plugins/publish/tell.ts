@@ -2,7 +2,7 @@ import { Session } from "@opencode/schema/session";
 import { Effect, Predicate } from "effect";
 import { ineligible } from "../done/state.ts";
 import { replaced } from "./history.ts";
-import type { Input } from "./offer.ts";
+import type { Item } from "./item.ts";
 import type { Run } from "./pending.ts";
 
 const missing = (error: unknown) =>
@@ -13,13 +13,20 @@ export const find = (run: Run, sessionID: string) =>
     .get({ sessionID: Session.ID.make(sessionID) })
     .pipe(Effect.catchIf(missing, () => Effect.succeed(undefined)));
 
-type Lost = { sessionID: Session.ID; messageID: string; callID: string; input?: Input; formID?: string; why: string };
+type Lost = {
+  sessionID: Session.ID;
+  messageID: string;
+  callID: string;
+  items?: readonly Item[];
+  formID?: string;
+  why: string;
+};
 
 export const tell = Effect.fn("publish.tell")(function* (run: Run, lost: Lost) {
-  const { sessionID, messageID, callID, input, formID, why } = lost;
+  const { sessionID, messageID, callID, items, formID, why } = lost;
   const session = yield* find(run, sessionID);
   if (!session || ineligible(session) || replaced(run.file, sessionID, messageID)) return;
-  const targets = input?.effects.map(({ target }) => JSON.stringify(target)).join(", ");
+  const targets = items?.map(({ target }) => JSON.stringify(target)).join(", ");
   yield* run.ctx.session.synthetic({
     sessionID,
     description: "Publish card gone",

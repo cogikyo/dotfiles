@@ -2,10 +2,16 @@ import type { Form } from "@opencode/schema/form";
 import { Deferred, Effect, Option, Schedule } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { ineligible } from "../done/state.ts";
-import { here, valid } from "./history.ts";
+import { here, standing } from "./history.ts";
 import { drift } from "./landing.ts";
 import { decide } from "./offer.ts";
 import { type Entry, invalidate, type Run } from "./pending.ts";
+
+export const bound = (entry: Entry, form: string) => ({
+  form,
+  root: entry.context.sessionID,
+  items: entry.rows.map(({ item }) => item),
+});
 
 function detail(run: Run, entry: Entry, info: Form.Info) {
   const ref = { sessionID: entry.context.sessionID, formID: info.id };
@@ -25,7 +31,7 @@ export const close = Effect.fn("publish.close")(function* (run: Run, entry: Entr
   if (state?.status === "pending" && here(entry))
     yield* run.api.cancel({ sessionID: entry.context.sessionID, formID: entry.form.id });
   if (state?.status === "answered") {
-    const decisions = decide(entry.input, entry.form.id, state.answer);
+    const decisions = decide(bound(entry, entry.form.id), state.answer);
     if (decisions) yield* run.records.observed(entry, decisions);
   }
 });
@@ -37,7 +43,7 @@ const monitor = Effect.fn("publish.monitor")(function* (run: Run, entry: Entry, 
   const { sessionID } = entry.context;
   while (true) {
     yield* Effect.sleep("15 seconds");
-    if (!valid(entry) || ineligible(yield* run.ctx.session.get({ sessionID }))) return invalidate(entry, "session");
+    if (!standing(entry) || ineligible(yield* run.ctx.session.get({ sessionID }))) return invalidate(entry, "session");
     const state = yield* detail(run, entry, info);
     if (!state) return invalidate(entry, "unknown");
     if (state.status === "cancelled") return yield* closed(entry);
@@ -57,14 +63,14 @@ export const answer = Effect.fn("publish.answer")(function* (
   const stored = Option.getOrUndefined(initial);
   if (!stored) return invalidate(entry, adopted ? "reload" : "unknown");
   if (stored.status === "cancelled") return yield* closed(entry);
-  if (!valid(entry)) return invalidate(entry, "session");
+  if (!standing(entry)) return invalidate(entry, "session");
   if (stored.status === "pending" && !Deferred.isDoneUnsafe(entry.signal)) {
     entry.confirmed = true;
     yield* run.records.update(entry, { state: "review", formID: info.id });
     yield* Effect.raceFirst(Deferred.await(entry.signal), monitor(run, entry, info));
   }
   entry.confirmed = false;
-  if (!valid(entry)) return invalidate(entry, "session");
+  if (!standing(entry)) return invalidate(entry, "session");
   const event = yield* Deferred.await(entry.signal).pipe(Effect.timeoutOption("1 second"));
   if (Option.isNone(event)) return invalidate(entry, adopted ? "reload" : "unknown");
   const state = yield* detail(run, entry, info);

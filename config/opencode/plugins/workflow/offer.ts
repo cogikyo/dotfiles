@@ -3,6 +3,8 @@ import type { Tool } from "@opencode/schema/tool";
 import { Option, Schema } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { read } from "../mail/mail.ts";
+import { digest, goable, picked, type Item } from "../publish/item.ts";
+import { ballot } from "../publish/offer.ts";
 import { fences, parse, tagged, tagline, titled, topic } from "./parse.ts";
 import type { Draft } from "./review.ts";
 import { Choice, Proposal } from "./rpc.ts";
@@ -41,7 +43,7 @@ export type Offer = ReturnType<typeof offer> & {
 };
 
 export type Decision =
-  | { readonly kind: "run" }
+  | { readonly kind: "run"; readonly goes: readonly string[] }
   | { readonly kind: "recheck" }
   | { readonly kind: "delay"; readonly reason?: string }
   | { readonly kind: "dismiss" }
@@ -247,30 +249,46 @@ export function form(
   { sessionID, messageID, id }: Offer["context"],
   workflow: Proposal,
   ready = false,
-  drive: readonly Form.Option[] = [],
+  items: readonly Item[] = [],
 ): Form.Info {
   const title = "Workflow";
   const { stake } = workflow.card;
   const go = stake ? looks[stake].action : "Run this";
-  const run = { value: `run:${workflow.id}`, label: ready ? `${go} (Recommended)` : go };
+  const bound = { form: workflow.id, root: sessionID, items };
+  const run = {
+    value: items.length ? `start:${digest(bound)}` : `run:${workflow.id}`,
+    label: ready ? `${go} (Recommended)` : go,
+  };
   const recheck = { value: `recheck:${workflow.id}`, label: ready ? "Double-check" : "Double-check (Recommended)" };
   const delay = { value: `delay:${workflow.id}`, label: "Delay" };
   const dismiss = { value: `dismiss:${workflow.id}`, label: "Dismiss" };
+  const first = ready ? [run, recheck] : [recheck, run];
+  const review = {
+    key: "q0",
+    type: "string" as const,
+    custom: true,
+    title,
+    description: "Review this workflow before running it.",
+    options: [...(items.length ? [recheck] : first), delay, dismiss],
+  };
   return {
     id: Form.ID.make(workflow.id),
     sessionID,
     title,
-    metadata: { kind: "workflow", tool: { messageID, id }, workflow },
-    fields: [
-      {
-        key: "q0",
-        type: "string",
-        custom: true,
-        title,
-        description: "Review this workflow before running it.",
-        options: ready ? [run, ...drive, recheck, delay, dismiss] : [recheck, run, ...drive, delay, dismiss],
-      },
-    ],
+    metadata: { kind: "workflow", tool: { messageID, id }, workflow, ...(items.length && { offer: 2, items }) },
+    fields: items.length
+      ? [
+          { key: "start", type: "string", title, custom: false, options: [run] },
+          {
+            key: "go",
+            type: "multiselect",
+            title: "Go",
+            custom: false,
+            options: ballot(bound, items.filter(goable), "Ask me"),
+          },
+          review,
+        ]
+      : [review],
   };
 }
 
@@ -286,19 +304,30 @@ const Delayed = Schema.Struct({
 });
 const decodeDelay = Schema.decodeUnknownOption(Schema.fromJsonString(Delayed), { onExcessProperty: "error" });
 
-const reserved = /^(?:run|drive|recheck|delay|dismiss):frm_[A-Za-z0-9_-]+$/;
+const reserved = /^(?:(?:run|recheck|delay|dismiss):frm_[A-Za-z0-9_-]+|start:[a-f0-9]{64})$/;
 
-export function decision(workflow: Proposal, answer: Form.Answer): Decision | undefined {
-  const text = answer.q0;
-  if (Object.keys(answer).length !== 1 || typeof text !== "string" || !text.trim()) return;
-  if (text === `run:${workflow.id}` || text === `drive:${workflow.id}`) return { kind: "run" };
+type Shipping = { readonly root: string; readonly items: readonly Item[] };
+
+export function decision(
+  workflow: Proposal,
+  { q0: text, start: begun, go, ...rest }: Form.Answer,
+  { root, items }: Shipping,
+): Decision | undefined {
+  if (Object.keys(rest).length) return;
+  if (begun !== undefined || go !== undefined) {
+    const bound = { form: workflow.id, root, items };
+    if (!items.length || text !== undefined || begun !== `start:${digest(bound)}`) return;
+    const goes = go === undefined ? [] : picked(bound, go);
+    return goes && { kind: "run", goes };
+  }
+  if (typeof text !== "string" || !text.trim()) return;
+  if (text === `run:${workflow.id}`) return items.length ? undefined : { kind: "run", goes: [] };
   if (text === `recheck:${workflow.id}`) return { kind: "recheck" };
   if (text === `delay:${workflow.id}`) return { kind: "delay" };
   if (text === `dismiss:${workflow.id}`) return { kind: "dismiss" };
   const trimmed = text.trim();
   if (
     trimmed === `run:${workflow.id}` ||
-    trimmed === `drive:${workflow.id}` ||
     trimmed === `recheck:${workflow.id}` ||
     trimmed === `delay:${workflow.id}` ||
     trimmed === `dismiss:${workflow.id}` ||

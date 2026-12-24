@@ -48,10 +48,28 @@ After the approval notice, recheck relevant live state if needed and check `work
   - Give a step an `if:` when you may need to skip it.
   - Use `repair: 1 max 2` on a gate for bounded repair, or `repair: 1 2 max 2` for parallel lanes that each resume only when they have findings.
   - Repair targets must be **upstream** of their gate.
+- **Ships:** under the step that makes it, give each push, deploy and post its own line, at most eight in a plan.
+  - `push: [go|ask] <repo path> <remote> <branch>[ force]`
+  - `deploy: [go|ask] <action> <repo path> <environment>`, or `~/dotfiles master (OpenCode plugins)` as the whole target.
+  - `post: <one line of JSON>` with the fields a `publish` post takes, or a few plain words when the text isn't written yet.
+  - `go` suggests approving it when the plan starts, and `ask` or no word leaves it for a card. Only Cullyn's switch decides.
+  - Posts and sensitive-repo pushes start as Ask me whatever the line says.
+  - A force push or a post without its text always asks, so write a post in full when you want it approved with the plan.
+  - Name one exact destination. Leave root commands out, since they never qualify.
 
 Gate and review checklists name concrete risks, invariants, and failure modes to look for in evidence, never the inputs they read.
 Approvals, commits, and Collab bookkeeping are headline-only; omit checklists, `done:`, and `if:` for conditions already implied by Collab's process.
 Repair routing, limits, reruns, and evidence invalidation are process mechanics, not step prose.
+
+## Ship from a plan
+
+- When a step with a Go item is ready, call `publish` with that exact effect. It runs without a card.
+- If any item in the set has no matching Go, he reviews the whole set, so offer Go items apart from the rest.
+- A Go works once, even if its effect fails. Never retry it. Offer it again for a card.
+- These turn unused Go items back to Ask me:
+  - Changing the item, its step or any step before it.
+  - Skipping a review, verify, gate or `you` step before it.
+- Ending, stopping or proposing the plan again cancels every one.
 
 ## Split the work
 
@@ -76,7 +94,7 @@ Assign covered checks, locks, sequencing, routine delivery or deployment, and ve
 Put a `verify/decide` step before an approval boundary nothing covers yet, or a `you` step in Focus.
 Keep each distinct approval separate through its dedicated gate under **Asking** in `COLLAB.md`, using `questions` only when none applies.
 Honor prohibitions, deferrals, and holds by omitting the barred action or stopping before it instead of creating a `you` step or re-ask.
-State plainly in the proposal what runs and what still needs Cullyn.
+State plainly in the proposal what runs and what still needs Cullyn, with a ship line for each push, deploy and post.
 
 At each phase boundary, including after a commit and before ending the workflow, check for ready `you` steps and other open decisions.
 Follow **Asking** in `COLLAB.md` for each outstanding decision, including confirmation that Cullyn reviewed finished work.

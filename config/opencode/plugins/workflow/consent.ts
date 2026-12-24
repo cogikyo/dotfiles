@@ -9,6 +9,7 @@ import { Cause, Clock, DateTime, Deferred, Effect, Latch, Option, Schedule, Sche
 import { isDeepStrictEqual } from "node:util";
 import { ineligible } from "../done/state.ts";
 import { unavailable } from "../lanes/pick.ts";
+import { goable, type Item } from "../publish/item.ts";
 import { atCall, follows, protect } from "../mail/admission.ts";
 import { opened } from "../mail/store.ts";
 import { barred, frozen, humanInput, humanUser } from "../sessions/hold.ts";
@@ -28,6 +29,7 @@ import {
   submitted,
   submittedPlan,
   trace,
+  vet,
   wakes,
   withdrawnNote,
   type Message,
@@ -48,6 +50,7 @@ import {
   type reviews,
 } from "./review.ts";
 import { ReviewMarker, type Proposal } from "./rpc.ts";
+import { plain, resolve, type Vault } from "./ship.ts";
 import { since, utc, type Flow } from "./state.ts";
 
 type Withdraw = "settled" | "user" | "replaced" | "gone" | "interrupted";
@@ -61,6 +64,7 @@ type Store = {
   scan: (prefix: string) => Promise<{ key: string; value: unknown }[]>;
   promise: typeof Effect.runPromise;
   records: ReturnType<typeof reviews>;
+  ships: Vault;
   started: (root: string) => Promise<void>;
 };
 type Started = {
@@ -80,6 +84,7 @@ type Signal =
   | { readonly kind: "cancelled" }
   | { readonly kind: "withdrawn"; readonly reason: Withdraw };
 type Entry = Offer & {
+  items: readonly Item[];
   release?: () => void;
   owner: Set<Entry>;
   draft: Draft;
@@ -471,14 +476,12 @@ const formState = (api: Forms, target: { sessionID: string; formID: Form.ID }) =
     }),
   );
 
-function native(entry: Entry, drive?: readonly Form.Option[]) {
-  return form(entry.context, entry.workflow, entry.input.ready === true, drive);
+function native(entry: Entry) {
+  return form(entry.context, entry.workflow, entry.input.ready === true, entry.items);
 }
 
 function recognized(entry: Entry, stored: unknown) {
-  const { id, card } = entry.workflow;
-  const drive = { value: `drive:${id}`, label: card.stake ? "Drive" : "Drive this" };
-  return isDeepStrictEqual(native(entry), stored) || isDeepStrictEqual(native(entry, [drive]), stored);
+  return isDeepStrictEqual(native(entry), stored);
 }
 
 async function lookup(run: Run, entry: Entry, signalled = false) {
@@ -526,7 +529,16 @@ async function confirmNotice(run: Run, row: Result) {
   if (result === "unknown") throw new Error("Workflow notice delivery remains uncertain.");
 }
 
-async function start(run: Run, entry: Entry, reply: { at: number; idle: string }, prepared: string) {
+type Reply = { at: number; idle: string; goes: readonly string[] };
+
+const approvals = ({ items }: Entry, goes: readonly string[]) => {
+  const go = items.filter((item) => goes.includes(item.id) && goable(item));
+  if (!items.length) return "";
+  const listed = go.map(({ kind, target }) => `${kind} ${target}`).join("; ");
+  return `\nThe user set to Go: ${listed || "nothing"}. Publish runs those without a card once their step is ready. Everything else still needs their yes.`;
+};
+
+async function start(run: Run, entry: Entry, reply: Reply, prepared: string) {
   const { draft } = entry;
   const { sessionID } = draft;
   const base = await run.readFlow(sessionID);
@@ -540,11 +552,12 @@ async function start(run: Run, entry: Entry, reply: { at: number; idle: string }
   const initial = await verify();
   if (initial !== "ready") return initial;
   const flow = since(entry.after, utc(new Date(reply.at)));
-  const text = run.notice.format(flow, prepared);
+  const text = run.notice.format(flow, prepared) + approvals(entry, reply.goes);
   const starting: Starting = { ...draft, state: "starting", ...(base && { before: base }) };
   await run.records.save(starting);
   let checked = await verify();
   if (checked === "ready") {
+    await run.ships.start(sessionID, draft.formID, reply.goes);
     await run.save(sessionID, flow);
     checked = await verify();
   }
@@ -570,7 +583,7 @@ async function resolveStart(run: Run, row: Starting) {
     await run.records.save({ ...ref(row), state: "approved", delivery: result });
     return true;
   }
-  const entry = make(run, { ...row, state: "pending" });
+  const entry = make(run, { ...row, state: "pending" }, []);
   const flow = await run.readFlow(row.sessionID);
   if (flow?.approval === row.formID) {
     if (flow.rev !== entry.after.rev || flow.source !== entry.after.source)
@@ -583,7 +596,7 @@ async function resolveStart(run: Run, row: Starting) {
 
 const rest = (entry: Entry) => entry.ready.await.pipe(Effect.timeoutOption("1 second"), Effect.asVoid);
 
-const onRun = Effect.fn("workflow.run")(function* (run: Run, entry: Entry, at: number) {
+const onRun = Effect.fn("workflow.run")(function* (run: Run, entry: Entry, reply: Omit<Reply, "idle">) {
   const { sessionID } = entry.context;
   while (true) {
     entry.ready.closeUnsafe();
@@ -613,7 +626,7 @@ const onRun = Effect.fn("workflow.run")(function* (run: Run, entry: Entry, at: n
     );
     const { idle } = current;
     const result = yield* Effect.promise(() =>
-      run.serial(sessionID, () => start(run, entry, { at, idle }, prepared)),
+      run.serial(sessionID, () => start(run, entry, { ...reply, idle }, prepared)),
     ).pipe(Effect.uninterruptible);
     if (result === "mail") continue;
     return;
@@ -626,6 +639,14 @@ function release(entry: Entry, reason: Withdraw = "settled") {
   entry.release?.();
 }
 
+const noted = ({ workflow }: Entry, { q0, start: begun }: Form.Answer) =>
+  begun === undefined ? q0 : `run:${workflow.id}`;
+
+function choose({ workflow, items, context, draft }: Entry, answer: Form.Answer) {
+  const recalled = !!draft.choice && isDeepStrictEqual(answer, { q0: draft.choice });
+  return decision(workflow, answer, { root: context.sessionID, items: recalled ? [] : items });
+}
+
 function recoveredChoice(entry: Entry, state: Form.State | undefined, signal: Signal | undefined) {
   const given = signal?.kind === "reply" && !state ? signal.answer : undefined;
   const answer = state?.status === "answered" ? state.answer : given;
@@ -633,8 +654,8 @@ function recoveredChoice(entry: Entry, state: Form.State | undefined, signal: Si
   if (signal?.kind === "cancelled") return;
   if (signal?.kind === "reply" && (!timely(entry, signal.at) || (state && !isDeepStrictEqual(signal.answer, answer))))
     return;
-  if (q0 && state && !isDeepStrictEqual(answer, { q0 })) return;
-  return decision(entry.workflow, answer ?? { q0: q0 ?? "" });
+  if (q0 && state && (!answer || noted(entry, answer) !== q0)) return;
+  return choose(entry, answer ?? { q0: q0 ?? "" });
 }
 
 function recovered(entry: Entry, state: Form.State | undefined, signal: Signal | undefined): Note | undefined {
@@ -707,7 +728,7 @@ async function resumable(run: Run, entry: Entry, { position, signal }: Settlemen
   if (!signal) return true;
   const choice = recoveredChoice(entry, undefined, signal);
   if (signal.kind !== "reply" || choice?.kind !== "run") return false;
-  const { q0 } = signal.answer;
+  const q0 = noted(entry, signal.answer);
   if (!entry.draft.choice && typeof q0 === "string") await run.records.save({ ...entry.draft, choice: q0 });
   return true;
 }
@@ -797,13 +818,13 @@ async function open(run: Run, entry: Entry) {
 }
 
 function verifiedReply(entry: Entry, state: Form.State | undefined, signal: Extract<Signal, { kind: "reply" }>) {
-  const { q0 } = signal.answer;
+  const q0 = noted(entry, signal.answer);
   const recorded =
     entry.draft.choice === q0 ||
     !state ||
     (state.status === "answered" && isDeepStrictEqual(state.answer, signal.answer));
   if (!timely(entry, signal.at) || !recorded || !awaitingReply(entry)) return;
-  const choice = decision(entry.workflow, signal.answer);
+  const choice = choose(entry, signal.answer);
   if (choice && typeof q0 === "string") return { choice, q0 };
 }
 
@@ -842,7 +863,7 @@ const review = Effect.fn("workflow.review")(function* (run: Run, entry: Entry) {
     }),
   ).pipe(Effect.uninterruptible);
   if (!saved) return;
-  if (choice.kind === "run") return yield* onRun(run, entry, signal.at);
+  if (choice.kind === "run") return yield* onRun(run, entry, { at: signal.at, goes: choice.goes });
   yield* run.ctx.session.wait({ sessionID });
   return choiceNote(choice);
 });
@@ -871,10 +892,11 @@ const startWorker = (run: Run, entry: Entry) => {
   );
 };
 
-function make(run: Run, draft: Draft): Entry {
+function make(run: Run, draft: Draft, items: readonly Item[]): Entry {
   const { sessionID, messageID, callID: id, formID, input, busy, fenceID } = draft;
   return {
     ...offer(draft.before, draft.source, formID),
+    items,
     draft,
     context: { sessionID, messageID, id, agent: Agent.ID.make("collab") },
     busy,
@@ -897,7 +919,9 @@ function register(run: Run, entry: Entry) {
   pending.set(sessionID, entry);
 }
 
-async function stage(run: Run, entry: Entry, previous: Review | undefined) {
+type Listed = Awaited<ReturnType<typeof resolve>>;
+
+async function stage(run: Run, entry: Entry, listed: Listed, previous: Review | undefined) {
   const { sessionID, formID } = entry.draft;
   await run.promise(check(run.ctx, entry.workflow));
   const now = await run.promise(run.ctx.session.get({ sessionID }));
@@ -906,6 +930,7 @@ async function stage(run: Run, entry: Entry, previous: Review | undefined) {
   checkReplacement(run.file, previous, entry.context.messageID, entry.busy);
   register(run, entry);
   try {
+    await run.ships.offer(sessionID, formID, listed);
     await run.records.save(entry.draft);
     if (run.closed || !awaitingReply(entry)) throw new Error("Workflow review was interrupted.");
     return entry;
@@ -921,6 +946,14 @@ async function stage(run: Run, entry: Entry, previous: Review | undefined) {
     throw error;
   }
 }
+
+const starts = (listed: Listed) =>
+  listed
+    .map((item) => {
+      const start = !goable(item) ? "always asks" : item.ask ? "starts as Ask me" : "starts as Go";
+      return `\nStep ${item.step} ${item.kind} ${item.target}: ${start}.`;
+    })
+    .join("");
 
 function checkReplacement(file: string, previous: Review | undefined, messageID: string, busy: number) {
   if (!previous) return;
@@ -950,7 +983,7 @@ async function adopt(run: Run, entry: Entry) {
   if (list.some((item) => item.metadata?.kind === "workflow" && !recognized(entry, item))) return false;
   const state = shown && (await lookup(run, entry));
   const answer = state?.status === "answered" ? state.answer : q0 ? { q0 } : undefined;
-  const starts = !!answer && decision(entry.workflow, answer)?.kind === "run";
+  const starts = !!answer && choose(entry, answer)?.kind === "run";
   if (state?.status === "cancelled" || (answer && !starts)) return false;
   entry.open = !!state || starts;
   if (answer) answered(entry, answer, await run.promise(Clock.currentTimeMillis));
@@ -996,7 +1029,8 @@ async function recoverDraft(run: Run, row: Draft) {
   }
   let entry: Entry;
   try {
-    entry = make(run, row);
+    const ship = await run.ships.read(row.sessionID);
+    entry = make(run, row, ship?.form === row.formID ? plain(ship.items) : []);
   } catch (error) {
     await run.promise(Effect.logError("workflow: could not verify stored plan", error));
     if (row.opened) await cancel(run, row);
@@ -1084,6 +1118,7 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
       if (context.agent !== "collab" || busy === undefined)
         return yield* new Tool.Error({ message: "Only a running top-level Collab can propose a workflow." });
       const ready = input.ready === true;
+      const listed = yield* Effect.promise(() => resolve(vet(input.propose)));
       const entry = yield* Effect.promise(() =>
         run.serial(sessionID, async () => {
           const before = await verifiedFlow(run, sessionID);
@@ -1093,7 +1128,7 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
           const open = previous?.state === "pending" && !edited(run.file, previous) ? previous.source : undefined;
           const source = latest(input.propose, open);
           const { directory, workspaceID } = session.location;
-          const queued = make(run, {
+          const draft: Draft = {
             state: "pending",
             sessionID,
             messageID: context.messageID,
@@ -1108,12 +1143,12 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
             fenceID: context.messageID,
             ...(before && { before }),
             sequence: atCall(run.file, context).sequence,
-          });
-          return stage(run, queued, previous);
+          };
+          return stage(run, make(run, draft, plain(listed)), listed, previous);
         }),
       ).pipe(Effect.uninterruptible);
       return {
-        content: `Queued Workflow review with ${ready ? "starting it" : "Double-check"} recommended. End the turn now. Nothing runs until the user starts it. Do not ask a separate question or repeat the plan.`,
+        content: `Queued Workflow review with ${ready ? "starting it" : "Double-check"} recommended. End the turn now. Nothing runs until the user starts it. Do not ask a separate question or repeat the plan.${starts(listed)}`,
         metadata: { handoff: "workflow", workflow: structuredClone(entry.workflow) },
       };
     }).pipe(

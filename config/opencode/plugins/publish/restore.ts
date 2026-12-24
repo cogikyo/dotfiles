@@ -10,7 +10,8 @@ import { latest, registration, replaced } from "./history.ts";
 import { candidate } from "./offer.ts";
 import { current, type Entry, invalidate, offers, registerOffer, type Run, tryReserveAdmission } from "./pending.ts";
 import { finish, start } from "./review.ts";
-import { foreign, grace, type Saved } from "./saved.ts";
+import { foreign } from "./owner.ts";
+import { grace, type Saved } from "./saved.ts";
 import { find, tell } from "./tell.ts";
 
 export const here = (run: Run, { directory, workspaceID }: { directory: string; workspaceID?: string }) =>
@@ -38,6 +39,7 @@ function revive(run: Run, session: Session.Info, saved: Saved): Entry {
       agent: Agent.ID.make("collab"),
     },
     input: saved.input,
+    rows: saved.rows,
     local: candidate(saved.input),
     busy: saved.busy,
     startedAt: saved.startedAt,

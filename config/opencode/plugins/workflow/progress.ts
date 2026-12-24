@@ -12,7 +12,11 @@ export type Child = { lane: Lane; name?: string };
 
 type Info = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
 
-export type Progress = Flow & { phases: Readonly<Record<number, Phase>>; frame: string };
+export type Progress = Flow & {
+  phases: Readonly<Record<number, Phase>>;
+  goes?: readonly { readonly step: number; readonly at: number; readonly spent: boolean }[];
+  frame: string;
+};
 
 export const symbols: Record<Phase, string> = {
   done: "✓",

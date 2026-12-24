@@ -18,6 +18,7 @@ import { offer, vet } from "./offer.ts";
 import { children, type Child } from "./progress.ts";
 import { flowKey, involvedAt, reviews, reviewStatus, unsettled } from "./review.ts";
 import { api, caps, Roots, type State } from "./rpc.ts";
+import { resolve, vault } from "./ship.ts";
 import {
   completed,
   describe,
@@ -50,7 +51,7 @@ const Input = Schema.Struct({
   }),
   change: Schema.optionalKey(Schema.String).annotate({
     description:
-      "The whole revised plan. Replaces the running one at once, keeping finished steps and running lanes, and shows the user what changed. A new title or a higher stake needs `propose`.",
+      "The whole revised plan. Replaces the running one at once, keeping finished steps and running lanes, and shows the user what changed. A new title or a higher stake needs `propose`. A Go survives only if its step and everything before it are unchanged.",
   }),
   said: Schema.optionalKey(Schema.String).annotate({
     description:
@@ -82,6 +83,7 @@ const description = [
   "Call with {} to show status.",
   'For every new workflow, even read-only, pass the whole plan as a string in a lone workflow({propose:"…"}) call (add ready:true when relevant checks show it is ready; omit when uncertain) and end the turn. Only the user starts it. Never substitute `question`, `questions` or `verify/decide`.',
   'To revise the running plan as the work or the user steers it, pass the whole plan in a lone workflow({change:"…"}) call and keep working.',
+  "List what the plan will push, deploy or post on the step that does it, so the user can approve it when they start: `push: go <repo path> <remote> <branch>`, `deploy: go <action> <repo path> <environment>`, or `post: <the exact publish post as one line of JSON>`. `ask` instead of `go` asks again later, and posts, work repos and force pushes always start that way. Publish still runs them.",
   "Progress fields apply in order: done/skip/fail, repair, check, end.",
   "A lane linked to a step may only show status and `check` items on its own step.",
 ].join(" ");
@@ -200,6 +202,8 @@ export default Plugin.define({
           ? promise(ctx.storage.set(flowKey(top), Schema.encodeSync(Flow)(flow)))
           : promise(ctx.storage.remove(flowKey(top)));
 
+      const ships = vault(ctx, promise);
+
       const serial = <T>(top: string, work: () => Promise<T>) => {
         const run = (queues.get(top) ?? Promise.resolve()).then(work, work);
         const tail = run.catch(() => undefined);
@@ -220,6 +224,7 @@ export default Plugin.define({
           const after = next && "end" in next ? undefined : next;
           if (after === before) return { before, after, ended };
           await rebase(top, records, after);
+          await ships.settle(top, after);
           await save(top, after);
           await changed(top, ended);
           return { before, after, ended };
@@ -252,18 +257,22 @@ export default Plugin.define({
           options,
         );
 
-      const show = async (flow: Flow) => status(flow, await lanes(flow));
+      const show = async (top: string, flow: Flow) => {
+        const goes = await ships.go(top, flow);
+        return [status(flow, await lanes(flow)), goes.length && `Go: ${goes.join("; ")}`].filter(Boolean).join("\n");
+      };
 
       const state = async (sessionID: string): Promise<State> => {
-        const flow = await load(await root(sessionID));
-        return flow ? { flow } : {};
+        const top = await root(sessionID);
+        const flow = await load(top);
+        return flow ? { flow, goes: await ships.goes(top, flow) } : {};
       };
 
       const prepare = async (top: string, before: Flow | undefined, after: Flow) =>
         [
           after.diff && describe(after.diff, after.source),
           relinked(before, after),
-          await show(after),
+          await show(top, after),
           await room(after, top),
         ]
           .filter(Boolean)
@@ -353,6 +362,7 @@ export default Plugin.define({
           const why = unfit(flow, source);
           if (why) throw new Error(`Not changed. ${why}`);
           if (source === flow.source) throw new Error("Not changed. This is already the running plan.");
+          await resolve(source);
           const { after: next, workflow } = offer(flow, source);
           const needs = { focus: focused, reasons: loosened(flow, next), fixes: rewire(flow, next) };
           quote = permit(top, flow, needs, said);
@@ -426,7 +436,7 @@ export default Plugin.define({
         const review = reviewStatus(row, marker(file, row));
         if (!flow) return [review, "No workflow is stored."].filter(Boolean).join("\n");
         const own = flow.links[sessionID];
-        return [review, await show(flow), await room(flow, top), own === undefined ? "" : `Your step: ${own}`]
+        return [review, await show(top, flow), await room(flow, top), own === undefined ? "" : `Your step: ${own}`]
           .filter(Boolean)
           .join("\n");
       };
@@ -497,7 +507,7 @@ export default Plugin.define({
         const flow = after ?? before;
         const open = new Set(before.rev === flow.rev ? ready(before) : []);
         const fresh = ready(flow).filter((n) => !open.has(n));
-        return [...missed, fresh.length > 0 && `Now ready: ${fresh.join(", ")}`, await show(flow)]
+        return [...missed, fresh.length > 0 && `Now ready: ${fresh.join(", ")}`, await show(top, flow)]
           .filter((line) => typeof line === "string")
           .join("\n");
       };
@@ -526,6 +536,20 @@ export default Plugin.define({
                   ? Effect.fail(context.error("stale", `workflow: ${sessionID} isn't running that plan`, { sessionID }))
                   : Effect.die(error),
               ),
+            ),
+          match: ({ sessionID, items }) =>
+            Effect.promise(() =>
+              serial(sessionID, async () => ({
+                goes: await ships.match(sessionID, await verifiedFlow(sessionID), items),
+              })),
+            ),
+          spend: ({ sessionID, go, item }) =>
+            Effect.promise(() =>
+              serial(sessionID, async () => {
+                const refused = await ships.spend(sessionID, await verifiedFlow(sessionID), go, item);
+                await changed(sessionID);
+                return refused ? { refused } : {};
+              }),
             ),
           summaries: (input) =>
             Effect.promise(async () => {
@@ -574,7 +598,7 @@ export default Plugin.define({
       };
       const { activate, propose, withdraw, discard, verifiedFlow } = yield* consent(
         ctx,
-        { file, records, serial, readFlow, save, scan, promise, started: changed },
+        { file, records, ships, serial, readFlow, save, scan, promise, started: changed },
         {
           prepare,
           format: (after, prepared) => [`Approved. Started rev ${after.rev}.`, prepared].filter(Boolean).join("\n"),
@@ -635,6 +659,7 @@ export default Plugin.define({
         parents.delete(sessionID);
         invalidate(sessionID, "gone");
         await serial(sessionID, async () => {
+          await ships.remove(sessionID);
           await save(sessionID, undefined);
           await records.remove(sessionID);
         });

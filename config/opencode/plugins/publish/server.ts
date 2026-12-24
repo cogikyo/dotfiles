@@ -3,35 +3,41 @@ import { Plugin } from "@opencode/plugin/effect";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Deferred, Effect, Exit, Option, Schema, Scope, Stream } from "effect";
 import { ineligible } from "../done/state.ts";
-import { end } from "../guard/push.ts";
 import { candidates } from "../guard/release.ts";
 import { atCall, follows } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
+import { api as workflow } from "../workflow/rpc.ts";
 import { check } from "./check.ts";
-import { lostJob, strict } from "./history.ts";
-import { ledger } from "./ledger.ts";
-import { guidance, Input, instructions, Offer } from "./offer.ts";
+import { lostJob } from "./history.ts";
+import { interrupted, ledger } from "./ledger.ts";
+import { Call, guidance, type Input, instructions, name } from "./offer.ts";
 import { current, type Entry, invalidate, offers, registerOffer, reply, type Run } from "./pending.ts";
 import { adopt, here, recover } from "./restore.ts";
 import { detach, finish, idle, suspend } from "./review.ts";
 import { api } from "./rpc.ts";
+import { approve, heard } from "./said.ts";
 import { saves } from "./saved.ts";
+import { progress, ships, shipping, type Ship } from "./set.ts";
+import { find } from "./tell.ts";
 
 export { awaiting } from "./history.ts";
 
 type Forms = SessionApi<unknown>["form"];
+const exact = Schema.decodeUnknownOption(Call, { onExcessProperty: "error" });
 
 const description = [
-  "Ask the user to approve a push, deploy or post that needs their yes, such as a sensitive-repo push, a preview or production deploy, or an issue or PR comment.",
-  "Give each effect's exact target and content; the user approves, holds or asks for changes to each one separately.",
-  "Call it alone and end the turn. Approval covers that exact effect once; any change needs a new call.",
-  "It runs nothing itself; an approved push comes back as one exact command for you to run.",
+  "Ask the user to approve what leaves this machine or reaches production: pushes that need their yes, deploys, and every issue, PR, comment, review or release posted in their name.",
+  "Pass everything that ships together as one set of 1–8 effects in the order they run. The user approves the whole set at once, holds back any item, or asks for changes.",
+  "Publish runs approved pushes, local landings and posts itself, one at a time, each only after the last is confirmed, and stops the set at the first failure or doubt.",
+  "It hands you an approved deploy to run once; report it with `report` before anything after it starts.",
+  "Call it alone and end the turn, unless the result says the running plan already approved the set. An approval covers exactly these effects once; any change needs a new call.",
+  "A post is the exact text the user will read before approving, so draft it in full. Never post any other way.",
   instructions,
   guidance,
 ].join(" ");
 
 const QUEUED =
-  "Queued Publish review. End the turn now. Nothing is approved until the user answers each effect. Do not ask a separate question or repeat the effects.";
+  "Queued Publish review. End the turn now. Nothing is approved until the user answers. Do not ask a separate question or repeat the effects.";
 
 function forms(session: Plugin.Context["session"]): session is Plugin.Context["session"] & { form: Forms } {
   return "form" in session;
@@ -66,6 +72,11 @@ const watch = (run: Run) =>
           if (!entry || !run.owned.has(entry)) return;
           if (event.type === "form.replied") return reply(entry, event.data.id, event.data.answer);
           if (event.type === "form.cancelled") return event.location && reply(entry, event.data.id);
+          if (entry.chat && !entry.sending) {
+            if (event.type === "session.inbox.enqueued" && event.data.inboxID === entry.chat.messageID)
+              return yield* approve(run, entry, entry.chat);
+            if (event.type === "session.execution.started" && entry.chat.admitted) return;
+          }
           if (!follows(event, entry.sequence)) return;
           if (event.type === "session.execution.succeeded") return yield* idle(run, sessionID);
           if (event.type === "session.execution.interrupted" && event.data.reason === "shutdown") return;
@@ -105,44 +116,97 @@ const register = Effect.fn("publish.register")(function* (run: Run, offer: Omit<
     yield* finish(run, entry);
     return yield* new Tool.Error({ message: "Could not register the Publish review." });
   }
-  end(sessionID, entry.pushes);
-  const message = local
-    ? `${QUEUED} Local plugin reviews take turns. If approved, use only the supplied landing command in the execution following approval.`
-    : QUEUED;
+  const message = local ? `${QUEUED} Local plugin reviews take turns. If approved, Publish lands it itself.` : QUEUED;
   return { content: message, metadata: { handoff: "publish" } };
 }, Effect.uninterruptible);
 
-const queue = (run: Run) =>
-  Effect.fn("publish.queue")(function* (input: Input, context: Tool.Context) {
-    const { sessionID } = context;
-    const session = yield* run.ctx.session.get({ sessionID }).pipe(Effect.orDie);
-    const { busy, idle: ended } = session.time;
-    if (
-      context.agent !== "collab" ||
-      ineligible(session) ||
-      session.location.directory !== run.ctx.location.directory ||
-      session.location.workspaceID !== run.ctx.location.workspaceID ||
-      !busy ||
-      (ended && DateTime.toEpochMillis(ended) >= DateTime.toEpochMillis(busy))
-    )
-      return yield* new Tool.Error({ message: "Only a running top-level Collab can offer Publish." });
-    const { local, pushes } = yield* check(input, session.location.workspaceID);
-    return yield* register(run, {
-      context,
-      input,
-      local,
-      pushes,
-      busy: DateTime.toEpochMillis(busy),
-      startedAt: Date.now(),
-      file: run.file,
-      directory: session.location.directory,
-      workspaceID: session.location.workspaceID,
-      owner: run.owned,
-      ready: Deferred.makeUnsafe(),
-      signal: Deferred.makeUnsafe(),
-      stop: Deferred.makeUnsafe(),
+const goes = Effect.fn("publish.goes")(function* (run: Run, sessionID: string, rows: Entry["rows"]) {
+  if (rows.some(({ push }) => push?.old)) return;
+  const { goes } = yield* run.ctx
+    .rpc(workflow)
+    .match({ sessionID, items: rows.map(({ item }) => item) })
+    .pipe(
+      Effect.catchCause((cause) =>
+        Effect.logError("publish: plan approvals unavailable", { sessionID, cause }).pipe(Effect.as({ goes: [] })),
+      ),
+    );
+  return goes.length === rows.length ? rows.map((row, index) => ({ ...row, go: goes[index] })) : undefined;
+});
+
+const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, context: Tool.Context) {
+  const { sessionID, id: callID } = context;
+  const session = yield* run.ctx.session.get({ sessionID }).pipe(Effect.orDie);
+  const { busy, idle: ended } = session.time;
+  if (
+    context.agent !== "collab" ||
+    ineligible(session) ||
+    !here(run, session.location) ||
+    !busy ||
+    (ended && DateTime.toEpochMillis(ended) >= DateTime.toEpochMillis(busy))
+  )
+    return yield* new Tool.Error({ message: "Only a running top-level Collab can offer Publish." });
+  if (shipping(sessionID))
+    return yield* new Tool.Error({
+      message: "The last approved set is still running. Report its deploy, or wait for its result.",
     });
+  const { local, rows } = yield* check(input, session.location.workspaceID);
+  const approved = yield* goes(run, sessionID, rows);
+  if (approved) {
+    if (local) candidates.set(sessionID, local);
+    yield* run.ships.save(run.ships.create({ root: sessionID, callID }, approved));
+    yield* run.ships.drive(sessionID).pipe(Effect.forkIn(run.scope));
+    return { content: "The running plan already approved this set, so it has started. Its result will follow." };
+  }
+  return yield* register(run, {
+    context,
+    input,
+    local,
+    rows,
+    busy: DateTime.toEpochMillis(busy),
+    startedAt: Date.now(),
+    file: run.file,
+    directory: session.location.directory,
+    workspaceID: session.location.workspaceID,
+    owner: run.owned,
+    ready: Deferred.makeUnsafe(),
+    signal: Deferred.makeUnsafe(),
+    stop: Deferred.makeUnsafe(),
   });
+});
+
+const execute = (run: Run) =>
+  Effect.fn("publish.execute")(function* ({ effects, report }: Call, context: Tool.Context) {
+    if (effects) return yield* queue(run, { effects }, context);
+    const { sessionID } = context;
+    if (!(yield* run.ships.report(sessionID, report!)))
+      return yield* new Tool.Error({ message: `No approved deploy ${report!.item} is waiting for a report.` });
+    yield* run.ships.drive(sessionID).pipe(Effect.forkIn(run.scope));
+    return { content: "Reported. The rest of the set and its result will follow." };
+  });
+
+const resume = Effect.fn("publish.reopen")(function* (run: Run) {
+  for (const { root } of yield* run.ships.list()) {
+    const session = yield* find(run, root);
+    if (!session) yield* run.ships.remove(root);
+    else if (here(run, session.location)) yield* run.ships.resume(root).pipe(Effect.forkIn(run.scope));
+    else yield* run.api.list({ sessionID: session.id }).pipe(Effect.ignore, Effect.forkIn(run.scope));
+  }
+});
+
+const shown = ({ callID, form, ended, rows }: Ship) => ({
+  callID,
+  ...(form && { form }),
+  ...(ended && { ended }),
+  rows: rows.map(({ item, state, note, reported }) => ({
+    id: item.id,
+    kind: item.kind,
+    name: name(item),
+    target: item.target,
+    state,
+    ...(note && { note }),
+    ...(reported && { reported }),
+  })),
+});
 
 export default Plugin.define({
   id: "publish",
@@ -163,7 +227,40 @@ export default Plugin.define({
             Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError("publish: releases unavailable", cause),
           ),
         );
-      const rpc = yield* ctx.rpc.register(api, { list: records.list }).pipe(Effect.orDie);
+      const sets = ships(ctx, {
+        spend: (root, go, item) =>
+          ctx
+            .rpc(workflow)
+            .spend({ sessionID: root, go, item })
+            .pipe(
+              Effect.map(({ refused }) => refused),
+              Effect.catchCause((cause) =>
+                Effect.logError("publish: could not spend a plan approval", { root, cause }).pipe(
+                  Effect.as("The plan's approval could not be checked."),
+                ),
+              ),
+            ),
+        landing: ({ root, callID }, index, state) =>
+          records
+            .mark(root, callID, index, state === "failed" || state === "unknown" ? interrupted(state) : { state })
+            .pipe(Effect.catchCause((cause) => Effect.logError("publish: landing not recorded", { root, cause }))),
+        changed: Effect.suspend(() => emit),
+      });
+      const rpc = yield* ctx.rpc
+        .register(api, {
+          list: records.list,
+          set: ({ sessionID }) =>
+            sets.read(sessionID).pipe(
+              Effect.orDie,
+              Effect.map((ship) => (ship ? { set: shown(ship) } : {})),
+            ),
+          live: () =>
+            sets.list().pipe(
+              Effect.orDie,
+              Effect.map((all) => ({ sets: all.map((ship) => ({ root: ship.root, at: ship.at, ...progress(ship) })) })),
+            ),
+        })
+        .pipe(Effect.orDie);
       emit = rpc.events.emit("changed", {}).pipe(Effect.ignoreCause);
       const run: Run = {
         ctx,
@@ -173,6 +270,7 @@ export default Plugin.define({
         scope: yield* Scope.Scope,
         records,
         saves: saves(ctx),
+        ships: sets,
       };
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
@@ -203,20 +301,26 @@ export default Plugin.define({
             : Effect.logError("publish: saved offers unavailable", cause),
         ),
       );
+      yield* resume(run).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError("publish: sets unavailable", cause),
+        ),
+      );
+      yield* ctx.session.hook("prompt", (event) => heard(run, event));
       yield* ctx.tool.hook("execute.before", ({ tool, input }) =>
-        tool !== "publish" || !Schema.is(Input)(input) || Option.isSome(strict(input))
+        tool !== "publish" || !Schema.is(Call)(input) || Option.isSome(exact(input))
           ? Effect.void
           : new Tool.Error({
-              message: "Invalid publish input. Pass only effects, each with only type, target and body.",
+              message: "Invalid publish input. Pass only the listed fields.",
             }),
       );
       yield* ctx.tool.transform((editor) =>
         editor.add({
           name: "publish",
           description,
-          input: Offer,
+          input: Call,
           options: { codemode: false, permission: "question" },
-          execute: queue(run),
+          execute: execute(run),
         }),
       );
       yield* ctx.session.hook("experimental.idle", ({ sessionID }) => idle(run, sessionID));

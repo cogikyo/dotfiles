@@ -1,11 +1,12 @@
 import type { Plugin } from "@opencode/plugin/effect";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Schema, Struct } from "effect";
 import { opened } from "../mail/store.ts";
-import { incarnation } from "../mail/transcript.ts";
 import { Input } from "./offer.ts";
+import { foreign, Owner, self } from "./owner.ts";
 import type { Entry } from "./pending.ts";
+import { Row } from "./set.ts";
 
-const prefix = "offer/";
+const prefix = "offer2/";
 const namespace = `plugin:${Buffer.from("publish", "utf16le").swap16().toString("hex")}:`;
 export const grace = 2 * 60 * 1000;
 
@@ -13,21 +14,17 @@ const ORPHANS = Symbol.for("opencode.publish.orphans");
 const host = globalThis as typeof globalThis & { [ORPHANS]?: Map<string, number> };
 const orphans = (host[ORPHANS] ??= new Map());
 
-const Owner = Schema.Struct({ pid: Schema.Int, started: Schema.NullOr(Schema.String) });
 const Saved = Schema.Struct({
   messageID: Schema.NonEmptyString,
   callID: Schema.NonEmptyString,
   busy: Schema.Int,
   startedAt: Schema.Int,
   input: Input,
-  pushes: Schema.Array(Schema.NullOr(Schema.Struct({ command: Schema.String, target: Schema.String }))),
+  rows: Schema.Array(Schema.Struct(Struct.omit(Row.fields, ["state", "go"]))),
   owner: Owner,
 });
 export type Saved = typeof Saved.Type;
 const decode = Schema.decodeUnknownOption(Saved, { onExcessProperty: "error" });
-
-export const foreign = ({ pid, started }: typeof Owner.Type) =>
-  pid !== process.pid && !!started && started === incarnation(pid);
 
 const owner = `
   SELECT owner ->> '$.pid' AS pid, owner ->> '$.started' AS started
@@ -35,9 +32,7 @@ const owner = `
 
 export function holding(file: string, sessionID: string) {
   try {
-    const found = opened(file, (db) =>
-      db.query<typeof Owner.Type, [string]>(owner).get(`${namespace}${prefix}${sessionID}`),
-    );
+    const found = opened(file, (db) => db.query<Owner, [string]>(owner).get(`${namespace}${prefix}${sessionID}`));
     if (!found || foreign(found)) {
       orphans.delete(sessionID);
       return found ? "foreign" : undefined;
@@ -50,21 +45,18 @@ export function holding(file: string, sessionID: string) {
   return Date.now() - since < grace ? "saved" : undefined;
 }
 
-export const offered = ({ restored, input, pushes }: Entry): Saved["pushes"] =>
-  restored?.pushes ?? input.effects.map((_, index) => pushes?.[index] ?? null);
-
 export function saves({ storage }: Pick<Plugin.Context, "storage">) {
   const write = (entry: Entry) =>
     Effect.suspend(() => {
-      const { context, busy, startedAt, input } = entry;
+      const { context, busy, startedAt, input, rows } = entry;
       const row: Saved = {
         messageID: context.messageID,
         callID: context.id,
         busy,
         startedAt,
         input,
-        pushes: offered(entry),
-        owner: { pid: process.pid, started: incarnation(process.pid) },
+        rows,
+        owner: self(),
       };
       return storage.set(prefix + context.sessionID, structuredClone(row));
     }).pipe(Effect.tap(() => Effect.sync(() => orphans.delete(entry.context.sessionID))));

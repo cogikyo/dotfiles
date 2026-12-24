@@ -1,5 +1,6 @@
 import type { Plugin } from "@opencode/plugin/tui";
 import { createSignal, getListener, type Signal } from "solid-js";
+import { begin, card } from "../workflow/go.ts";
 
 type Context = Plugin.Context;
 type Host = Context["data"]["session"]["form"];
@@ -19,6 +20,9 @@ type View = {
 
 const UNDO_MS = 5_000;
 const HANDOFF_MS = 500;
+
+const composed = (form: Form) => (form.metadata?.kind === "publish" && form.metadata.offer === 2 ? [] : [card(form)]);
+
 const key = Symbol.for("opencode.question.projection");
 const shared = globalThis as typeof globalThis & { [key]?: WeakMap<Forms, Signal<View | undefined>> };
 const channels = (shared[key] ??= new WeakMap());
@@ -56,11 +60,11 @@ function project(forms: Forms, view: View) {
       if (Array.isArray(memo.value)) composers.add(memo);
     }
     if (ref || id === "global" || !composers.has(memo) || current() !== view) return rows;
-    return rows?.filter((row) => {
+    return rows?.flatMap((row) => {
       const item = view.hidden(row);
-      if (!item) return true;
+      if (!item) return composed(row);
       applied.add(item);
-      return false;
+      return [];
     });
   };
   current()?.retire?.();
@@ -229,7 +233,7 @@ export function native(context: Context, promptDelay: (context: Context, id: str
     if (form.metadata?.kind === "question") {
       if (!(await legacy(context, form))) return pass();
       if (!pending(input, ref)) return;
-    } else if (form.metadata?.kind !== "publish") {
+    } else {
       const target = dismissal(form);
       if (!target || !offers(form, target)) return pass();
     }
@@ -242,6 +246,8 @@ export function native(context: Context, promptDelay: (context: Context, id: str
     if (!form || input.sessionID === "global" || Object.keys(input.answer).length !== 1 || typeof q0 !== "string")
       return pass();
     if (q0 === dismissal(form) && offers(form, q0)) return hide(form, pass);
+    const start = begin(form, q0);
+    if (start) return reply.call(forms, { ...input, answer: start }, ref);
     if (form.metadata?.kind !== "workflow" || q0 !== `delay:${form.id}` || !offers(form, q0)) return pass();
     if (delaying.has(form.id)) return;
     delaying.add(form.id);

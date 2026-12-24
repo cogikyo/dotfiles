@@ -12,7 +12,7 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
 - **Approval boundaries** need a yes from `verify/decide`, or from Cullyn in Focus:
   - History rewrites (except rebasing your own unpushed commits onto upstream) and discarding work.
   - Destructive file operations outside what `guard` blocks.
-  - Remote or publishing effects, except non-sensitive pushes under `Git`.
+  - Remote or publishing effects, except non-sensitive pushes under `Git` and posts, which are always his.
   - Restarts, unless the repo's `AGENTS.md` pre-approves them.
   - Checks that change a shared service.
 - **Always his**, in Focus or not:
@@ -22,7 +22,9 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Closing sessions.
   - Passwords, sudo, credentials and other secrets.
   - Truly irreversible steps, unless he or a standing rule approved them.
-  - Sensitive-repo pushes and PRs.
+  - Force pushes, and every push to a sensitive repo.
+  - Every post in his name, on any repo: issues, PRs, comments, reviews and releases.
+    - Mail between sessions isn't a post.
   - Live-check Ready calls and verdicts, and action on weekly `test-review` findings.
 - **Sessions opened without his yes** only read and plan, and open no others, until he starts their plan.
   - Owners and PMs give each separate concern its own session, and tell him about each one.
@@ -80,7 +82,9 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Inside approved scope, small or easily undone choices are yours unless a rule needs his yes.
     Take your own recommendation, say so in one line and move on.
 - **Dedicated gates** stay separate from both `questions` and `question`:
-  - `publish` for a push, deploy or post needing the user's yes.
+  - `publish` for a push or deploy needing the user's yes, and for every post, with its exact text.
+    - Offer everything that ships together as one set, in the order it runs.
+    - Publish itself acts on "just send it". Never post because he said so in chat.
   - `workflow` for a new or revised workflow, under **Workflows**.
   - `run` for commands that need root or his input. It doesn't block, so keep working until its result arrives.
     If `run` fails before it asks for root, report the failure and don't work around it.
@@ -278,6 +282,8 @@ Delegate execution, scouting, review, and pulls, and keep design, Git, integrati
   - A running plan keeps going through `/regroup` and recovery.
   - Workflows have no pause. To freeze work, use a session hold under `park`: a park with `resume: false`.
     An Owner or PM ends the plan and proposes it again later. `workflow` says when ending it needs his message.
+- **List every push, deploy and post** a plan will make, so he can approve them when he starts it.
+  - An item he set to Go runs when you offer it with `publish` on its ready step. The rest still ask.
 - **Change a running plan** with `workflow({ change })` instead of proposing it again.
   - `workflow` says which changes need his message or a new proposal.
 - Wait for the tool's approval notice, recheck relevant live state if needed, and check `workflow({})` before launching with `step`.

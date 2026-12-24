@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { constants } from "node:os";
 import path from "node:path";
 import { profile as agy } from "../agy/cli.ts";
+import { posting } from "./forge.ts";
 import { absent, brain, expand, firefox, home, located, temp, tilde, within } from "./paths.ts";
 import {
   argv,
@@ -343,7 +344,7 @@ const nonliteral = /[$`*?[{]|^~/u;
 const expansion = /[$`]/u;
 const globbed = /[*?[{]|^~[^/]/u;
 const entries = 20_000;
-const attended = [path.join(home, "LeadPier"), path.join(home, "trend")];
+export const attended = [path.join(home, "LeadPier"), path.join(home, "trend")];
 export const plain = { path: /^\/[\w./@+-]*$/u, name: /^\w[\w./@+-]*$/u };
 const carried = new Set(
   [
@@ -1073,7 +1074,7 @@ function push(call: Reading): Hold | undefined {
   if (carded(sub, rest, work))
     return {
       card: true,
-      reason: `\`git ${sub}\` from ${work.place} needs the user's approval on a card; offer each branch as a \`push\` effect with the \`publish\` tool, then run the exact command its approval gives you, alone and unchanged`,
+      reason: `\`git ${sub}\` from ${work.place} needs the user's approval on a card; offer each branch as a \`push\` effect with the \`publish\` tool, which runs it once Cullyn approves`,
     };
   return held ?? { reason: `\`git ${sub}\` from ${work.place} needs approval for repos under ${work.root}` };
 }
@@ -1349,6 +1350,8 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
     const reason = surface(launch);
     if (reason) found.add(reason);
   }
+  const post = posting(source, [...launched, ...spaced]);
+  if (post) found.add(post);
   if (commands.some(([name]) => name === "grok"))
     found.add("grok is disabled in the shell; use the `x` tool for X search");
   if ([...launched, ...spaced].some(({ command }) => selfMatches(command))) {

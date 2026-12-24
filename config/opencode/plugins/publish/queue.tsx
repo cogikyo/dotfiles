@@ -3,6 +3,7 @@ import type { ScrollBoxRenderable } from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/solid";
 import { batch, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import { activeForm, showForm } from "../question/native.ts";
+import { offered } from "./item.ts";
 import { active, api, type Row } from "./rpc.ts";
 
 type Context = Plugin.Context;
@@ -18,13 +19,7 @@ function reviewable(context: Context, row: Row) {
     form?.sessionID === row.sessionID &&
     form.id === row.formID &&
     form.metadata?.kind === "publish" &&
-    form.fields.some(
-      (field) =>
-        field.type === "string" &&
-        field.title === "Deploy" &&
-        field.description?.startsWith(`${row.target}\n\n`) &&
-        field.options?.some((option) => option.value === `deploy:${form.id}`),
-    )
+    offered(form)?.some(({ kind, target }) => kind === "deploy" && target === row.target)
   );
 }
 
