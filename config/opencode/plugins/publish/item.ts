@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { isDeepStrictEqual } from "node:util";
 
 export const kinds = ["push", "deploy", "post"] as const;
 export type Type = (typeof kinds)[number];
@@ -77,3 +78,16 @@ export function offered(form: { readonly metadata?: Readonly<Record<string, unkn
 export const goable = ({ body }: Pick<Item, "body">) => body.trim() !== "";
 
 export const send = (text: string) => /^just send it[.!]?$/iu.test(text.trim());
+
+export type Prompt = {
+  readonly text: string;
+  readonly files?: readonly unknown[];
+  readonly agents?: readonly unknown[];
+  readonly skills?: readonly unknown[];
+};
+
+export function sends(bound: Bound, { text, files, agents, skills }: Prompt, post: unknown) {
+  if (!send(text) || files?.length || agents?.length || skills?.length) return false;
+  if (bound.items.length !== 1 || bound.items[0].kind !== "post") return false;
+  return isDeepStrictEqual(post, { form: bound.form, digest: digest(bound) });
+}

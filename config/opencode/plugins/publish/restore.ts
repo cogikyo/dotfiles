@@ -6,7 +6,7 @@ import { Cause, Deferred, Effect, Schedule } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { candidates } from "../guard/release.ts";
 import { sequence } from "../mail/admission.ts";
-import { latest, mourned, registration, replaced } from "./history.ts";
+import { dropped, latest, mourned, registration } from "./history.ts";
 import { candidate } from "./offer.ts";
 import { current, type Entry, invalidate, offers, registerOffer, type Run, tryReserveAdmission } from "./pending.ts";
 import { finish, start } from "./review.ts";
@@ -75,7 +75,7 @@ const later = (run: Run, sessionID: string, tries: number) =>
     : Effect.logError("publish: saved offer still in use", { sessionID });
 
 const resume = Effect.fn("publish.resume")(function* (run: Run, entry: Entry) {
-  const { sessionID, messageID, id: callID } = entry.context;
+  const { sessionID, id: callID } = entry.context;
   if (!isDeepStrictEqual(yield* run.saves.read(sessionID), entry.restored)) {
     entry.restored = undefined;
     entry.kept = true;
@@ -84,8 +84,7 @@ const resume = Effect.fn("publish.resume")(function* (run: Run, entry: Entry) {
   }
   yield* run.saves.write(entry);
   if (entry.local) candidates.set(sessionID, entry.local);
-  const { file } = run;
-  if (registration(entry) === "gone" || replaced(file, sessionID, messageID) || mourned(file, sessionID, callID))
+  if (registration(entry) === "gone" || dropped(entry) || mourned(run.file, sessionID, callID))
     invalidate(entry, "session");
   if (!current(entry)) return yield* finish(run, entry);
   yield* run.records.restore(entry, registration(entry) === "busy");

@@ -24,10 +24,10 @@ type Lost = {
 };
 
 export const tell = Effect.fn("publish.tell")(function* (run: Run, lost: Lost) {
-  const { sessionID, messageID, callID, items, formID, why } = lost;
+  const { sessionID, callID, items, formID, why } = lost;
   const session = yield* find(run, sessionID);
   if (!session || ineligible(session)) return;
-  if (replaced(run.file, sessionID, messageID) || mourned(run.file, sessionID, callID)) return;
+  if (replaced(run.file, lost) || mourned(run.file, sessionID, callID)) return;
   const cards = items?.map((item) => {
     const target = JSON.stringify(item.target);
     return name(item) === item.target ? target : `${name(item)} (${target})`;
@@ -37,5 +37,6 @@ export const tell = Effect.fn("publish.tell")(function* (run: Run, lost: Lost) {
     description: "Publish card gone",
     text: `The Publish card${cards ? ` for ${cards.join(", ")}` : ""} is gone because ${why}. Nothing was approved and nothing ran. Check the current state and call publish again only if it is still wanted.`,
     metadata: { source: "publish", state: "withdrawn", callID, ...(formID && { formID }) },
+    resume: session.outcome !== "interrupted",
   });
 });

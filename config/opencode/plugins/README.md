@@ -449,10 +449,13 @@ Only a running top-level Collab can call it, and only one offer or running set c
 The form opens at idle only if the completed local call is the turn's last tool, with stored input and `{ handoff: "publish" }` metadata matching the offer.
 New input, a new execution, inbox items, a move or a deletion drop the offer and cancel an open form.
 A model switch, an instruction update (a `system` message) or a compaction within the turn doesn't.
-After a restart, [only Cullyn's input drops it](#cards-after-a-restart).
+After a restart, [far less drops it](#cards-after-a-restart).
 
 When a card closes and Cullyn didn't cause it, one note names the card, gives the reason and wakes the session.
-His own message, interrupt, `/skill`, `!command` or agent switch closes the card without a note, and so does closing, archiving or parking the session.
+His own message, `/goal`, `/skill`, `!command` or agent switch closes the card without a note, and so does closing, archiving or parking the session.
+
+Interrupting the turn that made the offer drops it with a note, because the host records another session's interrupt the same way as his.
+After an interrupted turn, the note waits for the session's next turn instead of waking it, so his Esc still stops the work.
 
 ### The offer and its answer
 
@@ -547,14 +550,19 @@ The server repeats the offer checks, and the card returns only if all of these s
 
 - The session's stored call has the same input, and no other tool ran after it before the turn ended or an automatic message arrived.
 - The push targets, including the commit a force push replaces, the posts' forge state and the local base are the same.
-- The session has no newer input from Cullyn, as `humanInput` in `sessions/hold.ts` defines it, and hasn't moved.
+- The turn that made the offer wasn't interrupted.
+- The session hasn't moved since the offer, and no move is waiting.
+- The session has no newer input from Cullyn, which means what `humanInput` in `sessions/hold.ts` defines, a skill, a `!command`, an agent switch or a new `/goal`.
+  - `/goal resume` doesn't count, because its message looks the same as the goal's automatic rounds.
 
 Automatic messages never close or replace this card, before or after it opens.
 These include a child's result, mail, an Ask check, an automation, an answer to another card and the host's restart notice.
-The turn they start can use tools or fail, and Cullyn can answer the card while it runs.
+The turn they start can use tools, fail or be interrupted, and Cullyn can answer the card while it runs.
 A new `publish` call is refused until he answers the card or it closes.
+If the offered work turns out to be wrong, the agent tells him to pick Not now, and why.
 
 If the server stops after he answers but before the set is saved, nothing runs and the card comes back unanswered.
+A "just send it" already in the chat for that card doesn't close it or approve it, so he answers again.
 Once the set is saved, the card never comes back.
 An answer from Lab to the card the restart removed gets `invalid`, which means OpenCode never took it.
 

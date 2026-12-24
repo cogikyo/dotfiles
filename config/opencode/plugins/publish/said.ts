@@ -1,16 +1,9 @@
 import { Effect } from "effect";
-import { isDeepStrictEqual } from "node:util";
 import { humanUser } from "../sessions/hold.ts";
 import { bound } from "./answer.ts";
-import { digest, send, yes } from "./item.ts";
+import { digest, type Prompt, send, sends, yes } from "./item.ts";
 import { type Entry, offers, type Run } from "./pending.ts";
 
-type Prompt = {
-  readonly text: string;
-  readonly files?: readonly unknown[];
-  readonly agents?: readonly unknown[];
-  readonly skills?: readonly unknown[];
-};
 type Said = {
   readonly sessionID: string;
   readonly messageID: string;
@@ -19,16 +12,12 @@ type Said = {
   readonly delivery: string;
 };
 
-const mark = (entry: Entry, form: string) => digest(bound(entry, form));
-
 function fits(entry: Entry, { messageID, prompt, delivery, metadata = {} }: Said) {
   const { origin, ...others } = metadata;
-  const { form, confirmed, rows } = entry;
-  if (delivery !== "steer") return false;
-  if (!form || !confirmed || rows.length !== 1 || rows[0].item.kind !== "post") return false;
-  if (prompt.files?.length || prompt.agents?.length || prompt.skills?.length) return false;
+  const { form, confirmed } = entry;
+  if (delivery !== "steer" || !form || !confirmed) return false;
   if (!humanUser(messageID, origin === "lab" ? others : metadata)) return false;
-  return isDeepStrictEqual(metadata.post, { form: form.id, digest: mark(entry, form.id) });
+  return sends(bound(entry, form.id), prompt, metadata.post);
 }
 
 export function heard(run: Run, said: Said) {
@@ -48,7 +37,7 @@ export const approve = Effect.fn("publish.said")(function* (run: Run, entry: Ent
   const { id: formID } = entry.form!;
   chat.admitted = true;
   chat.settled = yield* run.api
-    .reply({ sessionID, formID, answer: { decision: [yes(mark(entry, formID), "i1")] } })
+    .reply({ sessionID, formID, answer: { decision: [yes(digest(bound(entry, formID)), "i1")] } })
     .pipe(
       Effect.as(true),
       Effect.catchCause((cause) =>

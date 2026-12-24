@@ -5,7 +5,7 @@ import { ineligible } from "../done/state.ts";
 import { candidates, turn } from "../guard/release.ts";
 import { answer, bound, close } from "./answer.ts";
 import { unchanged } from "./check.ts";
-import { standing, valid } from "./history.ts";
+import { standing, strayed, valid } from "./history.ts";
 import { drift } from "./landing.ts";
 import { interrupted } from "./ledger.ts";
 import { decide, form } from "./offer.ts";
@@ -19,7 +19,8 @@ const causes = {
   unknown: "its commits or its answer could not be confirmed",
 };
 
-const mourn = (run: Run, { reason, cause, offered, context, rows, form: shown }: Entry) => {
+const mourn = (run: Run, entry: Entry) => {
+  const { reason, cause, offered, context, rows, form: shown } = entry;
   if (reason === "cancelled" || !offered) return Effect.void;
   const { sessionID, messageID, id: callID } = context;
   return tell(run, {
@@ -28,7 +29,7 @@ const mourn = (run: Run, { reason, cause, offered, context, rows, form: shown }:
     callID,
     items: rows.map(({ item }) => item),
     formID: shown?.id,
-    why: cause ?? causes[reason === "refs" || reason === "session" ? reason : "unknown"],
+    why: strayed(entry) ?? cause ?? causes[reason === "refs" || reason === "session" ? reason : "unknown"],
   });
 };
 

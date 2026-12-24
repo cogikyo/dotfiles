@@ -4,6 +4,7 @@ import { opened, place } from "../mail/store.ts";
 import { humanInput } from "../sessions/hold.ts";
 import { content } from "../sessions/query.ts";
 import { tag } from "../sessions/tags.ts";
+import { type Item, type Prompt, sends } from "./item.ts";
 import { candidate, Input } from "./offer.ts";
 import { current, type Entry, offers } from "./pending.ts";
 
@@ -53,11 +54,11 @@ const lost = (type: string, data: string) => `coalesce(${type} = 'synthetic'
   END, 0)`;
 const queued = (session: string, except = "''") => `EXISTS (SELECT 1 FROM session_inbox
   WHERE session_id = ${session} AND id IS NOT ${except} AND NOT ${lost("type", "payload")})`;
-const his = (data: "data" | "payload") => `(type IN ('skill', 'shell', 'agent-switched')
-  OR (type = 'idle' AND ${data} ->> '$.outcome' = 'interrupted') OR (${humanInput(data, "lab")}))`;
-const spoken = (seq: string, except = "''") => `(
-  EXISTS (SELECT 1 FROM session_message WHERE session_id = ?1 AND seq > ${seq} AND id IS NOT ${except} AND ${his("data")})
-  OR EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND id IS NOT ${except} AND ${his("payload")}))`;
+const his = (data: "data" | "payload") => `(type IN ('skill', 'shell', 'agent-switched') OR (${humanInput(data, "lab")})
+  OR (${data} ->> '$.metadata.source' = 'goal' AND (type = 'user' OR ${data} ->> '$.description' GLOB 'Goal: *')))`;
+const spoken = `
+  SELECT data FROM session_message WHERE session_id = ?1 AND seq > ?2 AND ${his("data")}
+  UNION ALL SELECT payload FROM session_inbox WHERE session_id = ?1 AND ${his("payload")}`;
 const passive = "'assistant', 'idle', 'model-switched', 'system', 'compaction'";
 
 const eligible = `
@@ -73,11 +74,11 @@ const completed = `
   WHERE ${eligible} AND s.id = ?1
     AND s.directory = ?5 AND s.workspace_id IS ?6
     AND m.id = ?3 AND m.type = 'assistant' AND json_extract(p.value, '$.id') = ?4
-    AND CASE WHEN ?2 IS NULL THEN NOT ${spoken("m.seq", "?7")} ELSE s.time_busy = ?2 AND ${rested}
+    AND (?2 IS NULL OR (s.time_busy = ?2 AND ${rested}
       AND NOT ${queued("s.id", "?7")}
       AND (SELECT count(*) FROM session_message i WHERE i.session_id = s.id AND i.seq > m.seq AND i.type = 'idle') = 1
       AND NOT EXISTS (SELECT 1 FROM session_message i WHERE i.session_id = s.id AND i.seq > m.seq
-        AND i.type NOT IN (${passive}) AND i.id IS NOT ?7) END
+        AND i.type NOT IN (${passive}) AND i.id IS NOT ?7)))
     AND NOT EXISTS (SELECT 1 FROM session_message i, json_each(${content("i")}) t
       WHERE i.session_id = s.id AND i.seq >= m.seq AND i.type = 'assistant'
         AND json_extract(t.value, '$.type') = 'tool' AND (i.seq > m.seq OR t.key > p.key)
@@ -104,12 +105,39 @@ export function registration(entry: Entry) {
   return !row ? "gone" : row.idle ? "idle" : "busy";
 }
 
-const newer = `
-  SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM session_message WHERE session_id = ?1 AND id = ?2)
-    OR ${spoken("(SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2)")}`;
+type Offer = { readonly sessionID: string; readonly messageID: string; readonly items?: readonly Item[] };
+type Said = Prompt & { readonly metadata?: { readonly post?: { readonly form: string } } };
 
-export const replaced = (file: string, sessionID: string, messageID: string) =>
-  opened(file, (db) => !!db.query(newer).get(sessionID, messageID));
+export function replaced(file: string, { sessionID: root, messageID, items = [] }: Offer) {
+  const confirms = (said: Said) => {
+    const post = said.metadata?.post;
+    return !!post && sends({ form: post.form, root, items }, said, post);
+  };
+  return opened(file, (db) => {
+    const call = db
+      .query<{ seq: number }, [string, string]>("SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2")
+      .get(root, messageID);
+    if (!call) return true;
+    const rows = db.query<{ data: string }, [string, number]>(spoken).all(root, call.seq);
+    return rows.some(({ data }) => !confirms(JSON.parse(data)));
+  });
+}
+
+const strays = `
+  WITH later AS (SELECT seq, type, data FROM session_message WHERE session_id = ?1
+    AND seq > (SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2))
+  SELECT CASE
+    WHEN EXISTS (SELECT 1 FROM later WHERE type = 'location-switched')
+      OR EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND type = 'move') THEN 'its session moved'
+    WHEN (SELECT data ->> '$.outcome' FROM later WHERE type = 'idle' ORDER BY seq LIMIT 1) = 'interrupted'
+      THEN 'the turn that offered it was interrupted' END AS why`;
+
+export const strayed = ({ file, context: { sessionID, messageID } }: Entry) =>
+  opened(file, (db) => db.query<{ why: string | null }, [string, string]>(strays).get(sessionID, messageID)?.why) ??
+  undefined;
+
+export const dropped = (entry: Entry) =>
+  replaced(entry.file, { ...entry.context, items: entry.rows.map(({ item }) => item) }) || !!strayed(entry);
 
 const noted = `
   SELECT 1 FROM (SELECT data FROM session_message WHERE session_id = ?1 AND type = 'synthetic'
@@ -132,7 +160,7 @@ export const latest = (file: string, sessionID: string) =>
   opened(file, (db) => db.query<{ messageID: string; callID: string }, [string]>(last).get(sessionID) ?? undefined);
 
 export function valid(entry: Entry) {
-  if (!current(entry)) return false;
+  if (!current(entry) || (entry.restored && dropped(entry))) return false;
   const { sessionID, messageID, id } = entry.context;
   const rows = opened(entry.file, (db) =>
     db

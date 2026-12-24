@@ -8,7 +8,7 @@ import { atCall, follows } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { check } from "./check.ts";
-import { replaced } from "./history.ts";
+import { dropped } from "./history.ts";
 import { interrupted, ledger } from "./ledger.ts";
 import { Call, guidance, type Input, instructions, name } from "./offer.ts";
 import { current, type Entry, invalidate, offers, registerOffer, reply, type Run } from "./pending.ts";
@@ -44,7 +44,6 @@ const endings: Record<string, string | undefined> = {
   "session.inbox.enqueued": AUTOMATIC,
   "session.execution.started": AUTOMATIC,
   "session.execution.failed": "the turn that offered it failed",
-  "session.moved": "its session moved",
 };
 
 function forms(session: Plugin.Context["session"]): session is Plugin.Context["session"] & { form: Forms } {
@@ -90,11 +89,10 @@ const watch = (run: Run) =>
           if (!follows(event, entry.sequence)) return;
           if (event.type === "session.execution.succeeded") return yield* idle(run, sessionID);
           if (event.type === "session.execution.interrupted" && event.data.reason === "shutdown") return;
-          if (entry.restored && event.type !== "session.moved" && endings[event.type]) {
-            const his = yield* Effect.try(() => replaced(run.file, sessionID, entry.context.messageID)).pipe(
-              Effect.orElseSucceed(() => true),
-            );
-            if (!his) return event.type === "session.execution.failed" ? yield* idle(run, sessionID) : undefined;
+          if (entry.restored && event.type !== "session.archived" && event.type !== "session.deleted") {
+            const gone = yield* Effect.try(() => dropped(entry)).pipe(Effect.orElseSucceed(() => true));
+            const ended = event.type === "session.execution.failed" || event.type === "session.execution.interrupted";
+            if (!gone) return ended ? yield* idle(run, sessionID) : undefined;
           }
           if (
             entry.sending &&
@@ -157,7 +155,7 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
   if (offers.get(sessionID)?.restored)
     return yield* new Tool.Error({
       message:
-        "Cullyn's Publish card from before the restart is still his to answer, for exactly what it showed. It is open, or opens when this turn ends. Don't offer it again.",
+        "Cullyn's Publish card from before the restart is still his to answer, for exactly what it showed. It is open, or opens when this turn ends. Don't offer it again. If that work turns out to be wrong, tell Cullyn to pick Not now on the card, and why.",
     });
   if (yield* run.ships.busy(sessionID))
     return yield* new Tool.Error({
