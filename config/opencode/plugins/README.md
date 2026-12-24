@@ -96,6 +96,9 @@ Closing moves the name from `lane` to `closed: { lane, by, at }` in child metada
 `subagent` refuses the `sessionID` of a closed child; naming the old lane starts a fresh child.
 Children linked through `step` close when their workflow ends; running children close when they settle, and unlinked children stay open.
 
+When a reader, reviewer or verifier compacts a second time on one brief, the plugin tells its parent once that it may be looping.
+Builders are exempt, because their long jobs compact normally.
+
 `lanes_compact` takes `{ lanes }` with lane names or child session IDs and returns `compacted <entry>`, `skipped <entry>: <reason>`, or `failed <entry>: <reason>` per entry.
 Only Collab may call it; it runs each child's own model summary concurrently and waits without sending a follow-up prompt.
 Skip reasons are `listed twice`, `missing`, `closed`, `running`, `pending input` (queued in the host inbox), `inbox unreadable`, or `nothing to compact` (no new compactable turns).

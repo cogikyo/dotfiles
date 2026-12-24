@@ -70,6 +70,9 @@ const fields = {
 
 const inbox = "SELECT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1) AS pending";
 
+const refills = `SELECT count(*) AS n FROM session_message WHERE session_id = ?1 AND type = 'compaction'
+  AND seq > (SELECT max(seq) FROM session_message WHERE session_id = ?1 AND type = 'user')`;
+
 const Closed = Schema.Struct({
   lane: Schema.optionalKey(Schema.String),
   by: Schema.Literals(["operator", "agent", "cache", "workflow"]),
@@ -534,7 +537,22 @@ export default Plugin.define({
           Effect.catchCause((cause) => Effect.logError(`lanes: closing ${childID} at workflow end failed`, cause)),
         );
 
+      const looping = Effect.fn("lanes.looping")(function* (childID: string) {
+        const child = yield* get(childID);
+        if (!child?.parentID || child.agent?.startsWith("build/")) return;
+        const count = opened(file, (db) => db.query<{ n: number }, [string]>(refills).get(childID)?.n);
+        if (count !== 2) return;
+        const name = `${laneOf(child) ?? child.title} (${child.agent}, ${childID})`;
+        yield* ctx.session.synthetic({
+          sessionID: child.parentID,
+          description: `${laneOf(child) ?? child.title} may be looping`,
+          text: `${name} has filled its context twice on one brief without reporting, so it may be looping. Read its last steps, then steer it, close it or let it finish. Don't hold other lanes' proven findings for it.`,
+          metadata: { source: "lanes", state: "looping", childID },
+        });
+      });
+
       const watched = [
+        "session.compaction.ended",
         "session.execution.started",
         "session.execution.succeeded",
         "session.execution.failed",
@@ -543,6 +561,11 @@ export default Plugin.define({
       yield* ctx.event.subscribe({ types: watched }).pipe(
         Stream.runForEach((event) =>
           Effect.gen(function* () {
+            if (event.type === "session.compaction.ended") {
+              if (event.location?.directory === ctx.location.directory)
+                yield* looping(event.data.sessionID).pipe(Effect.catchCause(Effect.logError));
+              return;
+            }
             if (event.type === "session.execution.started") live.set(event.data.sessionID, "running");
             if (event.type === "session.execution.succeeded") live.set(event.data.sessionID, "idle");
             if (event.type === "session.execution.failed") live.set(event.data.sessionID, "error");
