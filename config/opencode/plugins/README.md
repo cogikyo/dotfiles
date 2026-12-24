@@ -671,7 +671,8 @@ It records stored workflow status with its stake, open lanes and running one-sho
 When tool work ran after the last turn-final reply with no final report (including across a workflow end), the checkpoint marks `## Boundary` and `## Last reply` as unreported or stale and adds `## Unfinished turn` (capped at 3,000 characters) with the total count, `seq` range, and addressable `<messageID>#<index>` pointers; it omits hidden reasoning, raw tool outputs, and non-workflow inputs.
 When substantial earlier assistant text (at least 1,000 characters) exists outside `## Last reply`, the checkpoint adds `## Earlier replies` (up to 6 historical pointers within 2,000 characters, newest since the boundary first, not guaranteed final or delivered) with `<messageID>#<index>`, `seq`, length, and a 120-character lead.
 It quotes user messages and question-form answers since the boundary verbatim, newest first, and puts older user words in a separate `## Older user words` section.
-It also quotes the question cards the user dismissed, and what he asked to change, delay or drop on a Workflow, Publish or Park card, without the card's own instructions.
+It also quotes what the user typed on a Workflow, Publish or Park card, without the card's own instructions.
+Bare dismissals stay out, because an old "do not offer it again" can hold a session back after the user has moved on.
 `compact/checkpoint.ts` keeps the entire rendered `## Older user words` section body (including tags and omission note) within 6,000 characters, clipping a single mandatory older quote if needed, while `## User words` keeps the remaining history budget.
 The renderer trims history toward a 64,000-character budget, roughly 16K tokens.
 History cuts show `[omitted: …]` with a message ID range or `[clipped: …]` inside a message.

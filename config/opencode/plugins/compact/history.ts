@@ -62,11 +62,11 @@ const rows = `
   WHERE m.session_id = ?1 AND (m.type IN ('user', 'assistant', 'idle') OR (m.type = 'synthetic'
     AND COALESCE(json_extract(m.data, '$.metadata.by'), 'user') = 'user'
     AND CASE json_extract(m.data, '$.metadata.source')
-      WHEN 'question' THEN json_extract(m.data, '$.metadata.state') IN ('answered', 'closed')
-      WHEN 'workflow' THEN json_extract(m.data, '$.metadata.state') IN ('revise', 'delayed', 'dismissed')
-      WHEN 'park' THEN json_extract(m.data, '$.metadata.state') IN ('change', 'continued', 'declined', 'dismissed')
+      WHEN 'question' THEN json_extract(m.data, '$.metadata.state') = 'answered'
+      WHEN 'workflow' THEN json_extract(m.data, '$.metadata.state') IN ('revise', 'delayed')
+      WHEN 'park' THEN json_extract(m.data, '$.metadata.state') = 'change'
       WHEN 'publish' THEN EXISTS (
-        SELECT 1 FROM json_each(m.data, '$.metadata.decisions') WHERE value IN ('hold', 'changes'))
+        SELECT 1 FROM json_each(m.data, '$.metadata.decisions') WHERE value = 'changes')
     END)
     OR (m.type = 'compaction' AND json_extract(m.data, '$.status') = 'completed'))
   ORDER BY m.seq`;
@@ -81,7 +81,7 @@ function ruling(source: string | null, text: string) {
     case "publish":
       return text
         .replace(/^ {3}Content: .*\n/gm, "")
-        .replace(/^(\d+\. \w+ (?:approved|changes requested))\. .*$/gm, "$1 back then.")
+        .replace(/^(\d+\. \w+ (?:approved|not now|changes requested))\. .*$/gm, "$1 back then.")
         .replace(/\nAn approval covers.*$/s, "");
     default:
       return text;
