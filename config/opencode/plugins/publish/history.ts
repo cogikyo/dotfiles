@@ -1,7 +1,7 @@
 import { DateTime, Option, Schema } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { opened, place } from "../mail/store.ts";
-import { content, lost } from "../sessions/query.ts";
+import { content } from "../sessions/query.ts";
 import { tag } from "../sessions/tags.ts";
 import { candidate, Input } from "./offer.ts";
 import { current, type Entry, offers } from "./pending.ts";
@@ -38,6 +38,18 @@ export function awaiting(sessionID: string, busy: DateTime.Utc | number | undefi
   );
 }
 
+const notice = (attributes: string, body: string) =>
+  `'<background-result ${attributes}>\n${body}\n</background-result>'`;
+const lost = (type: string, data: string) => `coalesce(${type} = 'synthetic'
+  AND ${data} ->> '$.metadata.state' = 'cancelled'
+  AND ${data} ->> '$.text' = CASE ${data} ->> '$.metadata.source'
+    WHEN 'shell' THEN printf(${notice('kind="shell" id="%s" state="cancelled" command="%s"', "Command cancelled because the server restarted")},
+      ${data} ->> '$.metadata.jobID', ${data} ->> '$.description')
+    WHEN 'codemode' THEN printf(${notice('kind="codemode" id="%s" state="cancelled"', "Interrupted by server restart.")},
+      ${data} ->> '$.metadata.jobID')
+    WHEN 'generate_image' THEN printf(${notice('kind="image" id="%s" state="cancelled"', "Image request for %s was cancelled because the server restarted.")},
+      ${data} ->> '$.metadata.jobID', ${data} ->> '$.metadata.path')
+  END, 0)`;
 const queued = (session: string) =>
   `EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ${session} AND NOT ${lost("type", "payload")})`;
 const restart = `(i.type = 'synthetic' AND i.data ->> '$.metadata.notice' IS 'restart')`;
