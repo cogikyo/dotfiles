@@ -1812,7 +1812,7 @@ If the server dies during a background job, the next server leaves the job's not
 That turn covers all of the session's notices from the restart, and no job gets a second one.
 
 Sessions that are parked, stopped, closed, archived or run by an automation stay as they are.
-So do sessions with an open form or permission prompt, a staged undo, an active or paused goal, or a ready `you` step.
+So do sessions with other input waiting, an open form or permission prompt, a staged undo, an active or paused goal, or a ready `you` step.
 Their notices wait for the next turn, as do any from before the current server started.
 
 ### Parking

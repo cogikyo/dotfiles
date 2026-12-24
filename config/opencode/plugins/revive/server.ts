@@ -296,16 +296,22 @@ export default Plugin.define({
       if (!signal.aborted) fail("job report");
     };
     const jobs = () => void report(ctx, file, unreported).catch(unreported);
+    const { directory, workspaceID } = ctx.location;
     const watch = async () => {
-      for await (const event of ctx.event.subscribe({ types: [...types, "session.inbox.enqueued"], signal })) {
-        if (event.type !== "session.inbox.enqueued") void receive(event);
-        else if (event.data.item.type === "synthetic" && event.data.item.payload.metadata?.jobID) jobs();
+      const watched = [...types, "plugin.updated", "session.inbox.enqueued"] as const;
+      for await (const event of ctx.event.subscribe({ types: [...watched], signal })) {
+        if (event.type === "plugin.updated") {
+          // The checks call other plugins, so the first report waits until this folder has loaded them all.
+          const { location } = event;
+          if (!location || (location.directory === directory && location.workspaceID === workspaceID)) jobs();
+        } else if (event.type === "session.inbox.enqueued") {
+          if (event.data.item.type === "synthetic" && event.data.item.payload.metadata?.jobID) jobs();
+        } else void receive(event);
       }
     };
     watch().catch(() => {
       if (!signal.aborted) fail("event stream");
     });
-    jobs(); // After `watch`, so a notice that lands in between isn't missed.
     return close;
   },
 });

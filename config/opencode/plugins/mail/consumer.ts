@@ -115,7 +115,7 @@ const handoff = `
 
 // Nothing starts a turn for these, so mail may wake the session and bring them along.
 // A job notice counts once the doorbell is quiet; context sent ahead of a prompt has no job ID and still blocks.
-const passive = `type='synthetic' AND delivery='steer' AND wake_on_restart=0 AND
+export const passive = `type='synthetic' AND delivery='steer' AND wake_on_restart=0 AND
   CASE payload ->> '$.metadata.source'
     WHEN 'done' THEN payload ->> '$.metadata.state' IN ('withdrawn','closed','research','archived')
     WHEN 'park' THEN payload ->> '$.metadata.state' IN ('confirmed','declined','dismissed')
