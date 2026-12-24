@@ -1,5 +1,5 @@
 diff --git a/src/routes.ts b/src/routes.ts
-index 814b8cb..929b1c7 100644
+index 814b8cb..3648c8e 100644
 --- a/src/routes.ts
 +++ b/src/routes.ts
 @@ -24,7 +24,7 @@
@@ -11,18 +11,51 @@ index 814b8cb..929b1c7 100644
  import type { AppState } from "./index.ts";
  import type { SessionHandle } from "./sessions.ts";
  import type {
-@@ -38,6 +38,7 @@ import {
+@@ -38,6 +38,10 @@ import {
  import { buildUnaryBody, sendChunk, sendSSEError, type RunOutcome } from "./sse.ts";
  
  const ID_PREFIX = "chatcmpl-bridge";
 +const FAST_SUFFIX = "-fast";
++const SAVED_RESULT_NOTE =
++  "\n\n[Bridge note] Saved result of an earlier identical call; nothing ran just now. " +
++  "To run it again, make the same call once more.";
  const VALID_ROLES = new Set(["system", "user", "assistant", "tool"]);
  
  export async function runChatCompletion(
-@@ -192,6 +193,11 @@ function buildCustomTools(tools: OpenAITool[], handle: SessionHandle): Record<st
+@@ -177,14 +181,16 @@ function resolveRouting(
+  */
+ function buildCustomTools(tools: OpenAITool[], handle: SessionHandle): Record<string, unknown> {
+   const customTools: Record<string, unknown> = {};
++  const answered = new Map<string, string>();
+   for (const t of tools) {
+     const toolName = t.function.name;
+     customTools[toolName] = {
+       description: t.function.description,
+       inputSchema: t.function.parameters as Record<string, unknown> | undefined,
+-      execute: (args: Record<string, unknown>) => {
+-        const hit = handle.toolResults.get(stableToolKey(toolName, args));
+-        if (hit !== undefined) return hit;
++      execute: (args: Record<string, unknown>, { toolCallId = "" }: { toolCallId?: string }) => {
++        const key = stableToolKey(toolName, args);
++        const hit = handle.toolResults.get(key);
++        if (hit !== undefined && firstInRun(answered, key, toolCallId)) return hit + SAVED_RESULT_NOTE;
+         return "Tool call dispatched to the host client for execution; the result will arrive in the next turn. End your turn now.";
+       },
+     };
+@@ -192,6 +198,21 @@ function buildCustomTools(tools: OpenAITool[], handle: SessionHandle): Record<st
    return customTools;
  }
  
++/**
++ * A saved result answers one call per run. The model may be repeating an
++ * earlier call by mistake, or because files or test results have changed, so
++ * the note tells it the result is old and asking again runs the call.
++ */
++function firstInRun(answered: Map<string, string>, key: string, callId: string): boolean {
++  if (!answered.has(key)) answered.set(key, callId);
++  return answered.get(key) === callId;
++}
++
 +function modelSelection(model: string): ModelSelection {
 +  if (!model.endsWith(FAST_SUFFIX)) return { id: model };
 +  return { id: model.slice(0, -FAST_SUFFIX.length), params: [{ id: "fast", value: "true" }] };
@@ -31,7 +64,11 @@ index 814b8cb..929b1c7 100644
  function validateChatRequest(raw: unknown): OpenAIChatRequest {
    if (typeof raw !== "object" || raw === null) throw new Error("body must be a JSON object");
    const b = raw as OpenAIChatRequest;
-@@ -232,7 +238,7 @@ async function collectRunOutcome(
+@@ -229,10 +250,11 @@ async function collectRunOutcome(
+   const textChunks: string[] = [];
+   const thinkingChunks: string[] = [];
+   const toolCalls: OpenAIToolCall[] = [];
++  const answered = new Map<string, string>();
    let usage: TokenUsage | undefined;
  
    const run = await handle.agent.send(prompt, {
@@ -40,3 +77,13 @@ index 814b8cb..929b1c7 100644
      mode: "agent",
      local: { customTools: customTools as never } as never,
    } as never);
+@@ -267,7 +289,8 @@ async function collectRunOutcome(
+         // ready yet", so test for undefined/null rather than truthiness.
+         if (tc.status === "running" && tc.args !== undefined && tc.args !== null) {
+           const unwrapped = unwrapMcp(tc.name, tc.args);
+-          if (handle.toolResults.has(stableToolKey(unwrapped.name, unwrapped.arguments))) {
++          const key = stableToolKey(unwrapped.name, unwrapped.arguments);
++          if (handle.toolResults.has(key) && firstInRun(answered, key, tc.call_id)) {
+             // Model re-issued a call the client already executed; the
+             // customTool execute callback answers it natively. Let the run
+             // continue instead of forwarding a duplicate to the client.
