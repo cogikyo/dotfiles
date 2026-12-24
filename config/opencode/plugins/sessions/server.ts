@@ -412,8 +412,7 @@ export default Plugin.define({
     const followable = async (under: string, caller: string) => {
       const above = under === caller ? undefined : await ctx.session.get({ sessionID: under });
       if (above?.parentID) throw new Error(`session_role: ${under} is a child session; follow a top-level one`);
-      if (tag(above?.title)?.flags.includes("refusals"))
-        throw new Error(`session_role: ${under} is hidden from agents by the refusals flag`);
+      reachable(under, caller);
     };
     const reachable = (sessionID: string, caller: string) => {
       if (sessionID !== caller && hiddenRoot(store, sessionID))

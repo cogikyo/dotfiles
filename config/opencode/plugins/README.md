@@ -1585,7 +1585,7 @@ An Owner takes one joined word in caps, a PM takes `NAME PM` in caps, and a Cont
 Title Case keeps a word that already has a capital, so write an acronym in a mixed-case scope; a scope in all caps is lowercased first.
 A Maintainer keeps a mixed-case title that matches its scope apart from capitals.
 `under` names the top-level session this one works under and saves it as `metadata.origin`, so the session follows its [Focus](#focus).
-It refuses a loop, a child session, another session flagged `REFUSALS`, and any move that would turn Focus off.
+It refuses a loop, a child session, another session hidden by `REFUSALS` (including a fork), and any move that would turn Focus off.
 The link and the role save in one write.
 If the target becomes hidden by `REFUSALS` before the reply, the call fails without saying whether they were saved.
 Only top-level sessions outside automation runs can call it.
