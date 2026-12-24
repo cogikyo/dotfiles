@@ -63,7 +63,7 @@ const rows = `
     AND COALESCE(json_extract(m.data, '$.metadata.by'), 'user') = 'user'
     AND CASE json_extract(m.data, '$.metadata.source')
       WHEN 'question' THEN json_extract(m.data, '$.metadata.state') = 'answered'
-      WHEN 'workflow' THEN json_extract(m.data, '$.metadata.state') IN ('revise', 'delayed')
+      WHEN 'workflow' THEN json_extract(m.data, '$.metadata.state') = 'revise'
       WHEN 'park' THEN json_extract(m.data, '$.metadata.state') = 'change'
       WHEN 'publish' THEN EXISTS (
         SELECT 1 FROM json_each(m.data, '$.metadata.decisions') WHERE value = 'changes')
