@@ -4,38 +4,41 @@ import { Plugin } from "@opencode/plugin";
 
 const names = ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"];
 
-// zsh reads `$rev:cmds/x` as a modifier and drops the `c`. One letter, as in `$file:t` or `$file:r.png`, is meant.
-const eaten = /\$(\w+)(?=:(?!gs\/)[aAcefFghlpPqQrstuwWxX][A-Za-z])/y;
-const escape = /\\[^]/y;
-// An escape, `$'…'`, single quotes, a comment or a heredoc with a quoted end word.
-const literal = /\\[^]|\$'(?:\\[^]|[^'\\])*'|'[^']*'|(?<=^|[\s;(])#.*|<<-?[ \t]*(['"])(\w+)\1[^]*?\n\t*\2(?=\n|$)/y;
+// zsh reads `$rev:cmds/x` as a modifier and drops the `c`. A lone one, as in `$file:t` or `$file:r.png`, is meant.
+const eaten = /\$(?<name>[A-Za-z_]\w*|\d+)(?=:[fFgw]?[aAcehlPqQrstu][A-Za-z])/;
+const every = new RegExp(eaten, "g");
+const bare = /<<-?[ \t]*(?<tag>[\w.-]+)[^]*?\n\t*\k<tag>(?=\n|$)/;
+const literal = [
+  /\\[^]/,
+  /\$'(?:\\[^]|[^'\\])*'/,
+  /'[^']*'/,
+  /(?<=^|[\s;()|&])#.*/,
+  /<<-?[ \t]*(?:(?<mark>['"])(?<end>.+?)\k<mark>|\\(?<word>[\w.-]+))[^]*?\n\t*\k<end>\k<word>(?=\n|$)/,
+];
+const tokens = (...patterns: RegExp[]) => new RegExp(patterns.map(({ source }) => source).join("|"), "y");
+const outside = tokens(
+  ...literal,
+  new RegExp(`(?<body>${bare.source})`),
+  eaten,
+  /(?<open>\$?\()|(?<close>\))|(?<quote>")|[^]/,
+);
+const inside = tokens(/\\[^]/, eaten, /(?<open>\$\()|(?<quote>")|[^]/);
 
 /** Writes `$rev:path` as `${rev}:path` wherever zsh would expand it. */
 export function braced(command: string) {
   const outer: boolean[] = [];
   let quoted = false;
   let out = "";
-  let at = 0;
-  const take = (pattern: RegExp) => {
-    pattern.lastIndex = at;
-    const match = pattern.exec(command);
-    if (match) at = pattern.lastIndex;
-    return match;
-  };
-  while (at < command.length) {
-    const kept = take(quoted ? escape : literal);
-    const variable = kept ? null : take(eaten);
-    if (kept || variable) {
-      out += kept ? kept[0] : `\${${variable?.[1]}}`;
-      continue;
-    }
-    const char = command[at++];
-    out += char;
-    if (char === '"') quoted = !quoted;
-    else if (char === "(" && (!quoted || command[at - 2] === "$")) {
-      outer.push(quoted);
-      quoted = false;
-    } else if (char === ")" && !quoted) quoted = outer.pop() ?? false;
+  for (let at = 0; at < command.length;) {
+    const token = quoted ? inside : outside;
+    token.lastIndex = at;
+    const { 0: text, groups: { name, body, open, close, quote } = {} } = token.exec(command)!;
+    at = token.lastIndex;
+    out += name ? `\${${name}}` : body ? body.replace(every, "${$1}") : text;
+    if (open) outer.push(quoted);
+    if (open) quoted = false;
+    else if (close) quoted = outer.pop() ?? false;
+    else if (quote) quoted = !quoted;
   }
   return out;
 }
