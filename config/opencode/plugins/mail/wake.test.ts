@@ -13,7 +13,8 @@ const sender = "ses_sender";
 const schema = `
   CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, fork_session_id TEXT, title TEXT, directory TEXT,
     workspace_id TEXT, metadata TEXT, revert TEXT, model TEXT, idle_outcome TEXT, time_created INTEGER, time_archived INTEGER,
-    time_compacting INTEGER, time_suspended INTEGER, time_busy INTEGER, time_idle INTEGER);
+    time_compacting INTEGER, time_suspended INTEGER, time_busy INTEGER, time_idle INTEGER,
+    doorbell INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT);
   CREATE TABLE session_part (session_id TEXT, message_id TEXT, type TEXT, data TEXT);
   CREATE TABLE session_inbox (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, payload TEXT, delivery TEXT,
@@ -123,4 +124,23 @@ test("waiting mail wakes an Owner whose resume:false park was cleared without wo
     if (before === undefined) delete process.env.OPENCODE_DB;
     else process.env.OPENCODE_DB = before;
   }
+});
+
+test("a job notice left by a restart holds mail only while its own turn is due", async () => {
+  using world = fixture(pm, {});
+  world.db.run("UPDATE session_v2 SET doorbell = 1 WHERE id = ?", [pm]);
+  world.db.run("INSERT INTO session_inbox VALUES ('msg_job', ?, 'synthetic', ?, 'steer', 0, 1)", [
+    pm,
+    JSON.stringify({ text: "Cancelled", metadata: { source: "shell", jobID: "sh_1", state: "cancelled" } }),
+  ]);
+  world.box.send(
+    { sessionID: sender, messageID: "msg_1", id: "1" },
+    { to: pm, kind: "ask", subject: "Which slot?", body: "Which release slot should I take?" },
+  );
+  await world.consumer.sweep();
+  expect(world.wakes).toHaveLength(0);
+
+  world.db.run("UPDATE session_v2 SET doorbell = 0 WHERE id = ?", [pm]);
+  await world.consumer.sweep();
+  expect(world.wakes.map(({ sessionID, delivery }) => [sessionID, delivery])).toEqual([[pm, "steer"]]);
 });

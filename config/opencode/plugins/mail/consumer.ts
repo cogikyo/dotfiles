@@ -113,6 +113,8 @@ const handoff = `
     AND (item ->> '$.name' = 'question' OR item ->> '$.state.metadata.handoff' IN ('workflow','publish','done','park'))
   LIMIT 1`;
 
+// Nothing starts a turn for these, so mail may wake the session and bring them along.
+// OpenCode rings the doorbell when a turn is owed, so other notices count only while it's quiet.
 const passive = `type='synthetic' AND delivery='steer' AND wake_on_restart=0 AND
   CASE payload ->> '$.metadata.source'
     WHEN 'done' THEN payload ->> '$.metadata.state' IN ('withdrawn','closed','research','archived')
@@ -122,6 +124,7 @@ const passive = `type='synthetic' AND delivery='steer' AND wake_on_restart=0 AND
     WHEN 'publish' THEN payload ->> '$.metadata.state' IN ('unused','unknown','rejected')
       OR (payload ->> '$.metadata.state'='answered' AND json_array_length(payload,'$.metadata.decisions')>0
         AND NOT EXISTS (SELECT 1 FROM json_each(payload,'$.metadata.decisions') WHERE value IS NOT 'hold'))
+    ELSE NOT s.doorbell
   END`;
 
 const projection = `

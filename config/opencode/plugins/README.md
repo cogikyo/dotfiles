@@ -182,6 +182,8 @@ Delivery waits through decision handoffs, open forms, permissions, compaction an
 Urgent mail is the exception for an open [Workflow](#workflow) card: it wakes the session, and the card stays open.
 Undelivered [question card](#question-cards) answers and closing or reopening notices block a wake, as do competing input, an execution claim or a failed or interrupted last turn.
 An open question card alone does not. It stays open and answerable while the session handles the mail.
+A leftover notice that starts no turn, such as one for a job that a restart cut off, doesn't block a wake either.
+It joins the same turn, ahead of the letter.
 While a [park release](#parking) still owes its wake, mail starts no turn and **Load now** is refused for up to a minute, but mail can join the release's turn.
 
 While a session is [parked](#parking), `mail/judge.ts` has Gemini Helium read each letter except an `update` once per park, retrying a failed check after five minutes.
