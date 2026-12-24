@@ -2877,6 +2877,7 @@ For the other two, also run `systemctl --user set-property --runtime opencode-co
 - A limit kills one process, and the rest of the command keeps going.
   - When the command ends, `limit/report` adds a line to its output that names the limit.
   - A background process killed after that gets no line.
+  - The line can be missing when files in memory filled the limit, because the kernel may kill `limit/report` too.
 - When the group can't be set up, the command runs without a limit and its output says so.
   - If the user manager hangs before the unit exists, each command first waits up to 10 seconds.
 - Anything a command starts through `systemd-run` or as a browser scope leaves the group, so these limits don't cover it.
