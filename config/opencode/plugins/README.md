@@ -511,8 +511,8 @@ The notes sent when a deploy starts and when the set ends carry the states in `m
 ### Local landings
 
 Landing cards from any number of sessions can be open at once, and he can answer them in any order.
-His yes covers the commits on the card: their order, content, messages and authors.
-It doesn't cover which master commit they sit on, so a card stays open when master moves.
+His yes covers the commits on the card: their order, messages, authors, and the lines they add and remove.
+It doesn't cover which master commit they sit on or the text around those lines, so a card stays open when master moves.
 If the topic branch moves, the card goes away and a note tells the session.
 
 `publish/landing.ts` lands one approved change at a time, in no guaranteed order.
@@ -521,7 +521,12 @@ If master is still at the card's base, it fast-forwards to the approved tip.
 If master has moved forward, the server does this instead:
 
 1. It cherry-picks the approved commits onto master in a temporary checkout under `~/.cache/opencode-landing`.
-2. It compares each commit's message, author and `git patch-id --verbatim` with the approved one.
+2. It compares each commit's message, author and diff with the approved one.
+   - The same lines must change in the same files, in the same order.
+   - If the three lines on either side of a change differ, the change still lands, and the note names the file.
+   - In such a file, Git's heading for each hunk must also match, which is usually the top-level function.
+   - Git's headings miss Markdown sections, JSON keys and nested functions.
+     If master swaps two that look alike, a line can land in the wrong one.
 3. It runs two checks in the checkout's `config/opencode`, in this order:
    - `bun node_modules/typescript/bin/tsc -p .` gets 1 minute.
    - `bun test --timeout=30000 plugins` gets 4 minutes, and one more try if it fails.

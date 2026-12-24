@@ -67,7 +67,7 @@ export const drift = ({ local }: Entry) =>
       )
     : Effect.succeed(undefined);
 
-async function git(signal: AbortSignal, dir: string, args: readonly string[], input?: Uint8Array) {
+async function git(signal: AbortSignal, dir: string, args: readonly string[]) {
   const work = run("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", dir, ...args], {
     env: dir === root ? env : { ...env, GIT_OBJECT_DIRECTORY: store },
     signal,
@@ -75,57 +75,59 @@ async function git(signal: AbortSignal, dir: string, args: readonly string[], in
     maxBuffer,
     encoding: "buffer",
   });
-  work.child.stdin?.on("error", () => undefined).end(input);
+  work.child.stdin?.on("error", () => undefined).end();
   return (await work).stdout;
 }
 
 const files = async (signal: AbortSignal, dir: string, ...args: string[]) =>
   (await git(signal, dir, [...args, "--name-only", "-z"])).toString().split("\0").filter(Boolean);
 
-async function patches(signal: AbortSignal, dir: string, ids: readonly string[], file?: string) {
-  const flags = ["-p", "-U3", "--full-index", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"];
-  const only = file === undefined ? [] : ["--", `:(literal)${file}`];
-  const input = Buffer.from(ids.map((id) => `${id}\n`).join(""));
-  const diff = await git(signal, dir, ["diff-tree", "--stdin", ...flags, ...only], input);
-  const found = await git(signal, dir, ["patch-id", "--verbatim"], diff);
-  return new Map(
-    found
-      .toString()
-      .trim()
-      .split("\n")
-      .map((row) => row.split(" ").toReversed() as [string, string]),
-  );
+async function diff(signal: AbortSignal, dir: string, id: string, context: 0 | 3) {
+  const flags = ["-p", `-U${context}`, "--full-index", "--no-prefix", "--no-ext-diff", "--no-textconv", "--no-renames"];
+  const text = (await git(signal, dir, ["diff-tree", "--no-commit-id", "--no-color", ...flags, id])).toString("latin1");
+  const found = new Map<string, string>();
+  for (const part of `\n${text.replace(/\n$/u, "")}`.split("\ndiff --git ").slice(1)) {
+    const [pair, ...rows] = part.split("\n");
+    const file = pair.slice(0, (pair.length - 1) / 2);
+    const kept = rows
+      .filter((row, at) => !(row.startsWith("index ") && rows[at + 1]?.startsWith("--- ")))
+      .filter((row) => !context || !row.startsWith("@@ "))
+      .map((row) => row.replace(/^@@ -\S+ \+\S+ @@/u, "@@"));
+    found.set(file, [found.get(file), ...kept].join("\n"));
+  }
+  return found;
 }
 
 async function commits(signal: AbortSignal, dir: string, range: string) {
   const format = "--format=%H%x00%an%x00%ae%x00%ad%x00%B%x00";
   const flags = ["--reverse", "--topo-order", "--no-commit-header", "--date=raw", format];
   const fields = (await git(signal, dir, ["rev-list", ...flags, range])).toString("latin1").split("\0");
-  const found = Array.from({ length: Math.floor(fields.length / 5) }, (_, index) => {
+  return Array.from({ length: Math.floor(fields.length / 5) }, (_, index) => {
     const [id, ...words] = fields.slice(index * 5, index * 5 + 5);
     return { id: id.trim(), words: words.join("\0") };
   });
-  const ids = found.map(({ id }) => id);
-  const prints = await patches(signal, dir, ids);
-  return found.map(({ id, words }) => ({ id, words, patch: prints.get(id) }));
 }
 
 async function compare(signal: AbortSignal, dir: string, approved: string, replayed: string) {
   const [before, after] = await Promise.all([commits(signal, dir, approved), commits(signal, dir, replayed)]);
   if (before.length !== after.length)
     throw new Error(`${before.length} commits were approved, but ${after.length} would land.`);
-  for (const [index, { id, words, patch }] of before.entries()) {
+  const nearby = new Set<string>();
+  for (const [index, { id, words }] of before.entries()) {
     const next = after[index];
     if (words !== next.words) throw new Error(`${short(id)} would land with a different message or author.`);
-    if (patch && patch === next.patch) continue;
-    const touched = await files(signal, dir, "diff-tree", "-r", "--no-commit-id", "--no-renames", id);
-    const changed: string[] = [];
-    for (const file of touched) {
-      const pair = await patches(signal, dir, [id, next.id], file);
-      if (pair.get(id) !== pair.get(next.id)) changed.push(file);
-    }
-    throw new Error(`${short(id)} would land as a different patch on today's master, in ${names(changed)}.`);
+    const differ = async (context: 0 | 3) => {
+      const [was, now] = await Promise.all([id, next.id].map((commit) => diff(signal, dir, commit, context)));
+      return [...new Set([...was.keys(), ...now.keys()])].filter((file) => was.get(file) !== now.get(file));
+    };
+    const around = await differ(3);
+    if (!around.length) continue;
+    const lines = new Set(await differ(0));
+    const changed = around.filter((file) => lines.has(file));
+    if (changed.length) throw new Error(`${short(id)} would land differently on today's master, in ${names(changed)}.`);
+    for (const file of around) nearby.add(file);
   }
+  if (nearby.size) return `The lines are the same, but the text around them changed in ${[...nearby].join(", ")}.`;
 }
 
 async function stuck(signal: AbortSignal, dir: string, error: Failure) {
@@ -219,8 +221,9 @@ const replay = ({ base, tip }: Candidate, onto: string) =>
           throw new Error(await stuck(signal, dir, error), { cause: error });
         });
         const next = (await git(signal, dir, ["rev-parse", "HEAD"])).toString().trim();
-        await compare(signal, dir, `${base}..${tip}`, `${onto}..${next}`);
-        return { next, remark: await check(signal, dir) };
+        const nearby = await compare(signal, dir, `${base}..${tip}`, `${onto}..${next}`);
+        const retried = await check(signal, dir);
+        return { next, remark: [nearby, retried].filter(Boolean).join(" ") };
       }),
     (dir) =>
       attempt(() => rm(dir, { recursive: true, force: true, maxRetries: 3 })).pipe(
