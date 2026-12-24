@@ -3,7 +3,7 @@ import { Effect, Option, Schedule } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { prepare } from "../guard/push.ts";
 import { preflight, stale } from "../guard/release.ts";
-import type { Item } from "./item.ts";
+import { type Item, oversized } from "./item.ts";
 import { candidate, pushBrief, type Effect as Action, type Input } from "./offer.ts";
 import type { Entry } from "./pending.ts";
 import { found, prepare as preview } from "./post.ts";
@@ -15,10 +15,11 @@ export type Offered = Omit<Row, "state" | "go">;
 async function offered(effect: Action, index: number, signal: AbortSignal): Promise<Offered> {
   const id = `i${index + 1}`;
   if (effect.type === "post") {
-    const { account, target, body } = await preview(effect);
-    const twin = effect.operation.endsWith(".edit") ? undefined : await found(effect, account);
+    const { account, revision, target, body } = await preview(effect);
+    const sent = { account, ...(revision && { revision }) };
+    const twin = effect.operation.endsWith(".edit") ? undefined : await found(effect, sent);
     if (twin) throw new Error(`${id} is already posted: ${twin}`);
-    return { item: { id, kind: "post", target, body, ask: true }, effect, account };
+    return { item: { id, kind: "post", target, body, ask: true }, effect, ...sent };
   }
   const { type: kind, target, body } = effect;
   if (kind === "deploy") return { item: { id, kind, target, body, ask: false }, effect };
@@ -37,6 +38,8 @@ export const check = Effect.fn("publish.check")(function* (input: Input, workspa
     try: (signal) => Promise.all(input.effects.map((effect, index) => offered(effect, index, signal))),
     catch: (error) => new Tool.Error({ message: `Not offered: ${(error as Error).message}` }),
   });
+  const large = oversized(rows.map(({ item }) => item));
+  if (large) return yield* new Tool.Error({ message: `Not offered: ${large}` });
   const targets = rows.flatMap(({ push }) => push?.target ?? []);
   if (new Set(targets).size < targets.length)
     return yield* new Tool.Error({ message: "Not offered: two effects push to the same branch of one remote." });

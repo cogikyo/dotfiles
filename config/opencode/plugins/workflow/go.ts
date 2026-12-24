@@ -20,6 +20,8 @@ export function flip(form: Form, id: string) {
   );
 }
 
+export const forget = (id: string) => setPicks(id, undefined!);
+
 const composed = new WeakMap<Form, { readonly shown: Form; readonly start: string }>();
 
 function compose(form: Form) {

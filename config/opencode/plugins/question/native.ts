@@ -1,6 +1,6 @@
 import type { Plugin } from "@opencode/plugin/tui";
 import { createSignal, getListener, type Signal } from "solid-js";
-import { begin, card } from "../workflow/go.ts";
+import { begin, card, forget } from "../workflow/go.ts";
 
 type Context = Plugin.Context;
 type Host = Context["data"]["session"]["form"];
@@ -267,8 +267,12 @@ export function native(context: Context, promptDelay: (context: Context, id: str
     context.data.on("form.created", ({ data: { form }, location }) => {
       if (!location && form.metadata?.kind === "workflow" && form.sessionID !== "global") sync(context, form.sessionID);
     }),
-    context.data.on("form.cancelled", (e) => show(e.data.id)),
-    context.data.on("form.replied", (e) => show(e.data.id)),
+    ...(["form.cancelled", "form.replied"] as const).map((event) =>
+      context.data.on(event, ({ data: { id } }) => {
+        show(id);
+        forget(id);
+      }),
+    ),
     context.data.on("session.inbox.enqueued", supersede),
     context.data.on("session.execution.started", supersede),
   ];

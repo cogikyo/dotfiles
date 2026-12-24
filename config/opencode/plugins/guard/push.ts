@@ -55,6 +55,7 @@ export async function locate({ repo, remote, branch }: Pick<Push, "repo" | "remo
   const ref = `refs/heads/${branch}`;
   const urls = (await read(signal, dir, "remote", "get-url", "--push", "--all", remote)).split("\n");
   if (urls.length !== 1) throw new Error(`${remote} pushes to ${urls.length} places. Name a remote with one push URL.`);
+  if (urls[0].startsWith("-")) throw new Error(`${remote} pushes to ${urls[0]}, which Git would read as an option.`);
   return { target: `${common} ${remote} ${branch}`, dir, remote, endpoint: urls[0], ref };
 }
 
@@ -76,7 +77,7 @@ export async function prepare({ commit, force, ...named }: Push, signal: AbortSi
 }
 
 async function tip({ dir, endpoint, ref }: Prepared) {
-  const { stdout } = await run("git", ["-C", dir, "ls-remote", endpoint, ref], { env, timeout: 60_000 });
+  const { stdout } = await run("git", ["-C", dir, "ls-remote", "--", endpoint, ref], { env, timeout: 60_000 });
   return stdout.split("\t")[0].trim();
 }
 
@@ -87,10 +88,28 @@ export async function landed(push: Prepared): Promise<Result | undefined> {
   if (now === push.commit) return { state: "done", note: `${push.ref} is at ${push.commit}` };
 }
 
+const aimed = ({ remote, endpoint }: Prepared) => [
+  "-c",
+  `remote.${remote}.pushurl=`,
+  "-c",
+  `remote.${remote}.pushurl=${endpoint}`,
+];
+
+async function moved(push: Prepared) {
+  const { dir, remote, endpoint } = push;
+  const find = ["remote", "get-url", "--push", "--all", remote];
+  const signal = AbortSignal.timeout(9000);
+  const found = await Promise.all([read(signal, dir, ...find), read(signal, dir, ...aimed(push), ...find)]);
+  return found.some((address) => address !== endpoint);
+}
+
 export async function send(push: Prepared): Promise<Result> {
-  const { dir, remote, ref, commit, old } = push;
+  const { dir, remote, endpoint, ref, commit, old } = push;
+  if (await moved(push).catch(() => true))
+    return { state: "failed", note: `Not pushed. ${remote} no longer pushes to ${endpoint}.` };
   const force = old ? [`--force-with-lease=${ref}:${old}`] : [];
-  const args = ["-C", dir, "push", "--no-follow-tags", "--recurse-submodules=no", ...force, remote, `${commit}:${ref}`];
+  const flags = ["--no-follow-tags", "--recurse-submodules=no", ...force];
+  const args = ["-C", dir, ...aimed(push), "push", ...flags, "--", remote, `${commit}:${ref}`];
   const reason = await run("git", args, { env, timeout: patience, maxBuffer: 16 * 1024 * 1024 }).then(
     () => undefined,
     ({ killed, stderr, message }: ExecFileException & { stderr?: string }) =>
@@ -100,5 +119,5 @@ export async function send(push: Prepared): Promise<Result> {
   if (seen) return seen;
   return reason
     ? { state: "failed", note: reason }
-    : { state: "unknown", note: `Git reported success, but ${ref} on ${push.endpoint} is not at ${commit}.` };
+    : { state: "unknown", note: `Git reported success, but ${ref} on ${endpoint} is not at ${commit}.` };
 }

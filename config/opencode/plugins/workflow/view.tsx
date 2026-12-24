@@ -13,6 +13,7 @@ import { NativeActions } from "../question/return.tsx";
 import { Action } from "../question/sidebar.tsx";
 import { framed } from "../statusline/prompt.ts";
 import { card, closed, proposal } from "./card.ts";
+import { Exact } from "../publish/exact.tsx";
 import { flip, going, listed } from "./go.ts";
 import { INTERRUPTED_NOTICE } from "./offer.ts";
 import { Proposal } from "./rpc.ts";
@@ -171,9 +172,7 @@ function Switches(props: { context: Context; sessionID: string }) {
                     run={() => flip(shown, item.id)}
                   />
                   <Show when={item.kind === "post" && goable(item)}>
-                    <text paddingLeft={8} fg={context.theme.text.base}>
-                      {item.body}
-                    </text>
+                    <Exact context={context} text={item.body} fg={context.theme.text.base} indent={8} />
                   </Show>
                 </>
               )}

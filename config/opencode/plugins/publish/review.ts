@@ -8,9 +8,9 @@ import { unchanged } from "./check.ts";
 import { standing, valid } from "./history.ts";
 import { drift } from "./landing.ts";
 import { interrupted } from "./ledger.ts";
-import { decide, type Decision, form } from "./offer.ts";
+import { decide, form } from "./offer.ts";
 import { current, type Entry, invalidate, offers, release, type Run } from "./pending.ts";
-import { changes } from "./set.ts";
+import { approved, kinds } from "./set.ts";
 import { tell } from "./tell.ts";
 
 const causes = {
@@ -77,56 +77,39 @@ const settle = Effect.fn("publish.settle")(function* (run: Run, entry: Entry, in
   const decisions = decide(offer, response);
   if (decisions) yield* records.observed(entry, decisions);
   if (ineligible(yield* ctx.session.get({ sessionID })) || !standing(entry)) return invalidate(entry, "session");
-  const metadata = { source: "publish", formID: info.id, callID };
   entry.sending = true;
-  const kinds = decisions?.map(({ kind }) => kind);
-  if (decisions?.some(({ kind }) => kind === "approved")) {
+  if (decisions) {
     const ship = ships.create(
       { root: sessionID, callID, form: info.id, ...(entry.chat?.settled && { said: entry.chat.messageID }) },
       entry.rows,
       decisions,
     );
-    yield* ships.save(ship).pipe(
+    const drive = ships.drive(sessionID);
+    yield* run.retire(sessionID, offer.items).pipe(
+      Effect.andThen(ships.save(ship)),
       Effect.andThen(() => {
         entry.delivered = true;
-        return records.delivered(entry, decisions);
+        return records.decided(sessionID, callID, kinds(ship));
       }),
-      Effect.andThen(ships.drive(sessionID).pipe(Effect.forkIn(run.scope))),
+      Effect.andThen(approved(ship) ? drive.pipe(Effect.forkIn(run.scope)) : drive),
       Effect.uninterruptible,
     );
     return;
   }
-  const request = decisions?.find((item): item is Extract<Decision, { kind: "changes" }> => item.kind === "changes");
-  const notice = !decisions
-    ? {
-        state: "rejected",
-        description: "Publish not approved: unreadable answer",
-        text: "Publish not approved: the answer didn't match this offer. Nothing ran. Offer again only if the user still wants it.",
-      }
-    : request
-      ? {
-          state: "answered",
-          description: "Publish: changes requested",
-          text: changes(info.id, offer.items, request.request),
-        }
-      : {
-          state: "answered",
-          description: "Publish: not now",
-          text: `The user chose Not now on Publish form ${info.id}. Nothing ran. Don't offer it again unless the user returns to it.`,
-        };
-  const { state, ...shown } = notice;
   yield* ctx.session
     .synthetic({
       sessionID,
-      ...shown,
-      resume: !!request,
-      metadata: { ...metadata, state, ...(kinds && { decisions: kinds }) },
+      description: "Publish not approved: unreadable answer",
+      text: "Publish not approved: the answer didn't match this offer. Nothing ran. Offer again only if the user still wants it.",
+      resume: false,
+      metadata: { source: "publish", formID: info.id, callID, state: "rejected" },
     })
     .pipe(
-      Effect.andThen(() => {
-        entry.delivered = true;
-        return decisions ? records.delivered(entry, decisions) : Effect.void;
-      }),
+      Effect.tap(() =>
+        Effect.sync(() => {
+          entry.delivered = true;
+        }),
+      ),
       Effect.uninterruptible,
     );
 });

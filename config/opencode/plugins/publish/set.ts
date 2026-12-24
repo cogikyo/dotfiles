@@ -1,14 +1,17 @@
 import type { Plugin } from "@opencode/plugin/effect";
 import { Session } from "@opencode/schema/session";
-import { Cause, Effect, Option, Schema, Semaphore } from "effect";
+import { SessionMessage } from "@opencode/schema/session-message";
+import { Cause, Effect, Option, Schedule, Schema, Semaphore } from "effect";
 import { ineligible } from "../done/state.ts";
 import { landed, send as push } from "../guard/push.ts";
 import { candidates, inspect, land } from "../guard/release.ts";
+import { alert, arrived } from "../question/arrived.ts";
 import { Item } from "./item.ts";
 import { candidate, Effect as Action, headers, name, type Decision, type Report } from "./offer.ts";
 import { confirm, fresh, send as post } from "./post.ts";
 import { type Progress, Stage } from "./rpc.ts";
 import { foreign, Owner, self } from "./owner.ts";
+import { scan } from "./scan.ts";
 
 export const Pushed = Schema.Struct({
   target: Schema.String,
@@ -25,6 +28,7 @@ export const Row = Schema.Struct({
   effect: Action,
   push: Schema.optionalKey(Pushed),
   account: Schema.optionalKey(Schema.String),
+  revision: Schema.optionalKey(Schema.String),
   go: Schema.optionalKey(Schema.String),
   state: Stage,
   reported: Schema.optionalKey(Schema.Boolean),
@@ -32,15 +36,23 @@ export const Row = Schema.Struct({
 });
 export type Row = typeof Row.Type;
 
+const Notice = Schema.Struct({
+  id: SessionMessage.ID,
+  item: Schema.optionalKey(Schema.String),
+  delivered: Schema.Boolean,
+});
+type Notice = typeof Notice.Type;
+
 export const Ship = Schema.Struct({
   root: Session.ID,
   form: Schema.optionalKey(Schema.String),
   callID: Schema.String,
   said: Schema.optionalKey(Schema.String),
-  told: Schema.Boolean,
+  request: Schema.optionalKey(Schema.String),
   at: Schema.Int,
   ended: Schema.optionalKey(Schema.Int),
   rows: Schema.Array(Row),
+  notices: Schema.Array(Notice),
   owner: Owner,
 });
 export type Ship = typeof Ship.Type;
@@ -61,22 +73,36 @@ const RUNNING = Symbol.for("opencode.publish.sets");
 const LOCKS = Symbol.for("opencode.publish.locks");
 const host = globalThis as typeof globalThis & {
   [RUNNING]?: Map<string, string>;
-  [LOCKS]?: Map<string, Semaphore.Semaphore>;
+  [LOCKS]?: Map<string, Lock>;
 };
+type Lock = { readonly turn: Semaphore.Semaphore; users: number };
 const running: Map<string, string> = (host[RUNNING] ??= new Map());
-const locks: Map<string, Semaphore.Semaphore> = (host[LOCKS] ??= new Map());
+const locks: Map<string, Lock> = (host[LOCKS] ??= new Map());
 const alone =
   (root: string) =>
-  <A, E, R>(work: Effect.Effect<A, E, R>) => {
-    const lock = locks.get(root) ?? Semaphore.makeUnsafe(1);
-    locks.set(root, lock);
-    return lock.withPermit(work);
-  };
+  <A, E, R>(work: Effect.Effect<A, E, R>) =>
+    Effect.suspend(() => {
+      const lock = locks.get(root) ?? { turn: Semaphore.makeUnsafe(1), users: 0 };
+      locks.set(root, lock);
+      lock.users++;
+      return lock.turn.withPermit(work).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (--lock.users === 0) locks.delete(root);
+          }),
+        ),
+      );
+    });
 export const shipping = (root: string, callID?: string) =>
   callID === undefined ? running.has(root) : running.get(root) === callID;
 
 const decode = Schema.decodeUnknownOption(Ship, { onExcessProperty: "error" });
 const local = ({ effect }: Row) => candidate({ effects: [effect] });
+const handed = (row: Row) => row.item.kind === "deploy" && !local(row);
+const settled = ({ ended, notices }: Ship) => !!ended && notices.every(({ delivered }) => delivered);
+export const approved = ({ rows }: Ship) => rows.some(({ state }) => state !== "held");
+export const kinds = ({ rows, request }: Ship): Decision["kind"][] =>
+  rows.map(({ state }, index) => (state !== "held" ? "approved" : request && !index ? "changes" : "hold"));
 const stops = ({ state }: Row) => state === "failed" || state === "unknown";
 const words = {
   held: "held back",
@@ -138,13 +164,20 @@ function body(ship: Ship, next?: Row) {
   return [by, ...lines, ...last].join("\n");
 }
 
-export function changes(form: string, items: readonly Item[], request: string) {
-  return [
+function declined({ form, rows, request }: Ship) {
+  if (!request)
+    return {
+      description: "Publish: not now",
+      text: `The user chose Not now on Publish form ${form}. Nothing ran. Don't offer it again unless the user returns to it.`,
+      resume: false,
+    };
+  const text = [
     `The user asked for changes on Publish form ${form}. Nothing was approved and nothing ran.`,
-    ...items.map(({ id, kind, target }) => `${id}. ${headers[kind]} ${JSON.stringify(target)}`),
+    ...rows.map(({ item: { id, kind, target } }) => `${id}. ${headers[kind]} ${JSON.stringify(target)}`),
     `Request: ${JSON.stringify(request)}`,
     "Apply it, then call publish again with the whole set for a fresh approval.",
   ].join("\n");
+  return { description: "Publish: changes requested", text };
 }
 
 export function ships(ctx: Plugin.Context, hooks: Hooks) {
@@ -155,7 +188,7 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     storage.set(prefix + ship.root, structuredClone({ ...ship, owner: self(), at: Date.now() })).pipe(
       Effect.tap(() =>
         Effect.sync(() => {
-          if (ship.ended) running.delete(ship.root);
+          if (settled(ship)) running.delete(ship.root);
           else running.set(ship.root, ship.callID);
         }),
       ),
@@ -166,28 +199,56 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     rows: ship.rows.map((row, index) => (index === at ? { ...row, ...result } : row)),
   });
 
-  const tell = (ship: Ship, next?: Row) =>
-    session.synthetic({
-      sessionID: ship.root,
-      description: summary(ship),
-      text: body(ship, next),
+  const owe = (ship: Ship, item?: string): Ship => ({
+    ...ship,
+    notices: [...ship.notices, { id: SessionMessage.ID.create(), ...(item && { item }), delivered: false }],
+  });
+
+  const note = (ship: Ship, { id, item }: Notice) => {
+    const { root, form, said: message, rows, notices } = ship;
+    const { items, ...call } = progress(ship);
+    const next = rows.find((row) => row.item.id === item);
+    return {
+      id,
+      sessionID: root,
+      ...(approved(ship) ? { description: summary(ship), text: body(ship, next) } : declined(ship)),
       metadata: {
         source: "publish",
-        state: ship.told || !ship.form ? "result" : "answered",
-        ...progress(ship),
-        ...(ship.said && { said: ship.said }),
-        decisions: ship.rows.map(({ state }) => (state === "held" ? "hold" : "approved")),
+        state: form && notices[0].id === id ? "answered" : "result",
+        ...call,
+        ...(approved(ship) && { items }),
+        ...(message && { said: message }),
+        decisions: kinds(ship),
       },
-    });
+    };
+  };
+
+  const deliver = Effect.fn("publish.deliver")(function* (ship: Ship) {
+    let told = ship;
+    for (const notice of ship.notices.filter(({ delivered }) => !delivered)) {
+      const message = note(told, notice);
+      const here = yield* arrived(session.synthetic(message)).pipe(
+        Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") }),
+      );
+      if (!here && approved(told))
+        yield* Effect.tryPromise(() =>
+          alert("Publish result not delivered", `${message.description}. Its session is closed or deleted.`),
+        );
+      told = {
+        ...told,
+        notices: told.notices.map((item) => (item.id === notice.id ? { ...item, delivered: true } : item)),
+      };
+      yield* save(told);
+    }
+    return told;
+  });
 
   const end = Effect.fn("publish.end")(function* (ship: Ship) {
     const rows = ship.rows.map((row) => (row.state === "waiting" ? { ...row, state: "unreached" as const } : row));
-    const ended = { ...ship, rows, ended: Date.now() };
+    const ended = owe({ ...ship, rows, ended: Date.now() });
     if (ended.rows.some(local)) candidates.delete(ship.root);
     yield* save(ended);
-    yield* tell(ended).pipe(
-      Effect.catchCause((cause) => Effect.logError("publish: set result not delivered", { root: ship.root, cause })),
-    );
+    yield* deliver(ended);
   });
 
   const perform = (ship: Ship, at: number): Effect.Effect<Result> => {
@@ -206,11 +267,6 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     );
   };
 
-  const release = Effect.fn("publish.release")(function* (ship: Ship, row: Row) {
-    yield* tell(ship, row);
-    yield* save({ ...ship, told: true });
-  });
-
   const step = Effect.fn("publish.step")(function* (ship: Ship, at: number) {
     const row = ship.rows[at];
     const open = yield* session.get({ sessionID: ship.root }).pipe(Effect.option);
@@ -223,9 +279,10 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
       yield* end(put(ship, at, { state: "unreached", note: refused }));
       return;
     }
-    const started = put(ship, at, { state: "started" });
+    const under = put(ship, at, { state: "started" });
+    const started = handed(row) ? owe(under, row.item.id) : under;
     yield* save(started);
-    if (row.item.kind === "deploy" && !local(row)) return yield* release(started, row);
+    if (handed(row)) return void (yield* deliver(started));
     if (local(row)) yield* hooks.landing(ship, at, "landing");
     const next = put(started, at, yield* perform(started, at));
     yield* save(next);
@@ -234,10 +291,11 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
 
   const advance = (ship: Ship): Effect.Effect<void, unknown> =>
     Effect.gen(function* () {
-      if (ship.ended || ship.rows.some(({ state }) => state === "started")) return;
-      const at = ship.rows.findIndex(({ state }) => state === "waiting");
-      if (at < 0 || ship.rows.some(stops)) return yield* end(ship);
-      const next = yield* step(ship, at);
+      const told = yield* deliver(ship);
+      if (told.ended || told.rows.some(({ state }) => state === "started")) return;
+      const at = told.rows.findIndex(({ state }) => state === "waiting");
+      if (at < 0 || told.rows.some(stops)) return yield* end(told);
+      const next = yield* step(told, at);
       if (next) yield* advance(next);
     });
 
@@ -266,8 +324,8 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
       return seen ?? { state: "unknown" as const, note: "The server restarted while it was pushing." };
     }
     if (row.effect.type === "post" && row.account) {
-      const { effect, account } = row;
-      return yield* Effect.promise(() => confirm(effect, account));
+      const { effect, account, revision } = row;
+      return yield* Effect.promise(() => confirm(effect, { account, revision }));
     }
     const refs = yield* inspect(local(row)!);
     return refs === "tip"
@@ -278,22 +336,19 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
   const resume = (root: string) =>
     Effect.gen(function* () {
       const ship = yield* read(root);
-      if (!ship || ship.ended || foreign(ship.owner)) return;
-      running.set(root, ship.callID);
+      if (!ship || settled(ship) || foreign(ship.owner)) return;
       const held = ship.rows.find(local);
-      if (held) candidates.set(root, local(held)!);
-      const at = ship.rows.findIndex(({ state }) => state === "started");
+      if (held && !ship.ended) candidates.set(root, local(held)!);
+      const at = ship.rows.findIndex((row) => row.state === "started" && !handed(row));
       if (at < 0) return yield* advance(ship);
-      const row = ship.rows[at];
-      if (row.item.kind === "deploy" && !local(row)) return ship.told ? undefined : yield* release(ship, row);
-      const next = put(ship, at, yield* check(row));
+      const next = put(ship, at, yield* check(ship.rows[at]));
       yield* save(next);
       yield* advance(next);
     }).pipe(alone(root), logged(root));
 
   const report = Effect.fn("publish.report")(function* (root: string, { item, outcome, note }: Report) {
     const ship = yield* read(root);
-    const at = ship && !ship.ended ? ship.rows.findIndex((row) => row.item.id === item && row.state === "started") : -1;
+    const at = ship?.rows.findIndex((row) => row.item.id === item && row.state === "started" && handed(row)) ?? -1;
     if (!ship || at < 0) return false;
     yield* save(put(ship, at, { state: outcome, note, reported: true }));
     return true;
@@ -305,21 +360,42 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     decisions?: readonly Decision[],
   ): Ship => ({
     ...base,
+    ...decisions?.flatMap((item) => (item.kind === "changes" ? { request: item.request } : []))[0],
     owner: self(),
     at: Date.now(),
-    told: false,
+    notices: [],
     rows: rows.map((row, index) => ({
       ...row,
       state: row.go || decisions?.[index].kind === "approved" ? "waiting" : "held",
     })),
   });
 
-  const list = Effect.fn("publish.sets")(function* () {
-    const page = yield* storage.scan({ prefix, limit: 1000 });
-    return page.entries.flatMap(({ key, value }) => {
-      const ship = Option.getOrUndefined(decode(value));
-      return ship && !ship.ended ? [ship] : [];
-    });
+  const list = () =>
+    scan(storage, prefix).pipe(
+      Effect.map((entries) =>
+        entries.flatMap(({ value }) => {
+          const ship = Option.getOrUndefined(decode(value));
+          return ship && !settled(ship) ? [ship] : [];
+        }),
+      ),
+    );
+
+  const adopt = () =>
+    list().pipe(
+      Effect.tap((all) =>
+        Effect.sync(() => {
+          for (const { root, callID, owner } of all) if (!foreign(owner)) running.set(root, callID);
+        }),
+      ),
+    );
+
+  const busy = Effect.fn("publish.busy")(function* (root: string) {
+    const last = yield* read(root);
+    if (!last?.ended) return !!last;
+    if (settled(last)) return false;
+    yield* drive(root);
+    const now = yield* read(root);
+    return !!now && !settled(now);
   });
 
   return {
@@ -330,7 +406,10 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     report: (root: string, given: Report) => report(root, given).pipe(alone(root)),
     create,
     list,
-    remove: (root: string) => storage.remove(prefix + root),
+    adopt,
+    busy,
+    remove: (root: string) =>
+      storage.remove(prefix + root).pipe(Effect.tap(() => Effect.sync(() => running.delete(root)))),
   };
 }
 export type Ships = ReturnType<typeof ships>;

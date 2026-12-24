@@ -4,6 +4,7 @@ import { opened } from "../mail/store.ts";
 import { Input } from "./offer.ts";
 import { foreign, Owner, self } from "./owner.ts";
 import type { Entry } from "./pending.ts";
+import { scan } from "./scan.ts";
 import { Row } from "./set.ts";
 
 const prefix = "offer2/";
@@ -72,15 +73,7 @@ export function saves({ storage }: Pick<Plugin.Context, "storage">) {
 
   const remove = (sessionID: string) => storage.remove(prefix + sessionID);
 
-  const list = Effect.fn("publish.saved")(function* () {
-    const found: string[] = [];
-    let after: string | undefined;
-    do {
-      const page = yield* storage.scan({ prefix, after, limit: 1000 });
-      found.push(...page.entries.map(({ key }) => key.slice(prefix.length)));
-      after = page.next;
-    } while (after);
-    return found;
-  });
+  const list = () =>
+    scan(storage, prefix).pipe(Effect.map((entries) => entries.map(({ key }) => key.slice(prefix.length))));
   return { write, read, remove, list };
 }

@@ -16,21 +16,27 @@ type Said = {
   readonly messageID: string;
   readonly prompt: Prompt;
   readonly metadata?: Record<string, unknown>;
+  readonly delivery: string;
 };
 
 const mark = (entry: Entry, form: string) => digest(bound(entry, form));
 
-function fits({ form, confirmed, rows, ...rest }: Entry, { messageID, prompt, metadata = {} }: Said) {
+function fits(entry: Entry, { messageID, prompt, delivery, metadata = {} }: Said) {
   const { origin, ...others } = metadata;
+  const { form, confirmed, rows } = entry;
+  if (delivery !== "steer") return false;
   if (!form || !confirmed || rows.length !== 1 || rows[0].item.kind !== "post") return false;
   if (prompt.files?.length || prompt.agents?.length || prompt.skills?.length) return false;
   if (!humanUser(messageID, origin === "lab" ? others : metadata)) return false;
-  return isDeepStrictEqual(metadata.post, { form: form.id, digest: mark({ form, confirmed, rows, ...rest }, form.id) });
+  return isDeepStrictEqual(metadata.post, { form: form.id, digest: mark(entry, form.id) });
 }
 
 export function heard(run: Run, said: Said) {
   const entry = offers.get(said.sessionID);
-  if (!entry || !run.owned.has(entry) || !send(said.prompt.text)) return Effect.void;
+  if (!entry && said.metadata?.post !== undefined)
+    return Effect.die(new Error("Nothing was sent. That post is no longer open."));
+  if (!entry) return Effect.void;
+  if (!run.owned.has(entry) || !send(said.prompt.text)) return Effect.void;
   if (!fits(entry, said))
     return Effect.die(new Error("Nothing was approved. Chat can only approve one post you can see, so use the card."));
   entry.chat = { messageID: said.messageID };

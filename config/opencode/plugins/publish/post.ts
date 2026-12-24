@@ -136,9 +136,14 @@ const verdicts = {
   request_changes: ["REQUEST_CHANGES", "REQUEST_CHANGES"],
   comment: ["COMMENT", "COMMENT"],
 } as const;
+const reviewed = {
+  approve: ["APPROVED"],
+  request_changes: ["CHANGES_REQUESTED", "REQUEST_CHANGES"],
+  comment: ["COMMENTED", "COMMENT"],
+} as const satisfies Record<keyof typeof verdicts, readonly string[]>;
 
-export type Prepared = {
-  readonly account: string;
+export type Sent = { readonly account: string; readonly revision?: string };
+export type Prepared = Sent & {
   readonly target: string;
   readonly body: string;
   readonly request: Request;
@@ -235,6 +240,7 @@ export async function prepare(post: Post): Promise<Prepared> {
   const flags = operation === "pr.create" || operation === "release.create";
   return {
     account,
+    ...(revision && { revision }),
     target: `${forge}/${repo}${number === undefined ? "" : `#${number}`} ${operation}`,
     body: text(post, [
       ["As", account],
@@ -257,8 +263,13 @@ export async function prepare(post: Post): Promise<Prepared> {
 
 const same = (a: unknown, b: string) => typeof a === "string" && a.replaceAll("\r\n", "\n").trim() === b.trim();
 
-function wrote(post: Post, account: string, value: any) {
-  const { title, body, tag, state } = post;
+function from({ repo, head }: Post, source: any) {
+  const [owner, ref] = head!.includes(":") ? head!.split(":") : [repo.split("/")[0], head];
+  return source?.ref === ref && String(source.repo?.owner?.login).toLowerCase() === owner.toLowerCase();
+}
+
+function wrote(post: Post, { account, revision }: Sent, value: any) {
+  const { title, body, base, tag, state, verdict } = post;
   const author = value?.user?.login ?? value?.author?.login;
   return (
     !!value?.id &&
@@ -266,6 +277,9 @@ function wrote(post: Post, account: string, value: any) {
     (body === undefined || same(value.body, body)) &&
     (title === undefined || same(value.title ?? value.name, title)) &&
     (tag === undefined || value.tag_name === tag) &&
+    (base === undefined || (value.base?.ref === base && from(post, value.head))) &&
+    (verdict === undefined ||
+      (value.commit_id === revision && reviewed[verdict].some((state) => state === value.state))) &&
     (state === undefined || value.state === state)
   );
 }
@@ -291,9 +305,9 @@ function listing({ operation, repo, number, forge }: Post, account: string) {
   }
 }
 
-export async function found(post: Post, account: string): Promise<string | undefined> {
-  const rows = [await read(post, listing(post, account))].flat();
-  const match = rows.find((row) => wrote(post, account, row));
+export async function found(post: Post, sent: Sent): Promise<string | undefined> {
+  const rows = [await read(post, listing(post, sent.account))].flat();
+  const match = rows.find((row) => wrote(post, sent, row));
   return match && String(match.html_url ?? `#${match.number ?? match.id}`);
 }
 
@@ -301,8 +315,8 @@ export type Outcome =
   | { readonly state: "done"; readonly note: string }
   | { readonly state: "failed" | "unknown"; readonly note: string };
 
-export async function confirm(post: Post, account: string): Promise<Outcome> {
-  const url = await found(post, account).catch(() => undefined);
+export async function confirm(post: Post, sent: Sent): Promise<Outcome> {
+  const url = await found(post, sent).catch(() => undefined);
   if (url) return { state: "done", note: url };
   return { state: "unknown", note: `It may be on ${post.forge}. Check there before offering it again.` };
 }
@@ -316,11 +330,11 @@ export async function fresh(post: Post, approved: Pick<Prepared, "target" | "bod
   return { now };
 }
 
-export async function send(post: Post, { account, request }: Prepared): Promise<Outcome> {
-  const reply = await call(post, request);
-  if (reply.ok && wrote(post, account, reply.value))
+export async function send(post: Post, prepared: Prepared): Promise<Outcome> {
+  const reply = await call(post, prepared.request);
+  if (reply.ok && wrote(post, prepared, reply.value))
     return { state: "done", note: String(reply.value.html_url ?? `#${reply.value.number ?? reply.value.id}`) };
   if (!reply.ok && (reply.status === 0 || (reply.status !== undefined && reply.status >= 400 && reply.status < 500)))
     return { state: "failed", note: reply.reason };
-  return confirm(post, account);
+  return confirm(post, prepared);
 }

@@ -441,6 +441,7 @@ One call offers a set of 1–8 `effects` in the order they run, and queues one *
   - The target is one nonblank line of at most 200 bytes.
 - **Post** effects name the forge, the object and the exact text, as [Posts](#posts) lists.
 - A body holds at most 16 KiB and an offer 64 KiB, with newlines and tabs as the only control characters.
+  - The limits also cover the resolved targets and the details the server adds to a post, because his phone can't show more.
 
 Invalid input fails instead of being trimmed or clipped, and an `execute.before` hook rejects extra properties before the tool runs.
 
@@ -470,10 +471,11 @@ Hiding the form leaves the whole set pending.
 - Alt+1 to Alt+8 or a click holds an item back.
 - **Request changes** covers the whole card.
 - PgUp, PgDn and the mouse scroll a card that takes more than its share of the screen.
+- Characters he couldn't see show as their code, such as `U+200B`.
 
 ### Running a set
 
-`publish/set.ts` saves the approved set under plugin KV `set/<root>` before anything runs.
+`publish/set.ts` saves the answered set under plugin KV `set/<root>` before anything runs.
 It starts each effect only after the last one is confirmed, and shows approved, running, done, failed and not reached above the composer.
 
 - **Pushes** run from the server, which then reads the branch back from the remote.
@@ -486,6 +488,10 @@ A failure or an unclear outcome stops the set, and nothing after it runs.
 After a restart, the server checks an effect that had started instead of repeating it, and an unclear one stops the set.
 One note then gives each item's outcome and exact target, and its `metadata.decisions` lists `approved`, `hold` or `changes` per item for the [Ask check](#question).
 Every approval works once, so anything held back, failed or not reached needs a new offer.
+
+The set saves each note it owes, with a fixed message ID, before sending it, so a repeat can't arrive twice.
+A note that didn't arrive is sent again when the session next goes idle and after a restart, and the session can't offer another set until it has.
+If the session is closed or deleted, a desktop alert gives him the result instead.
 
 Costello shows the same states on the phone, with each item's note cut to one line of 300 characters.
 While a set runs, the `publish.live` RPC gives its current states, and the `changed` event fires each time one changes.
@@ -508,15 +514,17 @@ If the reply is lost, it looks for the post, and an unclear result counts as spe
 ### Just send it
 
 When the open offer is one post, the message "just send it" approves it, in any case and with an optional final period or exclamation mark.
+It has to be sent now, because a queued message approves nothing.
 The composer adds the form ID and digest the user is looking at as `metadata.post`, and `publish/said.ts` checks both before the message is stored.
 Quotes, attachments, automations and any other text approve nothing.
 If the check fails, the server refuses the message and the card stays.
+It also refuses a message that names a post whose card has closed, so the words never land in the chat.
 The chat reply and the card's buttons settle the same form, so only one of them counts.
 The result note names the message that approved it.
 
 ### Cards after a restart
 
-Before a card can open, the server saves the offer in plugin KV `offer/<sessionID>`.
+Before a card can open, the server saves the offer in plugin KV `offer2/<sessionID>`.
 It removes that record when the offer ends, and never saves an answer or approval in it.
 
 After a restart, crash or `/reload`, an unanswered card comes back once with the same content.
@@ -532,6 +540,8 @@ The server repeats the offer checks, and the card returns only if all of these s
 - The session has no newer input. A notice that the restart cancelled a background job doesn't count.
 
 If the server stops after he answers but before the set is saved, nothing runs and the card comes back unanswered.
+Once the set is saved, the card never comes back.
+An answer from Lab to the card the restart removed gets `invalid`, which means OpenCode never took it.
 
 When a card can't come back, or its base moves while it waits, one note tells the session that it is gone and nothing ran, and wakes it to offer again if still wanted.
 Newer input ends the offer without a note, and so does closing, archiving or parking the session.
@@ -540,6 +550,19 @@ Queued local landings keep their order across a restart.
 [Mail](#mail) and the [Ask check](#question) leave the session alone until its card is back.
 If nothing reopens a saved offer within two minutes, mail goes through and the offer loses its place in the queue; the next restart tries it again.
 An offer that another running server owns is left alone for as long as that server runs.
+
+### Before switching dotfiles versions
+
+> [!IMPORTANT] Finish what's open first
+>
+> Do this before moving to a version with a different Publish, whether newer or older.
+>
+> - Answer every open Publish card. Not now is enough.
+> - Wait until OpenCode has taken every answer sent from Lab.
+> - Let every running set end and its result arrive.
+
+Each version ignores the cards and sets another one saved.
+A card left open doesn't come back, and a running set stops with nothing to say how far it got.
 
 ### Deploy and push bodies
 
@@ -594,8 +617,8 @@ The first Details line of a push names the exact push, and each effect holds one
 
 `sections` in `publish/offer.ts` is the only parser for this shape, and `pushBrief` adds the push as typed `{ repo, remote, branch, commit, force }`.
 The tool's `Call` schema uses it to refuse a wrong body before anything is queued, and the error names what is wrong in the first bad section and shows the shape.
-Stored requests decode with the looser `Input` schema, so older ones stay readable; `deployBrief` reads their first line as the title and the text before `Details:` as a note.
-`pushBrief` returns nothing for an older push, so the terminal shows its text unchanged.
+Stored requests decode with the looser `Input` schema.
+If a stored body doesn't fit the shape, `deployBrief` and `pushBrief` return nothing and the terminal shows its text unchanged.
 
 The terminal shows the type, name, context, target, Steps and Risks, and **Details** opens the push line or any local revision lines.
 
@@ -605,7 +628,8 @@ Before `publish` queues a push, `prepare` in `guard/push.ts` checks its [push li
 If a check fails, the call returns the reason, in Git's own words when Git failed, and no form opens.
 A push can be offered only from a local session, and a set can't list two pushes to the same branch of one remote.
 
-The item's target is the remote's real push URL and the full branch ref, so renaming a remote can't redirect it.
+The item's target is the remote's real push URL and the full branch ref, and a URL that starts with `-` is refused.
+Right before pushing, the server reads the remote again and pushes nothing if it no longer points to that URL.
 The repo path is the real top level of the checkout, or the Git directory when there is no working tree.
 The server pushes only the named commit to that ref, without tags or submodules.
 A force push uses `--force-with-lease` with the commit read when it was offered, so Git rejects it if the remote branch has moved.
@@ -2729,6 +2753,8 @@ A Go needs its step ready, and the same kind and target. A post also needs the s
 Go items only ever go away:
 
 - A change to the plan keeps an item only if it, its step and every step before that are the same.
+  - Their order and any repair loop count too.
+- Answering a Publish card uses up the Go for each item on it, even on Not now.
 - Skipping a step before it turns it back to Ask me, unless that step has an `if:` and isn't a check.
 - Proposing again, ending or stopping the plan cancels them all.
 - A reload or restart keeps unused ones and never restores a used one.

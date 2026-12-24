@@ -9,8 +9,9 @@ const host =
   /\b(?:api|uploads)\.github\.com\b|\bgithub\.com\/graphql\b|\bgit\.(?:linecode\.dev|tdcl\.io)\b|\bgitea\.com\b|\bcodeberg\.org\b|\/api\/v1\/(?:repos|orgs|user|teams)\b|\/api\/v3\/repos\b/iu;
 const writes = /^(?!(?:GET|HEAD|OPTIONS)$)/iu;
 const verb = /["'`](?:POST|PUT|PATCH|DELETE)["'`]|\.(?:post|put|patch|delete)\s*\(|\bmutation\b/iu;
+const breaks = /["'`,\s]+/u;
 const calls =
-  /\b(?:gh|gt|tea|fj|glab)["'`,\s]+(?:api|issues?|prs?|pulls?|comments?|releases?|repos?|gist|mr)["'`,\s]+(?:create|new|comment|edit|close|reopen|merge|review|delete|submit|-X|--method|-f|-F|--input)/iu;
+  /\b(gh|gt|tea|fj|glab|hub)["'`,\s]+(?=(?:api|issues?|prs?|pulls?|comments?|reviews?|releases?|repos?|labels?|milestones?|gist|mr)["'`,\s])([^;|&\n)\]}]*)/giu;
 
 const open = new Set(
   "activity admin-token attestation auth browse cache codespace commit completion config copilot cs doctor gpg-key help notification org-list ruleset run runner schema search secret skill ssh-key status upgrade variable version workflow".split(
@@ -90,7 +91,7 @@ function client(name: string, args: readonly string[]) {
   const { found: inner, rest: tail } = operands(rest, 1);
   const [sub] = inner;
   if (!sub || reads.has(sub) || tail[0] === "--help" || tail[0] === "-h") return;
-  if (name === "tea" && group !== "comment" && /^#?\d+$/u.test(sub)) return;
+  if (name === "tea" && /^(?:i|issues?|pr|pulls?)$/u.test(group) && /^#?\d+$/u.test(sub)) return;
   if (name === "gt" && (sub === "comment" || sub === "review"))
     if (["list", "view", "comments"].includes(operands(tail, 1).found[0])) return;
   if (name === "gt" && group === "issue" && sub === "move") return;
@@ -148,7 +149,8 @@ export function posting(source: string, launched: readonly Launch[]) {
 }
 
 export function scripted(code: string) {
-  return (host.test(code) && verb.test(code)) || calls.test(code);
+  if (host.test(code) && verb.test(code)) return true;
+  return [...code.matchAll(calls)].some(([, name, rest]) => !!client(name, rest.split(breaks).filter(Boolean)));
 }
 
 export const serverReason =

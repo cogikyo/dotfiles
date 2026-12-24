@@ -16,6 +16,7 @@ import { api as sessions, refusal } from "../sessions/rpc.ts";
 import { fact, type Lane } from "../workflow/progress.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import type { Flow } from "../workflow/state.ts";
+import { alert, arrived } from "./arrived.ts";
 import { asked } from "./asked.ts";
 import { exempt, marker, review, type Turn } from "./check.ts";
 import { Question } from "./ledger.ts";
@@ -211,15 +212,6 @@ const hasRecommended = (messages: readonly SessionMessage.Info[]) =>
 
 const missing = Schema.is(Schema.Struct({ _tag: Schema.Literals(["Session.NotFoundError", "SessionNotFoundError"]) }));
 
-const shut = Schema.is(
-  Schema.Struct({
-    _tag: Schema.Literals(["Session.NotFoundError", "SessionNotFoundError", "Session.ClosedError"]),
-  }),
-);
-const repeated = Schema.is(
-  Schema.Struct({ _tag: Schema.Literals(["Session.SyntheticConflictError", "ConflictError"]) }),
-);
-
 function hostFor(ctx: Plugin.Context, run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>): Host {
   return {
     storage: {
@@ -232,21 +224,8 @@ function hostFor(ctx: Plugin.Context, run: <A, E>(effect: Effect.Effect<A, E>) =
       scan: (options) => run(ctx.storage.scan(options)),
     },
     get: (sessionID) => run(ctx.session.get({ sessionID }).pipe(Effect.catchIf(missing, () => Effect.succeed(null)))),
-    synthetic: (input) =>
-      run(
-        ctx.session.synthetic(input).pipe(
-          Effect.as(true),
-          Effect.catchIf(repeated, () => Effect.succeed(true)),
-          Effect.catchIf(shut, () => Effect.succeed(false)),
-        ),
-      ),
-    alert: async (title, text) => {
-      const proc = Bun.spawn(["notify-send", "--app-name=OpenCode", "--urgency=critical", title, text], {
-        stderr: "pipe",
-      });
-      const said = await new Response(proc.stderr).text();
-      if ((await proc.exited) !== 0) throw new Error(`notify-send: ${said.trim()}`);
-    },
+    synthetic: (input) => run(arrived(ctx.session.synthetic(input))),
+    alert,
     workflow: (sessionID) =>
       run(
         Effect.suspend(() => ctx.rpc(workflow).state({ sessionID })).pipe(

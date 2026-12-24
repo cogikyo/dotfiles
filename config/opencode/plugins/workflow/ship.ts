@@ -1,7 +1,7 @@
 import type { Plugin } from "@opencode/plugin/effect";
 import { type Effect, Option, Schema } from "effect";
 import { locate } from "../guard/push.ts";
-import { goable, Item, most } from "../publish/item.ts";
+import { goable, Item, most, oversized } from "../publish/item.ts";
 import { destination } from "../publish/offer.ts";
 import { misshapen, Post, prepare } from "../publish/post.ts";
 import { sensitive } from "../publish/sensitive.ts";
@@ -17,7 +17,12 @@ const Entry = Schema.Struct({
 });
 type Entry = typeof Entry.Type;
 
-const Ship = Schema.Struct({ form: Schema.String, started: Schema.Boolean, items: Schema.Array(Entry) });
+const Ship = Schema.Struct({
+  form: Schema.String,
+  started: Schema.Boolean,
+  chosen: Schema.optionalKey(Schema.Array(Schema.String)),
+  items: Schema.Array(Entry),
+});
 export type Ship = typeof Ship.Type;
 
 const decode = Schema.decodeUnknownOption(Ship, { onExcessProperty: "error" });
@@ -25,13 +30,15 @@ const key = (root: string) => `ship/${root}`;
 const hash = (value: unknown) => new Bun.CryptoHasher("sha256").update(JSON.stringify(value)).digest("hex");
 
 function histories(steps: readonly Step[]) {
-  const before = ancestors(steps);
-  return new Map(
-    steps.map((step) => {
-      const earlier = steps.filter(({ n }) => before.get(step.n)!.has(n));
-      return [step.n, hash([wording(step), earlier.map(wording).toSorted()])];
-    }),
-  );
+  const found = new Map<number, string>();
+  const history = (n: number): string =>
+    found.getOrInsertComputed(n, () => {
+      const step = steps.find((one) => one.n === n)!;
+      const { after, repair } = step;
+      const past = (numbers: readonly number[]) => numbers.map(history).toSorted();
+      return hash([wording(step), past(after), repair ? [past(repair.to), repair.max] : null]);
+    });
+  return new Map(steps.map(({ n }) => [n, history(n)]));
 }
 
 type Offered = Pick<Item, "target" | "body" | "ask">;
@@ -92,7 +99,7 @@ export async function resolve(source: string, signal = AbortSignal.timeout(90_00
     step.details.flatMap((detail, at) => (shipped(detail) ? [{ step, detail, at }] : [])),
   );
   if (lines.length > most) throw new Error(`A plan lists at most ${most} pushes, deploys and posts.`);
-  return Promise.all(
+  const entries = await Promise.all(
     lines.map(async ({ step, detail, at }, index) => {
       const found = await Promise.resolve()
         .then(() => offered(step, detail, signal))
@@ -102,6 +109,9 @@ export async function resolve(source: string, signal = AbortSignal.timeout(90_00
       return { id: `i${index + 1}`, kind: detail.kind, ...found, step: step.n, at, before: before.get(step.n)! };
     }),
   );
+  const large = oversized(entries);
+  if (large) throw new Error(`Not offered: ${large}`);
+  return entries;
 }
 
 export const plain = (entries: readonly Entry[]): Item[] =>
@@ -122,12 +132,12 @@ function keep({ items, ...ship }: Ship, flow: Flow): Ship {
   };
 }
 
-const usable = (flow: Flow, item: Entry, wanted: Item) =>
+const covers = (item: Entry, wanted: Item) =>
   !item.spent &&
   item.kind === wanted.kind &&
   item.target === wanted.target &&
-  (item.kind !== "post" || item.body === wanted.body) &&
-  ready(flow).includes(item.step);
+  (item.kind !== "post" || item.body === wanted.body);
+const usable = (flow: Flow, item: Entry, wanted: Item) => covers(item, wanted) && ready(flow).includes(item.step);
 
 export function vault({ storage }: Pick<Plugin.Context, "storage">, promise: typeof Effect.runPromise) {
   const read = async (root: string) => Option.getOrUndefined(decode(await promise(storage.get(key(root)))));
@@ -143,6 +153,10 @@ export function vault({ storage }: Pick<Plugin.Context, "storage">, promise: typ
     read,
     remove: (root: string) => promise(storage.remove(key(root))),
     offer: (root: string, form: string, items: readonly Entry[]) => save(root, { form, started: false, items }),
+    choose: async (root: string, form: string, chosen: readonly string[]) => {
+      const ship = await read(root);
+      if (ship?.form === form) await save(root, { ...ship, chosen });
+    },
     start: async (root: string, form: string, chosen: readonly string[]) => {
       const ship = await read(root);
       if (ship?.form !== form) return;
@@ -170,6 +184,18 @@ export function vault({ storage }: Pick<Plugin.Context, "storage">, promise: typ
         return [`${ship!.form}:${item.id}`];
       });
       return found.length === wanted.length ? found : [];
+    },
+    retire: async (root: string, flow: Flow | undefined, settled: readonly Item[]) => {
+      const ship = await live(root, flow);
+      if (!ship) return;
+      const spent = new Set<Entry>();
+      for (const item of settled) {
+        const left = ship.items.filter((row) => !spent.has(row) && covers(row, item));
+        const used = left.find((row) => usable(flow!, row, item)) ?? left[0];
+        if (used) spent.add(used);
+      }
+      if (spent.size)
+        await save(root, { ...ship, items: ship.items.map((row) => (spent.has(row) ? { ...row, spent: true } : row)) });
     },
     spend: async (root: string, flow: Flow | undefined, go: string, wanted: Item) => {
       const ship = await live(root, flow);

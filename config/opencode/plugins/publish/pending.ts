@@ -4,6 +4,7 @@ import type { Form } from "@opencode/schema/form";
 import type { Tool } from "@opencode/schema/tool";
 import { Deferred, Effect, type Scope } from "effect";
 import type { Offered } from "./check.ts";
+import type { Item } from "./item.ts";
 import type { ledger } from "./ledger.ts";
 import type { candidate, Input } from "./offer.ts";
 import type { Row } from "./rpc.ts";
@@ -19,6 +20,7 @@ export type Run = {
   records: ReturnType<typeof ledger>;
   saves: ReturnType<typeof saves>;
   ships: Ships;
+  retire: (sessionID: string, items: readonly Item[]) => Effect.Effect<void, unknown>;
   closed?: boolean;
 };
 

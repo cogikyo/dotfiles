@@ -6,6 +6,7 @@ import { chatEditor, restore } from "../question/quote.ts";
 import { Action, bold, ink, Rail, secondary } from "../question/sidebar.tsx";
 import { digest, type Item, offered, send, yes } from "./item.ts";
 import { deployBrief, headers, pushBrief } from "./offer.ts";
+import { Exact } from "./exact.tsx";
 import { api, type Shipped, type Stage } from "./rpc.ts";
 
 type Context = Plugin.Context;
@@ -23,7 +24,7 @@ const list = (heading: string, items: readonly string[]) =>
 function brief({ kind, target, body }: Item) {
   if (kind === "post") return { title: target, text: body, details: "" };
   const parsed = kind === "push" ? pushBrief(target, body) : deployBrief(target, body);
-  if (!parsed || !("name" in parsed)) return { title: target, text: body, details: "" };
+  if (!parsed) return { title: target, text: body, details: "" };
   const { name, lead, steps, risks, details, refs } = parsed;
   return {
     title: name,
@@ -54,9 +55,9 @@ function Entry(props: { context: Context; item: Item; held: boolean; alone: bool
           run={props.run}
         />
       </Show>
-      <text fg={props.held ? theme().text.muted : ink(theme())}>{view().text}</text>
+      <Exact context={props.context} text={view().text} fg={props.held ? theme().text.muted : ink(theme())} />
       <Show when={props.open && view().details}>
-        <text fg={secondary(theme())}>{`\n${view().details}`}</text>
+        <Exact context={props.context} text={`\n${view().details}`} fg={secondary(theme())} />
       </Show>
     </box>
   );
@@ -129,31 +130,40 @@ function Offer(props: {
     return items[0].kind === "post" ? "Send" : headers[items[0].kind];
   };
 
-  const submit: Run = (_, event) => {
-    const input = editor();
-    if (!input || input.traits.status === "SHELL") return false;
-    const text = input.plainText;
-    const empty = !text.trim() && !input.extmarks.getAll().length;
-    if (!empty && !send(text)) return false;
-    event?.preventDefault();
-    event?.stopPropagation();
-    if (event?.repeated || !seen()) return;
-    if (empty) return void reply.hold();
-    if (items.length > 1 || items[0].kind !== "post") {
-      context.ui.toast.show({ variant: "warning", message: "Chat can only send one post. Use the card." });
-      return;
-    }
-    void reply.say(text).then((sent) => {
-      if (sent && !input.isDestroyed && input.plainText === text) restore(input);
-    });
-  };
+  const submit =
+    (queued: boolean): Run =>
+    (_, event) => {
+      const input = editor();
+      if (!input || input.traits.status === "SHELL") return false;
+      const text = input.plainText;
+      const marked = input.extmarks.getAll().length > 0;
+      const empty = !text.trim() && !marked;
+      if (!empty && (marked || !send(text))) return false;
+      event?.preventDefault();
+      event?.stopPropagation();
+      if (event?.repeated || !seen()) return;
+      if (empty) return void reply.hold();
+      if (queued || items.length > 1 || items[0].kind !== "post") {
+        context.ui.toast.show({
+          variant: "warning",
+          message: queued
+            ? "Press Enter to send it now. A queued message approves nothing."
+            : "Chat can only send one post. Use the card.",
+        });
+        return;
+      }
+      void reply.say(text).then((sent) => {
+        if (sent && !input.isDestroyed && input.plainText === text) restore(input);
+      });
+    };
 
   context.keymap.layer(() => ({
     target: editor,
     priority: 5,
     enabled: () => !!editor() && !reply.busy(),
     commands: [
-      ...["input.submit", "prompt.submit", "prompt.queue"].map((id) => ({ id, run: submit })),
+      ...["input.submit", "prompt.submit"].map((id) => ({ id, run: submit(false) })),
+      { id: "prompt.queue", run: submit(true) },
       { bind: "ctrl+y", title: "Approve Publish set", group: "Session", run: approve },
       ...items.map(({ id }, index) => ({ bind: `alt+${index + 1}`, run: () => toggle(id) })),
       { bind: "pageup", run: () => scroll?.scrollBy(-Math.max(1, scroll.height - 1)) },

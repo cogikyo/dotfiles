@@ -221,6 +221,10 @@ export const api = Rpc.define({
       input: Schema.toStandardSchemaV1(Schema.Struct({ ...session, go: Schema.String, item: Item })),
       output: Schema.toStandardSchemaV1(Schema.Struct({ refused: Schema.optionalKey(Schema.String) })),
     },
+    retire: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({ ...session, items: Schema.Array(Item) })),
+      output: Schema.toStandardSchemaV1(Schema.Struct({})),
+    },
     summaries: { input: Schema.toStandardSchemaV1(Roots), output: Schema.toStandardSchemaV1(Reply) },
     reviews: {
       input: Schema.toStandardSchemaV1(Roots),

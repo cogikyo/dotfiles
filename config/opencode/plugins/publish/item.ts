@@ -50,6 +50,23 @@ export function picked(bound: Bound, value: unknown) {
   return ids.length && same ? ids : undefined;
 }
 
+export const caps = { target: 200, body: 16 * 1024, offer: 64 * 1024 };
+const bytes = (text: string) => Buffer.byteLength(text);
+
+export function oversized(items: readonly Item[]) {
+  for (const { id, kind, target, body } of items) {
+    if (/\p{Cc}/u.test(target) || /(?![\n\t])\p{Cc}/u.test(body))
+      return `${id}, a ${kind} to ${JSON.stringify(target)}, holds a control character, so his phone can't show it.`;
+    if (bytes(target) > caps.target)
+      return `${id}'s destination ${JSON.stringify(target)} is ${bytes(target)} bytes, over the ${caps.target} his phone can show.`;
+    if (bytes(body) > caps.body)
+      return `${id}, a ${kind} to ${target}, is ${bytes(body)} bytes with its details, over the ${caps.body} his phone can show. Shorten it.`;
+  }
+  const size = items.reduce((sum, { target, body }) => sum + bytes(target) + bytes(body), 0);
+  if (size > caps.offer)
+    return `the set is ${size} bytes, over the ${caps.offer} his phone can show. Split it into smaller sets.`;
+}
+
 const isItems = Schema.is(Items);
 
 export function offered(form: { readonly metadata?: Readonly<Record<string, unknown>> } | undefined) {

@@ -543,6 +543,14 @@ export default Plugin.define({
                 goes: await ships.match(sessionID, await verifiedFlow(sessionID), items),
               })),
             ),
+          retire: ({ sessionID, items }) =>
+            Effect.promise(() =>
+              serial(sessionID, async () => {
+                await ships.retire(sessionID, await verifiedFlow(sessionID), items);
+                await changed(sessionID);
+                return {};
+              }),
+            ),
           spend: ({ sessionID, go, item }) =>
             Effect.promise(() =>
               serial(sessionID, async () => {

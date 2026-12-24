@@ -1,7 +1,7 @@
 import { Form } from "@opencode/schema/form";
 import type { Tool } from "@opencode/schema/tool";
 import { Schema } from "effect";
-import { digest, Items, most, picked, yes, type Bound, type Item, type Type } from "./item.ts";
+import { caps, digest, most, picked, yes, type Bound, type Item, type Type } from "./item.ts";
 import { misshapen, Post } from "./post.ts";
 
 export const headers = { push: "Push", deploy: "Deploy", post: "Post" } satisfies Record<Type, string>;
@@ -34,7 +34,6 @@ export const guidance = `Put the environment in target (one line naming environm
 export const instructions = `Offer a local OpenCode plugin fast-forward only when ready to land on approval. Ask separately for prerequisites, unrelated or conditional effects. Use one deploy with target "${destination}" and body starting "master BASE\\nTOPIC TIP\\n" directly before the deploy body. Use full lowercase commit IDs and a local topic branch name.`;
 
 const revisionPrefix = /^master [a-f0-9]{40}\n[\w][\w./-]* [a-f0-9]{40}\n/u;
-const detailsBoundary = /\n[ \t]*\nDetails:[ \t]*\n/u;
 const leadingBlankLines = /^(?:[ \t]*\n)+/u;
 const trailingBlankLines = /(?:\n[ \t]*)+$/u;
 
@@ -42,8 +41,7 @@ type Heading = { kind: Kind; name: string; lead: string };
 type Sections = Heading & { steps: string[]; risks: string[]; details: string };
 export type Push = { repo: string; remote: string; branch: string; commit: string; force: boolean };
 type PushSections = Sections & { push: Push };
-type Legacy = { lead: string; note: string; details: string };
-export type DeployBrief = { target: string; refs: string } & (Sections | Legacy);
+export type DeployBrief = { target: string; refs: string } & Sections;
 export type PushBrief = { target: string; refs: string } & PushSections;
 
 const bullets = String.raw`((?:\n- \S.*(?:\n[ \t]+\S.*)*)+)$`;
@@ -139,33 +137,15 @@ function pushSections(text: string): PushSections | string {
   return { ...parsed, push };
 }
 
-function legacy(text: string): Legacy {
-  const rest = text.replace(leadingBlankLines, "");
-  const cut = detailsBoundary.exec(rest);
-  let summary = rest;
-  let details = "";
-  if (cut && rest.slice(0, cut.index).trim() !== "") {
-    summary = rest.slice(0, cut.index);
-    details = rest
-      .slice(cut.index + cut[0].length)
-      .replace(leadingBlankLines, "")
-      .replace(trailingBlankLines, "");
-  }
-  summary = summary.replace(trailingBlankLines, "");
-  const nl = summary.indexOf("\n");
-  if (nl < 0) return { lead: summary.trimEnd(), note: "", details };
-  return { lead: summary.slice(0, nl).trimEnd(), note: summary.slice(nl + 1).replace(leadingBlankLines, ""), details };
-}
-
 function split(target: string, body: string) {
   const refs = target === destination ? (revisionPrefix.exec(body)?.[0] ?? "") : "";
   return { refs: refs.trimEnd(), text: body.slice(refs.length) };
 }
 
-export function deployBrief(target: string, body: string): DeployBrief {
+export function deployBrief(target: string, body: string): DeployBrief | undefined {
   const { refs, text } = split(target, body);
   const parsed = sections("deploy", text);
-  return { target, refs, ...(typeof parsed === "string" ? legacy(text) : parsed) };
+  return typeof parsed === "string" ? undefined : { target, refs, ...parsed };
 }
 
 export function pushBrief(target: string, body: string): PushBrief | undefined {
@@ -194,12 +174,10 @@ const Target = Schema.String.annotate({
 }).check(
   Schema.makeFilter(
     (text: string) =>
-      (filled(text) && !/\p{Cc}/u.test(text) && bytes(text) <= 200) ||
+      (filled(text) && !/\p{Cc}/u.test(text) && bytes(text) <= caps.target) ||
       "Give the target as one nonblank line of at most 200 bytes.",
   ),
 );
-
-export const caps = { body: 16 * 1024, offer: 64 * 1024 };
 
 const Body = Schema.String.annotate({ description: "Exactly what the user approves." }).check(
   Schema.makeFilter(
@@ -274,7 +252,7 @@ export function candidate({ effects }: Input) {
 export function name({ kind, target, body }: Pick<Item, "kind" | "target" | "body">) {
   if (kind === "post") return target;
   const brief = kind === "push" ? pushBrief(target, body) : deployBrief(target, body);
-  return brief && "name" in brief ? brief.name : target;
+  return brief?.name ?? target;
 }
 
 export function ballot(bound: Bound, items: readonly Item[], none: string): Form.Option[] {
@@ -285,14 +263,11 @@ export function ballot(bound: Bound, items: readonly Item[], none: string): Form
   ];
 }
 
-const size = (items: readonly Item[]) => items.reduce((sum, { target, body }) => sum + bytes(target) + bytes(body), 0);
-
 export function form(
   { sessionID, messageID, id }: Pick<Tool.Context, "sessionID" | "messageID" | "id">,
   items: readonly Item[],
   formID = Form.ID.create(),
 ): Form.Info {
-  if (!Schema.is(Items)(items) || size(items) > caps.offer) throw new Error("A publish offer holds 64 KiB at most.");
   return {
     id: formID,
     sessionID,

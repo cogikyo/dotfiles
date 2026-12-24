@@ -1,7 +1,7 @@
 import type { SessionApi } from "@opencode/client/effect/api";
 import { Plugin } from "@opencode/plugin/effect";
 import { Tool } from "@opencode/schema/tool";
-import { Cause, DateTime, Deferred, Effect, Exit, Option, Schema, Scope, Stream } from "effect";
+import { Cause, DateTime, Deferred, Effect, Exit, Option, Schedule, Schema, Scope, Stream } from "effect";
 import { ineligible } from "../done/state.ts";
 import { candidates } from "../guard/release.ts";
 import { atCall, follows } from "../mail/admission.ts";
@@ -17,7 +17,7 @@ import { detach, finish, idle, suspend } from "./review.ts";
 import { api } from "./rpc.ts";
 import { approve, heard } from "./said.ts";
 import { saves } from "./saved.ts";
-import { progress, ships, shipping, type Ship } from "./set.ts";
+import { approved, progress, ships, shipping, type Ship } from "./set.ts";
 import { find } from "./tell.ts";
 
 export { awaiting } from "./history.ts";
@@ -145,15 +145,15 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
     (ended && DateTime.toEpochMillis(ended) >= DateTime.toEpochMillis(busy))
   )
     return yield* new Tool.Error({ message: "Only a running top-level Collab can offer Publish." });
-  if (shipping(sessionID))
+  if (yield* run.ships.busy(sessionID))
     return yield* new Tool.Error({
       message: "The last approved set is still running. Report its deploy, or wait for its result.",
     });
   const { local, rows } = yield* check(input, session.location.workspaceID);
-  const approved = yield* goes(run, sessionID, rows);
-  if (approved) {
+  const allowed = yield* goes(run, sessionID, rows);
+  if (allowed) {
     if (local) candidates.set(sessionID, local);
-    yield* run.ships.save(run.ships.create({ root: sessionID, callID }, approved));
+    yield* run.ships.save(run.ships.create({ root: sessionID, callID }, allowed));
     yield* run.ships.drive(sessionID).pipe(Effect.forkIn(run.scope));
     return { content: "The running plan already approved this set, so it has started. Its result will follow." };
   }
@@ -185,18 +185,18 @@ const execute = (run: Run) =>
   });
 
 const resume = Effect.fn("publish.reopen")(function* (run: Run) {
-  for (const { root } of yield* run.ships.list()) {
+  for (const { root } of yield* run.ships.adopt()) {
     const session = yield* find(run, root);
-    if (!session) yield* run.ships.remove(root);
+    if (!session) yield* run.ships.drive(root).pipe(Effect.andThen(run.ships.remove(root)));
     else if (here(run, session.location)) yield* run.ships.resume(root).pipe(Effect.forkIn(run.scope));
     else yield* run.api.list({ sessionID: session.id }).pipe(Effect.ignore, Effect.forkIn(run.scope));
   }
 });
 
-const shown = ({ callID, form, ended, rows }: Ship) => ({
+const shown = ({ root, callID, form, ended, rows }: Ship) => ({
   callID,
   ...(form && { form }),
-  ...(ended && { ended }),
+  ...(ended && !shipping(root, callID) && { ended }),
   rows: rows.map(({ item, state, note, reported }) => ({
     id: item.id,
     kind: item.kind,
@@ -220,13 +220,6 @@ export default Plugin.define({
         ctx,
         Effect.suspend(() => emit),
       );
-      yield* records
-        .load()
-        .pipe(
-          Effect.catchCause((cause) =>
-            Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError("publish: releases unavailable", cause),
-          ),
-        );
       const sets = ships(ctx, {
         spend: (root, go, item) =>
           ctx
@@ -246,6 +239,12 @@ export default Plugin.define({
             .pipe(Effect.catchCause((cause) => Effect.logError("publish: landing not recorded", { root, cause }))),
         changed: Effect.suspend(() => emit),
       });
+      yield* sets.adopt().pipe(
+        Effect.andThen(records.load()),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError("publish: releases unavailable", cause),
+        ),
+      );
       const rpc = yield* ctx.rpc
         .register(api, {
           list: records.list,
@@ -257,7 +256,9 @@ export default Plugin.define({
           live: () =>
             sets.list().pipe(
               Effect.orDie,
-              Effect.map((all) => ({ sets: all.map((ship) => ({ root: ship.root, at: ship.at, ...progress(ship) })) })),
+              Effect.map((all) => ({
+                sets: all.filter(approved).map((ship) => ({ root: ship.root, at: ship.at, ...progress(ship) })),
+              })),
             ),
         })
         .pipe(Effect.orDie);
@@ -271,6 +272,11 @@ export default Plugin.define({
         records,
         saves: saves(ctx),
         ships: sets,
+        retire: (sessionID, items) =>
+          ctx
+            .rpc(workflow)
+            .retire({ sessionID, items })
+            .pipe(Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") })),
       };
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
@@ -323,6 +329,10 @@ export default Plugin.define({
           execute: execute(run),
         }),
       );
-      yield* ctx.session.hook("experimental.idle", ({ sessionID }) => idle(run, sessionID));
+      yield* ctx.session.hook("experimental.idle", ({ sessionID }) =>
+        shipping(sessionID)
+          ? run.ships.drive(sessionID).pipe(Effect.forkIn(run.scope), Effect.asVoid)
+          : idle(run, sessionID),
+      );
     }),
 });

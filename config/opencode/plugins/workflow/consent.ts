@@ -32,6 +32,7 @@ import {
   vet,
   wakes,
   withdrawnNote,
+  type Decision,
   type Message,
   type Note,
   type Offer,
@@ -85,6 +86,7 @@ type Signal =
   | { readonly kind: "withdrawn"; readonly reason: Withdraw };
 type Entry = Offer & {
   items: readonly Item[];
+  chosen: readonly string[];
   release?: () => void;
   owner: Set<Entry>;
   draft: Draft;
@@ -642,9 +644,19 @@ function release(entry: Entry, reason: Withdraw = "settled") {
 const noted = ({ workflow }: Entry, { q0, start: begun }: Form.Answer) =>
   begun === undefined ? q0 : `run:${workflow.id}`;
 
-function choose({ workflow, items, context, draft }: Entry, answer: Form.Answer) {
+function choose({ workflow, items, chosen, context, draft }: Entry, answer: Form.Answer) {
   const recalled = !!draft.choice && isDeepStrictEqual(answer, { q0: draft.choice });
-  return decision(workflow, answer, { root: context.sessionID, items: recalled ? [] : items });
+  if (!recalled) return decision(workflow, answer, { root: context.sessionID, items });
+  const choice = decision(workflow, answer, { root: context.sessionID, items: [] });
+  return choice?.kind === "run" ? { ...choice, goes: chosen } : choice;
+}
+
+async function remember(run: Run, { draft }: Entry, choice: Decision, q0: string) {
+  const { sessionID, formID } = draft;
+  if (choice.kind === "run") await run.ships.choose(sessionID, formID, choice.goes);
+  const saved = { ...draft, choice: q0 };
+  await run.records.save(saved);
+  return saved;
 }
 
 function recoveredChoice(entry: Entry, state: Form.State | undefined, signal: Signal | undefined) {
@@ -729,7 +741,7 @@ async function resumable(run: Run, entry: Entry, { position, signal }: Settlemen
   const choice = recoveredChoice(entry, undefined, signal);
   if (signal.kind !== "reply" || choice?.kind !== "run") return false;
   const q0 = noted(entry, signal.answer);
-  if (!entry.draft.choice && typeof q0 === "string") await run.records.save({ ...entry.draft, choice: q0 });
+  if (!entry.draft.choice && typeof q0 === "string") await remember(run, entry, choice, q0);
   return true;
 }
 
@@ -856,9 +868,7 @@ const review = Effect.fn("workflow.review")(function* (run: Run, entry: Entry) {
         !isDeepStrictEqual(entry.draft, await run.records.read(sessionID))
       )
         return false;
-      const draft = { ...entry.draft, choice: q0 };
-      await run.records.save(draft);
-      entry.draft = draft;
+      entry.draft = await remember(run, entry, choice, q0);
       return true;
     }),
   ).pipe(Effect.uninterruptible);
@@ -892,11 +902,12 @@ const startWorker = (run: Run, entry: Entry) => {
   );
 };
 
-function make(run: Run, draft: Draft, items: readonly Item[]): Entry {
+function make(run: Run, draft: Draft, items: readonly Item[], chosen: readonly string[] = []): Entry {
   const { sessionID, messageID, callID: id, formID, input, busy, fenceID } = draft;
   return {
     ...offer(draft.before, draft.source, formID),
     items,
+    chosen,
     draft,
     context: { sessionID, messageID, id, agent: Agent.ID.make("collab") },
     busy,
@@ -1030,7 +1041,7 @@ async function recoverDraft(run: Run, row: Draft) {
   let entry: Entry;
   try {
     const ship = await run.ships.read(row.sessionID);
-    entry = make(run, row, ship?.form === row.formID ? plain(ship.items) : []);
+    entry = ship?.form === row.formID ? make(run, row, plain(ship.items), ship.chosen) : make(run, row, []);
   } catch (error) {
     await run.promise(Effect.logError("workflow: could not verify stored plan", error));
     if (row.opened) await cancel(run, row);

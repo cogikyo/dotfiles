@@ -12,6 +12,7 @@ import { current, type Entry, invalidate, offers, registerOffer, type Run, tryRe
 import { finish, start } from "./review.ts";
 import { foreign } from "./owner.ts";
 import { grace, type Saved } from "./saved.ts";
+import { kinds } from "./set.ts";
 import { find, tell } from "./tell.ts";
 
 export const here = (run: Run, { directory, workspaceID }: { directory: string; workspaceID?: string }) =>
@@ -60,6 +61,13 @@ const settled = (run: Run, sessionID: string) =>
     Effect.andThen(run.records.load()),
   );
 
+const recorded = Effect.fn("publish.recorded")(function* (run: Run, sessionID: string, callID: string) {
+  const ship = yield* run.ships.read(sessionID);
+  if (ship?.callID !== callID) return false;
+  yield* run.records.decided(sessionID, callID, kinds(ship));
+  return true;
+});
+
 const later = (run: Run, sessionID: string, tries: number) =>
   tries
     ? restore(run, sessionID, tries - 1).pipe(Effect.delay("1 second"), Effect.forkIn(run.scope), Effect.asVoid)
@@ -92,6 +100,7 @@ const revisit = Effect.fn("publish.revisit")(function* (run: Run, sessionID: str
   const live = offers.get(sessionID);
   if (live) return live.owner === run.owned ? undefined : yield* later(run, sessionID, tries);
   if (saved === "unreadable") return yield* discard(run, session.id);
+  if (yield* recorded(run, sessionID, saved.callID)) return yield* settled(run, sessionID);
   const entry = revive(run, session, saved);
   if (!registerOffer(entry)) return yield* later(run, sessionID, tries);
   yield* resume(run, entry).pipe(

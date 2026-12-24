@@ -7,6 +7,8 @@ const own = /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/github\.co
 
 export async function sensitive(dir: string, endpoint: string) {
   if (!own.test(endpoint) || attended.some((root) => within(dir, root))) return true;
-  const rules = await readFile(path.join(dir, "AGENTS.md"), "utf8").catch(() => "");
-  return /\bsensitive repo/iu.test(rules.replace(/\bnot an? sensitive repo/giu, ""));
+  const rules = await readFile(path.join(dir, "AGENTS.md"), "utf8").catch((error: NodeJS.ErrnoException) =>
+    error.code === "ENOENT" ? "" : undefined,
+  );
+  return rules === undefined || /\bsensitive repo/iu.test(rules.replace(/\bnot an? sensitive repo/giu, ""));
 }

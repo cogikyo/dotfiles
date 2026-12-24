@@ -272,8 +272,14 @@ export function ledger(file: string, ctx: Plugin.Context, changed: Effect.Effect
   const observed = (entry: Entry, decisions: Decision[]) =>
     update(entry, ({ index }) => ({ state: "settling", observed: decisions[index].kind }));
 
-  const delivered = (entry: Entry, decisions: Decision[]) =>
-    update(entry, ({ index }) => outcome(decisions[index].kind));
+  const decided = (sessionID: string, callID: string, kinds: readonly Decision["kind"][]) =>
+    edit((rows) =>
+      rows.map((row) =>
+        row.sessionID === sessionID && row.callID === callID && active(row) && row.state !== "landing"
+          ? transition(row, outcome(kinds[row.index]))
+          : row,
+      ),
+    );
 
   const mark = (sessionID: string, callID: string, index: number, change: Change) =>
     edit((rows) =>
@@ -281,7 +287,7 @@ export function ledger(file: string, ctx: Plugin.Context, changed: Effect.Effect
         row.sessionID === sessionID && row.callID === callID && row.index === index ? transition(row, change) : row,
       ),
     );
-  return { load, register, restore, update, observed, delivered, mark, list };
+  return { load, register, restore, update, observed, decided, mark, list };
 }
 
 const ancestry = `
