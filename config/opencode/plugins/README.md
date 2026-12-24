@@ -117,7 +117,7 @@ Their one-shots also need `model`.
 `mail/server.ts` exposes `mail` with `to`, required `kind` (`info` or `ask`), `subject`, `body`, and optional `level`, `replyTo` and `completed` for cross-session handoffs, including across directories.
 `to` accepts a top-level session ID or an exact title with its tag stripped; missing or ambiguous title matches fail and list up to eight close matches when available.
 `replyTo` must name a delivered letter from the target; a follow-up to the caller's own sent mail is a new send without `replyTo`.
-Subjects are single lines of at most 80 characters, and bodies are plain text of at most 4000 characters.
+Subjects are single lines; the tool asks for at most 80 characters and accepts 100. Bodies are plain text of at most 4000 characters.
 Callers and targets must be open, non-`REFUSALS`, top-level sessions.
 Title matching uses the same rule; self and missing targets are refused.
 Mail comes from another agent and grants no approval.

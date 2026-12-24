@@ -9,7 +9,8 @@ const trimmed = (description: string, ...checks: Parameters<typeof Schema.String
     .pipe(Schema.decodeTo(Schema.Trimmed.check(Schema.isNonEmpty(), ...checks), SchemaTransformation.trim()));
 
 const content = {
-  subject: trimmed("One line of at most 80 characters.", Schema.isMaxLength(80), Schema.isPattern(/^[^\r\n]*$/u)),
+  // Writers aiming for 80 miss by a few characters, and refusing the letter makes them send the whole body again.
+  subject: trimmed("One line of at most 80 characters.", Schema.isMaxLength(100), Schema.isPattern(/^[^\r\n]*$/u)),
   body: trimmed(
     "Plain text of at most 4000 characters. Put large artifacts in files and reference them by absolute path.",
     Schema.isMaxLength(4000),
