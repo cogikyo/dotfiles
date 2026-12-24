@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { basename, join } from "node:path";
 import { Plugin } from "@opencode/plugin";
 
 const names = ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"];
@@ -15,6 +17,8 @@ export default Plugin.define({
       }
       // kitty's own variables lead to the terminal Cullyn answers cards in.
       for (const name of Object.keys(shell.env)) if (name.startsWith("KITTY_")) delete shell.env[name];
+      const limited = join(import.meta.dir, "limit", basename(shell.shell));
+      if (process.platform === "linux" && shell.env.PATH && existsSync(limited)) shell.shell = limited;
     });
   },
 });

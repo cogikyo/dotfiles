@@ -1,0 +1,34 @@
+#!/bin/bash
+
+limit=8G total=24G weight=20
+
+here=${0%/*}
+PATH=:$PATH:
+PATH=${PATH//":$here:"/:}
+PATH=${PATH#:}
+PATH=${PATH%:}
+unit=opencode-commands
+root=/sys/fs/cgroup/user.slice/user-$UID.slice/user@$UID.service/$unit.service
+
+start() (
+  flock -w 5 9 || exit
+  [[ -e $root/keeper ]] ||
+    timeout 5 systemd-run --user --collect --quiet --unit="$unit" --slice=-.slice \
+      --description="OpenCode agent commands" \
+      -p Type=exec -p Delegate=memory -p DelegateSubgroup=keeper -p KillMode=process -p Restart=always \
+      -p MemoryMax="$total" -p CPUWeight="$weight" sleep infinity 9>&- || exit
+  echo +memory >"$root/cgroup.subtree_control"
+) 9>"$XDG_RUNTIME_DIR/$unit.lock"
+
+enter() {
+  [[ -e $root/keeper/memory.max ]] || start || return
+  local group=$root/$$-$EPOCHSECONDS
+  mkdir "$group" || return
+  (setsid "$here/report" $$ "$group" "$limit" "$total" &)
+  echo "$limit" >"$group/memory.max" &&
+    echo 0 >"$group/memory.swap.max" &&
+    echo $$ >"$group/cgroup.procs"
+}
+
+enter || echo "[This command runs without a memory limit because its group could not be set up.]" >&2
+exec "/usr/bin/${0##*/}" "$@"

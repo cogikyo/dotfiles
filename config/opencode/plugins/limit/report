@@ -1,0 +1,26 @@
+#!/bin/bash
+
+pid=$1 group=$2 limit=$3 total=$4
+root=${group%/*}
+
+cd /
+echo 0 >"$root/keeper/cgroup.procs"
+waitpid --exited "$pid"
+
+declare -A events
+while read -r name count; do events[$name]=$count; done <"$group/memory.events"
+if ((events[oom_kill])); then
+  echo
+  if ((events[oom])); then
+    echo "[Out of memory: this command went over its $limit limit, so the kernel killed a process in it. Running it again unchanged will end the same way.]"
+  else
+    echo "[Out of memory: the kernel killed a process in this command because all agent commands together reached $total, or the machine ran out.]"
+  fi
+fi >&2
+exec <&- >&- 2>&-
+
+ended=("$group")
+for other in "$root"/*-*; do
+  ((EPOCHSECONDS - ${other##*-} > 60)) && ended+=("$other")
+done
+rmdir "${ended[@]}"

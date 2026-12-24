@@ -97,6 +97,7 @@ const paid = /^Google AI (Plus|Pro|Ultra)\b/;
 const settings = join(profile, "antigravity-cli", "settings.json");
 const strict = `${JSON.stringify({ toolPermission: "strict" })}\n`;
 const hooks = join(profile, "config", "hooks.json");
+const limits = join(import.meta.dir, "..", "limit");
 const grace = 5_000;
 // Healthy turns almost never go silent this long; Google has accepted the request and won't answer it.
 const stall = 90_000;
@@ -136,6 +137,7 @@ export class Session {
   ) {
     const env = {
       ...environment(),
+      ...(process.platform === "linux" && { PATH: `${limits}:${process.env.PATH}` }),
       GIT_OPTIONAL_LOCKS: "0",
       GIT_PAGER: "cat",
       PAGER: "cat",
