@@ -1,0 +1,4 @@
+[blood-lang-bin]
+source = "git"
+git = "https://github.com/anomalyco/blood"
+prefix = "v"

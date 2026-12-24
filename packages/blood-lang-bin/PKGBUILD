@@ -1,0 +1,32 @@
+# Derived from Anomaly's AUR blood-lang-bin, which lags releases; drop this copy once it keeps up.
+
+pkgname=blood-lang-bin
+pkgver=0.0.21
+pkgrel=1
+pkgdesc='Self-hosting systems language written in Blood'
+arch=('x86_64')
+url='https://blood-lang.org'
+license=('MIT')
+depends=(
+    glibc
+    clang
+    lld
+)
+provides=('blood-lang')
+conflicts=('blood-lang')
+# Blood verifies the digests of its std-store, including the static libraries.
+options=('!strip' '!debug' 'staticlibs')
+source=("https://github.com/anomalyco/blood/releases/download/v${pkgver}/blood-${pkgver}-linux-x86_64.tar.gz")
+sha256sums=('d04da5052614a835d88a8b8f8e6a49d1a0351bdb8d20b0428f71d397247ab53c')
+
+package() {
+    install -Dm755 -t "${pkgdir}/usr/lib/blood" blood blood-dev
+    cp -a std-store share "${pkgdir}/usr/lib/blood/"
+
+    install -d "${pkgdir}/usr/bin"
+    ln -s ../lib/blood/blood "${pkgdir}/usr/bin/blood"
+    ln -s ../lib/blood/blood-dev "${pkgdir}/usr/bin/blood-dev"
+
+    install -Dm644 -t "${pkgdir}/usr/share/licenses/${pkgname}" \
+        LICENSE UNICODE-LICENSE.txt THIRD-PARTY-NOTICES.md
+}
