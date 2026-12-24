@@ -11,7 +11,7 @@ type ToolEntry = {
   readonly id: string;
   readonly description: string;
   readonly input: unknown;
-  readonly options?: { readonly codemode?: boolean; readonly permission?: string };
+  readonly options?: { readonly permission?: string };
 };
 type CatalogContext = {
   readonly tool: { readonly list: () => Promise<readonly ToolEntry[]> };

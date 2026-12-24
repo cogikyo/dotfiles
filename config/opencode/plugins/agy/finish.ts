@@ -8,6 +8,7 @@ import { Agent } from "@opencode/schema/agent";
 import { Session } from "@opencode/schema/session";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
+import { Effect } from "effect";
 import { confine, within } from "../guard/paths.ts";
 import { credential, shellDenied } from "../guard/policy.ts";
 import { review } from "../guard/review.ts";
@@ -92,6 +93,7 @@ async function format(host: Host, call: Finished, signal: AbortSignal) {
         id: Tool.CallID.make(call.source.id),
         progress: async () => {},
         signal,
+        tool: { call: () => Effect.fail(new Tool.Error({ message: "`write` cannot call other tools here" })) },
       },
     ),
   );

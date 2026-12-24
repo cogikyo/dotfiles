@@ -23,11 +23,11 @@ import { framed } from "../statusline/prompt.ts";
 type Names = () => ReadonlySet<string>;
 type Host = { context: Plugin.Context; sessionID?: string; stage: Stage; history: History };
 type Scan = { names: Names; ledger: Ledger; renderer: CliRenderer; width: number; error: RGBA };
-type Markdown = MarkdownRenderable & {
-  readonly blocks: readonly { kind: string; renderable: Renderable | undefined }[];
-  // Private in OpenTUI 0.9.9, so typed here by hand; no public member returns a block's Markdown source, and `raw` is all this reads.
-  view(index: number): { raw: string };
-};
+type Markdown = Renderable &
+  Pick<MarkdownRenderable, "blocks" | "streaming"> & {
+    // Private in OpenTUI 0.9.18, so typed here by hand; no public member returns a block's Markdown source, and `raw` is all this reads.
+    view(index: number): { raw: string };
+  };
 
 const separator = " · ";
 // COLLAB.md prescribes this lead line for replies to delivered mail.

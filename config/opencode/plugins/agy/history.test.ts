@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { LanguageModelV3Prompt } from "@ai-sdk/provider";
 import { describe, expect, test } from "bun:test";
-import type { Message } from "@opencode/ai/effect";
+import type { Message } from "@opencode/plugin/message";
 import { Effect } from "effect";
 import { budget, flatten, plan, type Meta } from "./history.ts";
 import plugin from "./server.ts";

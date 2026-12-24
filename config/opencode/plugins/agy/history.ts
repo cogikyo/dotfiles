@@ -1,5 +1,5 @@
 import type { LanguageModelV3Message, LanguageModelV3Prompt, LanguageModelV3ToolResultOutput } from "@ai-sdk/provider";
-import type { Message } from "@opencode/ai/effect";
+import type { Message } from "@opencode/plugin/message";
 import type { Block } from "./session.ts";
 
 export type Meta = { session: string; owner: string; users: number; digest: string };

@@ -3,6 +3,9 @@ import {
   SyntaxStyle,
   TextAttributes,
   type CliRenderer,
+  type MarkdownInlineContext as Context,
+  type MarkdownInlineHook as Hook,
+  type MarkdownInlineSpan,
   type Renderable,
   type RGBA,
 } from "@opentui/core";
@@ -12,26 +15,9 @@ import type { Paint } from "./paint.ts";
 // `recolor` keeps a repainted span's prior look here; spread copies symbol keys, so it survives later hooks, and the host never reads it.
 const unpainted = Symbol("unpainted");
 
-// The host runs OpenTUI 0.9.9; node_modules types are 0.8.0, which predate inline hooks.
-export type Span = {
-  readonly text: string;
-  readonly fg?: RGBA;
-  readonly bg?: RGBA;
-  readonly attributes?: number;
-  readonly link?: { readonly url: string };
-  readonly code: boolean;
-  readonly math?: string;
-  readonly target?: string;
+export type Span = MarkdownInlineSpan & {
   readonly [unpainted]?: { readonly fg?: RGBA; readonly attributes?: number };
 };
-export type Context = {
-  readonly source: string;
-  readonly conceal: boolean;
-  readonly syntaxStyle: SyntaxStyle;
-  readonly tableCell: boolean;
-};
-type Hook = (spans: Span[], context: Context) => Span[];
-type Rerun = { rerunInlineHook(select: (source: string) => boolean): void };
 type Filter = readonly string[];
 
 export type Link = { readonly paint: Paint; readonly icon?: string };
@@ -312,8 +298,7 @@ export function patch(renderer: CliRenderer, look: Look) {
       for (const markdown of instances()) {
         const before = styleAccess.get.call(markdown);
         style(markdown, before);
-        if (styleAccess.get.call(markdown) === before)
-          (markdown as MarkdownRenderable & Rerun).rerunInlineHook(() => true);
+        if (styleAccess.get.call(markdown) === before) markdown.rerunInlineHook(() => true);
       }
     },
     restore,

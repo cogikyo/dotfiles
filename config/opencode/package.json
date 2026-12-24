@@ -9,17 +9,17 @@
     "check": "tsc -p . && oxlint plugins && oxfmt --check plugins && bun plugins/usage/readonly.ts"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.2.5",
-    "@opencode/theme": "2.2.5",
-    "@opentui/core": "0.8.0",
-    "@opentui/solid": "0.8.0",
-    "@types/bun": "1.4.0",
-    "effect": "4.0.6",
+    "@opencode/plugin": "2.6.7",
+    "@opencode/theme": "2.6.7",
+    "@opentui/core": "0.9.18",
+    "@opentui/solid": "0.9.18",
+    "@types/bun": "1.4.3",
+    "effect": "4.1.0",
     "eslint-plugin-solid": "0.18.0",
     "oxfmt": "0.70.0",
     "oxlint": "1.85.0",
     "oxlint-tsgolint": "7.0.2002",
-    "solid-js": "1.9.15",
+    "solid-js": "1.9.17",
     "typescript": "7.0.2"
   },
   "overrides": {
