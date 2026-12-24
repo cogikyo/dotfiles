@@ -27,7 +27,7 @@ Questions about scope or the product go to the Owner.
 
 When priorities change, set the new order and tell only the sessions it affects.
 Leave their waits and holds in place unless the reason is over or you need the session now, then end the park under `park`.
-Save the order with `session_order` whenever it changes, most important first.
+Save the whole order with `session_order` when you take over and whenever it changes, most important first.
 Include sessions with no plan, and sessions from other projects that belong to the app.
 Keep the Contributor and Maintainer roles in your set current with `session_role`.
 

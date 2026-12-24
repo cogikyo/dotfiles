@@ -16,7 +16,7 @@ import { readDashboard } from "./dashboard.ts";
 import { admitted, requestedClear } from "./decision.ts";
 import { applyDefault, modelChanged, newRole } from "./defaults.ts";
 import { opener } from "./handoff.ts";
-import { waits } from "./inventory.ts";
+import { inventory, waits } from "./inventory.ts";
 import { Resolution, Resolve, resolve } from "./issues.ts";
 import { read } from "./messages.ts";
 import { catalog, models, orchestratorDefault, select, setModel, setOrchestratorDefault } from "./model.ts";
@@ -41,7 +41,7 @@ import {
   unchanged,
 } from "./roles.ts";
 import { api, limits, type Change, type Limit, type Saved } from "./rpc.ts";
-import { missing, requests } from "./request.ts";
+import { requests } from "./request.ts";
 import { readProviderStats } from "./stats.ts";
 import { opening, stops } from "./stops.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
@@ -406,11 +406,6 @@ export default Plugin.define({
     const unparks = releases(ctx, store, parking, fail);
     const posted = notices(ctx.storage, fail, parkNotice);
     const controller = new AbortController();
-    const load = (sessionID: string) =>
-      ctx.session.get({ sessionID }).catch((error: unknown) => {
-        if (missing(error)) return undefined;
-        throw error;
-      });
     const followable = async (under: string, caller: string) => {
       const above = under === caller ? undefined : await ctx.session.get({ sessionID: under });
       if (above?.parentID) throw new Error(`session_role: ${under} is a child session; follow a top-level one`);
@@ -648,11 +643,8 @@ export default Plugin.define({
             const repeated = sessions.filter((id, at) => sessions.indexOf(id) !== at);
             if (repeated.length) throw new Error(`session_order: listed twice: ${[...new Set(repeated)].join(", ")}`);
             if (sessions.includes(caller.id)) throw new Error(`session_order: leave out this session, ${caller.id}`);
-            const found = await Promise.all(sessions.map(load));
-            const bad = sessions.filter((_, at) => {
-              const session = found[at];
-              return !session || !eligible(session) || tag(session.title)?.flags.includes("refusals");
-            });
+            const { roots } = inventory(store);
+            const bad = sessions.filter((id) => !roots.has(id));
             if (bad.length) throw new Error(`session_order: not open top-level sessions: ${bad.join(", ")}`);
             const { sessionOrder, ...metadata } = caller.metadata ?? {};
             if (sessions.length) metadata.sessionOrder = [...sessions];
