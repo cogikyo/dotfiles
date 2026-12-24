@@ -190,21 +190,23 @@ function revision(body: string) {
 
 const local = ({ type, target }: { type: Type; target: string }) => type === "deploy" && target.trim() === destination;
 
-const Target = Schema.String.check(
+const Target = Schema.String.annotate({
+  description: "One line naming the environment, destination, branch or ref.",
+}).check(
   Schema.makeFilter(
     (text: string) =>
       (filled(text) && !/\p{Cc}/u.test(text) && bytes(text) <= 200) ||
       "Give the target as one nonblank line of at most 200 bytes.",
   ),
-).annotate({ description: "One line naming the environment, destination, branch or ref." });
+);
 
-const Body = Schema.String.check(
+const Body = Schema.String.annotate({ description: "Exactly what the user approves." }).check(
   Schema.makeFilter(
     (text: string) =>
       (filled(text) && !/(?![\n\t])\p{Cc}/u.test(text)) ||
       "Give a nonblank body without control characters other than newlines and tabs.",
   ),
-).annotate({ description: "Exactly what the user approves." });
+);
 
 const Action = Schema.Struct({ type: Schema.Literals(types), target: Target, body: Body }).check(
   Schema.makeFilter((effect) => {
@@ -216,12 +218,12 @@ const Action = Schema.Struct({ type: Schema.Literals(types), target: Target, bod
 
 export const Input = Schema.Struct({
   effects: Schema.Array(Action)
+    .annotate({ description: "1–4 effects, each answered on its own, in the order the user should review them." })
     .check(
       Schema.isMinLength(1),
       Schema.isMaxLength(4),
       Schema.makeFilter((effects) => effects.filter(local).length <= 1 || instructions),
-    )
-    .annotate({ description: "1–4 effects, each answered on its own, in the order the user should review them." }),
+    ),
 });
 export type Input = typeof Input.Type;
 
