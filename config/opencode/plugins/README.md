@@ -671,6 +671,7 @@ It records stored workflow status with its stake, open lanes and running one-sho
 When tool work ran after the last turn-final reply with no final report (including across a workflow end), the checkpoint marks `## Boundary` and `## Last reply` as unreported or stale and adds `## Unfinished turn` (capped at 3,000 characters) with the total count, `seq` range, and addressable `<messageID>#<index>` pointers; it omits hidden reasoning, raw tool outputs, and non-workflow inputs.
 When substantial earlier assistant text (at least 1,000 characters) exists outside `## Last reply`, the checkpoint adds `## Earlier replies` (up to 6 historical pointers within 2,000 characters, newest since the boundary first, not guaranteed final or delivered) with `<messageID>#<index>`, `seq`, length, and a 120-character lead.
 It quotes user messages and question-form answers since the boundary verbatim, newest first, and puts older user words in a separate `## Older user words` section.
+It also quotes the question cards the user dismissed, the Park offers he declined, and what he asked to change, delay or drop on a Workflow or Publish card, without the card's own instructions.
 `compact/checkpoint.ts` keeps the entire rendered `## Older user words` section body (including tags and omission note) within 6,000 characters, clipping a single mandatory older quote if needed, while `## User words` keeps the remaining history budget.
 The renderer trims history toward a 64,000-character budget, roughly 16K tokens.
 History cuts show `[omitted: …]` with a message ID range or `[clipped: …]` inside a message.
@@ -1474,8 +1475,8 @@ The Code Mode catalog lists only the tools main sessions use often with their si
 Queries default to 12 rows for `list` and 20 otherwise, accept `limit` up to 1000, and keep a 30-second subprocess deadline.
 `since` and `until` bound `list` by update time, and `text`, `reasoning` and `tools` by creation time.
 Code Mode strings stop at 50,000 characters with `…`; `text` and `part` rows include `length`, and `part` pages output with `from`.
-The direct tool keeps 800-character excerpts.
 A mail ID works as a `part`, and opens the message it was delivered in, along with any mail batched with it.
+The direct tool keeps 800-character excerpts.
 Host-visible tool output stops at 2,000 lines or 50 KiB; return counts, IDs, and short excerpts rather than raw rows from scripts.
 Use `list`, `text`, `reasoning`, `tools`, `part`, or `activity` before raw `sql`.
 `activity` takes a `session` and lists it and its visible descendants that have activity [Done](#done) waits on, root first.

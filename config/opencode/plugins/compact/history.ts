@@ -28,6 +28,7 @@ type Row = {
   id: string;
   type: string;
   at: number;
+  source: string | null;
   text: string | null;
   files: number | null;
   finish: string | null;
@@ -37,6 +38,7 @@ type Row = {
 
 const rows = `
   SELECT m.seq, m.id, m.type, m.time_created AS at,
+    json_extract(m.data, '$.metadata.source') AS source,
     json_extract(m.data, '$.text') AS text,
     json_array_length(m.data, '$.files') AS files,
     json_extract(m.data, '$.finish') AS finish,
@@ -58,16 +60,30 @@ const rows = `
     ) END AS parts
   FROM session_message m
   WHERE m.session_id = ?1 AND (m.type IN ('user', 'assistant', 'idle') OR (m.type = 'synthetic'
-    AND json_extract(m.data, '$.metadata.source') = 'question'
-    AND json_extract(m.data, '$.metadata.state') = 'answered'
-    AND COALESCE(json_extract(m.data, '$.metadata.by'), 'user') = 'user')
+    AND COALESCE(json_extract(m.data, '$.metadata.by'), 'user') = 'user'
+    AND CASE json_extract(m.data, '$.metadata.source')
+      WHEN 'question' THEN json_extract(m.data, '$.metadata.state') IN ('answered', 'closed')
+      WHEN 'workflow' THEN json_extract(m.data, '$.metadata.state') IN ('revise', 'delayed', 'dismissed')
+      WHEN 'park' THEN json_extract(m.data, '$.metadata.state') = 'declined'
+      WHEN 'publish' THEN EXISTS (
+        SELECT 1 FROM json_each(m.data, '$.metadata.decisions') WHERE value IN ('hold', 'changes'))
+    END)
     OR (m.type = 'compaction' AND json_extract(m.data, '$.status') = 'completed'))
   ORDER BY m.seq`;
+
+/** A card's notice also tells the session what to do next, and that's out of date once it has compacted. */
+function ruling(source: string | null, text: string) {
+  if (source === "workflow")
+    return text.replace(/^The user requested changes.*? Request: /s, "Workflow changes requested: ");
+  if (source === "publish")
+    return text.replace(/^ {3}Content: .*\n/gm, "").replace(/^(\d+\. \w+ approved)\. .*$/gm, "$1 back then.");
+  return text;
+}
 
 function decodeEntry(row: Row): Entry {
   const base = { id: row.id, seq: row.seq, at: row.at };
   if (row.type === "user") return { ...base, kind: "user", text: row.text ?? "", files: row.files ?? 0 };
-  if (row.type === "synthetic") return { ...base, kind: "answer", text: row.text ?? "" };
+  if (row.type === "synthetic") return { ...base, kind: "answer", text: ruling(row.source, row.text ?? "") };
   if (row.type === "idle") return { ...base, kind: "idle", outcome: row.outcome ?? undefined };
   if (row.type === "compaction") return { ...base, kind: "compaction" };
   const parts = Schema.decodeUnknownSync(Parts)(row.parts ?? "[]").filter(Schema.is(Part));
