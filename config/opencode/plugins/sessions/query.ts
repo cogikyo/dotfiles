@@ -1,6 +1,5 @@
 import { constants, Database, type SQLQueryBindings } from "bun:sqlite";
 import { writeFileSync } from "node:fs";
-import { running } from "../run/state.ts";
 import type { Query } from "./server.ts";
 import { retag, tag, title } from "./tags.ts";
 
@@ -45,19 +44,6 @@ export const activity = (session: string, schema = "main") => ({
   jobs: `${schema}.job WHERE session_id = ${session}.id AND status = 'running'`,
 });
 
-const kinds = (label: string, column: string, known: string[], from: string) =>
-  `(SELECT group_concat(DISTINCT reason ORDER BY reason) FROM (SELECT '${label} ' ||
-    iif(${column} IN (${list(known)}), ${column}, 'other') AS reason FROM ${from}))`;
-
-export function reasons(session: string, schema: string) {
-  const is = activity(session, schema);
-  const runs = list(running().map((run) => run.sessionID));
-  return `concat_ws(',', iif(${is.busy}, 'busy'), iif(${is.suspended}, 'suspended'),
-    iif(${is.compacting}, 'compacting'), iif(${session}.id IN (${runs}), 'run'),
-    ${kinds("queued", "type", ["user", "synthetic", "compaction", "move"], is.inbox)},
-    ${kinds("job", "kind", ["shell", "subagent", "image", "video", "codemode"], is.jobs)})`;
-}
-
 export type Row = Record<string, unknown>;
 export type Reader = (db: Database, args: Query, raw: string) => Row[];
 type Op = { opcode: string; p1: number; p2: number; p3: number; p4: unknown };
@@ -70,7 +56,7 @@ class Slice {
   ) {}
 }
 
-const queries: Record<Exclude<Query["query"], "idle">, Reader> = {
+const queries: Record<Exclude<Query["query"], "activity" | "idle">, Reader> = {
   list: (db, args) =>
     db
       .query<Row, SQLQueryBindings[]>(
@@ -142,31 +128,12 @@ const queries: Record<Exclude<Query["query"], "idle">, Reader> = {
       throw new Error(`assistant messages hold ${items} content items; address one as <message ID>#<index>`);
     return [{ id: address, ...head, ...detail(JSON.parse(item), index === undefined, args.from ?? 0) }];
   },
-  activity: live,
   sql: (db, args) =>
     select(db, required(args.sql, "sql"), [...(args.params ?? [])], false)
       .drop(args.offset ?? 0)
       .take(args.limit)
       .toArray(),
 };
-
-function live(db: Database, args: Query) {
-  const id = required(args.session, "session");
-  if (!db.query("SELECT 1 FROM session_v2 WHERE id = ?1").get(id)) throw new Error(`no session ${id}`);
-  return db
-    .query<{ id: string; reasons: string }, SQLQueryBindings[]>(
-      `WITH RECURSIVE tree(id) AS (
-         SELECT ?1 UNION SELECT child.id FROM session_v2 AS child JOIN tree ON child.parent_id = tree.id
-       )
-       SELECT s.id, ${reasons("s", store)} AS reasons
-       FROM tree JOIN session_v2 AS s ON s.id = tree.id
-       WHERE reasons != ''
-       ORDER BY s.id != ?1, s.time_created, s.id
-       LIMIT ?2 OFFSET ?3`,
-    )
-    .all(id, args.limit, args.offset ?? 0)
-    .map((row) => ({ id: row.id, reasons: row.reasons.split(",") }));
-}
 
 function excerpts(db: Database, args: Query) {
   return db
@@ -348,7 +315,7 @@ function shape(row: Row, redact: (text: string) => string) {
   );
 }
 
-function required(value: string | undefined, name: string) {
+export function required(value: string | undefined, name: string) {
   if (!value) throw new Error(`${name} is required for this query`);
   return value;
 }
@@ -384,7 +351,7 @@ function specific(text: string) {
   return text.length >= 10 && text.trim().split(/\s+/u).length >= 2;
 }
 
-function list(values: Iterable<string>) {
+export function list(values: Iterable<string>) {
   return [...values].map((value) => `'${value.replaceAll("'", "''")}'`).join(", ");
 }
 
@@ -513,6 +480,13 @@ export function stream(path: string, sql: string, params: string[], scan: boolea
   });
 }
 
+// Loading Effect for run state costs more than most queries, so these two load only when asked for.
+async function reader(query: Query["query"]) {
+  if (query === "idle") return (await import("./idle.ts")).scan;
+  if (query === "activity") return (await import("./live.ts")).live;
+  return queries[query];
+}
+
 if (import.meta.main) {
   try {
     const path = process.argv[2];
@@ -520,7 +494,7 @@ if (import.meta.main) {
     const input: Query = JSON.parse(await Bun.stdin.text());
     const mail = input.query === "part" && input.part ? await import("../mail/store.ts") : undefined;
     const args = mail ? { ...input, part: mail.landed(input.part!, path) } : input;
-    const read = args.query === "idle" ? (await import("./idle.ts")).scan : queries[args.query];
+    const read = await reader(args.query);
     process.stdout.write(JSON.stringify(run(path, args, read)));
   } catch (error) {
     process.stdout.write(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));

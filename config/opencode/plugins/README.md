@@ -1487,7 +1487,7 @@ Each row holds only `id` and `reasons`: `busy`, `suspended`, `compacting`, `run`
 Inbox types and job kinds outside the host's fixed sets read as `other`; titles, payloads, commands and job output never appear.
 An empty first page means only that the visible tree is quiet, and an unknown session ID is an error.
 It does not mean Done is eligible: Done has its own checks and still waits on hidden `REFUSALS` descendants.
-`sessions/query.ts` owns these conditions, and Done's member check reuses them.
+`sessions/live.ts` and `activity` in `sessions/query.ts` own these conditions, and Done's member check reuses them.
 Raw `sql` can read `session_inbox`, but only the fixed activity checks can read `job`.
 Assistant item addresses are `<message ID>#<index>`; bare message IDs read non-assistant text.
 The index follows the host's order: `session_part` rows by `ordinal`, then any inline `data.content[]` items.
@@ -1502,6 +1502,7 @@ For quick reads, `opencode-db` is an optional shortcut that hides `REFUSALS` ses
 On Linux, `dctl setup home` links it into `~/.local/bin`.
 Run it from any directory with `opencode-db [--scan] [--timeout 2m] "<SELECT or WITH>" [value…]`.
 Use `-` for SQL on stdin. Each `?` takes the next argument as text.
+It runs at the lowest CPU priority, so many calls at once leave the server and other work room.
 Message and part reads require a bounded index seek, such as on `session_id` or a part's `message_id`, unless you pass `--scan` to the command.
 
 ```bash

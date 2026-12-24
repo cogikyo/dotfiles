@@ -1,7 +1,7 @@
-#!/usr/bin/env -S bun --config=/dev/null --no-env-file --tsconfig-override=/dev/null
+#!/usr/bin/env -S nice -n 19 bun --config=/dev/null --no-env-file --tsconfig-override=/dev/null
 import { once } from "node:events";
 import { Worker } from "node:worker_threads";
-import { located } from "../mail/store.ts";
+import { located } from "./path.ts";
 import { readable, stream } from "./query.ts";
 
 const usage = `Usage: opencode-db [--scan] [--timeout 2m] "<SELECT or WITH>" [value…]
