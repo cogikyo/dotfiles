@@ -68,5 +68,6 @@ Missing credentials alone do not trigger the switch.
 ## Verification
 
 Run `bun run check` from `config/opencode` for local type, lint, and format checks.
-Code run from an agent's shell cannot load Claude credentials through the plugin, so test harnesses see a login failure.
+Code run from an agent's shell cannot load Claude credentials through the plugin.
+Test harnesses, and any server started there, get an authentication error that says to start OpenCode from a normal terminal.
 Credential refresh and signed live requests require separate user-approved verification because they can write real account files and refresh locks.

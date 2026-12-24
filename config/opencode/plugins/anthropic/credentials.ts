@@ -29,9 +29,11 @@ const execFileAsync = promisify(execFile);
 const terminalErrors = new Set(["invalid_grant", "invalid_client", "unauthorized_client", "unsupported_grant_type"]);
 
 export type Token = { accessToken: string; refreshToken: string; expiresAt: number; scopes?: string[] };
-export type Failure = "transient" | "login";
+export type Failure = "transient" | "login" | "shell";
 
 type Exchange = { token: Token } | { failure: Failure; detail: string; retryAfter?: number };
+
+const shelled = () => Boolean(process.env.OPENCODE_SESSION_ID);
 
 const fresh = (token: Token, rejected?: string) =>
   token.accessToken !== rejected && token.expiresAt > Date.now() + margin;
@@ -129,7 +131,7 @@ export class Credentials {
 
   async renew(rejected?: string): Promise<Token | Failure> {
     const stored = this.read();
-    if (!stored) return "login";
+    if (!stored) return shelled() ? "shell" : "login";
     if (fresh(stored, rejected)) return (this.token = stored);
     this.inflight ??= this.refresh(stored.accessToken, rejected !== undefined).finally(
       () => (this.inflight = undefined),
@@ -145,7 +147,7 @@ export class Credentials {
   }
 
   private read(): Token | undefined {
-    if (process.env.OPENCODE_SESSION_ID) {
+    if (shelled()) {
       this.log(Effect.logWarning("anthropic: credentials are not read inside an agent shell", { file: this.file }));
       return undefined;
     }

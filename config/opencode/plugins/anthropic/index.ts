@@ -161,7 +161,9 @@ export default Plugin.define({
         : apiError(
             401,
             "authentication_error",
-            `${account.id}: Claude credentials are unavailable or expired. Run ${account.loginCommand}.`,
+            kind === "shell"
+              ? `${account.id}: this OpenCode server was started from an agent's shell, where Claude credentials are never read. This says nothing about your login. Quit it and start OpenCode from a normal terminal.`
+              : `${account.id}: Claude credentials are unavailable or expired. Run ${account.loginCommand}.`,
           );
 
     const open = async (model: string, skip: Account | undefined, sessionID: Session.ID) => {
