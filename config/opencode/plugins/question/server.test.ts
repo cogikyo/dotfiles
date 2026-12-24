@@ -448,7 +448,7 @@ describe("idle hook", () => {
     }
   });
 
-  test("an Owner still gets a check for actionable work beside a background job", async () => {
+  test("an Owner gets no check while a subagent runs and a ready step nudge on the next idle after it returns", async () => {
     const world = host("owner-active");
     world.metadata = { sessionRole: propose(sessionID, "owner", "Release") };
     world.flow = link(
@@ -459,6 +459,8 @@ describe("idle hook", () => {
     const instance = await load(world);
     world.messages.push(user(), reply("Standing by."));
     await instance.idle([{ sessionID, kind: "subagent", childSessionID: "ses_build", agent: "build/general" }]);
+    expect(checks(world)).toHaveLength(0);
+    await instance.idle();
     expect(checks(world)[0]?.text).toContain("Ready unstarted steps: 2.");
   });
 

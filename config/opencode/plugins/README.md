@@ -318,8 +318,9 @@ Wrap built-in tools that open forms through the Effect API to keep the calling f
 ### Idle check
 
 Without a queued form, the idle hook checks ordinary Collab tasks for an unexplained stop, even after a commit or workflow end.
-A running job, active lane or [work wait](#parking) does not excuse independent work, returned results or an outstanding ask.
-A wait or non-subagent job can account for a lone ready `self` or `gate` step when no lane is running or has returned.
+While the session has a background subagent job, the check skips plan steps but still checks for questions asked only in prose.
+A running lane alone does not suppress nudges for other steps.
+A [work wait](#parking) or non-subagent job can account for a lone ready `self` or `gate` step only when no lane is running and no result awaits review.
 The `Ask check` lists unstarted steps, returned results and ready `you` steps separately, and drops the ready and `you` step nudges while a [session hold](#parking) applies.
 An open approval card covers its `you` step across plan changes, until that step or any step before it changes, or a repair round is spent.
 

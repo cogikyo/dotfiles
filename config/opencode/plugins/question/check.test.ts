@@ -126,7 +126,7 @@ const flow = start(
   after: 1, 3`,
 );
 const linked = link(flow, "ses_lane", 1);
-const job = { kind: "subagent", sessionID: "ses_a", childSessionID: "ses_lane", agent: "build/general" };
+const job = { kind: "subagent", sessionID: "ses_a", agent: "build/general" };
 const park = (wake: object) => ({
   session: {
     title: "Release Work",
@@ -194,13 +194,21 @@ describe("ordinary handoffs", () => {
     }
   });
 
-  test("work released beside an active lane or active wait still needs a handoff", () => {
-    for (const state of [{ background: [job] }, { ...wait, lanes: { ses_lane: "running" as const } }]) {
-      const reviewWith = (extra: Partial<Turn>) => review(turn([user(), reply(DONE)], { ...state, ...extra }));
-      expect(reviewWith({ flow: linked })).toMatchObject({ action: "nudge", ready: [2] });
-      expect(reviewWith({ flow: update(linked, { done: [2] }) })).toMatchObject({ action: "nudge", steps: [3] });
-      expect(reviewWith({ flow: update(linked, { done: [2, 3] }) })).toEqual({ action: "skip" });
-    }
+  test("a background subagent suppresses plan steps but not a question in prose", () => {
+    const extra = { background: [job], flow: linked, lanes: { ses_lane: "idle" as const } };
+    expect(action([user(), reply(DONE)], extra)).toBe("skip");
+    expect(action([user(), reply(DONE)], { ...extra, flow: update(linked, { done: [2] }) })).toBe("skip");
+    expect(review(turn([user(), reply(ASK)], extra))).toEqual({ action: "nudge", messageID: expect.any(String) });
+  });
+
+  test("a running lane without a background job leaves other ready steps visible", () => {
+    const extra = { flow: linked, lanes: { ses_lane: "running" as const } };
+    expect(review(turn([user(), reply(DONE)], extra))).toMatchObject({ action: "nudge", ready: [2] });
+    expect(review(turn([user(), reply(DONE)], { ...extra, flow: update(linked, { done: [2] }) }))).toMatchObject({
+      action: "nudge",
+      steps: [3],
+    });
+    expect(action([user(), reply(DONE)], { ...extra, flow: update(linked, { done: [2, 3] }) })).toBe("skip");
     expect(action([user(), reply(DONE)], { flow, ...park({ kind: "manual" }) })).toBe("skip");
     expect(action([user(), reply(ASK)], wait)).toBe("nudge");
   });
@@ -234,7 +242,6 @@ describe("ordinary handoffs", () => {
     expect(action([user(), reply(DONE)], { flow: self, background: [{ ...shell, sessionID: "ses_other" }] })).toBe(
       "nudge",
     );
-    expect(action([user(), reply(DONE)], { flow: self, background: [job] })).toBe("nudge");
     expect(action([user(), reply(ASK)], { ...wait, background: [{ ...job, agent: "verify/decide" }] })).toBe("skip");
   });
 
@@ -269,7 +276,7 @@ describe("ordinary handoffs", () => {
     });
     const replacement = link(linked, "ses_new", 1);
     const verdict = review(
-      turn([user(), reply(DONE)], { ...extra, flow: replacement, background: [{ ...job, childSessionID: "ses_new" }] }),
+      turn([user(), reply(DONE)], { flow: replacement, lanes: { ...extra.lanes, ses_new: "running" } }),
     );
     expect(verdict).toEqual({ action: "nudge", ready: [2], messageID: expect.any(String) });
   });
@@ -286,7 +293,7 @@ describe("ordinary handoffs", () => {
     const previous = link(link(plan, "ses_lane", 1), "ses_review", 2);
     const repaired = update(update(previous, { done: [1, 2], fail: [3] }), { repair: [1] });
     const lanes = { ses_lane: "idle", ses_review: "idle" } as const;
-    const running = { flow: repaired, lanes, background: [job] };
+    const running = { flow: repaired, lanes: { ...lanes, ses_lane: "running" as const } };
     expect(ready(repaired)).toEqual([1]);
     expect(action([user(), reply("Waiting for the build.")], running)).toBe("skip");
     expect(review(turn([note("subagent"), reply(DONE)], { flow: repaired, lanes }))).toEqual({
@@ -339,7 +346,7 @@ describe("ordinary handoffs", () => {
     for (const text of [ASK, "Just your approval to ship.", "That requires separate approval."])
       expect(action([user(), reply(text)], owner)).toBe("nudge");
     expect(action([user(), reply(ASK)], { ...owner, background: [job] })).toBe("nudge");
-    const extra = { ...owner, flow: linked, background: [job] };
+    const extra = { ...owner, flow: linked, lanes: { ses_lane: "running" as const } };
     expect(review(turn([note("mail"), reply(DONE)], extra))).toMatchObject({ action: "nudge", ready: [2] });
     const released = { ...extra, flow: update(linked, { done: [2] }) };
     expect(review(turn([note("mail"), reply(DONE)], released))).toMatchObject({ action: "nudge", steps: [3] });

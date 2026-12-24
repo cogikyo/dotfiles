@@ -39,7 +39,6 @@ type Background = {
   readonly kind: string;
   readonly sessionID: string;
   readonly agent?: string;
-  readonly childSessionID?: string;
 };
 
 export type LedgerFlow = {
@@ -249,11 +248,11 @@ function alarm(period: readonly Message[], session: Turn["session"]) {
 }
 
 function work({ flow, lanes, hold }: Turn, jobs: readonly Background[], wait: boolean) {
-  if (!flow) return { unstarted: [], returned: [], decisions: [], running: false };
+  if (!flow || jobs.some((job) => job.kind === "subagent"))
+    return { unstarted: [], returned: [], decisions: [], running: false };
   const { steps } = parse(flow.source);
-  const active = new Set(jobs.map((job) => job.childSessionID));
   const available = ready(flow, steps);
-  const state = phases(flow, steps, available, (id) => (active.has(id) ? "running" : lanes?.[id]));
+  const state = phases(flow, steps, available, (id) => lanes?.[id]);
   const open = steps.filter(({ n }) => state[n] === "ready");
   const running = Object.values(state).includes("running");
   const returned = available.filter((n) => state[n] === "returned");
@@ -262,7 +261,7 @@ function work({ flow, lanes, hold }: Turn, jobs: readonly Background[], wait: bo
     (open[0].owner.kind === "self" || open[0].owner.kind === "gate") &&
     !running &&
     !returned.length &&
-    (wait || jobs.some((job) => job.kind !== "subagent"));
+    (wait || jobs.length > 0);
   return {
     unstarted: blocked || hold ? [] : open.filter(({ owner }) => owner.kind !== "you").map(({ n }) => n),
     decisions: hold ? [] : open.filter(({ owner }) => owner.kind === "you").map(({ n }) => n),
