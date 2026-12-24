@@ -452,7 +452,8 @@ A model switch, an instruction update (a `system` message) or a compaction withi
 After a restart, [far less drops it](#cards-after-a-restart).
 
 When a card closes and Cullyn didn't cause it, one note names the card, gives the reason and wakes the session.
-His own message, `/goal`, `/skill`, `!command` or agent switch closes the card without a note, and so does closing, archiving or parking the session.
+His own message, `/goal`, `/skill`, `!command` or agent switch closes the card without a note, unless he also said "just send it" for that card and nothing was sent.
+Closing, archiving or parking the session never sends one.
 
 Interrupting the turn that made the offer drops it with a note, because the host records another session's interrupt the same way as his.
 After an interrupted turn, the note waits for the session's next turn instead of waking it, so his Esc still stops the work.

@@ -108,7 +108,7 @@ export function registration(entry: Entry) {
 type Offer = { readonly sessionID: string; readonly messageID: string; readonly items?: readonly Item[] };
 type Said = Prompt & { readonly metadata?: { readonly post?: { readonly form: string } } };
 
-export function replaced(file: string, { sessionID: root, messageID, items = [] }: Offer) {
+export function replies(file: string, { sessionID: root, messageID, items = [] }: Offer) {
   const confirms = (said: Said) => {
     const post = said.metadata?.post;
     return !!post && sends({ form: post.form, root, items }, said, post);
@@ -117,9 +117,9 @@ export function replaced(file: string, { sessionID: root, messageID, items = [] 
     const call = db
       .query<{ seq: number }, [string, string]>("SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2")
       .get(root, messageID);
-    if (!call) return true;
+    if (!call) return;
     const rows = db.query<{ data: string }, [string, number]>(spoken).all(root, call.seq);
-    return rows.some(({ data }) => !confirms(JSON.parse(data)));
+    return rows.map(({ data }) => confirms(JSON.parse(data)));
   });
 }
 
@@ -138,7 +138,8 @@ export const strayed = ({ file, context: { sessionID, messageID } }: Entry) =>
   undefined;
 
 export const dropped = (entry: Entry) =>
-  replaced(entry.file, { ...entry.context, items: entry.rows.map(({ item }) => item) }) || !!strayed(entry);
+  (replies(entry.file, { ...entry.context, items: entry.rows.map(({ item }) => item) })?.includes(false) ?? true) ||
+  !!strayed(entry);
 
 const noted = `
   SELECT 1 FROM (SELECT data FROM session_message WHERE session_id = ?1 AND type = 'synthetic'

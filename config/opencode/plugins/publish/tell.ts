@@ -1,7 +1,7 @@
 import { Session } from "@opencode/schema/session";
 import { Effect, Predicate } from "effect";
 import { ineligible } from "../done/state.ts";
-import { mourned, replaced } from "./history.ts";
+import { mourned, replies } from "./history.ts";
 import type { Item } from "./item.ts";
 import { name } from "./offer.ts";
 import type { Run } from "./pending.ts";
@@ -27,7 +27,8 @@ export const tell = Effect.fn("publish.tell")(function* (run: Run, lost: Lost) {
   const { sessionID, callID, items, formID, why } = lost;
   const session = yield* find(run, sessionID);
   if (!session || ineligible(session)) return;
-  if (replaced(run.file, lost) || mourned(run.file, sessionID, callID)) return;
+  const said = replies(run.file, lost);
+  if (!said || (said.includes(false) && !said.includes(true)) || mourned(run.file, sessionID, callID)) return;
   const cards = items?.map((item) => {
     const target = JSON.stringify(item.target);
     return name(item) === item.target ? target : `${name(item)} (${target})`;
