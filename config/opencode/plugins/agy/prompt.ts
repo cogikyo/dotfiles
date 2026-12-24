@@ -27,6 +27,7 @@ export function preface() {
     "- `mcp_opencode_execute` is the Code Mode `execute` tool described below. Call its catalog tools and `search` inside `mcp_opencode_execute`.",
     "- `search_web` searches the web. `manage_task` can list, check, or kill background commands, but not send them input.",
     `- ${refused.map((name) => `\`${name}\``).join(", ")} are refused. For ordinary questions use \`mcp_opencode_questions\` when listed, otherwise ask in your reply if permitted. Delegate with \`mcp_opencode_subagent\` when listed.`,
+    "- Antigravity's rule about linking every file doesn't apply here. Write file references as plain `path:line` text, never `file://` links.",
     "- A subagent runs in the background; its result arrives later in a `<background-result>` message from OpenCode, not from the user.",
     "- Ignore any `[Notice]` that a server restart stopped all your subagents and background tasks. It appears whenever this conversation reopens. OpenCode subagents and `mcp_opencode_shell` jobs keep running. Check a `run_command` background command before starting it again.",
   ].join("\n");
