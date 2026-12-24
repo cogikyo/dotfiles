@@ -271,5 +271,6 @@ function pickText(billing: Json, key: string) {
 
 function ratioPercent(used: number | undefined, limit: number | undefined) {
   if (used === undefined || limit === undefined || limit <= 0) return undefined;
-  return normalizePercent((used / limit) * 100);
+  // normalizePercent would read a percentage below 1 as a fraction and turn 0.5% into 50%.
+  return Math.max(0, Math.min(100, (used / limit) * 100));
 }
