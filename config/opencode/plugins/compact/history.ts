@@ -64,7 +64,7 @@ const rows = `
     AND CASE json_extract(m.data, '$.metadata.source')
       WHEN 'question' THEN json_extract(m.data, '$.metadata.state') IN ('answered', 'closed')
       WHEN 'workflow' THEN json_extract(m.data, '$.metadata.state') IN ('revise', 'delayed', 'dismissed')
-      WHEN 'park' THEN json_extract(m.data, '$.metadata.state') = 'declined'
+      WHEN 'park' THEN json_extract(m.data, '$.metadata.state') IN ('change', 'continued', 'declined', 'dismissed')
       WHEN 'publish' THEN EXISTS (
         SELECT 1 FROM json_each(m.data, '$.metadata.decisions') WHERE value IN ('hold', 'changes'))
     END)
@@ -73,11 +73,19 @@ const rows = `
 
 /** A card's notice also tells the session what to do next, and that's out of date once it has compacted. */
 function ruling(source: string | null, text: string) {
-  if (source === "workflow")
-    return text.replace(/^The user requested changes.*? Request: /s, "Workflow changes requested: ");
-  if (source === "publish")
-    return text.replace(/^ {3}Content: .*\n/gm, "").replace(/^(\d+\. \w+ approved)\. .*$/gm, "$1 back then.");
-  return text;
+  switch (source) {
+    case "workflow":
+      return text.replace(/^The user requested changes.*? Request: /s, "Workflow changes requested: ");
+    case "park":
+      return text.replace(/^Load the park skill.*?\n/s, "Park changes requested: ");
+    case "publish":
+      return text
+        .replace(/^ {3}Content: .*\n/gm, "")
+        .replace(/^(\d+\. \w+ (?:approved|changes requested))\. .*$/gm, "$1 back then.")
+        .replace(/\nAn approval covers.*$/s, "");
+    default:
+      return text;
+  }
 }
 
 function decodeEntry(row: Row): Entry {
