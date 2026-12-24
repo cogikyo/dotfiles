@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: landed.sh <worktree> [target-ref] (default: main checkout's branch or its upstream)
+# Usage: landed.sh <worktree> [target-ref] (default: main checkout's branch or its upstream, else origin/<branch>)
 # Exit 0: target contains all non-ignored worktree changes.
 # Exit 1: unlanded paths or nested repositories.
 # Exit 2: refused.
@@ -20,14 +20,16 @@ if (($# == 2)); then
 else
   branch=$(git -C "$main" symbolic-ref --quiet --short HEAD) || refuse "main checkout is detached; pass a target ref"
   targets=("$branch")
-  if up=$(git -C "$main" rev-parse --abbrev-ref "$branch@{upstream}" 2>/dev/null) &&
-    git -C "$wt" rev-parse --quiet --verify "$up^{commit}" >/dev/null &&
+  up=$(git -C "$main" rev-parse --abbrev-ref "$branch@{upstream}" 2>/dev/null) || up=origin/$branch
+  if git -C "$wt" rev-parse --quiet --verify "$up^{commit}" >/dev/null &&
     [[ $(git -C "$wt" rev-parse "$up^{commit}") != $(git -C "$wt" rev-parse "$branch^{commit}") ]]; then
     targets+=("$up")
   fi
 fi
+own=$(git -C "$wt" rev-parse --symbolic-full-name HEAD)
 for target in "${targets[@]}"; do
   git -C "$wt" rev-parse --quiet --verify "$target^{commit}" >/dev/null || refuse "unknown target $target"
+  [[ $(git -C "$wt" rev-parse --symbolic-full-name "$target") != "$own" ]] || refuse "$target is what $wt has checked out"
 done
 
 for op in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG; do
@@ -43,7 +45,8 @@ trap 'rm -rf -- "$tmp"' EXIT
 mkdir "$tmp/objects"
 export GIT_INDEX_FILE=$tmp/index GIT_OBJECT_DIRECTORY=$tmp/objects GIT_ALTERNATE_OBJECT_DIRECTORIES=$objects
 if [[ -e $index ]]; then
-  cp -- "$index" "$GIT_INDEX_FILE"
+  # A newer index timestamp hides a same-size edit made in the second the index was last written.
+  cp -p -- "$index" "$GIT_INDEX_FILE"
 else
   git -C "$wt" read-tree "$head"
 fi

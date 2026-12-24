@@ -105,7 +105,7 @@ Fetch the remote first when the repository has one.
 - For one or more named linked worktrees (such as drafts plus a release checkout), run `./check-landed.sh [--target <ref>] [--] <worktree>...` from this skill directory.
   - `check-landed.sh` reuses `landed.sh` on each named path without sweeping the repository and refuses an empty list or missing paths (exit `2`) so typos cannot pass silently.
   - It prints `status: landed`, `unlanded`, or `refused` with every `unique:` path and refusal, then exits `0` only when all match, `1` when any is unlanded, and `2` when any is refused or fails unexpectedly.
-- When `[target-ref]` or `--target` is omitted, `landed.sh` defaults to the main checkout's branch and also passes when that branch's upstream contains the work.
+- When `[target-ref]` or `--target` is omitted, `landed.sh` defaults to the main checkout's branch and also passes when that branch's upstream contains the work, or `origin/<branch>` if it has no upstream.
 - Ignored files do not count toward unlanded diffs.
 
 Never treat exit `0` or `status: landed` alone as permission to remove a worktree; a fresh, active, handed-off, or unrelated checkout can also pass trivially.
