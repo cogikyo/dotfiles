@@ -166,7 +166,7 @@ Other releases that land during a turn, such as a Park completion or alarm, leav
 
 - **Claude:** 5 minutes before the prompt cache expires, from the clock that `anthropic/held.ts` records and exports as `expiry`.
   - Expired clocks are deleted, so no clock means the cache is gone and the letter waits for the next turn.
-  - An assigned Owner, PM or Maintainer is still woken once the letter is a day old, because a cold wake rewrites its whole prompt.
+  - An assigned Owner, PM or Maintainer is still woken once the letter is 12 hours old, because a cold wake rewrites its whole prompt.
 - **Other models:** no expiry is known, so only an assigned Owner, PM or Maintainer is woken, once the letter is 10 minutes old.
 
 `mail/mail.ts` adds `level` to letters stored before levels existed, when `read` or a receipt loads them, and nothing else derives it.
