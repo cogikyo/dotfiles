@@ -14,6 +14,7 @@ import { temp } from "../guard/paths.ts";
 import type { Listed } from "./bridge.ts";
 import type { Owner } from "./gate.ts";
 import { budget, plan, type Plan } from "./history.ts";
+import { quoted } from "./prompt.ts";
 import { failure, type Result } from "./session.ts";
 import { late, reply, spill } from "./tools.ts";
 import type { Transcript } from "./transcript.ts";
@@ -201,5 +202,6 @@ async function prompt(turn: Turn, conversation: Plan, dir: string) {
   const blocks = turn.session.resumed
     ? [...(await late(conversation.results, dir)), ...conversation.next]
     : conversation.full;
-  return spill(blocks, path.join(dir, `prompt-${randomUUID()}.txt`), budget, "prompt");
+  const safe = blocks.map((block) => (block.type === "text" ? { ...block, text: quoted(block.text) } : block));
+  return spill(safe, path.join(dir, `prompt-${randomUUID()}.txt`), budget, "prompt");
 }

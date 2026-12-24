@@ -1033,6 +1033,8 @@ Each turn starts `agy acp` in the lane's session folder, bridging allowed OpenCo
 `agy/session.ts` uses `session/resume` with `agy`'s `systemPrompt.append` to send a short note (`agy/prompt.ts`) and then the request's system messages in order, so each lane gets its own agent prompt and the `AGENTS.md` instructions OpenCode adds.
 The note maps ordinary shell commands to `run_command` and routes Code Mode tools through `mcp_opencode_execute`.
 When listed, `mcp_opencode_questions` handles ordinary asks and `mcp_opencode_subagent` delegates work with `<background-result>` reports.
+It also says to ignore the notice `agy` adds each time a conversation reopens, which claims a server restart stopped every subagent and background task.
+`agy` runs `/goal`, `/plan` and six more of its own commands wherever they stand alone in a prompt, so `agy/model.ts` puts them in backticks first.
 The append carries OpenCode's system prompt as of the turn, which sets the instruction baseline; new conversations call `session/new` first.
 `AGENTS.md` edits made mid-session reach the agent as OpenCode's update messages in the turn text, so a lossy replay can drop them.
 A turn fails when `agy` does not advertise `systemPrompt.append`, since it would otherwise run without its role's instructions.
