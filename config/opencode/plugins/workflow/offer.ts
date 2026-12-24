@@ -97,14 +97,14 @@ export function routine(sessionID: string, id: string, metadata: unknown) {
     mail.id === id &&
     mail.to === sessionID &&
     mail.from !== sessionID &&
-    !mail.urgent &&
+    mail.level !== "urgent" &&
     !mail.completed
   );
 }
 
 export function urgent(sessionID: string, metadata: unknown) {
   const mail = read(metadata);
-  return !!mail?.urgent && !mail.completed && mail.to === sessionID && mail.from !== sessionID;
+  return mail?.level === "urgent" && !mail.completed && mail.to === sessionID && mail.from !== sessionID;
 }
 
 export function late({ workflow }: Offer, { type, metadata }: Pick<Message, "type" | "metadata">) {

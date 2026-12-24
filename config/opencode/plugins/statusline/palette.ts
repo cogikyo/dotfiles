@@ -9,12 +9,16 @@ export const colors = {
   brightYellow: RGBA.fromHex("#f5d599"),
   orange: RGBA.fromHex("#f8b486"),
   red: RGBA.fromHex("#f08898"),
+  ruby: RGBA.fromHex("#f07a88"),
   brightRed: RGBA.fromHex("#f29ca9"),
   scarlet: RGBA.fromHex("#ff6259"),
   rose: RGBA.fromHex("#dba0ae"),
   magenta: RGBA.fromHex("#b29ae8"),
   pink: RGBA.fromHex("#ea76c0"),
   sky: RGBA.fromHex("#7cc5ef"),
+  aqua: RGBA.fromHex("#75e6d5"),
+  steel: RGBA.fromHex("#90a4c7"),
+  slate: RGBA.fromHex("#7690b9"),
   muted: RGBA.fromHex("#7b7fb0"),
 } as const;
 

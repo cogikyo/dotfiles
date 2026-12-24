@@ -1,30 +1,20 @@
 import type { Database } from "bun:sqlite";
 import { screen } from "../sessions/inventory.ts";
-import { parked } from "../sessions/park.ts";
 import { activity } from "../sessions/query.ts";
 import { serial } from "../sessions/writes.ts";
 import { halted } from "../sessions/hold.ts";
-import type { Forms } from "./advice.ts";
 import { control } from "./control.ts";
-import {
-  collects,
-  exact,
-  located,
-  type Outcome,
-  overdue,
-  type Receipt,
-  type Receipts,
-  type Recovery,
-  urgent,
-} from "./receipts.ts";
+import { levels } from "./mail.ts";
+import { exact, located, type Outcome, type Receipt, type Receipts, type Recovery, urgent } from "./receipts.ts";
 import type { Load, Loaded, Refusal } from "./rpc.ts";
 import { place } from "./store.ts";
+import { rest, type Rest, starts } from "./timing.ts";
 import { incarnation, message, type Message, waking } from "./transcript.ts";
 import { workWait, woken } from "./verdicts.ts";
 
 export type Location = { directory: string; workspaceID?: string | null };
 type Desk = {
-  forms: Forms;
+  forms(id: string): Promise<readonly { metadata?: Readonly<Record<string, unknown>> }[]>;
   permissions(root: string): Promise<readonly unknown[]>;
   ready?(id: string): void;
 };
@@ -41,11 +31,11 @@ export type Host = {
   synthetic(wake: Wake): Promise<unknown>;
   outcome: Outcome;
   publishing?(root: string, through: number, messages: Message[]): void;
-  hints?(id: string): ((id: string, batch: Set<string>) => string | undefined) | undefined;
   changed?(): void;
 };
 type Step = {
   sessionID: string;
+  first: boolean;
   messages: { text: string; description?: string; metadata?: Record<string, unknown> }[];
 };
 type Plan = { row: Receipt; original?: string };
@@ -98,7 +88,7 @@ function warming(box: Receipts, { location, sessionID }: Target) {
   return owner(box, location);
 }
 
-export function deskFor(box: Receipts, id: string) {
+function deskFor(box: Receipts, id: string) {
   const location = place(id, box.host);
   return location && owner(box, location);
 }
@@ -137,6 +127,8 @@ const passive = `type='synthetic' AND delivery='steer' AND wake_on_restart=0 AND
 const projection = `
   SELECT directory, workspace_id AS workspaceID, metadata,
     EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND type = 'user') AS user,
+    EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND type = 'user' AND json_type(payload, '$.metadata.automation') IS NULL
+      AND json_type(payload, '$.metadata.sessionOrigin') IS NULL) AS human,
     EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND type <> 'user' AND (${passive}) IS NOT TRUE) AS other,
     EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1 AND type = 'synthetic') AS notes,
     time_suspended IS NOT NULL AS claimed,
@@ -144,7 +136,9 @@ const projection = `
     time_idle IS NULL AND time_busy IS NULL OR idle_outcome = 'succeeded' AS settled,
     coalesce((SELECT max(seq) FROM session_message WHERE session_id=?1),-1) AS floor,
     coalesce((SELECT seq FROM event_sequence WHERE aggregate_id=?1),-1) AS through,
-    coalesce((SELECT max(seq) FROM session_message WHERE session_id=?1 AND type='assistant'),-1) AS assistant
+    coalesce((SELECT max(seq) FROM session_message WHERE session_id=?1 AND type='assistant'),-1) AS assistant,
+    (SELECT type='assistant' AND data ->> '$.finish'='stop' FROM session_message
+      WHERE session_id=?1 AND type IN ('user','synthetic','assistant') ORDER BY seq DESC LIMIT 1) IS 1 AS replied
 `;
 const state = `${projection}
   FROM session_v2 s WHERE id = ?1 AND (${activity("s").busy}) = ?2 AND revert IS NULL AND time_compacting IS NULL
@@ -152,6 +146,7 @@ const state = `${projection}
 type State = Location & {
   metadata: string | null;
   user: number;
+  human: number;
   other: number;
   notes: number;
   claimed: number;
@@ -160,6 +155,7 @@ type State = Location & {
   floor: number;
   through: number;
   assistant: number;
+  replied: number;
 };
 
 const releasing = ({ owed }: State) => owed !== null && Date.now() - owed < 60_000;
@@ -172,22 +168,15 @@ function boundary(db: Database, target: Target, step: boolean) {
   return here;
 }
 
-const rank = { request: 0, completion: 0, urgent: 1, reply: 2, ask: 3, info: 4, notice: 5 };
-const priority = ({ row }: Plan) => (urgent(row) ? rank.urgent : rank[row.route]);
+const priority = ({ row }: Plan) => (exact(row) ? -1 : levels.indexOf(row.mail.level));
 
-function batch(plans: Plan[]) {
-  const chosen: Plan[] = [];
-  const oldest = plans.find((plan) => plan.original);
-  let room = 12_000 - (oldest?.row.mail.body.length ?? 0);
-  for (const plan of plans) {
-    if (chosen.length === (oldest ? 3 : 4)) break;
-    if (plan === oldest) continue;
-    if (plan.row.mail.body.length > room) continue;
-    room -= plan.row.mail.body.length;
-    chosen.push(plan);
-  }
-  if (oldest) chosen.push(oldest);
-  return chosen.toSorted((a, b) => priority(a) - priority(b) || a.row.seq - b.row.seq);
+const limit = { letters: 12, characters: 24_000 };
+
+function batch(plans: Plan[], shown: Receipt[]) {
+  const fresh = plans.filter((plan) => !plan.original).slice(0, Math.max(0, limit.letters - shown.length));
+  let room = limit.characters - shown.reduce((sum, { mail }) => sum + mail.body.length, 0);
+  const end = fresh.findIndex(({ row }) => (room -= row.mail.body.length) < 0);
+  return [...plans.filter((plan) => plan.original), ...(end < 0 ? fresh : fresh.slice(0, end))];
 }
 
 async function clear(desk: Desk, sessionID: string) {
@@ -225,21 +214,17 @@ async function clearTree({ box }: Consumer, sessionID: string, desk: Desk) {
   }
 }
 
-type Stance = { step: boolean; held: boolean; waiting: boolean; collecting: boolean; judged: boolean; user: number };
+type Stance = { step: boolean; opening: boolean; held: boolean; judged: boolean; user: number; idle: Rest };
 
-function select(row: Receipt, { step, held, waiting, collecting, judged, user }: Stance): Plan | undefined {
+function select(row: Receipt, { step, opening, held, judged, user, idle }: Stance): Plan | undefined {
   if (held && row.route !== "completion" && !judged) return;
   if (step && row.status === "delivered" && row.unseen && !row.repeat) {
     if (row.route === "completion" && row.hostID !== row.mail.id) return;
     return { row, original: row.hostID! };
   }
   if (row.status !== "pending") return;
-  const quiet =
-    row.route === "info"
-      ? !judged && !(collecting && overdue(row))
-      : row.route === "notice" && !row.mail.automation?.work;
-  if (step ? row.route === "completion" || (waiting && quiet) : !exact(row) && (user || quiet)) return;
-  return { row };
+  if (step) return row.route !== "completion" && (opening || urgent(row)) ? { row } : undefined;
+  if (exact(row) || (!user && (judged || starts(row.mail, idle)))) return { row };
 }
 
 function claim(box: Receipts, plan: Plan, floor: number, wake?: string) {
@@ -252,7 +237,7 @@ function claim(box: Receipts, plan: Plan, floor: number, wake?: string) {
         row.seq,
       ])
     : box.db.run(
-        "UPDATE receipt SET status=?, mode=?, attempt=?, floor=?,claimant=?, started=?,note=? WHERE seq=? AND status='pending'",
+        "UPDATE receipt SET status=?, mode=?, attempt=?, floor=?,claimant=?, started=? WHERE seq=? AND status='pending'",
         [
           wake ? "waking" : "step",
           wake ? "wake" : "step",
@@ -260,7 +245,6 @@ function claim(box: Receipts, plan: Plan, floor: number, wake?: string) {
           floor,
           wake ? process.pid : null,
           wake ? started : null,
-          row.note,
           row.seq,
         ],
       );
@@ -400,8 +384,7 @@ export class Consumer {
     const done = serial(name, async () => {
       drains.delete(name);
       if (this.box.recover(sessionID, this.host.outcome, false, recovery)) this.host.changed?.();
-      const wakes = this.box.active(sessionID) || this.box.due(sessionID).length > 0;
-      const location = wakes && place(sessionID, this.box.host);
+      const location = this.box.wakes(sessionID) && place(sessionID, this.box.host);
       if (location) await this.drain({ sessionID, location });
       for (const event of events) {
         signals.add(event);
@@ -412,33 +395,33 @@ export class Consumer {
     return done;
   }
 
-  async sweep(visit?: (id: string) => void) {
+  async sweep() {
     const { roots, after } = this.box.targets(this.after);
     this.after = after;
     const results = await Promise.allSettled(roots.map((id) => this.signal(id, undefined, "sweep")));
-    if (visit) roots.forEach(visit);
     const failure = results.find((result) => result.status === "rejected");
     if (failure) throw failure.reason;
   }
 
-  private plans(db: Database, target: Target, desk: Desk | undefined, step: boolean, review = false) {
+  private plans(db: Database, target: Target, desk: Desk | undefined, event?: Step, review = false) {
     const { box, host } = this;
     const { sessionID, location } = target;
+    const step = !!event;
     const here = boundary(db, target, step);
     if (!here || key(box, here) !== key(box, location) || owner(box, here) !== desk) return;
     const metadata: Record<string, unknown> = JSON.parse(here.metadata ?? "{}");
     const guard = host.guard(target, desk !== undefined);
     if (guard !== "clear" && guard !== "review") return;
-    const park = parked(metadata);
-    box.detach(sessionID, park?.at);
+    const opening = !!event?.first || (!!here.replied && !!(here.user || here.notes));
+    const idle = rest(db, sessionID);
+    box.detach(sessionID, idle.park?.at);
     const rows = box.incoming(sessionID, step ? here.assistant : Number.MAX_SAFE_INTEGER);
     if (!rows.length) return;
     if (!step && rows.some((row) => row.status === "waking" || row.status === "queued")) return;
-    const { roots, hidden } = screen(db);
+    const { roots, hidden } = screen(db, new Set([sessionID, ...rows.map(({ mail }) => mail.from)]));
     if (!roots.has(sessionID)) return;
     const waiting = workWait(sessionID, metadata);
-    const held = metadata.park !== undefined && !waiting;
-    const collecting = collects(sessionID, roots.get(sessionID)!.title, metadata);
+    const held = idle.held && !(step && opening && here.human);
     box.reconcile(
       db,
       rows.filter((row) => row.status !== "pending"),
@@ -447,8 +430,8 @@ export class Consumer {
     const candidates = rows.flatMap((row): Plan[] => {
       if (hidden.has(row.mail.from) || (waiting && row.route === "notice")) return [];
       if ((review || guard === "review") && !urgent(row)) return [];
-      const judged = woken(box, row.mail.id, park);
-      const plan = select(row, { step, held, waiting, collecting, judged, user: here.user });
+      const judged = woken(box, row.mail.id, idle.park);
+      const plan = select(row, { step, opening, held, judged, user: here.user, idle });
       if (!plan) return [];
       if (exact(row) && (!plan.original || held || row.route === "request")) {
         if (!control(db, box, row, roots.has(row.mail.from))) return [];
@@ -456,7 +439,11 @@ export class Consumer {
       }
       return [plan];
     });
-    return { here, candidates: candidates.toSorted((a, b) => priority(a) - priority(b)) };
+    const shown = rows.filter(
+      ({ status, unseen, hostSeq }) =>
+        status !== "pending" && status !== "ambiguous" && (unseen || (hostSeq ?? Infinity) > here.assistant),
+    );
+    return { here, shown, candidates: candidates.toSorted((a, b) => priority(a) - priority(b)) };
   }
 
   private admit(db: Database, target: Target, row: Receipt) {
@@ -472,7 +459,7 @@ export class Consumer {
 
   private choose(target: Target, desk: Desk | undefined) {
     return this.box.atomic((db) => {
-      const plans = this.plans(db, target, desk, false);
+      const plans = this.plans(db, target, desk);
       for (const { row } of plans?.candidates ?? []) {
         this.box.reconcile(db, [row]);
         if (row.status !== "pending") continue;
@@ -494,19 +481,16 @@ export class Consumer {
     const state = desk && (await clear(desk, sessionID));
     if (!desk || !state) return;
     if (step) {
-      const hint = host.hints?.(sessionID);
       const ready = box.atomic((db) => {
-        const plans = this.plans(db, target, desk, true, state === "review");
+        const plans = this.plans(db, target, desk, step, state === "review");
         if (!plans) return;
         const messages = [];
-        const chosen = batch(plans.candidates);
-        const batchIDs = new Set(chosen.filter((plan) => !plan.original).map((plan) => plan.row.mail.id));
+        const chosen = batch(plans.candidates, plans.shown);
         box.reconcile(
           db,
           chosen.filter((plan) => !plan.original).map((plan) => plan.row),
         );
         for (const plan of chosen) {
-          if (!plan.original) plan.row.note = hint?.(plan.row.mail.id, batchIDs) ?? null;
           if (plan.row.status === (plan.original ? "delivered" : "pending"))
             messages.push(claim(box, plan, plans.here.floor));
         }
@@ -533,7 +517,7 @@ export class Consumer {
       const attempt = crypto.randomUUID();
       const wake = box.atomic((db): Wake | undefined => {
         if (!host.clearOfCards(db, sessionID)) return;
-        const plans = this.plans(db, input, desk, false);
+        const plans = this.plans(db, input, desk);
         const plan = plans?.candidates.find(({ row }) => row.mail.id === input.receipt);
         if (!plans || !plan || (exact(plan.row) && host.authorize(input, db, plan.row) !== true)) return;
         box.reconcile(db, [plan.row]);

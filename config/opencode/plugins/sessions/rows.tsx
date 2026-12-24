@@ -5,8 +5,9 @@ import path from "node:path";
 import { createEffect, createMemo, createSignal, Match, onCleanup, Switch, untrack, type JSX } from "solid-js";
 import { spinner } from "../context/section.tsx";
 import { live as liveMail } from "../mail/live.ts";
-import { envelope, mailable } from "../mail/mail.ts";
+import { type Level, mailable } from "../mail/mail.ts";
 import { api } from "../mail/rpc.ts";
+import { looks } from "../mail/tone.ts";
 import { colors, pressure, roles } from "../statusline/palette.ts";
 import { mix } from "../statusline/working.tsx";
 import { summary, type Detail } from "./park-detail.ts";
@@ -100,16 +101,16 @@ function requests(context: Context, sessionID: string) {
 
 export const attention = (context: Context, sessionID: string) => lead(requests(context, sessionID)) ?? false;
 
-export type Mailed = (sessionID: string) => boolean;
+export type Mailed = (sessionID: string) => Level | undefined;
 
 export function inbox(context: Context): Mailed {
   const waiting = liveMail(context, (signal) =>
     context.client
       .rpc(api)
       .parked({}, { location: context.location, signal })
-      .then((ids) => new Set(ids)),
+      .then((rows) => new Map(rows.map(({ sessionID, level }) => [sessionID, level]))),
   );
-  return (sessionID) => waiting()?.has(sessionID) ?? false;
+  return (sessionID) => waiting()?.get(sessionID);
 }
 
 export type Limited = (sessionID: string) => boolean;
@@ -462,9 +463,13 @@ export const rows = ({ width, mailed, near, limits, lit }: Markers) =>
     const text = title(session);
     const role = icon(session);
     const ahead = leadingRole(role);
-    const mail = () => mailable(session) && mailed(session.id);
+    const mail = () => (mailable(session) ? mailed(session.id) : undefined);
+    const badge = () => {
+      const level = mail();
+      return level ? looks[level] : undefined;
+    };
     const capped = () => limits(session.id);
-    const marks = () => ({ role, mail: mail(), capped: capped(), width: width() });
+    const marks = () => ({ role, mail: !!mail(), capped: capped(), width: width() });
     const tail = note.detail || note.expanded ? tailFor(note, text, marks()) : aside(note, role);
     // The host hands `fg` to the gutter only on the selected row; a fresh copy makes `color === focused` mean selected, where an equal theme color would not.
     const focused = RGBA.clone(theme().text.action.primary.focused);
@@ -513,11 +518,11 @@ export const rows = ({ width, mailed, near, limits, lit }: Markers) =>
           )}
           {ahead && <span style={{ fg: selected() ? undefined : roleColors[ahead] }}>{`${ahead} `}</span>}
           {fit(text, { ...note, ...tail }, marks())}
-          {mail() ? (
+          {badge() ? (
             plain() ? (
-              <span style={{ fg: colors.pink }}>{` ${envelope.closed}`}</span>
+              <span style={{ fg: badge()!.tone }}>{` ${badge()!.glyph}`}</span>
             ) : (
-              ` ${envelope.closed}`
+              ` ${badge()!.glyph}`
             )
           ) : (
             ""

@@ -1,13 +1,12 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import { Schema } from "effect";
 import { MAX_ROOT_IDS, RootID } from "../focus/rpc.ts";
-import { kinds, Ledger } from "./mail.ts";
+import { kinds, Ledger, levels } from "./mail.ts";
 
 export const caps = {
   roots: MAX_ROOT_IDS,
   fieldRoots: 250,
   pairs: 400,
-  conflicts: 200,
   unread: 256,
   preview: 50,
 } as const;
@@ -37,16 +36,12 @@ export const Field = Schema.Struct({
 });
 export type Field = typeof Field.Type;
 
-export const FormID = Schema.String.check(Schema.isPattern(/^frm_[A-Za-z0-9]{1,60}$/u));
 const Count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: caps.unread }));
+const Level = Schema.Literals(levels);
+const Tally = Schema.Record(Level, Count);
 export const Status = Schema.Struct({
-  counts: Schema.Array(
-    Schema.Struct({ sessionID: RootID, unread: Count, urgent: Count }).check(
-      Schema.makeFilter(({ unread, urgent }) => urgent <= unread),
-    ),
-  ).check(Schema.isMaxLength(caps.roots)),
-  conflicts: Schema.Array(Schema.Struct({ sessionID: RootID, formID: FormID })).check(
-    Schema.isMaxLength(caps.conflicts),
+  counts: Schema.Array(Schema.Struct({ sessionID: RootID, unread: Count, levels: Tally })).check(
+    Schema.isMaxLength(caps.roots),
   ),
 });
 export type Status = typeof Status.Type;
@@ -58,13 +53,13 @@ const Header = Schema.Struct({
   sender: Schema.String,
   subject: Schema.String,
   kind: Schema.Literals([...kinds, "notice"]),
-  urgent: Schema.Boolean,
+  level: Level,
   sent: Whole,
   state: Schema.Literals(["waiting", "moving", "uncertain"]),
 });
 export const Preview = Schema.Struct({
   total: Count,
-  urgent: Count,
+  levels: Tally,
   letters: Schema.Array(Header).check(Schema.isMaxLength(caps.preview)),
   body: Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(4000))),
 });
@@ -108,7 +103,7 @@ export const api = Rpc.define({
     },
     parked: {
       input: empty,
-      output: Schema.toStandardSchemaV1(Schema.Array(Schema.String)),
+      output: Schema.toStandardSchemaV1(Schema.Array(Schema.Struct({ sessionID: RootID, level: Level }))),
     },
     preview: {
       input: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: RootID, receipt: Schema.optional(ReceiptID) })),

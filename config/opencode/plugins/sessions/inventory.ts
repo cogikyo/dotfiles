@@ -13,11 +13,19 @@ const links = `
       iif(json_valid(metadata), json_type(metadata, '$.closed') IS NULL, metadata IS NULL) AS active,
     iif(parent_id IS NULL AND json_valid(metadata), metadata -> '$.park', NULL) AS park
   FROM session_v2`;
+const kin = `
+  WITH RECURSIVE kin(id) AS (
+    SELECT value FROM json_each(?1)
+    UNION SELECT up.value FROM kin JOIN session_v2 s ON s.id=kin.id,
+      json_each(json_array(s.parent_id, s.fork_session_id)) up WHERE up.value IS NOT NULL
+  ) ${links} WHERE id IN kin`;
 
-export const inventory = (file: string) => opened(file, screen);
+export const inventory = (file: string) => opened(file, (db) => screen(db));
 
-export function screen(db: Database) {
-  const sessions = db.query<Session, []>(links).all();
+export function screen(db: Database, ids?: Iterable<string>) {
+  const sessions = ids
+    ? db.query<Session, [string]>(kin).all(JSON.stringify([...ids]))
+    : db.query<Session, []>(links).all();
   const hidden = conceal(sessions);
   const roots = new Map<string, { title: string | null; on?: string }>();
   for (const { id, active, title, park } of sessions) {

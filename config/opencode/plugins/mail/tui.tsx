@@ -2,14 +2,13 @@ import type { RGBA } from "@opentui/core";
 import { Plugin } from "@opencode/plugin/tui";
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { hover, Section, spinner } from "../context/section.tsx";
-import { activeForm } from "../question/native.ts";
-import { formKind } from "../sessions/pending.ts";
 import { attention, requestMarks, timeAgo } from "../sessions/rows.tsx";
 import { tag } from "../sessions/tags.ts";
 import { colors } from "../statusline/palette.ts";
 import { live } from "./live.ts";
-import { envelope, glyphs, type Ledger, mailable, open, type Open, plain } from "./mail.ts";
+import { envelope, type Ledger, open, type Open, plain } from "./mail.ts";
 import { api } from "./rpc.ts";
+import { looks } from "./tone.ts";
 
 type Context = Plugin.Context;
 type Item = Open & { uncertain: boolean };
@@ -44,7 +43,7 @@ function sidebar(context: Context, props: { sessionID: string }) {
   });
   const detail = createMemo(() => {
     const unread = list().flatMap((peer) => peer.items.filter((item) => item.state === "unread"));
-    const urgent = unread.filter((item) => item.mail.urgent).length;
+    const urgent = unread.filter((item) => item.mail.level === "urgent").length;
     if (!unread.length) return String(list().length);
     return `${unread.length} unread${urgent ? ` · ${urgent} urgent` : ""}`;
   });
@@ -55,42 +54,6 @@ function sidebar(context: Context, props: { sessionID: string }) {
       <Section context={context} title="Mail" detail={detail()}>
         <For each={list()}>{(peer) => <Group context={context} peer={peer} frame={frame()} />}</For>
       </Section>
-    </Show>
-  );
-}
-
-function warning(context: Context, props: { sessionID: string }) {
-  const data = context.data.session;
-  const conflict = live(context, (signal) => {
-    if (context.keymap.mode.current() !== "form") return;
-    const route = context.ui.router.current();
-    if (route.type !== "session" || route.sessionID !== props.sessionID) return;
-    const root = data.get(props.sessionID);
-    if (!root || !mailable(root)) return;
-    const first = activeForm(data.form, root.id);
-    if (
-      !first ||
-      first.sessionID !== root.id ||
-      (first.location && first.location.directory !== root.location.directory)
-    )
-      return;
-    const kind = formKind(first);
-    if (kind === "question" || kind === "permission") return;
-    const formID = first.id;
-    return context.client
-      .rpc(api)
-      .status({ rootIDs: [root.id] }, { location: root.location, signal })
-      .then(
-        ({ counts, conflicts }) =>
-          counts.some((row) => row.sessionID === root.id && row.urgent > 0) &&
-          conflicts.some((row) => row.sessionID === root.id && row.formID === formID),
-      );
-  });
-  return (
-    <Show when={conflict()}>
-      <box paddingLeft={3} flexShrink={0}>
-        <text fg={colors.yellow}>Urgent mail may conflict with this decision.</text>
-      </box>
     </Show>
   );
 }
@@ -117,23 +80,26 @@ function Group(props: { context: Context; peer: Peer; frame: string }) {
   };
   const go = () => props.context.ui.router.navigate({ type: "session", sessionID: props.peer.id });
   const look = (item: Item) => {
-    const glyph = glyphs[item.mail.kind];
-    const urgent = item.mail.urgent ? colors.red : undefined;
+    const { glyph, tone } = looks[item.mail.level];
     if (item.uncertain) {
       return {
         icon: `  ${item.state === "waiting" ? "→ " : ""}${glyph}`,
-        tone: urgent ?? colors.pink,
+        tone,
         detail: "Delivery?",
         mark: colors.yellow,
       };
     }
     switch (item.state) {
       case "unread":
-        return { icon: `  ${glyph}`, tone: urgent ?? colors.pink, detail: timeAgo(item.mail.sent) };
+        return { icon: `  ${glyph}`, tone, detail: timeAgo(item.mail.sent) };
       case "owed":
-        return { icon: `  ${glyph}`, tone: urgent ?? colors.yellow, detail: timeAgo(item.mail.sent) };
+        return {
+          icon: `  ${glyph}`,
+          tone: item.mail.level === "urgent" ? tone : colors.yellow,
+          detail: timeAgo(item.mail.sent),
+        };
       case "waiting":
-        return { icon: `  → ${glyph}`, tone: theme().muted, detail: envelope.closed, mark: urgent ?? colors.pink };
+        return { icon: `  → ${glyph}`, tone: theme().muted, detail: glyph, mark: tone };
       case "asked":
         return { icon: `  → ${glyph}`, tone: theme().muted, detail: envelope.open };
     }
@@ -209,10 +175,6 @@ export default Plugin.define({
     context.ui.slot({
       append: "sidebar.content",
       render: (props) => sidebar(context, props),
-    });
-    context.ui.slot({
-      append: "session.composer.top",
-      render: (props) => warning(context, props),
     });
   },
 });

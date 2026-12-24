@@ -3,16 +3,12 @@ import type { SessionApi } from "@opencode/client/promise/api";
 import type { Plugin } from "@opencode/plugin";
 import { parked } from "../sessions/park.ts";
 import { clearOfCards, deciding, follows, released, reserve, yields } from "./admission.ts";
-import { type Forms, hints, review } from "./advice.ts";
-import { gemma } from "./gemma.ts";
 import { helium } from "./judge.ts";
 import { sweep } from "./backstop.ts";
-import { Consumer, deskFor, type Host, register } from "./consumer.ts";
-import { read } from "./mail.ts";
+import { Consumer, type Host, register } from "./consumer.ts";
 import { type Receipts, root as endpoint } from "./receipts.ts";
 import type { Load } from "./rpc.ts";
 import { attach, current, located } from "./store.ts";
-import type { Local } from "./triage.ts";
 import { assess } from "./verdicts.ts";
 
 export type Guards = Pick<Host, "guard" | "reserve" | "authorize" | "cold" | "clearOfCards"> & {
@@ -57,15 +53,12 @@ const finished = new Set([
   "session.execution.interrupted",
   "session.deleted",
 ]);
-const revisions = new Set(["session.inbox.delivered", "session.execution.succeeded"]);
 const types = [
-  "form.created",
   "form.cancelled",
   "form.replied",
   "permission.replied",
   "session.synthetic",
   "session.step.started",
-  "session.tool.success",
   "session.compaction.ended",
   "session.execution.succeeded",
   "session.execution.failed",
@@ -120,36 +113,17 @@ export function decisions(ctx: Plugin.Context): Guards {
   };
 }
 
-type Services = { emit: () => Promise<unknown>; fail: Fail; guards?: Guards; local?: Local };
+type Services = { emit: () => Promise<unknown>; fail: Fail; guards?: Guards };
 
 type Observer = {
   signal: AbortSignal;
   fail: Fail;
-  advise(id: string): void;
   changed(): void;
   received(id: string): void;
   reconsider(id: string, eventID?: string, reason?: "synthetic"): void;
 };
 
-function sourceChanged(box: Receipts, id: string, observer: Observer) {
-  const targets = box.db
-    .query<{ recipient: string }, [string, string]>(`SELECT DISTINCT recipient FROM receipt
-    WHERE host=? AND sender=? AND status='pending' AND route NOT IN ('request','completion','notice') LIMIT 32`)
-    .all(box.host, id);
-  if (targets.length) observer.changed();
-  for (const { recipient } of targets) observer.advise(recipient);
-}
-
 function receive(box: Receipts, event: Event, observer: Observer) {
-  if (event.type === "session.tool.success") {
-    const letter = read(event.data.metadata);
-    if (letter) observer.advise(letter.to);
-    return;
-  }
-  if (event.type === "form.created") {
-    observer.advise(event.data.form.sessionID);
-    return;
-  }
   const id = event.data.sessionID;
   if (finished.has(event.type)) settle(box, id, event);
   if (event.type === "session.metadata.updated") {
@@ -157,7 +131,6 @@ function receive(box: Receipts, event: Event, observer: Observer) {
     if (wake?.kind === "blocked" && wake.request) observer.received(wake.on);
   }
   if (event.type === "session.revert.committed") box.reverted(id);
-  if (revisions.has(event.type)) sourceChanged(box, id, observer);
   if (visibility.has(event.type)) observer.changed();
   observer.reconsider(id, event.id, event.type === "session.synthetic" ? "synthetic" : undefined);
 }
@@ -211,17 +184,13 @@ function desk(ctx: Plugin.Context, box: Receipts, ready: (id: string) => void) {
     },
     permissions: (sessionID) => ctx.permission.list({ sessionID }),
   });
-  const forms: Forms = async (id) => {
-    const owner = deskFor(box, id);
-    return owner ? owner.forms(id) : [];
-  };
-  return { unregister, forms, detach };
+  return { unregister, detach };
 }
 
 export function connect(ctx: Plugin.Context, box: Receipts, services: Services) {
-  const { fail, guards, local = gemma(ctx, fail) } = services;
+  const { fail, guards } = services;
   const { controller, signal, track, changed, tasks } = lifecycle(services);
-  const { unregister, forms, detach } = desk(ctx, box, reconsider);
+  const { unregister, detach } = desk(ctx, box, reconsider);
   const consumer = new Consumer(box, {
     cold: (target) => !signal.aborted && guards?.cold(target),
     clearOfCards: (db, id, scope) => !signal.aborted && !!guards && guards.clearOfCards(db, id, scope),
@@ -230,25 +199,11 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
     reserve: (input) => (signal.aborted ? undefined : guards?.reserve(input)),
     synthetic: (wake) => ctx.session.synthetic(wake),
     ...publication(box),
-    hints: (root) => {
-      try {
-        return hints(box, root);
-      } catch (error) {
-        fail("related mail", error);
-      }
-    },
     changed,
   });
   const step = async (event: Parameters<Consumer["step"]>[0]) => {
     const result = await track("step", consumer.step(event, ctx.location));
     if (result) fail("step", result.error);
-  };
-  const advise = (id: string) => {
-    if (!guards || signal.aborted) return;
-    void track(
-      "advice",
-      review(box, id, { forms, local, signal }).then((warn) => warn && changed()),
-    );
   };
   function reconsider(id: string, eventID?: string, reason?: "synthetic") {
     if (signal.aborted) return;
@@ -276,7 +231,7 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
   const release = guards?.released((id) => {
     if (!signal.aborted && current(box.host) === box) reconsider(id);
   });
-  void track("subscription", watch(ctx, box, { signal, fail, advise, changed, received, reconsider }));
+  void track("subscription", watch(ctx, box, { signal, fail, changed, received, reconsider }));
   let sweeping = false;
   function tick() {
     for (const [id, entry] of publishing) if (entry.until <= Date.now()) publishing.delete(id);
@@ -293,7 +248,7 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
     sweeping = true;
     void track(
       "backstop",
-      consumer.sweep(advise).finally(() => {
+      consumer.sweep().finally(() => {
         sweeping = false;
       }),
     );
@@ -318,5 +273,5 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
     tasks.add(task);
     return task.finally(() => tasks.delete(task));
   };
-  return { step, forms, load, close };
+  return { step, load, close };
 }

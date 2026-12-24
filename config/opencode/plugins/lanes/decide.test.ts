@@ -200,7 +200,19 @@ describe("turnStarters", () => {
       {
         type: "synthetic",
         description: "Mail from PM: status check",
-        metadata: { source: "mail", kind: "ask", urgent: true, sender: "PM", subject: "status check" },
+        metadata: {
+          source: "mail",
+          kind: "ask",
+          level: "urgent",
+          id: "msg_1",
+          from: "ses_pm",
+          sender: "PM",
+          to: "ses_owner",
+          recipient: "Owner",
+          subject: "status check",
+          body: "body",
+          sent: 1,
+        },
         text: "<mail>body</mail>",
       },
       {

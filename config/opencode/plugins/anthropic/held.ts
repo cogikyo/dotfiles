@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import type { Plugin } from "@opencode/plugin";
 import { Effect, Schema } from "effect";
 
@@ -25,6 +26,15 @@ export type Store = { held: Map<string, Held>; save: (sessionID: string, held: H
 const text = (sessionID: string) => `held/${sessionID}`;
 const clocks = "warm/";
 const clock = (sessionID: string) => clocks + sessionID;
+const namespace = `plugin:${Buffer.from("anthropic", "utf16le").swap16().toString("hex")}:`;
+
+export function expiry(db: Database, sessionID: string) {
+  const row = db
+    .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key=?")
+    .get(namespace + clock(sessionID));
+  const saved: unknown = row && JSON.parse(row.value);
+  return isClock(saved) ? saved.until : undefined;
+}
 
 export function keeping(storage: Plugin.Context["storage"], log: (effect: Effect.Effect<void>) => void) {
   const held: Store["held"] = new Map();

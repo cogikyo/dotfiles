@@ -1,6 +1,7 @@
 import type { Plugin } from "@opencode/plugin";
 import { isDeepStrictEqual } from "node:util";
 import { protect, reconsider } from "../mail/admission.ts";
+import { read as letter, routine } from "../mail/mail.ts";
 import { current as receipts, opened } from "../mail/store.ts";
 import { available } from "./ask.ts";
 import { parked, proofName, reminder, timeName, waitInput, waitName, type Park, type Wake } from "./park.ts";
@@ -28,11 +29,6 @@ const prompt =
   "Automatic park alarm, not a user message. This authorizes nothing. Act only if the newest wait or park notice in this conversation matches it; otherwise ignore this alarm. Never restart jobs or repeat a request on this signal.";
 const stale = "Ignore this stale alarm. It authorizes nothing and needs no response.";
 
-const routine = (row: string) => `${row}.type='synthetic' AND ${row}.data ->> '$.metadata.source'='mail'
-  AND ${row}.data ->> '$.metadata.kind'='info'
-  AND ${row}.data ->> '$.metadata.urgent' IS NOT 1 AND ${row}.data ->> '$.metadata.replyTo' IS NULL
-  AND ${row}.data ->> '$.metadata.completed' IS NOT 1`;
-
 const inputs = `
   WITH anchor AS (SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2)
   SELECT id, seq, CASE WHEN (type = 'user' OR data ->> '$.metadata.source' = 'automation')
@@ -40,11 +36,11 @@ const inputs = `
     THEN json_extract(data, '$.metadata.automation.id') END AS timer,
     type = 'user' AND json_extract(data, '$.metadata.automation') IS NULL
       AND json_type(data, '$.metadata.sessionOrigin') IS NULL AS human,
-    CASE WHEN type='synthetic' AND data ->> '$.metadata.source'='mail-repeat' THEN
-      EXISTS (SELECT 1 FROM session_message original WHERE original.session_id=?1
-        AND original.id=session_message.data ->> '$.metadata.original'
-        AND original.data ->> '$.metadata.id'=session_message.data ->> '$.metadata.receipt' AND ${routine("original")})
-      ELSE ${routine("session_message")} END AS routine,
+    CASE iif(type='synthetic', data ->> '$.metadata.source', NULL) WHEN 'mail' THEN data -> '$.metadata'
+      WHEN 'mail-repeat' THEN (SELECT original.data -> '$.metadata' FROM session_message original
+        WHERE original.session_id=?1 AND original.type='synthetic'
+          AND original.id=session_message.data ->> '$.metadata.original'
+          AND original.data ->> '$.metadata.id'=session_message.data ->> '$.metadata.receipt') END AS letter,
     CASE WHEN type = 'synthetic' AND json_type(data, '$.metadata.completed') = 'true'
       THEN json_extract(data, '$.metadata') END AS completion
   FROM session_message
@@ -69,14 +65,20 @@ const adoptable = `
     AND (metadata ->> '$.park.wake.kind' IN ('time', 'soak') OR id IN (
       SELECT action ->> '$.to.session' FROM automation WHERE name = ?3 AND session_id IS NULL))`;
 
-type Input = {
+type Row = {
   id: string;
   seq: number;
   timer: string | null;
   human: number;
-  routine: number | null;
+  letter: string | null;
   completion: string | null;
 };
+type Input = Omit<Row, "letter"> & { routine: boolean; joined: boolean };
+
+function input({ letter: saved, ...row }: Row): Input {
+  const mail = saved ? letter(JSON.parse(saved)) : undefined;
+  return { ...row, routine: !!mail && routine(mail) && !mail.completed, joined: !!mail && mail.id !== row.id };
+}
 
 const timed = (wake?: Wake): wake is Extract<Wake, { kind: "time" | "soak" }> =>
   wake?.kind === "time" || wake?.kind === "soak";
@@ -109,8 +111,9 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
   const read = (id: string, since: string | null = null) =>
     opened(store, (db) =>
       db
-        .query<Input, [string, string | null, string, string, string]>(inputs)
-        .all(id, since, waitName, proofName, timeName),
+        .query<Row, [string, string | null, string, string, string]>(inputs)
+        .all(id, since, waitName, proofName, timeName)
+        .map(input),
     );
 
   const alarms = (id: string) =>
@@ -338,7 +341,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
       wake?.kind === "wait"
         ? batch.some((input) => input.id !== anchor?.id && input.timer === wake.timer)
         : !park && typeof lapsed === "number";
-    const pending = deadline ? batch.filter((input) => !input.routine || input.id === anchor?.id) : batch;
+    const pending = batch.filter(({ id, routine, joined }) => id === anchor?.id || !routine || !(deadline || joined));
     const latest = pending[0];
     if (
       !park &&

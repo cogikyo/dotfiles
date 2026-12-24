@@ -7,7 +7,6 @@ import { length, seal, unseal } from "./unseal.ts";
 export type Post = {
   kind: "mail" | "sent";
   tone: RGBA;
-  ink: RGBA;
   reply: Reply;
   mark: Mark;
   text: TextRenderable;
@@ -148,7 +147,7 @@ export class Stage {
     if (!pen.claim(mark.glyph, x, y)) return;
     const now = performance.now();
     const p = reveals(seen, now);
-    if (p === undefined) return breathe(pen, { seen, reply, now }, { icon: mark.glyph, x, y, tone: post.ink });
+    if (p === undefined) return breathe(pen, { seen, reply, now }, { icon: mark.glyph, x, y, tone });
     const frame = { y, left, right, start: x, x, icon: mark.glyph, tone, p };
     if (post.kind === "mail") unseal(pen, frame, post, p * seen.span);
     else seal(pen, frame, post, p * seen.span);
@@ -205,13 +204,15 @@ export class Pen {
     return new Pen(buffer, { bg, fg, char }, inside, base);
   }
 
-  box({ left, top, right, bottom }: Clip, { tone }: Tint) {
-    const tint = mix(this.base, tone, fill);
-    this.#tints.add(pack(tint));
+  box({ left, top, right, bottom }: Clip, { tone, fill: weight = fill }: Tint) {
+    const tint = weight > 0 ? mix(this.base, tone, weight) : undefined;
+    if (tint) this.#tints.add(pack(tint));
     for (let y = Math.max(top, this.clip.top); y <= Math.min(bottom, this.clip.bottom); y++) {
       const ruled = this.#inside(right, y) && this.#plain(right, y);
-      for (let x = Math.max(left, this.clip.left); x <= Math.min(right - 1, this.clip.right); x++) {
-        if (this.#plain(x, y)) this.#paint(x, y, tint);
+      if (tint) {
+        for (let x = Math.max(left, this.clip.left); x <= Math.min(right - 1, this.clip.right); x++) {
+          if (this.#plain(x, y)) this.#paint(x, y, tint);
+        }
       }
       if (ruled) this.#buffer.drawText("▎", right, y, tone);
     }

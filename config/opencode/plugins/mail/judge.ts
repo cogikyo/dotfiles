@@ -6,7 +6,7 @@ import type { Mail } from "./mail.ts";
 
 const model = { providerID: "agy", id: "gemini-helium", variant: "low" };
 
-export type Judged = Extract<Route, "info" | "ask" | "reply" | "urgent">;
+export type Judged = Extract<Route, "info" | "ask" | "reply">;
 export type Case = { park: Park; route: Judged; mail: Mail };
 export type Verdict = { decision: "wake" | "wait"; note: string };
 export type Judge = (item: Case, signal: AbortSignal) => Promise<Verdict>;
@@ -79,7 +79,6 @@ const types: Record<Judged, string> = {
   info: "note",
   ask: "question for this session",
   reply: "answer to this session's earlier question",
-  urgent: "note marked urgent",
 };
 
 const Yes = Schema.Literals(["yes", "no"]);
@@ -106,9 +105,10 @@ function condition(wake: Wake) {
 export function helium(ctx: Plugin.Context): Judge {
   return async ({ park, route, mail }, signal) => {
     const { why, next, wake } = park;
+    const type = mail.level === "urgent" && route !== "reply" ? "note marked urgent" : types[route];
     const input = JSON.stringify({
       park: { waits_for: waits[wake.kind](condition(wake), why), why, next },
-      letter: { type: types[route], subject: mail.subject, body: mail.body },
+      letter: { type, subject: mail.subject, body: mail.body },
     });
     const ask = async (name: keyof typeof prompts) => {
       const prompt = `${prompts[name]}\n\n${input}\n\n${reminder}`;

@@ -1,6 +1,6 @@
 import { type DateTime, Predicate, Schema } from "effect";
 import { requests } from "../mail/letter.ts";
-import { read } from "../mail/mail.ts";
+import { read, routine } from "../mail/mail.ts";
 import { awaiting as publishing } from "../publish/server.ts";
 import { parkAlarm, parked, waitInput } from "../sessions/park.ts";
 import { tag } from "../sessions/tags.ts";
@@ -212,9 +212,8 @@ function reminder({ type, id, metadata }: Message) {
   if (metadata?.source === "mail-repeat") return !!metadata.automation;
   if (metadata?.source !== "mail") return false;
   if (metadata.automation) return true;
-  if (metadata.kind !== "info" || metadata.urgent || metadata.replyTo) return false;
   const mail = read(metadata);
-  return metadata.id !== id || (!!mail && !requests(mail));
+  return !!mail && routine(mail) && (mail.id !== id || !requests(mail));
 }
 
 function input(message: Message) {

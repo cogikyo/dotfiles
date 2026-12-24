@@ -174,9 +174,9 @@ function yielded(file: string, { sessionID, sequence }: Review) {
     db
       .query<{ metadata: string }, [string, number]>(
         `SELECT data -> '$.metadata' AS metadata FROM session_message
-           WHERE session_id = ?1 AND seq > ?2 AND type = 'synthetic' AND data ->> '$.metadata.urgent' = 1
+           WHERE session_id = ?1 AND seq > ?2 AND type = 'synthetic' AND data ->> '$.metadata.source' = 'mail'
          UNION ALL SELECT payload -> '$.metadata' FROM session_inbox
-           WHERE session_id = ?1 AND type = 'synthetic' AND payload ->> '$.metadata.urgent' = 1`,
+           WHERE session_id = ?1 AND type = 'synthetic' AND payload ->> '$.metadata.source' = 'mail'`,
       )
       .all(sessionID, sequence)
       .some(({ metadata }) => urgent(sessionID, JSON.parse(metadata))),

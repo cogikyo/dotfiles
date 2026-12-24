@@ -1,6 +1,7 @@
 import {
   isTextNodeRenderable,
   MouseButton,
+  TextAttributes,
   TextRenderable,
   Yoga,
   type CliRenderer,
@@ -10,7 +11,7 @@ import {
 import type { Plugin } from "@opencode/plugin/tui";
 import { LayoutSlotRenderable } from "@opentui/solid";
 import { glyphs, type Mail, read, sent, source } from "../mail/mail.ts";
-import { colors } from "../statusline/palette.ts";
+import { looks } from "../mail/tone.ts";
 import { padding, type Item, type Letter } from "./lane.ts";
 import { native, owned, textual, type Ledger } from "./ledger.ts";
 import { clip, flatten, locate, put, whole } from "./notice.ts";
@@ -22,11 +23,10 @@ type Found = Extract<Item, { kind: Kind }>;
 type Scan = { context: Context; ledger: Ledger };
 type Extra = { parent: Renderable; key: string; style: Record<string, unknown>; content: string; visible?: boolean };
 
-const tone = colors.pink;
+const tone = looks.standard.tone;
 const gutter = 2;
 const legible = 32;
-const marks = new Set<string>(Object.values(glyphs));
-const separator = " · ";
+const marks = new Set<string>([...Object.values(glyphs), ...Object.values(looks).map((look) => look.glyph)]);
 const letters = new WeakMap<Renderable, Letter>();
 const extras = new WeakMap<Renderable, Map<string, TextRenderable>>();
 const folds = new WeakMap<Renderable, string | undefined>();
@@ -167,12 +167,18 @@ export function compose(item: Found, mail: Mail, scan: Scan) {
   const indent = padding(box, Yoga.Edge.Left);
   const room = Math.trunc(box.width) - indent - gutter;
   const { postmark, subject } = header(kind, mail, room, open);
-  const ink = mail.urgent ? colors.red : tone;
+  const look = looks[mail.level];
+  lane.tone = look.tone;
+  lane.fill = look.fill;
   const edits = [
-    ledger.write(row, mark, 0, glyphs[mail.kind]),
-    ledger.paint(row, icon, ink),
+    ledger.write(row, mark, 0, look.glyph),
+    ledger.paint(row, icon, look.tone),
     put(row, node, { key: "mail", full, value: subject, label: subject }, ledger),
-    ledger.paint(row, node, tone),
+    ledger.paint(row, node, look.tone),
+    ledger.adjust(row, "weight", look.bold ? TextAttributes.BOLD : TextAttributes.NONE, {
+      get: () => node.attributes,
+      set: (value) => (node.attributes = value),
+    }),
     ledger.adjust(row, "wrap", open ? "word" : "none", {
       get: () => text.wrapMode,
       set: (value) => (text.wrapMode = value),
@@ -215,7 +221,7 @@ export function compose(item: Found, mail: Mail, scan: Scan) {
   const body = extras.get(row)?.get("body");
   if (edits.includes(true)) text.onLifecyclePass?.();
   if (!detail || !body) return;
-  return { mark: { node: icon, x: 0, glyph: glyphs[mail.kind] }, ink, text, detail, body };
+  return { mark: { node: icon, x: 0, glyph: look.glyph }, text, detail, body };
 }
 
 function fold(line: Renderable, box: Renderable, renderer: CliRenderer) {
@@ -264,12 +270,9 @@ function attach(row: Renderable, { parent, key, style, content, visible = true }
 
 function header(kind: Kind, mail: Mail, room: number, open: boolean) {
   const peer = kind === "sent" ? `→ ${mail.recipient}` : mail.sender;
-  const lead = mail.urgent ? ["urgent"] : [];
   const want = Math.min(Bun.stringWidth(mail.subject), legible);
-  const tiers = [[...lead, peer, when(mail.sent)], [...lead, peer], lead].map((parts) =>
-    parts.length > 0 ? ` ${parts.join(separator)}` : "",
-  );
-  const postmark = tiers.find((value) => room - Bun.stringWidth(value) >= want) ?? tiers[tiers.length - 1];
+  const tiers = [` ${peer} · ${when(mail.sent)}`, ` ${peer}`, ""];
+  const postmark = tiers.find((value) => room - Bun.stringWidth(value) >= want) ?? "";
   const subject = open ? mail.subject : clip(mail.subject, room - Bun.stringWidth(postmark));
   return { postmark, subject };
 }

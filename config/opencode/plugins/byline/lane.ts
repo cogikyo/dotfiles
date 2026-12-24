@@ -2,7 +2,7 @@ import { Yoga, type RGBA, type Renderable, type TextNodeRenderable } from "@open
 import type { Ledger } from "./ledger.ts";
 
 type Text = Renderable & { readonly textNode: TextNodeRenderable };
-export type Tint = { tone: RGBA };
+export type Tint = { tone: RGBA; fill?: number };
 export type Lane = Tint & {
   text: Text;
   role: string;

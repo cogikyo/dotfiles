@@ -382,7 +382,7 @@ describe("idle hook", () => {
     world.messages.push(user());
     await instance.ask();
     world.messages.push(reply(ASK));
-    world.enqueue({ text: "mail", metadata: { source: "mail", urgent: true } }, Date.now() - 60_000);
+    world.enqueue({ text: "mail", metadata: { source: "mail", level: "urgent" } }, Date.now() - 60_000);
     const idle = instance.idle();
     await opened.promise;
     expect(world.notes).toEqual([]);

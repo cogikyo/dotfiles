@@ -127,7 +127,7 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
     They can end another session's park under `park`. A link or release grants no approval.
   - Use `park` to set your own `wait` only for a clear, short work wait.
   - As the assigned Owner, PM or Maintainer, use `park` to link a quiet sender to yourself only when you own the exact result it needs next.
-    - If routine mail arrives during your own Workflow offer, wait for the decision before using tools.
+    - If mail that isn't `urgent` arrives during your own Workflow offer, wait for the decision before using tools.
   - Load `park` to park yourself without review on another root's result or a set time.
   - Any other hold, or a park of another session, needs `session_park` with `ask: true`, even when Cullyn says park.
     Apply a Park menu pick directly.
@@ -362,6 +362,10 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
   - If there's more to find out, end with a `Look into:` line naming exact commits, files or IDs.
   - Put large artifacts in files and pass their paths.
   - You only need to know what the receiver owns.
+- Pick the **`level`** by what the receiver must do.
+  - `urgent` interrupts someone's work, so it's rare.
+  - If they must act and it can wait for them to finish, it's `important`.
+  - `standard` is worth reading soon. `update` is for things nobody has to act on.
 - Batch routine progress into one handoff.
   - Send required notices, replies, blockers, and anything that unblocks a peer promptly.
 - **Act on routine mail as written**, and send a scout for a `Look into:` line.

@@ -3,6 +3,7 @@ import { halts } from "../sessions/hold.ts";
 import { screen } from "../sessions/inventory.ts";
 import { parked, type Park, waitInput } from "../sessions/park.ts";
 import type { Case, Judge, Judged, Verdict } from "./judge.ts";
+import { levels, read, routine } from "./mail.ts";
 import type { Receipts } from "./receipts.ts";
 
 const limit = 30_000;
@@ -11,7 +12,7 @@ const pause = 5 * 60_000;
 const kept = 30 * 24 * 3_600_000;
 
 type Claim = Case & { until: number };
-type Waiting = { id: string; recipient: string; sender: string; route: Judged };
+type Waiting = { id: string; recipient: string; sender: string; route: Judged; mail: string };
 
 export function workWait(id: string, metadata: Record<string, unknown>) {
   const park = parked(metadata);
@@ -33,23 +34,32 @@ export function woken({ db, host }: Receipts, id: string, park: Park | undefined
 }
 
 const waiting = `
-  SELECT id, recipient, sender, route FROM receipt INDEXED BY unread
-  WHERE host=? AND status NOT IN ('delivered','abandoned') AND status='pending' AND route IN ('info','ask','reply','urgent')
-  ORDER BY route='info', seq`;
+  SELECT id, recipient, sender, route, mail FROM receipt INDEXED BY unread
+  WHERE host=? AND status NOT IN ('delivered','abandoned') AND status='pending'
+    AND route NOT IN ('request','completion','notice')
+  ORDER BY seq`;
 
 const running = ({ db, host }: Receipts, now: number) =>
   !!db.query("SELECT 1 FROM verdict WHERE host=? AND until>?").get(host, now);
 
 function next({ db, host }: Receipts, store: Database) {
-  const { roots, hidden } = screen(store);
   const metadata = store.query<{ metadata: string | null }, [string]>("SELECT metadata FROM session_v2 WHERE id=?");
   const parks = new Map<string, { park?: Park; short: boolean }>();
   const tried = db.query<{ started: number; decision: string | null }, [string, string, number]>(
     "SELECT started, decision FROM verdict WHERE host=? AND id=? AND park=?",
   );
-  let oldest: (Waiting & { park: Park; started: number }) | undefined;
-  for (const row of db.query<Waiting, [string]>(waiting).iterate(host)) {
-    const { id, recipient, sender, route } = row;
+  const rows = db
+    .query<Waiting, [string]>(waiting)
+    .all(host)
+    .flatMap((row) => {
+      const mail = read(JSON.parse(row.mail));
+      return mail && mail.level !== "update" ? [{ ...row, mail }] : [];
+    })
+    .toSorted((a, b) => levels.indexOf(a.mail.level) - levels.indexOf(b.mail.level));
+  const { roots, hidden } = screen(store, new Set(rows.flatMap(({ recipient, sender }) => [recipient, sender])));
+  let oldest: ((typeof rows)[number] & { park: Park; started: number }) | undefined;
+  for (const row of rows) {
+    const { id, recipient, sender, mail } = row;
     if (!roots.has(recipient) || hidden.has(sender)) continue;
     let target = parks.get(recipient);
     if (!target) {
@@ -59,7 +69,7 @@ function next({ db, host }: Receipts, store: Database) {
       parks.set(recipient, target);
     }
     const { park, short } = target;
-    if (!park || (short && route !== "info")) continue;
+    if (!park || (short && !routine(mail))) continue;
     const prior = tried.get(host, id, park.at);
     if (!prior) return { ...row, park };
     if (!prior.decision && (!oldest || prior.started < oldest.started))

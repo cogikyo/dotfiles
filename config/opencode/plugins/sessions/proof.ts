@@ -4,7 +4,7 @@ import { Option, Schema } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { proven } from "../mail/control.ts";
 import { Input as LetterInput, matchesInput, notify } from "../mail/letter.ts";
-import { mailable, open, read, type Ledger } from "../mail/mail.ts";
+import { leveled, mailable, open, read, type Ledger } from "../mail/mail.ts";
 import { origin, type Receipt, type Receipts } from "../mail/receipts.ts";
 import { send } from "../mail/server.ts";
 import { bounded, current, historyLimit, opened } from "../mail/store.ts";
@@ -129,7 +129,12 @@ function delivered(db: Database, sessionID: string, id: string) {
 
 type Call = { seq: number; id: string; messageID: string; callID: string; metadata: string; input: string };
 type Direct = { by: string; handoff: string };
-const decode = Schema.decodeUnknownOption(Schema.fromJsonString(LetterInput), { onExcessProperty: "error" });
+const decode = Schema.decodeUnknownOption(LetterInput, { onExcessProperty: "error" });
+
+function typed(call: Call) {
+  const { urgent, ...input } = JSON.parse(call.input);
+  return Option.getOrUndefined(decode(JSON.parse(call.metadata).level ? input : leveled({ ...input, urgent })));
+}
 
 function bound(row: Receipt, call: Call, hostID?: string) {
   return (
@@ -138,7 +143,7 @@ function bound(row: Receipt, call: Call, hostID?: string) {
     !!hostID &&
     hostID === row.hostID &&
     row.origin === origin({ sessionID: row.mail.from, messageID: call.messageID, id: call.callID }) &&
-    matchesInput(row.mail, row.address, Option.getOrUndefined(decode(call.input)))
+    matchesInput(row.mail, row.address, typed(call))
   );
 }
 

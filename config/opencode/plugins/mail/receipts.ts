@@ -4,20 +4,19 @@ import { SessionMessage } from "@opencode/schema/session-message";
 import { Schema } from "effect";
 import { screen } from "../sessions/inventory.ts";
 import { parked, proofName, waitName } from "../sessions/park.ts";
-import { active as assigned, standsBy } from "../sessions/roles.ts";
 import { retag, tag } from "../sessions/tags.ts";
 import { classify, Input, matchesInput, Notice, type Route, type Routing } from "./letter.ts";
-import { flat, type Ledger, type Letter, type Mail, plain, read, source, Status } from "./mail.ts";
+import { flat, type Ledger, type Letter, leveled, type Mail, plain, read, source, Status } from "./mail.ts";
 import { bounded, exists, history, historyLimit, opened, rollbackReplies } from "./store.ts";
 import { caps, type Load, type Refusal } from "./rpc.ts";
 import { bodyHash, late, observe, reconcile, restore } from "./transcript.ts";
 import { audit, capture, previous, windowed } from "./archive.ts";
+import { rest, starts } from "./timing.ts";
+import { woken } from "./verdicts.ts";
 
 const settling = `status IN ('step','waking','queued') OR late=${late.sweep} OR
   (status='delivered' AND unseen=1 AND repeat IS NOT NULL AND repeatID IS NULL)`;
-const wakeable = `status='pending' AND route <> 'info' AND (route <> 'notice' OR json_type(mail,'$.automation.work')='true')`;
-const active = `${settling} OR (${wakeable})`;
-const patience = 600_000;
+const unsettled = `status='pending' OR ${settling}`;
 const timeout = "PRAGMA busy_timeout = 2000";
 const schema = `
   ${timeout};
@@ -26,7 +25,7 @@ const schema = `
     sender TEXT NOT NULL, recipient TEXT NOT NULL, address TEXT NOT NULL, directory TEXT NOT NULL,
     mail TEXT NOT NULL, route TEXT NOT NULL, generation INTEGER, condition TEXT,bodyHash TEXT, owed INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'pending', mode TEXT, attempt TEXT, floor INTEGER NOT NULL DEFAULT -1,
-    hostID TEXT, hostSeq INTEGER, delivered INTEGER, repeat TEXT, repeatID TEXT,note TEXT,
+    hostID TEXT, hostSeq INTEGER, delivered INTEGER, repeat TEXT, repeatID TEXT,
     claimant INTEGER, started TEXT, late INTEGER NOT NULL DEFAULT 0, unseen INTEGER NOT NULL DEFAULT 0,
     UNIQUE(host, id), UNIQUE(host, origin), UNIQUE(host, hostID), UNIQUE(host, repeatID)
   );
@@ -43,16 +42,14 @@ const schema = `
   CREATE TABLE IF NOT EXISTS cutover(host TEXT NOT NULL,root TEXT NOT NULL,through INTEGER NOT NULL,carried TEXT NOT NULL,PRIMARY KEY(host,root));
   CREATE TABLE IF NOT EXISTS trail(host TEXT NOT NULL,root TEXT NOT NULL,through INTEGER NOT NULL,carried TEXT NOT NULL,PRIMARY KEY(host,root));
   CREATE INDEX IF NOT EXISTS pending_sender ON receipt(host,sender,recipient) WHERE status='pending';
-  CREATE INDEX IF NOT EXISTS active ON receipt(host, recipient) WHERE ${active};
+  DROP INDEX IF EXISTS active;
+  CREATE INDEX IF NOT EXISTS unsettled ON receipt(host, recipient) WHERE ${unsettled};
   CREATE INDEX IF NOT EXISTS unseen ON receipt(host, recipient) WHERE unseen=1;
   CREATE INDEX IF NOT EXISTS late ON receipt(host, recipient) WHERE late>0;
   CREATE INDEX IF NOT EXISTS unread ON receipt(host, recipient) WHERE status NOT IN ('delivered','abandoned');
   CREATE INDEX IF NOT EXISTS replies ON receipt(host, sender, recipient, json_extract(mail,'$.replyTo'));
   CREATE UNIQUE INDEX IF NOT EXISTS wake ON receipt(host, recipient) WHERE status IN ('waking','queued');
-  CREATE TABLE IF NOT EXISTS triage (snapshot TEXT PRIMARY KEY, started INTEGER NOT NULL, running INTEGER NOT NULL,
-    host TEXT NOT NULL, recipient TEXT NOT NULL, warning TEXT,stamp TEXT,links TEXT);
-  CREATE INDEX IF NOT EXISTS window ON triage(started);
-  CREATE INDEX IF NOT EXISTS snapshots ON triage(host,recipient);
+  DROP TABLE IF EXISTS triage;
   CREATE TABLE IF NOT EXISTS verdict (host TEXT NOT NULL, id TEXT NOT NULL, park INTEGER NOT NULL,
     started INTEGER NOT NULL, until INTEGER NOT NULL, decision TEXT, note TEXT, ms INTEGER, PRIMARY KEY(host,id,park));
 `;
@@ -84,7 +81,6 @@ export type Row = {
   delivered: number | null;
   repeat: string | null;
   repeatID: string | null;
-  note: string | null;
   claimant: number | null;
   started: string | null;
   late: number;
@@ -94,13 +90,10 @@ export type Receipt = Omit<Row, "mail"> & { mail: Mail };
 export type Outcome = (root: string, attempt: string) => "unpublished" | "in-flight" | "unknown";
 export type Recovery = { inspect: boolean; sweep: boolean };
 
-const unpack = (row: Row): Receipt => ({ ...row, mail: JSON.parse(row.mail) });
+const unpack = (row: Row): Receipt => ({ ...row, mail: leveled<Mail>(JSON.parse(row.mail)) });
 export const origin = (call: Call) => JSON.stringify([call.sessionID, call.messageID, call.id]);
 export const exact = (row: Receipt) => row.route === "request" || row.route === "completion";
-export const urgent = (row: Receipt) => !!row.mail.urgent && !exact(row);
-export const overdue = ({ mail }: Receipt) => mail.sent <= Date.now() - patience;
-export const collects = (id: string, title: string | null, metadata: Record<string, unknown>) =>
-  metadata.park === undefined && standsBy(assigned({ id, title: title ?? undefined, metadata, time: {} }));
+export const urgent = (row: Receipt) => row.mail.level === "urgent" && !exact(row);
 export const located = (location: { directory: string; workspaceID?: string | null }) =>
   location.workspaceID != null || statSync(location.directory, { throwIfNoEntry: false })?.isDirectory();
 
@@ -276,6 +269,7 @@ export class Receipts {
         subject,
         body,
         source,
+        level: work ? "important" : "update",
         id: SessionMessage.ID.create(),
         kind: "info",
         from: sessionID,
@@ -331,15 +325,6 @@ export class Receipts {
     });
   }
 
-  private requests(db: Database, to: string) {
-    return this.db
-      .query<Row, [string, string]>(
-        "SELECT * FROM receipt WHERE host=? AND recipient=? AND route='request' AND status='pending'",
-      )
-      .all(this.host, to)
-      .filter((row) => saved(db, unpack(row))).length;
-  }
-
   private capacity(db: Database, to: string, route: Route) {
     const { count } = this.db
       .query<{ count: number }, [string, string]>(
@@ -375,7 +360,7 @@ export class Receipts {
       const caller = root(db, from);
       const target = root(db, to);
       if (!located(target)) throw new Error("mail: target location unavailable");
-      const mail: Mail = {
+      const draft: Omit<Mail, "level"> = {
         ...input,
         source,
         id: SessionMessage.ID.create(),
@@ -387,8 +372,13 @@ export class Receipts {
       };
       const route: Routing | Error = request
         ? { route: "request", at: request.at, condition: request.condition }
-        : classify(input.replyTo ? this.correspondence(db, from, to, input.replyTo) : undefined, mail, target.metadata);
+        : classify(
+            input.replyTo ? this.correspondence(db, from, to, input.replyTo) : undefined,
+            draft,
+            target.metadata,
+          );
       if (route instanceof Error) return route;
+      const mail: Mail = { ...draft, level: input.level ?? (route.route === "info" ? "standard" : "important") };
       if (route.route === "completion" && !this.issued(mail.replyTo!, route.at, route.condition))
         throw new Error("mail: request does not match this Park generation");
       this.capacity(db, to, route.route);
@@ -497,13 +487,18 @@ export class Receipts {
     return { received: [incoming], sent: replies, unreachable: [] };
   }
 
-  active(id: string, db?: Database) {
-    const row = this.db
-      .query<{ route: Route }, [string, string]>(`SELECT route FROM receipt
-      WHERE host=? AND recipient=? AND ${wakeable} ORDER BY route='request' LIMIT 1`)
-      .get(this.host, id);
-    if (!row || row.route !== "request") return !!row;
-    return (db ? this.requests(db, id) : opened(this.host, (host) => this.requests(host, id))) > 0;
+  wakes(id: string, db?: Database): boolean {
+    const rows = this.db
+      .query<Row, [string, string]>("SELECT * FROM receipt WHERE host=? AND recipient=? AND status='pending'")
+      .all(this.host, id)
+      .map(unpack);
+    if (!rows.length) return false;
+    if (!db) return opened(this.host, (host) => this.wakes(id, host));
+    const idle = rest(db, id);
+    return rows.some((row) => {
+      if (row.route === "completion" || woken(this, row.mail.id, idle.park)) return true;
+      return !idle.held && (exact(row) ? saved(db, row) : starts(row.mail, idle));
+    });
   }
 
   ready(id: string) {
@@ -523,48 +518,20 @@ export class Receipts {
     return opened(this.host, (db) => !db.query(answered).get(id, last));
   }
 
-  due(id?: string) {
-    const holders = this.db
-      .query<{ recipient: string; aged: number; parks: string }, (string | number)[]>(`
-        SELECT recipient, max(mail ->> '$.sent'<=?) AS aged, json_group_array(park) FILTER (WHERE park IS NOT NULL) AS parks
-        FROM receipt INDEXED BY unread
-        LEFT JOIN verdict ON verdict.host=receipt.host AND verdict.id=receipt.id AND decision='wake'
-        WHERE receipt.host=? AND status NOT IN ('delivered','abandoned')
-          AND status='pending' AND route='info' ${id ? "AND recipient=?" : ""}
-        GROUP BY recipient HAVING aged OR parks<>'[]'`)
-      .all(Date.now() - patience, this.host, ...(id ? [id] : []));
-    if (!holders.length) return [];
-    const found = new Map(holders.map(({ recipient, aged, parks }) => [recipient, { aged, parks: JSON.parse(parks) }]));
-    return opened(this.host, (db) =>
-      db
-        .query<{ id: string; title: string | null; metadata: string | null }, [string]>(`
-          SELECT id, title, metadata FROM session_v2
-          WHERE id IN (SELECT value FROM json_each(?)) AND parent_id IS NULL AND time_archived IS NULL`)
-        .all(JSON.stringify([...found.keys()]))
-        .filter((row) => {
-          const { aged, parks } = found.get(row.id)!;
-          const metadata = JSON.parse(row.metadata ?? "{}");
-          return parks.includes(parked(metadata)?.at) || (aged && collects(row.id, row.title, metadata));
-        })
-        .map((row) => row.id),
-    );
-  }
-
   targets(after = "") {
-    const standing = after === "" ? this.due() : [];
     const roots = this.db
       .query<{ recipient: string }, [string, string]>(`SELECT DISTINCT recipient FROM receipt
-      WHERE host=? AND recipient>? AND (${active})
+      WHERE host=? AND recipient>? AND (${unsettled})
       ORDER BY recipient LIMIT ${page}`)
       .all(this.host, after)
       .map(({ recipient }) => recipient);
     const afterID = roots.length === page ? roots.at(-1)! : "";
-    if (!roots.length) return { roots: standing, after: afterID };
+    if (!roots.length) return { roots, after: afterID };
     const eligible = opened(this.host, (db) => {
-      const live = screen(db).roots;
-      return roots.filter((id) => (this.outstanding(id) && exists(db, id)) || (live.has(id) && this.active(id, db)));
+      const live = screen(db, roots).roots;
+      return roots.filter((id) => (this.outstanding(id) && exists(db, id)) || (live.has(id) && this.wakes(id, db)));
     });
-    return { roots: [...new Set([...eligible, ...standing])], after: afterID };
+    return { roots: eligible, after: afterID };
   }
 
   outstanding(id: string) {
@@ -593,7 +560,7 @@ export class Receipts {
 
   detach(id: string, park?: number) {
     this.db.run(
-      `UPDATE receipt SET route=iif(json_extract(mail,'$.urgent'),'urgent','info'),generation=NULL,condition=NULL
+      `UPDATE receipt SET route='info',generation=NULL,condition=NULL
         WHERE host=? AND recipient=? AND status='pending' AND route='completion' AND generation IS NOT ?`,
       [this.host, id, park ?? null],
     );

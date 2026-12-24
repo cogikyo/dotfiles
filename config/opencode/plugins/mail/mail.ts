@@ -8,10 +8,11 @@ type Message = ReturnType<Data["message"]["list"]>[number];
 
 export const source = "mail";
 export const kinds = ["info", "ask"] as const;
+export const levels = ["urgent", "important", "standard", "update"] as const;
 export const envelope = { closed: "\u{f01ee}", open: "\u{f01ef}" };
 export const glyphs: Record<Kind, string> = { info: envelope.closed, ask: "\u{f173a}" };
 
-export const Mail = Schema.Struct({
+const fields = {
   source: Schema.Literal(source),
   kind: Schema.Literals(kinds),
   id: Schema.String,
@@ -24,7 +25,6 @@ export const Mail = Schema.Struct({
   sent: Schema.Finite,
   replyTo: Schema.optional(Schema.String),
   completed: Schema.optional(Schema.Literal(true)),
-  urgent: Schema.optional(Schema.Boolean),
   automation: Schema.optional(
     Schema.Struct({
       id: Schema.String,
@@ -33,10 +33,18 @@ export const Mail = Schema.Struct({
       work: Schema.optional(Schema.Literal(true)),
     }),
   ),
+};
+
+export const Mail = Schema.Struct({ ...fields, level: Schema.Literals(levels) });
+const Unleveled = Schema.Struct({
+  ...fields,
+  level: Schema.optional(Schema.Never),
+  urgent: Schema.optional(Schema.Boolean),
 });
 
 export type Mail = typeof Mail.Type;
 export type Kind = Mail["kind"];
+export type Level = Mail["level"];
 
 export const Status = Schema.Literals(["pending", "step", "waking", "queued", "delivered", "ambiguous"]);
 export const Letter = Schema.Struct({
@@ -67,7 +75,22 @@ export function mailable(session: { readonly parentID?: string | null; readonly 
   return !session.parentID && !marked?.state && !marked?.flags.includes("refusals");
 }
 
-export const read = (metadata: unknown): Mail | undefined => (Schema.is(Mail)(metadata) ? metadata : undefined);
+type Leveling = Pick<Mail, "kind" | "replyTo" | "automation"> & { level?: Level; urgent?: boolean };
+
+export function leveled<T extends Leveling>({ urgent, ...mail }: T): Omit<T, "urgent"> & { level: Level } {
+  const { level, kind, replyTo, automation } = mail;
+  if (level) return { ...mail, level };
+  if (automation) return { ...mail, level: automation.work ? "important" : "update" };
+  return { ...mail, level: urgent ? "urgent" : kind === "ask" || replyTo ? "important" : "standard" };
+}
+
+export const read = (metadata: unknown): Mail | undefined =>
+  Schema.is(Mail)(metadata) ? metadata : Schema.is(Unleveled)(metadata) ? leveled(metadata) : undefined;
+
+export const routine = ({ level }: Pick<Mail, "level">) => level === "standard" || level === "update";
+
+export const highest = (counts: Readonly<Record<Level, number>>): Level | undefined =>
+  levels.find((level) => counts[level] > 0);
 
 export function confirms(
   wake: Wake | undefined,

@@ -12,7 +12,7 @@ const pm = "ses_pm";
 const sender = "ses_sender";
 const schema = `
   CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, fork_session_id TEXT, title TEXT, directory TEXT,
-    workspace_id TEXT, metadata TEXT, revert TEXT, idle_outcome TEXT, time_created INTEGER, time_archived INTEGER,
+    workspace_id TEXT, metadata TEXT, revert TEXT, model TEXT, idle_outcome TEXT, time_created INTEGER, time_archived INTEGER,
     time_compacting INTEGER, time_suspended INTEGER, time_busy INTEGER, time_idle INTEGER);
   CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT);
   CREATE TABLE session_part (session_id TEXT, message_id TEXT, type TEXT, data TEXT);
@@ -92,7 +92,7 @@ test("waiting info wakes an idle PM once for the whole pile", async () => {
   expect(wakes.map(({ metadata }) => "subject" in metadata && metadata.subject)).toEqual(["Report 1"]);
 
   db.run("UPDATE session_v2 SET time_busy = 3 WHERE id = ?", [pm]);
-  const step = { sessionID: pm, messages: [] };
+  const step = { sessionID: pm, first: true, messages: [] };
   await consumer.step(step, { directory });
   expect(step.messages).toHaveLength(3);
   step.messages.forEach((item, index) => publish(`msg_step${index}`, item));

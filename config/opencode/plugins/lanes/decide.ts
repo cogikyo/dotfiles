@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { Goal } from "@opencode/schema/goal";
+import { read } from "../mail/mail.ts";
 import type { Child } from "../workflow/progress.ts";
 import { status, type Flow } from "../workflow/state.ts";
 
@@ -169,7 +170,7 @@ function syntheticLabel(meta: Readonly<Record<string, unknown>> | undefined): st
     return detail ? `synthetic (subagent: ${detail})` : "synthetic (subagent)";
   }
   if (source === "mail") {
-    const detail = [meta?.urgent === true ? "urgent" : undefined, str(meta?.kind)].filter(Boolean).join(" ");
+    const detail = [read(meta)?.level === "urgent" ? "urgent" : undefined, str(meta?.kind)].filter(Boolean).join(" ");
     return detail ? `synthetic (mail: ${detail})` : "synthetic (mail)";
   }
   if (source) return state ? `synthetic (${source}: ${state})` : `synthetic (${source})`;

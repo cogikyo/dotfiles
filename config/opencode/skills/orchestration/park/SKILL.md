@@ -58,7 +58,7 @@ Fill the fields under **Requested park**, update your standing file first, and e
 ## Accept a handoff
 
 As the assigned Owner, PM or Maintainer, record a `blocked` link when another root depends on a specific result from you.
-If routine mail arrives while your own Workflow offer is pending, wait until it settles.
+If mail that isn't `urgent` arrives while your own Workflow offer is pending, wait until it settles.
 Calling a tool on that turn can withdraw your offer.
 
 Read the direct mail and the sender’s history, then check `sessions` activity.
@@ -226,7 +226,7 @@ This approves no work and lifts no freeze. It wakes the session once with your r
 
 To retract your own link as the blocker, use the same fields with evidence explaining the withdrawal.
 If the blocker is closed, missing or unreachable, or the link has no `request`, the parked root, an assigned Maintainer or a session acting on Cullyn’s current explicit request may also clear it after verifying the exact result.
-Unless you're an Owner or PM, these clears wake nobody, so after clearing another session, except on retraction, send one wake mail with the proof, `next`, note and approval boundary.
+Unless you're an Owner or PM, these clears wake nobody, so after clearing another session, except on retraction, send one `important` mail with the proof, `next`, note and approval boundary.
 
 To ask Cullyn whether to restart a parked session outside your own tree, use `questions` with `approval: true` and `unpark: { choice, session }`.
 Set `choice` to the exact label of the option that restarts it and `session` to its root ID.

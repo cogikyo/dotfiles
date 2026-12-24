@@ -9,17 +9,14 @@ import { Receipts, type Request } from "./receipts.ts";
 import { api } from "./rpc.ts";
 import { parked, preview, status } from "./status.ts";
 import { current, located, mailbox } from "./store.ts";
-import type { Local } from "./triage.ts";
 
 const description = [
-  "Send a message to the agent in another top-level session.",
-  "Routine info waits for the next natural step, or about 10 minutes if the target is an idle, unparked Owner, PM or Maintainer. An ask, urgent mail or the first reply to a blocking ask can wake an eligible idle session once.",
-  "While the target is parked, a small model reads each letter once. It wakes the session only if the letter needs action before the park ends or brings a result the session waits for. Otherwise the letter stays unread until the park ends. Routine info gets the same check during a short work wait.",
-  "Mail waits through open decisions, but urgent mail does wake a session whose only open decision is its Workflow card. The card stays open. A receipt confirms storage only, not delivery, reading or approval.",
-  "Use kind info for a handoff that needs no response and ask only when your work depends on the reply. Answer each ask with replyTo set to its mail ID. A follow-up to mail you sent is a new send without replyTo.",
-  "Say in one to three sentences what the target must do or what changed, and why. Quote any decision of Cullyn's in his latest exact words, with its message or card ID and anything he said later that changes it. If there's more to find out, end with a `Look into:` line naming exact commits, files or IDs. Send no mail that only acknowledges or confirms receipt. Settle a shared instruction once before fanning it out, and send it only to affected owners.",
-  "Only open top-level sessions can send or receive mail. Close a session only after its final handoff.",
-  "Subjects are one line of at most 80 characters. Bodies are at most 4000 characters.",
+  "Send a message to the agent in another top-level session. Only open ones can send or receive mail.",
+  "Pick `level` by what the target must do. urgent interrupts its turn, so it's rare. important is for anything it must act on that can wait until that turn ends. Both wake an idle target now. standard wakes one shortly before its prompt cache expires. update is for things nobody has to act on and never wakes it. Waiting mail joins the start of the next turn.",
+  "A parked target wakes only if a small model finds that a letter needs action before the park ends or brings a result it waits for. Updates skip that check.",
+  "Open decisions hold mail, but urgent mail gets past a Workflow card and leaves it open. A receipt confirms storage only, not delivery, reading or approval.",
+  "Use ask only when your work depends on the reply. Answer each ask with replyTo set to its mail ID; a follow-up to your own mail omits it.",
+  "Say in one to three sentences what the target must do or what changed, and why. Quote any decision of Cullyn's in his latest exact words, with its message or card ID and anything he said later that changes it. If there's more to find out, end with a `Look into:` line naming exact commits, files or IDs. Never send mail that only acknowledges. Settle a shared instruction before fanning it out, and only to affected owners. Close a session only after its final handoff.",
 ].join(" ");
 
 const CHILD =
@@ -53,12 +50,12 @@ async function attached<T>(file: string, call: { readonly signal: AbortSignal },
 }
 
 type Fail = (stage: string, error: unknown) => void;
-export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards, local?: Local) {
+export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards) {
   const file = realpathSync(located(ctx.app.channel));
   const box = new Receipts(file, mailbox(file));
   let rpc: ReturnType<typeof ctx.rpc.register<typeof api>> | undefined;
   const emit = async () => (await rpc)?.events.emit("changed", {});
-  const runtime = connect(ctx, box, { emit, fail, guards, local });
+  const runtime = connect(ctx, box, { emit, fail, guards });
   try {
     rpc = ctx.rpc.register(api, {
       field: (input, context) =>
@@ -68,7 +65,7 @@ export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards, 
       parked: async () => parked(box),
       preview: ({ sessionID, receipt }, context) =>
         preview(box, sessionID, receipt).catch(() => context.error("unavailable", "mail: preview unavailable", {})),
-      status: ({ rootIDs }) => status(box, rootIDs, runtime.forms),
+      status: async ({ rootIDs }) => status(box, rootIDs),
     });
     await rpc;
     const session = ctx.session as Plugin.Context["session"] & {
@@ -102,7 +99,7 @@ export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards, 
             return saved;
           });
           return {
-            content: `Received ${mail.urgent ? "urgent " : ""}${mail.kind} mail ${mail.id} for "${mail.recipient}" (${mail.to}); ${guards ? "delivery unconfirmed" : "delivery held until decision guards are available"}.`,
+            content: `Received ${mail.level} ${mail.kind} mail ${mail.id} for "${mail.recipient}" (${mail.to}); ${guards ? "delivery unconfirmed" : "delivery held until decision guards are available"}.`,
             metadata: mail,
           };
         },
@@ -110,7 +107,7 @@ export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards, 
       editor.add({
         name: "mail_notice",
         description: [
-          "Code automations only. Save one notice per run for the owning session's next step without waking it.",
+          "Code automations only. Save one notice per run for the owning session's next turn without waking it.",
           "Set work: true only to request actual work. It can wake an eligible idle owner once, not bypass a decision or Park. No reply, approval, Park proof or release.",
           "The first receipt wins, including text and work. On duplicate: true, return without new state so the next run can derive any missing lines again. Do not replace the notice.",
         ].join(" "),

@@ -114,7 +114,7 @@ Their one-shots also need `model`.
 
 ## Mail
 
-`mail/server.ts` exposes `mail` with `to`, required `kind` (`info` or `ask`), `subject`, `body`, and optional `replyTo`, `completed` and `urgent` for cross-session handoffs, including across directories.
+`mail/server.ts` exposes `mail` with `to`, required `kind` (`info` or `ask`), `subject`, `body`, and optional `level`, `replyTo` and `completed` for cross-session handoffs, including across directories.
 `to` accepts a top-level session ID or an exact title with its tag stripped; missing or ambiguous title matches fail and list up to eight close matches when available.
 `replyTo` must name a delivered letter from the target; a follow-up to the caller's own sent mail is a new send without `replyTo`.
 Subjects are single lines of at most 80 characters, and bodies are plain text of at most 4000 characters.
@@ -123,7 +123,6 @@ Title matching uses the same rule; self and missing targets are refused.
 Mail comes from another agent and grants no approval.
 `info` expects no reply except a verified [Park completion](#parking), and acknowledgment-only replies are forbidden.
 `ask` expects a `mail` reply with `replyTo`, even when the answer is that the agent can't act or is waiting on the user.
-Set `urgent` on either kind only when the work cannot wait for what blocks the target.
 Settle a shared instruction before fanning it out.
 
 For a target without a workspace, the server checks that its directory exists at admission and again before delivery.
@@ -141,12 +140,38 @@ Keep the receipt database across a plugin rollback.
 After reactivation, `mail/archive.ts` uses the `trail` table to track mail sent or received by the old plugin after cutover, including replies to earlier asks.
 If a check reports `mail: checking legacy history; retry after the next sweep`, retry the check after the sweep. Large histories can take several sweeps.
 
-Routine `info` waits for a safe model step.
-In an unparked session, it starts a turn only if the session is idle with an assigned Owner, PM or Maintainer role and the oldest unread `info` is 10 minutes old.
-Each model step of that turn collects up to four more letters, so a large pile needs another turn only if the first ends early.
-An `ask`, the first reply to a delivered, still-owed `ask`, or urgent mail can wake an eligible idle session once.
+The sender picks a `level`, which decides when the letter arrives:
+
+| Level       | Target is working               | Target is idle                                 |
+| ----------- | ------------------------------- | ---------------------------------------------- |
+| `urgent`    | Joins at its next model step    | Starts a turn now                              |
+| `important` | Waits, then starts its own turn | Starts a turn now                              |
+| `standard`  | Waits                           | Starts a turn shortly before its cache expires |
+| `update`    | Waits                           | Waits for the next turn and never starts one   |
+
+Use `urgent` rarely, because it interrupts someone's work.
+If the reader must act and it can wait for them to finish, it's `important`; `update` is for things nobody has to act on.
+Without a `level`, an `ask`, the first reply to a delivered, still-owed `ask` and Park mail are `important`, and other mail is `standard`.
+An `ask` or a Park completion can't be `standard` or `update`; the send fails.
+
+Waiting mail joins the first step of the next turn, whatever starts it.
+Each start takes up to 12 letters and 24,000 characters of body text, counting the letter that woke the session, highest level first, then oldest.
+The rest stays pending under its own level's rules, so leftover `important` mail starts another turn and leftover updates wait.
+A new turn also begins when a goal round, queued prompt or background result is waiting after a finished reply, without an idle gap.
+Compaction inside a step does not begin one.
+A turn that Cullyn's message starts in a parked session collects the pile too, because his message ends the park.
+Other releases that land during a turn, such as a Park completion or alarm, leave the pile for the next one.
+
+`mail/timing.ts` decides when `standard` mail starts a turn in an idle, unparked session:
+
+- **Claude:** 5 minutes before the prompt cache expires, from the clock that `anthropic/held.ts` records and exports as `expiry`.
+  - Expired clocks are deleted, so no clock means the cache is gone and the letter waits for the next turn.
+  - An assigned Owner, PM or Maintainer is still woken once the letter is 4 hours old.
+- **Other models:** no expiry is known, so only an assigned Owner, PM or Maintainer is woken, once the letter is 10 minutes old.
+
+`mail/mail.ts` adds `level` to letters stored before levels existed, when `read` or a receipt loads them, and nothing else derives it.
 The server rechecks eligibility on events and in a sweep at setup and every 10 seconds.
-If compaction drops delivered mail before an assistant response, a later safe step can restate it once with the original message ID, without a new wake or authority.
+If compaction drops delivered mail before an assistant response, a later safe step can restate all of it once, each with its original message ID, without a new wake or authority.
 
 Mail never interrupts a tool, dismisses a form or answers a permission prompt, including `terminal`.
 Delivery waits through decision handoffs, open forms, permissions, compaction and staged reverts.
@@ -155,20 +180,18 @@ Undelivered [question card](#question-cards) answers and closing or reopening no
 An open question card alone does not. It stays open and answerable while the session handles the mail.
 While a [park release](#parking) still owes its wake, mail starts no turn and **Load now** is refused for up to a minute, but mail can join the release's turn.
 
-While a session is [parked](#parking), `mail/judge.ts` has Gemini Helium read each `info`, `ask`, reply and urgent letter once per park, retrying a failed check after five minutes.
+While a session is [parked](#parking), `mail/judge.ts` has Gemini Helium read each letter except an `update` once per park, retrying a failed check after five minutes.
 It skips sessions [stopped from Lab](#stopping-a-plan), which no mail can wake.
 A letter can wake the session if it needs action before the park ends or brings something the session waits for.
-Any other letter stays unread until the park ends, as do automation notices.
-During a work `wait`, only routine `info` needs this check; asks, replies and urgent mail follow the ordinary rules above.
+Any other letter stays unread until the park ends, as do updates and automation notices.
+During a work `wait`, only `standard` mail needs this check; `important` and `urgent` mail follow the ordinary rules above.
 `mail/verdicts.ts` stores each verdict in the receipt database.
 A mail wake approves no work and leaves a deliberate park in place. Only the matching Park completion ends one by itself.
 Once a park ends, it no longer affects mail, even if a [session hold](#parking) still freezes workflow steps.
 
-The local model can warn of a possible conflict with a decision. It cannot change routing, wake a session or decide for Cullyn.
-
 Code automations can save one notice per run for their own session with `tools.opencode.mail_notice({subject, body})`.
-Notices are quiet even with `alert` or `!` in the text.
-Add `work: true` only for real work that warrants waking an eligible idle owner once.
+Notices are `update` mail, quiet even with `alert` or `!` in the text.
+Add `work: true` only for real work that warrants waking an eligible idle owner once; that makes the notice `important`.
 Neither form requests a reply, grants authority, supplies Park proof or releases a wait.
 On `duplicate: true`, the first text and `work` setting stand. Return without new state so the next run can derive missing lines again.
 
@@ -177,14 +200,15 @@ Delivered info and answered asks leave the sidebar.
 An answer reverses the ask's endpoints and names that ask in `replyTo`. Only legacy history allows a later ask to cover an earlier one.
 Owed asks and delivered sent asks also leave when the peer is closed, `REFUSALS`, or deleted.
 The section hides when nothing is open.
-Incoming rows show the kind glyph and age; sent rows have a closed envelope while waiting in the target and an open envelope while awaiting an ask's reply.
-Urgent incoming glyphs and waiting sent envelopes are red; Byline mail bars show urgent glyphs in red and start their right side with `urgent`.
+Incoming rows show the level's glyph and age, in the level's color; an owed ask is yellow unless it's urgent.
+Sent rows end in the level's glyph while waiting in the target and an open envelope while awaiting an ask's reply.
+`mail/tone.ts` holds each level's color and glyph, which Byline and the session lists share.
 Peer rows open the peer session when clicked.
 `mail/live.ts` refreshes on mail, inbox and session changes, debounced by 300 ms.
 
-`mail/rpc.ts` exposes `ledger`, `parked` and `status` (unread and urgent counts and possible conflicts by form ID).
-`mail.preview({ sessionID, receipt? })` returns the same unread and urgent counts as `total` and `urgent`, plus up to 50 incoming `letters`, urgent first and newest first within each group.
-Each entry gives the sender, subject, kind, urgency, `sent` time in epoch milliseconds and delivery state (`waiting`, `moving` or `uncertain`).
+`mail/rpc.ts` exposes `ledger`, `parked` and `status`, which counts unread mail per session as `unread` and by level in `levels`.
+`mail.preview({ sessionID, receipt? })` returns the same counts as `total` and `levels`, plus up to 50 incoming `letters`, by level and newest first within each.
+Each entry gives the sender, subject, kind, `level`, `sent` time in epoch milliseconds and delivery state (`waiting`, `moving` or `uncertain`).
 The reply includes a plain-text `body` only when `receipt` matches a listed ID.
 An unavailable or incomplete inbox returns an error.
 Viewing mail in the TUI or Lab never delivers it, and no external route can send new mail.
@@ -303,7 +327,7 @@ The hook admits one internal correction with `resume: false`: the runner reads i
 A new user message or user answer allows another check, even within the same execution; an automation prompt does not.
 An answer does not settle a workflow step.
 After compaction, the next eligible step restates open cards in the session's subtree without waking it.
-Restated cards, automation notices and routine `info` without `replyTo` do not by themselves trigger an `Ask check`, even when that `info` wakes the session.
+Restated cards, automation notices and `standard` or `update` mail do not by themselves trigger an `Ask check`, even when that mail wakes the session.
 A Park request counts as new input when it wakes the session.
 Independent work, outstanding decisions and matching deadlines still count.
 Recorded dismissals and `Keep open` protect the held decision without parking the session or suppressing later checks for independent work or a matching deadline.
@@ -1964,10 +1988,10 @@ Explicit peer holds keep their requested wake condition, such as `blocked` or `d
 `sessions/wait.ts` schedules one native alarm at the requested time (at least one minute ahead) or in 30 minutes by default.
 The `Waiting` receipt and notice give the reason, recheck time and next step.
 New results, including a failed job or a peer's reply, clear the wait for reassessment and take priority over a simultaneous alarm.
-Without a matching alarm, routine `info` that passes the [mail check](#mail) can clear the wait on its own.
-If the alarm arrives with that `info` or its restatement after compaction, the deadline still counts.
-Neither resets the count of consecutive alarms afterward.
-Storing mail does not clear a wait. Automation notices, even with `work: true`, wait until it ends.
+Without a matching alarm, a `standard` letter that passes the [mail check](#mail) and starts a turn can clear the wait on its own.
+If the alarm arrives with that letter, the deadline still counts.
+The letter does not reset the count of consecutive alarms afterward.
+Storing mail does not clear a wait, nor does `standard` or `update` mail that joins a turn something else started. Automation notices, even with `work: true`, wait until it ends.
 Collab ignores stale alarms. An internal `Ask check` does not reset the count.
 After three consecutive alarms the tool refuses another wait and directs Collab to `questions` with `wait: true` if still blocked.
 
@@ -2321,7 +2345,7 @@ The notice puts the subagent's description on the left and `icon Scope / icon Ag
 Lane icons, colors, model names, and token counts use the same source as the Lanes sidebar.
 
 New lane notices reveal the whole row in about 1.2 s: build forge, review scan, scout ping, or verify decode.
-Newly delivered mail opens its envelope glyph and types its header behind a pink cursor in up to about 2.6 s, ending with a blink and postmark stamp.
+Newly delivered mail opens its glyph and types its header behind a cursor in the level's color in up to about 2.6 s, ending with a blink and postmark stamp.
 Delivery opens only the envelope; the body stays folded.
 After their reveals, lane and delivered-mail icons breathe until their reply box closes or their slot drops; a queued row, a retry footer, or a still-streaming reply (even a partial `--`) does not by itself stop breathing.
 Newly sent mail types its header, then closes and seals in at most about 1.1 s without breathing.
@@ -2334,14 +2358,14 @@ User prompts, question-tool rows, and retry footers split boxes visually.
 A lane notice or delivered mail whose reply block has not opened stays pending across those rows.
 Collab's next `---` blocks take matching slots in delivery order within each kind.
 A lead line starting with `Mail from` takes a mail slot; any other lead line takes a lane slot, or a mail slot when no lane is pending.
-Matched blocks use the lane's role color or mail pink and join the notice or mail box when adjacent.
+Matched blocks use the lane's role color or the mail level's color and join the notice or mail box when adjacent.
 Blocks without a matching slot stay unboxed.
 Text that streams before a block's opening `---` stays untinted; when the rule arrives, that text joins the box once instead of tinting while the reply is still plain.
 
 Pending slots drop at turn end, when a finished reply contains no `---`, or when a reply after a prompt starts with text instead of `---`.
 A new mail delivery replaces the previous pending mail slot.
 
-Delivered mail and the sender's completed `mail` tool call render as one-line pink bars with the kind glyph and subject on the left.
+Delivered mail and the sender's completed `mail` tool call render as one-line bars in the level's color, with its glyph and the subject on the left.
 The muted right side shows the peer and time, with `→` before a sent letter's recipient.
 On narrow rows the time drops first and then the peer, before the subject is cut with `…`.
 A left click on the header, including its left edge, opens the full subject and body beneath it, and a second click folds it.
