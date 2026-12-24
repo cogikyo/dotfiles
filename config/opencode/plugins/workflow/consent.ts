@@ -25,6 +25,7 @@ import {
   late,
   lateNote,
   latest,
+  repeated,
   offer,
   submitted,
   submittedPlan,
@@ -106,6 +107,19 @@ export function invalidate(root: string, reason: Withdraw) {
   if (!entry) return;
   if (entry.worker) drop(entry, reason);
   else release(entry, reason);
+}
+
+export async function taken(
+  root: string,
+  formID: string,
+  records: Pick<Store["records"], "read">,
+  ships: Pick<Vault, "read">,
+) {
+  const row = await records.read(root);
+  if (row?.formID !== formID || ["interrupted", "withdrawn", "superseded"].includes(row.state)) return "lost";
+  if (row.state !== "pending" || row.choice) return "saved";
+  const ship = await ships.read(root);
+  return ship?.form === formID && ship.chosen ? "saved" : "open";
 }
 
 const ANSWERED = "The user already answered this workflow review. End the turn so that answer applies.";
@@ -496,7 +510,7 @@ async function lookup(run: Run, entry: Entry, signalled = false) {
   if (recognized(entry, stored)) return state;
 }
 
-async function allowed(run: Run, entry: Entry | Draft) {
+async function allowed(run: Run, entry: Entry | Review) {
   const { sessionID } = "draft" in entry ? entry.draft : entry;
   const session = await run.promise(run.ctx.session.get({ sessionID }).pipe(Effect.option));
   return Option.isSome(session) && session.value.id === sessionID && eligible(run, session.value);
@@ -508,7 +522,7 @@ async function tell(run: Run, entry: Entry | Draft, note: Note, interrupted = fa
   const row: Result = {
     ...outcome,
     delivery: "sending",
-    ...(["delayed", "revise"].includes(note.state) ? { intent: note.text } : {}),
+    intent: note.text,
   };
   await run.records.save(row);
   const valid = await allowed(run, entry);
@@ -521,6 +535,20 @@ async function tell(run: Run, entry: Entry | Draft, note: Note, interrupted = fa
   await run.records
     .send(draft, note)
     .catch((error: unknown) => run.promise(Effect.logError("workflow: notice failed", error)));
+  await confirmNotice(run, row);
+}
+
+async function resend(run: Run, row: Result) {
+  const { state } = row;
+  if (state !== "approved" && state !== "superseded" && delivery(run.file, row, state) === "failed") {
+    const seen = (await allowed(run, row)) ? history(run.file, row) : undefined;
+    if (seen === "superseded") return run.records.save({ ...ref(row), state: "superseded", delivery: "silent" });
+    if (!seen || (state !== "revise" && state !== "recheck" && !seen.quiet))
+      return run.records.save({ ...row, delivery: "silent" });
+    await run.records
+      .send(row, { ...repeated(state, !!row.interrupted), ...(row.intent && { text: row.intent }) })
+      .catch((error: unknown) => run.promise(Effect.logError("workflow: notice failed", error)));
+  }
   await confirmNotice(run, row);
 }
 
@@ -565,6 +593,7 @@ async function start(run: Run, entry: Entry, reply: Reply, prepared: string) {
   }
   if (checked === "mail") {
     await run.save(sessionID, base);
+    await run.ships.rewind(sessionID, draft.formID);
     await run.records.save(draft);
     return "mail";
   }
@@ -585,15 +614,21 @@ async function resolveStart(run: Run, row: Starting) {
     await run.records.save({ ...ref(row), state: "approved", delivery: result });
     return true;
   }
-  const entry = make(run, { ...row, state: "pending" }, []);
+  await tell(run, await rollback(run, row), interruptedNote());
+  return false;
+}
+
+async function rollback(run: Run, row: Starting) {
+  const draft: Draft = { ...row, state: "pending" };
+  const entry = make(run, draft, []);
   const flow = await run.readFlow(row.sessionID);
   if (flow?.approval === row.formID) {
     if (flow.rev !== entry.after.rev || flow.source !== entry.after.source)
       throw new Error("Unconfirmed workflow changed before rollback.");
     await run.save(row.sessionID, row.before);
   }
-  await tell(run, entry, interruptedNote());
-  return false;
+  await run.ships.rewind(row.sessionID, row.formID);
+  return entry;
 }
 
 const rest = (entry: Entry) => entry.ready.await.pipe(Effect.timeoutOption("1 second"), Effect.asVoid);
@@ -1023,25 +1058,36 @@ async function reconcile(run: Run, root: string, row: Review | undefined) {
     invalidate(root, "gone");
   }
   if (row.state === "starting") {
-    if (await resolveStart(run, row)) await run.started(root);
-    return;
+    if (delivery(run.file, row, "approved") !== "failed") {
+      if (await resolveStart(run, row)) await run.started(root);
+      return;
+    }
+    const { draft } = await rollback(run, row);
+    await run.records.save(draft);
+    return recoverDraft(run, draft);
   }
   if (row.state !== "pending") {
-    if (unsettled(row)) await confirmNotice(run, row);
+    if (unsettled(row)) await resend(run, row);
     return;
   }
   return recoverDraft(run, row);
 }
 
-async function recoverDraft(run: Run, row: Draft) {
-  if (!sameLocation(run.ctx, row)) {
-    await run.records.save({ ...ref(row), state: "superseded", delivery: "silent" });
+async function recoverDraft(run: Run, saved: Draft) {
+  if (!sameLocation(run.ctx, saved)) {
+    await run.records.save({ ...ref(saved), state: "superseded", delivery: "silent" });
     return;
   }
+  let row = saved;
   let entry: Entry;
   try {
-    const ship = await run.ships.read(row.sessionID);
-    entry = ship?.form === row.formID ? make(run, row, plain(ship.items), ship.chosen) : make(run, row, []);
+    const found = await run.ships.read(row.sessionID);
+    const ship = found?.form === row.formID ? found : undefined;
+    if (ship?.chosen && !row.choice) {
+      row = { ...row, choice: `run:${row.formID}` };
+      await run.records.save(row);
+    }
+    entry = make(run, row, plain(ship?.items ?? []), ship?.chosen);
   } catch (error) {
     await run.promise(Effect.logError("workflow: could not verify stored plan", error));
     if (row.opened) await cancel(run, row);

@@ -6,7 +6,7 @@ import { read } from "../mail/mail.ts";
 import { digest, goable, picked, type Item } from "../publish/item.ts";
 import { ballot } from "../publish/offer.ts";
 import { fences, parse, tagged, tagline, titled, topic } from "./parse.ts";
-import type { Draft } from "./review.ts";
+import type { Draft, Result } from "./review.ts";
 import { Choice, Proposal } from "./rpc.ts";
 import { looks } from "./stake.ts";
 import { start, type Flow } from "./state.ts";
@@ -422,6 +422,19 @@ export function choiceNote(choice: Exclude<Decision, { readonly kind: "run" }>):
     description: "Workflow changes requested",
     text: `The user requested changes, not execution. Explain any unavailable choice to the user. Apply the requested changes, pass the full revised plan as the propose string of a lone workflow call (with ready: true when ready) and end the turn for the user to start it. Request: ${JSON.stringify(request)}`,
   };
+}
+
+export function repeated(state: Exclude<Result["state"], "approved" | "superseded">, interrupted: boolean): Note {
+  const notes = {
+    recheck: () => choiceNote({ kind: "recheck" }),
+    delayed: () => choiceNote({ kind: "delay" }),
+    dismissed: dismissedNote,
+    revise: () => choiceNote({ kind: "revise", edits: [] }),
+    blocked: () => blockedNote(""),
+    withdrawn: () => withdrawnNote(),
+    interrupted: interruptedNote,
+  };
+  return { ...notes[state](), ...(interrupted && { resume: false }) };
 }
 
 function delayed(workflow: Proposal, text: string): { readonly kind: "delay"; readonly reason: string } | undefined {

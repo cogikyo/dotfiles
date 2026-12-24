@@ -5,7 +5,7 @@ import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Effect, Option, Schema, Stream } from "effect";
 import { ladder } from "../compact/limits.ts";
 import { cite, conflicted, loosened, notice, outline, rewire, stakeless, unfit, unsaid, waived } from "./change.ts";
-import { check as seated, consent, invalidate, marker, rebase } from "./consent.ts";
+import { check as seated, consent, invalidate, marker, rebase, taken } from "./consent.ts";
 import { api as focus } from "../focus/rpc.ts";
 import { measured } from "../lanes/label.ts";
 import { admit } from "../lanes/step.ts";
@@ -543,18 +543,22 @@ export default Plugin.define({
                 goes: await ships.match(sessionID, await verifiedFlow(sessionID), items),
               })),
             ),
-          retire: ({ sessionID, items }) =>
+          taken: ({ sessionID, formID }) =>
+            Effect.promise(() =>
+              serial(sessionID, async () => ({ state: await taken(sessionID, formID, records, ships) })),
+            ),
+          retire: ({ sessionID, form, items }) =>
             Effect.promise(() =>
               serial(sessionID, async () => {
-                await ships.retire(sessionID, await verifiedFlow(sessionID), items);
+                await ships.retire(sessionID, await verifiedFlow(sessionID), form, items);
                 await changed(sessionID);
                 return {};
               }),
             ),
-          spend: ({ sessionID, go, item }) =>
+          spend: ({ sessionID, go, item, by }) =>
             Effect.promise(() =>
               serial(sessionID, async () => {
-                const refused = await ships.spend(sessionID, await verifiedFlow(sessionID), go, item);
+                const refused = await ships.spend(sessionID, await verifiedFlow(sessionID), go, item, by);
                 await changed(sessionID);
                 return refused ? { refused } : {};
               }),

@@ -13,7 +13,7 @@ const Entry = Schema.Struct({
   step: Schema.Int,
   at: Schema.Int,
   before: Schema.String,
-  spent: Schema.optionalKey(Schema.Literal(true)),
+  spent: Schema.optionalKey(Schema.String),
 });
 type Entry = typeof Entry.Type;
 
@@ -133,11 +133,13 @@ function keep({ items, ...ship }: Ship, flow: Flow): Ship {
 }
 
 const covers = (item: Entry, wanted: Item) =>
-  !item.spent &&
-  item.kind === wanted.kind &&
-  item.target === wanted.target &&
-  (item.kind !== "post" || item.body === wanted.body);
+  item.kind === wanted.kind && item.target === wanted.target && (item.kind !== "post" || item.body === wanted.body);
 const usable = (flow: Flow, item: Entry, wanted: Item) => covers(item, wanted) && ready(flow).includes(item.step);
+const picked = ({ items, chosen = [], ...ship }: Ship): Ship => ({
+  ...ship,
+  chosen,
+  items: items.filter((item) => chosen.includes(item.id) && goable(item)),
+});
 
 export function vault({ storage }: Pick<Plugin.Context, "storage">, promise: typeof Effect.runPromise) {
   const read = async (root: string) => Option.getOrUndefined(decode(await promise(storage.get(key(root)))));
@@ -146,7 +148,7 @@ export function vault({ storage }: Pick<Plugin.Context, "storage">, promise: typ
 
   const live = async (root: string, flow: Flow | undefined) => {
     const ship = await read(root);
-    return flow && ship?.started && ship.form === flow.approval ? keep(ship, flow) : undefined;
+    return flow && ship?.started && ship.form === flow.approval ? keep(picked(ship), flow) : undefined;
   };
 
   return {
@@ -159,9 +161,11 @@ export function vault({ storage }: Pick<Plugin.Context, "storage">, promise: typ
     },
     start: async (root: string, form: string, chosen: readonly string[]) => {
       const ship = await read(root);
-      if (ship?.form !== form) return;
-      const items = ship.items.filter((item) => chosen.includes(item.id) && goable(item));
-      await save(root, { form, started: true, items });
+      if (ship?.form === form) await save(root, { ...ship, started: true, chosen });
+    },
+    rewind: async (root: string, form: string) => {
+      const ship = await read(root);
+      if (ship?.form === form) await save(root, { ...ship, started: false });
     },
     settle: async (root: string, flow: Flow | undefined) => {
       const ship = await read(root);
@@ -178,31 +182,31 @@ export function vault({ storage }: Pick<Plugin.Context, "storage">, promise: typ
       const ship = await live(root, flow);
       const used = new Set<string>();
       const found = wanted.flatMap((want) => {
-        const item = ship?.items.find((item) => !used.has(item.id) && usable(flow!, item, want));
+        const item = ship?.items.find((item) => !item.spent && !used.has(item.id) && usable(flow!, item, want));
         if (!item) return [];
         used.add(item.id);
         return [`${ship!.form}:${item.id}`];
       });
       return found.length === wanted.length ? found : [];
     },
-    retire: async (root: string, flow: Flow | undefined, settled: readonly Item[]) => {
+    retire: async (root: string, flow: Flow | undefined, by: string, settled: readonly Item[]) => {
       const ship = await live(root, flow);
-      if (!ship) return;
+      if (!ship || ship.items.some((row) => row.spent === by)) return;
       const spent = new Set<Entry>();
       for (const item of settled) {
-        const left = ship.items.filter((row) => !spent.has(row) && covers(row, item));
+        const left = ship.items.filter((row) => !row.spent && !spent.has(row) && covers(row, item));
         const used = left.find((row) => usable(flow!, row, item)) ?? left[0];
         if (used) spent.add(used);
       }
       if (spent.size)
-        await save(root, { ...ship, items: ship.items.map((row) => (spent.has(row) ? { ...row, spent: true } : row)) });
+        await save(root, { ...ship, items: ship.items.map((row) => (spent.has(row) ? { ...row, spent: by } : row)) });
     },
-    spend: async (root: string, flow: Flow | undefined, go: string, wanted: Item) => {
+    spend: async (root: string, flow: Flow | undefined, go: string, wanted: Item, by: string) => {
       const ship = await live(root, flow);
       const item = ship?.items.find(({ id }) => `${ship.form}:${id}` === go);
-      if (!ship || !item || !usable(flow!, item, wanted))
+      if (!ship || !item || (item.spent && item.spent !== by) || !usable(flow!, item, wanted))
         return "The plan no longer approves this. Offer it again for the user to approve.";
-      await save(root, { ...ship, items: ship.items.map((row) => (row === item ? { ...row, spent: true } : row)) });
+      await save(root, { ...ship, items: ship.items.map((row) => (row === item ? { ...row, spent: by } : row)) });
     },
   };
 }

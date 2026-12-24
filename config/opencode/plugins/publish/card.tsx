@@ -81,15 +81,26 @@ function answers(context: Context, form: Form, items: readonly Item[]) {
       setBusy(false);
     }
   };
+  const kept = async () => {
+    for (; ; await Bun.sleep(50)) {
+      const { state } = await context.client.rpc(api).taken({ sessionID, formID: id });
+      if (state === "saved") return;
+      if (state === "lost") throw new Error("Your answer didn't go through.");
+    }
+  };
   const reply = (answer: { decision: readonly string[]; changes?: string }) =>
-    act(() => context.data.session.form.reply({ sessionID, formID: id, answer }, form.location));
+    act(async () => {
+      await context.data.session.form.reply({ sessionID, formID: id, answer }, form.location);
+      await kept();
+    });
   return {
     busy,
     hold: () => reply({ decision: ["hold"] }),
     approve: (ids: readonly string[]) => reply({ decision: ids.map((id) => yes(mark, id)) }),
     changes: async () => {
-      const text = await context.ui.dialog.prompt({ title: "Request changes" });
-      if (text?.trim()) await reply({ decision: ["hold"], changes: text });
+      let text = await context.ui.dialog.prompt({ title: "Request changes" });
+      while (text?.trim() && !(await reply({ decision: ["hold"], changes: text })))
+        text = await context.ui.dialog.prompt({ title: "Request changes", value: text });
     },
     say: (text: string) =>
       act(() =>

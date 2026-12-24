@@ -53,13 +53,15 @@ export const Ship = Schema.Struct({
   ended: Schema.optionalKey(Schema.Int),
   rows: Schema.Array(Row),
   notices: Schema.Array(Notice),
+  retire: Schema.optionalKey(Schema.Literal(true)),
   owner: Owner,
 });
 export type Ship = typeof Ship.Type;
 
 type Result = { readonly state: Stage; readonly note?: string; readonly reported?: boolean };
 type Hooks = {
-  readonly spend: (root: string, go: string, item: Item) => Effect.Effect<string | undefined>;
+  readonly spend: (root: string, go: string, item: Item, by: string) => Effect.Effect<string | undefined>;
+  readonly retire: (root: string, form: string, items: readonly Item[]) => Effect.Effect<void, unknown>;
   readonly landing: (
     ship: Ship,
     index: number,
@@ -230,9 +232,12 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
       const here = yield* arrived(session.synthetic(message)).pipe(
         Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") }),
       );
-      if (!here && approved(told))
+      if (!here && (approved(told) || told.request))
         yield* Effect.tryPromise(() =>
-          alert("Publish result not delivered", `${message.description}. Its session is closed or deleted.`),
+          alert(
+            "Publish result not delivered",
+            `${message.description}. Its session is closed or deleted.${told.request ? `\n${told.request}` : ""}`,
+          ),
         );
       told = {
         ...told,
@@ -274,7 +279,7 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
       yield* end(ship);
       return;
     }
-    const refused = row.go && (yield* hooks.spend(ship.root, row.go, row.item));
+    const refused = row.go && (yield* hooks.spend(ship.root, row.go, row.item, `${ship.callID}:${row.item.id}`));
     if (refused) {
       yield* end(put(ship, at, { state: "unreached", note: refused }));
       return;
@@ -289,9 +294,21 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     return next;
   }, Effect.uninterruptible);
 
+  const retired = Effect.fn("publish.retired")(function* (ship: Ship) {
+    const { retire, ...rest } = ship;
+    if (!retire) return ship;
+    yield* hooks.retire(
+      ship.root,
+      ship.form!,
+      ship.rows.map(({ item }) => item),
+    );
+    yield* save(rest);
+    return rest;
+  });
+
   const advance = (ship: Ship): Effect.Effect<void, unknown> =>
     Effect.gen(function* () {
-      const told = yield* deliver(ship);
+      const told = yield* deliver(yield* retired(ship));
       if (told.ended || told.rows.some(({ state }) => state === "started")) return;
       const at = told.rows.findIndex(({ state }) => state === "waiting");
       if (at < 0 || told.rows.some(stops)) return yield* end(told);
@@ -333,17 +350,38 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
       : { state: "unknown" as const, note: "The server restarted while it was landing." };
   });
 
+  const verified = Effect.fn("publish.verified")(function* (ship: Ship) {
+    const at = ship.rows.findIndex((row) => row.state === "started" && !handed(row));
+    if (at < 0) return ship;
+    const next = put(ship, at, yield* check(ship.rows[at]));
+    yield* save(next);
+    return next;
+  });
+
   const resume = (root: string) =>
     Effect.gen(function* () {
       const ship = yield* read(root);
       if (!ship || settled(ship) || foreign(ship.owner)) return;
       const held = ship.rows.find(local);
       if (held && !ship.ended) candidates.set(root, local(held)!);
-      const at = ship.rows.findIndex((row) => row.state === "started" && !handed(row));
-      if (at < 0) return yield* advance(ship);
-      const next = put(ship, at, yield* check(ship.rows[at]));
-      yield* save(next);
-      yield* advance(next);
+      yield* advance(yield* verified(ship));
+    }).pipe(alone(root), logged(root));
+
+  const abandon = (root: string) =>
+    Effect.gen(function* () {
+      const ship = yield* read(root);
+      if (!ship || foreign(ship.owner)) return;
+      if (ship.ended) yield* deliver(ship);
+      else {
+        const { rows, ...rest } = yield* verified(ship);
+        const note = "Its session was deleted before it was reported.";
+        yield* end({
+          ...rest,
+          rows: rows.map((row) => (row.state === "started" ? { ...row, state: "unknown" as const, note } : row)),
+        });
+      }
+      yield* storage.remove(prefix + root);
+      running.delete(root);
     }).pipe(alone(root), logged(root));
 
   const report = Effect.fn("publish.report")(function* (root: string, { item, outcome, note }: Report) {
@@ -361,6 +399,7 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
   ): Ship => ({
     ...base,
     ...decisions?.flatMap((item) => (item.kind === "changes" ? { request: item.request } : []))[0],
+    ...(base.form && { retire: true }),
     owner: self(),
     at: Date.now(),
     notices: [],
@@ -408,8 +447,7 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     list,
     adopt,
     busy,
-    remove: (root: string) =>
-      storage.remove(prefix + root).pipe(Effect.tap(() => Effect.sync(() => running.delete(root)))),
+    abandon,
   };
 }
 export type Ships = ReturnType<typeof ships>;

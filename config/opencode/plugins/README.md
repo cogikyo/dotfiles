@@ -475,7 +475,8 @@ Hiding the form leaves the whole set pending.
 
 ### Running a set
 
-`publish/set.ts` saves the answered set under plugin KV `set/<root>` before anything runs.
+`publish/set.ts` saves every answered set under plugin KV `set/<root>` as its first step, before anything runs or is sent.
+The set also records that the plan's matching Goes still have to be used up, and it does nothing else until they are.
 It starts each effect only after the last one is confirmed, and shows approved, running, done, failed and not reached above the composer.
 
 - **Pushes** run from the server, which then reads the branch back from the remote.
@@ -492,6 +493,11 @@ Every approval works once, so anything held back, failed or not reached needs a 
 The set saves each note it owes, with a fixed message ID, before sending it, so a repeat can't arrive twice.
 A note that didn't arrive is sent again when the session next goes idle and after a restart, and the session can't offer another set until it has.
 If the session is closed or deleted, a desktop alert gives him the result instead.
+A deleted session's set is removed only after that alert goes out.
+
+OpenCode keeps an answered form only in memory, so accepting an answer doesn't mean it's saved.
+The read-only `taken({ sessionID, formID })` RPC in `publish` and `workflow` returns `saved`, `open` while an answer could still be saved, or `lost`.
+Costello and the desk card count an answer as given only once it's `saved`.
 
 Costello shows the same states on the phone, with each item's note cut to one line of 300 characters.
 While a set runs, the `publish.live` RPC gives its current states, and the `changed` event fires each time one changes.
@@ -557,12 +563,14 @@ An offer that another running server owns is left alone for as long as that serv
 >
 > Do this before moving to a version with a different Publish, whether newer or older.
 >
-> - Answer every open Publish card. Not now is enough.
+> - End the turn in every session with a queued offer, so its card opens.
+> - Answer every open Publish card and every plan card that lists pushes, deploys or posts. Not now or Dismiss is enough.
 > - Wait until OpenCode has taken every answer sent from Lab.
+> - Wait until every plan you started shows as running.
 > - Let every running set end and its result arrive.
 
-Each version ignores the cards and sets another one saved.
-A card left open doesn't come back, and a running set stops with nothing to say how far it got.
+Each version ignores the offers and sets another one saved.
+A queued or open card doesn't come back, a running set stops with nothing to say how far it got, and a plan he started asks him again.
 
 ### Deploy and push bodies
 
@@ -2745,10 +2753,12 @@ The desk shows the form as usual, with a switch for each item above it and each 
 Click a switch, or press `g` to switch them all.
 
 The choices live under plugin KV `ship/<root>`, apart from the plan, so an older build can still read `flow/<root>`.
+Saving them is what starts the plan: after a crash, the plan starts from them, with the same choices.
 Before `publish` opens a card, it asks `workflow.match` whether an unused Go covers every item in the set.
 If one does, the set starts without a card. Otherwise the user reviews all of it.
 A Go needs its step ready, and the same kind and target. A post also needs the same preview and text, and a force push never matches.
 `workflow.spend` checks it again and uses it up right before its effect starts.
+A used Go names the set item or the card that used it, so repeating that step after a crash can't use up a second one.
 
 Go items only ever go away:
 

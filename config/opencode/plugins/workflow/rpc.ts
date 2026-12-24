@@ -2,6 +2,7 @@ import { Rpc } from "@opencode/plugin/rpc";
 import { Schema } from "effect";
 import { MAX_ROOT_IDS, RootID } from "../focus/rpc.ts";
 import { Item } from "../publish/item.ts";
+import { Taken } from "../publish/rpc.ts";
 import { plain, roles } from "./parse.ts";
 import { Phase } from "./progress.ts";
 import { stakes } from "./stake.ts";
@@ -218,12 +219,16 @@ export const api = Rpc.define({
       output: Schema.toStandardSchemaV1(Schema.Struct({ goes: Schema.Array(Schema.String) })),
     },
     spend: {
-      input: Schema.toStandardSchemaV1(Schema.Struct({ ...session, go: Schema.String, item: Item })),
+      input: Schema.toStandardSchemaV1(Schema.Struct({ ...session, go: Schema.String, item: Item, by: Schema.String })),
       output: Schema.toStandardSchemaV1(Schema.Struct({ refused: Schema.optionalKey(Schema.String) })),
     },
     retire: {
-      input: Schema.toStandardSchemaV1(Schema.Struct({ ...session, items: Schema.Array(Item) })),
+      input: Schema.toStandardSchemaV1(Schema.Struct({ ...session, form: Schema.String, items: Schema.Array(Item) })),
       output: Schema.toStandardSchemaV1(Schema.Struct({})),
+    },
+    taken: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({ ...session, formID: Schema.String })),
+      output: Schema.toStandardSchemaV1(Schema.Struct({ state: Taken })),
     },
     summaries: { input: Schema.toStandardSchemaV1(Roots), output: Schema.toStandardSchemaV1(Reply) },
     reviews: {

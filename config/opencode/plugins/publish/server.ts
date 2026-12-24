@@ -68,6 +68,8 @@ const watch = (run: Run) =>
             return;
           }
           const { sessionID } = event.data;
+          if (event.type === "session.deleted" && shipping(sessionID))
+            yield* run.ships.abandon(sessionID).pipe(Effect.forkIn(run.scope));
           const entry = offers.get(sessionID);
           if (!entry || !run.owned.has(entry)) return;
           if (event.type === "form.replied") return reply(entry, event.data.id, event.data.answer);
@@ -187,7 +189,7 @@ const execute = (run: Run) =>
 const resume = Effect.fn("publish.reopen")(function* (run: Run) {
   for (const { root } of yield* run.ships.adopt()) {
     const session = yield* find(run, root);
-    if (!session) yield* run.ships.drive(root).pipe(Effect.andThen(run.ships.remove(root)));
+    if (!session) yield* run.ships.abandon(root).pipe(Effect.forkIn(run.scope));
     else if (here(run, session.location)) yield* run.ships.resume(root).pipe(Effect.forkIn(run.scope));
     else yield* run.api.list({ sessionID: session.id }).pipe(Effect.ignore, Effect.forkIn(run.scope));
   }
@@ -221,10 +223,15 @@ export default Plugin.define({
         Effect.suspend(() => emit),
       );
       const sets = ships(ctx, {
-        spend: (root, go, item) =>
+        retire: (root, form, items) =>
           ctx
             .rpc(workflow)
-            .spend({ sessionID: root, go, item })
+            .retire({ sessionID: root, form, items })
+            .pipe(Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") })),
+        spend: (root, go, item, by) =>
+          ctx
+            .rpc(workflow)
+            .spend({ sessionID: root, go, item, by })
             .pipe(
               Effect.map(({ refused }) => refused),
               Effect.catchCause((cause) =>
@@ -253,6 +260,12 @@ export default Plugin.define({
               Effect.orDie,
               Effect.map((ship) => (ship ? { set: shown(ship) } : {})),
             ),
+          taken: ({ sessionID, formID }) =>
+            Effect.gen(function* () {
+              const open = offers.get(sessionID)?.form?.id === formID;
+              const ship = yield* sets.read(sessionID);
+              return { state: ship?.form === formID ? "saved" : open ? "open" : "lost" } as const;
+            }).pipe(Effect.orDie),
           live: () =>
             sets.list().pipe(
               Effect.orDie,
@@ -272,11 +285,6 @@ export default Plugin.define({
         records,
         saves: saves(ctx),
         ships: sets,
-        retire: (sessionID, items) =>
-          ctx
-            .rpc(workflow)
-            .retire({ sessionID, items })
-            .pipe(Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") })),
       };
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {

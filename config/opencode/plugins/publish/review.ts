@@ -85,11 +85,12 @@ const settle = Effect.fn("publish.settle")(function* (run: Run, entry: Entry, in
       decisions,
     );
     const drive = ships.drive(sessionID);
-    yield* run.retire(sessionID, offer.items).pipe(
-      Effect.andThen(ships.save(ship)),
+    yield* ships.save(ship).pipe(
       Effect.andThen(() => {
         entry.delivered = true;
-        return records.decided(sessionID, callID, kinds(ship));
+        return records
+          .decided(sessionID, callID, kinds(ship))
+          .pipe(Effect.catchCause((cause) => Effect.logError("publish: answer not listed", { sessionID, cause })));
       }),
       Effect.andThen(approved(ship) ? drive.pipe(Effect.forkIn(run.scope)) : drive),
       Effect.uninterruptible,
