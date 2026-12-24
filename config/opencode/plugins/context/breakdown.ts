@@ -4,8 +4,7 @@ import { Schema } from "effect";
 import { block, isCollab, loaded, roleEntry } from "../collab/rules.ts";
 import { measured, type Tokens } from "../lanes/label.ts";
 import { active, claude } from "../sessions/roles.ts";
-import { all, type Counter, type Draft, type Tool, Uncounted } from "./count.ts";
-import { contextUsage } from "./source.ts";
+import { all, type Counter, type Draft, type Tool } from "./count.ts";
 
 type Context = Plugin.Context;
 type Session = NonNullable<ReturnType<Context["data"]["session"]["get"]>>;
@@ -18,13 +17,14 @@ type Named = { name: string; rebuilt?: boolean };
 export type Row = Named & { tokens: number; net?: boolean };
 type Text = Named & { text: string };
 type Piece = Text | (Named & { tool: Tool });
-export type GroupID = "tools" | "codemode" | "skills" | "instructions" | "system" | "conversation";
+export const order = ["tools", "codemode", "skills", "instructions", "system", "conversation"] as const;
+export type GroupID = (typeof order)[number];
 type Prompt = Record<GroupID, Piece[]>;
 export type Reading = { id: string; tokens: number; usage: Tokens; model: { providerID: string; id: string } };
-type History = { opening: Piece[]; turns: Row[] };
+type Turn = { snippet: string; user?: { id: string; at: number }; tokens: number };
+type History = { opening: Piece[]; turns: Turn[] };
 export type Counted = { prompt: Prompt; history: History; sizes: Record<GroupID, number> };
 
-const order = ["tools", "codemode", "skills", "instructions", "system", "conversation"] as const;
 const preamble = "Preamble";
 const header = "Instructions from: ";
 
@@ -33,7 +33,7 @@ const Usage = Schema.Struct({
   window: Schema.Struct({ model: Schema.Struct({ providerID: Schema.String }) }),
   prompt: Schema.Struct({ source: Schema.Literal("live"), system: Schema.Array(Part), tools: Schema.Array(Part) }),
 });
-const isUsage = Schema.is(Usage);
+export const isUsage = Schema.is(Usage);
 const readTool = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -50,23 +50,14 @@ export function reading(messages: readonly Message[], boundary?: string): Readin
   return { id: found.last.id, tokens: found.tokens, usage: found.last.tokens, model: found.last.model };
 }
 
-export async function load(
-  context: Context,
-  session: Session,
-  { id, model }: Reading,
-  counter: Counter,
-): Promise<Counted | undefined> {
-  const history = trace(await context.client.session.context({ sessionID: session.id }), id);
-  if (!history) return undefined;
-  const usage = await contextUsage(context, session.id, true);
-  if (!isUsage(usage)) throw new Uncounted("unavailable");
+export function matches(session: Session, { model }: Reading, usage: typeof Usage.Type) {
   const { providerID } = usage.window.model;
-  if (providerID !== model.providerID || !claude.has(session.model?.providerID ?? providerID)) return undefined;
-  const { agent } = context.data.location;
-  if (!agent.list(session.location)) await agent.sync(session.location);
-  const agents = agent.list(session.location) ?? [];
-  const prompt = assemble({ session, model, history, agents, ...usage.prompt });
-  return { prompt, history, sizes: await groups(counter, model.id, prompt) };
+  return providerID === model.providerID && claude.has(session.model?.providerID ?? providerID);
+}
+
+export async function count(counter: Counter, parts: Parts): Promise<Counted> {
+  const prompt = assemble(parts);
+  return { prompt, history: parts.history, sizes: await groups(counter, parts.model.id, prompt) };
 }
 
 function roster(agents: readonly Agent[], agentID: string | undefined) {
@@ -168,7 +159,7 @@ function entry(part: string) {
   return found?.[1] ?? found?.[2] ?? preamble;
 }
 
-function trace(messages: readonly Message[], last: string): History | undefined {
+export function trace(messages: readonly Message[], last: string): History | undefined {
   const kept = messages.slice(0, messages.findIndex((message) => message.id === last) + 1);
   const start = Math.max(
     0,
@@ -180,10 +171,10 @@ function trace(messages: readonly Message[], last: string): History | undefined 
 
   const head = epoch.indexOf(opened);
   const asked = kept.slice(0, start + head).findLast((message) => message.type === "user");
-  const turns = [{ name: snippet(asked), tokens: 0, net: true }];
+  const turns = [turn(asked)];
   let mark = asking(opened.tokens);
   for (const message of epoch.slice(head)) {
-    if (message.type === "user") turns.push({ name: snippet(message), tokens: 0, net: true });
+    if (message.type === "user") turns.push(turn(message));
     if (!reported(message)) continue;
     const total = TokenUsage.total(message.tokens);
     turns[turns.length - 1].tokens += total - mark;
@@ -200,9 +191,12 @@ function asking({ input, cache }: Tokens) {
   return input + cache.read + cache.write;
 }
 
-function snippet(message: Message | undefined) {
-  const text = message?.type === "user" ? message.text : "";
-  return text.replace(/\s+/g, " ").trim().slice(0, 200) || "…";
+function turn(message?: Extract<Message, { type: "user" }>): Turn {
+  return {
+    user: message && { id: message.id, at: message.time.created },
+    snippet: message?.text.replace(/\s+/g, " ").trim().slice(0, 200) || "…",
+    tokens: 0,
+  };
 }
 
 function spoken(message: Message): Piece[] {
@@ -252,12 +246,18 @@ async function groups(counter: Counter, model: string, prompt: Prompt): Promise<
   return { tools, codemode, skills, instructions, system: system + sizes[0], conversation };
 }
 
-export function talk({ history: { opening, turns }, sizes: { conversation } }: Counted): Row[] {
+export function talk({ history: { opening, turns }, sizes: { conversation } }: Counted): (Turn | Row)[] {
   if (opening[0]?.name === "compaction") return [{ name: "Checkpoint", tokens: conversation }, ...turns];
-  return turns.map((turn, at) => (at === 0 ? { ...turn, tokens: turn.tokens + conversation } : turn));
+  return turns.map((row, at) => (at === 0 ? { ...row, tokens: row.tokens + conversation } : row));
 }
 
 export const add = (list: readonly { tokens?: number }[]) => list.reduce((total, { tokens = 0 }) => total + tokens, 0);
+
+export function groupSize(now: Counted, id: GroupID) {
+  if (id === "conversation") return { tokens: add(talk(now)) };
+  const parts = now.prompt[id];
+  if (parts.length > 0) return { tokens: now.sizes[id], rebuilt: parts.some((part) => part.rebuilt) || undefined };
+}
 
 export async function rows(counter: Counter, model: string, prompt: Prompt, id: GroupID): Promise<Row[]> {
   const pieces = prompt[id];

@@ -2824,7 +2824,8 @@ Opening the view never sends a prompt or changes the session.
 For a session on a Claude account, `context/count.ts` sizes the text with Anthropic's `count_tokens`, which Anthropic calls an estimate.
 Each request adds one more group to the last, so the groups sum to one full count.
 A group's rows are counted the same way when it first opens.
-Results are cached by content until the TUI exits, and nothing is counted before a click.
+The TUI and server each keep up to 2048 successful counts by content in memory.
+Only requests in the same view or RPC share a count still in progress, so cancelling one read can't cancel the next.
 Closing the view or leaving the session stops its Claude requests, but OpenCode may still finish reading the history and prompt.
 
 Requests go only to `api.anthropic.com`, signed with the account that made the latest reply.
@@ -2842,6 +2843,19 @@ If a check fails, the view shows only the fields the provider reported for that 
 Sessions on other providers show the same fields, and a zero field is hidden because it can mean "not reported".
 A missing or expired login, a refused request, no network or no live prompt adds a short state above those fields and hides every count.
 Only another click tries again.
+
+`context/server.ts` exposes two read-only RPC methods for the same breakdown:
+
+- `context.probe({})` returns `{}` without reading a session or counting anything.
+- `context.split({sessionID, group?, window, prompt})` reads the session in its own directory.
+  - The caller passes only `window.model` and `prompt` from `experimental.session.contextUsage` with `includeText: true`.
+  - It returns the reply ID, reported fields and group totals, with rows for the requested group only.
+  - A turn carries its user message ID and time instead of the snippet the TUI shows.
+  - At most 200 rows come back, with a count and token sum for older turns.
+
+The server counts only on request and stops its Claude requests when the caller disconnects.
+It returns `reported` when the groups can't be matched, `none` without a measured reply, and `unavailable` when it can't read the session.
+On `failed`, only a short reason accompanies the reported fields.
 
 `context/breakdown.ts` assembles the text from these sources:
 

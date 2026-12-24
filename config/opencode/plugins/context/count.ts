@@ -9,7 +9,8 @@ import { sign } from "../anthropic/headers.ts";
 export type Tool = { name: string; description?: string; inputSchema?: unknown };
 export type Draft = { model: string; system: string; tools: readonly Tool[]; opening: readonly string[] };
 export type Counter = { id: string; count: (draft: Draft) => Promise<number> };
-export type Reason = "login" | "expired" | "offline" | "refused" | "unavailable";
+export const reasons = ["login", "expired", "offline", "refused", "unavailable"] as const;
+export type Reason = (typeof reasons)[number];
 
 export class Uncounted extends Error {
   constructor(
@@ -25,6 +26,7 @@ const beta = "token-counting-2024-11-01";
 const margin = 60_000;
 const patience = 20_000;
 const lanes = 6;
+const capacity = 2048;
 
 const Login = Schema.Struct({ accessToken: Schema.NonEmptyString, expiresAt: Schema.Number });
 const File = Schema.Union([Schema.Struct({ claudeAiOauth: Login }), Login]);
@@ -41,7 +43,9 @@ function claude(configDir: string, signal: AbortSignal): Counter {
     id: "claude",
     async count(draft) {
       signal.throwIfAborted();
-      const headers = signed(await login(configDir), draft.model);
+      const token = await login(configDir);
+      signal.throwIfAborted();
+      const headers = signed(token, draft.model);
       const response = await fetch(endpoint, {
         method: "POST",
         headers,
@@ -93,18 +97,29 @@ export function wire({ model, system, tools, opening }: Draft) {
   return shaped;
 }
 
-const counts = new Map<string, Promise<number>>();
+const counts = new Map<string, number>();
+const running = new WeakMap<Counter, Map<string, Promise<number>>>();
 
 function counted(counter: Counter, draft: Draft) {
   const key = createHash("sha256")
     .update(`${counter.id}\n${JSON.stringify(draft)}`)
     .digest("hex");
   const known = counts.get(key);
-  if (known) return known;
-  const pending = counter.count(draft);
-  counts.set(key, pending);
-  pending.catch(() => counts.delete(key));
-  return pending;
+  if (known !== undefined) return known;
+  const pending = running.get(counter) ?? new Map<string, Promise<number>>();
+  const current = pending.get(key);
+  if (current) return current;
+  running.set(counter, pending);
+  const work = counter
+    .count(draft)
+    .then((size) => {
+      counts.set(key, size);
+      if (counts.size > capacity) counts.delete(counts.keys().next().value!);
+      return size;
+    })
+    .finally(() => pending.delete(key));
+  pending.set(key, work);
+  return work;
 }
 
 export async function all(counter: Counter, drafts: readonly Draft[]) {

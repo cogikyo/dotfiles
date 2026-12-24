@@ -15,9 +15,24 @@ import {
   type JSX,
 } from "solid-js";
 import { colors } from "../statusline/palette.ts";
-import { add, type Counted, type GroupID, load, type Reading, reading, type Row, rows, talk } from "./breakdown.ts";
-import { counterFor, type Reason, Uncounted } from "./count.ts";
+import {
+  add,
+  count,
+  type Counted,
+  type GroupID,
+  isUsage,
+  matches,
+  type Reading,
+  reading,
+  type Row,
+  rows,
+  groupSize,
+  talk,
+  trace,
+} from "./breakdown.ts";
+import { type Counter, counterFor, type Reason, Uncounted } from "./count.ts";
 import { hover, spinner } from "./section.tsx";
+import { contextUsage } from "./source.ts";
 
 type Context = Plugin.Context;
 type Session = NonNullable<ReturnType<Context["data"]["session"]["get"]>>;
@@ -115,6 +130,18 @@ function Reported(props: { context: Context; found: Reading }) {
 
 type Source = { context: Context; session: Session; found: Reading };
 
+async function load(context: Context, session: Session, found: Reading, counter: Counter) {
+  const history = trace(await context.client.session.context({ sessionID: session.id }), found.id);
+  if (!history) return undefined;
+  const usage = await contextUsage(context, session.id, true);
+  if (!isUsage(usage)) throw new Uncounted("unavailable");
+  if (!matches(session, found, usage)) return undefined;
+  const { agent } = context.data.location;
+  if (!agent.list(session.location)) await agent.sync(session.location);
+  const agents = agent.list(session.location) ?? [];
+  return count(counter, { ...usage.prompt, session, model: found.model, history, agents });
+}
+
 function counting({ context, session, found }: Source) {
   const closed = new AbortController();
   onCleanup(() => closed.abort());
@@ -141,10 +168,8 @@ function counting({ context, session, found }: Source) {
     const now = counted();
     return names.flatMap(({ id, name, color }): Size[] => {
       if (!now) return [{ id, name, color }];
-      if (id === "conversation") return [{ id, name, color, tokens: add(talk(now)) }];
-      const parts = now.prompt[id];
-      if (parts.length === 0) return [];
-      return [{ id, name, color, tokens: now.sizes[id], rebuilt: parts.some((part) => part.rebuilt) }];
+      const figure = groupSize(now, id);
+      return figure ? [{ id, name, color, ...figure }] : [];
     });
   });
 
@@ -165,7 +190,10 @@ function counting({ context, session, found }: Source) {
   const keep = (id: GroupID, next: Inner) => setInner((was) => new Map(was).set(id, next));
   const fill = (id: GroupID, now: Counted) => {
     if (!counter || inner().get(id)?.rows) return;
-    if (id === "conversation") return void keep(id, { rows: talk(now) });
+    if (id === "conversation")
+      return void keep(id, {
+        rows: talk(now).map((row) => ("snippet" in row ? { name: row.snippet, tokens: row.tokens, net: true } : row)),
+      });
     keep(id, {});
     rows(counter, found.model.id, now.prompt, id).then(
       (list) => keep(id, { rows: list.toSorted((left, right) => right.tokens - left.tokens) }),
