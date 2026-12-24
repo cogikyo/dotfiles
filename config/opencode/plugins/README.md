@@ -753,6 +753,7 @@ The line takes one of these forms:
 
 The root still inherits Focus if the source or any ancestor has the `REFUSALS` flag, or if a parent or fork ancestor is missing.
 The line, TUI mark and toggle notice say `from another session` instead of naming the source.
+An open mark catches up at its next load.
 
 The decider gets only the first sentence, because it cannot ask Cullyn anything.
 A failed session lookup also pushes the unavailable line, so another child can receive it.
