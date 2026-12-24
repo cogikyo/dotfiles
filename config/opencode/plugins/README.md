@@ -1057,6 +1057,7 @@ The agent's settings live in `${XDG_STATE_HOME:-~/.local/state}/opencode/gemini/
 On every start, the plugin rewrites `antigravity-cli/settings.json` to `{"toolPermission":"strict"}` so every tool call reaches the plugin as an ACP `session/request_permission`, and rewrites `config/hooks.json` to a `PreToolUse` hook that runs `agy/hook.ts` on every tool and a `PostToolUse` hook that runs `agy/posthook.ts` after `read_file`, `write_file`, and `edit_file`.
 Copies of the plugin loaded from different checkouts share this folder and overwrite each other's hook path.
 It refuses to start when the session folder, or a parent up to the repository root, holds `hooks.json`, `mcp_config.json`, `plugins.json`, or `plugins/` under `.agents`, `.agent`, `_agents`, or `_agent`, because those can run code outside OpenCode's permission checks.
+A request with no session, such as a check of a parked session's mail, starts in the home folder, because the folder that loaded the plugin may be gone.
 
 A `model.request` hook in `agy/server.ts` passes the lane's agent in `x-opencode-agent`, and `agy/session.ts` passes owner metadata to the hook in `OPENCODE_AGY_OWNER`.
 `agy/session.ts` also sets `OPENCODE_SESSION_ID`, as OpenCode's own shell does, so a script run by `run_command` knows it is in an agent shell.

@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { Plugin, Provider } from "@opencode/plugin";
 import { Effect, Fiber } from "effect";
 import { binary } from "./cli.ts";
@@ -79,7 +80,7 @@ export default Plugin.define({
     const locate = async (owner: string | undefined, agent: string | undefined): Promise<Owner> => {
       const session =
         owner === undefined ? undefined : await ctx.session.get({ sessionID: owner }).catch(() => undefined);
-      return { session: session && owner, agent, directory: session?.location.directory ?? ctx.location.directory };
+      return { session: session && owner, agent, directory: session?.location.directory ?? homedir() };
     };
     await ctx.session.hook(
       "model.request",
