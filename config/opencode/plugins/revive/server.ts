@@ -29,8 +29,9 @@ type Owner = {
   queue: Promise<void>;
   ledger?: Ledger;
   switched: number;
-  /** Job notices waiting for their folder to load; unset until this server has searched for them. */
-  jobs?: Unheard[];
+  searched?: boolean;
+  /** Sessions with a job notice whose folder isn't ready. They can move or get another notice, so look them up again. */
+  jobs?: Set<string>;
 };
 
 const shared = Symbol.for("opencode.revive");
@@ -280,11 +281,12 @@ export function attach(ctx: Plugin.Context, file: string, fail: Fail) {
     await owner.queue;
     if (!owner.listeners.size) owners.delete(file);
   };
+  const jobs = (owner.jobs ??= new Set<string>());
   const deliver = async (item: Unheard) => {
     const target = [...owner.listeners].findLast((other) => home(other, item));
-    if (target?.ready) return tell(target.ctx, file, item);
-    owner.jobs?.push(item);
-    // Listing forms loads the folder, which then takes its own notices.
+    if (target?.ready) return tell(target.ctx, file, item.sessionID);
+    jobs.add(item.sessionID);
+    // Listing forms loads the folder, which then takes its own sessions.
     if (!target) await forms(ctx, item.sessionID);
   };
   const report = async (find: () => Unheard[]) => {
@@ -300,18 +302,21 @@ export function attach(ctx: Plugin.Context, file: string, fail: Fail) {
   const start = () =>
     report(() => {
       listener.ready = true;
-      const jobs = owner.jobs;
-      if (!jobs) {
+      if (!owner.searched) {
         const found = waiting(file);
-        owner.jobs = [];
+        owner.searched = true;
         return found;
       }
-      owner.jobs = jobs.filter((item) => !home(listener, item));
-      return jobs.filter((item) => home(listener, item));
+      return [...jobs].flatMap((sessionID) => {
+        const found = waiting(file, sessionID);
+        if (found.some((item) => !home(listener, item))) return [];
+        jobs.delete(sessionID);
+        return found;
+      });
     });
   // Every folder hears every job, so only the first one looks.
   const ended = async (sessionID: string) => {
-    if (owner.jobs && owner.listeners.values().next().value === listener) await report(() => waiting(file, sessionID));
+    if (owner.listeners.values().next().value === listener) await report(() => waiting(file, sessionID));
   };
   return { receive, start, ended, close, signal: controller.signal };
 }

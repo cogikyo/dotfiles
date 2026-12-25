@@ -1810,7 +1810,7 @@ Recovery never parks or replaces a child.
 If the server dies during a background job, the next server leaves the job's notice in the session's inbox without starting a turn.
 `revive/jobs.ts` then starts one turn for an idle root session, so it learns that the job ended.
 That turn covers all of the session's notices from the restart, and no job gets a second one.
-The server searches for these notices once, then looks only at the session whose job just ended.
+One folder searches for these notices at startup, and after that looks only at the session whose job just ended.
 Each folder tells its own sessions, because no other folder can see their permission prompts, and one that isn't loaded gets loaded first.
 
 Sessions that are parked, stopped, closed, archived or run by an automation stay as they are.

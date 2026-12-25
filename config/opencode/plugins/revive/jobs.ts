@@ -50,14 +50,14 @@ function search(db: Database, sessionID?: string) {
 export const waiting = (file: string, sessionID?: string) => opened(file, (db) => search(db, sessionID));
 
 /** Only the session's own folder can see its permission prompts, so `ctx` must belong to it. */
-export async function tell(ctx: Plugin.Context, file: string, { sessionID, notice }: Unheard) {
+export async function tell(ctx: Plugin.Context, file: string, sessionID: string) {
   const release = reserve(file, sessionID);
   if (!release) return;
   try {
     if (!(await free(ctx, file, sessionID))) return;
-    const still = (db: Database) =>
-      clearOfCards(db, sessionID) && search(db, sessionID).some((item) => item.notice === notice);
-    if (!opened(file, still)) return;
+    const latest = (db: Database) => (clearOfCards(db, sessionID) ? search(db, sessionID)[0]?.notice : undefined);
+    const notice = opened(file, latest);
+    if (!notice) return;
     await ctx.session.synthetic({
       sessionID,
       // OpenCode never wakes a session twice for one ID, so each job gets at most one turn.
