@@ -889,14 +889,41 @@ function signal(word: string | undefined) {
   return /^\d+$|^RTM(?:IN|AX)(?:[+-]\d+)?$/u.test(name) || Object.hasOwn(constants.signals, `SIG${name}`);
 }
 
-function selfMatches([name, ...args]: Command) {
-  if (!matchers.has(name)) return false;
+function grep(pattern: string, fold: boolean, lines: string[]) {
+  // `pgrep` shows newlines in a command line as spaces and other control characters as `?`.
+  const input = lines
+    .join("\0")
+    .replaceAll("\n", " ")
+    .replace(/[^\P{Cc}\0]/gu, "?");
+  const args = ["--null-data", "-Eq", ...(fold ? ["-i"] : []), "-e", pattern];
+  return spawnSync("grep", args, { input, timeout: 1000 }).status;
+}
+
+function selfMatch(launch: Launch, run: Launch[], source: string, workdir: string) {
+  const [name, ...args] = launch.command;
+  if (!matchers.has(name)) return undefined;
   const words = argv(args);
-  if (name === "pkill" && signal(words[0])) words.shift();
+  const sent = name === "pkill" ? words.findIndex(signal) : -1;
+  if (sent >= 0) words.splice(sent, 1);
   const { switches, operands } = parts(words, matcherValued);
-  if (!switches.some((flag) => flag === "-f" || abbreviates(flag, ["--full"]))) return false;
+  const has = (short: string, long: string) => switches.some((flag) => flag === short || abbreviates(flag, [long]));
+  if (!has("-f", "--full")) return undefined;
+  if (has("-v", "--inverse"))
+    return "`-v` selects every process the pattern misses, including this command's own shell";
   const [pattern = ""] = operands;
-  return !/^\[\w\]\w/u.test(pattern) || pattern.includes("|");
+  const unread = "the guard can't read the pattern, so write one literal pattern in single quotes";
+  if (operands.length !== 1 || /`|\$(?![|)]|$)/u.test(pattern)) return unread;
+  const others = run
+    .filter((other) => other !== launch)
+    .map(({ command, words: whole = command }) => argv(whole.slice(-command.length)).join(" "));
+  const status = grep(has("-x", "--exact") ? `^(${pattern})$` : pattern, has("-i", "--ignore-case"), [
+    `/usr/bin/zsh +o nomatch -c ${source}`,
+    `/usr/bin/bash -c cd -- ${quote(workdir)} && ${source}`,
+    ...others,
+  ]);
+  if (status === 0)
+    return "the pattern matches this command's own text or working directory, so it hits the shell running it";
+  return status === 1 && ["'", '"'].some((mark) => source.includes(mark + pattern)) ? undefined : unread;
 }
 
 const caches = /^GO(?:MOD)?CACHE=/u;
@@ -1359,9 +1386,13 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   if (post) found.add(post);
   if (commands.some(([name]) => name === "grok"))
     found.add("grok is disabled in the shell; use the `x` tool for X search");
-  if ([...launched, ...spaced].some(({ command }) => selfMatches(command))) {
+  const own = [launched, spaced]
+    .values()
+    .flatMap((run) => run.values().map((launch) => selfMatch(launch, run, source, workdir)))
+    .find((why) => why !== undefined);
+  if (own) {
     found.add(
-      "`pgrep -f`/`pkill -f` can match the shell's `zsh -c` wrapper (hung waits or self-kill); the guard allows `-f` only for patterns starting with `[x]y` (word chars) with no `|` (`pgrep -f '[s]tream.sh'`); use `ps -C git -o pid,args` for exact names, `tail --pid=$pid -f /dev/null` to wait on a PID, or a background shell call",
+      `\`pgrep -f\`/\`pkill -f\` could hang or kill its own command: ${own}; match only the target by bracketing one letter of each alternative (\`pgrep -f '[s]tream.sh'\`), and don't name the target anywhere else in the same command, so start it in a separate call; or use \`ps -C git -o pid,args\` for exact names, \`tail --pid=$pid -f /dev/null\` to wait on a PID, or a background shell call`,
     );
   }
   if ([...launched, ...spaced].some(recaches)) {
