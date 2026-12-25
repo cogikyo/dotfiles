@@ -142,9 +142,6 @@ fix(complete/trust): skip the trust row for an empty TrustedForm cert
 EOF
 ```
 
-For automatic Done receipts, run each `git commit -F - <<'EOF'` block alone with the shell tool's `workdir` set to the linked checkout's absolute path.
-Run checks separately instead of chaining commands.
-
 A merge commit may keep its generated subject when it already names both parents.
 
 ## Create each commit

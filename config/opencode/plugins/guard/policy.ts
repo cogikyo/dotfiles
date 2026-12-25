@@ -1220,52 +1220,6 @@ function explicitPush(reading: Reading) {
 
 type Reading = Invocation & { head: boolean; hidden: boolean; remote?: true };
 
-export type WorktreeAdd = { branch: string; dir: string };
-
-const worktreeSpec: Spec = { short: "bB", long: ["reason"] };
-
-function worktreeAdd(call: Reading): WorktreeAdd | undefined {
-  if (!call.head || call.remote) return undefined;
-  const { at, dir: gitDir, places, configs } = locate(call.args, call.cwd);
-  if (
-    places.length > 1 ||
-    !configs.every((key) => harmless.test(key)) ||
-    call.args[at] !== "worktree" ||
-    call.args[at + 1] !== "add"
-  )
-    return undefined;
-  const args = call.args.slice(at + 2);
-  const end = args.findIndex((arg) => arg === "--" || arg === "--end-of-options");
-  const flagged = end < 0 ? args : args.slice(0, end);
-  let branch: string | undefined;
-  const operands: string[] = [];
-  for (let index = 0; index < flagged.length;) {
-    if (!flagged[index].startsWith("-") || flagged[index] === "-") {
-      operands.push(flagged[index++]);
-      continue;
-    }
-    const parsed = options(flagged, index, worktreeSpec);
-    index = parsed.next;
-    for (const { flag, value } of parsed.found) {
-      if ((flag === "q" || flag === "quiet" || flag === "checkout") && value === undefined) continue;
-      if (flag === "b" && branch === undefined) {
-        branch = value;
-        continue;
-      }
-      return undefined;
-    }
-  }
-  if (end >= 0) operands.push(...args.slice(end + 1));
-  if (!branch || operands.length < 1 || operands.length > 2) return undefined;
-  const raw = operands[0];
-  const target =
-    literalPath(raw, gitDir) ??
-    (gitDir === undefined && raw && !/[$`*?[{]|^~/u.test(raw) ? path.normalize(raw) : undefined);
-  if (!target) return undefined;
-  const dir = target.length > 1 ? target.replace(/\/+$/u, "") : target;
-  return path.basename(path.dirname(dir)) === ".worktrees" ? { branch, dir } : undefined;
-}
-
 function readings(launched: Launch[], local: boolean, handoffs: Handoffs = false) {
   const calls: Reading[] = [];
   const removals: Launch[] = [];
@@ -1471,11 +1425,9 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
       `the \`git push\` repo path or argument ${expansions.map((word) => `\`${word}\``).join(", ")} is expanded at run time; write it literally, or through a variable assigned earlier in the command, so the guard can check the push`,
     );
   }
-  const worktrees = owner ? calls.map(worktreeAdd).filter((item): item is WorktreeAdd => item !== undefined) : [];
   return {
     problems: [...found],
     merges,
-    worktrees,
     push: found.size > 0 ? undefined : ask,
     commits: calls
       .filter(({ head, args: words }) => head && words[locate(words, undefined).at] === "commit")

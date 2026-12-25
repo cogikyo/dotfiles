@@ -89,7 +89,7 @@ const queue = (run: Run) =>
       return yield* new Tool.Error({
         message: "Done must wait. Finish active jobs and lanes and handle pending input first.",
       });
-    const { candidates, notes } = yield* resources(ctx, sessionID, tree);
+    const note = yield* resources(ctx, sessionID, tree);
     yield* Effect.try({
       try: () => {
         if (pending.has(sessionID)) throw new Error("Done is already pending.");
@@ -101,7 +101,6 @@ const queue = (run: Run) =>
           busy,
           binding: attached,
           tree,
-          candidates,
           cleanup,
           sequence: atCall(file, context).sequence,
           idle: Deferred.makeUnsafe(),
@@ -119,7 +118,7 @@ const queue = (run: Run) =>
     const action = cleanup
       ? "Cleanup confirmed. Queued to close at idle without another offer."
       : "Queued a Finished form.";
-    const content = [`${action} Write your final reply and end the turn.`, ...notes].join("\n");
+    const content = [`${action} Write your final reply and end the turn.`, note].filter(Boolean).join("\n");
     return { content, metadata: { handoff: "done" } };
   });
 

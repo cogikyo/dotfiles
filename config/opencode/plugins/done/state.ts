@@ -2,8 +2,6 @@ import { Form } from "@opencode/schema/form";
 import type { Session } from "@opencode/schema/session";
 import type { Tool } from "@opencode/schema/tool";
 import { Schema } from "effect";
-import { realpathSync } from "node:fs";
-import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { opened } from "../mail/store.ts";
 import { running } from "../run/state.ts";
@@ -154,27 +152,4 @@ export function members(file: string, sessionID: string, offering?: number) {
   return opened(file, (db) => db.query<Member, [string, number | null]>(family).all(sessionID, offering ?? null)).map(
     (member) => (runs.has(member.id) ? { ...member, active: 1 } : member),
   );
-}
-
-const locations = `
-  SELECT DISTINCT directory, path, json_extract(metadata, '$."$opencode_experimental_cwd".absolute') AS cwd
-  FROM session_v2`;
-
-type Location = { directory: string; path: string | null; cwd: string | null };
-
-export function occupied(file: string, dir: string) {
-  const inside = (location: string) => location === dir || location.startsWith(`${dir}/`);
-  const paths = opened(file, (db) => db.query<Location, []>(locations).all());
-  return paths.some((row) => {
-    for (const location of [row.directory, row.cwd, row.path && path.resolve(row.directory, row.path)]) {
-      if (!location) continue;
-      if (inside(path.resolve(location))) return true;
-      try {
-        if (inside(realpathSync(location))) return true;
-      } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-      }
-    }
-    return false;
-  });
 }

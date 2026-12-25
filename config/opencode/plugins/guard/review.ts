@@ -14,7 +14,6 @@ import {
   redeemReason,
   redeems,
   shellDenied,
-  type WorktreeAdd,
 } from "./policy.ts";
 import { enter, launches } from "./shell.ts";
 
@@ -33,7 +32,6 @@ export type Review =
       input?: Record<string, unknown>;
       push?: string;
       merges?: Landing[];
-      worktrees?: WorktreeAdd[];
     };
 
 export function text(input: unknown, key: string) {
@@ -120,7 +118,7 @@ export async function review(call: Call): Promise<Review> {
     if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return { problem: `cd: ${cwd} is not a directory` };
     Object.assign(input, { command, workdir: cwd });
   }
-  const { problems, commits, push, merges, worktrees } = inspect(command, call.agent, cwd);
+  const { problems, commits, push, merges } = inspect(command, call.agent, cwd);
   if (commits.includes(undefined)) {
     problems.push("the guard can't tell which repo this commit runs in; set `workdir` to the repo");
   } else {
@@ -137,5 +135,5 @@ export async function review(call: Call): Promise<Review> {
     return { problem: `the guard rejected this command for ${problems.length} reasons:\n${list}` };
   }
   const changed = Object.keys(input).length > 0 ? input : undefined;
-  return { input: changed, push, merges, worktrees };
+  return { input: changed, push, merges };
 }

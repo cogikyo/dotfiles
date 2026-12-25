@@ -412,7 +412,6 @@ Done, Research, Retro and Archive close without another turn in the source sessi
 Done rechecks the session and active work before tagging, preserves existing flags, then closes eligible successful direct lanes.
 It leaves the session's [Focus](#focus) setting alone, so closing a PM in Focus does not free the sessions under it.
 Tagging and that housekeeping share a 15-second timeout. Failure or interruption can leave the tag or part of the housekeeping in place.
-Worktree cleanup runs last with its own 15 seconds, so it can't keep the session open.
 Close receipts use `resume: false` and can stay in the inbox. Check actual state before retrying.
 
 For **Finished → Retro** in the TUI or Lab, the server checks the source and `~/dotfiles` before closing.
@@ -424,13 +423,10 @@ The source gets a close receipt with `state: "closed"` and `resume: false`.
 The new session reviews the closed ID and its children, asks its own questions and offers its own Done.
 If launch fails, the source stays closed. Check for a review session before starting another.
 
-`done/resources.ts` tracks observed paths by root. A path alone never proves ownership.
-Automatic removal needs a witnessed worktree creation and commit chain, a clean exclusive checkout and a landed tip.
-`done/worktree.ts` checks the main checkout against its upstream when a remote exists and runs `landed.sh` before removal.
-It uses non-forced removal and deletes only the associated local branch.
-If a check fails, the checkout stays in place and the close receipt gives the reason.
+`done/resources.ts` records the worktrees and `/tmp/opencode` folders that a root and its lanes used.
+The offer lists the ones that still exist, so Collab can report or remove them. A path alone never proves ownership.
 The plugin detaches an unchanged artifact binding without deleting the artifact.
-It leaves scratch and its processes to Collab under the [Cleanup rules](../skills/orchestration/done/SKILL.md#scratch).
+It leaves worktrees, scratch and their processes to Collab under the [Cleanup rules](../skills/orchestration/done/SKILL.md#scratch).
 
 ## Publish
 

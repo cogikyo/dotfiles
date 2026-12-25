@@ -3,8 +3,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { Form } from "@opencode/schema/form";
 import type { Tool } from "@opencode/schema/tool";
 import { DateTime, Deferred, Effect, Exit, PubSub, Schedule, Schema, Scope, Stream } from "effect";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { retag, revise, tag, type Change } from "../sessions/tags.ts";
@@ -72,7 +71,6 @@ class Host {
   tool!: Registered;
   idle!: Idle;
   after!: (event: object) => Effect.Effect<void>;
-  before!: (event: object) => Effect.Effect<void>;
   kv = new Map<string, unknown>();
   actions: unknown[] = [];
   notes: Note[] = [];
@@ -179,8 +177,7 @@ class Host {
       tool: {
         hook: (name: string, hook: typeof this.after) =>
           Effect.sync(() => {
-            if (name === "execute.before") this.before = hook;
-            else this.after = hook;
+            if (name === "execute.after") this.after = hook;
           }),
         list: () => Effect.succeed(this.tools),
         transform: (edit: (editor: unknown) => void) =>
@@ -807,83 +804,3 @@ test("a replacement binding stays attached", async () => {
   expect(host.actions).toHaveLength(1);
   expect(host.notes[0].text).toContain("binding changed");
 });
-
-const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", ["-C", cwd, ...args], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
-
-for (const scenario of [
-  "closed",
-  "keep",
-  "unlanded",
-  "unobserved",
-  "failed",
-  "other-cwd",
-  "other-use",
-  "stale",
-  "removed",
-  "prior-use",
-]) {
-  test(`real worktree and tool receipts: ${scenario}`, async () => {
-    const main = (host.directory = `${host.dir}/repo`);
-    const dir = `${main}/.worktrees/example`;
-    const shell = async (command: string, workdir?: string, content = "", { exit = 0, id = sessionID } = {}) => {
-      const event = {
-        sessionID: id,
-        agent: "collab",
-        tool: "shell",
-        input: workdir ? { command, workdir } : { command },
-      };
-      await run(host.before(event));
-      await run(
-        host.after({
-          ...event,
-          status: "completed",
-          result: { metadata: { status: "completed", exit }, content: [{ type: "text", text: content }] },
-        }),
-      );
-    };
-    git(host.dir, "init", "-b", "main", main);
-    git(main, "config", "user.email", "test@example.invalid");
-    git(main, "config", "user.name", "Test");
-    git(main, "config", "commit.gpgSign", "false");
-    git(main, "config", "core.hooksPath", "/dev/null");
-    git(main, "commit", "--allow-empty", "-m", "base");
-    const base = git(main, "rev-parse", "HEAD");
-    const command = `git worktree add -b example -- ${dir} ${base}`;
-    if (scenario === "prior-use") {
-      git(main, "worktree", "add", "-b", "old", "--", dir, base);
-      await shell("git status", dir, "", { id: "ses_other" });
-      git(main, "worktree", "remove", "--", dir);
-    }
-    git(main, "worktree", "add", "-b", "example", "--", dir, base);
-    if (scenario !== "unobserved") await shell(command, undefined, "", { exit: scenario === "failed" ? 1 : 0 });
-    writeFileSync(`${dir}/file`, "work");
-    git(dir, "add", "file");
-    await shell("git commit -F - <<'EOF'\nwork\nEOF", dir, git(dir, "commit", "-m", "work"));
-    if (scenario !== "unlanded") git(main, "merge", "--ff-only", "example");
-    if (scenario === "removed") {
-      git(main, "worktree", "remove", "--", dir);
-      git(main, "branch", "-d", "--", "example");
-      expect((await host.offer()).content).not.toContain(dir);
-      expect(host.kv.size).toBe(0);
-      return;
-    }
-    await host.open();
-    await host.finish();
-    if (scenario === "other-cwd")
-      host.store.db.run("INSERT INTO session_v2 (id, directory) VALUES ('ses_other', ?)", [dir]);
-    if (scenario === "other-use") await shell("git status", dir, "", { id: "ses_other" });
-    if (scenario === "stale") host.store.db.run("UPDATE session_v2 SET time_busy = 100 WHERE id = 'ses_owner'");
-    await host.answer({ q0: scenario === "keep" ? "keep" : "closed" });
-    if (scenario === "stale" || scenario === "keep") await until(() => host.reads > 0);
-    else {
-      await until(() => host.notes.length === 1);
-      expect(host.actions[0]).toEqual({ state: "closed", add: ["fix"] });
-    }
-    expect(existsSync(dir)).toBe(scenario !== "closed" && scenario !== "prior-use");
-    if (scenario === "closed") expect(host.notes[0].text).toContain("Removed");
-  });
-}

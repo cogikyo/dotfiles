@@ -66,10 +66,6 @@ Create a new branch from the approved base:
 git worktree add -b "$branch" -- "$path" "$base"
 ```
 
-For an automatic Done receipt, run `git worktree add -b <branch> -- <absolute-path> <full-base-OID>` alone from the main checkout.
-Use literal shell-safe values for the approved branch, path under `.worktrees/` and full base OID.
-Run checks separately. If a value needs quoting, keep the quotes and use normal cleanup instead.
-
 A remote-tracking ref or detached checkout needs an explicit branch/tracking or detached-HEAD choice; do not rely on Git guessing the intended form.
 Uncommitted changes stay in their original worktree; the new checkout starts from the selected committed ref.
 

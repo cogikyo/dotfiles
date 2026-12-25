@@ -15,9 +15,7 @@ import { inventory } from "../sessions/inventory.ts";
 import { split, type State, tag } from "../sessions/tags.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { type Choice, closes, type Input } from "./offer.ts";
-import { cleanup } from "./resources.ts";
 import { type confirmed, ineligible, members, valid } from "./state.ts";
-import type { Checkout } from "./worktree.ts";
 
 export type Offer = {
   context: Tool.Context;
@@ -25,7 +23,6 @@ export type Offer = {
   busy: number;
   binding?: string;
   tree: ReturnType<typeof members>;
-  candidates: Checkout[];
 };
 
 export const binding = (ctx: Plugin.Context, sessionID: string) =>
@@ -204,19 +201,6 @@ const finish = Effect.fn("done.finish")(function* (run: Run, report: string[]) {
   report.push("Detached this session; the artifact stays.");
 });
 
-const tidy = ({ ctx, file, offer, current }: Run, report: string[]) => {
-  const { sessionID } = offer.context;
-  return cleanup(ctx, file, sessionID, { candidates: offer.candidates, current, report }).pipe(
-    Effect.interruptible,
-    Effect.timeout("15 seconds"),
-    Effect.catchCause((cause) => {
-      if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt;
-      report.push("Worktree cleanup stopped early. Check what remains.");
-      return Effect.logError("done: worktree cleanup failed", { sessionID, cause });
-    }),
-  );
-};
-
 const followup = {
   cleanup:
     "remove this session's own leftovers under the done skill, then call done with recommend closed before this turn ends; it closes without another offer.",
@@ -251,7 +235,6 @@ export const settle = Effect.fn("done.settle")(function* (run: Run, formID: Form
         const result = yield* retro(guarded);
         report[0] += ` ${result}`;
       }
-      if (current()) yield* tidy(guarded, report);
     }
   }
   if (!current()) return;

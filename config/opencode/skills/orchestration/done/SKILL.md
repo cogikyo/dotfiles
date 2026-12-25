@@ -16,9 +16,9 @@ Active jobs, running lanes, compaction or pending input block the offer. Explain
 Done doesn't check delivery, so settle or name unlanded work yourself first.
 
 Skip resource checks when none are known.
-For worktrees outside automatic cleanup, follow `worktrees`' normal finished-task, ownership and removal rules before offering.
+For worktrees, follow `worktrees`' finished-task, ownership and removal rules before offering.
 Report unique paths or refusals and any unpushed commits.
-After a closing choice the plugin removes eligible worktrees and local branches that pass a fresh check, and leaves the rest in place.
+A closing choice leaves worktrees, branches and scratch in place.
 It detaches an unchanged artifact binding without deleting the artifact.
 
 ## After a selection
