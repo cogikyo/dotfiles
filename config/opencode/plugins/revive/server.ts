@@ -4,7 +4,7 @@ import { Effect, Fiber, Schema } from "effect";
 import { located } from "../mail/store.ts";
 import { api as openai } from "../openai/rpc.ts";
 import { Failure, forms, free, inspect, started } from "./guard.ts";
-import { report } from "./jobs.ts";
+import { tell, type Unheard, waiting } from "./jobs.ts";
 
 const types = ["session.execution.failed", "credential.switched", "session.step.ended"] as const;
 type Event = Extract<OpenCodeEvent, { type: (typeof types)[number] }>;
@@ -20,7 +20,7 @@ const Incident = Schema.Struct({ ...Failure.fields, model: Schema.String, claime
 type Incident = typeof Incident.Type;
 const Ledger = Schema.Struct({ switched: Schema.Int, hint: Schema.Int, incidents: Schema.Array(Incident) });
 type Ledger = typeof Ledger.Type;
-type Listener = { ctx: Plugin.Context; signal: AbortSignal };
+type Listener = { ctx: Plugin.Context; signal: AbortSignal; ready?: boolean };
 type Target = { listener: Listener; entry: Incident; modelID: string };
 type Fail = (stage: string) => void;
 type Owner = {
@@ -29,6 +29,8 @@ type Owner = {
   queue: Promise<void>;
   ledger?: Ledger;
   switched: number;
+  /** Job notices waiting for their folder to load; unset until this server has searched for them. */
+  jobs?: Unheard[];
 };
 
 const shared = Symbol.for("opencode.revive");
@@ -61,13 +63,13 @@ function recent(at: number) {
 
 type Run = { owner: Owner; file: string; source: Listener; fail: Fail };
 
+const home = ({ ctx: { location } }: Listener, row: { directory: string; workspace: string | null }) =>
+  location.directory === row.directory && (location.workspaceID ?? null) === row.workspace;
+
 async function check({ owner, file, source }: Run, entry: Incident): Promise<Target | undefined> {
   const row = inspect(file, entry);
   if (!row || row.model !== entry.model) return;
-  const local = () =>
-    [...owner.listeners].findLast(
-      ({ ctx }) => ctx.location.directory === row.directory && (ctx.location.workspaceID ?? null) === row.workspace,
-    );
+  const local = () => [...owner.listeners].findLast((listener) => home(listener, row));
   if (!local()) {
     // Listing forms loads the target location so we can check its permissions.
     await forms(source.ctx, entry.sessionID);
@@ -257,7 +259,7 @@ export function attach(ctx: Plugin.Context, file: string, fail: Fail) {
   };
   owners.set(file, owner);
   const controller = new AbortController();
-  const listener = { ctx, signal: controller.signal };
+  const listener: Listener = { ctx, signal: controller.signal };
   owner.listeners.add(listener);
   for (const ready of owner.waiting) ready();
   const run = { owner, file, source: listener, fail };
@@ -278,7 +280,40 @@ export function attach(ctx: Plugin.Context, file: string, fail: Fail) {
     await owner.queue;
     if (!owner.listeners.size) owners.delete(file);
   };
-  return { receive, close, signal: controller.signal };
+  const deliver = async (item: Unheard) => {
+    const target = [...owner.listeners].findLast((other) => home(other, item));
+    if (target?.ready) return tell(target.ctx, file, item);
+    owner.jobs?.push(item);
+    // Listing forms loads the folder, which then takes its own notices.
+    if (!target) await forms(ctx, item.sessionID);
+  };
+  const report = async (find: () => Unheard[]) => {
+    const failed = () => {
+      if (!controller.signal.aborted) fail("job report");
+    };
+    try {
+      await Promise.all(find().map((item) => deliver(item).catch(failed)));
+    } catch {
+      failed();
+    }
+  };
+  const start = () =>
+    report(() => {
+      listener.ready = true;
+      const jobs = owner.jobs;
+      if (!jobs) {
+        const found = waiting(file);
+        owner.jobs = [];
+        return found;
+      }
+      owner.jobs = jobs.filter((item) => !home(listener, item));
+      return jobs.filter((item) => home(listener, item));
+    });
+  // Every folder hears every job, so only the first one looks.
+  const ended = async (sessionID: string) => {
+    if (owner.jobs && owner.listeners.values().next().value === listener) await report(() => waiting(file, sessionID));
+  };
+  return { receive, start, ended, close, signal: controller.signal };
 }
 
 export default Plugin.define({
@@ -291,21 +326,18 @@ export default Plugin.define({
       log(Effect.logWarning(`revive: ${stage} failed`));
     };
     const file = located(ctx.app.channel);
-    const { signal, receive, close } = attach(ctx, file, fail);
-    const unreported = () => {
-      if (!signal.aborted) fail("job report");
-    };
-    const jobs = () => void report(ctx, file, unreported).catch(unreported);
+    const { signal, receive, start, ended, close } = attach(ctx, file, fail);
     const { directory, workspaceID } = ctx.location;
     const watch = async () => {
       const watched = [...types, "plugin.updated", "session.inbox.enqueued"] as const;
       for await (const event of ctx.event.subscribe({ types: [...watched], signal })) {
         if (event.type === "plugin.updated") {
-          // The checks call other plugins, so the first report waits until this folder has loaded them all.
+          // The checks call other plugins, so a folder reports nothing until it has loaded them all.
           const { location } = event;
-          if (!location || (location.directory === directory && location.workspaceID === workspaceID)) jobs();
+          if (!location || (location.directory === directory && location.workspaceID === workspaceID)) void start();
         } else if (event.type === "session.inbox.enqueued") {
-          if (event.data.item.type === "synthetic" && event.data.item.payload.metadata?.jobID) jobs();
+          const { item, sessionID } = event.data;
+          if (item.type === "synthetic" && item.payload.metadata?.jobID) void ended(sessionID);
         } else void receive(event);
       }
     };
