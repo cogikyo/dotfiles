@@ -57,8 +57,9 @@ Otherwise require separate authorization before these steps:
 
 ## Tags
 
-Recommend Done for landed work, Research for findings or Archive for shelved work.
-Recommend Cleanup for session leftovers or Double-check for uncertainty about completion.
+Recommend Cleanup when finished work leaves scratch that nobody else needs, which is the usual case.
+Recommend Done when there's no scratch or another session may still need it, and say in `summary` what stays and for whom.
+Recommend Research for findings, Archive for shelved work or Double-check for uncertainty about completion.
 For **Continue working** (`keep`), follow **Done requests** under **Finishing**.
 Pass `flags: []` or add applicable flags once:
 

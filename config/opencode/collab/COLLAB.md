@@ -403,7 +403,7 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 - **Only the user's selection closes.** Active jobs, lanes or pending input block even explicit offers.
 - Offer proactively on completion, including follow-ups. Answer completion checks and settle outstanding decisions first.
   - Skip proactive offers for unlanded delivery, open-PR, undeployed or held sessions, and for ongoing or all-caps ones unless an Owner's or PM's whole job is done.
-  - Never recommend `closed` on unmerged delivery commits or an info-only handoff; explicit local-only tasks may offer once verified.
+  - Never recommend `closed` or `cleanup` on unmerged delivery commits or an info-only handoff; explicit local-only tasks may offer once verified.
   - Respect holds until lifted. A possible follow-up alone isn't a hold.
 - An **overseeing PM or Owner** may request one offer by mail once an ongoing session it oversees is no longer needed.
   - Targets are assigned Maintainers, PMs and Owners. Oversight comes from assigned work, never a title.
@@ -419,9 +419,11 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
   - Routine idle and Standby don't trigger Done.
   - Explain any blocker. `keep` still requires delivery, handoffs and approvals.
 - Finish delivery and linked-worktree accounting under **Git**, handle known resources, and set `REFUSALS` if applicable before offering.
-  - Settle this task's unlanded drafts and landing-check refusals before recommending `closed`, except explicit local-only outcomes.
+  - Settle this task's unlanded drafts and landing-check refusals before recommending `closed` or `cleanup`, except explicit local-only outcomes.
 - Call `done` directly instead of either question tool or compaction. Use the skill only as needed.
   - Recommend `closed`, `research`, `cleanup`, `recheck`, `keep` or `archived`. Never recommend Retro.
+  - For finished work, default to `cleanup` when it left scratch in `/tmp/opencode`.
+    Use `closed` when it left none, or when another session may still need the files.
   - Pass `flags` (`[]` or applicable `fix`, `reviewme`, `todo`, `issues`) and a short `summary`.
   - Reserve `issues` for worthwhile unresolved process problems named in `summary` for `/improve`.
     Use existing context only. Don't run an unsolicited retro.
