@@ -314,11 +314,11 @@ export function attach(ctx: Plugin.Context, file: string, fail: Fail) {
         return found;
       });
     });
-  // Every folder hears every job, so only the first one looks.
-  const ended = async (sessionID: string) => {
+  // Every folder hears every event, so only the first one looks.
+  const look = async (sessionID: string) => {
     if (owner.listeners.values().next().value === listener) await report(() => waiting(file, sessionID));
   };
-  return { receive, start, ended, close, signal: controller.signal };
+  return { receive, start, look, close, signal: controller.signal };
 }
 
 export default Plugin.define({
@@ -331,10 +331,10 @@ export default Plugin.define({
       log(Effect.logWarning(`revive: ${stage} failed`));
     };
     const file = located(ctx.app.channel);
-    const { signal, receive, start, ended, close } = attach(ctx, file, fail);
+    const { signal, receive, start, look, close } = attach(ctx, file, fail);
     const { directory, workspaceID } = ctx.location;
     const watch = async () => {
-      const watched = [...types, "plugin.updated", "session.inbox.enqueued"] as const;
+      const watched = [...types, "plugin.updated", "session.inbox.enqueued", "session.moved"] as const;
       for await (const event of ctx.event.subscribe({ types: [...watched], signal })) {
         if (event.type === "plugin.updated") {
           // The checks call other plugins, so a folder reports nothing until it has loaded them all.
@@ -342,7 +342,10 @@ export default Plugin.define({
           if (!location || (location.directory === directory && location.workspaceID === workspaceID)) void start();
         } else if (event.type === "session.inbox.enqueued") {
           const { item, sessionID } = event.data;
-          if (item.type === "synthetic" && item.payload.metadata?.jobID) void ended(sessionID);
+          if (item.type === "synthetic" && item.payload.metadata?.jobID) void look(sessionID);
+        } else if (event.type === "session.moved") {
+          // Its old folder may never have loaded, so its new one takes over.
+          void look(event.data.sessionID);
         } else void receive(event);
       }
     };
