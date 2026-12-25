@@ -113,6 +113,12 @@ const reports = Schema.is(
       source: Schema.optionalKey(Schema.Literal("automation")),
       automation: Schema.Struct({ id: Schema.String, name: Schema.String }),
     }),
+    Schema.Struct({
+      source: Schema.Literal("publish"),
+      state: Schema.Literals(["answered", "result"]),
+      items: Schema.Array(Schema.Unknown),
+      decisions: Schema.Array(Schema.Literals(["approved", "hold"])),
+    }),
   ]),
 );
 
