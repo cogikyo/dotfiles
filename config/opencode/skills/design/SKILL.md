@@ -14,6 +14,8 @@ Stopping after the cut leaves a plain default, and plain is still slop.
 ## Match what's there
 
 - Open the closest finished screen first, and reuse its parts, sizes, colors, icons and motion.
+- Before laying out or rethinking a screen, study three real apps that handle the same task.
+  - Put things where they all put them.
 - An icon, a color or a gesture means the same thing everywhere in the product, so people learn it once.
 - Change only what was asked, and never quietly drop something that worked.
 - Keep a small fix looking like the screen it's on, and give a new screen its own idea.
@@ -29,6 +31,9 @@ Stopping after the cut leaves a plain default, and plain is still slop.
 ## Cut the words
 
 - Show the content and the controls, and leave out text that explains or repeats them.
+  - That includes the helper line under a title, a field or a button.
+- Name things plainly: a title says what it is, and a button says what it does.
+  - Leave out slogans, jokes and cheering.
 - Let an icon carry its meaning alone, and give it a name only screen readers can hear.
 - Put a word on a big button that has room for it.
 - Leave words off small icons by default, since adding one later is easy.
@@ -52,8 +57,23 @@ Stopping after the cut leaves a plain default, and plain is still slop.
 - Keep everyday motion quick, and save slow motion for a first look.
 - Never settle for a plain fade or slide, and never make anyone wait for one.
 
+## Drop the AI habits
+
+Don't add these, even when an older screen has them.
+
+- **Colored left edges:** leave them off cards and anything rounded.
+- **Badges everywhere:** mark only the exception, like the one late order, and leave normal rows bare.
+- **Filler:** leave out greetings, stat tiles, filter chips and extra row lines that nobody asked for.
+- **Stacked dialogs:** never open one dialog from another. Finish the step in the one that's open.
+- **Tiny targets:** when a row opens something, make the whole row clickable.
+  - Keep its other controls, such as a checkbox, working on their own.
+- **Jumping layout:** hold the space for anything that loads late, so nothing moves when it arrives.
+- **Changing placeholders:** if loading needs a placeholder, show one, shaped like what replaces it.
+
 ## Prove it
 
 - Look at it at real size, beside the closest finished screen.
 - For every word, box and color, say what goes wrong without it, or delete it.
+  - Then do it again, because the first cut leaves filler behind.
+- Check the finished screen against each AI habit above, and fix what you find before showing it.
 - Show one finished picture before building the rest.
