@@ -15,6 +15,7 @@ const POLL_MS = 2_000;
 const START_MS = 120_000;
 const STARTING = new Set(["connecting", "waking", "creating"]);
 const SETTLE_POLLS = 3;
+const LEASE_MS = 120_000;
 const WORKING = 2;
 const UNTRACKED = 3;
 const ASK_S = 1_200;
@@ -46,8 +47,7 @@ type Entry = {
   timestampMs: number;
 };
 
-type Chat = { planeKey: string; loadState: string; busy: boolean; entries: Entry[] };
-type Run = { running: boolean; background: boolean };
+type Run = { working: boolean; synced: boolean; entries: Entry[] };
 type CloudStatus = {
   harness: string | null;
   serverLink: string | null;
@@ -74,22 +74,99 @@ const agents = () => (findProps((p) => Array.isArray(p.agents) && typeof p.agent
   .map((a) => ({ id: a.id, name: a.name, title: a.title }));
 const editor = () => document.querySelector(".sand-prompt-field")?.editor;
 const SUBAGENT_STATUSES = new Set(["running", "done", "error", "aborted"]);
-const runClient = () => findProps((p) => typeof p.client?.roster?.agentNow === "function")?.client;
-const watchRun = (key, id, leaseMs, cloud = false) => {
-  const client = runClient();
+const runClient = () => {
+  const client = findProps((p) => typeof p.client?.roster?.agentNow === "function")?.client;
   if (!client) throw new Error("the Grok Bot run store is unavailable");
+  return client;
+};
+const MAIN = { sessionId: "" };
+const watchChat = (client, id) => {
+  if (typeof client.transcript?.snapshotsFor !== "function") throw new Error("the Grok Bot transcript store is unavailable");
+  const chat = client.transcript.snapshotsFor(id, MAIN);
+  const newest = () => {
+    const agent = client.roster.agentNow(id);
+    return agent?.newestEntryId ?? agent?.lastMessageId;
+  };
+  const first = newest();
+  const stop = client.transcript.retain(id, MAIN);
+  client.transcript.load(id, { ...MAIN, background: true });
+  return {
+    read(since) {
+      const { loadState, isResyncing, entries } = chat.get();
+      if (loadState !== "ready") return;
+      const last = newest();
+      const behind = last != null && last !== first && !entries.some((e) => e.id === last && e.seq > 0);
+      return { synced: !isResyncing && !behind, entries: entries.filter((e) => e.seq > since).map(pack) };
+    },
+    stop,
+  };
+};
+const pack = (e) => ({
+  seq: e.seq,
+  kind: e.kind,
+  role: e.role,
+  type: e.message?.type,
+  text: e.content ?? e.message?.content,
+  file: e.message?.file_name ?? e.fileName ?? e.file_name,
+  url: e.message?.url ?? e.url,
+  ask: e.message?.ask && { action: e.message.ask.action, target: e.message.ask.target, status: e.message.ask.status, machineLabel: e.message.ask.machineLabel },
+  secret: e.message?.secretRequest?.label,
+  requestId: e.requestId,
+  timestampMs: e.timestampMs,
+});
+const transcript = async (id, ms) => {
+  const chat = watchChat(runClient(), id);
+  const deadline = Date.now() + ms;
+  try {
+    for (;;) {
+      const now = chat.read(0);
+      if (now?.synced) return now.entries;
+      if (Date.now() >= deadline) return;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  } finally {
+    chat.stop();
+  }
+};
+const shown = (id) =>
+  findProps((p) => Array.isArray(p.entries) && "isGenerating" in p)?.planeKey === JSON.stringify(["chat", id, null]);
+const takeTurn = (key, ms) => {
+  const turn = globalThis.grokBotTurn;
+  if (turn && turn.key !== key && turn.until > Date.now()) return false;
+  globalThis.grokBotTurn = { key, until: Date.now() + ms };
+  return true;
+};
+const endTurn = (key) => {
+  if (globalThis.grokBotTurn?.key === key) delete globalThis.grokBotTurn;
+};
+const asks = (globalThis.grokBotAsks ??= new Map());
+const watchRun = (key, id, leaseMs, cloud) => {
+  if ([...asks.values()].some((a) => a.id === id)) return false;
+  const client = runClient();
   const store = cloud ? client.subagents : client.asyncTasks;
   const label = cloud ? "subagents" : "background tasks";
   if (typeof store?.snapshotsFor !== "function") throw new Error("the Grok Bot " + label + " store is unavailable");
   const tasks = store.snapshotsFor(id);
+  const chat = watchChat(client, id);
   const unsubscribe = tasks.subscribe(() => {});
-  const timer = setTimeout(() => globalThis[key]?.stop(), leaseMs);
-  globalThis[key] = {
-    read() {
+  const stop = () => {
+    clearTimeout(timer);
+    chat.stop();
+    unsubscribe();
+    asks.delete(key);
+  };
+  let timer = setTimeout(stop, leaseMs);
+  asks.set(key, {
+    id,
+    stop,
+    read(since) {
+      clearTimeout(timer);
+      timer = setTimeout(stop, leaseMs);
       const agent = client.roster.agentNow(id);
       if (typeof agent?.isRunning !== "boolean") throw new Error("the bot run status is unavailable");
       const snapshot = tasks.get();
-      if (snapshot?.status === "loading") return;
+      const now = chat.read(since);
+      if (!now || snapshot?.status === "loading") return;
       if (snapshot?.status !== "empty" && snapshot?.status !== "ready") {
         const status = snapshot?.status ?? "unavailable";
         const why = [snapshot?.failure?.code, snapshot?.failure?.sandBoxBlockReason].filter(Boolean).join(": ");
@@ -100,42 +177,20 @@ const watchRun = (key, id, leaseMs, cloud = false) => {
           throw new Error("the bot's subagents status is unavailable");
         }
       }
-      const running = cloud
-        ? agent.isRunning ||
-          agent.isRunningTurn === true ||
-          agent.isComposingMessage === true ||
-          (Array.isArray(agent.runningSessionIds) && agent.runningSessionIds.length > 0) ||
-          (Array.isArray(agent.workingTaskSessionIds) && agent.workingTaskSessionIds.length > 0)
-        : agent.isRunning || agent.isRunningTurn === true;
+      const running =
+        agent.isRunning ||
+        agent.isRunningTurn === true ||
+        agent.isComposingMessage === true ||
+        (cloud &&
+          ((Array.isArray(agent.runningSessionIds) && agent.runningSessionIds.length > 0) ||
+            (Array.isArray(agent.workingTaskSessionIds) && agent.workingTaskSessionIds.length > 0)));
       const background =
         snapshot.status === "ready" &&
         (cloud ? snapshot.value.some((s) => s.status === "running") : snapshot.value.length > 0);
-      return { running, background };
+      return { ...now, working: running || background };
     },
-    stop() {
-      clearTimeout(timer);
-      unsubscribe();
-      delete globalThis[key];
-    },
-  };
-};
-const chat = (since) => {
-  const p = findProps((p) => Array.isArray(p.entries) && "isGenerating" in p);
-  if (!p) return undefined;
-  const entries = p.entries.filter((e) => e.seq > since).map((e) => ({
-    seq: e.seq,
-    kind: e.kind,
-    role: e.role,
-    type: e.message?.type,
-    text: e.content ?? e.message?.content,
-    file: e.message?.file_name ?? e.fileName ?? e.file_name,
-    url: e.message?.url ?? e.url,
-    ask: e.message?.ask && { action: e.message.ask.action, target: e.message.ask.target, status: e.message.ask.status, machineLabel: e.message.ask.machineLabel },
-    secret: e.message?.secretRequest?.label,
-    requestId: e.requestId,
-    timestampMs: e.timestampMs,
-  }));
-  return { planeKey: p.planeKey, loadState: p.loadState, busy: p.isGenerating, entries };
+  });
+  return true;
 };
 `;
 
@@ -433,17 +488,13 @@ async function choose(found: Target[]) {
   );
 }
 
-async function open(page: Page, agent: Agent, since = 0) {
+async function show({ page, agent }: Target) {
+  const id = JSON.stringify(agent.id);
   const deadline = Date.now() + CONNECT_MS;
-  let clicked = false;
-  for (;;) {
-    const chat = await page.eval<Chat | undefined>(`return chat(${since});`);
-    if (chat?.planeKey.includes(agent.id) && chat.loadState === "ready") return chat;
-    if (!clicked) {
-      const id = JSON.stringify(agent.id);
-      await page.eval(`document.querySelector('button[data-agent-id=' + JSON.stringify(${id}) + ']')?.click();`);
-      clicked = true;
-    }
+  await page.eval(
+    `if (!shown(${id})) document.querySelector('button[data-agent-id=' + JSON.stringify(${id}) + ']')?.click();`,
+  );
+  while (!(await page.eval<boolean>(`return shown(${id});`))) {
     if (Date.now() > deadline) throw new Error(`${agent.name}'s chat did not open`);
     await Bun.sleep(250);
   }
@@ -516,8 +567,12 @@ async function roster(probes: Probe[]) {
 
 async function read(probes: Probe[], name: string, count = "20") {
   const { page, agent } = only(await holders(probes, name));
-  const chat = await open(page, agent);
-  for (const entry of chat.entries.slice(-Number(count))) console.log(render(entry, agent.name) + "\n");
+  const entries = await page.eval<Entry[] | undefined>(
+    `return await transcript(${JSON.stringify(agent.id)}, ${CONNECT_MS});`,
+    CONNECT_MS + CALL_MS,
+  );
+  if (!entries) throw new Error(`${agent.name}'s chat did not load`);
+  for (const entry of entries.slice(-Number(count))) console.log(render(entry, agent.name) + "\n");
 }
 
 function untracked({ pool, agent }: Target, what: string, error: unknown) {
@@ -540,7 +595,7 @@ function away({ agent }: Target) {
 function cloudStatus(page: Page, id: string) {
   return page.eval<CloudStatus | null>(`
     const client = runClient();
-    const agent = client?.roster.agentNow(${JSON.stringify(id)});
+    const agent = client.roster.agentNow(${JSON.stringify(id)});
     if (!agent) return null;
     const conn = client.connection?.snapshots?.get?.();
     return {
@@ -578,27 +633,43 @@ async function preflight(target: Target) {
   return false;
 }
 
-async function watchIdle({ page, agent }: Target, key: string, cloud: boolean, leaseMs: number) {
-  const run = `globalThis[${key}].read()`;
-  try {
-    await page.eval(`watchRun(${key}, ${JSON.stringify(agent.id)}, ${leaseMs}, ${cloud});`);
-    const deadline = Date.now() + CONNECT_MS;
-    for (;;) {
-      const state = await page.eval<Run | undefined>(`return ${run};`);
-      if (state) {
-        if (state.running || state.background) throw new Error(`${agent.name} is already working; nothing was sent`);
-        return run;
-      }
-      if (Date.now() >= deadline) {
-        throw new Error(`${agent.name}'s ${cloud ? "subagents" : "background tasks"} did not load; nothing was sent`);
-      }
-      await Bun.sleep(250);
-    }
-  } catch (error) {
-    if (!cloud) throw error;
-    const why = message(error);
-    throw why.endsWith("; nothing was sent") ? error : new Error(`${why}; nothing was sent`);
+async function takeTurn({ pool, page }: Target, key: string) {
+  const deadline = Date.now() + LEASE_MS;
+  while (!(await page.eval<boolean>(`return takeTurn(${key}, ${LEASE_MS});`))) {
+    if (Date.now() >= deadline) throw new Error(`another ask is still sending on the ${pool} pool`);
+    await Bun.sleep(250);
   }
+}
+
+async function watchIdle({ page, agent }: Target, key: string, cloud: boolean) {
+  const busy = `${agent.name} is already working`;
+  const watch = `return watchRun(${key}, ${JSON.stringify(agent.id)}, ${LEASE_MS}, ${cloud});`;
+  if (!(await page.eval<boolean>(watch))) throw new Error(busy);
+  const deadline = Date.now() + CONNECT_MS;
+  for (;;) {
+    const run = await page.eval<Run | undefined>(`return asks.get(${key})?.read(0);`);
+    if (run?.synced) {
+      if (run.working) throw new Error(busy);
+      return Math.max(0, ...run.entries.map((e) => e.seq));
+    }
+    if (Date.now() >= deadline) throw new Error(`${agent.name}'s chat or background work did not load`);
+    await Bun.sleep(250);
+  }
+}
+
+function unsent(error: unknown): never {
+  const why = message(error);
+  throw /(nothing was sent|not overwriting it)$/.test(why) ? error : new Error(`${why}; nothing was sent`);
+}
+
+async function stage(target: Target, key: string, text: string) {
+  if (target.pool === "x") await hyprd("grok-bot", "open", "x");
+  const cloud = await preflight(target);
+  await takeTurn(target, key);
+  const since = await watchIdle(target, key, cloud);
+  await show(target);
+  await compose(target, key, text);
+  return since;
 }
 
 type RunStatus = "running" | "idle" | "error" | "interrupted";
@@ -649,25 +720,18 @@ function trackAsk(target: Target) {
 async function ask(probes: Probe[], name: string, prompt: string, timeout = String(ASK_S)) {
   const text = prompt === "-" ? await Bun.stdin.text() : prompt;
   if (!text.trim()) throw new Error("empty prompt");
-  const found = await holders(probes, name);
-  const target = await choose(found);
+  const target = await holders(probes, name).then(choose).catch(unsent);
   console.error(`pool: ${target.pool} (pin follow-ups with --pool ${target.pool})`);
+  const key = JSON.stringify(crypto.randomUUID());
   let finish = (_status: RunStatus) => {};
   let outcome: RunStatus = "idle";
   try {
-    if (target.pool === "x") await hyprd("grok-bot", "open", "x");
-    const { page, agent } = target;
-    const cloud = await preflight(target);
-    const before = await open(page, agent);
-    const key = JSON.stringify(`grok-bot-ask:${crypto.randomUUID()}`);
-    const timeoutS = Number(timeout);
     try {
-      const run = await watchIdle(target, key, cloud, timeoutS * 1000 + 3 * CALL_MS);
-      await compose(target, text);
+      const since = await stage(target, key, text).catch(unsent);
       finish = trackAsk(target);
-      await submit(target, before, run, timeoutS);
+      await submit(target, key, since, Number(timeout));
     } finally {
-      await page.eval(`globalThis[${key}]?.stop();`, PROBE_MS).catch(() => {});
+      await target.page.eval(`endTurn(${key}); asks.get(${key})?.stop();`, PROBE_MS).catch(() => {});
     }
     if (process.exitCode === WORKING) outcome = "interrupted";
     else if (process.exitCode) outcome = "error";
@@ -679,12 +743,12 @@ async function ask(probes: Probe[], name: string, prompt: string, timeout = Stri
   }
 }
 
-async function compose({ pool, page, agent }: Target, text: string) {
+async function compose({ pool, page, agent }: Target, key: string, text: string) {
   const lines = JSON.stringify(text.trimEnd().split("\n"));
   const draft = await page.eval<string | undefined>(`
     const dialog = document.querySelector('[role="dialog"], [role="alertdialog"]');
     if (dialog) return "dialog:" + (dialog.getAttribute("aria-label") || (dialog.textContent || "").trim().replace(/\\s+/g, " ").slice(0, 40));
-    const ed = editor();
+    const ed = asks.has(${key}) && shown(${JSON.stringify(agent.id)}) && editor();
     if (!ed) return undefined;
     if (ed.getText().trim()) return "draft";
     const doc = { type: "doc", content: ${lines}.map((l) => ({ type: "paragraph", content: l ? [{ type: "text", text: l }] : [] })) };
@@ -700,14 +764,13 @@ async function compose({ pool, page, agent }: Target, text: string) {
   if (draft === "draft") throw new Error(`${agent.name}'s prompt field holds an unsent draft; not overwriting it`);
 }
 
-async function submit(target: Target, before: Chat, run: string, timeoutS: number) {
+async function submit(target: Target, key: string, since: number, timeoutS: number) {
   const { pool, page, agent } = target;
-  const since = Math.max(0, ...before.entries.map((e) => e.seq));
   const deadline = Date.now() + timeoutS * 1000;
   let doubt: string | undefined;
   const submitted = await page
     .eval<boolean>(
-      `return editor()?.commands.keyboardShortcut("Enter") ?? false;`,
+      `return asks.has(${key}) && shown(${JSON.stringify(agent.id)}) && (editor()?.commands.keyboardShortcut("Enter") ?? false);`,
       Math.min(deadline - Date.now(), CALL_MS),
     )
     .catch((error) => {
@@ -724,19 +787,20 @@ async function submit(target: Target, before: Chat, run: string, timeoutS: numbe
       if (!first) await Bun.sleep(Math.max(0, Math.min(POLL_MS, deadline - Date.now())));
       const left = deadline - Date.now();
       if (!first && left <= 0) break;
-      const { current, state } = await page.eval<{ current?: Chat; state?: Run }>(
-        `return { current: chat(${since}), state: ${run} };`,
+      const run = await page.eval<Run | undefined>(
+        `return asks.get(${key})?.read(${since});`,
         Math.min(CALL_MS, first ? Math.max(left, PROBE_MS) : left),
       );
-      if (current?.planeKey !== before.planeKey || current.loadState !== "ready")
-        throw new Error("the selected chat changed or stopped loading");
-      const prompts = current.entries.filter((e) => e.kind === "message" && e.role === "user");
-      sent ??= prompts.find((e) => e.requestId);
-      if (!state) throw new Error("the bot's run status is no longer available");
-      if (!sent) continue;
+      if (!run) throw new Error("the bot's chat or run status is no longer available");
+      const prompts = run.entries.filter((e) => e.kind === "message" && e.role === "user");
+      if (!sent) {
+        sent = prompts.find((e) => e.requestId);
+        if (!sent) continue;
+        await page.eval(`endTurn(${key});`);
+      }
       const { seq, requestId } = sent;
       if (prompts.some((e) => e.seq > seq)) throw new Error("another prompt appeared in the chat");
-      const replies = current.entries.filter(
+      const replies = run.entries.filter(
         (e) =>
           (e.requestId === requestId && e.kind !== "message") ||
           (e.seq > seq && (e.kind === "send-message" || (e.kind === "message" && e.role === "assistant"))),
@@ -756,10 +820,7 @@ async function submit(target: Target, before: Chat, run: string, timeoutS: numbe
         printed.add(entry.seq);
         console.log(render(entry, agent.name) + "\n");
       }
-      quiet =
-        printed.size > 0 && count === printed.size && !state.running && !state.background && !current.busy
-          ? quiet + 1
-          : 0;
+      quiet = printed.size > 0 && count === printed.size && run.synced && !run.working ? quiet + 1 : 0;
       if (quiet >= SETTLE_POLLS) return;
     }
   } catch (error) {
@@ -774,17 +835,19 @@ async function submit(target: Target, before: Chat, run: string, timeoutS: numbe
 
 async function file(probes: Probe[], name: string, fileName: string) {
   const { page, agent } = only(await holders(probes, name));
-  const { planeKey } = await open(page, agent);
-  const res = await page.eval<{ kind: string; text?: string } | null | undefined>(`
-    const current = chat(0);
-    if (current?.planeKey !== ${JSON.stringify(planeKey)} || current.loadState !== "ready")
-      throw new Error("the selected chat changed before the attachment read");
-    const entry = current.entries.findLast((e) => e.file === ${JSON.stringify(fileName)} && e.url);
+  const id = JSON.stringify(agent.id);
+  const res = await page.eval<{ kind: string; text?: string } | null | undefined>(
+    `
+    const entries = await transcript(${id}, ${CONNECT_MS});
+    if (!entries) throw new Error("the chat did not load");
+    const entry = entries.findLast((e) => e.file === ${JSON.stringify(fileName)} && e.url);
     if (!entry) return undefined;
-    const viewSlot = findProps((p) => typeof p.client?.desktop?.readAttachmentText === "function")?.client.accountSlot;
+    const viewSlot = runClient().accountSlot;
     if (typeof viewSlot !== "string" || !viewSlot) throw new Error("the current Grok Bot account slot is unavailable");
-    return await window.desktop.main.readAttachmentText({ path: entry.url, agentId: ${JSON.stringify(agent.id)}, viewSlot });
-  `);
+    return await window.desktop.main.readAttachmentText({ path: entry.url, agentId: ${id}, viewSlot });
+  `,
+    CONNECT_MS + CALL_MS,
+  );
   if (res === undefined) throw new Error(`no attachment named ${fileName} in ${agent.name}'s chat`);
   if (res?.kind !== "text" || typeof res.text !== "string")
     throw new Error(`${fileName} is not readable as text (${res?.kind ?? "unavailable"})`);

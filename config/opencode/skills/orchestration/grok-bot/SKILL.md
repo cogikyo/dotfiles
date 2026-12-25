@@ -53,6 +53,7 @@ bun ~/.config/opencode/skills/orchestration/grok-bot/bot.ts [--pool trend|x] <co
 
 For `ask`, `-` reads the prompt from stdin and supports multi-line prompts via a heredoc.
 The default timeout is 1200 seconds; timing out does not cancel the run.
+Exit code 1 with a message ending in "nothing was sent" means you can ask again.
 Exit code 2 means the bot is still working; check later with `read`.
 Exit code 3 means the prompt may have gone out; do not resend, and run the `read` command the script prints.
 
@@ -72,7 +73,7 @@ Do not hardcode other names.
 
 Approvals stay with the user in the app.
 `ask` prints approval requests to stderr.
-Opening a bot switches the chat the user sees in that app.
+`ask` switches the chat the user sees in that app; `read` and `file` leave it alone.
 `ask` refuses to overwrite an unsent draft in the prompt field, and before inserting anything it refuses while a dialog is open in the app, since that dialog can trap the app's own handlers; ask the user to close it.
 
 ## Research
@@ -85,9 +86,8 @@ He plans to retire the Trend-side bots and keep the same bots on both accounts; 
   - Ask for a short summary message plus the full report as a markdown attachment.
 - **Fetch:** run `--pool x file tendril <attachment-name>` with the name from the reply, and redirect it to a file.
 - **One question per bot:** a run takes 5–10 minutes, and a bot works one question at a time.
-  - For parallel questions, create more research bots on `x`.
-  - Opening another bot's chat, even with `read`, stops `ask` from tracking the first one.
-    - The first bot keeps working, so collect its answer later with `read`.
+  - For parallel questions, create more research bots on `x` and run one `ask` per bot.
+    - The runs take turns sending, then each follows its own bot.
 - **Fanout:** when the answer matters, also send the question to a `scout/web` child, then compare their sources.
 
 ## Judge
