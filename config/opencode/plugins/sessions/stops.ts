@@ -16,13 +16,14 @@ const root = `
 
 const period = `
   WITH acknowledged AS (
-    SELECT coalesce(max(seq), -1) AS seq FROM session_message
+    SELECT coalesce((SELECT seq FROM session_message
     WHERE session_id = ?1 AND seq < ?3 AND type = 'user' AND id NOT GLOB 'msg_aut_*'
       AND json_type(data, '$.metadata.automation') IS NULL AND json_type(data, '$.metadata.source') IS NULL
       AND json_type(data, '$.metadata.replay') IS NULL AND json_type(data, '$.metadata.origin') IS NULL
+    ORDER BY seq DESC LIMIT 1), -1) AS seq
   ), first AS (
-    SELECT m.id, m.seq, m.time_created FROM session_message m, acknowledged
-    WHERE m.session_id = ?1 AND m.type = 'idle' AND m.seq > acknowledged.seq AND m.seq < ?3
+    SELECT m.id, m.seq, m.time_created FROM session_message m
+    WHERE m.session_id = ?1 AND unlikely(m.type = 'idle') AND m.seq > (SELECT seq FROM acknowledged) AND m.seq < ?3
       AND m.time_created >= ?4 AND json_extract(m.data, '$.error.type') = ?2
     ORDER BY m.seq LIMIT 1
   )
@@ -38,8 +39,8 @@ const idle = `
   SELECT seq FROM session_message
   WHERE session_id = ?1 AND id = ?2 AND type = 'idle' AND json_extract(data, '$.error.type') = ?3`;
 
-export function reader(db: Database) {
-  const { roots } = screen(db);
+export function reader(db: Database, ids?: readonly string[]) {
+  const { roots } = screen(db, ids);
   const info = db.query<Root, [string]>(root);
   const span = db.query<Period, [string, string, number, number]>(period);
   return (id: string, bound = Number.MAX_SAFE_INTEGER) => {
@@ -51,7 +52,7 @@ export function reader(db: Database) {
 
 export const stops = (file: string, ids: readonly string[]): Stop[] =>
   opened(file, (db) => {
-    const read = reader(db);
+    const read = reader(db, ids);
     return ids.flatMap((id) => {
       const found = read(id);
       return found ? [{ root: id, since: found.since, returned: found.returned }] : [];
@@ -61,6 +62,6 @@ export const stops = (file: string, ids: readonly string[]): Stop[] =>
 export const opening = (file: string, id: string, message: string): boolean | null =>
   opened(file, (db) => {
     const row = db.query<{ seq: number }, [string, string, string]>(idle).get(id, message, filtered);
-    const found = row && reader(db)(id, row.seq + 1);
+    const found = row && reader(db, [id])(id, row.seq + 1);
     return found ? found.first === message : null;
   });
