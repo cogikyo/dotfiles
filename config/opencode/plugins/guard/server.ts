@@ -258,6 +258,7 @@ export default Plugin.define({
           Effect.catchDefect(
             (error) => new Tool.Error({ message: `the guard could not check this call: ${String(error)}` }),
           ),
+          Effect.mapError(({ message }) => new Tool.Error({ message, metadata: { refused: "guard" } })),
         ),
       );
 
