@@ -48,7 +48,8 @@ Report known leftovers. An offer, recommendation, dismissal or immediate close g
 The user's **Cleanup** selection authorizes only verified, exclusive session scratch and its processes.
 Otherwise require separate authorization before these steps:
 
-1. Check sharing with [cleanup.sql](cleanup.sql) unchanged via `tools.opencode.sessions` in `execute` (`query: "sql"`, root ID, then three days ago in epoch ms).
+1. Check sharing with [cleanup.sql](cleanup.sql) unchanged, from this skill's folder in the shell. It can take a minute.
+   `opencode-db - <root ID> "$(date -d '3 days ago' +%s%3N)" < cleanup.sql`
 2. Keep shared, missing or uncertain matches. `REFUSALS` hides sessions from the check.
    Keep `/tmp/opencode` and any directory containing paths cited in `/home/cullyn/cogikyo/docs/` (check with `grep -r`).
 3. Record count and size. Stop only authorized processes whose working directory or arguments point into selected paths.
