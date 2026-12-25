@@ -1543,7 +1543,8 @@ It rewrites the title tag, keeps any `refusals` flag and the rest of the title, 
 Omitting `state` keeps the current one; `state: "open"` clears a `CLOSED` state and keeps the flags, and refuses `ARCHIVED` and `RESEARCH` sessions.
 `flags` replaces flags, `add` adds (after `flags` if both are passed), and omitting both keeps them.
 It refuses a `todo` flag on a session without a state, so it never writes an open `[TODO]` tag; to reopen a session flagged `todo`, pass `flags` without it.
-It won't close another session while it or one of its lanes has a [question card](#question-cards) or a Publish, workflow or Finished offer open, because Cullyn would lose the card and nobody would be told.
+It won't close another session that has a card open for Cullyn, because he'd lose the card and nobody would be told.
+[Question cards](#question-cards) and running commands count for the session's open lanes too.
 It refuses another session flagged `REFUSALS` without echoing its title, and asks for a rename when the retagged title would parse as a different tag, such as a second bracketed prefix left in front.
 Only top-level sessions can call it or be tagged; `sessionID` defaults to the caller, and a missing title becomes `New session - <ISO time>`.
 
@@ -1858,7 +1859,7 @@ Each metadata update replaces the whole map, so writers spread it (`{ ...metadat
 
 `tools.opencode.session_park` takes `{ sessionID?, why?, next?, note?, wake?, resume?, handoff?, ask?: true, clear?: true, expectedAt?, evidence? }` and returns `{ sessionID, park?, receipt? }`; `sessionID` defaults to the caller.
 A set needs `why`, `next`, and `wake`; only `clear: true` can omit them.
-It refuses another session with a card open, as `session_tag` does.
+A set also refuses another session with a card open, as `session_tag` does.
 `why` fits one line of 120 Unicode code points and `note` holds up to 32 KiB, like a chat reply.
 The notice sent with every request while parked and the park record in checkpoints show only a longer note's first 500 characters; `parked`, the tool result and the clear notice carry it whole.
 Clearing another session or any `blocked` link requires the current `park.at` as `expectedAt`.

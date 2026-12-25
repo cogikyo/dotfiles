@@ -66,12 +66,6 @@ export function protect(id: string, kind?: "workflow") {
 export const deciding = (file: string | undefined, id: string) =>
   decisions.has(id) || publishPending(id) || (file !== undefined && (!!holding(file, id) || !!reviewing(file, id)));
 
-const asked = "SELECT 1 FROM kv WHERE key GLOB ? AND value ->> '$.state' = 'open' AND value ->> '$.root' = ? LIMIT 1";
-
-/** Whether Cullyn would lose a card if this session closed or parked. Question cards don't count as deciding. */
-export const showing = (file: string, id: string) =>
-  deciding(file, id) || opened(file, (db) => !!db.query(asked).get(ledger, id));
-
 export function yields(file: string, id: string) {
   const owners = decisions.get(id);
   return (

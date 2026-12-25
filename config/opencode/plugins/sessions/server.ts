@@ -5,11 +5,11 @@ import { fileURLToPath } from "node:url";
 import { isCollab } from "../collab/rules.ts";
 import { checkpoint } from "../compact/park.ts";
 import { api as focus, RootID } from "../focus/rpc.ts";
-import { showing } from "../mail/admission.ts";
+import { deciding } from "../mail/admission.ts";
 import { cancel, nextSweep } from "../mail/backstop.ts";
 import { located, opened } from "../mail/store.ts";
 import { alignment } from "./align.ts";
-import { events, proposals } from "./ask.ts";
+import { carded, events, proposals } from "./ask.ts";
 import { type Shaped, survey } from "./backlog.ts";
 import { hiddenRoot } from "./choices.ts";
 import { measure } from "./context.ts";
@@ -206,7 +206,7 @@ const tagDescription = [
   "Tag a top-level session by replacing its title tag with an optional state and flags, keeping the rest of the title.",
   "`closed`, `archived`, and `research` mark the session closed; `open` reopens only a `closed` session (no-op if already open, refuses `archived`, `research`, or an uncleared `todo` flag); omit `state` to keep the current state.",
   "`flags` replaces flags (`refusals` stays even with `[]`); `add` adds to them, after `flags` if both are passed; omit both to keep them. Repeating a call changes nothing.",
-  "Only top-level sessions can call it. It won't close another session that has a card waiting for Cullyn.",
+  "Only top-level sessions can call it. It won't close another session that has a card open for Cullyn, or a command he started.",
 ].join(" ");
 
 const ModelInput = Schema.Struct({
@@ -377,10 +377,10 @@ export default Plugin.define({
     if (!fiber) throw new Error("sessions: setup started outside the plugin fiber");
     const log = Effect.runForkWith(fiber.context);
     const store = located(ctx.app.channel);
-    const keepCards = (tool: string, caller: string, sessionID: string) => {
-      if (sessionID !== caller && showing(store, sessionID))
+    const keepCards = async (tool: string, caller: string, sessionID: string) => {
+      if (sessionID !== caller && (deciding(store, sessionID) || (await carded(ctx, sessionID))))
         throw new Error(
-          `${tool}: ${sessionID} has a card waiting for Cullyn, and this would take it away. Nothing changed. Try again once he answers it or that session withdraws it.`,
+          `${tool}: ${sessionID} has a card open for Cullyn, or a command he started. Nothing changed. Try again once it's settled.`,
         );
     };
     const fail = (error: unknown) =>
@@ -522,7 +522,7 @@ export default Plugin.define({
             if (current?.flags.includes("refusals") && session.id !== caller.id)
               throw new Error(`session_tag: ${sessionID} is hidden from agents by the refusals flag`);
             const wanted = revise(current, input);
-            if (wanted.state && !current?.state) keepCards("session_tag", caller.id, sessionID);
+            if (wanted.state && !current?.state) await keepCards("session_tag", caller.id, sessionID);
             const shown = title(session);
             if (same(current, wanted))
               return { output: { sessionID, title: shown }, content: `Already tagged session ${sessionID}: ${shown}` };
@@ -682,7 +682,7 @@ export default Plugin.define({
               throw new Error("session_park: the target is hidden from agents by the refusals flag");
             if (current?.state) throw new Error(`session_park: ${sessionID} is ${current.state}`);
             if (draft && draft.wake.kind !== "wait" && leads(session)) throw new Error(`session_park: ${stayOpen}`);
-            if (draft) keepCards("session_park", caller.id, sessionID);
+            if (draft) await keepCards("session_park", caller.id, sessionID);
             if (!draft) {
               const receipt = await unparks.clear(caller, session, {
                 ...input,

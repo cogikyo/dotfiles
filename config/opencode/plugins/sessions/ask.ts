@@ -79,6 +79,18 @@ function forms(ctx: Plugin.Context) {
   return ctx.session.form;
 }
 
+export async function carded(ctx: Plugin.Context, sessionID: string) {
+  const [open, { questions }] = await Promise.all([
+    // A folder that can't load can't show a card either.
+    forms(ctx)
+      .list({ sessionID })
+      .catch(() => []),
+    // `since` adds commands that are still running.
+    ctx.rpc(question).list({ root: sessionID, since: Date.now() }),
+  ]);
+  return open.length > 0 || questions.length > 0;
+}
+
 function lookup(ctx: Plugin.Context, sessionID: string, formID: string) {
   return forms(ctx)
     .get({ sessionID, formID })
