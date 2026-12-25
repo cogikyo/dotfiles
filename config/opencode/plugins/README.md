@@ -1646,8 +1646,12 @@ The run then updates OpenCode steps and answers from one read-only snapshot of t
   - It gets a full comparison by ID, row position and `time_updated` otherwise, or when `seq` is missing or went backwards, or an active step is gone.
 - **Vanished sessions** keep their rows, marked `deleted`.
 - **Unfinished steps** are read again on every run.
-- **Every session** comes due for a full comparison after a day, a couple of thousand steps per run, and starts only with at least half the 4-second budget left.
+- **Every session** comes due for a full comparison after a day while active, or after a week once a full check ran at least a day after its `time_updated`.
+  - Active sessions run before settled ones, oldest check first, until a run has compared about 1,000 steps.
+  - A larger session is still compared whole in one run.
+  - No further session starts once 1 second of the 4-second budget is used.
   - Sessions still due when a run stops wait for the next one, and the run still answers.
+  - An old session deleted and re-imported within minutes could miss a step for up to a week.
 
 Forks and prices are worked out when the table is read, so a price change also applies to old steps.
 Hidden sessions are worked out on every run over every session the table has seen, so a later `REFUSALS` flag also applies to old steps.

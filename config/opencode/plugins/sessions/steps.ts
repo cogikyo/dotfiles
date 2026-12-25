@@ -18,8 +18,10 @@ export const stepsFile = path.join(
 const version = 3;
 const hour = 3_600_000;
 const day = 24 * hour;
+const week = 7 * day;
 const budget = 4_000;
-const sweep = 2_000;
+const dailyCap = 1_000;
+const sweep = 1_000;
 const backlog = 100_000;
 const chunk = 10_000;
 const batch = 100;
@@ -342,6 +344,7 @@ function update(run: Run, book: Changes) {
 
   const checked = ({ id }: Live) => sessions.get(id)!.checked;
   const saved = ({ id }: Live) => sessions.get(id)!.updated;
+  const settled = (entry: Live) => checked(entry) - entry.updated >= day;
 
   function daily() {
     for (let room = backlog; room > 0 && !expired(); room -= chunk) if (book.backfill(chunk) < chunk) break;
@@ -351,9 +354,11 @@ function update(run: Run, book: Changes) {
       if (!steps) break;
       room -= steps;
     }
-    const due = live.filter((entry) => now - checked(entry) > day).toSorted((a, b) => checked(a) - checked(b));
+    const due = live
+      .filter((entry) => now - checked(entry) > (settled(entry) ? week : day))
+      .toSorted((a, b) => Number(settled(a)) - Number(settled(b)) || checked(a) - checked(b));
     for (const session of due) {
-      if (room <= 0 || deadline - performance.now() < budget / 2) break;
+      if (room <= 0 || budget - (deadline - performance.now()) >= dailyCap) break;
       const steps = check(session, true);
       if (steps === undefined) return 1;
       room -= steps;
