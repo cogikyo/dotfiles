@@ -121,7 +121,7 @@ export const passive = `type='synthetic' AND delivery='steer' AND wake_on_restar
     WHEN 'park' THEN payload ->> '$.metadata.state' IN ('confirmed','declined','dismissed')
     WHEN 'question' THEN payload ->> '$.metadata.state' IN ('dismissed','closed','reopened')
     WHEN 'workflow' THEN payload ->> '$.metadata.state' IN ('dismissed','delayed','withdrawn','interrupted','recheck','revise')
-    WHEN 'publish' THEN payload ->> '$.metadata.state' = 'rejected'
+    WHEN 'publish' THEN payload ->> '$.metadata.state' IN ('rejected','withdrawn')
       OR (payload ->> '$.metadata.state'='answered' AND json_array_length(payload,'$.metadata.decisions')>0
         AND NOT EXISTS (SELECT 1 FROM json_each(payload,'$.metadata.decisions') WHERE value IS NOT 'hold'))
     ELSE json_type(payload,'$.metadata.jobID') IS NOT NULL AND NOT s.doorbell

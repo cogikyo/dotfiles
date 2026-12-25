@@ -82,7 +82,8 @@ function ruling(source: string | null, text: string) {
       return text
         .replace(/^ {3}Content: .*\n/gm, "")
         .replace(/^(\d+\. \w+ (?:approved|not now|changes requested))\. .*$/gm, "$1 back then.")
-        .replace(/\nAn approval covers.*$/s, "");
+        .replace(/\nAn approval covers.*$/s, "")
+        .replace(/\nApply it, then call publish again.*$/, "");
     default:
       return text;
   }
