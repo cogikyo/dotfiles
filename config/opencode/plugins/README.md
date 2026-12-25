@@ -2922,7 +2922,8 @@ With no plan stored, a repeat of the last stop still works until the session is 
 
 The stop ends the plan as `end: true` does, takes back a waiting revision and closes question cards its agents asked.
 Those agents can't open new cards while the session is stopped.
-The session's own cards stay open.
+The session's own question cards stay open.
+An open Publish card closes with nothing sent, unless it [came back after a restart](#cards-after-a-restart).
 It leaves one line for the agent, which reaches the transcript with Cullyn's next message.
 
 An approved [set](#running-a-set) that is running finishes the item it's on, and the rest is not reached, even if Cullyn frees the session first.
