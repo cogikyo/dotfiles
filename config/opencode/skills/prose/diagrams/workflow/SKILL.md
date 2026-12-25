@@ -53,7 +53,8 @@ After the approval notice, recheck relevant live state if needed and check `work
   - `deploy: [go|ask] <action> <repo path> <environment>`, or `~/dotfiles master (OpenCode plugins)` as the whole target.
   - `post: <one line of JSON>` with the fields a `publish` post takes, or a few plain words when the text isn't written yet.
   - `go` suggests approving it when the plan starts, and `ask` or no word leaves it for a card. Only Cullyn's switch decides.
-  - Posts and sensitive-repo pushes start as Ask me whatever the line says.
+  - Posts, and pushes and deploys for a sensitive repo, start as Ask me whatever the line says.
+    So does a deploy whose repo has no readable `origin`.
   - A force push or a post without its text always asks, so write a post in full when you want it approved with the plan.
   - Name one exact destination. Leave root commands out, since they never qualify.
 

@@ -66,12 +66,20 @@ async function push(text: string, signal: AbortSignal): Promise<Offered> {
   };
 }
 
-function deploy(text: string, step: Step): Offered {
+const foreign = (repo: string, signal: AbortSignal) =>
+  locate({ repo, remote: "origin", branch: "master" }, signal).then(
+    ({ dir, endpoint }) => sensitive(dir, endpoint),
+    () => true,
+  );
+
+async function deploy(text: string, step: Step, signal: AbortSignal): Promise<Offered> {
   const [, word, target] = /^(?:(go|ask) )?(.+)$/u.exec(text)!;
-  if (target !== destination && !/^\S+ ~?\/\S+ \S.*$/u.test(target))
+  const [, repo] = /^\S+ (~?\/\S+) \S.*$/u.exec(target) ?? [];
+  if (target !== destination && !repo)
     throw new Error(`write it as \`deploy: [go|ask] <action> <repo path> <environment>\` or \`${destination}\``);
   wild(target);
-  return { target, body: topic(step.headline), ask: word !== "go" };
+  const ask = word !== "go" || (!!repo && (await foreign(repo, signal)));
+  return { target, body: topic(step.headline), ask };
 }
 
 const posted = Schema.decodeUnknownOption(Schema.fromJsonString(Post), { onExcessProperty: "error" });
@@ -90,7 +98,7 @@ async function post(text: string): Promise<Offered> {
 }
 
 const offered = (step: Step, { kind, text }: Line, signal: AbortSignal) =>
-  kind === "push" ? push(text, signal) : kind === "deploy" ? deploy(text, step) : post(text);
+  kind === "push" ? push(text, signal) : kind === "deploy" ? deploy(text, step, signal) : post(text);
 
 export async function resolve(source: string, signal = AbortSignal.timeout(90_000)): Promise<Entry[]> {
   const { steps } = parse(source);
