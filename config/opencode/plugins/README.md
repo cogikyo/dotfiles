@@ -2701,7 +2701,7 @@ While the card is open, urgent [mail](#mail), background results and automation 
 Other mail waits for the offer to settle.
 A receipt or conflict warning cannot withdraw or accept the offer.
 `wakes` in `workflow/offer.ts` recognizes these notices by the metadata OpenCode gives them: subagent, background shell, Code Mode, image and video results, and automations.
-It also takes an approved [set](#running-a-set)'s notes, by the metadata `publish/set.ts` writes, unless Cullyn asked for changes or held every item.
+It also takes an approved [set](#running-a-set)'s notes, by the metadata `publish/set.ts` writes, but only when Cullyn approved every item.
 Each notice excuses only itself and the turn it causes or joins.
 That turn can use tools, fail, be stopped or compact automatically, and the session can replace or withdraw its plan.
 Anything that arrives during or after that turn is judged as if the notice had never come.

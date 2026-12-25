@@ -116,8 +116,8 @@ const reports = Schema.is(
     Schema.Struct({
       source: Schema.Literal("publish"),
       state: Schema.Literals(["answered", "result"]),
-      items: Schema.Array(Schema.Unknown),
-      decisions: Schema.Array(Schema.Literals(["approved", "hold"])),
+      items: Schema.NonEmptyArray(Schema.Unknown),
+      decisions: Schema.NonEmptyArray(Schema.Literal("approved")),
     }),
   ]),
 );
