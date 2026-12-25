@@ -540,7 +540,9 @@ export default Plugin.define({
           match: ({ sessionID, items }) =>
             Effect.promise(() =>
               serial(sessionID, async () => ({
-                goes: await ships.match(sessionID, await verifiedFlow(sessionID), items),
+                goes: barred(file, await session(sessionID))
+                  ? []
+                  : await ships.match(sessionID, await verifiedFlow(sessionID), items),
               })),
             ),
           taken: ({ sessionID, formID }) =>
@@ -558,6 +560,11 @@ export default Plugin.define({
           spend: ({ sessionID, go, item, by }) =>
             Effect.promise(() =>
               serial(sessionID, async () => {
+                if (barred(file, await session(sessionID)))
+                  return {
+                    refused:
+                      "This session is on hold, so the plan can't approve this. Offer it again for Cullyn to approve.",
+                  };
                 const refused = await ships.spend(sessionID, await verifiedFlow(sessionID), go, item, by);
                 await changed(sessionID);
                 return refused ? { refused } : {};

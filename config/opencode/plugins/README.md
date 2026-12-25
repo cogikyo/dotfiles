@@ -2776,6 +2776,7 @@ The choices live under plugin KV `ship/<root>`, apart from the plan, so an older
 Saving them is what starts the plan: after a crash, the plan starts from them, with the same choices.
 Before `publish` opens a card, it asks `workflow.match` whether an unused Go covers every item in the set.
 If one does, the set starts without a card. Otherwise the user reviews all of it.
+While a [session hold](#parking) applies, no Go counts.
 A Go needs its step ready, and the same kind and target. A post also needs the same preview and text, and a force push never matches.
 `workflow.spend` checks it again and uses it up right before its effect starts.
 A used Go names the set item or the card that used it, so repeating that step after a crash can't use up a second one.
