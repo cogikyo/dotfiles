@@ -4,8 +4,9 @@ import path from "node:path";
 import { Schema } from "effect";
 import { id as runID } from "../question/rpc.ts";
 
-export const state = process.env.XDG_STATE_HOME || path.join(homedir(), ".local/state");
-export const root = path.join(state, "run");
+// Read on each use, because tests set their own state folder after this loads.
+export const state = () => process.env.XDG_STATE_HOME || path.join(homedir(), ".local/state");
+export const root = () => path.join(state(), "run");
 
 export const Phase = Schema.Literals(["offered", "starting", "live", "ended", "lost"]);
 type Phase = typeof Phase.Type;
@@ -17,15 +18,16 @@ const Spec = Schema.fromJsonString(
   Schema.Struct({ session_id: Schema.String, reason: Schema.String, commands: Schema.Array(Schema.String) }),
 );
 
-const read = (id: string, name: string) => readFileSync(path.join(root, id, name), "utf8");
+const read = (id: string, name: string) => readFileSync(path.join(root(), id, name), "utf8");
 
-export const kept = (id: string) => existsSync(path.join(root, id, "state.json"));
+export const kept = (id: string) => existsSync(path.join(root(), id, "state.json"));
 
 /** Folders of runs, each with when it was made. A folder can vanish while this reads. */
 export function runs() {
-  if (!existsSync(root)) return [];
-  return readdirSync(root).flatMap((id) => {
-    const at = runID.test(id) && statSync(path.join(root, id), { throwIfNoEntry: false })?.birthtimeMs;
+  const dir = root();
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).flatMap((id) => {
+    const at = runID.test(id) && statSync(path.join(dir, id), { throwIfNoEntry: false })?.birthtimeMs;
     return at ? [{ id, at }] : [];
   });
 }

@@ -4,7 +4,6 @@ import { createInterface } from "node:readline";
 import { Schema } from "effect";
 import { kept, Phase, root, state } from "./state.ts";
 
-const bin = path.join(state, "cogictl/organs/ganglia.lab/bin/cardrun");
 const patience = 20_000;
 
 export const runIt = "Run it";
@@ -50,6 +49,7 @@ type Spec = {
 };
 
 async function cardrun(args: readonly string[], input = "") {
+  const bin = path.join(state(), "cogictl/organs/ganglia.lab/bin/cardrun");
   const proc = Bun.spawn([bin, ...args], { stdin: new Blob([input]), stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([
     new Response(proc.stdout).text(),
@@ -67,7 +67,7 @@ export async function open(spec: Spec) {
 export const resume = (id: string, now = false) => cardrun(["resume", ...(now ? ["--now"] : []), id]);
 
 async function* lines(id: string, op: string, signal: AbortSignal) {
-  const socket = connect(path.join(root, id, "sock"));
+  const socket = connect(path.join(root(), id, "sock"));
   const stop = () => socket.destroy();
   signal.addEventListener("abort", stop, { once: true });
   try {
