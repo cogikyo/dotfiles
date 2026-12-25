@@ -26,9 +26,12 @@ const schema = `
   CREATE TABLE call_names (kind TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (kind, name)) WITHOUT ROWID;
   CREATE TABLE call_progress (
     seen INTEGER NOT NULL, reached INTEGER NOT NULL, work INTEGER NOT NULL, round INTEGER NOT NULL, resent TEXT
-  );`;
+  );
+  CREATE TABLE call_refresh (finished INTEGER NOT NULL, ms INTEGER);
+  INSERT INTO call_refresh VALUES (0, NULL);`;
 
 type Progress = { seen: number; reached: number; work: number; round: number; resent: string | null };
+export type Refresh = number | "failed";
 type Listed = { id: string; session: string; rev: number; due: number };
 type Turn = { at: Progress; steps?: Listed[]; again?: string[] };
 type Kind = keyof typeof patterns;
@@ -225,37 +228,53 @@ export function record(file: string, steps: string, history: boolean) {
       let at = held.round < round ? { ...held, round, resent: "" } : held;
       let kept = at === held;
       let count = 0;
+      let done = false;
       while (count < limit && performance.now() < deadline) {
         const turn = plan(at);
-        if (!turn) break;
+        if (!turn) {
+          done = true;
+          break;
+        }
         at = turn.at;
         const { steps: listed = [], again = [] } = turn;
         const found = listed.filter(({ due }) => due).flatMap((step) => read(step, at.work === 1) ?? []);
         kept = found.length + again.length > 0;
         if (!kept) continue;
-        if (!save(at, found, again)) return count;
+        if (!save(at, found, again)) return { saved: count, done: false };
         count += found.length + again.length;
         Bun.sleepSync(pause);
       }
-      if (!kept) save(at);
-      return count;
+      const settled = kept || save(at);
+      return { saved: count, done: done && settled };
     });
   } finally {
     table.close();
   }
 }
 
-const Reply = Schema.Union([Schema.Struct({ saved: Schema.Int }), Schema.Struct({ error: Schema.String })]);
+function stamp(steps: string, finished: number, refresh: Refresh) {
+  const table = connect(steps);
+  try {
+    table.query("UPDATE call_refresh SET finished = ?1, ms = ?2").run(finished, refresh === "failed" ? null : refresh);
+  } finally {
+    table.close();
+  }
+}
+
+const Reply = Schema.Union([
+  Schema.Struct({ saved: Schema.Int, done: Schema.Boolean }),
+  Schema.Struct({ error: Schema.String }),
+]);
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Reply));
 
 let running = false;
 let failure: string | undefined;
 
-export async function saveCalls(store: string, signal: AbortSignal, history: boolean, steps = stepsFile) {
+export async function saveCalls(store: string, signal: AbortSignal, refresh: Refresh, steps = stepsFile) {
   if (running || signal.aborted) return;
   running = true;
   try {
-    const args = history ? ["history"] : [];
+    const args = [String(refresh)];
     await readStats(store, signal, { name: "tool calls", url: import.meta.url, timeout: 60_000, steps, args, decode });
     failure = undefined;
   } catch (error) {
@@ -270,8 +289,13 @@ export async function saveCalls(store: string, signal: AbortSignal, history: boo
 
 if (import.meta.main) {
   try {
-    const [, , file, steps, history] = process.argv;
-    process.stdout.write(JSON.stringify({ saved: record(file, steps, history === "history") }));
+    const finished = Date.now();
+    const [, , file, steps, job = ""] = process.argv;
+    if (!file || !steps || !/^(history|failed|\d{1,9})?$/u.test(job))
+      throw new Error("usage: calls.ts <opencode.db> <steps.db> [history | failed | <refresh ms>]");
+    const result = record(file, steps, job === "history");
+    if (job && job !== "history") stamp(steps, finished, job === "failed" ? job : Number(job));
+    process.stdout.write(JSON.stringify(result));
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     process.stdout.write(JSON.stringify({ error: `tool calls not saved: ${reason}` }));

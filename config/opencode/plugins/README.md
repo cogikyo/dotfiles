@@ -1921,11 +1921,28 @@ A call holds its tool, status, times, error type, exit code and sizes, but never
 
 Each `dashboard` refresh starts one run in its own process, after it has answered.
 A run reads the session store without holding `steps.db`, then takes the write lock to save up to 500 steps at a time.
-It stops after about 15,000 steps or 30 seconds, and never runs twice at once.
+It stops after about 15,000 steps or 30 seconds, and the plugin never has two running at once.
 A failure never reaches the Dashboard, and the same one is logged again only after a run has succeeded.
 
-New steps come first in every run.
-After a refresh that succeeded in under 2 seconds, the run uses the time it has left for history, newest changes first:
+The plugin's run saves new steps only.
+Its last write puts the refresh's finish time and length in the one-row `call_refresh` table, where a missing `ms` means the refresh failed.
+
+> [!IMPORTANT] Load history outside OpenCode's server
+>
+> - The plugin never loads history, because hours of extra reading and writing there could slow every session.
+> - Before each run, check `call_refresh` and wait while refreshes are failing or slow.
+
+From `config/opencode/plugins`, this command loads one run of history:
+
+```bash
+bun sessions/calls.ts <opencode.db> <steps.db> history
+```
+
+It prints `{"saved":15000,"done":false}`, or `{"error":"…"}` with exit code 0 when it fails.
+Run it again until `done` is true.
+It can overlap the plugin's run: if one has moved the progress, the other's save is refused and its next run carries on from there.
+
+New steps still come first, then history, newest changes first:
 
 1. It reads the sessions outside `~/LeadPier` and `~/trend`, which fills the list of known names.
 2. Only then does it read any step from those two, new ones included.
@@ -1933,7 +1950,7 @@ After a refresh that succeeded in under 2 seconds, the run uses the time it has 
 Progress is saved with each group, so a run that is killed loses at most the group it was reading.
 One killed while saving can leave a journal behind, and a read-only reader then fails until the next refresh clears it.
 
-To send every saved step again, raise `round` in `calls.ts`; later runs give each one a new change number before they go on with history.
+To send every saved step again, raise `round` in `calls.ts` and run the same command until it's done; it gives each one a new change number before it goes on with history.
 The table is created without raising `version`, so older plugin code still opens the file.
 
 ### Default model

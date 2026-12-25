@@ -12,7 +12,7 @@ import { shipping } from "../publish/set.ts";
 import { alignment } from "./align.ts";
 import { carded, events, proposals } from "./ask.ts";
 import { type Shaped, survey } from "./backlog.ts";
-import { saveCalls } from "./calls.ts";
+import { saveCalls, type Refresh } from "./calls.ts";
 import { hiddenRoot } from "./choices.ts";
 import { measure } from "./context.ts";
 import { readDashboard } from "./dashboard.ts";
@@ -61,7 +61,6 @@ import { admitting, parkWrite, serial } from "./writes.ts";
 
 const cap = 1000;
 const timeout = 30_000;
-const quick = 2_000;
 const offerEvent = Schema.is(Schema.Struct({ type: Schema.Literals(events) }));
 
 const capped = `
@@ -490,11 +489,11 @@ export default Plugin.define({
       dashboard: () => {
         const began = performance.now();
         const reply = readDashboard(store, controller.signal);
-        const follow = (history: boolean) =>
-          setImmediate(() => void saveCalls(store, controller.signal, history).catch(fail));
+        const follow = (refresh: Refresh) =>
+          setImmediate(() => void saveCalls(store, controller.signal, refresh).catch(fail));
         void reply.then(
-          () => follow(performance.now() - began < quick),
-          () => follow(false),
+          () => follow(Math.round(performance.now() - began)),
+          () => follow("failed"),
         );
         return reply;
       },
