@@ -1,5 +1,5 @@
 import type { Plugin } from "@opencode/plugin/tui";
-import { RGBA, TextAttributes } from "@opentui/core";
+import { RGBA, TextAttributes, type BoxRenderable } from "@opentui/core";
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 import { mix } from "../statusline/working.tsx";
 import type { Group, LiveStore } from "./live.ts";
@@ -60,6 +60,7 @@ export function Action(props: {
   tone?: RGBA;
 }) {
   const [over, hover] = createSignal(false);
+  let box: BoxRenderable;
   let down = false;
   const theme = () => props.context.theme;
   const color = () => {
@@ -70,8 +71,12 @@ export function Action(props: {
     return props.tone ?? ink(theme());
   };
   const attrs = () => (!props.disabled && props.primary ? bold : 0);
+  const within = (x: number, y: number) => x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
   return (
     <box
+      ref={(node) => {
+        box = node;
+      }}
       flexDirection="row"
       maxWidth="100%"
       flexShrink={0}
@@ -94,7 +99,7 @@ export function Action(props: {
       }}
       onMouseUp={(e) => {
         e.stopPropagation();
-        const run = down && e.button === 0 && !e.isDragging && !props.disabled;
+        const run = down && e.button === 0 && !e.isDragging && !props.disabled && within(e.x, e.y);
         down = false;
         if (run) props.run();
       }}
