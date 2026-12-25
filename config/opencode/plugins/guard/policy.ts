@@ -1046,6 +1046,13 @@ function pushing({ args }: { args: string[] }): { sub: PushSub; rest: string[] }
   return sub === "push" || sub === "send-pack" ? { sub, rest: args.slice(at + 1) } : undefined;
 }
 
+function relayed(args: string[]) {
+  if (args[0] !== "for-each-repo") return undefined;
+  let at = 1;
+  while (/^--./u.test(args[at] ?? "")) at += /^--c[^=]*$/u.test(args[at]) ? 2 : 1;
+  return args.slice(args[at] === "--" ? at + 1 : at);
+}
+
 function headPush(call: Reading) {
   return call.head ? pushing(call) : undefined;
 }
@@ -1278,9 +1285,12 @@ function readings(launched: Launch[], local: boolean, handoffs: Handoffs = false
         const sub = locate(rest, undefined).at;
         const seen = at === 0 && name === "git" ? args[locate(args, undefined).at] : undefined;
         const runs = !helper || word.includes("/git-core/");
-        const hidden = at === 0 ? rest[sub] !== seen : runs && pushing({ args: rest }) !== undefined && buried(at);
+        const relay = relayed(rest.slice(sub));
+        const deep = at > 0 && runs && pushing({ args: relay ?? rest }) !== undefined && buried(at);
+        const hidden = at === 0 ? rest[sub] !== seen : deep;
         if (!helper) subs.add(at + 1 + sub);
         calls.push({ args: rest, cwd: dir, local, head: at === 0, hidden });
+        if (relay && (at === 0 || deep)) calls.push({ args: relay, cwd: undefined, local, head: false, hidden: true });
       } else if (base === "find") {
         removals.push({ command: ["find", ...words.slice(at + 1)], dir });
       } else if (base === "rm" && !subs.has(at) && !swept(words, at) && !exempt(words, at))

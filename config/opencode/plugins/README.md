@@ -1249,7 +1249,8 @@ In any repo, guard returns a push that sits behind a command it can't read throu
 It also allows the operands of `git` and `gh`, except after subcommands that run them, such as `git submodule foreach` and `git bisect run`.
 For `collab`, only the push checks read the bodies of `watch` and `flock`, and other scripts that every other agent is refused, such as `find -exec sh -c '…{}…'` and `zsh --norcs -c`.
 Where that script's directory is unknown, any push in it is returned.
-These checks don't cover `trap`, `script -c`, `parallel` or scripting runtimes.
+Scripts given to `trap`, `alias`, `script -c`, `su -c`, `parallel` or `tmux` count too, and so do pushes through `git for-each-repo`.
+These checks read only scripts written in the command itself.
 It returns a push to the agent with the fix, without asking, when it cannot tell the local repo (including a glob or `~user` in its path, or a `cd` behind another command), when redirects (including named fds like `{x}>`) or a `git-core` helper path hide it, or with `-c` or `--config-env`; other pushes pass this guard.
 For every agent, it denies more than one `git push` or `git send-pack` per command, and any push that does not name both a remote and a branch or refspec.
 On `push`, `--tags` counts as the refspec, and `--repo` names the remote only when no positional operand follows, as in Git.

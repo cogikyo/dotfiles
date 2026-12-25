@@ -449,7 +449,11 @@ function nested(words: string[], index: number, scope: Scope, covered = new Set<
     if (!scope.handoffs) return [{ command: unseen, dir: scope.dir }];
     return name === "watch" ? watch(words, start, scope) : flock(words, start, scope);
   }
-  if (strings.has(name) || evaluates(name, args)) return [{ command: unseen, dir: scope.dir }];
+  if (strings.has(name) || evaluates(name, args))
+    return [
+      { command: unseen, dir: scope.dir },
+      ...args.flatMap((arg) => unplaced(arg.replace(/^(?:-\w*?c|(?:--)?[\w-]+=)/u, ""), scope)),
+    ];
   if (name !== "find") {
     const shell = invokes(words, start, words.length, covered);
     const known = name === "unshare" || (name === "uv" && words[start] === "run");
