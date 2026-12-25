@@ -42,15 +42,10 @@ const hyprctlInstance = words("-i --instance");
 
 export const runsReason =
   "Cullyn's run cards keep their commands and results in `~/.local/state/run`; agents must not touch it, the runner's sockets or `cardrun`. Use the `run` tool, whose result arrives as a notice";
-const service =
+export const service =
   "agents must not start, stop, signal or edit `cardrun-*`, `ganglia-*` or `turnkey*` units, since they carry Cullyn's approvals; `cogictl` updates them. To read one, use `status`, `show`, `cat`, `is-active` or `list-units` with common options";
 const typing =
   "agents must not type, press keys or run programs on Cullyn's desktop, since that could approve something as him; `hyprctl` and `tmux` may only read, and browser checks go through `verify/browser`";
-
-export const softSurfaces: ReadonlyMap<string, string> = new Map([
-  [service, "it can start, stop or change units that carry your approvals"],
-  [typing, "it can type, press keys or run programs on your desktop, which could approve something as you"],
-]);
 
 export const runsFile = (file: string) => within(file, runs) || runsText.test(file);
 
@@ -99,7 +94,7 @@ function judge(file: string) {
     : undefined;
 }
 
-function real(file: string) {
+export function real(file: string) {
   try {
     return located(file);
   } catch {

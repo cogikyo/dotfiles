@@ -1,6 +1,6 @@
 import { launches, options, type Spec } from "./shell.ts";
 
-const sudo: Spec = {
+export const sudo: Spec = {
   short: "aCcDghpRrTtUu",
   long: [
     "auth-type",

@@ -4,6 +4,7 @@ import path from "node:path";
 import { commitRejection } from "./commit.ts";
 import { relocated } from "./dirs.ts";
 import { posting, postReason, scripted } from "./forge.ts";
+import { legible } from "./legible.ts";
 import { confine, expand, home, located, screen, within } from "./paths.ts";
 import {
   childAgent,
@@ -126,17 +127,14 @@ export async function review(call: Call): Promise<Review> {
       const rejection = await commitRejection(command, repo ?? cwd);
       if (!rejection) continue;
       problems.push(rejection);
-      soft?.set(rejection, "the commit message breaks your format rules");
+      soft.set(rejection, "the commit message breaks your format rules");
       break;
     }
   }
-  const lines = problems.map((problem) => soft?.get(problem));
-  const raise = lines.every((line) => line !== undefined) ? lines : undefined;
+  if (problems.length === 0) return { input: Object.keys(input).length > 0 ? input : undefined, push, merges };
+  const lines = problems.map((problem) => soft.get(problem));
+  const raise = lines.every((line) => line !== undefined) && legible(requested, base) ? lines : undefined;
   if (problems.length === 1) return { problem: problems[0], raise };
-  if (problems.length > 1) {
-    const list = problems.map((problem) => `- ${problem.replaceAll("\n", "\n  ")}`).join("\n");
-    return { problem: `the guard rejected this command for ${problems.length} reasons:\n${list}`, raise };
-  }
-  const changed = Object.keys(input).length > 0 ? input : undefined;
-  return { input: changed, push, merges };
+  const list = problems.map((problem) => `- ${problem.replaceAll("\n", "\n  ")}`).join("\n");
+  return { problem: `the guard rejected this command for ${problems.length} reasons:\n${list}`, raise };
 }

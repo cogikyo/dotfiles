@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { constants } from "node:os";
 import path from "node:path";
 import { profile as agy } from "../agy/cli.ts";
-import { posting, scripted } from "./forge.ts";
+import { posting } from "./forge.ts";
 import { absent, brain, expand, firefox, home, located, temp, tilde, within } from "./paths.ts";
 import {
   argv,
@@ -30,7 +30,7 @@ import {
   unseen,
   wrapped,
 } from "./shell.ts";
-import { runsFile, runsReason, softSurfaces, spelled, surfaces } from "./surfaces.ts";
+import { runsFile, runsReason, service, spelled, surfaces } from "./surfaces.ts";
 
 const unchecked = `the command nests substitutions, arithmetic, or inner shells more than ${maxDepth} levels deep, or contains arithmetic the guard cannot parse, so the guard cannot check every command; flatten it or split it into separate calls`;
 
@@ -286,7 +286,7 @@ const programs: Record<string, Program> = {
 };
 const tools = new Set(["docker", "podman", "nerdctl", "kubectl", "npm", "pnpm", "yarn", "bun", "cargo", "brew"]);
 const verbs = new Set(["exec", "run", "x", "dlx"]);
-const systemd: Spec = {
+export const systemd: Spec = {
   short: "HMCupE",
   long: [
     "host",
@@ -989,7 +989,6 @@ const mergeReason =
 const pullReason =
   "`git pull` merges or rebases as config decides; run `git fetch <remote>`, then rebase onto `<remote>/<branch>`";
 const rebaseReason = "`git rebase -r` (`--rebase-merges`) recreates merge commits; rebase with `--no-rebase-merges`";
-const rebaseLine = "it recreates merge commits, and history stays linear";
 
 export type Landing = { dir?: string; tip: string; publish: boolean };
 
@@ -1301,11 +1300,6 @@ function exempt(words: string[], at: number) {
   );
 }
 
-function offLimits(source: string) {
-  if (/\bgit\b/u.test(source) && /\b(?:push|send-pack)\b/u.test(source)) return true;
-  return /\bopencode(?:-v2)?\s+api\b|\bcardrun\b(?!-)/u.test(source) || scripted(source);
-}
-
 export function inspect(source: string, agent: string | undefined, workdir: string) {
   const owner = owners.has(agent ?? "");
   const launched = launches(source, workdir, {}, !owner);
@@ -1323,15 +1317,14 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
       searches.push(readings(read(source, workdir, {}, "unseen"), trust && !launched.some(strays), "unseen").calls);
   const removals = [...primary.removals, ...respace.removals];
   const found = new Set<string>();
-  const soft = new Map<string, string>();
-  const raise = (reason: string, line?: string) => {
+  const soft = new Map([[rebaseReason, "it recreates merge commits, and history stays linear"]]);
+  const raise = (reason: string, line: string) => {
     found.add(reason);
-    if (line) soft.set(reason, line);
+    soft.set(reason, line);
   };
   if (commands.some((command) => command[0] === "systemd-run" && !collected(command))) {
-    raise(
+    found.add(
       "systemd-run must pass `--collect` (`-G`), since a failed unit otherwise stays loaded and hyprd health reports it; when a test needs the failed unit to stay, pass `-p CollectMode=inactive` instead",
-      "a failed unit would stay loaded, since `--collect` is missing",
     );
   }
   if (
@@ -1339,20 +1332,21 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
       (command) => command[0] === "systemd-run" && units(command).some((unit) => unit.startsWith("cogikyo-")),
     )
   ) {
-    raise(
+    found.add(
       "agent shells may not start `cogikyo-*` systemd units, since those names carry voice-loop rights on cogikyo's bus; Cullyn starts them from his key or terminal instead",
-      "a `cogikyo-*` unit gets voice-loop rights, and only you start those",
     );
   }
   if ([source, ...[...launched, ...spaced].flatMap(({ command }) => command)].some(redeems)) found.add(redeemReason);
   const surfaced = [...launched, ...spaced, ...literalLaunches(spelled(source), workdir, !owner)].map((launch) =>
     Array.from(surfaces(launch)),
   );
-  for (const [reason] of surfaced) if (reason) raise(reason, softSurfaces.get(reason));
+  for (const [reason] of surfaced) if (reason) found.add(reason);
+  if (surfaced.flat().every((reason) => reason === service))
+    soft.set(service, "it can start, stop or change units that carry your approvals");
   const post = posting(source, [...launched, ...spaced]);
   if (post) found.add(post);
   if (commands.some(([name]) => name === "grok"))
-    raise("grok is disabled in the shell; use the `x` tool for X search", "agents search X with their own tool");
+    found.add("grok is disabled in the shell; use the `x` tool for X search");
   const own = [launched, spaced]
     .values()
     .flatMap((run) => run.values().map((launch) => selfMatch(launch, run, source, workdir)))
@@ -1360,7 +1354,7 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   if (own) {
     raise(
       `\`pgrep -f\`/\`pkill -f\` could hang or kill its own command: ${own}; match only the target by bracketing one letter of each alternative (\`pgrep -f '[s]tream.sh'\`), and don't name the target anywhere else in the same command, so start it in a separate call; or use \`ps -C git -o pid,args\` for exact names, \`tail --pid=$pid -f /dev/null\` to wait on a PID, or a background shell call`,
-      "its `-f` pattern may match the command that runs it",
+      "its `-f` pattern can match more than its target, even this command",
     );
   }
   if ([...launched, ...spaced].some(recaches)) {
@@ -1422,7 +1416,7 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   for (const problem of calls.flatMap(dangers)) found.add(problem);
   const merges: Landing[] = [];
   for (const result of calls.map(linear)) {
-    if (typeof result === "string") raise(result, result === rebaseReason ? rebaseLine : undefined);
+    if (typeof result === "string") found.add(result);
     else if (result) merges.push(result);
   }
   const pushes = searches.flat();
@@ -1442,14 +1436,9 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
       `the \`git push\` repo path or argument ${expansions.map((word) => `\`${word}\``).join(", ")} is expanded at run time; write it literally, or through a variable assigned earlier in the command, so the guard can check the push`,
     );
   }
-  const barred =
-    merges.length > 0 ||
-    pushes.some((call) => pushing(call)) ||
-    surfaced.flat().includes(runsReason) ||
-    offLimits(source);
   return {
     problems: [...found],
-    soft: barred ? undefined : soft,
+    soft,
     merges,
     push: found.size > 0 ? undefined : ask,
     commits: calls

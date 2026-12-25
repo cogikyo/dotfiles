@@ -1476,26 +1476,37 @@ If nothing else works, the agent can call `run` again with `insist`, one line of
 That opens a card whose question shows the reason, why guard blocks it and why the agent insists.
 Together they must fit in 500 characters, or the call fails and says how much to cut.
 
-`insist` counts only after a refusal of the same commands, in the same session and folder.
+`insist` counts only after a refusal of the same commands in an earlier message, in the same session and folder.
 Opening the card uses up that refusal, so asking again starts over.
+If permission is denied or the card can't open, the refusal still counts.
 Refusals stay in memory through a plugin reload, and a restart forgets them.
+
+A card offers only what Cullyn can judge by reading it.
+Each refused command must be one simple command in literal words, with no expansion, unquoted glob, pipe, redirect, chain or inner shell.
 
 **Agents can insist on** these rules:
 
-- Starting, stopping or signalling `cardrun-*`, `ganglia-*` and `turnkey*` units.
-- Typing, key presses and programs on the desktop, including `tmux` and `kitty`.
-- `pgrep -f` and `pkill -f` patterns, deletion with `rm` or `find`, and `systemd-run` flags and `cogikyo-*` names.
-- Commit message shape, `git rebase -r`, Go cache settings and `grok`.
+- Starting, stopping, signalling or editing `cardrun-*`, `ganglia-*` and `turnkey*` units with `systemctl`, `pkill` or `killall`.
+- `pgrep -f` and `pkill -f` patterns.
+- Deleting named paths with `rm`, or with `find` when its first word is a path.
+- Commit message shape and `git rebase -r`.
+- `go build`, `clean`, `test` or `vet` with a moved cache, and uncached `go test` runs.
+
+`sudo` or `systemd-run` may come first, as long as none of its own options takes a value.
 
 **Every other refusal is final** and doesn't mention `insist`:
 
-- Credentials, Firefox and `agy` profiles, OpenCode database secrets, and the run cards' files, sockets and `cardrun`.
-- Pushes, posts, `git merge`, `git pull`, usage resets and `opencode api`.
-- Anything guard couldn't read or check, including Git options that run a program.
+- Credentials, Firefox and `agy` profiles, and the run cards' files, sockets and `cardrun`.
+- The OpenCode database, and any path that is, holds or sits inside something in the hide inventory.
+- Desktop typing, key presses and programs, including `hyprctl`, `kitty`, `tmux` and `screen`.
+- Pushes, posts, `git merge`, `git pull`, usage resets, `opencode api` and `grok`.
+- The `systemd-run` rules on `--collect` and `cogikyo-*` names.
+- Options that run a program or read targets or a message from a file, such as `find -exec` and `git commit -F`.
+- `pgrep` and `pkill` with `-v`, which match everything else.
+- Anything guard couldn't read or check.
 
-A list of commands follows its strictest rule, so one final refusal makes the whole call final.
-A command that also pushes, lands commits or names one of those routes in its text is final too.
-In `inspect()`, a rule can be insisted on only when `raise()` gets a line for the card, so a new rule is final until someone writes one.
+One final refusal makes the whole list final.
+A rule is final unless `guard/policy.ts` or `guard/review.ts` gives it a line for the card, and `guard/legible.ts` decides whether the command itself can go on one.
 
 ### Answering a run card
 

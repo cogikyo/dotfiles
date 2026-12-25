@@ -18,7 +18,7 @@ const Input = Schema.Struct({
       description:
         "1 to 8 commands, one line each, run in order and stopped at the first failure. Together at most 1,500 characters; put anything longer in a script.",
     }),
-  reason: Schema.String.check(Schema.isMinLength(1)).annotate({
+  reason: Line(caps.text).annotate({
     description: "One line on the card: what this does and why.",
   }),
   cwd: Schema.optionalKey(Schema.String).annotate({
@@ -30,7 +30,7 @@ const Input = Schema.Struct({
   }),
   insist: Schema.optionalKey(Line(200)).annotate({
     description:
-      "Only after a refusal of these same commands offered it: one line of at most 200 characters on what you tried instead and why nothing else works. Cullyn reads it on the card.",
+      "Only after an earlier message's refusal of these same commands offered it: one line of at most 200 characters on what you tried instead and why nothing else works. Cullyn reads it on the card.",
   }),
 });
 
@@ -71,21 +71,25 @@ async function screened(commands: readonly string[], agent: string, cwd: string)
 }
 
 declare global {
-  var runRefusals: Set<string> | undefined;
+  var runRefusals: Map<string, string> | undefined;
 }
 
-globalThis.runRefusals ??= new Set();
+globalThis.runRefusals ??= new Map();
 const refusals = globalThis.runRefusals;
 
 const offer =
   "Do that instead if it can do the job. Only if nothing else works, call `run` again with the same commands and folder, and say in `insist` what you tried and why nothing else works. That opens a card for Cullyn to decide.";
 
-function settle(blocks: readonly Block[], key: string, insist?: string) {
+function settle(blocks: readonly Block[], key: string, messageID: string, insist?: string) {
   if (!blocks.length) return [];
   const text = blocks.map((block) => block.text).join("\n");
   if (!blocks.every(({ raise }) => raise)) throw new Error(text);
-  if (insist && refusals.delete(key)) return [...new Set(blocks.flatMap(({ raise = [] }) => raise))];
-  refusals.add(key);
+  const refused = refusals.get(key) ?? messageID;
+  if (insist && refused !== messageID) {
+    refusals.delete(key);
+    return [...new Set(blocks.flatMap(({ raise = [] }) => raise))];
+  }
+  refusals.set(key, refused);
   throw new Error(`${text}\n${offer}`);
 }
 
@@ -114,7 +118,8 @@ export const tool = (ctx: Plugin.Context, core: Service, adopt: (id: string) => 
       const cwd = path.resolve(session.location.directory, expand(input.cwd ?? "."));
       const key = JSON.stringify([context.sessionID, cwd, ...input.commands]);
       const raised = yield* Effect.tryPromise({
-        try: async () => settle(await screened(input.commands, context.agent, cwd), key, input.insist),
+        try: async () =>
+          settle(await screened(input.commands, context.agent, cwd), key, context.messageID, input.insist),
         catch: failed,
       });
       const id = mint();
@@ -150,7 +155,7 @@ export const tool = (ctx: Plugin.Context, core: Service, adopt: (id: string) => 
           approval: true,
         };
         yield* Effect.tryPromise({ try: () => core.ask([card], context, { id, start }), catch: failed });
-      }).pipe(Effect.tapError(() => Effect.sync(() => raised.length && refusals.add(key))));
+      }).pipe(Effect.tapError(() => Effect.sync(() => raised.length && refusals.set(key, ""))));
       adopt(id);
       return {
         content: `Asked ${id}. Keep working; his answer and the result arrive as notices.`,
