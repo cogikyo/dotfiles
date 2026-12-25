@@ -4,9 +4,9 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p .",
-    "lint": "oxlint plugins",
-    "fmt": "oxfmt plugins",
-    "check": "tsc -p . && oxlint plugins && oxfmt --check plugins && bun plugins/usage/readonly.ts"
+    "lint": "oxlint plugins evals",
+    "fmt": "oxfmt plugins evals",
+    "check": "tsc -p . && oxlint plugins evals && oxfmt --check plugins evals && bun plugins/usage/readonly.ts"
   },
   "devDependencies": {
     "@opencode/plugin": "2.6.7",

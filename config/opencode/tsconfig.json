@@ -12,6 +12,6 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["plugins/**/*.ts", "plugins/**/*.tsx"],
+  "include": ["plugins/**/*.ts", "plugins/**/*.tsx", "evals/**/*.ts"],
   "exclude": ["node_modules"]
 }
