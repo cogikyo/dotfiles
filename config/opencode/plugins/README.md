@@ -1481,32 +1481,13 @@ Opening the card uses up that refusal, so asking again starts over.
 If permission is denied or the card can't open, the refusal still counts.
 Refusals stay in memory through a plugin reload, and a restart forgets them.
 
-A card offers only what Cullyn can judge by reading it.
-Each refused command must be one simple command in literal words, with no expansion, unquoted glob, pipe, redirect, chain or inner shell.
+Agents can insist on three kinds of command, and every other refusal is final and doesn't mention `insist`:
 
-**Agents can insist on** these rules:
+- `systemctl` starting, stopping, restarting, reloading, killing or resetting `cardrun-*`, `ganglia-*` and `turnkey*` units by name.
+- `pkill` or `pgrep` with `-f` and one pattern, and `pkill` or `killall` on one of those units.
+- `rm` on absolute or `~/` paths that aren't, don't hold and don't sit inside anything hidden from agents.
 
-- Starting, stopping, signalling or editing `cardrun-*`, `ganglia-*` and `turnkey*` units with `systemctl`, `pkill` or `killall`.
-- `pgrep -f` and `pkill -f` patterns.
-- Deleting named paths with `rm`, or with `find` when its first word is a path.
-- Commit message shape and `git rebase -r`.
-- `go build`, `clean`, `test` or `vet` with a moved cache, and uncached `go test` runs.
-
-`sudo` or `systemd-run` may come first, as long as none of its own options takes a value.
-
-**Every other refusal is final** and doesn't mention `insist`:
-
-- Credentials, Firefox and `agy` profiles, and the run cards' files, sockets and `cardrun`.
-- The OpenCode database, and any path that is, holds or sits inside something in the hide inventory.
-- Desktop typing, key presses and programs, including `hyprctl`, `kitty`, `tmux` and `screen`.
-- Pushes, posts, `git merge`, `git pull`, usage resets, `opencode api` and `grok`.
-- The `systemd-run` rules on `--collect` and `cogikyo-*` names.
-- Options that run a program or read targets or a message from a file, such as `find -exec` and `git commit -F`.
-- `pgrep` and `pkill` with `-v`, which match everything else.
-- Anything guard couldn't read or check.
-
-One final refusal makes the whole list final.
-A rule is final unless `guard/policy.ts` or `guard/review.ts` gives it a line for the card, and `guard/legible.ts` decides whether the command itself can go on one.
+The whole command must match a shape in `guard/legible.ts`, with only plain `sudo` in front, and one final refusal makes the whole list final.
 
 ### Answering a run card
 

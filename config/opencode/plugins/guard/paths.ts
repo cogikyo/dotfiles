@@ -170,6 +170,16 @@ export function screen() {
   };
 }
 
+export function exposes(target: string) {
+  let forms: string[];
+  try {
+    forms = [target, located(target)];
+  } catch {
+    return true;
+  }
+  return fence().some((secret) => forms.some((form) => within(form, secret.path) || within(secret.path, form)));
+}
+
 function refusal(target: string, hidden: Secret[]) {
   if (system.some((dir) => within(target, dir))) return `${target} is under /proc, /sys, or /dev`;
   if (hides(hidden, target)) return `${target} is hidden from agents`;

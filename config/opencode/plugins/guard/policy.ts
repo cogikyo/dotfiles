@@ -30,7 +30,7 @@ import {
   unseen,
   wrapped,
 } from "./shell.ts";
-import { runsFile, runsReason, service, spelled, surfaces } from "./surfaces.ts";
+import { runsFile, runsReason, service, spelled, surface } from "./surfaces.ts";
 
 const unchecked = `the command nests substitutions, arithmetic, or inner shells more than ${maxDepth} levels deep, or contains arithmetic the guard cannot parse, so the guard cannot check every command; flatten it or split it into separate calls`;
 
@@ -286,7 +286,7 @@ const programs: Record<string, Program> = {
 };
 const tools = new Set(["docker", "podman", "nerdctl", "kubectl", "npm", "pnpm", "yarn", "bun", "cargo", "brew"]);
 const verbs = new Set(["exec", "run", "x", "dlx"]);
-export const systemd: Spec = {
+const systemd: Spec = {
   short: "HMCupE",
   long: [
     "host",
@@ -1317,7 +1317,7 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
       searches.push(readings(read(source, workdir, {}, "unseen"), trust && !launched.some(strays), "unseen").calls);
   const removals = [...primary.removals, ...respace.removals];
   const found = new Set<string>();
-  const soft = new Map([[rebaseReason, "it recreates merge commits, and history stays linear"]]);
+  const soft = new Map<string, string>();
   const raise = (reason: string, line: string) => {
     found.add(reason);
     soft.set(reason, line);
@@ -1337,12 +1337,11 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
     );
   }
   if ([source, ...[...launched, ...spaced].flatMap(({ command }) => command)].some(redeems)) found.add(redeemReason);
-  const surfaced = [...launched, ...spaced, ...literalLaunches(spelled(source), workdir, !owner)].map((launch) =>
-    Array.from(surfaces(launch)),
-  );
-  for (const [reason] of surfaced) if (reason) found.add(reason);
-  if (surfaced.flat().every((reason) => reason === service))
-    soft.set(service, "it can start, stop or change units that carry your approvals");
+  for (const launch of [...launched, ...spaced, ...literalLaunches(spelled(source), workdir, !owner)]) {
+    const reason = surface(launch);
+    if (reason === service) raise(reason, "it can start, stop or change units that carry your approvals");
+    else if (reason) found.add(reason);
+  }
   const post = posting(source, [...launched, ...spaced]);
   if (post) found.add(post);
   if (commands.some(([name]) => name === "grok"))
@@ -1358,15 +1357,13 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
     );
   }
   if ([...launched, ...spaced].some(recaches)) {
-    raise(
+    found.add(
       "Go's build and module caches are already set and writable, so leave `GOCACHE` and `GOMODCACHE` as they are and don't move them through `XDG_CACHE_HOME`; a per-task cache makes every build start cold",
-      "it moves Go's cache, so builds start cold",
     );
   }
   if ([...launched, ...spaced].some(uncached)) {
-    raise(
+    found.add(
       "`-count` (also through `GOFLAGS`) and `go clean -testcache` turn off Go's test cache, so a `...` pattern reruns every package; drop them to test only what changed, or force one test with `-run <Test>` or one package by naming it without `...`",
-      "it reruns every Go test without the cache",
     );
   }
   if (commands.some(([name, ...args]) => (name === "opencode" || name === "opencode-v2") && args.includes("api"))) {
