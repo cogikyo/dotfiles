@@ -161,8 +161,11 @@ const last = `
 export const latest = (file: string, sessionID: string) =>
   opened(file, (db) => db.query<{ messageID: string; callID: string }, [string]>(last).get(sessionID) ?? undefined);
 
-export function valid(entry: Entry) {
-  if (!current(entry) || (entry.restored && dropped(entry))) return false;
+export const valid = (entry: Entry) => current(entry) && !(entry.restored && dropped(entry)) && called(entry);
+
+export const lasting = (entry: Entry) => !strayed(entry) && called(entry);
+
+function called(entry: Entry) {
   const { sessionID, messageID, id } = entry.context;
   const rows = opened(entry.file, (db) =>
     db
@@ -230,4 +233,5 @@ export function history(file: string, since: number, location?: { directory: str
   });
 }
 
-export const standing = (entry: Entry) => (entry.chat?.admitted && !entry.restored ? current(entry) : valid(entry));
+export const standing = (entry: Entry) =>
+  entry.chat?.admitted ? current(entry) && (!entry.restored || lasting(entry)) : valid(entry);

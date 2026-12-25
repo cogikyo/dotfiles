@@ -21,22 +21,28 @@ type Lost = {
   items?: readonly Item[];
   formID?: string;
   why: string;
+  typed?: boolean;
 };
 
 export const tell = Effect.fn("publish.tell")(function* (run: Run, lost: Lost) {
-  const { sessionID, callID, items, formID, why } = lost;
+  const { sessionID, callID, items, formID, why, typed } = lost;
   const session = yield* find(run, sessionID);
   if (!session || ineligible(session)) return;
-  const said = replies(run.file, lost);
-  if (!said || (said.includes(false) && !said.includes(true)) || mourned(run.file, sessionID, callID)) return;
+  if (!typed) {
+    const said = replies(run.file, lost);
+    if (!said || (said.includes(false) && !said.includes(true)) || mourned(run.file, sessionID, callID)) return;
+  }
   const cards = items?.map((item) => {
     const target = JSON.stringify(item.target);
     return name(item) === item.target ? target : `${name(item)} (${target})`;
   });
+  const start = typed
+    ? 'Cullyn typed "just send it", but'
+    : `The Publish card${cards ? ` for ${cards.join(", ")}` : ""} is gone because`;
   yield* run.ctx.session.synthetic({
     sessionID,
-    description: "Publish card gone",
-    text: `The Publish card${cards ? ` for ${cards.join(", ")}` : ""} is gone because ${why}. Nothing was approved and nothing ran. Check the current state and call publish again only if it is still wanted.`,
+    description: typed ? '"Just send it" approved nothing' : "Publish card gone",
+    text: `${start} ${why}. Nothing was approved and nothing ran. Check the current state and call publish again only if it is still wanted.`,
     metadata: { source: "publish", state: "withdrawn", callID, ...(formID && { formID }) },
     resume: session.outcome !== "interrupted",
   });

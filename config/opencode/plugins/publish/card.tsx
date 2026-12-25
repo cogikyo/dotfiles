@@ -5,7 +5,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untra
 import { chatEditor, restore } from "../question/quote.ts";
 import { Action, bold, ink, Rail, secondary } from "../question/sidebar.tsx";
 import { digest, type Item, offered, send, yes } from "./item.ts";
-import { deployBrief, headers, pushBrief } from "./offer.ts";
+import { cardOnly, deployBrief, headers, pushBrief } from "./offer.ts";
 import { Exact } from "./exact.tsx";
 import { api, type Shipped, type Stage } from "./rpc.ts";
 
@@ -103,11 +103,10 @@ function answers(context: Context, form: Form, items: readonly Item[]) {
         text = await context.ui.dialog.prompt({ title: "Request changes", value: text });
     },
     say: (text: string) =>
-      act(() =>
-        context.client.session.prompt({ sessionID, text, metadata: { post: { form: id, digest: mark } } }).catch(() => {
-          throw new Error("Nothing was sent. Use the card.");
-        }),
-      ),
+      act(() => {
+        const post = items[0].kind === "post" && { metadata: { post: { form: id, digest: mark } } };
+        return context.client.session.prompt({ sessionID, text, ...post });
+      }),
   };
 }
 
@@ -154,15 +153,13 @@ function Offer(props: {
       event?.stopPropagation();
       if (event?.repeated || !seen()) return;
       if (empty) return void reply.hold();
-      if (queued || items.length > 1 || items[0].kind !== "post") {
-        context.ui.toast.show({
-          variant: "warning",
-          message: queued
-            ? "Press Enter to send it now. A queued message approves nothing."
-            : "Chat can only send one post. Use the card.",
-        });
-        return;
-      }
+      const only = items.length === 1 && items[0].kind === "post" ? undefined : items.find(cardOnly);
+      const blocked = queued
+        ? "Press Enter to send it now. A queued message approves nothing."
+        : only
+          ? `${only.id} is a ${cardOnly(only)}, so use the card.`
+          : held().length && "That would approve every item, so use the card.";
+      if (blocked) return context.ui.toast.show({ variant: "warning", message: blocked });
       void reply.say(text).then((sent) => {
         if (sent && !input.isDestroyed && input.plainText === text) restore(input);
       });

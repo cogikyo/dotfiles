@@ -227,7 +227,10 @@ function pair(draft: Draft, notes: readonly Input[], messages: readonly Input[],
       note.call === draft.call &&
       (owner(draft) !== "question" || note.message === null || note.message === draft.message),
   );
-  const own = matched.filter((note) => !landing(note, matched));
+  const own = matched.filter(
+    (note) =>
+      !landing(note, matched) && (note.source !== "publish" || note.state !== "withdrawn" || note === matched.at(-1)),
+  );
   const [note] = own;
   if (!draft.call || repeated || own.length > 1) Object.assign(draft, { state: "unknown", detail: "conflict" });
   else if (note) Object.assign(draft, settlers[owner(draft)](note), { at: note.seq, note: note.seq });

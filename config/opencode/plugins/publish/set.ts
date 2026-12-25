@@ -159,8 +159,9 @@ function summary({ rows }: Ship) {
 
 function body(ship: Ship, next?: Row) {
   const { rows, form, said: message } = ship;
+  const what = rows.length > 1 ? "set" : local(rows[0]) ? "landing" : rows[0].item.kind;
   const by = message
-    ? `Cullyn approved this post by typing "just send it" (${message}).`
+    ? `Cullyn approved this ${what} by typing "just send it" (${message}).`
     : form
       ? `The user answered Publish form ${form}.`
       : "The running plan pre-approved this set.";
@@ -222,7 +223,7 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
   const note = (ship: Ship, { id, item }: Notice) => {
     const { root, form, said: message, since = 0, rows, notices } = ship;
     const { items, ...call } = progress(ship);
-    const answered = form && notices[0].id === id;
+    const answered = (form ?? message) && notices[0].id === id;
     const next = rows.find((row) => row.item.id === item);
     return {
       id,
@@ -343,7 +344,7 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     if (!retire) return ship;
     yield* hooks.retire(
       ship.root,
-      ship.form!,
+      (ship.form ?? ship.said)!,
       ship.rows.map(({ item }) => item),
     );
     yield* save(rest);
@@ -440,7 +441,7 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
   ): Ship => ({
     ...base,
     ...decisions?.flatMap((item) => (item.kind === "changes" ? { request: item.request } : []))[0],
-    ...(base.form && { retire: true }),
+    ...((base.form ?? base.said) && { retire: true }),
     owner: self(),
     at: Date.now(),
     notices: [],

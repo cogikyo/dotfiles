@@ -26,14 +26,18 @@ function detail(run: Run, entry: Entry, info: Form.Info) {
 }
 
 export const close = Effect.fn("publish.close")(function* (run: Run, entry: Entry) {
-  if (!entry.form || entry.sending) return;
+  if (!entry.form) return true;
+  if (entry.sending) return false;
   const state = yield* detail(run, entry, entry.form);
-  if (state?.status === "pending" && here(entry))
+  if (state?.status === "pending" && here(entry)) {
     yield* run.api.cancel({ sessionID: entry.context.sessionID, formID: entry.form.id });
+    return true;
+  }
   if (state?.status === "answered") {
     const decisions = decide(bound(entry, entry.form.id), state.answer);
     if (decisions) yield* run.records.observed(entry, decisions);
   }
+  return false;
 });
 
 const closed = (entry: Entry) =>

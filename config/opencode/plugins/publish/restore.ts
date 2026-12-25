@@ -2,13 +2,27 @@ import { Agent } from "@opencode/schema/agent";
 import type { Session } from "@opencode/schema/session";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
-import { Cause, Deferred, Effect, Schedule } from "effect";
+import { Cause, Deferred, Effect, Option, Schedule } from "effect";
 import { isDeepStrictEqual } from "node:util";
+import { ineligible } from "../done/state.ts";
 import { candidates } from "../guard/release.ts";
 import { sequence } from "../mail/admission.ts";
-import { dropped, latest, mourned, registration } from "./history.ts";
+import { stopped } from "../sessions/hold.ts";
+import { unchanged } from "./check.ts";
+import { dropped, lasting, latest, mourned, registration, strayed } from "./history.ts";
+import { drift } from "./landing.ts";
 import { candidate } from "./offer.ts";
-import { current, type Entry, invalidate, offers, registerOffer, type Run, tryReserveAdmission } from "./pending.ts";
+import {
+  admission,
+  current,
+  type Entry,
+  invalidate,
+  offers,
+  onPublishReleased,
+  registerOffer,
+  type Run,
+  tryReserveAdmission,
+} from "./pending.ts";
 import { finish, start } from "./review.ts";
 import { foreign } from "./owner.ts";
 import { grace, type Saved } from "./saved.ts";
@@ -95,6 +109,8 @@ const revisit = Effect.fn("publish.revisit")(function* (run: Run, sessionID: str
   if (!saved || (saved !== "unreadable" && foreign(saved.owner))) return;
   const session = yield* find(run, sessionID);
   if (!session) return yield* settled(run, sessionID);
+  if (saved !== "unreadable" && saved.until)
+    return saved.until > Date.now() ? undefined : yield* run.saves.remove(sessionID);
   if (!here(run, session.location))
     return yield* run.api.list({ sessionID }).pipe(Effect.ignore, Effect.forkIn(run.scope), Effect.asVoid);
   if (run.closed) return;
@@ -121,6 +137,78 @@ const restore = (run: Run, sessionID: string, tries = 60): Effect.Effect<void> =
         ? Effect.interrupt
         : Effect.logError("publish: could not reopen offer", { sessionID, cause }),
     ),
+  );
+
+type Typed = { sessionID: Session.ID; callID: string; messageID: string; at: number };
+
+const released = ({ sessionID, callID }: Typed) =>
+  Effect.callback<void>((resume) => {
+    const done = () => {
+      if (offers.get(sessionID)?.context.id === callID) return;
+      stop();
+      resume(Effect.void);
+    };
+    const stop = onPublishReleased((id) => id === sessionID && done());
+    done();
+  });
+
+const slot = Effect.fn("publish.slot")(function* (sessionID: string) {
+  while (true) {
+    const free = tryReserveAdmission(sessionID);
+    const busy = admission(sessionID);
+    if (free || !busy) return free;
+    yield* Effect.promise(() => busy);
+  }
+});
+
+const direct = Effect.fn("publish.direct")(function* (run: Run, { sessionID, callID, messageID, at }: Typed) {
+  const session = yield* find(run, sessionID);
+  if (!session || (yield* recorded(run, sessionID, callID))) return;
+  const saved = yield* run.saves.lost(sessionID);
+  if (saved?.callID !== callID) return "that card was already answered, replaced or reloading";
+  if (yield* run.ships.busy(sessionID)) return "another approved set is still running";
+  const entry = revive(run, session, saved);
+  const end = (why: string) => run.saves.remove(sessionID).pipe(Effect.as(why));
+  const stop = stopped(session);
+  if (stop && stop.at > saved.startedAt) return yield* end("he hit Stop after it was offered");
+  if (ineligible(session) || !lasting(entry))
+    return yield* end(strayed(entry) ?? "another tool call followed it, or its session changed");
+  const same = yield* drift(entry).pipe(
+    Effect.flatMap((reason) => (reason ? Effect.succeed(reason === "refs" ? false : undefined) : unchanged(entry))),
+    Effect.timeoutOption("15 seconds"),
+    Effect.map(Option.getOrUndefined),
+  );
+  if (same === undefined) return "its commits couldn't be checked in time";
+  if (!same) return yield* end("its commits or destinations changed");
+  if (entry.local) candidates.set(sessionID, entry.local);
+  const ship = run.ships.create(
+    { root: sessionID, callID, since: at, said: messageID },
+    entry.rows,
+    entry.rows.map(() => ({ kind: "approved" })),
+  );
+  yield* run.ships.save(ship);
+  yield* run.saves.remove(sessionID).pipe(
+    Effect.andThen(run.records.restore(entry, false)),
+    Effect.andThen(run.records.decided(sessionID, callID, kinds(ship))),
+    Effect.catchCause((cause) => Effect.logError("publish: typed answer not listed", { sessionID, cause })),
+  );
+  yield* run.ships.drive(sessionID).pipe(Effect.forkIn(run.scope));
+});
+
+export const take = (run: Run, typed: Typed) =>
+  Effect.gen(function* () {
+    yield* released(typed);
+    const free = yield* slot(typed.sessionID);
+    const why = yield* (free ? direct(run, typed) : Effect.succeed("a newer offer replaced it")).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logError("publish: typed approval failed", { ...typed, cause }).pipe(Effect.as("Publish hit an error")),
+      ),
+      Effect.ensuring(Effect.sync(() => free?.())),
+    );
+    if (why) yield* tell(run, { ...typed, why, typed: true });
+  }).pipe(
+    Effect.catchCause((cause) => Effect.logError("publish: typed approval not reported", { ...typed, cause })),
+    Effect.uninterruptible,
   );
 
 export const recover = Effect.fn("publish.recover")(function* (run: Run) {

@@ -582,19 +582,54 @@ If the reply is lost, it looks for the post, and an unclear result counts as spe
 
 ### Just send it
 
-When the open offer is one post, the message "just send it" approves it, in any case and with an optional final period or exclamation mark.
+The message "just send it" approves every push and deploy in the session's last offer, in any case and with an optional final period or exclamation mark.
+It works whether the card is open, never opened or is already gone, because Cullyn doesn't have to see it.
 It has to be sent now, because a queued message approves nothing.
-The composer adds the form ID and digest the user is looking at as `metadata.post`, and `publish/said.ts` checks both before the message is stored.
-Quotes, attachments, automations and any other text approve nothing.
-If the check fails, the server refuses the message and the card stays.
-It also refuses a message that names a post whose card has closed, so the words never land in the chat.
-The chat reply and the card's buttons settle the same form, so only one of them counts.
-The result note names the message that approved it.
+Attachments, automations, mail and any other text approve nothing.
+
+**Some offers need more than the words:**
+
+- A set with a force push or a post needs its card.
+- One post on its own works only while its card is open.
+  - The composer adds the form ID and digest he is looking at as `metadata.post`, and `publish/said.ts` checks both.
+- A set with items he unticked in the terminal needs its card, because the words would approve those too.
+
+If the open offer can't be approved this way, the message isn't sent, he is told why, and the card stays.
+The server also refuses a message that names a post whose card has closed, so the words never land in the chat.
+
+For a post, the words answer its card.
+For pushes and deploys, they close the card like any other message, and then `take` in `publish/restore.ts` repeats the card's checks and starts the set.
+If he already answered or dismissed the card, that answer stands.
+Nothing runs until the message is stored, and it approves only the offer that was last when he typed it.
+The checks get 15 seconds, and a reload waits for them.
+If a reload hits while the card is still closing, nothing runs and a note says so.
+
+**After a card is gone**, its pushes and deploys stay approvable for an hour, across restarts too.
+That covers a card closed by his own message, by an automatic message or by a failed turn, and one that never opened.
+The server marks the saved offer with `until`, and a later offer replaces it.
+It keeps nothing if he answered or dismissed the card, if the offer changed while the card was open, or if the card couldn't be closed.
+
+If the offer no longer fits when he types the words, nothing runs and a note tells the session why.
+
+**These end the offer:**
+
+- He hit Stop after it, or interrupted the turn that made it.
+- Its commits or destinations changed.
+- Its session moved, or another tool call followed it.
+- A newer offer replaced it before the message was stored.
+
+**These leave it approvable**, so he can type the words again:
+
+- Another approved set is still running.
+- Its commits couldn't be checked in time.
+
+After the hour, or with nothing kept, the words are ordinary chat.
+The result note names the message and says whether it approved a push, deploy, landing, post or set.
 
 ### Cards after a restart
 
 Before a card can open, the server saves the offer in plugin KV `offer2/<sessionID>`.
-It removes that record when the offer ends, and never saves an answer or approval in it.
+It removes that record when the offer ends, unless he can [still approve it](#just-send-it), and never saves an answer or approval in it.
 
 After a restart, crash or `/reload`, an unanswered card comes back once with the same content.
 It gets a new form ID, because Ganglia ignores an ID it has already seen answered.
@@ -619,7 +654,8 @@ A new `publish` call is refused until he answers the card or it closes.
 If the offered work turns out to be wrong, the agent tells him to pick Not now, and why.
 
 If the server stops after he answers but before the set is saved, nothing runs and the card comes back unanswered.
-A "just send it" already in the chat for that card doesn't close it or approve it, so he answers again.
+A "just send it" already in the chat for a post doesn't close its card or approve it, so he answers again.
+For pushes and deploys, it closes the card without approving it, so he types it again.
 Once the set is saved, the card never comes back.
 An answer from Lab to the card the restart removed gets `invalid`, which means OpenCode never took it.
 

@@ -153,6 +153,11 @@ export function pushBrief(target: string, body: string): PushBrief | undefined {
   return typeof parsed === "string" ? undefined : { target, refs: "", ...parsed };
 }
 
+export function cardOnly({ kind, target, body }: Pick<Item, "kind" | "target" | "body">) {
+  if (kind === "post") return "post";
+  return kind === "push" && pushBrief(target, body)?.push.force !== false ? "force push" : undefined;
+}
+
 function revision(body: string) {
   const match = /^master ([a-f0-9]{40})\n([\w][\w./-]*) ([a-f0-9]{40})\n([\s\S]+)$/u.exec(body);
   if (!match) return;

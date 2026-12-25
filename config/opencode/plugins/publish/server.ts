@@ -13,7 +13,7 @@ import { tidy } from "./landing.ts";
 import { interrupted, ledger } from "./ledger.ts";
 import { Call, guidance, type Input, instructions, name } from "./offer.ts";
 import { current, type Entry, invalidate, offers, registerOffer, reply, type Run } from "./pending.ts";
-import { adopt, here, recover } from "./restore.ts";
+import { adopt, here, recover, take } from "./restore.ts";
 import { detach, finish, idle, suspend } from "./review.ts";
 import { api } from "./rpc.ts";
 import { approve, heard } from "./said.ts";
@@ -79,20 +79,31 @@ const watch = (run: Run) =>
           if (event.type === "session.deleted" && shipping(sessionID))
             yield* run.ships.abandon(sessionID).pipe(Effect.forkIn(run.scope));
           const entry = offers.get(sessionID);
+          const messageID = event.type === "session.inbox.enqueued" ? event.data.inboxID : "";
+          const typed = run.typed.get(messageID);
+          if (typed) {
+            run.typed.delete(messageID);
+            yield* take(run, { ...typed, messageID, at: event.created }).pipe(Effect.forkIn(run.scope));
+            if (entry?.context.id === typed.callID && Deferred.isDoneUnsafe(entry.signal)) {
+              entry.chat = { messageID, admitted: true };
+              return;
+            }
+          }
           if (!entry || !run.owned.has(entry)) return;
           if (event.type === "form.replied") return reply(entry, event.data.id, event.created, event.data.answer);
           if (event.type === "form.cancelled") return event.location && reply(entry, event.data.id, event.created);
           if (entry.chat && !entry.sending) {
             if (event.type === "session.inbox.enqueued" && event.data.inboxID === entry.chat.messageID) {
-              entry.answered ??= event.created;
-              return yield* approve(run, entry, entry.chat);
+              yield* approve(run, entry, entry.chat);
+              if (entry.chat.settled) entry.answered ??= event.created;
+              return;
             }
             if (event.type === "session.execution.started" && entry.chat.admitted) return;
           }
           if (!follows(event, entry.sequence)) return;
           if (event.type === "session.execution.succeeded") return yield* idle(run, sessionID);
           if (event.type === "session.execution.interrupted" && event.data.reason === "shutdown") return;
-          if (entry.restored && event.type !== "session.archived" && event.type !== "session.deleted") {
+          if (entry.restored && !typed && event.type !== "session.archived" && event.type !== "session.deleted") {
             const gone = yield* Effect.try(() => dropped(entry)).pipe(
               Effect.catchCause((cause) =>
                 Effect.logError("publish: kept a restored card unchecked", { sessionID, cause }).pipe(Effect.as(false)),
@@ -179,6 +190,7 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
   const allowed = yield* goes(run, sessionID, { local, rows });
   if (allowed) {
     if (local) candidates.set(sessionID, local);
+    yield* run.saves.remove(sessionID);
     yield* run.ships.save(run.ships.create({ root: sessionID, callID, since: Date.now() }, allowed));
     yield* run.ships.drive(sessionID).pipe(Effect.forkIn(run.scope));
     return { content: "The running plan already approved this set, so it has started. Its result will follow." };
@@ -308,6 +320,7 @@ export default Plugin.define({
         records,
         saves: saves(ctx),
         ships: sets,
+        typed: new Map(),
       };
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {

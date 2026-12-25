@@ -1,6 +1,7 @@
 import type { SessionApi } from "@opencode/client/effect/api";
 import type { Plugin } from "@opencode/plugin/effect";
 import type { Form } from "@opencode/schema/form";
+import type { Session } from "@opencode/schema/session";
 import type { Tool } from "@opencode/schema/tool";
 import { Deferred, Effect, type Scope } from "effect";
 import type { Offered } from "./check.ts";
@@ -19,6 +20,7 @@ export type Run = {
   records: ReturnType<typeof ledger>;
   saves: ReturnType<typeof saves>;
   ships: Ships;
+  typed: Map<string, { sessionID: Session.ID; callID: string }>;
   closed?: boolean;
 };
 

@@ -10,6 +10,7 @@ import { Row } from "./set.ts";
 const prefix = "offer2/";
 const namespace = `plugin:${Buffer.from("publish", "utf16le").swap16().toString("hex")}:`;
 export const grace = 2 * 60 * 1000;
+export const lasts = 60 * 60 * 1000;
 
 const ORPHANS = Symbol.for("opencode.publish.orphans");
 const host = globalThis as typeof globalThis & { [ORPHANS]?: Map<string, number> };
@@ -23,13 +24,16 @@ const Saved = Schema.Struct({
   input: Input,
   rows: Schema.Array(Schema.Struct(Struct.omit(Row.fields, ["state", "go"]))),
   owner: Owner,
+  until: Schema.optionalKey(Schema.Int),
 });
 export type Saved = typeof Saved.Type;
 const decode = Schema.decodeUnknownOption(Saved, { onExcessProperty: "error" });
 
 const owner = `
   SELECT owner ->> '$.pid' AS pid, owner ->> '$.started' AS started
-  FROM (SELECT CASE WHEN json_valid(value) THEN value -> '$.owner' END AS owner FROM kv WHERE key = ?)`;
+  FROM (SELECT CASE WHEN json_valid(value) THEN value -> '$.owner' END AS owner,
+    CASE WHEN json_valid(value) THEN value -> '$.until' END AS until FROM kv WHERE key = ?)
+  WHERE until IS NULL`;
 
 export function holding(file: string, sessionID: string) {
   try {
@@ -47,7 +51,7 @@ export function holding(file: string, sessionID: string) {
 }
 
 export function saves({ storage }: Pick<Plugin.Context, "storage">) {
-  const write = (entry: Entry) =>
+  const write = (entry: Entry, until?: number) =>
     Effect.suspend(() => {
       const { context, busy, startedAt, input, rows } = entry;
       const row: Saved = {
@@ -58,6 +62,7 @@ export function saves({ storage }: Pick<Plugin.Context, "storage">) {
         input,
         rows,
         owner: self(),
+        ...(until && { until }),
       };
       return storage.set(prefix + context.sessionID, structuredClone(row));
     }).pipe(Effect.tap(() => Effect.sync(() => orphans.delete(entry.context.sessionID))));
@@ -71,9 +76,14 @@ export function saves({ storage }: Pick<Plugin.Context, "storage">) {
         ),
       );
 
+  const lost = (sessionID: string) =>
+    read(sessionID).pipe(
+      Effect.map((saved) => (saved && saved !== "unreadable" && (saved.until ?? 0) > Date.now() ? saved : undefined)),
+    );
+
   const remove = (sessionID: string) => storage.remove(prefix + sessionID);
 
   const list = () =>
     scan(storage, prefix).pipe(Effect.map((entries) => entries.map(({ key }) => key.slice(prefix.length))));
-  return { write, read, remove, list };
+  return { write, read, lost, remove, list };
 }

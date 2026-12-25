@@ -55,5 +55,5 @@ export const unchanged = Effect.fn("publish.unchanged")(function* (entry: Entry)
     Effect.timeout("1 minute"),
     Effect.option,
   );
-  return Option.isSome(fresh) && isDeepStrictEqual(fresh.value.rows, entry.rows);
+  return Option.getOrUndefined(Option.map(fresh, ({ rows }) => isDeepStrictEqual(rows, entry.rows)));
 });

@@ -1,5 +1,5 @@
 import type { Form } from "@opencode/schema/form";
-import { Cause, Deferred, Effect, Exit } from "effect";
+import { Cause, Deferred, Effect, Exit, Predicate } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { ineligible } from "../done/state.ts";
 import { candidates } from "../guard/release.ts";
@@ -8,8 +8,9 @@ import { unchanged } from "./check.ts";
 import { standing, strayed, valid } from "./history.ts";
 import { drift } from "./landing.ts";
 import { interrupted } from "./ledger.ts";
-import { decide, form } from "./offer.ts";
+import { cardOnly, decide, form } from "./offer.ts";
 import { current, type Entry, invalidate, offers, release, type Run } from "./pending.ts";
+import { lasts } from "./saved.ts";
 import { approved, kinds } from "./set.ts";
 import { tell } from "./tell.ts";
 
@@ -38,10 +39,21 @@ export const finish = Effect.fn("publish.finish")(function* (run: Run, entry: En
   entry.confirmed = false;
   entry.kept ||= run.closed && !entry.delivered;
   const { sessionID } = entry.context;
+  let lost = false;
   const cleanup = Effect.gen(function* () {
     if (entry.delivered) return;
-    yield* close(run, entry).pipe(Effect.ignore);
+    const open = yield* close(run, entry).pipe(
+      Effect.catch((error) => Effect.succeed(Predicate.isTagged(error, "Form.NotFoundError"))),
+    );
     if (entry.kept) return;
+    lost =
+      open &&
+      !!entry.offered &&
+      entry.answered === undefined &&
+      entry.reason !== "cancelled" &&
+      entry.reason !== "refs" &&
+      !entry.rows.some(({ item }) => cardOnly(item));
+    if (lost) yield* run.saves.write(entry, Date.now() + lasts);
     yield* run.records.update(entry, interrupted(entry.reason ?? "unknown"));
     yield* mourn(run, entry);
   }).pipe(
@@ -51,7 +63,7 @@ export const finish = Effect.fn("publish.finish")(function* (run: Run, entry: En
       }),
     ),
     Effect.ensuring(
-      Effect.suspend(() => (entry.kept ? Effect.void : run.saves.remove(sessionID))).pipe(
+      Effect.suspend(() => (entry.kept || lost ? Effect.void : run.saves.remove(sessionID))).pipe(
         Effect.catchCause((cause) => Effect.logError("publish: saved offer not removed", { sessionID, cause })),
       ),
     ),
