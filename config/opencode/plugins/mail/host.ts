@@ -8,7 +8,7 @@ import { sweep } from "./backstop.ts";
 import { Consumer, type Host, register } from "./consumer.ts";
 import { type Receipts, root as endpoint } from "./receipts.ts";
 import type { Load } from "./rpc.ts";
-import { attach, current, located } from "./store.ts";
+import { attach, current, located, opened } from "./store.ts";
 import { assess } from "./verdicts.ts";
 
 export type Guards = Pick<Host, "guard" | "reserve" | "authorize" | "cold" | "clearOfCards"> & {
@@ -40,6 +40,7 @@ function publication(box: Receipts): Pick<Host, "publishing" | "outcome"> {
 const visibility = new Set([
   "form.cancelled",
   "form.replied",
+  "session.inbox.cancelled",
   "session.renamed",
   "session.deleted",
   "session.archived",
@@ -123,6 +124,15 @@ type Observer = {
   reconsider(id: string, eventID?: string, reason?: "synthetic"): void;
 };
 
+const unreceipted = `
+  SELECT 1 FROM session_message WHERE id=? AND type='synthetic'
+    AND data ->> '$.metadata.source'='mail' AND json_type(data,'$.metadata.intake') IS NULL`;
+
+const shows = (box: Receipts, event: Event) =>
+  visibility.has(event.type) ||
+  (event.type === "session.inbox.delivered" &&
+    opened(box.host, (db) => !!db.query(unreceipted).get(event.data.inboxID)));
+
 function receive(box: Receipts, event: Event, observer: Observer) {
   const id = event.data.sessionID;
   if (finished.has(event.type)) settle(box, id, event);
@@ -131,7 +141,7 @@ function receive(box: Receipts, event: Event, observer: Observer) {
     if (wake?.kind === "blocked" && wake.request) observer.received(wake.on);
   }
   if (event.type === "session.revert.committed") box.reverted(id);
-  if (visibility.has(event.type)) observer.changed();
+  if (shows(box, event)) observer.changed();
   observer.reconsider(id, event.id, event.type === "session.synthetic" ? "synthetic" : undefined);
 }
 
@@ -235,6 +245,7 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
   let sweeping = false;
   function tick() {
     for (const [id, entry] of publishing) if (entry.until <= Date.now()) publishing.delete(id);
+    if (!signal.aborted) box.upgrade();
     if (!signal.aborted && box.backlog.size) {
       try {
         if (box.catchUp()) changed();

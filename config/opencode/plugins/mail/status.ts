@@ -12,19 +12,17 @@ function tally(items: readonly Letter[]) {
   return counts;
 }
 
-type Inbox = { db: Database; hidden: ReadonlySet<string> };
-
-function inbox(box: Receipts, { db, hidden }: Inbox, sessionID: string, mode: "snapshot" | "preview") {
-  const old = waiting(db, sessionID).filter((letter) => !hidden.has(letter.mail.from));
-  const items = [...old, ...box.unread(db, sessionID, hidden, mode)].filter(unread);
+function inbox(box: Receipts, db: Database, sessionID: string, mode: "snapshot" | "preview") {
+  const found = [...waiting(db, sessionID), ...box.unread(db, sessionID, mode)].filter(unread);
+  const { hidden } = screen(db, new Set(found.map(({ mail }) => mail.from)));
+  const items = found.filter(({ mail }) => !hidden.has(mail.from));
   if (items.length > caps.unread) throw new Error("mail: unread limit exceeded");
-  if (mode === "preview") verifyInbox(db, sessionID, hidden, items);
+  if (mode === "preview") verifyInbox(db, sessionID, items, (id) => screen(db, [id]).hidden.has(id));
   return items;
 }
 
 function counts(box: Receipts, rootIDs?: readonly string[]) {
   return box.snapshot((db) => {
-    const { roots, hidden } = screen(db);
     const requested = rootIDs ?? [
       ...new Set([
         ...box.db
@@ -39,10 +37,11 @@ function counts(box: Receipts, rootIDs?: readonly string[]) {
           .map((row) => row.id),
       ]),
     ];
+    const { roots } = screen(db, requested);
     return requested
       .filter((id) => roots.has(id))
       .map((sessionID) => {
-        const items = inbox(box, { db, hidden }, sessionID, "snapshot");
+        const items = inbox(box, db, sessionID, "snapshot");
         return { sessionID, unread: items.length, levels: tally(items) };
       });
   });
@@ -58,13 +57,12 @@ export function parked(box: Receipts) {
 export async function preview(box: Receipts, sessionID: string, receipt?: string): Promise<Preview> {
   if (box.db.filename !== ":memory:" && !existsSync(box.db.filename)) throw new Error("mail: inbox unavailable");
   return box.snapshot((db) => {
-    const { roots, hidden } = screen(db);
     if (
-      !roots.has(sessionID) ||
+      !screen(db, [sessionID]).roots.has(sessionID) ||
       db.query("SELECT 1 FROM session_v2 WHERE id=? AND json_type(metadata,'$.automation') IS NOT NULL").get(sessionID)
     )
       return { total: 0, levels: tally([]), letters: [] };
-    const items = inbox(box, { db, hidden }, sessionID, "preview");
+    const items = inbox(box, db, sessionID, "preview");
     const page = items
       .toSorted((a, b) => levels.indexOf(a.mail.level) - levels.indexOf(b.mail.level) || b.mail.sent - a.mail.sent)
       .slice(0, caps.preview);

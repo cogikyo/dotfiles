@@ -52,9 +52,8 @@ const pending = `
   SELECT json_extract(payload, '$.metadata') AS meta, 1 AS parked, NULL AS delivered ${inboxRows}
     AND json_extract(payload, '$.metadata.id') = id AND json_type(payload, '$.metadata.intake') IS NULL`;
 
-const prefix = (type: string) => `
-  SELECT rowid FROM session_message WHERE session_id=?1 AND type='${type}' AND seq<=?3
-  UNION SELECT m.rowid FROM json_each(?5) ids CROSS JOIN session_message m ON m.id=ids.value
+const listed = (type: string) => `
+  SELECT m.rowid FROM json_each(?3) ids CROSS JOIN session_message m ON m.id=ids.value
     WHERE m.session_id=?1 AND m.type='${type}'`;
 
 const received = (messages: string) => `
@@ -115,7 +114,8 @@ const letters = (rows: Row[]): Letter[] =>
       : [];
   });
 
-export type Cutover = { through: number; carried: string; behind?: boolean };
+export type Roster = { through: number; carried: string; behind?: boolean };
+export const unscanned: Roster = { through: -1, carried: "[]" };
 
 const boundary = (order: "ASC" | "DESC") => `
   SELECT m.seq FROM session_message m LEFT JOIN session_part p ON p.message_id=m.id
@@ -123,7 +123,7 @@ const boundary = (order: "ASC" | "DESC") => `
 const tail = (type: string) => `
   SELECT rowid FROM session_message WHERE session_id=?1 AND type='${type}' AND seq>?3 AND seq<=?4`;
 
-export function advance(db: Database, id: string, cursor: Cutover) {
+export function advance(db: Database, id: string, cursor: Roster): Roster | undefined {
   const latest = db
     .query<{ seq: number; writing: number }, [string]>(`SELECT seq,
       type='assistant' AND data ->> '$.time.completed' IS NULL AS writing
@@ -160,41 +160,20 @@ const legacy = (sql: string) => `
     OR meta ->> '$.replyTo' IS NOT NULL OR meta ->> '$.id'=?4
   LIMIT ${historyLimit + 1}`;
 
-export function rollbackReplies(db: Database, id: string, cutover: Cutover | null, ask: string) {
-  if (!cutover || (!cutover.behind && cutover.carried === "[]")) return [];
-  const after = history(id, db, { ...cutover, through: -1 });
-  return after.sent.filter(({ mail }) => mail.replyTo === ask);
-}
-
-export function history(sessionID: string, db: Database, cutover?: Cutover | null, handoff?: string): Ledger {
-  if (cutover?.behind) throw new Error("mail: checking legacy history; retry after the next sweep");
-  const through = cutover?.through ?? Number.MAX_SAFE_INTEGER;
-  const args = [sessionID, source, through, handoff ?? null, cutover?.carried ?? "[]"] as const;
-  const over = db.query(
-    `SELECT 1 FROM session_message WHERE session_id=? AND type=? AND seq<=? LIMIT 1 OFFSET ${transcriptLimit}`,
-  );
-  if (
-    over.get(sessionID, "synthetic", through) ||
-    over.get(sessionID, "assistant", through) ||
-    db
-      .query(`SELECT 1 FROM session_message m CROSS JOIN session_part p ON p.message_id=m.id
-      WHERE m.rowid IN (${prefix("assistant")}) LIMIT 1 OFFSET ${transcriptLimit}`)
-      .get(...args)
-  )
-    throw new Error("mail: legacy transcript exceeds the safe read limit");
+export function history(sessionID: string, db: Database, { carried, behind }: Roster, handoff?: string): Ledger {
+  if (behind) throw new Error("mail: checking legacy history; retry after the next sweep");
+  const args = [sessionID, source, carried, handoff ?? null] as const;
   const inbound = letters(
     bounded(
       db
-        .query<Row, [string, string, number, string | null, string]>(
-          legacy(`SELECT meta, parked, delivered FROM (${received(prefix("synthetic"))}) UNION ALL ${pending}`),
+        .query<Row, [string, string, string, string | null]>(
+          legacy(`SELECT meta, parked, delivered FROM (${received(listed("synthetic"))}) UNION ALL ${pending}`),
         )
         .all(...args),
     ),
   );
   const outbound = letters(
-    bounded(
-      db.query<Row, [string, string, number, string | null, string]>(legacy(sent(prefix("assistant")))).all(...args),
-    ),
+    bounded(db.query<Row, [string, string, string, string | null]>(legacy(sent(listed("assistant")))).all(...args)),
   );
   const ids = [...new Set([...inbound.map(({ mail }) => mail.from), ...outbound.map(({ mail }) => mail.to)])];
   const found = db.query<Session, [string]>(peers).all(JSON.stringify(ids));
@@ -205,7 +184,7 @@ export function history(sessionID: string, db: Database, cutover?: Cutover | nul
 export const waiting = (db: Database, id: string) =>
   letters(bounded(db.query<Row, [string, string]>(`${pending} LIMIT ${historyLimit + 1}`).all(id, source)));
 
-export function verifyInbox(db: Database, id: string, hidden: ReadonlySet<string>, items: Letter[]) {
+export function verifyInbox(db: Database, id: string, items: Letter[], hidden: (sender: string) => boolean) {
   db.query("SELECT id,session_id,type,seq,time_created,data FROM session_message LIMIT 0").get();
   const ids = new Set(items.map(({ mail }) => mail.id));
   if (ids.size !== items.length) throw new Error("mail: duplicate receipt");
@@ -214,7 +193,7 @@ export function verifyInbox(db: Database, id: string, hidden: ReadonlySet<string
       AND payload ->> '$.metadata.intake' IS NOT 'workflow' LIMIT ${historyLimit + 1}`,
   );
   for (const row of bounded(queued.all(id, source))) {
-    if (!hidden.has(row.sender) && !ids.has(row.id)) throw new Error("mail: incomplete inbox");
+    if (!ids.has(row.id) && !hidden(row.sender)) throw new Error("mail: incomplete inbox");
   }
 }
 
@@ -241,7 +220,7 @@ export function ledger(sessionID: string, file: string): Ledger {
   const box = current(file);
   if (box) return box.ledger(sessionID);
   if (existsSync(mailbox(file))) throw new Error("mail: inbox unavailable");
-  return opened(file, (db) => history(sessionID, db));
+  return opened(file, (db) => history(sessionID, db, advance(db, sessionID, unscanned) ?? unscanned));
 }
 
 export const place = (id: string, file: string) =>

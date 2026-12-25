@@ -247,15 +247,7 @@ function claim(box: Receipts, plan: Plan, floor: number, wake?: string) {
       ])
     : box.db.run(
         "UPDATE receipt SET status=?, mode=?, attempt=?, floor=?,claimant=?, started=? WHERE seq=? AND status='pending'",
-        [
-          wake ? "waking" : "step",
-          wake ? "wake" : "step",
-          attempt,
-          floor,
-          wake ? process.pid : null,
-          wake ? started : null,
-          row.seq,
-        ],
+        [wake ? "waking" : "step", wake ? "wake" : "step", attempt, floor, process.pid, started, row.seq],
       );
   if (!result.changes) throw new Error("mail: claim no longer current");
   return message(row, attempt, original);

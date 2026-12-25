@@ -7,10 +7,10 @@ import { parked, proofName, waitName } from "../sessions/park.ts";
 import { retag, tag } from "../sessions/tags.ts";
 import { classify, Input, matchesInput, Notice, type Route, type Routing } from "./letter.ts";
 import { flat, type Ledger, type Letter, leveled, type Mail, plain, read, source, Status } from "./mail.ts";
-import { bounded, exists, history, historyLimit, opened, rollbackReplies } from "./store.ts";
+import { bounded, exists, history, historyLimit, opened } from "./store.ts";
 import { caps, type Load, type Refusal } from "./rpc.ts";
 import { bodyHash, late, observe, reconcile, restore } from "./transcript.ts";
-import { audit, capture, previous, windowed } from "./archive.ts";
+import { audit, roster, windowed } from "./archive.ts";
 import { rest, starts } from "./timing.ts";
 import { woken } from "./verdicts.ts";
 
@@ -40,8 +40,7 @@ const schema = `
   CREATE INDEX IF NOT EXISTS attempts ON receipt(host,attempt) WHERE attempt IS NOT NULL;
   CREATE INDEX IF NOT EXISTS repeats ON receipt(host,repeat) WHERE repeat IS NOT NULL;
   CREATE TABLE IF NOT EXISTS audit(host TEXT NOT NULL,root TEXT NOT NULL,through INTEGER NOT NULL,PRIMARY KEY(host,root));
-  CREATE TABLE IF NOT EXISTS cutover(host TEXT NOT NULL,root TEXT NOT NULL,through INTEGER NOT NULL,carried TEXT NOT NULL,PRIMARY KEY(host,root));
-  CREATE TABLE IF NOT EXISTS trail(host TEXT NOT NULL,root TEXT NOT NULL,through INTEGER NOT NULL,carried TEXT NOT NULL,PRIMARY KEY(host,root));
+  CREATE TABLE IF NOT EXISTS roster(host TEXT NOT NULL,root TEXT NOT NULL,through INTEGER NOT NULL,carried TEXT NOT NULL,PRIMARY KEY(host,root));
   CREATE INDEX IF NOT EXISTS pending_sender ON receipt(host,sender,recipient) WHERE status='pending';
   DROP INDEX IF EXISTS active;
   CREATE INDEX IF NOT EXISTS unsettled ON receipt(host, recipient) WHERE ${unsettled};
@@ -141,12 +140,13 @@ function destination(
   const address = input.to;
   if (roots.has(address)) return address;
   if (!address.startsWith("ses_")) {
-    const found = [...roots].filter(([, row]) => named(row.title) === address);
+    const all = [...screen(db).roots];
+    const found = all.filter(([, row]) => named(row.title) === address);
     if (found.length === 1) return found[0][0];
     const needle = address.toLowerCase();
     const close = found.length
       ? found
-      : [...roots].filter(([, row]) => {
+      : all.filter(([, row]) => {
           const name = named(row.title).toLowerCase();
           return name && (name.includes(needle) || needle.includes(name));
         });
@@ -164,7 +164,7 @@ function destination(
       .get(address);
     if (closed && tag(closed.title)?.state === "closed") {
       const target = root(db, address);
-      const matches = [...roots].filter(([id, row]) => {
+      const matches = [...screen(db).roots].filter(([id, row]) => {
         if (id === from || !named(row.title) || named(row.title) !== named(closed.title)) return false;
         const peer = root(db, id);
         return (
@@ -224,6 +224,7 @@ export class Receipts {
   readonly host: string;
   readonly db: Database;
   received?: (id: string, wake?: boolean) => void;
+  private wal = false;
 
   constructor(host: string, file: string) {
     this.host = realpathSync(host);
@@ -234,6 +235,28 @@ export class Receipts {
     if (!store && file !== ":memory:") closeSync(openSync(file, "a", 0o600));
     this.db = new Database(file, { create: true });
     this.db.exec(schema);
+    this.upgrade();
+  }
+
+  private impatient<T>(run: () => T) {
+    this.db.run("PRAGMA busy_timeout = 0");
+    try {
+      return run();
+    } catch (error) {
+      if (!(error instanceof SQLiteError && error.code?.startsWith("SQLITE_BUSY"))) throw error;
+    } finally {
+      this.db.run(timeout);
+    }
+  }
+
+  upgrade() {
+    if (this.wal) return;
+    const mode = this.impatient(() =>
+      this.db.query<{ journal_mode: string }, []>("PRAGMA journal_mode = WAL").get(),
+    )?.journal_mode;
+    if (mode !== "wal") return;
+    this.db.run("PRAGMA synchronous = NORMAL");
+    this.wal = true;
   }
 
   private transaction<T>(run: (db: Database) => T) {
@@ -271,7 +294,7 @@ export class Receipts {
         .get(id, sessionID);
       if (!owner || owner.name === proofName || owner.name === waitName || messageID !== `msg_${id}_${owner.run}`)
         throw new Error("mail_notice: not an eligible code automation run");
-      if (!screen(db).roots.has(sessionID)) throw new Error("mail_notice: unavailable owner");
+      if (!screen(db, [sessionID]).roots.has(sessionID)) throw new Error("mail_notice: unavailable owner");
       const target = root(db, sessionID);
       if (!located(target)) throw new Error("mail_notice: owner location unavailable");
       const key = JSON.stringify(["notice", id, messageID]);
@@ -280,7 +303,6 @@ export class Receipts {
         .get(this.host, key);
       if (prior) return { receipt: prior.id, duplicate: true };
       this.capacity(db, sessionID, "notice");
-      capture(this, db, sessionID);
       const mail: Mail = {
         subject,
         body,
@@ -360,14 +382,14 @@ export class Receipts {
 
   private save(from: string, key: string, input: typeof Input.Type, request?: Request) {
     const result = this.atomic((db) => {
-      const { roots, hidden } = screen(db);
       const existing = this.db
         .query<Row, [string, string]>("SELECT * FROM receipt WHERE host=? AND origin=?")
         .get(this.host, key);
+      const { roots, hidden } = screen(db, [from, input.to]);
       if (hidden.has(from)) throw new Error("mail: unavailable session");
       if (existing) {
         const row = unpack(existing);
-        if (hidden.has(row.mail.to)) throw new Error("mail: unavailable session");
+        if (screen(db, [row.mail.to]).hidden.has(row.mail.to)) throw new Error("mail: unavailable session");
         return retry(row, input, request);
       }
       if (!roots.has(from))
@@ -399,8 +421,6 @@ export class Receipts {
       if (route.route === "completion" && !this.issued(mail.replyTo!, route.at, route.condition))
         throw new Error("mail: request does not match this Park generation");
       this.capacity(db, to, route.route);
-      capture(this, db, from);
-      capture(this, db, to);
       this.insert({ key, address: input.to, directory: caller.directory }, mail, route);
       return mail;
     });
@@ -500,8 +520,13 @@ export class Receipts {
       AND json_extract(mail,'$.replyTo')=? AND status<>'abandoned' LIMIT 1`)
       .get(this.host, recipient, sender, id);
     const sent = answer && letter(unpack(answer));
-    const replies = sent ? [sent] : rollbackReplies(db, recipient, previous(this, db, recipient, true).cutover, id);
+    const replies = sent ? [sent] : this.answers(db, recipient, id);
     return { received: [incoming], sent: replies, unreachable: [] };
+  }
+
+  private answers(db: Database, id: string, ask: string) {
+    const { found } = roster(this, db, id, true);
+    return history(id, db, found).sent.filter(({ mail }) => mail.replyTo === ask);
   }
 
   wakes(id: string, db?: Database): boolean {
@@ -597,7 +622,7 @@ export class Receipts {
     ).map(unpack);
   }
 
-  unread(db: Database, id: string, hidden: ReadonlySet<string>, mode: "snapshot" | "preview" = "snapshot") {
+  unread(db: Database, id: string, mode: "snapshot" | "preview") {
     const rows = bounded(
       this.db
         .query<
@@ -625,11 +650,9 @@ export class Receipts {
       undefined,
       mode,
     );
-    return rows.flatMap((row) => {
-      if (hidden.has(row.mail.from) || (row.route === "request" && row.status === "pending" && !saved(db, row)))
-        return [];
-      return [letter(row)!];
-    });
+    return rows.flatMap((row) =>
+      row.route === "request" && row.status === "pending" && !saved(db, row) ? [] : [letter(row)!],
+    );
   }
 
   reconcile(db: Database, rows: Receipt[], outcome?: Outcome, mode: "persist" | "snapshot" | "preview" = "persist") {
@@ -703,7 +726,7 @@ export class Receipts {
     let changed = false;
     for (const id of [...this.backlog].slice(0, 4)) {
       this.backlog.delete(id);
-      const advanced = this.atomic((db) => previous(this, db, id, true).changed);
+      const advanced = this.atomic((db) => roster(this, db, id, true).changed);
       if (audit(this, id) || advanced || !this.backlog.has(id)) changed = true;
     }
     return changed;
@@ -712,15 +735,7 @@ export class Receipts {
   ledger(id: string) {
     const { snapshot, changed } = this.snapshot((db) => this.read(db, id, false));
     if (!changed) return snapshot;
-    this.db.run("PRAGMA busy_timeout = 0");
-    try {
-      return this.atomic((db) => this.view(db, id));
-    } catch (error) {
-      if (error instanceof SQLiteError && error.code === "SQLITE_BUSY") return snapshot;
-      throw error;
-    } finally {
-      this.db.run(timeout);
-    }
+    return this.impatient(() => this.atomic((db) => this.view(db, id))) ?? snapshot;
   }
 
   view(db: Database, id: string, handoff?: string): Ledger {
@@ -728,13 +743,13 @@ export class Receipts {
   }
 
   private read(db: Database, id: string, persist: boolean, handoff?: string) {
-    const { hidden, roots } = screen(db);
-    if (hidden.has(id)) throw new Error("mail: unavailable session");
-    const { cutover, changed: advanced } = previous(this, db, id, persist);
-    const old = history(id, db, cutover, handoff);
-    const rows = windowed(this, id, old, handoff)
-      .map(unpack)
-      .filter(({ mail }) => roots.has(mail.to) || exists(db, mail.to));
+    if (screen(db, [id]).hidden.has(id)) throw new Error("mail: unavailable session");
+    const { found: listed, changed: advanced } = roster(this, db, id, persist);
+    const old = history(id, db, listed, handoff);
+    const found = windowed(this, id, old, handoff).map(unpack);
+    const ends = [...old.received, ...old.sent, ...found].flatMap(({ mail }) => [mail.from, mail.to]);
+    const { hidden, roots } = screen(db, new Set(ends));
+    const rows = found.filter(({ mail }) => roots.has(mail.to) || exists(db, mail.to));
     const changed = this.reconcile(
       db,
       rows.filter((row) => row.status !== "pending"),

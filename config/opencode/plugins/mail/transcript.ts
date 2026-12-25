@@ -227,8 +227,14 @@ function alive(pid: number, attempt: string | null, started: string | null) {
   return !!started && started === incarnation(pid);
 }
 
+const gone = ({ claimant, started }: Receipt) => !!claimant && !!started && started !== incarnation(claimant);
+
 function missing(row: Receipt, outcome?: Outcome) {
   if (row.status === "pending" || row.status === "ambiguous") return;
+  if (gone(row)) {
+    row.status = "pending";
+    return;
+  }
   if (row.status === "waking" && row.claimant && alive(row.claimant, row.attempt, row.started)) return;
   if (row.status === "step" && row.attempt) {
     const result = outcome?.(row.mail.to, row.attempt);

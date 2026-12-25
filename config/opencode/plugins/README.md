@@ -136,12 +136,15 @@ Closed `REFUSALS` targets and archived or research targets get no hint.
 The hint routes nothing; the sender checks that session's handoff and retries with its ID.
 
 `Received` and the mail ID confirm storage in the receipt database beside the host database (`.mail.db`).
+A server crash loses nothing, but a power cut can lose, repeat or leave uncertain a letter from the last seconds before it.
 Mail stays unread until the server can match it to a message in the recipient's transcript.
 The text must match exactly, except that `mail/transcript.ts` accepts the header line with or without its older second sentence.
 Delivery proves neither reading nor consent. An ambiguous delivery stays unresolved rather than risking a second wake.
+If the server stops while delivering a letter and the transcript has no copy, the next server marks it unread and delivers it again.
 
 Keep the receipt database across a plugin rollback.
-After reactivation, `mail/archive.ts` uses the `trail` table to track mail sent or received by the old plugin after cutover, including replies to earlier asks.
+`mail/archive.ts` scans each transcript once for letters without receipts, such as those from an older plugin, and later reads only new messages.
+Its `roster` table keeps which messages hold them, never their content, so undo, deletion and `REFUSALS` always apply.
 If a check reports `mail: checking legacy history; retry after the next sweep`, retry the check after the sweep. Large histories can take several sweeps.
 
 The sender picks a `level`, which decides when the letter arrives:
@@ -210,7 +213,8 @@ Incoming rows show the level's glyph and age, in the level's color; an owed ask 
 Sent rows end in the level's glyph while waiting in the target and an open envelope while awaiting an ask's reply.
 `mail/tone.ts` holds each level's color and glyph, which Byline and the session lists share.
 Peer rows open the peer session when clicked.
-`mail/live.ts` refreshes on mail, inbox and session changes, debounced by 300 ms.
+`mail/live.ts` refreshes on mail and session changes, debounced by 300 ms.
+It names no folder in its request, because a session's own folder may be gone.
 
 `mail/rpc.ts` exposes `ledger`, `parked` and `status`, which counts unread mail per session as `unread` and by level in `levels`.
 `mail.preview({ sessionID, receipt? })` returns the same counts as `total` and `levels`, plus up to 50 incoming `letters`, by level and newest first within each.

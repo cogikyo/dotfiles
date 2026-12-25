@@ -35,7 +35,7 @@ function sidebar(context: Context, props: { sessionID: string }) {
   const ledger = live(context, (signal) => {
     const root = data.get(props.sessionID);
     if (!root || root.parentID || tag(root.title)?.flags.includes("refusals")) return;
-    return context.client.rpc(api).ledger({ sessionID: root.id }, { location: root.location, signal });
+    return context.client.rpc(api).ledger({ sessionID: root.id }, { signal });
   });
   const list = createMemo(() => {
     const current = ledger();

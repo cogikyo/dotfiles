@@ -40,7 +40,7 @@ export function control(db: Database, box: Receipts, row: Receipt, open: boolean
 
 export function proven(box: Receipts, park: Park, mail: Mail) {
   return box.atomic((db) => {
-    const { hidden, roots } = screen(db);
+    const { hidden, roots } = screen(db, [mail.to, mail.from]);
     if (!roots.has(mail.to) || hidden.has(mail.from) || mail.automation) return false;
     if (!isDeepStrictEqual(parked(root(db, mail.to).metadata), park)) return false;
     const delivered = box.correspondence(db, mail.to, mail.from, mail.id).received[0];

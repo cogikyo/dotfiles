@@ -1,49 +1,27 @@
 import type { Receipts, Row } from "./receipts.ts";
 import type { Database } from "bun:sqlite";
 import type { Ledger } from "./mail.ts";
-import { advance, bounded, type Cutover, historyLimit, opened, recent } from "./store.ts";
+import { advance, bounded, historyLimit, opened, recent, type Roster, unscanned } from "./store.ts";
 
-export function capture(box: Receipts, db: Database, root: string) {
-  if (box.db.query("SELECT 1 FROM cutover WHERE host=? AND root=?").get(box.host, root)) return;
-  const { through } = db
-    .query<{ through: number }, [string]>(
-      "SELECT coalesce(max(seq),-1) AS through FROM session_message WHERE session_id=?",
-    )
-    .get(root)!;
-  const carried = bounded(
-    db
-      .query<{ id: string }, [string]>(`SELECT id FROM session_inbox WHERE session_id=? AND type='synthetic'
-    AND payload ->> '$.metadata.source'='mail' AND json_type(payload,'$.metadata.intake') IS NULL LIMIT ${historyLimit + 1}`)
-      .all(root),
-  );
-  box.db.run("INSERT INTO cutover(host,root,through,carried) VALUES(?,?,?,?)", [
-    box.host,
-    root,
-    through,
-    JSON.stringify(carried.map((row) => row.id)),
-  ]);
-}
+const slack = 2048;
 
-export function previous(box: Receipts, db: Database, id: string, persist: boolean) {
-  const start = box.db
-    .query<Cutover, [string, string]>("SELECT through,carried FROM cutover WHERE host=? AND root=?")
-    .get(box.host, id);
-  if (!start) return { cutover: null, changed: false };
+export function roster(box: Receipts, db: Database, id: string, persist: boolean) {
   const cursor =
     box.db
-      .query<Cutover, [string, string]>("SELECT through,carried FROM trail WHERE host=? AND root=?")
-      .get(box.host, id) ?? start;
+      .query<Roster, [string, string]>("SELECT through,carried FROM roster WHERE host=? AND root=?")
+      .get(box.host, id) ?? unscanned;
   const next = advance(db, id, cursor);
-  if (next?.behind) box.backlog.add(id);
-  if (next && persist)
-    box.db.run("INSERT OR REPLACE INTO trail(host,root,through,carried) VALUES(?,?,?,?)", [
+  if (!next) return { found: cursor, changed: false };
+  if (next.behind) box.backlog.add(id);
+  const changed = next.behind || next.carried !== cursor.carried || next.through - cursor.through > slack;
+  if (changed && persist)
+    box.db.run("INSERT OR REPLACE INTO roster(host,root,through,carried) VALUES(?,?,?,?)", [
       box.host,
       id,
       next.through,
       next.carried,
     ]);
-  const cutover = { through: start.through, carried: (next ?? cursor).carried, behind: next?.behind };
-  return { cutover, changed: !!next };
+  return { found: next, changed };
 }
 
 const window = `
