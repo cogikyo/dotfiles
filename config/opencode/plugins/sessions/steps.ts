@@ -16,7 +16,7 @@ export const stepsFile = path.join(
   "steps.db",
 );
 
-const version = 3;
+export const version = 3;
 const hour = 3_600_000;
 const day = 24 * hour;
 const week = 7 * day;
@@ -240,7 +240,7 @@ function parse(text: string) {
   };
 }
 
-function connect(file: string) {
+export function connect(file: string) {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   closeSync(openSync(file, "a", 0o600));
   const table = new Database(file, { strict: true });

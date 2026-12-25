@@ -1903,6 +1903,38 @@ Packs hold the rows themselves, so forks, hidden sessions and prices are still w
 > - To roll back, revert the plugin and leave `packs` and its triggers in place.
 > - To remove them, drop all three triggers and the table in one transaction.
 
+#### Tool calls
+
+`sessions/calls.ts` keeps the tool calls of each finished step in the `calls` table, so a reader can copy them with the step.
+A row holds the step's ID, its agent, the calls as JSON, how many there are and how many failed.
+A call holds its tool, status, times, error type, exit code and sizes, but never its arguments, output or error message.
+
+- **No row** means the step's calls haven't been read, such as while it's still running or when it was undone first.
+  - Steps of a hidden session and steps a fork copied aren't read.
+  - Showing a session again gives its steps new change numbers, so they're read then.
+- **Saving a row** gives its step the next [change number](#change-numbers) in the same transaction.
+- **A step** keeps its first 1,000 calls, and a value outside the reader's limits is left out or stored as `other`.
+- **A tool or agent name** is `other` until it has appeared in a completed call from a session outside `~/LeadPier` and `~/trend`.
+  - A session counts as inside if any directory it has ever had is there, or if one is missing or isn't absolute.
+  - A name that becomes known later doesn't change rows already saved.
+
+Each `dashboard` refresh starts one run in its own process, after it has answered.
+A run reads the session store without holding `steps.db`, then takes the write lock to save up to 500 steps at a time.
+It stops after about 15,000 steps or 30 seconds, and never runs twice at once.
+A failure never reaches the Dashboard, and the same one is logged again only after a run has succeeded.
+
+New steps come first in every run.
+After a refresh that succeeded in under 2 seconds, the run uses the time it has left for history, newest changes first:
+
+1. It reads the sessions outside `~/LeadPier` and `~/trend`, which fills the list of known names.
+2. Only then does it read any step from those two, new ones included.
+
+Progress is saved with each group, so a run that is killed loses at most the group it was reading.
+One killed while saving can leave a journal behind, and a read-only reader then fails until the next refresh clears it.
+
+To send every saved step again, raise `round` in `calls.ts`; later runs give each one a new change number before they go on with history.
+The table is created without raising `version`, so older plugin code still opens the file.
+
 ### Default model
 
 Apply on the Dashboard saves one default model for every open top-level Collab session.

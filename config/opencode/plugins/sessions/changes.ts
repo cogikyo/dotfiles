@@ -155,6 +155,8 @@ function writer(table: Database, sessions: Map<string, Seen>) {
       for (const step of steps) number(step);
       return steps.length;
     },
+    resend: (id: string) => number(one.get(id)!),
+    keep: () => void table.query("UPDATE meta SET rev = ?1").run(rev),
     close: (left: number) =>
       void table
         .query(
@@ -163,6 +165,18 @@ function writer(table: Database, sessions: Map<string, Seen>) {
         )
         .run(rev, left),
   };
+}
+
+export function resend(table: Database, steps: string[]) {
+  const owners = table
+    .query<Seen, [string]>(
+      `SELECT * FROM sessions WHERE id IN
+         (SELECT session FROM steps WHERE id IN (SELECT value FROM json_each(?1)))`,
+    )
+    .all(JSON.stringify(steps));
+  const book = writer(table, new Map(owners.map((session) => [session.id, session])));
+  for (const id of steps) book.resend(id);
+  book.keep();
 }
 
 function became(had: Seen | undefined, now: Seen) {

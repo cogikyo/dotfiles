@@ -162,11 +162,12 @@ export async function readStats<A extends object>(
     url: string;
     timeout: number;
     steps?: string;
+    args?: string[];
     decode: (text: string) => Option.Option<A | { error: string }>;
   },
 ) {
   const deadline = AbortSignal.timeout(job.timeout);
-  const proc = Bun.spawn([process.execPath, fileURLToPath(job.url), store, job.steps ?? ""], {
+  const proc = Bun.spawn([process.execPath, fileURLToPath(job.url), store, job.steps ?? "", ...(job.args ?? [])], {
     env: { ...process.env, BUN_BE_BUN: "1" },
     stdout: "pipe",
     stderr: "pipe",

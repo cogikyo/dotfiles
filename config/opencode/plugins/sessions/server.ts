@@ -12,6 +12,7 @@ import { shipping } from "../publish/set.ts";
 import { alignment } from "./align.ts";
 import { carded, events, proposals } from "./ask.ts";
 import { type Shaped, survey } from "./backlog.ts";
+import { saveCalls } from "./calls.ts";
 import { hiddenRoot } from "./choices.ts";
 import { measure } from "./context.ts";
 import { readDashboard } from "./dashboard.ts";
@@ -60,6 +61,7 @@ import { admitting, parkWrite, serial } from "./writes.ts";
 
 const cap = 1000;
 const timeout = 30_000;
+const quick = 2_000;
 const offerEvent = Schema.is(Schema.Struct({ type: Schema.Literals(events) }));
 
 const capped = `
@@ -485,7 +487,17 @@ export default Plugin.define({
           fail(error);
           return context.error("unavailable", "sessions: reach unavailable", {});
         }),
-      dashboard: () => readDashboard(store, controller.signal),
+      dashboard: () => {
+        const began = performance.now();
+        const reply = readDashboard(store, controller.signal);
+        const follow = (history: boolean) =>
+          setImmediate(() => void saveCalls(store, controller.signal, history).catch(fail));
+        void reply.then(
+          () => follow(performance.now() - began < quick),
+          () => follow(false),
+        );
+        return reply;
+      },
       park: requests(ctx, store, asks),
       unpark: unparks.request,
       setTitle: rename(ctx, store),
