@@ -105,47 +105,51 @@ const ranked = (tallies: Map<string, Tally>) =>
     .slice(0, busiest)
     .toSorted((a, b) => order(a.provider_id, b.provider_id));
 
-export const providerStats = (file: string, steps: string, now = Date.now()): ProviderStats =>
-  current(file, steps, now, (source, table, sessions) => {
-    const observed_at = new Date(now).toISOString();
-    const hourly = Array.from({ length: 24 }, empty);
-    const first = Math.floor(now / hour) - hourly.length + 1;
-    const spans = windows.map(({ label, hours }) => ({
+export function providerStats(file: string, steps: string, now = Date.now()): ProviderStats {
+  const observed_at = new Date(now).toISOString();
+  const hourly = Array.from({ length: 24 }, empty);
+  const first = Math.floor(now / hour) - hourly.length + 1;
+  const spans = windows.map(({ label, hours }) => ({
+    label,
+    hours,
+    from: now - hours * hour,
+    totals: newTally(),
+    tallies: new Map<string, Tally>(),
+  }));
+  const from = Math.min(...spans.map((span) => span.from));
+  const { sessions, estimate, rows } = current(file, steps, now, (source, table, list, deadline) => ({
+    sessions: list,
+    estimate: pricing(source, observed_at.slice(0, 10)),
+    rows: started(table, { from, to: now + 1, now, deadline }),
+  }));
+  const { known, roots } = inventory(sessions);
+  for (const row of rows) {
+    let session: Session | undefined;
+    if (row.source === "opencode") {
+      session = known.get(row.session);
+      if (!session || (session.fork !== null && row.created < session.created)) continue;
+    }
+    const step = priced(row, estimate);
+    const slot = hourly[Math.floor(row.created / hour) - first];
+    if (slot) add(slot, step);
+    for (const span of spans) {
+      if (row.created < span.from) continue;
+      record(span.totals, step, session);
+      record(span.tallies.getOrInsertComputed(step.provider, newTally), step, session);
+    }
+  }
+  return {
+    observed_at,
+    roots,
+    hourly: hourly.map(bucket),
+    windows: spans.map(({ label, hours, totals, tallies }) => ({
       label,
       hours,
-      from: now - hours * hour,
-      totals: newTally(),
-      tallies: new Map<string, Tally>(),
-    }));
-    const { known, roots } = inventory(sessions);
-    const estimate = pricing(source, observed_at.slice(0, 10));
-    for (const row of started(table, Math.min(...spans.map((span) => span.from)), now + 1)) {
-      let session: Session | undefined;
-      if (row.source === "opencode") {
-        session = known.get(row.session);
-        if (!session || (session.fork !== null && row.created < session.created)) continue;
-      }
-      const step = priced(row, estimate);
-      const slot = hourly[Math.floor(row.created / hour) - first];
-      if (slot) add(slot, step);
-      for (const span of spans) {
-        if (row.created < span.from) continue;
-        record(span.totals, step, session);
-        record(span.tallies.getOrInsertComputed(step.provider, newTally), step, session);
-      }
-    }
-    return {
-      observed_at,
-      roots,
-      hourly: hourly.map(bucket),
-      windows: spans.map(({ label, hours, totals, tallies }) => ({
-        label,
-        hours,
-        totals: shape(totals),
-        providers: ranked(tallies),
-      })),
-    };
-  });
+      totals: shape(totals),
+      providers: ranked(tallies),
+    })),
+  };
+}
 
 const Reply = Schema.Union([ProviderStats, Schema.Struct({ error: Schema.String })]);
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Reply));

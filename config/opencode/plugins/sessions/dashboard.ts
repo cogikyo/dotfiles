@@ -165,34 +165,46 @@ function fit(output: Dashboard): Dashboard {
   return { ...output, windows: windows.map(({ models: _, ...w }) => w) };
 }
 
-export const dashboard = (file: string, steps: string, now = Date.now()): Dashboard =>
-  current(file, steps, now, (source, table, sessions) => {
-    const observed_at = new Date(now).toISOString();
-    const spans = periods.map((period) => span(period, now));
-    const from = Math.min(...spans.map((s) => s.from));
-    const { known } = inventory(sessions);
-    const estimate = pricing(source, observed_at.slice(0, 10));
-    const until = new Map<string, number>();
-    for (const row of overlapping(table, from, now)) {
-      const { session: id, created } = row;
-      if (row.source === "grok") {
-        const step = priced(row, estimate);
-        const key = modelKey(step);
-        for (const s of spans) recordUsage(s, step, key);
-        continue;
-      }
-      const session = known.get(id);
-      if (!session || (session.fork !== null && created < session.created)) continue;
-      if (created < from && Math.min(session.updated, row.updated) < from) continue;
-      const step = (row.coverage === "recovered" ? recover : priced)(row, estimate);
-      const end = session.parent === null ? stop(step, now) : undefined;
-      const start = Math.max(created, until.get(id) ?? created);
-      if (end !== undefined && end > start) until.set(id, end);
-      const interval = { start, end, key: modelKey(step) };
-      for (const s of spans) record(s, step, session, interval);
+function collect(
+  spans: Span[],
+  rows: Iterable<Row>,
+  known: Map<string, Session>,
+  context: { estimate: ReturnType<typeof pricing>; from: number; now: number },
+) {
+  const { estimate, from, now } = context;
+  const until = new Map<string, number>();
+  for (const row of rows) {
+    const { session: id, created } = row;
+    if (row.source === "grok") {
+      const step = priced(row, estimate);
+      const key = modelKey(step);
+      for (const s of spans) recordUsage(s, step, key);
+      continue;
     }
-    return fit({ observed_at, windows: spans.map(finish) });
-  });
+    const session = known.get(id);
+    if (!session || (session.fork !== null && created < session.created)) continue;
+    if (created < from && Math.min(session.updated, row.updated) < from) continue;
+    const step = (row.coverage === "recovered" ? recover : priced)(row, estimate);
+    const end = session.parent === null ? stop(step, now) : undefined;
+    const start = Math.max(created, until.get(id) ?? created);
+    if (end !== undefined && end > start) until.set(id, end);
+    const interval = { start, end, key: modelKey(step) };
+    for (const s of spans) record(s, step, session, interval);
+  }
+}
+
+export function dashboard(file: string, steps: string, now = Date.now()): Dashboard {
+  const observed_at = new Date(now).toISOString();
+  const spans = periods.map((period) => span(period, now));
+  const from = Math.min(...spans.map((s) => s.from));
+  const { sessions, estimate, rows } = current(file, steps, now, (source, table, list, deadline) => ({
+    sessions: list,
+    estimate: pricing(source, observed_at.slice(0, 10)),
+    rows: overlapping(table, { from, to: now, deadline }),
+  }));
+  collect(spans, rows, inventory(sessions).known, { estimate, from, now });
+  return fit({ observed_at, windows: spans.map(finish) });
+}
 
 const Reply = Schema.Union([Dashboard, Schema.Struct({ error: Schema.String })]);
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Reply));

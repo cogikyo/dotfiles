@@ -6,6 +6,7 @@ import path from "node:path";
 import { opened } from "../mail/store.ts";
 import { changes, columns, unfinished, type Changes, type Live } from "./changes.ts";
 import { syncGrok } from "./grok.ts";
+import { load, watch, type Range } from "./packs.ts";
 import { below, conceal } from "./query.ts";
 import { ProviderID, type Tokens } from "./rpc.ts";
 
@@ -385,7 +386,7 @@ function update(run: Run, book: Changes) {
   return daily();
 }
 
-type Read<T> = (source: Database, table: Database, sessions: Session[]) => T;
+type Read<T> = (source: Database, table: Database, sessions: Session[], deadline: number) => T;
 
 export function current<T>(file: string, steps: string, now: number, read: Read<T>): T {
   const deadline = performance.now() + budget;
@@ -396,6 +397,7 @@ export function current<T>(file: string, steps: string, now: number, read: Read<
       try {
         const live = source.query<Listing, []>(links).all();
         upgrade(source, table, live);
+        watch(table);
         const book = changes(table, live);
         syncGrok(table, book);
         const left = update({ source, table, live, now, deadline }, book);
@@ -404,7 +406,7 @@ export function current<T>(file: string, steps: string, now: number, read: Read<
         const sessions = live.map((session) =>
           Object.assign(session, { hidden: book.sessions.get(session.id)!.hidden === 1 }),
         );
-        return { value: read(source, table, sessions) };
+        return { value: read(source, table, sessions, deadline) };
       } finally {
         source.run("ROLLBACK");
       }
@@ -419,20 +421,18 @@ export function current<T>(file: string, steps: string, now: number, read: Read<
   }
 }
 
-export const started = (table: Database, from: number, to: number) =>
-  table
-    .query<Row, [number, number]>(
-      `SELECT ${columns.join()} FROM steps
-       WHERE created >= ?1 AND created < ?2 AND removed IS NULL ORDER BY created, position`,
-    )
-    .iterate(from, to);
+export const started = (table: Database, range: Range) => load(table, range);
 
-export function* overlapping(table: Database, from: number, to: number) {
-  yield* table
+export function overlapping(table: Database, { from, to, deadline }: Omit<Range, "now">) {
+  const open = table
     .query<Row, [number, number]>(
       `SELECT ${columns.join()} FROM steps INDEXED BY steps_open
        WHERE completed > ?1 AND ${late} AND created < ?2 AND removed IS NULL ORDER BY created, position`,
     )
-    .iterate(from, from - hour);
-  yield* started(table, from - hour, to);
+    .all(from, from - hour);
+  const rest = started(table, { from: from - hour, to, now: to, deadline });
+  return (function* () {
+    yield* open;
+    yield* rest;
+  })();
 }

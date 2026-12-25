@@ -1693,6 +1693,26 @@ The next run would then give out numbers that a reader has already copied.
 >   - Limit that update to `source = 'opencode'`, because nothing parses Grok rows again.
 > - The plugin refuses newer versions without changing the file.
 
+#### Hour packs
+
+`sessions/packs.ts` saves a finished hour's rows as compressed columns in `packs (hour, data)` the first time a read needs them.
+A pack is deleted once its hour is more than 31 days old.
+The current hour is always read straight from `steps`.
+Packs hold the rows themselves, so forks, hidden sessions and prices are still worked out at read time, and packs never touch `rev`.
+
+- **Triggers** (`packs_insert`, `packs_update`, `packs_delete`) drop an hour's pack when a row is added, replaced, removed or changed in `position`, `removed` or any packed column.
+  - A change to `rev` alone leaves packs in place.
+- **Layout checks** compare `sqlite_schema` against the expected table and trigger text, which carries the watched columns and format number.
+  - If any of the four objects is missing or differs, the run drops all three triggers and `packs` and recreates them in its transaction.
+- **Deadline fallback** starts no new pack past the 4-second budget and reads remaining hours straight from `steps` inside the transaction.
+- **Reads** finish before the transaction commits, and totals are added up after both databases close.
+
+> [!CAUTION] Never drop `packs` while its triggers remain
+>
+> - Every write to `steps` then fails, which stops the record.
+> - To roll back, revert the plugin and leave `packs` and its triggers in place.
+> - To remove them, drop all three triggers and the table in one transaction.
+
 ### Default model
 
 Apply on the Dashboard saves one default model for every open top-level Collab session.
