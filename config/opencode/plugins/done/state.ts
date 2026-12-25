@@ -3,8 +3,11 @@ import type { Session } from "@opencode/schema/session";
 import type { Tool } from "@opencode/schema/tool";
 import { Schema } from "effect";
 import { isDeepStrictEqual } from "node:util";
-import { opened } from "../mail/store.ts";
+import { WAKE } from "../compact/nudge.ts";
+import { above, chain } from "../focus/links.ts";
+import { current as receipts, opened } from "../mail/store.ts";
 import { running } from "../run/state.ts";
+import { humanInput } from "../sessions/hold.ts";
 import { activity, content } from "../sessions/query.ts";
 import { tag } from "../sessions/tags.ts";
 import { choice, form, Input } from "./offer.ts";
@@ -74,13 +77,6 @@ const latest = `
         OR json_type(data, '$.metadata.instruction.paths') IS NOT 'array')))
   ORDER BY seq DESC LIMIT 1`;
 
-const Cleanup = Schema.Struct({
-  source: Schema.Literal("done"),
-  state: Schema.Literal("cleanup"),
-  formID: Form.ID,
-  callID: Schema.NonEmptyString,
-});
-
 export function cleanupNote(file: string, { sessionID, messageID }: Tool.Context) {
   const row = opened(file, (db) =>
     db
@@ -89,7 +85,77 @@ export function cleanupNote(file: string, { sessionID, messageID }: Tool.Context
   );
   if (row?.type !== "synthetic" || !row.metadata) return;
   const note: unknown = JSON.parse(row.metadata);
-  if (Schema.is(Cleanup)(note)) return { ...note, seq: row.seq };
+  if (Schema.is(Followup)(note) && note.state === "cleanup") return { ...note, seq: row.seq };
+}
+
+const inputs = `
+  SELECT id, seq, type, data -> '$.metadata' AS metadata, data ->> '$.text' AS text,
+    (${humanInput("data", "lab")}) AS human,
+    coalesce((SELECT p.type FROM session_message p WHERE p.session_id = ?1 AND p.seq < m.seq
+      AND p.type IN ('idle','assistant','user','synthetic') ORDER BY p.seq DESC LIMIT 1), 'idle') = 'idle' AS wake
+  FROM session_message m
+  WHERE session_id = ?1 AND seq < (SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2)
+    AND (type = 'user' OR (type = 'synthetic' AND data ->> '$.metadata.notice' IS NOT 'restart'
+      AND coalesce(data ->> '$.metadata.source','') NOT IN ('subagent','shell','lanes','revive')
+      AND NOT (data ->> '$.metadata.source' IS 'question' AND data ->> '$.metadata.state' IS 'check')
+      AND json_type(data, '$.metadata.instruction.paths') IS NOT 'array' AND data ->> '$.text' IS NOT ?3))
+  ORDER BY seq DESC`;
+
+type Source = {
+  id: string;
+  seq: number;
+  type: string;
+  metadata: string | null;
+  text: string | null;
+  human: number;
+  wake: number;
+};
+
+const command = "Treat `/done` as a user request under **Finishing** in `COLLAB.md`.";
+const lab =
+  "Load the `done` skill and follow it.\n\nFocus: Use the `done` tool to offer the Finished choices. Do not close or tag this session without my explicit choice.";
+
+const Followup = Schema.Struct({
+  source: Schema.Literal("done"),
+  state: Schema.Literals(["cleanup", "recheck"]),
+  formID: Form.ID,
+  callID: Schema.NonEmptyString,
+});
+
+export function source(file: string, { sessionID, messageID }: Tool.Context) {
+  return opened(file, (db) => {
+    const letters: { id: string; message: string }[] = [];
+    for (const row of db.query<Source, [string, string, string]>(inputs).iterate(sessionID, messageID, WAKE)) {
+      const meta = row.type === "synthetic" && row.metadata ? JSON.parse(row.metadata) : undefined;
+      const human =
+        !!row.human || (meta?.source === "question" && meta.state === "answered" && (meta.by ?? "user") === "user");
+      if (meta?.source === "mail" && typeof meta.id === "string") letters.push({ id: meta.id, message: row.id });
+      if (!human && !row.wake && meta?.source !== "done") continue;
+      const direct = !!row.human && (row.text === "/done" || row.text?.startsWith(`${command}\n`) || row.text === lab);
+      const note = Schema.is(Followup)(meta) ? { ...meta, seq: row.seq } : undefined;
+      return { seq: row.seq, human, direct, note, letters };
+    }
+    return { seq: -1, human: false, direct: false, note: undefined, letters };
+  });
+}
+
+export function overseer(file: string, sessionID: string, letter: { id: string; message: string }) {
+  const receipt = receipts(file)?.find(letter.id);
+  if (receipt?.status !== "delivered" || receipt.hostID !== letter.message) return;
+  const { mail } = receipt;
+  if (mail.automation || mail.to !== sessionID || !/\bdone\b/iu.test(mail.body.split("\n")[0])) return;
+  const links = above(file, [sessionID]);
+  if (chain(sessionID, links).includes(mail.from) && !links.get(mail.from)?.hidden) return mail.from;
+}
+
+const checked = `
+  SELECT 1 FROM session_message m CROSS JOIN session_part p ON p.message_id = m.id
+  WHERE m.session_id = ?1 AND p.session_id = ?1 AND p.type = 'tool' AND m.type = 'assistant' AND m.seq > ?3
+    AND m.seq < (SELECT seq FROM session_message WHERE id = ?2 AND session_id = ?1)
+    AND p.data ->> '$.name' = 'done' AND p.data ->> '$.state.status' = 'completed' LIMIT 1`;
+
+export function first(file: string, { sessionID, messageID }: Tool.Context, since: number) {
+  return opened(file, (db) => !db.query(checked).get(sessionID, messageID, since));
 }
 
 const original = `
@@ -103,13 +169,13 @@ const original = `
 export function confirmed(
   file: string,
   sessionID: string,
-  note: typeof Cleanup.Type & { seq: number },
+  note: typeof Followup.Type & { seq: number },
   detail: Form.Detail,
 ) {
   const { state, ...info } = detail;
   const tool = info.metadata?.tool;
   if (!Schema.is(Schema.Struct({ messageID: Schema.NonEmptyString }))(tool)) return;
-  if (state.status !== "answered" || choice(state.answer) !== "cleanup") return;
+  if (state.status !== "answered" || choice(state.answer) !== note.state) return;
   const row = opened(file, (db) =>
     db
       .query<{ input: string }, [string, number, string, string]>(original)

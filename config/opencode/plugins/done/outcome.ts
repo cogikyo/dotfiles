@@ -16,6 +16,7 @@ type Cause = (typeof causes)[number];
 export const Stored = Schema.Struct({
   formID: Schema.String,
   state: Schema.Literals(["keep", "withdrawn"]),
+  wrong: Schema.optionalKey(Schema.Boolean),
   cause: Schema.optional(Schema.Literals(causes)),
   at: Schema.Finite,
 });
@@ -63,6 +64,17 @@ export function recorded(channel: string, ref: Ref) {
   return reader(ref);
 }
 
+export const premature = Effect.fn("done.premature")(function* (ctx: Plugin.Context, sessionID: string) {
+  let last: Stored | undefined;
+  let after: string | undefined;
+  do {
+    const page = yield* ctx.storage.scan({ prefix: `outcome/${sessionID}/`, after, limit: 1000 });
+    for (const { value } of page.entries) if (Schema.is(Stored)(value) && (!last || value.at > last.at)) last = value;
+    after = page.next;
+  } while (after);
+  return last?.wrong === true;
+});
+
 export const readback = (api: Forms, info: Form.Info) =>
   api
     .get({ sessionID: info.sessionID, formID: info.id })
@@ -77,10 +89,12 @@ const unconfirmed = Effect.catchCause((cause) => Effect.logWarning("done: offer 
 
 export function keep(offer: Offer, answer: Form.Answer | undefined) {
   if (!kept(answer)) return Effect.void;
+  const field = offer.info.fields[0];
+  const wrong = field.type !== "string" || field.default !== "keep";
   return readback(offer.api, offer.info).pipe(
     Effect.flatMap(({ state, ...stored }) =>
       state.status === "answered" && kept(state.answer) && isDeepStrictEqual(offer.info, stored)
-        ? remember(offer, { state: "keep" })
+        ? remember(offer, { state: "keep", wrong })
         : Effect.void,
     ),
     unconfirmed,

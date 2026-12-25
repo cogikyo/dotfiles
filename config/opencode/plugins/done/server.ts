@@ -1,16 +1,18 @@
 import type { SessionApi } from "@opencode/client/effect/api";
 import { Plugin } from "@opencode/plugin/effect";
 import type { Form } from "@opencode/schema/form";
+import { Session } from "@opencode/schema/session";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Deferred, Effect, Exit, Option, Scope, Stream } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { atCall, follows, protect } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
+import { active as assignment, leads, standsBy } from "../sessions/roles.ts";
 import { choice, closes, form, Input } from "./offer.ts";
-import { keep, kept, type Offer as Opened, readback, register, system, withdraw } from "./outcome.ts";
+import { keep, kept, type Offer as Opened, premature, readback, register, system, withdraw } from "./outcome.ts";
 import { resources, track } from "./resources.ts";
 import { binding, type Offer, ready, settle } from "./settle.ts";
-import { asSent, cleanupNote, confirmed, ineligible, members, valid } from "./state.ts";
+import { asSent, cleanupNote, confirmed, first, ineligible, members, overseer, source, valid } from "./state.ts";
 
 type Forms = SessionApi<unknown>["form"];
 type Run = {
@@ -52,13 +54,31 @@ function current(run: Run, entry: Entry) {
   );
 }
 
-const consent = Effect.fn("done.consent")(function* (api: Forms, file: string, context: Tool.Context) {
-  const note = cleanupNote(file, context);
+const consent = Effect.fn("done.consent")(function* (
+  api: Forms,
+  file: string,
+  context: Tool.Context,
+  note = cleanupNote(file, context),
+) {
   if (!note) return;
   const { sessionID } = context;
   const detail = yield* api.get({ sessionID, formID: note.formID }).pipe(Effect.option);
   if (Option.isSome(detail)) return confirmed(file, sessionID, note, detail.value);
 });
+
+const requested = Effect.fn("done.requested")(function* (run: Run, sessionID: string, row: ReturnType<typeof source>) {
+  if (row.human) return true;
+  for (const letter of row.letters) {
+    const by = overseer(run.file, sessionID, letter);
+    if (!by) continue;
+    const sender = yield* run.ctx.session.get({ sessionID: Session.ID.make(by) }).pipe(Effect.option);
+    if (Option.isSome(sender) && leads(sender.value)) return true;
+  }
+  return false;
+});
+
+const decisions =
+  "Is there a suggestion, finding or choice Cullyn hasn't answered? If so, ask him with `questions`. If not, call `done` again.";
 
 const queue = (run: Run) =>
   Effect.fn("done.queue")(function* (input: Input, context: Tool.Context) {
@@ -76,6 +96,18 @@ const queue = (run: Run) =>
     const busy = DateTime.toEpochMillis(session.time.busy);
     if (!asSent(file, context, input))
       return yield* new Tool.Error({ message: "Call done again with only recommend, flags and summary." });
+    const row = source(file, context);
+    const proof = row.note && (yield* consent(run.api, file, context, row.note));
+    if (standsBy(assignment(session)) && !proof && !(yield* requested(run, sessionID, row)))
+      return yield* new Tool.Error({
+        message: "Ongoing sessions stay open unless Cullyn or an overseeing Owner or PM asks for Done.",
+      });
+    if (!proof && !row.direct && first(file, context, row.seq)) {
+      const reminder = (yield* premature(ctx, sessionID))
+        ? "Cullyn picked Continue working last time. That offer came too early. What was still open then? "
+        : "";
+      return { content: reminder + decisions };
+    }
     const attached = yield* binding(ctx, sessionID).pipe(
       Effect.mapError(() => new Tool.Error({ message: "Could not check the session's artifact." })),
     );
@@ -324,7 +356,7 @@ export default Plugin.define({
         editor.add({
           name: "done",
           description:
-            "Offer Finished after reviewing commits, worktrees and scratch. On an eligible Done request, recommend keep (Continue working) if you have a concrete reason to stay open. Give it in summary. Cleanup and Double-check resume here. Retro closes and starts a fresh review in ~/dotfiles unless REFUSALS protects this session. Use issues to suggest a retro. After Cleanup, recommend closed in the same turn to close without another offer.",
+            "Offer Finished after reviewing commits, worktrees and scratch. Maintainers, Owners and PMs need a request from Cullyn or their overseeing Owner or PM. Recommend keep if you have a concrete reason to stay open and give it in summary. Cleanup and Double-check resume here. Retro closes and starts a fresh review in ~/dotfiles unless REFUSALS protects this session. Use issues to suggest a retro. After Cleanup, recommend closed in the same turn to close without another offer.",
           input: Input,
           options: { codemode: false, permission: "question" },
           execute: queue(run),

@@ -49,6 +49,7 @@ function database(dir: string) {
     CREATE TABLE session_inbox (session_id TEXT, type TEXT, payload TEXT);
     CREATE TABLE job (session_id TEXT, status TEXT);
     INSERT INTO session_v2 (id, directory, time_busy, time_suspended) VALUES ('ses_owner', '/repo', 10, 10);
+    INSERT INTO session_message VALUES ('msg_command', 'ses_owner', 0, 'user', '{"text":"/done"}');
     INSERT INTO session_message VALUES ('msg_done', 'ses_owner', 1, 'assistant', '{}');
   `);
   db.run("INSERT INTO session_part VALUES ('msg_done', 0, ?, 'ses_owner', 'tool')", [
@@ -262,14 +263,16 @@ class Host {
     ]);
   }
 
-  async next(value = input) {
-    const part = (state: object) => JSON.stringify({ type: "tool", name: "done", id: followup.id, state });
-    this.store.db.run("INSERT INTO session_part VALUES ('msg_followup', 0, ?, 'ses_owner', 'tool')", [
+  async next(value = input, turn = followup) {
+    const part = (state: object) => JSON.stringify({ type: "tool", name: "done", id: turn.id, state });
+    this.store.db.run("INSERT INTO session_part VALUES (?, 0, ?, 'ses_owner', 'tool')", [
+      turn.messageID,
       part({ status: "running", input: value }),
     ]);
-    const result = await run(this.tool.execute(value, followup));
-    this.store.db.run("UPDATE session_part SET data = ? WHERE message_id = 'msg_followup'", [
+    const result = await run(this.tool.execute(value, turn));
+    this.store.db.run("UPDATE session_part SET data = ? WHERE message_id = ?", [
       part({ status: "completed", input: value, metadata: result.metadata }),
+      turn.messageID,
     ]);
     return result;
   }
@@ -371,6 +374,8 @@ for (const answer of silent) {
     await until(() => host.reads > 0);
     await host.stop();
     expect(host.actions).toEqual([]);
+    if (answer?.q0 === "keep")
+      expect([...host.kv.values()]).toContainEqual(expect.objectContaining({ state: "keep", wrong: true }));
     expect(host.notes).toEqual([]);
     expect(host.store.db.query("SELECT * FROM session_inbox").all()).toEqual([]);
   });
@@ -446,6 +451,16 @@ test("automatic close keeps original issues, deduplicates flags and leaves the f
   ).toEqual({ flags: '["reviewme","fix"]' });
 });
 
+async function expectCheck() {
+  host.store.db.run(`
+    UPDATE session_message SET id='msg_check' WHERE id='msg_followup';
+    INSERT INTO session_message VALUES ('msg_followup', 'ses_owner', 6, 'assistant', '{}');
+  `);
+  const result = await host.next(input, { ...call, messageID: "msg_check", id: "call_check" });
+  expect(result.content).toContain("call `done` again");
+  expect(result.metadata).toBeUndefined();
+}
+
 async function expectNewOffer(value = input) {
   expect((await host.next(value)).content).toContain("Queued a Finished form");
   await run(host.idle({ sessionID, background: [] }));
@@ -488,6 +503,7 @@ for (const [reason, sql] of Object.entries({
   test(`Cleanup requires another offer after ${reason}`, async () => {
     await host.resume();
     host.store.db.run(sql);
+    if (!["idle", "move", "compaction", "mail"].includes(reason)) await expectCheck();
     await expectNewOffer();
   });
 }
@@ -508,6 +524,7 @@ for (const [reason, change] of Object.entries({
     const { id } = host.forms[0];
     if (change) Object.assign(host.cache.get(id)!, change);
     else host.cache.delete(id);
+    await expectCheck();
     await expectNewOffer();
   });
 }
@@ -575,11 +592,9 @@ test("a recovery turn after compaction and idle cannot reuse Cleanup", async () 
   expect(host.forms).toHaveLength(1);
   expect(host.actions).toEqual([]);
   expect(host.notes).toHaveLength(1);
-  const retry = { ...call, messageID: "msg_retry", id: "call_retry" };
-  host.store.db.run("INSERT INTO session_part VALUES ('msg_retry', 0, ?, 'ses_owner', 'tool')", [
-    JSON.stringify({ type: "tool", name: "done", id: retry.id, state: { status: "running", input } }),
-  ]);
-  expect((await run(host.tool.execute(input, retry))).content).toContain("Queued a Finished form");
+  const retry = await host.next(input, { ...call, messageID: "msg_retry", id: "call_retry" });
+  expect(retry.content).toContain("call `done` again");
+  expect(retry.metadata).toBeUndefined();
 });
 
 test("automatic close still refuses new work after the idle hook", async () => {
