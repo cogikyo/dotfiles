@@ -4,6 +4,7 @@ import { flat } from "../mail/mail.ts";
 import { opened } from "../mail/store.ts";
 import { humanInput } from "../sessions/hold.ts";
 import { ancestors, conditional, parse, tagline, topic, type Owner, type Step, type Workflow } from "./parse.ts";
+import { written } from "./offer.ts";
 import { pressed } from "./review.ts";
 import { looks, stakes, type Stake } from "./stake.ts";
 import { checks, completed, involved, judges, match, place, settled, type Flow } from "./state.ts";
@@ -250,7 +251,7 @@ export function conflicted(file: string, root: string, before: Flow, after: Flow
   });
 }
 
-const typed = `(${humanInput("data", "lab")} AND json_type(data, '$.metadata.parkMenu') IS NOT 'true')`;
+export const typed = `(${humanInput("data", "lab")} AND json_type(data, '$.metadata.parkMenu') IS NOT 'true')`;
 const answered = `(type = 'synthetic' AND data ->> '$.metadata.state' = 'answered' AND CASE data ->> '$.metadata.source'
   WHEN 'question' THEN coalesce(data ->> '$.metadata.by', 'user') = 'user'
   WHEN 'publish' THEN EXISTS (SELECT 1 FROM json_each(data, '$.metadata.decisions') WHERE value = 'changes') END)`;
@@ -278,6 +279,18 @@ export function cite(file: string, root: string, flow: Flow, id: string) {
     );
   if (row.seq <= start.seq) throw new Error(`${id} is older than the running plan, so it can't ask to change it.`);
   return quoted(row);
+}
+
+const turned = "SELECT 1 FROM session_message WHERE session_id = ? AND seq > ? AND type = 'idle' LIMIT 1";
+
+export function opening(file: string, root: string, flow: Flow, id: string): Quote | undefined {
+  const start = pressed(file, root, flow);
+  if (start?.said !== id) return;
+  return opened(file, (db) => {
+    if (db.query(turned).get(root, start.seq)) return;
+    const { type, text } = db.query<Row, [string, string]>(`${message} AND id = ?2`).get(root, id)!;
+    return { id, text: flat(type === "user" ? text : (written(text) ?? "")) };
+  });
 }
 
 type Needs = { readonly focus?: string; readonly reasons: readonly string[]; readonly fixes?: readonly string[] };

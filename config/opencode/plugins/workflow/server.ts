@@ -4,7 +4,19 @@ import { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Effect, Option, Schema, Stream } from "effect";
 import { ladder } from "../compact/limits.ts";
-import { cite, conflicted, loosened, notice, outline, rewire, stakeless, unfit, unsaid, waived } from "./change.ts";
+import {
+  cite,
+  conflicted,
+  loosened,
+  notice,
+  opening,
+  outline,
+  rewire,
+  stakeless,
+  unfit,
+  unsaid,
+  waived,
+} from "./change.ts";
 import { check as seated, consent, invalidate, marker, rebase, taken } from "./consent.ts";
 import { api as focus } from "../focus/rpc.ts";
 import { measured } from "../lanes/label.ts";
@@ -43,11 +55,19 @@ const Steps = Schema.Array(Schema.Int);
 const Input = Schema.Struct({
   propose: Schema.optionalKey(Schema.String).annotate({
     description:
-      'The whole plan, starting with its title line and then its summary line: "<title line>\\n<summary line>\\n1 …". Text in your reply is not read. Call alone (optionally with `ready`) and end the turn. Only the user starts it.',
+      'The whole plan, starting with its title line and then its summary line: "<title line>\\n<summary line>\\n1 …". Text in your reply is not read. Call alone (optionally with `ready`) and end the turn. Only the user starts it, on its card or with a clear yes in chat (`yes`).',
   }),
   ready: Schema.optionalKey(Schema.Boolean).annotate({
     description:
       "With `propose`: set true when relevant checks show the plan is ready to run; omit or set false when uncertain so Double-check is highlighted first.",
+  }),
+  yes: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "The user's exact words from their newest message, when they clearly say yes to the last plan you offered. Starts that plan as offered, even if its card has closed. Call alone (optionally with `ship`).",
+  }),
+  ship: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "With `yes`, only when the same message says the change can go live: starts the plan's `go` lines as Go. Without it every push, deploy and post asks. Work repos, force pushes and posts always ask.",
   }),
   change: Schema.optionalKey(Schema.String).annotate({
     description:
@@ -55,7 +75,7 @@ const Input = Schema.Struct({
   }),
   said: Schema.optionalKey(Schema.String).annotate({
     description:
-      "ID (`msg_…`) of the user's message or card answer that asked for this, sent after the plan started. Goes with `change`, `skip` or `end`. Required for any change in Focus, to lower the stake, to loosen, skip or end without a review, verify, gate or `you` step, to add work outside those checks, and to skip a step of a Focus plan or end one early.",
+      "ID (`msg_…`) of the user's message or card answer that asked for this, sent after the plan started. With `change`, the message whose `yes` started the plan also counts until that turn ends. Goes with `change`, `skip` or `end`. Required for any change in Focus, to lower the stake, to loosen, skip or end without a review, verify, gate or `you` step, to add work outside those checks, and to skip a step of a Focus plan or end one early.",
   }),
   done: Schema.optionalKey(Steps).annotate({ description: "Step numbers to mark done." }),
   skip: Schema.optionalKey(Steps).annotate({ description: "Step numbers to mark skipped." }),
@@ -81,7 +101,8 @@ type Input = typeof Input.Type;
 const description = [
   "Read or update this session tree's stored workflow, which keeps step state across compaction.",
   "Call with {} to show status.",
-  'For every new workflow, even read-only, pass the whole plan as a string in a lone workflow({propose:"…"}) call (add ready:true when relevant checks show it is ready; omit when uncertain) and end the turn. Only the user starts it. Never substitute `question`, `questions` or `verify/decide`.',
+  'For every new workflow, even read-only, pass the whole plan as a string in a lone workflow({propose:"…"}) call (add ready:true when relevant checks show it is ready; omit when uncertain) and end the turn. Only the user starts it, on its card or in chat. Never substitute `question`, `questions` or `verify/decide`.',
+  'When the user clearly says yes in chat to the last plan you offered, start it with workflow({yes:"<their exact words>"}). If they also ask for a change, propose the changed plan instead. Only if they say to run it anyway, start it, then make the change in the same turn with `change` and that message\'s ID as `said`.',
   'To revise the running plan as the work or the user steers it, pass the whole plan in a lone workflow({change:"…"}) call and keep working.',
   "List what the plan will push, deploy or post on the step that does it, so the user can approve it when they start: `push: go <repo path> <remote> <branch>`, `deploy: go <action> <repo path> <environment>`, or `post: <the exact publish post as one line of JSON>`. `ask` instead of `go` asks again later, and posts, work repos and force pushes always start that way. Publish still runs them.",
   "Progress fields apply in order: done/skip/fail, repair, check, end.",
@@ -114,6 +135,10 @@ function parseInput(input: unknown): { readonly value: Input } | { readonly erro
     return { error: new Tool.Error({ message: "`ready` only applies with `propose`." }) };
   if (value.propose !== undefined && Object.keys(value).some((name) => name !== "propose" && name !== "ready"))
     return { error: new Tool.Error({ message: "Propose with {propose:string} (optional ready:boolean) alone." }) };
+  if (value.ship && value.yes === undefined)
+    return { error: new Tool.Error({ message: "`ship` only applies with `yes`." }) };
+  if (value.yes !== undefined && Object.keys(value).some((name) => name !== "yes" && name !== "ship"))
+    return { error: new Tool.Error({ message: "Start with {yes:string} (optional ship:true) alone." }) };
   if (value.withdraw && Object.keys(value).length > 1)
     return { error: new Tool.Error({ message: "Call workflow({ withdraw: true }) alone. Nothing changed." }) };
   if (value.change !== undefined && Object.keys(value).some((name) => name !== "change" && name !== "said"))
@@ -365,7 +390,7 @@ export default Plugin.define({
           await resolve(source);
           const { after: next, workflow } = offer(flow, source);
           const needs = { focus: focused, reasons: loosened(flow, next), fixes: rewire(flow, next) };
-          quote = permit(top, flow, needs, said);
+          quote = (said && opening(file, top, flow, said)) || permit(top, flow, needs, said);
           const step = conflicted(file, top, flow, next);
           if (step)
             throw new Error(
@@ -615,7 +640,7 @@ export default Plugin.define({
         const page = await promise(ctx.storage.scan({ prefix, after, limit: 1000 }));
         return page.next ? [...page.entries, ...(await scan(prefix, page.next))] : [...page.entries];
       };
-      const { activate, propose, withdraw, discard, verifiedFlow } = yield* consent(
+      const { activate, propose, accept, withdraw, discard, verifiedFlow } = yield* consent(
         ctx,
         { file, records, ships, serial, readFlow, save, scan, promise, started: changed },
         {
@@ -666,6 +691,7 @@ export default Plugin.define({
                 context,
                 value.ready === undefined ? { propose: value.propose } : { propose: value.propose, ready: value.ready },
               );
+            if (value.yes !== undefined) return accept(context, { yes: value.yes, ...(value.ship && { ship: true }) });
             return Effect.tryPromise({
               try: async () => ({ content: await run(value, context.sessionID) }),
               catch: (error) => new Tool.Error({ message: explain(error) }),

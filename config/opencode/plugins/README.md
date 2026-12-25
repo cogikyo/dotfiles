@@ -2763,7 +2763,7 @@ A log that takes over 5 seconds to draw stays open without the jump, and a missi
 `workflow({ propose: "<title line>\n<summary line>\n1 …" })` offers the plan in that string; the tool never reads one from reply text.
 A string wrapped in a `workflow` fence is unwrapped.
 Call it alone (optionally with `ready: true` when relevant checks show the plan is ready, or omit `ready` when uncertain to highlight **Double-check** first) and end the turn. See the [workflow skill](../skills/prose/diagrams/workflow/SKILL.md) for the plan format.
-Only the user starts a proposed workflow, even for read-only work, and starting it is the form's one start button.
+Only the user starts a proposed workflow, even for read-only work, with the form's one start button or [a yes in chat](#a-yes-in-chat).
 Later edits to a running plan go through [`change`](#changing-a-running-plan).
 The tool refuses incomplete or clipped cards, more than 40 steps, cards over 32 KiB and unavailable agents or models.
 It also refuses a new plan whose tagline, the heading's text after the first `: `, is over 32 display cells; stored plans keep longer ones.
@@ -2794,6 +2794,7 @@ Each non-run action grants no execution:
 - **Dismiss** or Esc leaves the review pending in **Waiting**.
   - An older client can submit `dismiss:<id>` to end the review without waking the root. Unmarked host cancellation is not that answer.
 - Custom answers and Lab seat edits request changes (`revise`) and wake the root to propose the full replacement for the user to start.
+  - If he changed no model and the typed words are a clear yes to the plan as offered, the root starts it with `yes` instead.
 
 `workflow/consent.ts` saves the latest review in plugin KV `review/<root>` before exposing the form.
 The review is separate from approved progress. `workflow({})` shows its status even when no workflow is stored.
@@ -2802,10 +2803,10 @@ The server keeps the form if the host still has it, and otherwise reopens it fro
 This starts no turn and needs nobody to open the session, but some folder must load first. That folder's plugin then loads the others with unsettled reviews.
 A review returns only in the same directory and workspace, with an eligible root, no newer input or plan, and the same tool call, plan and base workflow.
 A review saved with the older `propose: true` still decodes, so recovery can settle it as interrupted instead of failing every `workflow` call in that session.
-It never rebuilds a review from chat history.
+Recovery never rebuilds a review from chat history.
 
 The tool and form carry the same `workflow` object: form ID, base revision (0 if absent), proposal card and exact delegated seats.
-Only the user's start reply to that exact card starts the plan.
+On the card, only the user's start reply to that exact card starts the plan.
 The server saves the reply, rechecks subagents and models, then applies the captured source under the root edit lock.
 If delivery stops mid-start, recovery checks the original approval notice in the inbox or history and never sends the start again.
 Without that receipt it rolls back the unconfirmed revision. If the receipt cannot be checked, the server withholds the revision.
@@ -2816,7 +2817,8 @@ A saved start reply that had not taken effect starts the plan once after a resta
 The review does not save when he pressed it, so a Focus plan recovered this way counts from the recovery.
 If the server stops before an answer is saved, the card comes back and nothing starts.
 
-A review that cannot come back is **interrupted**. Ask for a fresh review to start. The interruption does not wake the root.
+A review that cannot come back is **interrupted**, which does not wake the root.
+To start it, say yes in chat or ask for a fresh review.
 Recovery records verified non-start choices without resuming the session, so ask to continue after an interrupted Double-check or change request.
 If a turn is running or input is queued, recovery saves the outcome without adding a notice to the inbox.
 
@@ -2849,6 +2851,7 @@ If the approved seats are unavailable, nothing starts, and a `blocked` note repo
 The server records every verified answer before waiting for an active turn to finish.
 Routine mail cannot replace a review while that answer settles.
 A new user message or replacement proposal invalidates the offer silently so the root can propose a replacement even before the turn ends.
+If that message is a clear yes, the root can still start the plan whose card it closed.
 An unrelated interruption before an answer (other input, or a failed turn, stop or compaction that no notice excuses) withdraws an open offer with a non-waking `withdrawn` note rather than implying dismissal.
 Marks, ticks and links on the approved revision carry over to the waiting plan.
 That revision cannot be changed or ended while the plan waits: `change` and any call with `end` are refused and change nothing.
@@ -2882,10 +2885,30 @@ An `if:` step that wasn't picked has to be skipped before what follows it can ru
 While a workflow is active, the tool refuses a plan with a different short title, the heading's text before any `: `, so a new task cannot silently replace it.
 To revise it, keep the short title; to switch tasks, end it in a separate call first.
 
+### A yes in chat
+
+`workflow({ yes: "<his exact words>", ship?: true })` starts the last plan offered in the session, read back from its original `propose` call, even if its card has closed.
+The [workflow skill](../skills/prose/diagrams/workflow/SKILL.md#a-yes-in-chat) says what counts as a clear yes.
+The tool can't judge that, so it checks where the words came from and whether the plan can still start.
+
+- **The words** must appear, as whole words, in the newest thing Cullyn typed since the offer, here, on Lab or on that plan's card without a model change.
+  - Case and spacing don't matter. Answers to other cards don't count, nor does a "just send it" for a post.
+  - A message or card answer from him still in the inbox refuses the start, so the session reads it first.
+- **The plan** can't have started already, been dismissed, delayed or sent to Double-check, or been followed by a [Stop](#stopping-a-plan).
+  - Those answers stay on the saved review even when newer input closes its card.
+  - Only the latest offer is kept, and `withdraw` deletes it, so a replaced or withdrawn plan can't start.
+- **The running plan** must still be at the revision the offer was based on, and the agents and models are checked again.
+- **Its ship lines** are resolved again, and all stay on Ask me unless `ship` is set.
+  - `ship` sets to Go only the items that would start as Go on the card, so posts, force pushes and sensitive repos still ask.
+
+The approval notice quotes the words and stores their message ID as `said`, so `change` can cite that message until the turn that started the plan ends.
+The tool also tells the session to say which words it took as the yes.
+
 ### Ships in a plan
 
 `push:`, `deploy:` and `post:` lines under a step list what the plan will ship, and `workflow/ship.ts` resolves each to its real target when the plan is proposed.
 The [workflow skill](../skills/prose/diagrams/workflow/SKILL.md) gives their form.
+A `deploy: go` line starts as Ask me when its repo is sensitive or has no readable `origin`.
 A plan with any of them is a versioned offer, with the same `offer: 2`, `items` and digest as [Publish](#the-offer-and-its-answer).
 An item with a blank body can never be Go: a force push, or a post without its text.
 
@@ -2897,7 +2920,7 @@ The form then has three fields:
 - **`q0`** keeps Double-check, Delay, Dismiss and typed changes.
 
 An answer is either `start` with an optional `go`, or `q0`.
-Such a plan refuses `run:<id>`, so nothing typed can start it or grant a Go.
+Such a plan refuses `run:<id>`, so text typed into the form never starts it or grants a Go directly.
 
 The desk shows the form as usual, with a switch for each item above it and each post's full text under its switch.
 Click a switch, or press `g` to switch them all.
@@ -2908,7 +2931,6 @@ Before `publish` opens a card, it asks `workflow.match` whether an unused Go cov
 If one does, the set starts without a card. Otherwise the user reviews all of it.
 While a [session hold](#parking) applies, no Go counts.
 A Go needs its step ready, and the same kind and target. A post also needs the same preview and text, and a force push never matches.
-A `deploy: go` line starts as Ask me when its repo is sensitive or has no readable `origin`.
 `workflow.spend` checks it again and uses it up right before its effect starts.
 A used Go names the set item or the card that used it, so repeating that step after a crash can't use up a second one.
 
@@ -2953,6 +2975,7 @@ These need `said`:
 Changing a gate's repair limit needs no `said` outside Focus.
 
 `said` names a message Cullyn typed, here or on Lab, his answer to a question, or a Publish answer that asks for changes, in this session and after he started the plan.
+The message whose [yes](#a-yes-in-chat) started the plan counts only for `change`, and only in the turn that started it.
 Mail, automations, other sessions' prompts, dismissed cards, Park menu clicks and other Publish answers don't count.
 A refusal lists his latest three, because message IDs don't show in the conversation.
 For work outside the checks, or a dropped step that a check waits for, it first says what would let the change pass without him.
@@ -3028,7 +3051,8 @@ Files under `workflow/` divide the work by role:
 
 - `server.ts` owns storage and the tool; `state.ts` owns revisions, marks, ticks, and repair rules.
 - `change.ts` compares a changed plan with the running one, checks `said` and writes the thread line's words.
-- `consent.ts` verifies and settles offers; `review.ts` stores review identity, outcomes and notice receipts.
+- `yes.ts` checks the words and the plan's state for a yes in chat.
+- `consent.ts` verifies and settles offers, and starts a plan from that yes; `review.ts` stores review identity, outcomes and notice receipts.
 - `ship.ts` resolves ship lines and owns the Go items; `go.ts` holds the desk's switches and builds its start answer.
 - `parse.ts` reads fences and dependencies; `progress.ts` derives step phases from child state.
 - `rpc.ts` defines state, link, `match`, `spend`, `stop`, `summaries`, `reviews`, `parse`, `detail`, and change events; `live.ts` keeps the TUI state current.

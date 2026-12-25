@@ -1,0 +1,73 @@
+import type { Session } from "@opencode/schema/session";
+import { flat } from "../mail/mail.ts";
+import { opened } from "../mail/store.ts";
+import { halts, humanInput, stopped } from "../sessions/hold.ts";
+import { typed } from "./change.ts";
+import { written } from "./offer.ts";
+import type { Review } from "./review.ts";
+import { shorten } from "./summary.ts";
+
+export type Words = { readonly id: string; readonly text: string };
+
+export const FRESH = "Pass the whole plan as `propose` for a new card.";
+const spent: Partial<Record<Review["state"], string>> = {
+  approved: "That plan already started, and one yes starts one plan once.",
+  dismissed: `The user dismissed that plan. ${FRESH}`,
+  delayed: `The user delayed that plan. ${FRESH}`,
+  recheck: `The user asked to double-check that plan. ${FRESH}`,
+};
+
+export function spentBy(file: string, row: Review, session: Session.Info) {
+  const stop = stopped(session);
+  if ((stop && stop.seq > row.sequence) || opened(file, (db) => halts(db, session)))
+    return `The user pressed Stop after that plan. ${FRESH}`;
+  return spent[row.state];
+}
+
+const waiting = `
+  SELECT 1 FROM session_inbox WHERE session_id = ? AND (type = 'move' OR (${humanInput("payload", "lab")})
+    OR (type = 'synthetic' AND payload ->> '$.metadata.state' = 'answered' AND CASE payload ->> '$.metadata.source'
+      WHEN 'question' THEN coalesce(payload ->> '$.metadata.by', 'user') = 'user'
+      WHEN 'publish' THEN 1 END))
+  LIMIT 1`;
+
+const newest = `
+  SELECT id, type, CASE WHEN json_type(data, '$.metadata.post') IS NULL THEN coalesce(data ->> '$.text', '') END AS text
+  FROM session_message
+  WHERE session_id = ?1 AND seq > ?2 AND substr(id, 5, 12) > substr(?3, 5, 12)
+    AND (${typed} OR (type = 'synthetic' AND data ->> '$.metadata.source' = 'workflow'
+      AND data ->> '$.metadata.state' = 'revise' AND data ->> '$.metadata.formID' = ?3))
+  ORDER BY seq DESC LIMIT 1`;
+
+const letter = String.raw`[\p{L}\p{N}]`;
+
+function quoted(words: string, text: string) {
+  if (!/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(words)) return;
+  return new RegExp(`(?<!${letter})${RegExp.escape(flat(words))}(?!${letter})`, "iu").exec(flat(text))?.[0];
+}
+
+type Last = { readonly id: string; readonly type: string; readonly text: string | null };
+
+export function heard(file: string, { sessionID, sequence, formID }: Review, words: string): Words {
+  const { unread, last } = opened(file, (db) => ({
+    unread: db.query(waiting).get(sessionID),
+    last: db.query<Last, [string, number, string]>(newest).get(sessionID, sequence, formID),
+  }));
+  if (unread)
+    throw new Error(
+      "Not started. Something newer from the user is waiting. Read it before you take anything as a yes.",
+    );
+  if (!last)
+    throw new Error("Not started. The user has typed nothing since you offered this plan, so wait for their answer.");
+  const text = last.type === "user" ? last.text : written(last.text ?? "");
+  if (text === null || text === undefined)
+    throw new Error(
+      `Not started. The user's newest words, ${last.id}, approve a post or come with changes made on the plan's card, so they aren't a yes to this plan as offered. Propose the changed plan, or wait for a clear yes.`,
+    );
+  const quote = quoted(words, text);
+  if (quote === undefined)
+    throw new Error(
+      `Not started. \`yes\` must be the user's own words from the newest thing they typed since the plan, ${last.id}: "${shorten(flat(text) || "(no text)", 240)}". Start it only if that is a clear yes to the plan.`,
+    );
+  return { id: last.id, text: quote };
+}

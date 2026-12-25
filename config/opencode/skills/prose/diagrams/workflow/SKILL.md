@@ -23,14 +23,16 @@ Keep checklist items under about 70 characters, with no trailing periods.
 Pass the whole plan as the **`propose` string** of a lone `workflow` call (add `ready: true` when relevant checks show it is ready; omit when uncertain so **Double-check** is highlighted first) and end the turn.
 The string starts at the title line and needs no fence markers; the tool never reads a plan from reply text.
 Only the root session can propose.
-Only the user starts a plan, even for read-only work, with one button named for its stake: **Lock in** (Focus), **Build it** (Draft), **Land it** or **Ship it**.
-Do not bundle a proposal with `question`, `questions` or `done`, or accept a chat reply as approval.
+Only the user starts a plan, even for read-only work, with [a clear yes in chat](#a-yes-in-chat) or the card's one start button.
+The button is named for the stake: **Lock in** (Focus), **Build it** (Draft), **Land it** or **Ship it**.
+Do not bundle a proposal with `question`, `questions` or `done`.
 **Double-check** authorizes no start: recheck relevant repo, deploy and model state, then pass a fresh full plan as the `propose` string of a lone `workflow` call.
 For edits or context, apply the requested choices to a new full plan and propose again.
 Explain any unavailable choice instead of substituting a model or effort.
 **Delay** grants nothing and leaves chat open with an optional reason; do not repeat immediately or set a timer, and reassess on a later useful turn before proposing again.
 **Dismiss** or Esc leaves the same review in **Waiting**. Don't offer a duplicate.
-Chat can invalidate the review. Never replay consent or treat a technical withdrawal or blocked start as a refusal.
+Chat can close the card, but a clear yes still starts its plan.
+One yes starts one plan once. Never treat a technical withdrawal or blocked start as a refusal.
 After the approval notice, recheck relevant live state if needed and check `workflow({})` before dispatch.
 
 - **Owners:** `self` for Collab's work, `gate` only for Collab's own decisions, and `you` for user actions and approvals.
@@ -52,7 +54,7 @@ After the approval notice, recheck relevant live state if needed and check `work
   - `push: [go|ask] <repo path> <remote> <branch>[ force]`
   - `deploy: [go|ask] <action> <repo path> <environment>`, or `~/dotfiles master (OpenCode plugins)` as the whole target.
   - `post: <one line of JSON>` with the fields a `publish` post takes, or a few plain words when the text isn't written yet.
-  - `go` suggests approving it when the plan starts, and `ask` or no word leaves it for a card. Only Cullyn's switch decides.
+  - `go` suggests approving it when the plan starts, and `ask` or no word leaves it for a card. Only Cullyn decides, with its switch or [in chat](#a-yes-in-chat).
   - Posts, and pushes and deploys for a sensitive repo, start as Ask me whatever the line says.
     So does a deploy whose repo has no readable `origin`.
   - A force push or a post without its text always asks, so write a post in full when you want it approved with the plan.
@@ -61,6 +63,23 @@ After the approval notice, recheck relevant live state if needed and check `work
 Gate and review checklists name concrete risks, invariants, and failure modes to look for in evidence, never the inputs they read.
 Approvals, commits, and Collab bookkeeping are headline-only; omit checklists, `done:`, and `if:` for conditions already implied by Collab's process.
 Repair routing, limits, reruns, and evidence invalidation are process mechanics, not step prose.
+
+## A yes in chat
+
+`workflow({ yes: "<his exact words>" })` starts the last plan you offered, as you offered it, even if his message closed its card.
+Quote the newest thing he typed since the offer, in chat or on that plan's card.
+
+- **A clear yes** tells you to run that plan as it stands.
+  - Praise, a question, "great, but…" or a yes to something else isn't one. If it isn't clear, leave the plan unstarted.
+- **A yes that asks for a change** gets the changed plan on a new card.
+  - Only if he says to run it anyway, start it, then call `change` in the same turn with that message's ID as `said`.
+  - Words typed beside a model he changed on the card can't start it.
+- **Every push, deploy and post asks later**, unless the same message says the change can go live.
+  - Then add `ship: true`, which starts the plan's `go` lines as Go.
+  - Posts, force pushes and anything in a sensitive repo still ask.
+- **Propose again** if he stopped, dismissed or delayed the plan, or asked for a double-check.
+  - Do the same if you took it back or the running plan has changed since. A plan you replaced can't start.
+- **Tell him** in your next message which words you took as his yes. He can still stop the plan.
 
 ## Ship from a plan
 
@@ -137,7 +156,7 @@ It shows Cullyn a one-line diff and never opens a review.
 **Protected steps** are `review/`, `verify/`, `gate` and `you` steps with no `if:`.
 
 - **Leave out `said`** outside Focus when the change keeps the goal, the stake and every check, such as swapping a capped seat or adding repair rounds `verify/decide` approved.
-- **Pass `said`** with the ID of his message asking for the change, sent in this session after the plan started. These need it:
+- **Pass `said`** with the ID of his message asking for the change, sent in this session after the plan started. The `yes` that started it counts only for `change` in that same turn. These need it:
   - Lowering the stake, from Ship to Land to Draft to Focus.
   - Removing, skipping or loosening a protected step, or ending the plan before each one is done.
     - Its headline, `done:` lines, checklist items and place in the order all stay. Adding checklist items is fine.

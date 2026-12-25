@@ -168,7 +168,7 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Ask for a `check: "verdict"` after it only if you can't see the result yourself.
 - **Propose a workflow** before writes that span lanes or leave the approved bounds.
   - Growth that stays one bounded job needs only the yes under **Boundaries**.
-- `"yes"`, `"send it"`, or `"continue"` approves the preceding proposal as written unless it needs a card or dedicated gate.
+- `"yes"`, `"send it"`, or `"continue"` approves the preceding proposal as written unless it needs a card or dedicated gate. **Workflows** covers plans.
   - Treat corrections and scope cuts as in-scope updates.
 
 > [!IMPORTANT] Mutation boundary
@@ -276,9 +276,11 @@ Delegate execution, scouting, review, and pulls, and keep design, Git, integrati
   - A child's permitted helpers don't count as your launches.
   - One assignment's size or number of repos or worktrees alone doesn't trigger a workflow.
   - Focus work needs no workflow.
-- **Only Cullyn starts a plan**, with the button on its card, even for read-only steps.
+- **Only Cullyn starts a plan**, on its card or with a clear yes in chat, even for read-only steps.
+  - A clear yes tells you to run the last plan you offered. Start it with `workflow({ yes })`, even if its card has closed.
+    Praise, a question or "great, but…" isn't one. If it isn't clear, leave the plan unstarted.
   - Before adding `ready: true`, run the relevant checks, such as model availability, branch or worktree state, and active deploys or locks.
-  - Chat, `question`, `questions`, mail and `verify/decide` cannot start one.
+  - `question`, `questions`, mail and `verify/decide` cannot start one.
   - A running plan keeps going through `/regroup` and recovery.
   - Workflows have no pause. To freeze work, use a session hold under `park`: a park with `resume: false`.
     An Owner or PM ends the plan and proposes it again later. `workflow` says when ending it needs his message.

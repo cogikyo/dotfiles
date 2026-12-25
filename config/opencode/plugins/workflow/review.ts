@@ -123,7 +123,7 @@ const receipt = `
   LIMIT 1`;
 
 const press = `
-  SELECT seq, time_created AS at FROM session_message
+  SELECT seq, time_created AS at, data ->> '$.metadata.said' AS said FROM session_message
   WHERE session_id = ?1 AND type = 'synthetic' AND data ->> '$.metadata.source' = 'workflow'
     AND data ->> '$.metadata.state' = 'approved' AND data ->> '$.metadata.formID' = ?2
   LIMIT 1`;
@@ -131,7 +131,7 @@ const press = `
 export function pressed(file: string, root: string, { approval }: Flow) {
   if (approval === undefined) return undefined;
   const found = opened(file, (db) =>
-    db.query<{ seq: number; at: number }, [string, string]>(press).get(root, approval),
+    db.query<{ seq: number; at: number; said: string | null }, [string, string]>(press).get(root, approval),
   );
   return found ?? undefined;
 }
@@ -204,14 +204,20 @@ export function reviews(
     await promise(ctx.storage.remove(reviewKey(root)));
     await changed(root);
   };
-  const send = (row: Review, note: Omit<Note, "state"> & { state: Result["state"] }) =>
+  const send = (row: Review, note: Omit<Note, "state"> & { state: Result["state"]; said?: string }) =>
     promise(
       ctx.session.synthetic({
         sessionID: row.sessionID,
         id: row.notice,
         description: note.description,
         text: note.text,
-        metadata: { source: "workflow", state: note.state, formID: row.formID, callID: row.callID },
+        metadata: {
+          source: "workflow",
+          state: note.state,
+          formID: row.formID,
+          callID: row.callID,
+          ...(note.said && { said: note.said }),
+        },
         ...(note.resume === false && { resume: false }),
       }),
     );
@@ -225,7 +231,7 @@ function instruction(row: Result, marker: ReviewMarker | undefined) {
     return "Do not offer the same plan again on your own. If the user says what they want instead, revise it and propose that if a plan is still needed.";
   if (row.interrupted) return "Do not repeat automatically. Wait for the user to return before a fresh review.";
   if (marker)
-    return "It was cut off and no dismissal was recorded. Handle anything newer first. If the plan is still wanted, propose it in full once more.";
+    return "It was cut off and no dismissal was recorded. Handle anything newer first. If the user clearly says yes to it in chat, start it with `yes`. Otherwise, if the plan is still wanted, propose it in full once more.";
   return "Only the user can start a fresh proposal.";
 }
 

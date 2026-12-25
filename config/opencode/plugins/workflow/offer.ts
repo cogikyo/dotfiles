@@ -315,7 +315,7 @@ const reserved = /^(?:(?:run|recheck|delay|dismiss):frm_[A-Za-z0-9_-]+|start:[a-
 type Shipping = { readonly root: string; readonly items: readonly Item[] };
 
 export function decision(
-  workflow: Proposal,
+  workflow: Pick<Proposal, "id" | "seats">,
   { q0: text, start: begun, go, ...rest }: Form.Answer,
   { root, items }: Shipping,
 ): Decision | undefined {
@@ -360,7 +360,7 @@ export function interruptedNote(): Note {
   return {
     state: "interrupted",
     description: INTERRUPTED_NOTICE,
-    text: "The workflow review was cut off before a start took effect. No start was confirmed and no dismissal was recorded. Handle anything newer first. If the plan is still wanted, propose it in full once more for the user to start.",
+    text: "The workflow review was cut off before a start took effect. No start was confirmed and no dismissal was recorded. Handle anything newer first. If the user clearly says yes to it in chat, start it with `yes`. Otherwise, if the plan is still wanted, propose it in full once more for the user to start.",
     resume: false,
   };
 }
@@ -397,7 +397,7 @@ export function withdrawnNote(message?: string): Note {
     description: INTERRUPTED_NOTICE,
     text: message
       ? `The pending workflow offer was cancelled by the client (${JSON.stringify(message)}), not dismissed by the user. Nothing started. Reassess before proposing it again for the user to start.`
-      : "The pending workflow offer was withdrawn before it could settle because another event intervened (not user dismissal). Nothing started. Handle what changed first, then reassess before proposing it again for the user to start.",
+      : "The pending workflow offer was withdrawn before it could settle because another event intervened (not user dismissal). Nothing started. Handle what changed first, then reassess. If the user clearly says yes to it in chat, start it with `yes`; otherwise propose it again for them to start.",
     resume: false,
   };
 }
@@ -426,8 +426,13 @@ export function choiceNote(choice: Exclude<Decision, { readonly kind: "run" }>):
   return {
     state: "revise",
     description: "Workflow changes requested",
-    text: `The user requested changes, not execution. Explain any unavailable choice to the user. Apply the requested changes, pass the full revised plan as the propose string of a lone workflow call (with ready: true when ready) and end the turn for the user to start it. Request: ${JSON.stringify(request)}`,
+    text: `The user requested changes, not execution.${choice.edits.length || choice.context === undefined ? "" : " If their words are a clear yes to the plan as offered, start it with `yes` instead."} Explain any unavailable choice to the user. Apply the requested changes, pass the full revised plan as the propose string of a lone workflow call (with ready: true when ready) and end the turn for the user to start it. Request: ${JSON.stringify(request)}`,
   };
+}
+
+export function written(notice: string): string | undefined {
+  const context = /"edits":\[\],"context":("(?:[^"\\]|\\.)*")/u.exec(notice)?.[1];
+  return context && JSON.parse(context);
 }
 
 export function repeated(state: Exclude<Result["state"], "approved" | "superseded">, interrupted: boolean): Note {
@@ -443,7 +448,10 @@ export function repeated(state: Exclude<Result["state"], "approved" | "supersede
   return { ...notes[state](), ...(interrupted && { resume: false }) };
 }
 
-function delayed(workflow: Proposal, text: string): { readonly kind: "delay"; readonly reason: string } | undefined {
+function delayed(
+  workflow: Pick<Proposal, "id">,
+  text: string,
+): { readonly kind: "delay"; readonly reason: string } | undefined {
   const parsed = decodeDelay(text);
   if (Option.isNone(parsed)) return;
   const { delay, reason } = parsed.value;
@@ -451,7 +459,7 @@ function delayed(workflow: Proposal, text: string): { readonly kind: "delay"; re
   return { kind: "delay", reason: reason.trim() };
 }
 
-function revision(workflow: Proposal, text: string) {
+function revision(workflow: Pick<Proposal, "seats">, text: string) {
   const parsed = decode(text);
   if (Option.isNone(parsed)) return;
   const { edits, context } = parsed.value;

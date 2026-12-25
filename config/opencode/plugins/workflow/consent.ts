@@ -54,6 +54,8 @@ import {
 import { ReviewMarker, type Proposal } from "./rpc.ts";
 import { plain, resolve, type Vault } from "./ship.ts";
 import { since, utc, type Flow } from "./state.ts";
+import { shorten } from "./summary.ts";
+import { FRESH, heard, spentBy, type Words } from "./yes.ts";
 
 type Withdraw = "settled" | "user" | "replaced" | "gone" | "interrupted";
 
@@ -148,14 +150,16 @@ function forms(session: Plugin.Context["session"]): session is Plugin.Context["s
   return "form" in session;
 }
 
+const transcript = `json_object('id', m.id, 'type', m.type, 'agent', m.data ->> '$.agent', 'outcome', m.data ->> '$.outcome',
+      'metadata', m.data -> '$.metadata', 'content', json(${content("m")})) AS message`;
+
 const messagesFromFence = (includePark: boolean) => `
   SELECT s.time_busy AS busy, s.time_idle AS at, s.title, s.metadata,
     s.time_compacting IS NOT NULL AS compacting,
     s.time_idle >= s.time_busy AND s.time_suspended IS NULL AND s.idle_outcome = 'succeeded' AS ready,
     s.time_idle >= s.time_busy AND s.time_suspended IS NULL AND s.time_compacting IS NULL AND NOT s.doorbell AS resting,
     EXISTS (SELECT 1 FROM session_inbox WHERE session_id = s.id) AS queued,
-    json_object('id', m.id, 'type', m.type, 'agent', m.data ->> '$.agent', 'outcome', m.data ->> '$.outcome',
-      'metadata', m.data -> '$.metadata', 'content', json(${content("m")})) AS message
+    ${transcript}
   FROM session_v2 s JOIN session_message m ON m.session_id = s.id
   WHERE s.id = ?1 AND s.parent_id IS NULL AND s.directory = ?2 AND s.workspace_id IS ?4
     AND (s.agent IS NULL OR s.agent = 'collab')
@@ -245,7 +249,7 @@ function snapshot(file: string, entry: Entry): { idle: string | undefined } | un
 }
 
 const handoff = Schema.is(
-  Schema.Struct({ handoff: Schema.Literal("workflow"), workflow: Schema.Struct({ id: Form.ID }) }),
+  Schema.Struct({ handoff: Schema.Literal("workflow"), workflow: Schema.Struct({ id: Form.ID, base: Schema.Int }) }),
 );
 
 function proposed(message: Message, row?: Review) {
@@ -256,6 +260,18 @@ function proposed(message: Message, row?: Review) {
     const meta = part.state.metadata;
     return handoff(meta) && (!row || (part.id === row.callID && meta.workflow.id === row.formID));
   });
+}
+
+const offering = `SELECT ${transcript} FROM session_message m WHERE m.session_id = ? AND m.id = ?`;
+
+function original(file: string, row: Review) {
+  const found = opened(file, (db) =>
+    db.query<{ message: string }, [string, string]>(offering).get(row.sessionID, row.messageID),
+  );
+  const call: Message | undefined = found && JSON.parse(found.message);
+  const meta = call?.content?.find(({ id }) => id === row.callID)?.state?.metadata;
+  const source = call && proposed(call, row) && submittedPlan(call, row.callID);
+  if (source && handoff(meta)) return { source, base: meta.workflow.base };
 }
 
 const newerInput = `SELECT 1 FROM session_message WHERE session_id = ? AND seq > ? AND ${humanInput("data", "lab")} LIMIT 1`;
@@ -516,6 +532,15 @@ async function allowed(run: Run, entry: Entry | Review) {
   return Option.isSome(session) && session.value.id === sessionID && eligible(run, session.value);
 }
 
+const refusals = new Set<Result["state"]>(["dismissed", "delayed", "recheck"]);
+
+function lapsed(row: Review, otherwise: Result["state"], answer?: Result["state"]): Result {
+  return { ...ref(row), state: answer && refusals.has(answer) ? answer : otherwise, delivery: "silent" };
+}
+
+const answerOf = (choice: Decision | undefined) =>
+  choice && choice.kind !== "run" ? choiceNote(choice).state : undefined;
+
 async function tell(run: Run, entry: Entry | Draft, note: Note, interrupted = false) {
   const draft = "draft" in entry ? entry.draft : entry;
   const outcome = { ...ref(draft), state: note.state, ...(interrupted && { interrupted: true as const }) };
@@ -527,7 +552,7 @@ async function tell(run: Run, entry: Entry | Draft, note: Note, interrupted = fa
   await run.records.save(row);
   const valid = await allowed(run, entry);
   const seen = valid ? history(run.file, draft) : undefined;
-  if (seen === "superseded") return run.records.save({ ...ref(draft), state: "superseded", delivery: "silent" });
+  if (seen === "superseded") return run.records.save(lapsed(draft, "superseded", note.state));
   if (!seen || (note.resume === false ? !seen.quiet : run.closed))
     return run.records.save({ ...row, delivery: "silent" });
   if (note.state !== "interrupted" && (!("draft" in entry) || submitted(entry, seen.messages) === undefined))
@@ -542,7 +567,7 @@ async function resend(run: Run, row: Result) {
   const { state } = row;
   if (state !== "approved" && state !== "superseded" && delivery(run.file, row, state) === "failed") {
     const seen = (await allowed(run, row)) ? history(run.file, row) : undefined;
-    if (seen === "superseded") return run.records.save({ ...ref(row), state: "superseded", delivery: "silent" });
+    if (seen === "superseded") return run.records.save(lapsed(row, "superseded", state));
     if (!seen || (state !== "revise" && state !== "recheck" && !seen.quiet))
       return run.records.save({ ...row, delivery: "silent" });
     await run.records
@@ -559,7 +584,8 @@ async function confirmNotice(run: Run, row: Result) {
   if (result === "unknown") throw new Error("Workflow notice delivery remains uncertain.");
 }
 
-type Reply = { at: number; idle: string; goes: readonly string[] };
+type Reply = { at: number; goes: readonly string[]; prepared: string; words?: Words };
+type Verify = () => Promise<"ready" | "mail" | undefined>;
 
 const approvals = ({ items }: Entry, goes: readonly string[]) => {
   const go = items.filter((item) => goes.includes(item.id) && goable(item));
@@ -568,26 +594,34 @@ const approvals = ({ items }: Entry, goes: readonly string[]) => {
   return `\nThe user set to Go: ${listed || "nothing"}. Publish runs those without a card once their step is ready. Everything else still needs their yes.`;
 };
 
-async function start(run: Run, entry: Entry, reply: Reply, prepared: string) {
-  const { draft } = entry;
-  const { sessionID } = draft;
-  const base = await run.readFlow(sessionID);
-  if (!isDeepStrictEqual(draft, await run.records.read(sessionID)) || !isDeepStrictEqual(base, entry.before)) return;
-  const verify = async () => {
+const quoted = ({ id, text }: Words) => `\nThe user said yes in chat, in ${id}: "${text}"`;
+
+async function press(run: Run, entry: Entry, reply: Reply, idle: string) {
+  const { sessionID } = entry.draft;
+  if (
+    !isDeepStrictEqual(entry.draft, await run.records.read(sessionID)) ||
+    !isDeepStrictEqual(entry.before, await run.readFlow(sessionID))
+  )
+    return;
+  const verify: Verify = async () => {
     if (run.closed) return "mail";
     if (!(await allowed(run, entry))) return;
     const current = snapshot(run.file, entry);
-    if (current) return current.idle === reply.idle ? "ready" : "mail";
+    if (current) return current.idle === idle ? "ready" : "mail";
   };
   const initial = await verify();
-  if (initial !== "ready") return initial;
-  const flow = since(entry.after, utc(new Date(reply.at)));
-  const text = run.notice.format(flow, prepared) + approvals(entry, reply.goes);
-  const starting: Starting = { ...draft, state: "starting", ...(base && { before: base }) };
+  return initial === "ready" ? start(run, entry, reply, verify) : initial;
+}
+
+async function start(run: Run, entry: Entry, { at, goes, prepared, words }: Reply, verify: Verify) {
+  const { draft, before: base } = entry;
+  const { sessionID } = draft;
+  const flow = since(entry.after, utc(new Date(at)));
+  const starting: Starting = { ...draft, state: "starting" };
   await run.records.save(starting);
   let checked = await verify();
   if (checked === "ready") {
-    await run.ships.start(sessionID, draft.formID, reply.goes);
+    await run.ships.start(sessionID, draft.formID, goes);
     await run.save(sessionID, flow);
     checked = await verify();
   }
@@ -600,7 +634,12 @@ async function start(run: Run, entry: Entry, reply: Reply, prepared: string) {
   try {
     if (checked !== "ready") return;
     drop(entry, "settled");
-    await run.records.send(draft, { state: "approved", description: `Approved workflow rev ${flow.rev}`, text });
+    await run.records.send(draft, {
+      state: "approved",
+      description: `Approved workflow rev ${flow.rev}${words ? ` · "${shorten(words.text, 60)}"` : ""}`,
+      text: run.notice.format(flow, prepared) + approvals(entry, goes) + (words ? quoted(words) : ""),
+      ...(words && { said: words.id }),
+    });
   } finally {
     drop(entry, "settled");
     if (await resolveStart(run, starting)) await run.started(sessionID);
@@ -633,7 +672,7 @@ async function rollback(run: Run, row: Starting) {
 
 const rest = (entry: Entry) => entry.ready.await.pipe(Effect.timeoutOption("1 second"), Effect.asVoid);
 
-const onRun = Effect.fn("workflow.run")(function* (run: Run, entry: Entry, reply: Omit<Reply, "idle">) {
+const onRun = Effect.fn("workflow.run")(function* (run: Run, entry: Entry, reply: Omit<Reply, "prepared">) {
   const { sessionID } = entry.context;
   while (true) {
     entry.ready.closeUnsafe();
@@ -663,7 +702,7 @@ const onRun = Effect.fn("workflow.run")(function* (run: Run, entry: Entry, reply
     );
     const { idle } = current;
     const result = yield* Effect.promise(() =>
-      run.serial(sessionID, () => start(run, entry, { ...reply, idle }, prepared)),
+      run.serial(sessionID, () => press(run, entry, { ...reply, prepared }, idle)),
     ).pipe(Effect.uninterruptible);
     if (result === "mail") continue;
     return;
@@ -732,18 +771,25 @@ async function superseded(run: Run, entry: Entry) {
   if ((await lookup(run, entry))?.status === "answered") await run.records.send(entry.draft, lateNote());
 }
 
-async function supersede(run: Run, row: Draft) {
-  invalidate(row.sessionID, "user");
-  await run.records.save({ ...ref(row), state: "superseded", delivery: "silent" });
+async function supersede(run: Run, row: Draft, answer: Form.Answer = { q0: row.choice ?? "" }) {
+  const { sessionID, formID } = row;
+  invalidate(sessionID, "user");
+  const choice = decision({ id: formID, seats: [] }, answer, { root: sessionID, items: [] });
+  await run.records.save(lapsed(row, "superseded", answerOf(choice)));
 }
 
-async function retire(run: Run, row: Draft) {
+async function recall(run: Run, row: Draft) {
   const { sessionID, formID } = row;
   await cancel(run, row);
   const form = await run.promise(run.api.get({ sessionID, formID }).pipe(Effect.option));
-  if (Option.isSome(form) && form.value.state.status === "answered" && !edited(run.file, row))
-    throw new Error(ANSWERED);
-  await supersede(run, row);
+  const state = Option.isSome(form) ? form.value.state : undefined;
+  if (state?.status !== "answered") return;
+  if (!edited(run.file, row)) throw new Error(ANSWERED);
+  return state.answer;
+}
+
+async function retire(run: Run, row: Draft) {
+  await supersede(run, row, await recall(run, row));
 }
 
 async function outstanding(run: Run, entry: Entry) {
@@ -753,7 +799,8 @@ async function outstanding(run: Run, entry: Entry) {
     await resolveStart(run, saved);
     return false;
   }
-  if (saved && (saved.formID !== draft.formID || saved.state !== "pending")) {
+  if (!saved) return false;
+  if (saved.formID !== draft.formID || saved.state !== "pending") {
     if (saved.formID !== draft.formID && draft.opened) {
       await cancel(run, draft);
       await superseded(run, entry);
@@ -786,7 +833,6 @@ async function conclude(run: Run, entry: Entry, note?: Note) {
   const saved = await outstanding(run, entry);
   if (saved === false) return;
   const valid = await allowed(run, entry);
-  if (!saved && (!valid || entry.withdrawn === "gone")) return;
   const state = valid && draft.opened ? await lookup(run, entry) : undefined;
   const position = valid ? historyState(run.file, entry) : "unknown";
   const verified = position === "current" && !isDeepStrictEqual(draft, saved) ? "unknown" : position;
@@ -806,10 +852,10 @@ async function settle(run: Run, entry: Entry, settlement: Settlement, note?: Not
   }
   drop(entry, "settled");
   await superseded(run, entry);
+  const answer = answerOf(recoveredChoice(entry, state, signal));
   if (position === "superseded" || entry.withdrawn === "user" || entry.withdrawn === "replaced")
-    return run.records.save({ ...ref(draft), state: "superseded", delivery: "silent" });
-  if (!valid || entry.withdrawn === "gone")
-    return run.records.save({ ...ref(draft), state: "interrupted", delivery: "silent" });
+    return run.records.save(lapsed(draft, "superseded", answer));
+  if (!valid || entry.withdrawn === "gone") return run.records.save(lapsed(draft, "interrupted", answer));
   if (position !== "current") return tell(run, entry, interruptedNote());
   return recordChoice(run, entry, recovered(entry, state, signal), note);
 }
@@ -993,6 +1039,55 @@ async function stage(run: Run, entry: Entry, listed: Listed, previous: Review | 
   }
 }
 
+type Yes = { readonly yes: string; readonly ship?: true };
+
+async function agree(run: Run, sessionID: Session.ID, busy: number, { yes, ship }: Yes) {
+  const before = await verifiedFlow(run, sessionID);
+  const row = await run.records.read(sessionID);
+  const plan = row && original(run.file, row);
+  if (!plan)
+    throw new Error(
+      `Not started. No offered plan is left to start, because none was offered here or you took it back. ${FRESH}`,
+    );
+  const vouch = async () => {
+    const session = await run.promise(run.ctx.session.get({ sessionID }));
+    if (run.closed || running(run, session, sessionID) !== busy || !sameLocation(run.ctx, row))
+      throw new Error("Not started. This session moved, closed, stopped running or went on hold after that offer.");
+    const spent = spentBy(run.file, row, session);
+    if (spent) throw new Error(`Not started. ${spent}`);
+    return heard(run.file, row, yes);
+  };
+  const words = await vouch();
+  if (plan.base !== (before?.rev ?? 0))
+    throw new Error(`Not started. The running plan changed after you offered that one. ${FRESH}`);
+  const listed = await resolve(plan.source);
+  const draft: Draft = {
+    ...ref(row),
+    state: "pending",
+    notice: SessionMessage.ID.create(),
+    source: plan.source,
+    busy,
+    input: { propose: plan.source },
+    ...(before && { before }),
+  };
+  const entry = make(run, draft, plain(listed));
+  await run.promise(check(run.ctx, entry.workflow));
+  const prepared = await run.notice.prepare(sessionID, before, entry.after).catch(() => "");
+  const goes = ship ? entry.items.filter((item) => !item.ask && goable(item)).map(({ id }) => id) : [];
+  const at = await run.promise(Clock.currentTimeMillis);
+  await run.ships.offer(sessionID, draft.formID, listed);
+  await start(run, entry, { at, goes, prepared, words }, () =>
+    vouch().then(
+      ({ id }) => (id === words.id ? "ready" : undefined),
+      () => undefined,
+    ),
+  ).catch((error: unknown) => run.promise(Effect.logError("workflow: start from chat failed", error)));
+  await verifiedFlow(run, sessionID);
+  if ((await run.records.read(sessionID))?.state !== "approved")
+    throw new Error("Not started. Something changed as it started, so read anything newer first.");
+  return { rev: entry.after.rev, words };
+}
+
 const starts = (listed: Listed) =>
   listed
     .map((item) => {
@@ -1167,6 +1262,11 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
     );
   });
 
+  const explained = Effect.catchCause((cause: Cause.Cause<unknown>) =>
+    Cause.hasInterruptsOnly(cause)
+      ? Effect.interrupt
+      : Effect.fail(new Tool.Error({ message: String(Cause.squash(cause)) })),
+  );
   const propose = (context: Tool.Context, input: Propose) =>
     Effect.gen(function* () {
       const { sessionID } = context;
@@ -1205,23 +1305,31 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
         }),
       ).pipe(Effect.uninterruptible);
       return {
-        content: `Queued Workflow review with ${ready ? "starting it" : "Double-check"} recommended. End the turn now. Nothing runs until the user starts it. Do not ask a separate question or repeat the plan.${starts(listed)}`,
+        content: `Queued Workflow review with ${ready ? "starting it" : "Double-check"} recommended. End the turn now. Nothing runs until the user starts it. If they clearly say yes in chat instead, start it with \`yes\`. Do not ask a separate question or repeat the plan.${starts(listed)}`,
         metadata: { handoff: "workflow", workflow: structuredClone(entry.workflow) },
       };
-    }).pipe(
-      Effect.catchCause((cause) =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.interrupt
-          : Effect.fail(new Tool.Error({ message: String(Cause.squash(cause)) })),
-      ),
-    );
+    }).pipe(explained);
+  const accept = ({ agent, sessionID }: Tool.Context, input: Yes) =>
+    Effect.gen(function* () {
+      const busy = running(run, yield* ctx.session.get({ sessionID }), sessionID);
+      if (agent !== "collab" || busy === undefined)
+        return yield* new Tool.Error({ message: "Only a running top-level Collab can start a workflow." });
+      const { rev, words } = yield* Effect.promise(() =>
+        run.serial(sessionID, () => agree(run, sessionID, busy, input)),
+      ).pipe(Effect.uninterruptible);
+      return {
+        content: `Started rev ${rev}. In your next message, tell the user you took "${words.text}" (${words.id}) as their yes, then carry on from the approval notice.`,
+      };
+    }).pipe(explained);
   const withdraw = (sessionID: string) =>
     run.serial(sessionID, async () => {
       await verifiedFlow(run, sessionID);
       const row = await run.records.read(sessionID);
       if (row?.state !== "pending") return false;
       if (settling(row)) throw new Error(ANSWERED);
-      await retire(run, row);
+      await recall(run, row);
+      invalidate(sessionID, "user");
+      await run.records.remove(sessionID);
       return true;
     });
   const discard = async (sessionID: string) => {
@@ -1230,5 +1338,5 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
     await cancel(run, row);
     await supersede(run, row);
   };
-  return { activate, propose, withdraw, discard, verifiedFlow: (root: string) => verifiedFlow(run, root) };
+  return { activate, propose, accept, withdraw, discard, verifiedFlow: (root: string) => verifiedFlow(run, root) };
 });
