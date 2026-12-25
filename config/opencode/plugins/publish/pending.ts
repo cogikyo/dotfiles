@@ -28,6 +28,7 @@ export type Entry = {
   local?: ReturnType<typeof candidate>;
   rows: readonly Offered[];
   chat?: { readonly messageID: string; admitted?: boolean; settled?: boolean };
+  answered?: number;
   busy: number;
   sequence: number;
   startedAt: number;
@@ -111,8 +112,9 @@ export function current(entry: Entry) {
   return offers.get(entry.context.sessionID) === entry && !Deferred.isDoneUnsafe(entry.stop);
 }
 
-export function reply(entry: Entry, id: string, answer?: Form.Answer) {
+export function reply(entry: Entry, id: string, at: number, answer?: Form.Answer) {
   if (entry.form?.id !== id || entry.sending) return;
+  entry.answered ??= at;
   Deferred.doneUnsafe(entry.signal, Effect.succeed(structuredClone(answer)));
 }
 

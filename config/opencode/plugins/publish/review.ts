@@ -79,7 +79,13 @@ const settle = Effect.fn("publish.settle")(function* (run: Run, entry: Entry, in
   entry.sending = true;
   if (decisions) {
     const ship = ships.create(
-      { root: sessionID, callID, form: info.id, ...(entry.chat?.settled && { said: entry.chat.messageID }) },
+      {
+        root: sessionID,
+        callID,
+        form: info.id,
+        ...(entry.answered !== undefined && { since: entry.answered }),
+        ...(entry.chat?.settled && { said: entry.chat.messageID }),
+      },
       entry.rows,
       decisions,
     );

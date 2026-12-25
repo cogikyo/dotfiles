@@ -5,8 +5,10 @@ import { Cause, Effect, Option, Schedule, Schema, Semaphore } from "effect";
 import { ineligible } from "../done/state.ts";
 import { landed, send as push } from "../guard/push.ts";
 import { candidates, inspect, land } from "../guard/release.ts";
+import { located, opened } from "../mail/store.ts";
 import { workWait } from "../mail/verdicts.ts";
 import { alert, arrived } from "../question/arrived.ts";
+import { halts, stopped } from "../sessions/hold.ts";
 import { Item } from "./item.ts";
 import { candidate, Effect as Action, headers, name, type Decision, type Report } from "./offer.ts";
 import { confirm, fresh, send as post } from "./post.ts";
@@ -50,6 +52,7 @@ export const Ship = Schema.Struct({
   callID: Schema.String,
   said: Schema.optionalKey(Schema.String),
   request: Schema.optionalKey(Schema.String),
+  since: Schema.optionalKey(Schema.Int),
   at: Schema.Int,
   ended: Schema.optionalKey(Schema.Int),
   rows: Schema.Array(Row),
@@ -214,8 +217,9 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
   });
 
   const note = (ship: Ship, { id, item }: Notice) => {
-    const { root, form, said: message, rows, notices } = ship;
+    const { root, form, said: message, since = 0, rows, notices } = ship;
     const { items, ...call } = progress(ship);
+    const answered = form && notices[0].id === id;
     const next = rows.find((row) => row.item.id === item);
     return {
       id,
@@ -223,7 +227,8 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
       ...(approved(ship) ? { description: summary(ship), text: body(ship, next) } : declined(ship)),
       metadata: {
         source: "publish",
-        state: form && notices[0].id === id ? "answered" : "result",
+        state: answered ? "answered" : "result",
+        ...(answered && { at: since }),
         ...call,
         ...(approved(ship) && { items }),
         ...(message && { said: message }),
@@ -284,6 +289,13 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     const open = yield* session.get({ sessionID: ship.root }).pipe(Effect.option);
     if (Option.isNone(open) || shut(open.value)) {
       yield* end(ship);
+      return;
+    }
+    const root = open.value;
+    const stop = stopped(root);
+    const still = () => opened(located(ctx.app.channel), (db) => halts(db, root));
+    if (stop && (stop.at > (ship.since ?? ship.at) || (ship.since === undefined && still()))) {
+      yield* end(put(ship, at, { state: "unreached", note: "Cullyn hit Stop before it started." }));
       return;
     }
     const refused = row.go && (yield* hooks.spend(ship.root, row.go, row.item, `${ship.callID}:${row.item.id}`));
@@ -400,7 +412,7 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
   });
 
   const create = (
-    base: Pick<Ship, "root" | "callID" | "form" | "said">,
+    base: Pick<Ship, "root" | "callID" | "form" | "said" | "since">,
     rows: readonly Omit<Row, "state">[],
     decisions?: readonly Decision[],
   ): Ship => ({

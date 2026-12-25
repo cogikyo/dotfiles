@@ -79,11 +79,13 @@ const watch = (run: Run) =>
             yield* run.ships.abandon(sessionID).pipe(Effect.forkIn(run.scope));
           const entry = offers.get(sessionID);
           if (!entry || !run.owned.has(entry)) return;
-          if (event.type === "form.replied") return reply(entry, event.data.id, event.data.answer);
-          if (event.type === "form.cancelled") return event.location && reply(entry, event.data.id);
+          if (event.type === "form.replied") return reply(entry, event.data.id, event.created, event.data.answer);
+          if (event.type === "form.cancelled") return event.location && reply(entry, event.data.id, event.created);
           if (entry.chat && !entry.sending) {
-            if (event.type === "session.inbox.enqueued" && event.data.inboxID === entry.chat.messageID)
+            if (event.type === "session.inbox.enqueued" && event.data.inboxID === entry.chat.messageID) {
+              entry.answered ??= event.created;
               return yield* approve(run, entry, entry.chat);
+            }
             if (event.type === "session.execution.started" && entry.chat.admitted) return;
           }
           if (!follows(event, entry.sequence)) return;
@@ -169,7 +171,7 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
   const allowed = yield* goes(run, sessionID, rows);
   if (allowed) {
     if (local) candidates.set(sessionID, local);
-    yield* run.ships.save(run.ships.create({ root: sessionID, callID }, allowed));
+    yield* run.ships.save(run.ships.create({ root: sessionID, callID, since: Date.now() }, allowed));
     yield* run.ships.drive(sessionID).pipe(Effect.forkIn(run.scope));
     return { content: "The running plan already approved this set, so it has started. Its result will follow." };
   }

@@ -2848,6 +2848,9 @@ Those agents can't open new cards while the session is stopped.
 The session's own cards stay open.
 It leaves one line for the agent, which reaches the transcript with Cullyn's next message.
 
+An approved [set](#running-a-set) that is running finishes the item it's on, and the rest is not reached, even if Cullyn frees the session first.
+A set he approves after the stop runs.
+
 `metadata.workflowStop` on the root keeps the whole tree quiet, across restarts too.
 Before every model step, a hook in `workflow/server.ts` checks the root's mark and interrupts a stopped session.
 It runs before the host delivers input, so agent results, shell notices and automations wait in the inbox.

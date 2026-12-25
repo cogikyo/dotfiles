@@ -90,9 +90,14 @@ const freed = `
   )
   ${released.replace("FROM session_message", "FROM later")}`;
 
-export function halts(db: Database, { id, metadata }: Root) {
+export function stopped({ id, metadata }: Root) {
   const stop = metadata?.workflowStop;
-  if (!stopping(stop) || stop.by !== id) return;
+  return stopping(stop) && stop.by === id ? stop : undefined;
+}
+
+export function halts(db: Database, { id, metadata }: Root) {
+  const stop = stopped({ id, metadata });
+  if (!stop) return;
   return db.query(freed).get(id, stop.seq, JSON.stringify(stop.queued), stop.at) ? undefined : stop;
 }
 
