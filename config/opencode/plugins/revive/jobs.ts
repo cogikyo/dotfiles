@@ -1,11 +1,11 @@
 import type { Plugin } from "@opencode/plugin";
-import { reserve } from "../mail/admission.ts";
+import { clearOfCards, reserve } from "../mail/admission.ts";
 import { passive } from "../mail/consumer.ts";
 import { opened } from "../mail/store.ts";
 import { halted } from "../sessions/hold.ts";
 import { activity } from "../sessions/query.ts";
 import { tag } from "../sessions/tags.ts";
-import { free } from "./guard.ts";
+import { forms, free } from "./guard.ts";
 
 const text = [
   "The server restarted while this session was idle, and a background job ended without a turn to tell you.",
@@ -16,7 +16,7 @@ const text = [
 const { busy, suspended, compacting } = activity("s");
 // After a restart, OpenCode leaves these notices without starting a turn. Only job notices carry a job ID.
 const unheard = `
-  SELECT s.id AS sessionID, s.title, i.id AS notice, max(i.enqueued_seq)
+  SELECT s.id AS sessionID, s.title, s.directory, s.workspace_id AS workspace, i.id AS notice, max(i.enqueued_seq)
   FROM session_inbox i JOIN session_v2 s ON s.id = i.session_id
   WHERE json_type(i.payload, '$.metadata.jobID') IS NOT NULL AND i.time_created >= ?1
     AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = s.id AND (${passive}) IS NOT TRUE)
@@ -25,7 +25,7 @@ const unheard = `
     AND json_type(s.metadata, '$.closed') IS NULL AND json_type(s.metadata, '$.park') IS NULL
     AND json_type(s.metadata, '$.parkAsk') IS NULL AND json_type(s.metadata, '$.automation') IS NULL
   GROUP BY s.id`;
-type Unheard = { sessionID: string; title: string | null; notice: string };
+type Unheard = { sessionID: string; title: string | null; directory: string; workspace: string | null; notice: string };
 
 const waiting = (file: string) =>
   opened(file, (db) =>
@@ -34,15 +34,17 @@ const waiting = (file: string) =>
       .all(performance.timeOrigin)
       .filter(({ sessionID, title }) => {
         const marked = tag(title ?? undefined);
-        return !marked?.state && !marked?.flags.includes("refusals") && !halted(db, sessionID);
+        return (
+          !marked?.state && !marked?.flags.includes("refusals") && !halted(db, sessionID) && clearOfCards(db, sessionID)
+        );
       }),
   );
 
 async function tell(ctx: Plugin.Context, file: string, { sessionID, notice }: Unheard) {
-  if (!(await free(ctx, file, sessionID))) return;
   const release = reserve(file, sessionID);
   if (!release) return;
   try {
+    if (!(await free(ctx, file, sessionID))) return;
     if (!waiting(file).some((item) => item.notice === notice)) return;
     await ctx.session.synthetic({
       sessionID,
@@ -57,6 +59,17 @@ async function tell(ctx: Plugin.Context, file: string, { sessionID, notice }: Un
   }
 }
 
+const loaded = new Set<string>();
+
+// Only a session's own folder can see its permission prompts, so other folders just load it, once per notice.
+async function load(ctx: Plugin.Context, { sessionID, notice }: Unheard) {
+  if (loaded.has(notice)) return;
+  loaded.add(notice);
+  await forms(ctx, sessionID);
+}
+
 export async function report(ctx: Plugin.Context, file: string, fail: () => void) {
-  await Promise.all(waiting(file).map((item) => tell(ctx, file, item).catch(fail)));
+  const { directory, workspaceID } = ctx.location;
+  const here = (item: Unheard) => item.directory === directory && item.workspace === (workspaceID ?? null);
+  await Promise.all(waiting(file).map((item) => (here(item) ? tell(ctx, file, item) : load(ctx, item)).catch(fail)));
 }
