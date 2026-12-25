@@ -18,7 +18,7 @@ import { api } from "./rpc.ts";
 import { message, type Context, type Session } from "./source.ts";
 import { split } from "./tags.ts";
 
-export const roleColors = {
+const roleColors = {
   [roles.owner.icon]: colors.orange,
   [roles.coordinator.icon]: colors.sky,
   [roles.task.icon]: colors.blue,
