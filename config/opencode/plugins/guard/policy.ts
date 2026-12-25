@@ -1091,7 +1091,12 @@ function unclear(call: Reading) {
     return `\`git ${sub}\` with \`-c\` or \`--config-env\` can change what it pushes; run it without them`;
   if (!call.local || places.includes(undefined) || written.some((word) => globbed.test(word)))
     return `the guard cannot tell which repo \`git ${sub}\` runs in; run it on its own with \`workdir\` set to the repo, no \`GIT_*\` names, and no \`~\` or \`$\` in redirects`;
-  return undefined;
+  if (workplace(call)) return undefined;
+  const missing = places.find((place) => place !== undefined && !stat(place)?.isDirectory());
+  return (
+    missing &&
+    `the guard cannot tell which repo \`git ${sub}\` runs in, because there is no folder at ${missing} yet; create it first, then push in a separate call`
+  );
 }
 
 function expanded(call: Reading) {
