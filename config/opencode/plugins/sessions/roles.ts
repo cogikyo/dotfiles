@@ -198,9 +198,9 @@ export function unchanged(
   );
 }
 
-export function icon(session: Session) {
+export function roleOf(session: Session): Role | undefined {
   const assignment = recover(session);
-  return assignment && roles[kind(assignment)].icon;
+  return assignment && kind(assignment);
 }
 
 export function note(assignment: Assignment) {

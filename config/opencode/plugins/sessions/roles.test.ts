@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gemini } from "../agy/schema.ts";
-import { active, icon, propose, recover, roles } from "./roles.ts";
+import { active, propose, recover, roleOf } from "./roles.ts";
 import type { api, Saved } from "./rpc.ts";
 import plugin from "./server.ts";
 
@@ -120,13 +120,13 @@ async function harness(...others: Session[]) {
   };
 }
 
-test("a closed root keeps its historical role icon without activating the mode", () => {
+test("a closed root keeps its historical role without activating the mode", () => {
   const session = { id: sessionID, title, time: {}, metadata: { sessionRole: owner } };
   expect(active(session)).toEqual(owner);
-  expect(icon(session)).toBe(roles.owner.icon);
+  expect(roleOf(session)).toBe("owner");
   session.title = "[CLOSED] Old";
   expect(active(session)).toBeUndefined();
-  expect(icon(session)).toBe(roles.owner.icon);
+  expect(roleOf(session)).toBe("owner");
 });
 
 test("stale identity, title, role, closed and child sessions cannot save", async () => {

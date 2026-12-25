@@ -2340,8 +2340,26 @@ Each TUI tracks these requests from startup, so both pickers list Waiting at onc
 Recent puts permissions first, then other requests and the remaining sessions.
 Search matches the group name and the detail line, so "parked usage" or "stale" filters.
 
+Both pickers and the sidebar title show a session's [role](#sessions) in the title itself, from `looks` in `sessions/dither.ts`:
+
+| Role        | Title in the pickers | Dots after the title          |
+| ----------- | -------------------- | ----------------------------- |
+| Owner       | orange first letter  | orange peaks                  |
+| PM          | sky `PM`             | sky lines that split and join |
+| Maintainer  | blue                 | blue rings                    |
+| Contributor | plain                |                               |
+| None        | italic               |                               |
+
+- The dots are braille characters, up to 13 cells in a picker and 8 in the sidebar.
+  - They shrink to the free space, and under 4 cells they don't show.
+  - They sit after the title because OpenTUI can't draw an image or pattern under text.
+- A closed, archived or research row keeps its faded title and draws its dots in that color.
+- The selected row draws its title and dots in the selection's text color.
+- In the sidebar, Owner and PM titles keep the plain text color.
+
 While a top-level session without a tag state is parked, `sessions/tui.tsx` prefixes its sidebar title with the wake glyph and tints it in that wake's palette color, keeping the tint across theme reloads.
-Unpark, session switch, or plugin cleanup restores the plain title and theme text color.
+A parked Maintainer's title takes the wake color instead of blue.
+Unpark, session switch, or plugin cleanup restores the role's look or the plain title.
 Like `retitle/tui.tsx` and `artifact/tui.tsx`, it hooks the native title node through `retitle/title.ts`'s private-field lookup, so a host layout change silently leaves the title unstyled.
 
 `sessions/tui.tsx` binds `ctrl+o` to Open and `ctrl+r` to Recent; `sessions/open.tsx` serves both pickers.

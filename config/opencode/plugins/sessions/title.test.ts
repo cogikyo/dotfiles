@@ -19,6 +19,7 @@ function makeNode(initialTitle: string, initialFg: RGBA) {
     renderText(): string;
   } = {
     destroyed: false,
+    attributes: 0,
     ops,
     get isDestroyed() {
       return node.destroyed;

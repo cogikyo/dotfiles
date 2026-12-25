@@ -10,11 +10,11 @@ import { api } from "../mail/rpc.ts";
 import { looks } from "../mail/tone.ts";
 import { colors, pressure, roles } from "../statusline/palette.ts";
 import { mix } from "../statusline/working.tsx";
+import { dither, looks as roleLooks } from "./dither.ts";
 import { summary, type Detail } from "./park-detail.ts";
 import { parked, parkLabels } from "./park.ts";
 import { formKind, lead, tally, variants, type Attention, type pending, type Kind as RequestKind } from "./pending.ts";
-import { roleColors } from "./role.tsx";
-import { icon, kind as roleKind, recover, roles as kinds } from "./roles.ts";
+import { roleOf, roles as kinds, type Role } from "./roles.ts";
 import { api as sessions, limit, type Limit, type Stop } from "./rpc.ts";
 import type { Context, Session, Source } from "./source.ts";
 import { tag, title, type State } from "./tags.ts";
@@ -37,7 +37,7 @@ export type Option<Value> = Omit<DialogSelectOption<Value>, "footer"> & {
   readonly fg?: RGBA;
   readonly searchText?: string;
   readonly titleView?: () => JSX.Element;
-  readonly icon?: string;
+  readonly role?: Role;
   readonly gutter?: (color: RGBA) => JSX.Element;
   readonly decision?: RequestKind;
   readonly details?: readonly string[];
@@ -78,6 +78,8 @@ export const located = (context: Context): Located | undefined => context.locati
 const TITLE_WIDTH = 61;
 
 const LINE_WIDTH = 79;
+
+const DOTS = 13;
 
 const LIMITED = "child limited";
 
@@ -279,10 +281,7 @@ const idleSince = (session: Session) => session.time.idle ?? session.time.update
 const ages = [15, 30, 60, 120, 240, 1440, 2880, 4320].map((minutes) => minutes * 60_000);
 
 export function idle(list: Session[], rank: Rank, now: number) {
-  const assigned = Map.groupBy(list, (session) => {
-    const assignment = recover(session);
-    return assignment && roleKind(assignment);
-  });
+  const assigned = Map.groupBy(list, roleOf);
   return idleRoles.flatMap((role) => {
     const label = role ? `${kinds[role].label}s` : "Unassigned";
     const category = `Idle · ${label}`;
@@ -382,71 +381,39 @@ function Mark(props: {
   );
 }
 
-type Aside = ReturnType<typeof aside>;
-type RoleIcon = ReturnType<typeof icon>;
-
 const lineWidth = (width: number) => Math.min(LINE_WIDTH, width - 11);
 
-const leadingRole = (role?: RoleIcon) =>
-  role === kinds.owner.icon || role === kinds.coordinator.icon ? role : undefined;
-
-const trailingRole = (role?: RoleIcon) => (role === kinds.task.icon || role === kinds.ongoing.icon ? role : undefined);
-
-type Marks = { role?: RoleIcon; mail: boolean; capped: boolean; width: number };
+type Marks = { mail: boolean; capped: boolean; width: number };
 
 function inset(note: Footer, marks: Marks) {
-  return (
-    (marks.mail ? 2 : 0) +
-    (note.tag ? 2 : 0) +
-    (marks.capped ? LIMITED.length + 1 : 0) +
-    (leadingRole(marks.role) ? 2 : 0) +
-    (note.detail ? 2 : 0)
-  );
+  return (marks.mail ? 2 : 0) + (note.tag ? 2 : 0) + (marks.capped ? LIMITED.length + 1 : 0) + (note.detail ? 2 : 0);
 }
 
-function fit(text: string, note: Footer & Aside, marks: Marks) {
-  const line = lineWidth(marks.width);
-  const available = Math.min(TITLE_WIDTH, line - Bun.stringWidth(note.footer));
-  const room = available - inset(note, marks);
-  return Bun.sliceAnsi(text, 0, Math.max(1, room), "…");
-}
+const roomFor = (tail: string, note: Footer, marks: Marks) =>
+  Math.min(TITLE_WIDTH, lineWidth(marks.width) - Bun.stringWidth(tail)) - inset(note, marks);
 
-function aside({ footer, prefix = [], ageWidth = 3 }: Footer, role?: RoleIcon) {
+function aside({ footer, prefix = [], ageWidth = 3 }: Footer) {
   const at = footer.lastIndexOf(" · ");
   const project = footer.slice(0, Math.max(at, 0));
   const age = footer.slice(at < 0 ? 0 : at + 3).padStart(ageWidth);
   const body = [...prefix, ...(project ? [project] : [])].join("  ");
-  const side = trailingRole(role);
-  const head = side ? (body ? `${body} ` : "") : body ? `${body}   ${age}` : age;
-  const time = side ? ` ${age}` : "";
-  return { side, lead: head, time, footer: `${head}${side ?? ""}${time}` };
+  return body ? `${body}   ${age}` : age;
 }
 
 function tailFor(note: Footer, text: string, marks: Marks) {
-  const { role, width } = marks;
   if (note.expanded) {
-    const full = aside({ ...note, footer: note.expanded }, role);
-    const used = Bun.stringWidth(text) + Bun.stringWidth(full.footer) + inset(note, marks);
-    if (used + 2 <= lineWidth(width)) return full;
+    const full = aside({ ...note, footer: note.expanded });
+    const used = Bun.stringWidth(text) + Bun.stringWidth(full) + inset(note, marks);
+    if (used + 2 <= lineWidth(marks.width)) return full;
   }
-  const tail = aside(note, role);
+  const tail = aside(note);
   if (!note.detail) return tail;
-  const grow = note.prefix?.length ? 2 : tail.side ? 1 : 3;
-  const room = lineWidth(width) - Bun.stringWidth(tail.footer) - inset(note, marks) - grow;
+  const grow = note.prefix?.length ? 2 : 3;
+  const room = lineWidth(marks.width) - Bun.stringWidth(tail) - inset(note, marks) - grow;
   const span = room - Math.min(Bun.stringWidth(text), Math.floor(room * 0.45));
   if (span < 10) return tail;
   const label = summary(note.detail, span, "  ");
-  return aside({ ...note, footer: `${label} · ${note.footer}` }, role);
-}
-
-function Tail(props: Aside & { style: { bold: boolean; fg?: RGBA }; lit: boolean }) {
-  return (
-    <span style={props.style}>
-      {props.lead}
-      {props.side ? <span style={{ fg: props.lit ? undefined : roleColors[props.side] }}>{props.side}</span> : ""}
-      {props.time}
-    </span>
-  );
+  return aside({ ...note, footer: `${label} · ${note.footer}` });
 }
 
 type Markers = {
@@ -461,16 +428,16 @@ export const rows = ({ width, mailed, near, limits, lit }: Markers) =>
   function row(context: Context, session: Session, current: boolean, note: Footer): Option<string> {
     const theme = () => dialog(context);
     const text = title(session);
-    const role = icon(session);
-    const ahead = leadingRole(role);
+    const role = roleOf(session);
+    const look = role && roleLooks[role];
     const mail = () => (mailable(session) ? mailed(session.id) : undefined);
     const badge = () => {
       const level = mail();
       return level ? looks[level] : undefined;
     };
     const capped = () => limits(session.id);
-    const marks = () => ({ role, mail: !!mail(), capped: capped(), width: width() });
-    const tail = note.detail || note.expanded ? tailFor(note, text, marks()) : aside(note, role);
+    const marks = () => ({ mail: !!mail(), capped: capped(), width: width() });
+    const tail = note.detail || note.expanded ? tailFor(note, text, marks()) : aside(note);
     // The host hands `fg` to the gutter only on the selected row; a fresh copy makes `color === focused` mean selected, where an equal theme color would not.
     const focused = RGBA.clone(theme().text.action.primary.focused);
     const [selected, setSelected] = createSignal(false);
@@ -491,20 +458,41 @@ export const rows = ({ width, mailed, near, limits, lit }: Markers) =>
       );
     };
     const state = tag(session.title)?.state;
-    const style = (color: RGBA) => {
-      const here = near?.(session);
-      const fg = here === false ? mix(color, theme().background.base, FADE) : color;
-      return { bold: here === true, fg: plain() ? fg : undefined };
+    const fade = (color: RGBA) => (near?.(session) === false ? mix(color, theme().background.base, FADE) : color);
+    const style = (color: RGBA) => ({ bold: near?.(session) === true, fg: plain() ? fade(color) : undefined });
+    const fitted = () => Bun.sliceAnsi(text, 0, Math.max(1, roomFor(tail, note, marks())), "…");
+    const letters = () => {
+      const shown = fitted();
+      if (state) return shown;
+      if (!role) return <span style={{ italic: true }}>{shown}</span>;
+      const lit = look?.lit.exec(shown);
+      if (!look || !lit || selected()) return shown;
+      return [
+        shown.slice(0, lit.index),
+        <span style={{ fg: fade(look.color) }}>{lit[0]}</span>,
+        shown.slice(lit.index + lit[0].length),
+      ];
+    };
+    const dots = () => {
+      if (!look) return "";
+      // The mail glyph spills into the cell after it.
+      const gap = mail() && !capped() ? "  " : " ";
+      const room = roomFor(tail, note, marks()) - Bun.stringWidth(fitted()) - gap.length - 1;
+      const { background, text: ink } = theme();
+      const cells = selected()
+        ? dither(look, Math.min(DOTS, room), ink.action.primary.focused, background.action.primary.focused)
+        : dither(look, Math.min(DOTS, room), fade(state ? faded(context, state) : look.dots), background.base);
+      return cells.length ? [gap, ...cells.map(({ text, fg }) => <span style={{ fg }}>{text}</span>)] : "";
     };
     return {
       ...note,
       title: text,
-      icon: role,
+      role,
       value: session.id,
       fg: focused,
       gutter,
-      footerText: tail.footer,
-      footer: () => <Tail {...tail} style={style(note.footerColor ?? theme().text.muted)} lit={selected()} />,
+      footerText: tail,
+      footer: () => <span style={style(note.footerColor ?? theme().text.muted)}>{tail}</span>,
       titleView: () => (
         <span style={style(state ? faded(context, state) : theme().text.base)}>
           {note.tag ? (
@@ -516,8 +504,7 @@ export const rows = ({ width, mailed, near, limits, lit }: Markers) =>
           ) : (
             ""
           )}
-          {ahead && <span style={{ fg: selected() ? undefined : roleColors[ahead] }}>{`${ahead} `}</span>}
-          {fit(text, { ...note, ...tail }, marks())}
+          {letters()}
           {badge() ? (
             plain() ? (
               <span style={{ fg: badge()!.tone }}>{` ${badge()!.glyph}`}</span>
@@ -536,6 +523,7 @@ export const rows = ({ width, mailed, near, limits, lit }: Markers) =>
           ) : (
             ""
           )}
+          {dots()}
         </span>
       ),
     };
@@ -551,7 +539,7 @@ const signature = (option: Option<unknown>) =>
   [
     JSON.stringify(option.value),
     option.title,
-    option.icon ?? "",
+    option.role ?? "",
     option.footerText ?? "",
     option.category ?? "",
     option.searchText ?? "",

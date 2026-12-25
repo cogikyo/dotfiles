@@ -4,6 +4,7 @@ import { createEffect, createMemo, createRoot, createSignal, onCleanup, Show } f
 import { Rail } from "../question/sidebar.tsx";
 import { title as sidebarTitle } from "../retitle/title.ts";
 import { colors } from "../statusline/palette.ts";
+import { dither, looks } from "./dither.ts";
 import { links } from "./links.ts";
 import { open } from "./open.tsx";
 import { detail } from "./park-detail.ts";
@@ -11,8 +12,8 @@ import { park, ParkBar, unpark } from "./park-menu.tsx";
 import { Proposal } from "./park-proposal.tsx";
 import { parked, when } from "./park.ts";
 import { pending } from "./pending.ts";
-import { role, roleColors } from "./role.tsx";
-import { icon } from "./roles.ts";
+import { role } from "./role.tsx";
+import { roleOf } from "./roles.ts";
 import { requestMarks, stopped, type Kind, type Picker } from "./rows.tsx";
 import { source, type Context } from "./source.ts";
 import { retag, tag, title, type State, type Tag } from "./tags.ts";
@@ -93,6 +94,9 @@ function tagging(context: Context) {
   ] as const;
 }
 
+/** The host's 42-cell sidebar less its padding and the cell `retitle/tui.tsx` adds. */
+const TITLE_ROOM = 37;
+
 function SessionTitle(props: { context: Context; sessionID: string }) {
   const [node, setNode] = createSignal<TextRenderable>();
   const session = () => props.context.data.session.get(props.sessionID);
@@ -109,13 +113,24 @@ function SessionTitle(props: { context: Context; sessionID: string }) {
     void sync();
     return links(props.context, () => data.list(), sync);
   });
-  const roleIcon = createMemo(() => {
+  const assigned = createMemo(() => {
     const current = session();
-    return current && icon(current);
+    return current && roleOf(current);
   });
+  const look = () => {
+    const role = assigned();
+    return role && looks[role];
+  };
+  const room = createMemo(() => TITLE_ROOM - Bun.stringWidth(session()?.title ?? "") - (held() ? 2 : 0) - 1);
   const suffix = createMemo(() => {
-    const glyph = roleIcon();
-    return glyph && TextNodeRenderable.fromString(` ${glyph}`, { fg: roleColors[glyph] });
+    const found = look();
+    if (!found) return;
+    const cells = dither(found, Math.min(8, room()), found.dots, props.context.theme.background.raised.base);
+    if (!cells.length) return;
+    return TextNodeRenderable.fromNodes([
+      TextNodeRenderable.fromString(" "),
+      ...cells.map(({ text, fg }) => TextNodeRenderable.fromString(text, { fg })),
+    ]);
   });
   const paint = styler();
   let gone = false;
@@ -130,7 +145,11 @@ function SessionTitle(props: { context: Context; sessionID: string }) {
 
   createEffect(() => {
     const base = props.context.theme.text.base;
-    paint.apply(node(), held(), base, suffix());
+    paint.apply(node(), held(), base, {
+      suffix: suffix(),
+      fg: assigned() === "ongoing" ? look()?.color : undefined,
+      italic: !!session() && !session()?.parentID && !assigned(),
+    });
   });
 
   onCleanup(() => {
