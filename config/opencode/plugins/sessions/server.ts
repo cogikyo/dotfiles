@@ -26,6 +26,7 @@ import { notices, parkNotice } from "./notices.ts";
 import { Asked, kinds, line, Park, parked, proofName, waitAlarm } from "./park.ts";
 import { settling } from "./proof.ts";
 import { render } from "./query.ts";
+import { readReach } from "./reach.ts";
 import { recovery, terminal } from "./recovery.ts";
 import { rename } from "./rename.ts";
 import {
@@ -479,6 +480,11 @@ export default Plugin.define({
         return error(page, `sessions: ${sessionID} ${why}`, { sessionID });
       },
       providerStats: () => readProviderStats(store, controller.signal),
+      reach: (_, context) =>
+        readReach(store, AbortSignal.any([controller.signal, context.signal])).catch((error: unknown) => {
+          fail(error);
+          return context.error("unavailable", "sessions: reach unavailable", {});
+        }),
       dashboard: () => readDashboard(store, controller.signal),
       park: requests(ctx, store, asks),
       unpark: unparks.request,

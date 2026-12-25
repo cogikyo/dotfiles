@@ -111,6 +111,13 @@ export const ProviderStats = Schema.Struct({
 });
 export type ProviderStats = typeof ProviderStats.Type;
 
+export const Reach = Schema.Struct({
+  counted_at: ProviderStats.fields.observed_at,
+  folders: Schema.Array(Schema.String),
+  groups: Schema.Array(Schema.Struct({ from: Count, to: Schema.Array(Count), sessions: Count })),
+});
+export type Reach = typeof Reach.Type;
+
 export const modelLimit = 24;
 const Timeline = Schema.optional(Schema.Array(Count).check(Schema.isMaxLength(32)));
 const DashboardModel = Schema.Struct({
@@ -325,6 +332,11 @@ export const api = Rpc.define({
     providerStats: {
       input: Schema.toStandardSchemaV1(Schema.Struct({})),
       output: Schema.toStandardSchemaV1(ProviderStats),
+    },
+    reach: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({})),
+      output: Schema.toStandardSchemaV1(Reach),
+      errors: { unavailable: rejected },
     },
     dashboard: {
       input: Schema.toStandardSchemaV1(Schema.Struct({})),
