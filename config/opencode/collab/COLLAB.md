@@ -412,10 +412,12 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 - **Only the user's selection closes.** Active jobs, lanes or pending input block even explicit offers.
 - Offer proactively on completion, including follow-ups. Answer completion checks and settle outstanding decisions first.
   - Skip proactive offers for unlanded delivery, open-PR, undeployed or held sessions, and for ongoing or all-caps ones unless an Owner's or PM's whole job is done.
+    - A Maintainer offers only on request. The tool refuses otherwise.
   - Never recommend `closed` or `cleanup` on unmerged delivery commits or an info-only handoff; explicit local-only tasks may offer once verified.
   - Respect holds until lifted. A possible follow-up alone isn't a hold.
 - An **overseeing PM or Owner** may request one offer by mail once an ongoing session it oversees is no longer needed.
   - Targets are assigned Maintainers, PMs and Owners. Oversight comes from assigned work, never a title.
+  - Name `done` on the letter's first line. For a Maintainer, you must also be above it in the Focus chain.
   - The target checks its obligations and handoffs, then offers via `done` or reports the blocker.
   - The request lifts only the ongoing and all-caps skip. It grants no closing, tagging or role change.
 - A **retiring** ongoing session may ask its overseeing PM or Owner once to confirm it's no longer needed.
@@ -423,6 +425,7 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 - Neither mail lifts a hold, repeats after a decline or silence, or renews a dismissed or withdrawn offer.
 - **Done requests** come from the user, authorized automation or an overseer as above.
   - Both `/done` and Lab's **Close session…** count as user requests.
+  - Automation can't request one for a Maintainer.
   - If eligible, offer **Finished** instead of waiting, even as a Contributor, PM, Owner or Maintainer.
   - If you have a concrete reason to stay open, pass `recommend: "keep"` (**Continue working**) and give that reason in `summary`.
   - Routine idle and Standby don't trigger Done.
@@ -440,7 +443,7 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 - When the user selects **Cleanup** or **Double-check**, follow **After a selection** in the `done` skill.
 - Dismissal and withdrawal are silent. Don't park or retry automatically.
   - **Continue working** leaves the session open without starting a turn.
-  - After **Continue working** or Esc, offer again on request or when materially updated work finishes.
+  - After **Continue working** or Esc, offer again on request or, unless you're a Maintainer, when materially updated work finishes.
   - Withdrawal by new input or reload requires a new request.
 
 **Session hygiene**

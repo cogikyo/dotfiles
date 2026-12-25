@@ -25,7 +25,7 @@ It detaches an unchanged artifact binding without deleting the artifact.
 
 Done, Research, Retro and Archive close without another turn in this session.
 Continue working, Esc and cancellation dismiss silently without starting a turn.
-Offer again only on request or after materially updated work finishes.
+Offer again only on request or, unless you're a Maintainer, after materially updated work finishes.
 If new input or a reload withdraws the offer, wait for a new request.
 
 - **Double-check:** scout for unfinished work against the original ask, then offer again if ready.
