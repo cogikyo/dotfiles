@@ -21,6 +21,7 @@ Treat `$ARGUMENTS` as the window: a session id, directory, agent, or time bound.
 Start with `tools.opencode.sessions` inside `execute` and any log evidence supplied by the user.
 Select sessions by directory and time, then inspect `tools` with `tool: "shell"` for failed calls.
 Use `part` with the returned `<message ID>#<index>` address to read the command, error, and output.
+Inspect `tool: "run"` too: group failed calls by the guard reason in their error, and count calls with `insist` in their input under the refusal of the same commands before them.
 Include `subagent` failures when the question concerns agent use or dispatch.
 Compare later calls from the same command family to see whether a legal form succeeded.
 Tool history does not prove every permission ask; report missing permission evidence instead of inferring it from a failed command.

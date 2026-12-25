@@ -47,6 +47,11 @@ const service =
 const typing =
   "agents must not type, press keys or run programs on Cullyn's desktop, since that could approve something as him; `hyprctl` and `tmux` may only read, and browser checks go through `verify/browser`";
 
+export const softSurfaces: ReadonlyMap<string, string> = new Map([
+  [service, "it can start, stop or change units that carry your approvals"],
+  [typing, "it can type, press keys or run programs on your desktop, which could approve something as you"],
+]);
+
 export const runsFile = (file: string) => within(file, runs) || runsText.test(file);
 
 const unit = (word: string) => {
@@ -114,7 +119,7 @@ const files = (arg: string, dirs: readonly string[]) =>
 
 const runner = (file: string) => file.startsWith("/nix/store/") && path.basename(file) === "cardrun";
 
-export function surface({ command, words: whole, dir, dirs }: Launch) {
+export function* surfaces({ command, words: whole, dir, dirs }: Launch) {
   const [name, ...rest] = command;
   const args = argv(rest);
   const bases = dirs ? [...dirs] : dir === undefined ? [] : [dir];
@@ -125,28 +130,27 @@ export function surface({ command, words: whole, dir, dirs }: Launch) {
   ]);
   const is = (program: string) => programs.has(program);
 
-  if (is("cardrun") && args.join() !== "list") return runsReason;
-  if (typists.intersection(programs).size || args.some((arg) => arg.includes("/dev/uinput"))) return typing;
-  if (is("hyprctl") && !hyprctl(args)) return typing;
-  if (is("kitty") && !["--version", "-v", "--help", "-h"].includes(args[0] ?? "")) return typing;
-  if (is("kitten") && args.some((arg) => arg.startsWith("@"))) return typing;
-  if (is("tmux") && !tmux(args)) return typing;
-  if (is("screen") && !["-ls", "-list", "-v", "--version"].includes(args.join())) return typing;
-  if ((is("pkill") || is("killall")) && args.some(unit)) return service;
-  if (is("systemctl") && args.some(unit) && !systemctl(args)) return service;
-  if (is("systemd-run") && units(command).some(unit)) return service;
+  if (is("cardrun") && args.join() !== "list") yield runsReason;
+  if (typists.intersection(programs).size || args.some((arg) => arg.includes("/dev/uinput"))) yield typing;
+  if (is("hyprctl") && !hyprctl(args)) yield typing;
+  if (is("kitty") && !["--version", "-v", "--help", "-h"].includes(args[0] ?? "")) yield typing;
+  if (is("kitten") && args.some((arg) => arg.startsWith("@"))) yield typing;
+  if (is("tmux") && !tmux(args)) yield typing;
+  if (is("screen") && !["-ls", "-list", "-v", "--version"].includes(args.join())) yield typing;
+  if ((is("pkill") || is("killall")) && args.some(unit)) yield service;
+  if (is("systemctl") && args.some(unit) && !systemctl(args)) yield service;
+  if (is("systemd-run") && units(command).some(unit)) yield service;
 
   const links = !inspectors.has(name) && !wrapped(command).length;
   for (const arg of rest) {
-    if (runsText.test(arg)) return runsReason;
-    if (windowText.test(arg)) return typing;
+    if (runsText.test(arg)) yield runsReason;
+    if (windowText.test(arg)) yield typing;
     for (const file of files(arg, bases)) {
       const target = real(file);
       const reason = judge(file) ?? judge(target) ?? (links && runner(target) ? runsReason : undefined);
-      if (reason) return reason;
+      if (reason) yield reason;
     }
   }
-  return undefined;
 }
 
 /** The command with `$HOME` and other folders from the environment spelled out, so paths in it can be resolved. */

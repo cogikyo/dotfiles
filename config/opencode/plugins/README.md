@@ -1461,12 +1461,41 @@ If it fails before it asks for root, there is no second root tool: the agent rep
 The card shows every command in order, the reason and the directory. **Details** shows `expects`, which says what he'll have to type.
 The commands take at most 1,500 characters together and the directory 512; a longer call fails before a card opens.
 [Guard](#guard) checks each command as it would in `shell`. It refuses a push or landing that needs approval, which belongs to [`publish`](#publish).
+For some other rules, the agent can [insist](#insisting-after-a-refusal).
 
 - **Root:** when every command is `sudo` and plain words, one passkey tap approves the whole set.
   - Shell syntax, a `sudo` option or `expects` rules this out.
   - These commands can't read input.
 - **Shell:** anything else runs in one terminal, in order, and stops at the first failure.
   - Each `sudo` inside asks him for its own tap.
+
+### Insisting after a refusal
+
+The first refusal gives guard's reason and its better way, and tells the agent to try that.
+If nothing else works, the agent can call `run` again with `insist`, one line of at most 200 characters on what it tried and why nothing else works.
+That opens a card whose question shows the reason, why guard blocks it and why the agent insists.
+Together they must fit in 500 characters, or the call fails and says how much to cut.
+
+`insist` counts only after a refusal of the same commands, in the same session and folder.
+Opening the card uses up that refusal, so asking again starts over.
+Refusals stay in memory through a plugin reload, and a restart forgets them.
+
+**Agents can insist on** these rules:
+
+- Starting, stopping or signalling `cardrun-*`, `ganglia-*` and `turnkey*` units.
+- Typing, key presses and programs on the desktop, including `tmux` and `kitty`.
+- `pgrep -f` and `pkill -f` patterns, deletion with `rm` or `find`, and `systemd-run` flags and `cogikyo-*` names.
+- Commit message shape, `git rebase -r`, Go cache settings and `grok`.
+
+**Every other refusal is final** and doesn't mention `insist`:
+
+- Credentials, Firefox and `agy` profiles, OpenCode database secrets, and the run cards' files, sockets and `cardrun`.
+- Pushes, posts, `git merge`, `git pull`, usage resets and `opencode api`.
+- Anything guard couldn't read or check, including Git options that run a program.
+
+A list of commands follows its strictest rule, so one final refusal makes the whole call final.
+A command that also pushes, lands commits or names one of those routes in its text is final too.
+In `inspect()`, a rule can be insisted on only when `raise()` gets a line for the card, so a new rule is final until someone writes one.
 
 ### Answering a run card
 

@@ -6,6 +6,7 @@ import path from "node:path";
 import { expand } from "../guard/paths.ts";
 import { review } from "../guard/review.ts";
 import { mint } from "../question/ledger.ts";
+import { caps, Line } from "../question/rpc.ts";
 import type { Service } from "../question/service.ts";
 import { mine, open, runIt } from "./runner.ts";
 import { label } from "./text.ts";
@@ -27,6 +28,10 @@ const Input = Schema.Struct({
     description:
       "What he will have to type or answer, and any secret the output will show. Leave it out when nothing is.",
   }),
+  insist: Schema.optionalKey(Line(200)).annotate({
+    description:
+      "Only after a refusal of these same commands offered it: one line of at most 200 characters on what you tried instead and why nothing else works. Cullyn reads it on the card.",
+  }),
 });
 
 const description = [
@@ -35,6 +40,7 @@ const description = [
   "When every command is `sudo` and plain words, he approves the whole set with one passkey tap and none of them can read input. Otherwise the commands run in one shell terminal, and each `sudo` inside asks him for its own tap.",
   'Run a script directly, `sudo ./fix.sh` and not `sudo sh fix.sh`, so root runs exactly the file he approved. Its `$0` is then `/proc/self/fd/3`, so find its folder with `dirname "$(readlink -f "$0")"`.',
   "The result says which command stopped it, its exit code and the last output from before he typed anything.",
+  "Guard checks these commands as it does in the shell. When it refuses, do what the refusal suggests. Some refusals also offer `insist`, for when nothing else works.",
   "Get any approval the user or repository requires first. Don't use it to push, deploy or post; those go through `publish`.",
   "Only top-level sessions can call it. A child returns the commands to its parent as a blocker.",
 ].join(" ");
@@ -49,13 +55,50 @@ function shell() {
 const failed = (error: unknown) =>
   new Tool.Error({ message: `run: ${error instanceof Error ? error.message : String(error)}` });
 
+type Block = { readonly text: string; readonly raise?: readonly string[] };
+
 async function screened(commands: readonly string[], agent: string, cwd: string) {
-  for (const command of commands) {
-    const found = await review({ tool: "shell", input: { command, workdir: cwd }, agent, directory: cwd });
-    if ("problem" in found) throw new Error(`\`${command}\`: ${found.problem}`);
-    if (found.push || found.merges?.length)
-      throw new Error(`\`${command}\` pushes or lands commits; use \`publish\` or the shell instead`);
-  }
+  const found = await Promise.all(
+    commands.map(async (command): Promise<Block[]> => {
+      const result = await review({ tool: "shell", input: { command, workdir: cwd }, agent, directory: cwd });
+      if ("problem" in result) return [{ text: `\`${command}\`: ${result.problem}`, raise: result.raise }];
+      if (result.push || result.merges?.length)
+        return [{ text: `\`${command}\` pushes or lands commits; use \`publish\` or the shell instead` }];
+      return [];
+    }),
+  );
+  return found.flat();
+}
+
+declare global {
+  var runRefusals: Set<string> | undefined;
+}
+
+globalThis.runRefusals ??= new Set();
+const refusals = globalThis.runRefusals;
+
+const offer =
+  "Do that instead if it can do the job. Only if nothing else works, call `run` again with the same commands and folder, and say in `insist` what you tried and why nothing else works. That opens a card for Cullyn to decide.";
+
+function settle(blocks: readonly Block[], key: string, insist?: string) {
+  if (!blocks.length) return [];
+  const text = blocks.map((block) => block.text).join("\n");
+  if (!blocks.every(({ raise }) => raise)) throw new Error(text);
+  if (insist && refusals.delete(key)) return [...new Set(blocks.flatMap(({ raise = [] }) => raise))];
+  refusals.add(key);
+  throw new Error(`${text}\n${offer}`);
+}
+
+function pitch({ reason, insist }: typeof Input.Type, raised: readonly string[]) {
+  if (!raised.length) return { text: reason, line: reason };
+  const lines = [reason, `Guard blocks it: ${raised.join("; ")}.`, `Agent insists: ${insist}`];
+  const line = lines.join(" · ");
+  const over = Array.from(line).length - caps.text;
+  if (over > 0)
+    throw new Error(
+      `the card must show \`reason\`, why guard blocks it and \`insist\` in ${caps.text} characters; cut ${over} from \`reason\` or \`insist\`, or ask for fewer commands at once`,
+    );
+  return { text: lines.join("\n"), line };
 }
 
 export const tool = (ctx: Plugin.Context, core: Service, adopt: (id: string) => void) => ({
@@ -69,38 +112,45 @@ export const tool = (ctx: Plugin.Context, core: Service, adopt: (id: string) => 
       if (session.parentID)
         return yield* failed("only top-level sessions can call it; return the commands to your parent as a blocker");
       const cwd = path.resolve(session.location.directory, expand(input.cwd ?? "."));
-      yield* Effect.tryPromise({ try: () => screened(input.commands, context.agent, cwd), catch: failed });
-      yield* ctx.permission.assert({
-        sessionID: context.sessionID,
-        agent: context.agent,
-        action: "run",
-        resources: [...input.commands],
-        source: { type: "tool", messageID: context.messageID, id: context.id },
+      const key = JSON.stringify([context.sessionID, cwd, ...input.commands]);
+      const raised = yield* Effect.tryPromise({
+        try: async () => settle(await screened(input.commands, context.agent, cwd), key, input.insist),
+        catch: failed,
       });
       const id = mint();
-      const start = async () => {
-        const opened = await open({
-          run: id,
-          session_id: context.sessionID,
-          title: label(session.title),
-          commands: input.commands,
-          reason: input.reason,
-          cwd,
-          ...(input.expects ? { expects: input.expects } : {}),
-          shell: shell(),
-          path: process.env.PATH ?? "/usr/local/bin:/usr/bin",
+      yield* Effect.gen(function* () {
+        const { text, line } = yield* Effect.try({ try: () => pitch(input, raised), catch: failed });
+        yield* ctx.permission.assert({
+          sessionID: context.sessionID,
+          agent: context.agent,
+          action: "run",
+          resources: [...input.commands],
+          source: { type: "tool", messageID: context.messageID, id: context.id },
         });
-        return { terminal: { command: input.commands.join("\n"), cwd: opened.cwd }, digest: opened.digest };
-      };
-      const card = {
-        header: input.commands.every((command) => command.startsWith("sudo ")) ? "Run as root" : "Run",
-        text: input.reason,
-        context: input.expects ?? "",
-        options: [{ label: runIt }, { label: mine }],
-        wait: true,
-        approval: true,
-      };
-      yield* Effect.tryPromise({ try: () => core.ask([card], context, { id, start }), catch: failed });
+        const start = async () => {
+          const opened = await open({
+            run: id,
+            session_id: context.sessionID,
+            title: label(session.title),
+            commands: input.commands,
+            reason: line,
+            cwd,
+            ...(input.expects ? { expects: input.expects } : {}),
+            shell: shell(),
+            path: process.env.PATH ?? "/usr/local/bin:/usr/bin",
+          });
+          return { terminal: { command: input.commands.join("\n"), cwd: opened.cwd }, digest: opened.digest };
+        };
+        const card = {
+          header: input.commands.every((command) => command.startsWith("sudo ")) ? "Run as root" : "Run",
+          text,
+          context: input.expects ?? "",
+          options: [{ label: runIt }, { label: mine }],
+          wait: true,
+          approval: true,
+        };
+        yield* Effect.tryPromise({ try: () => core.ask([card], context, { id, start }), catch: failed });
+      }).pipe(Effect.tapError(() => Effect.sync(() => raised.length && refusals.add(key))));
       adopt(id);
       return {
         content: `Asked ${id}. Keep working; his answer and the result arrive as notices.`,

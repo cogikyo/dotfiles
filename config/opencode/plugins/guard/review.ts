@@ -27,7 +27,7 @@ const files: Record<string, { key: string; recursive: boolean; required: boolean
 export type Call = { tool: string; input: unknown; agent: string | undefined; directory: string };
 
 export type Review =
-  | { problem: string }
+  | { problem: string; raise?: string[] }
   | {
       input?: Record<string, unknown>;
       push?: string;
@@ -118,7 +118,7 @@ export async function review(call: Call): Promise<Review> {
     if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return { problem: `cd: ${cwd} is not a directory` };
     Object.assign(input, { command, workdir: cwd });
   }
-  const { problems, commits, push, merges } = inspect(command, call.agent, cwd);
+  const { problems, soft, commits, push, merges } = inspect(command, call.agent, cwd);
   if (commits.includes(undefined)) {
     problems.push("the guard can't tell which repo this commit runs in; set `workdir` to the repo");
   } else {
@@ -126,13 +126,16 @@ export async function review(call: Call): Promise<Review> {
       const rejection = await commitRejection(command, repo ?? cwd);
       if (!rejection) continue;
       problems.push(rejection);
+      soft?.set(rejection, "the commit message breaks your format rules");
       break;
     }
   }
-  if (problems.length === 1) return { problem: problems[0] };
+  const lines = problems.map((problem) => soft?.get(problem));
+  const raise = lines.every((line) => line !== undefined) ? lines : undefined;
+  if (problems.length === 1) return { problem: problems[0], raise };
   if (problems.length > 1) {
     const list = problems.map((problem) => `- ${problem.replaceAll("\n", "\n  ")}`).join("\n");
-    return { problem: `the guard rejected this command for ${problems.length} reasons:\n${list}` };
+    return { problem: `the guard rejected this command for ${problems.length} reasons:\n${list}`, raise };
   }
   const changed = Object.keys(input).length > 0 ? input : undefined;
   return { input: changed, push, merges };
