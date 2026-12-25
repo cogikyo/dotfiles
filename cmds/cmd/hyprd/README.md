@@ -228,10 +228,6 @@ The lock UI shows the still image unless Hyprland reports that the focused works
 Until its first check returns, the lock surface on the focused monitor stays clear, and other monitors show the still; the still appears if the check fails or takes longer than 1 second.
 After the first check, each Hyprland window, workspace, monitor, and layer event shows the still and starts a new check, and a passing check hides the still again after 500 ms.
 
-The lock UI shows the `lock` tally from `hyprd subscribe notifications`: open notices per app, with OpenCode notices grouped under `opencode`.
-Grok Bot stays at one because each new Grok Bot notice replaces its open one.
-Known apps use tinted single-color SVG icons from `config/quickshell/lock/icons/`; other apps show their names.
-
 ### Browser
 
 ```bash
@@ -339,7 +335,7 @@ hyprd notify replay <id>              # rerun a closed notice's route, or focus 
 hyprd notify dismiss                  # close the toast; a pinned toast only collapses (Alt+X)
 hyprd notify clear                    # close every open notice, pinned ones included
 hyprd quiet [on|off|status]           # hold toasts and silence sounds
-hyprd subscribe notifications         # stream the bell pill and lock screen feed
+hyprd subscribe notifications         # stream the bell pill and notification history
 ```
 
 Hyprd is the session's notification server: it owns `org.freedesktop.Notifications`, and `hyprd status` reports whether it is the `owner` or `queued` behind another server.

@@ -16,7 +16,6 @@ ShellRoot {
     property string pending: ""
     property bool busy: false
     property var weather: null
-    property var notices: []
     readonly property var player: {
         const all = Mpris.players.values
         return all.find(p => p.isPlaying) ?? all.find(p => p.identity === "Spotify") ?? all[0] ?? null
@@ -93,156 +92,8 @@ ShellRoot {
         onTriggered: forecast.running = true
     }
 
-    Process {
-        id: noticeFeed
-        command: [Quickshell.env("HOME") + "/.local/bin/hyprd", "subscribe", "notifications"]
-        running: true
-        stdout: SplitParser {
-            onRead: line => {
-                try {
-                    shell.notices = JSON.parse(line).data.lock ?? []
-                } catch (e) {
-                    console.warn("lock notices:", e)
-                }
-            }
-        }
-        onExited: code => console.warn("lock notices: hyprd subscribe exited", code)
-        onRunningChanged: if (!running) noticeRetry.restart()
-    }
-
-    Timer {
-        id: noticeRetry
-        interval: 3000
-        onTriggered: noticeFeed.running = true
-    }
-
     property var feed: null
     property string feedKey: ""
-    property var sessions: []
-
-    FileView {
-        id: service
-        path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/opencode/service.json"
-        blockLoading: true
-        printErrors: false
-    }
-
-    function request(path, done) {
-        let registration
-        try {
-            registration = JSON.parse(service.text())
-        } catch (e) {
-            done(null)
-            return
-        }
-        const xhr = new XMLHttpRequest()
-        xhr.onreadystatechange = () => {
-            if (xhr.readyState !== XMLHttpRequest.DONE)
-                return
-            let body = null
-            if (xhr.status === 200) {
-                try {
-                    body = JSON.parse(xhr.responseText)
-                } catch (e) {
-                    console.warn("lock opencode:", path, e)
-                }
-            }
-            done(body?.data ?? null)
-        }
-        xhr.open("GET", registration.url + path)
-        if (registration.password)
-            xhr.setRequestHeader("Authorization", "Basic " + Qt.btoa(Array.from(unescape(encodeURIComponent("opencode:" + registration.password)))))
-        xhr.send()
-    }
-
-    function scanAgents() {
-        service.reload()
-        if (Object.keys(tints).length === 0 && theme.loaded)
-            loadTints()
-        request("/api/session/active", active => shell.group(Object.keys(active ?? {})))
-    }
-
-    function root(id, done) {
-        request("/api/session/" + id, info => {
-            if (info?.parentID)
-                shell.root(info.parentID, done)
-            else
-                done(info)
-        })
-    }
-
-    function group(busy) {
-        if (busy.length === 0) {
-            sessions = []
-            return
-        }
-        const roots = {}
-        const entry = info => {
-            roots[info.id] = roots[info.id] ?? { id: info.id, title: info.title ?? "", agents: [] }
-            return roots[info.id]
-        }
-        let pending = busy.length
-        const finish = () => {
-            if (--pending > 0)
-                return
-            shell.sessions = Object.values(roots)
-                .sort((a, b) => b.id.localeCompare(a.id))
-                .map(r => ({ title: r.title, subs: r.agents.sort().map(name => shell.tints[name] ?? "") }))
-        }
-        for (const id of busy) {
-            request("/api/session/" + id, info => {
-                if (!info?.parentID) {
-                    if (info)
-                        entry(info)
-                    finish()
-                    return
-                }
-                shell.root(info.parentID, top => {
-                    if (top)
-                        entry(top).agents.push(info.agent ?? "")
-                    finish()
-                })
-            })
-        }
-    }
-
-    property var tints: ({})
-
-    function loadTints() {
-        let palette
-        try {
-            palette = JSON.parse(theme.text())
-        } catch (e) {
-            console.warn("lock theme:", e)
-            return
-        }
-        request("/api/agent", agents => {
-            const out = {}
-            for (const agent of agents ?? []) {
-                let value = palette.theme?.[agent.color] ?? agent.color
-                if (typeof value === "object")
-                    value = value?.dark
-                const hex = palette.defs?.[value] ?? value
-                if (typeof hex === "string" && hex.startsWith("#"))
-                    out[agent.id] = hex
-            }
-            shell.tints = out
-        })
-    }
-
-    FileView {
-        id: theme
-        path: Quickshell.env("HOME") + "/.config/opencode/themes/vagari.json"
-        onLoaded: shell.loadTints()
-    }
-
-    Timer {
-        interval: 5000
-        running: true
-        repeat: true
-        triggeredOnStart: true
-        onTriggered: shell.scanAgents()
-    }
 
     Process {
         command: [Quickshell.env("HOME") + "/.local/bin/ewwd", "subscribe", "music"]
@@ -408,8 +259,6 @@ ShellRoot {
         id: face
         busy: shell.busy
         weather: shell.weather
-        notices: shell.notices
-        sessions: shell.sessions
         feed: shell.feed
         player: shell.player
         onSubmitted: password => shell.check(password)

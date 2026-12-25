@@ -21,15 +21,11 @@ Rectangle {
     readonly property string face: "Adwaita Sans"
     readonly property real s: height / 1080
     readonly property real edge: 96 * s
-    readonly property var icons: ["opencode", "slack", "firefox", "discord", "spotify"]
 
     readonly property color tint: music.tint
     property bool clear: false
     property bool busy: false
     property var weather: null
-    property var notices: []
-    property var sessions: []
-    property real breath: 1
     property var player: null
     property var feed: null
     property string message: ""
@@ -63,43 +59,24 @@ Rectangle {
         onTriggered: root.now = new Date()
     }
 
-    component Shadowed: MultiEffect {
-        shadowEnabled: true
-        shadowColor: root.shade
-        shadowBlur: 0.5
-    }
-
     component Label: Text {
         font.family: root.face
         font.pixelSize: 30 * root.s
         color: root.lavender
     }
 
-    SequentialAnimation on breath {
-        running: root.sessions.length > 0
-        loops: Animation.Infinite
-        NumberAnimation { to: 0.4; duration: 1100; easing.type: Easing.InOutSine }
-        NumberAnimation { to: 1; duration: 1100; easing.type: Easing.InOutSine }
-    }
-
-    component Glyph: Text {
-        property int code
-        width: 32 * root.s
-        horizontalAlignment: Text.AlignHCenter
-        text: String.fromCodePoint(code)
-        font.family: "Symbols Nerd Font"
-        font.pixelSize: 28 * root.s
-    }
-
     Column {
-        id: clock
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.topMargin: 64 * root.s
         anchors.leftMargin: root.edge
         spacing: 4 * root.s
         layer.enabled: true
-        layer.effect: Shadowed {}
+        layer.effect: MultiEffect {
+            shadowEnabled: true
+            shadowColor: root.shade
+            shadowBlur: 0.5
+        }
 
         Text {
             text: Qt.formatTime(root.now, "HH:mm")
@@ -133,115 +110,6 @@ Rectangle {
                 visible: root.weather !== null
                 leftPadding: -6 * root.s
                 text: `${root.weather?.temp ?? ""}°`
-            }
-        }
-
-    }
-
-    Column {
-        x: Math.max(parent.width / 2 - 380 * root.s, clock.x + clock.width + 48 * root.s)
-        anchors.top: parent.top
-        anchors.topMargin: 88 * root.s
-        spacing: 12 * root.s
-        layer.enabled: true
-        layer.effect: Shadowed {}
-
-        Row {
-            visible: root.notices.length > 0
-            spacing: 14 * root.s
-
-            Glyph {
-                anchors.verticalCenter: parent.verticalCenter
-                code: 0xF009A
-                color: root.peach
-            }
-
-            Repeater {
-                model: root.notices
-
-                Row {
-                    id: group
-                    required property var modelData
-                    anchors.verticalCenter: parent.verticalCenter
-                    rightPadding: 12 * root.s
-                    spacing: 8 * root.s
-
-                    Label {
-                        text: group.modelData.count
-                        color: root.peach
-                        font.pixelSize: 26 * root.s
-                    }
-
-                    Image {
-                        id: mark
-                        readonly property string key: group.modelData.app.toLowerCase().split(" ")[0]
-                        readonly property bool known: root.icons.includes(key)
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: known
-                        source: known ? `icons/${key}.svg` : ""
-                        width: 26 * root.s
-                        height: width
-                        sourceSize: Qt.size(width, height)
-                        fillMode: Image.PreserveAspectFit
-                        layer.enabled: true
-                        layer.effect: MultiEffect {
-                            brightness: 1
-                            colorization: 1
-                            colorizationColor: root.lavender
-                        }
-                    }
-
-                    Label {
-                        visible: !mark.known
-                        text: group.modelData.app
-                        font.pixelSize: 26 * root.s
-                    }
-                }
-            }
-        }
-
-        Repeater {
-            model: root.sessions
-
-            Row {
-                id: session
-                required property var modelData
-                spacing: 14 * root.s
-
-                Row {
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 4 * root.s
-
-                    Glyph {
-                        anchors.verticalCenter: parent.verticalCenter
-                        code: 0xF0BC9
-                        color: root.blue
-                        opacity: root.breath
-                    }
-
-                    Repeater {
-                        model: session.modelData.subs
-
-                        Glyph {
-                            required property string modelData
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 20 * root.s
-                            code: 0xF0BC9
-                            color: modelData || root.steel
-                            opacity: root.breath
-                            font.pixelSize: 18 * root.s
-                        }
-                    }
-                }
-
-                Label {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(implicitWidth, 720 * root.s)
-                    elide: Text.ElideRight
-                    text: session.modelData.title
-                    color: root.blue
-                    font.pixelSize: 26 * root.s
-                }
             }
         }
     }
