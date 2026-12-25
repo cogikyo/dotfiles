@@ -5,6 +5,7 @@ import { Cause, Effect, Option, Schedule, Schema, Semaphore } from "effect";
 import { ineligible } from "../done/state.ts";
 import { landed, send as push } from "../guard/push.ts";
 import { candidates, inspect, land } from "../guard/release.ts";
+import { workWait } from "../mail/verdicts.ts";
 import { alert, arrived } from "../question/arrived.ts";
 import { Item } from "./item.ts";
 import { candidate, Effect as Action, headers, name, type Decision, type Report } from "./offer.ts";
@@ -105,6 +106,12 @@ const settled = ({ ended, notices }: Ship) => !!ended && notices.every(({ delive
 export const approved = ({ rows }: Ship) => rows.some(({ state }) => state !== "held");
 export const kinds = ({ rows, request }: Ship): Decision["kind"][] =>
   rows.map(({ state }, index) => (state !== "held" ? "approved" : request && !index ? "changes" : "hold"));
+
+function shut(session: Session.Info) {
+  const { park, ...metadata } = session.metadata ?? {};
+  return ineligible(workWait(session.id, { park, ...metadata }) ? Object.assign({}, session, { metadata }) : session);
+}
+
 const stops = ({ state }: Row) => state === "failed" || state === "unknown";
 const words = {
   held: "held back",
@@ -275,7 +282,7 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
   const step = Effect.fn("publish.step")(function* (ship: Ship, at: number) {
     const row = ship.rows[at];
     const open = yield* session.get({ sessionID: ship.root }).pipe(Effect.option);
-    if (Option.isNone(open) || ineligible(open.value)) {
+    if (Option.isNone(open) || shut(open.value)) {
       yield* end(ship);
       return;
     }

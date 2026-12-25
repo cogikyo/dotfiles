@@ -8,6 +8,7 @@ import { api as focus, RootID } from "../focus/rpc.ts";
 import { deciding } from "../mail/admission.ts";
 import { cancel, nextSweep } from "../mail/backstop.ts";
 import { located, opened } from "../mail/store.ts";
+import { shipping } from "../publish/set.ts";
 import { alignment } from "./align.ts";
 import { carded, events, proposals } from "./ask.ts";
 import { type Shaped, survey } from "./backlog.ts";
@@ -206,7 +207,7 @@ const tagDescription = [
   "Tag a top-level session by replacing its title tag with an optional state and flags, keeping the rest of the title.",
   "`closed`, `archived`, and `research` mark the session closed; `open` reopens only a `closed` session (no-op if already open, refuses `archived`, `research`, or an uncleared `todo` flag); omit `state` to keep the current state.",
   "`flags` replaces flags (`refusals` stays even with `[]`); `add` adds to them, after `flags` if both are passed; omit both to keep them. Repeating a call changes nothing.",
-  "Only top-level sessions can call it. It won't close another session that has a card open for Cullyn, or a command he started.",
+  "Only top-level sessions can call it. It won't close another session that has a card open for Cullyn, a command he started, or an approved Publish set still running.",
 ].join(" ");
 
 const ModelInput = Schema.Struct({
@@ -378,7 +379,12 @@ export default Plugin.define({
     const log = Effect.runForkWith(fiber.context);
     const store = located(ctx.app.channel);
     const keepCards = async (tool: string, caller: string, sessionID: string) => {
-      if (sessionID !== caller && (deciding(store, sessionID) || (await carded(ctx, sessionID))))
+      if (sessionID === caller) return;
+      if (shipping(sessionID))
+        throw new Error(
+          `${tool}: ${sessionID} is still running a set of pushes, deploys or posts Cullyn approved. Nothing changed. Try again once the set ends.`,
+        );
+      if (deciding(store, sessionID) || (await carded(ctx, sessionID)))
         throw new Error(
           `${tool}: ${sessionID} has a card open for Cullyn, or a command he started. Nothing changed. Try again once it's settled.`,
         );
