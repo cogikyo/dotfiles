@@ -1543,8 +1543,8 @@ It rewrites the title tag, keeps any `refusals` flag and the rest of the title, 
 Omitting `state` keeps the current one; `state: "open"` clears a `CLOSED` state and keeps the flags, and refuses `ARCHIVED` and `RESEARCH` sessions.
 `flags` replaces flags, `add` adds (after `flags` if both are passed), and omitting both keeps them.
 It refuses a `todo` flag on a session without a state, so it never writes an open `[TODO]` tag; to reopen a session flagged `todo`, pass `flags` without it.
-It won't close another session that has a card open for Cullyn, because he'd lose the card and nobody would be told.
-[Question cards](#question-cards) and running commands count for the session's open lanes too.
+It won't close another session that has a card open for Cullyn or a command he started, because he'd lose it and nobody would be told.
+An open lane's [question card](#question-cards) counts too.
 It refuses another session flagged `REFUSALS` without echoing its title, and asks for a rename when the retagged title would parse as a different tag, such as a second bracketed prefix left in front.
 Only top-level sessions can call it or be tagged; `sessionID` defaults to the caller, and a missing title becomes `New session - <ISO time>`.
 
