@@ -2,9 +2,9 @@ import { Plugin } from "@opencode/plugin/tui";
 import { spawn } from "node:child_process";
 import type { Renderable } from "@opentui/core";
 import { createEffect, createSignal, on, onCleanup, Show, type Accessor } from "solid-js";
-import { hover } from "../context/section.tsx";
 import { title } from "../retitle/title.ts";
 import { message } from "../sessions/source.ts";
+import { open, tint } from "./link.ts";
 import { api, type Slot, type View } from "./rpc.ts";
 
 type Context = Plugin.Context;
@@ -22,18 +22,6 @@ function state(context: Context, sessionID: string) {
 
 function fail(context: Context, error: unknown) {
   context.ui.toast.show({ message: `Artifact: ${message(error)}`, variant: "error" });
-}
-
-function open(context: Context, link: string) {
-  const child = spawn("xdg-open", [link], { detached: true, stdio: "ignore" });
-  child.once("error", (error) =>
-    context.ui.toast.show({ title: "Open failed", message: error.message || link, variant: "error" }),
-  );
-  child.once("exit", (code) => {
-    if (code)
-      context.ui.toast.show({ title: "Open failed", message: `xdg-open exited ${code}: ${link}`, variant: "error" });
-  });
-  child.unref();
 }
 
 function place(context: Context, link: string, slot: Slot) {
@@ -78,8 +66,7 @@ function tighten(row: Renderable) {
 function Row(props: { context: Context; sessionID: string; pulse: Accessor<number> }) {
   const [view, setView] = createSignal<View>();
   const [hovered, setHovered] = createSignal(false);
-  const ink = () =>
-    hovered() ? hover : props.context.theme.hue.interactive[props.context.themeMode === "light" ? 300 : 200];
+  const ink = () => tint(props.context, hovered());
   let latest = 0;
   const load = async (id: string) => {
     const request = ++latest;

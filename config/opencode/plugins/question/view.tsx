@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untra
 import { runIt } from "../run/runner.ts";
 import { Runs } from "../run/strip.tsx";
 import { live, required, TAP_GUARD_MS, winnerLabel, type LiveStore, type Receipt } from "./live.ts";
+import { DockPreviews } from "./preview.tsx";
 import { replies, type Replies } from "./quote.ts";
 import { ReturnActions } from "./return.tsx";
 import type { Row } from "./rpc.ts";
@@ -190,6 +191,11 @@ function Dock(props: DockProps) {
         row={props.row}
         details={details()}
         maxHeight={Math.max(3, Math.floor((height() - 10) * 0.25))}
+      />
+      <DockPreviews
+        context={props.context}
+        row={props.row}
+        maxHeight={Math.max(3, Math.floor((height() - 10) * 0.2))}
       />
       <DockChoices
         context={props.context}

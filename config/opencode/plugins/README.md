@@ -242,6 +242,9 @@ Neither `question` nor `questions` can substitute for it, [Workflow](#workflow) 
 The sidebar uses `header` to identify each card.
 The composer leads with `text` and short choices, so keep the scope and any decision-critical risk in the question.
 **Details** shows `context` (a short reason first, then specifics) and option descriptions.
+In the TUI, each Lab image, clip or page linked anywhere in the card also gets a row above the choices, even with **Details** closed.
+Clicking a row opens the preview in the browser and leaves the question open.
+Label each link, because the row shows the label; without one it reads **Preview**, numbered when the card has several.
 An answer advances to the next open card or clears the dock, even when it came from the phone.
 A lost race shows who settled the card.
 
