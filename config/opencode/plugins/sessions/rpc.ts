@@ -112,12 +112,15 @@ export const ProviderStats = Schema.Struct({
 export type ProviderStats = typeof ProviderStats.Type;
 
 export const modelLimit = 24;
-export const seriesLimit = 8;
+const Timeline = Schema.optional(Schema.Array(Count).check(Schema.isMaxLength(32)));
 const DashboardModel = Schema.Struct({
   provider_id: ProviderID,
   model_id: Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9._-]{0,63}$/u)),
   ...Hour.fields,
-  series: Schema.optional(Schema.Array(Count).check(Schema.isMaxLength(32))),
+  series: Timeline,
+  missed: Timeline,
+  read: Timeline,
+  micro_usd: Timeline,
 });
 
 export const Dashboard = Schema.Struct({
@@ -138,6 +141,8 @@ export const Dashboard = Schema.Struct({
           assistant_ms: Count,
           unreported_steps: Count,
           deferred_steps: Count,
+          sessions: Schema.optional(Count),
+          subagents: Schema.optional(Count),
         }),
       ).check(Schema.isMaxLength(32)),
     }),

@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { pricing } from "./pricing.ts";
-import { Dashboard, modelLimit, seriesLimit } from "./rpc.ts";
+import { Dashboard, modelLimit } from "./rpc.ts";
 import { add, bucket, empty, inventory, order, priced, readStats, tokens, type Step } from "./stats.ts";
 import { current, native, overlapping, stepsFile, StepTableError, type Row, type Session } from "./steps.ts";
 
@@ -14,7 +14,14 @@ const periods = [
   ["30d", 43200, 1440],
 ] as const;
 
-type Model = ReturnType<typeof empty> & { provider_id: string; model_id: string; series: number[] };
+type Model = ReturnType<typeof empty> & {
+  provider_id: string;
+  model_id: string;
+  series: number[];
+  missed: number[];
+  read: number[];
+  usd: number[];
+};
 
 const approved = [
   /^(openai|cursor|opencode)\/gpt-(6\.[23]-astra|6\.2-sol|5\.[24])$/u,
@@ -38,11 +45,14 @@ function span([period, minutes, size]: (typeof periods)[number], now: number) {
     period,
     from,
     width,
+    stacked: minutes >= 480,
     bins: Array.from({ length: Math.ceil((now - from) / width) }, () => ({
       ...empty(),
       assistant_ms: 0,
       unreported_steps: 0,
       deferred_steps: 0,
+      sessions: new Set<string>(),
+      subagents: new Set<string>(),
     })),
     roots: new Set<string>(),
     children: new Set<string>(),
@@ -55,14 +65,17 @@ function span([period, minutes, size]: (typeof periods)[number], now: number) {
 
 type Span = ReturnType<typeof span>;
 
-function modelRow(model: Model, rank: number) {
-  const { provider_id, model_id, series } = model;
-  return {
-    provider_id,
-    model_id,
-    ...bucket(model),
-    series: rank < seriesLimit && series.every(Number.isSafeInteger) ? series : undefined,
-  };
+function timelines({ series, missed, read, usd, ...model }: Model, stacked: boolean) {
+  if (!series.every(Number.isSafeInteger)) return;
+  if (!stacked) return { series };
+  const costed = model.estimate_usd > 0 || model.unpriced_tokens < tokens(model);
+  const micro = costed ? usd.map((value) => Math.round(value * 1e6)) : undefined;
+  return { series, missed, read, micro_usd: micro?.every(Number.isSafeInteger) ? micro : undefined };
+}
+
+function modelRow(model: Model, stacked: boolean) {
+  const { provider_id, model_id } = model;
+  return { provider_id, model_id, ...bucket(model), ...timelines(model, stacked) };
 }
 
 function finish(s: Span) {
@@ -80,12 +93,13 @@ function finish(s: Span) {
     models: Array.from(s.models.values())
       .toSorted((a, b) => tokens(b) - tokens(a) || order(a.provider_id, b.provider_id) || order(a.model_id, b.model_id))
       .slice(0, modelLimit)
-      .map(modelRow),
+      .map((model) => modelRow(model, s.stacked)),
     bins: s.bins.map((bin) => ({
       ...bucket(bin),
       assistant_ms: bin.assistant_ms,
       unreported_steps: bin.unreported_steps,
       deferred_steps: bin.deferred_steps,
+      ...(s.stacked && { sessions: bin.sessions.size, subagents: bin.subagents.size }),
     })),
   };
 }
@@ -110,6 +124,8 @@ function recover(row: Row, estimate: ReturnType<typeof pricing>): Step {
 
 type Interval = { start: number; end?: number; key?: string };
 
+const zeros = (s: Span) => Array<number>(s.bins.length).fill(0);
+
 function recordUsage(s: Span, step: Step, key?: string) {
   if (step.created < s.from) return;
   const index = Math.floor((step.created - s.from) / s.width);
@@ -124,10 +140,13 @@ function recordUsage(s: Span, step: Step, key?: string) {
   if (!key) return;
   const model = s.models.getOrInsertComputed(key, () => {
     const [provider_id, model_id] = key.split("/");
-    return { ...empty(), provider_id, model_id, series: Array<number>(s.bins.length).fill(0) };
+    return { ...empty(), provider_id, model_id, series: zeros(s), missed: zeros(s), read: zeros(s), usd: zeros(s) };
   });
   add(model, step);
   model.series[index] += tokens(step);
+  model.missed[index] += step.input_tokens + step.cache_write_tokens;
+  model.read[index] += step.cache_read_tokens;
+  model.usd[index] += step.estimate_usd;
 }
 
 function record(s: Span, step: Step, session: Session, interval: Interval) {
@@ -136,7 +155,9 @@ function record(s: Span, step: Step, session: Session, interval: Interval) {
   const { id, parent } = session;
   if (created >= s.from) {
     recordUsage(s, step, key);
+    const bin = s.bins[Math.floor((created - s.from) / s.width)];
     (parent === null ? s.roots : s.children).add(id);
+    (parent === null ? bin.sessions : bin.subagents).add(id);
     s.steps++;
     if (parent === null && end === undefined) s.untimed++;
   }
@@ -149,6 +170,7 @@ function record(s: Span, step: Step, session: Session, interval: Interval) {
     const i = Math.floor((at - s.from) / s.width);
     const next = Math.min(end, s.from + (i + 1) * s.width);
     s.bins[i].assistant_ms += next - at;
+    s.bins[i].sessions.add(id);
     at = next;
   }
 }
@@ -156,10 +178,13 @@ function record(s: Span, step: Step, session: Session, interval: Interval) {
 function fit(output: Dashboard): Dashboard {
   const fits = () => Buffer.byteLength(JSON.stringify({ output })) <= 256 * 1024;
   if (fits()) return output;
-  const windows = output.windows.map((w) => ({
+  let windows = output.windows.map((w) => ({
     ...w,
-    models: w.models?.map(({ series: _, ...model }) => model),
+    models: w.models?.map(({ missed: _, read: __, micro_usd: ___, ...model }) => model),
   }));
+  output = { ...output, windows };
+  if (fits()) return output;
+  windows = windows.map((w) => ({ ...w, models: w.models?.map(({ series: _, ...model }) => model) }));
   output = { ...output, windows };
   if (fits()) return output;
   return { ...output, windows: windows.map(({ models: _, ...w }) => w) };
