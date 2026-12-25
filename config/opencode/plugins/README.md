@@ -425,11 +425,12 @@ Collab calls `done` after preparing the work under **Finishing** in `COLLAB.md`.
 The tool tells top-level Collab whether it queued a native **Finished** form or a close after Cleanup.
 It returns cleanup notes for the final reply.
 
-Maintainers, Owners and PMs offer only on request.
+Owners and PMs can offer when their whole job is done. Maintainers offer only on request.
 Collab judges whether Cullyn's message or card answer asks for Done.
 The request survives idle, lane and shell results, restart notices, compaction and the Ask check.
 Mail or automation replaces the request only when it wakes the session.
-To request Done by mail, an assigned Owner or PM above the session in the [Focus](#focus) chain must name `done` on the first line.
+To request Done by mail, an overseeing Owner or PM must name `done` on the first line.
+For a Maintainer, Done also checks that the sender is above it in the [Focus](#focus) chain.
 
 The first call after new input asks Collab to check for undecided suggestions, findings or choices.
 Ask Cullyn with `questions` if any remain. Otherwise call `done` again.
@@ -464,7 +465,7 @@ Continue working, Esc and cancellation dismiss silently.
 **Continue working** records `state: "keep"` and `wrong: true` unless Collab recommended it.
 Agreement records `wrong: false`. Older outcomes lack the field.
 If the latest stored outcome was wrong, the next check asks what was still open.
-After dismissal, Collab needs a new request or, outside ongoing roles, materially updated work.
+After dismissal, Collab needs a new request or, unless it's a Maintainer, materially updated work.
 A plugin reload keeps queued and open offers when the new plugin takes over within five seconds.
 New input can withdraw an unconfirmed offer without a Done note or an extra turn.
 Withdrawal requires a new request.

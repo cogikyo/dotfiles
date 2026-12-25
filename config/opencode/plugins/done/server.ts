@@ -7,7 +7,7 @@ import { Cause, DateTime, Deferred, Effect, Exit, Option, Scope, Stream } from "
 import { isDeepStrictEqual } from "node:util";
 import { atCall, follows, protect } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
-import { active as assignment, leads, standsBy } from "../sessions/roles.ts";
+import { active as assignment, leads, maintainer } from "../sessions/roles.ts";
 import { choice, closes, form, Input } from "./offer.ts";
 import { keep, kept, type Offer as Opened, premature, readback, register, system, withdraw } from "./outcome.ts";
 import { resources, track } from "./resources.ts";
@@ -98,9 +98,9 @@ const queue = (run: Run) =>
       return yield* new Tool.Error({ message: "Call done again with only recommend, flags and summary." });
     const row = source(file, context);
     const proof = row.note && (yield* consent(run.api, file, context, row.note));
-    if (standsBy(assignment(session)) && !proof && !(yield* requested(run, sessionID, row)))
+    if (maintainer(assignment(session)) && !proof && !(yield* requested(run, sessionID, row)))
       return yield* new Tool.Error({
-        message: "Ongoing sessions stay open unless Cullyn or an overseeing Owner or PM asks for Done.",
+        message: "Maintainers stay open unless Cullyn or an overseeing Owner or PM asks for Done.",
       });
     if (!proof && !row.direct && first(file, context, row.seq)) {
       const reminder = (yield* premature(ctx, sessionID))
@@ -356,7 +356,7 @@ export default Plugin.define({
         editor.add({
           name: "done",
           description:
-            "Offer Finished after reviewing commits, worktrees and scratch. Maintainers, Owners and PMs need a request from Cullyn or their overseeing Owner or PM. Recommend keep if you have a concrete reason to stay open and give it in summary. Cleanup and Double-check resume here. Retro closes and starts a fresh review in ~/dotfiles unless REFUSALS protects this session. Use issues to suggest a retro. After Cleanup, recommend closed in the same turn to close without another offer.",
+            "Offer Finished after reviewing commits, worktrees and scratch. Maintainers need a request from Cullyn or their overseeing Owner or PM. Recommend keep if you have a concrete reason to stay open and give it in summary. Cleanup and Double-check resume here. Retro closes and starts a fresh review in ~/dotfiles unless REFUSALS protects this session. Use issues to suggest a retro. After Cleanup, recommend closed in the same turn to close without another offer.",
           input: Input,
           options: { codemode: false, permission: "question" },
           execute: queue(run),
