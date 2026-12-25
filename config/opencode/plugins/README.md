@@ -557,7 +557,7 @@ The checks use the main checkout's `node_modules` and a short environment withou
 >
 > They run the approved code as his user, so it can reach his files, sockets and the network.
 
-A plugin reload stops a landing that is still preparing, and the reloaded plugin starts it again.
+A plugin reload stops a landing that is still preparing, and the reloaded plugin starts it again unless Cullyn has [stopped](#stopping-a-plan) or closed the session.
 After a crash, the saved tip shows whether the change landed, and the server never lands it a second time.
 If the server can't read master, or the merge changed files without moving master, the outcome is unknown.
 Leftover checkouts are removed the next time the plugin loads or a landing needs one.

@@ -72,7 +72,7 @@ type Hooks = {
   readonly landing: (
     ship: Ship,
     index: number,
-    state: "landing" | "landed" | "failed" | "unknown",
+    state: "landing" | "landed" | "failed" | "unknown" | "unused",
   ) => Effect.Effect<void>;
   readonly changed: Effect.Effect<void>;
 };
@@ -263,20 +263,22 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     return told;
   });
 
+  const record = (ship: Ship) => {
+    const at = ship.rows.findIndex((row) => local(row));
+    const state = ship.rows[at]?.state;
+    if (state === "done") return hooks.landing(ship, at, "landed");
+    if (state === "unreached") return hooks.landing(ship, at, "unused");
+    return state === "failed" || state === "unknown" ? hooks.landing(ship, at, state) : Effect.void;
+  };
+
   const end = Effect.fn("publish.end")(function* (ship: Ship) {
     const rows = ship.rows.map((row) => (row.state === "waiting" ? { ...row, state: "unreached" as const } : row));
     const ended = owe({ ...ship, rows, ended: Date.now() });
     if (ended.rows.some(local)) candidates.delete(ship.root);
     yield* save(ended);
+    yield* record(ended);
     yield* deliver(ended);
   });
-
-  const record = (ship: Ship) => {
-    const at = ship.rows.findIndex((row) => local(row));
-    const state = ship.rows[at]?.state;
-    if (state === "done") return hooks.landing(ship, at, "landed");
-    return state === "failed" || state === "unknown" ? hooks.landing(ship, at, state) : Effect.void;
-  };
 
   const perform = (ship: Ship, at: number): Effect.Effect<Result, unknown> => {
     const { effect, item, push: prepared, account, go } = ship.rows[at];

@@ -265,7 +265,7 @@ export default Plugin.define({
             ),
         landing: ({ root, callID }, index, state) =>
           records
-            .mark(root, callID, index, state === "failed" || state === "unknown" ? interrupted(state) : { state })
+            .mark(root, callID, index, state === "landing" || state === "landed" ? { state } : interrupted(state))
             .pipe(Effect.catchCause((cause) => Effect.logError("publish: landing not recorded", { root, cause }))),
         changed: Effect.suspend(() => emit),
       });
