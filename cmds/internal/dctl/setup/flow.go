@@ -333,6 +333,9 @@ func (e *execution) apply(ctx context.Context, todo []row) {
 	}
 	for i := 0; i < len(todo) && !e.canceled; {
 		s := todo[i].stage
+		if s.Root || s.Sudo || s.Lock || slices.ContainsFunc(s.Needs, func(n string) bool { return e.waits[n] != nil }) {
+			e.collect(ctx)
+		}
 		if ctx.Err() != nil {
 			e.cancel()
 			break
@@ -343,9 +346,6 @@ func (e *execution) apply(ctx context.Context, todo []row) {
 			e.results[s.Name] = r
 			i++
 			continue
-		}
-		if s.Root || s.Sudo || s.Lock || slices.ContainsFunc(s.Needs, func(n string) bool { return e.waits[n] != nil }) {
-			e.collect(ctx)
 		}
 		switch {
 		case s.Root:
@@ -422,9 +422,6 @@ func (e *execution) apply(ctx context.Context, todo []row) {
 
 func (e *execution) blocked(s Stage) string {
 	for _, need := range s.Needs {
-		if e.waits[need] != nil {
-			continue
-		}
 		if r, ok := e.results[need]; ok && (r.State != Done || r.Wait != "") {
 			return need
 		}
