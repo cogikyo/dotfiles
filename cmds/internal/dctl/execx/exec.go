@@ -90,7 +90,7 @@ func (r OSRunner) Run(ctx context.Context, dir string, name string, args ...stri
 		cmd.Stderr = os.Stderr
 		return failed(ctx, r.wait(ctx, cmd), name, args, "")
 	}
-	b := r.UI.Command(shell(name, args), r.Reason)
+	b := r.UI.Command(Shell(name, args), r.Reason)
 	if r.Interactive {
 		cmd.Stdout, cmd.Stderr = b.Attach()
 	} else {
@@ -184,7 +184,7 @@ func (r OSRunner) wait(ctx context.Context, cmd *exec.Cmd) error {
 	return err
 }
 
-func shell(name string, args []string) string {
+func Shell(name string, args []string) string {
 	words := make([]string, 0, 1+len(args))
 	for _, w := range append([]string{name}, args...) {
 		if w == "" || strings.ContainsFunc(w, func(r rune) bool {

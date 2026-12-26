@@ -18,9 +18,11 @@ import (
 )
 
 type Step struct {
-	Name string
-	Plan string
-	Run  func(context.Context) error
+	Name  string
+	Plan  string
+	Run   func(context.Context) error
+	dirty bool
+	only  []string
 }
 
 func Steps(u *ui.UI, root paths.Root, run execx.Runner, all, dirty bool, only []string, setup func(context.Context) error) []Step {
@@ -73,15 +75,18 @@ func Steps(u *ui.UI, root paths.Root, run execx.Runner, all, dirty bool, only []
 			},
 		},
 		{
-			Name: "cmd",
-			Plan: "build dotfiles commands; rebuild local packages when versions differ; check upstream releases",
+			Name:  "cmd",
+			Plan:  "build dotfiles commands; rebuild local packages when versions differ; check upstream releases",
+			dirty: dirty,
+			only:  only,
 			Run: func(ctx context.Context) error {
 				return cmd(ctx, u, root, run, all, dirty, only)
 			},
 		},
 		{
-			Name: "plugin",
-			Plan: "Hyprland plugins for the installed Hyprland version",
+			Name:  "plugin",
+			Plan:  "Hyprland plugins for the installed Hyprland version",
+			dirty: dirty,
 			Run: func(ctx context.Context) error {
 				return plugins(ctx, u, root, run, dirty)
 			},
@@ -149,8 +154,9 @@ func Mac(u *ui.UI, root paths.Root, run execx.Runner, all, dirty bool, setup fun
 		},
 		reapply(u, "reapply drifted packages and home setup stages", setup),
 		{
-			Name: "cmd",
-			Plan: "build dctl",
+			Name:  "cmd",
+			Plan:  "build dctl",
+			dirty: dirty,
 			Run: func(ctx context.Context) error {
 				return commands(ctx, u, root, run, all, dirty, []string{"dctl"})
 			},
@@ -190,7 +196,8 @@ func Select(all []Step, names []string) ([]Step, error) {
 }
 
 func Run(ctx context.Context, u *ui.UI, steps []Step, ask bool) error {
-	var done, skipped, failed []string
+	var done, skipped, failed, only []string
+	var dirty bool
 	for _, s := range steps {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -215,6 +222,8 @@ func Run(ctx context.Context, u *ui.UI, steps []Step, ask bool) error {
 				return err
 			}
 			failed = append(failed, s.Name)
+			dirty = dirty || s.dirty
+			only = append(only, s.only...)
 			if _, ok := errors.AsType[shown](err); ok {
 				u.End(ui.Err, "")
 				continue
@@ -236,7 +245,14 @@ func Run(ctx context.Context, u *ui.UI, steps []Step, ask bool) error {
 		u.Warn("reboot required: running kernel %s was replaced; soft-reboot keeps the old kernel", release)
 	}
 	if len(failed) > 0 {
-		u.Info("retry: `dctl update %s`", strings.Join(failed, " "))
+		args := []string{"update"}
+		if dirty {
+			args = append(args, "--dirty")
+		}
+		if len(only) > 0 {
+			args = append(args, "--only", strings.Join(only, ","))
+		}
+		u.Info("retry: `%s`", execx.Shell("dctl", append(args, failed...)))
 		return errors.New("update failed: " + strings.Join(failed, ", "))
 	}
 	u.End(ui.OK, "")
