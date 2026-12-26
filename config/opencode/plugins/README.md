@@ -29,7 +29,9 @@ Sidebar items sharing a placement appear in plugin directory-name order.
 Sidebar, retitle, focus, and artifact keep named slash and palette commands in `mode: "global"` layers so they remain available during autocomplete.
 Their four leader binds use separate base-mode inline layers, so they do not fire in dialogs and have no shortcut hints in the palette.
 
-The server runs one copy of each plugin per loaded location, and a copy's `ctx.event.subscribe` can receive other locations' session events, so a handler that acts on a session should first check that `event.location` matches `ctx.location`.
+The server runs one copy of each plugin's `setup` per loaded location, but the copies can share one module.
+Keep state that belongs to one location inside `setup`, because another location's copy can change or clear a module-level variable.
+A copy's `ctx.event.subscribe` can receive other locations' session events, so a handler that acts on a session should first check that `event.location` matches `ctx.location`.
 Pass `types` to every `ctx.event.subscribe`, naming each event the handler reads; without it, every copy re-checks a running script's whole call list on each update, which can use up the server's memory.
 Execution and inbox events can omit `event.location`; `compact/server.ts` handles those with state that is safe to update in any copy.
 
