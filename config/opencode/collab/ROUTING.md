@@ -419,6 +419,15 @@ Each provider trips on different things, so the fix is usually another provider.
 
 A cap is a fact to weigh against the task's stakes and the reset time.
 
+> [!IMPORTANT] Temporary, remove by Jan 2: Astra's allowance resets about once a day.
+>
+> - Unused allowance is lost, so **go hard on Astra**.
+> - Pick it **first for builds, deep reads and design drafts**, ahead of this page's other defaults.
+> - Give it **big jobs with a check it must pass**, and skip busywork.
+> - Owners and PMs stay on Opus, and Astra never reviews its own build.
+> - Send security reviews to Neon or Opus, never Astra.
+> - Approvals and private-repo rules don't change.
+
 > [!IMPORTANT] When the overclock line names a provider, treat its pools as spare.
 >
 > - Prefer its models when fit is close, at the role's usual effort and seat count.
