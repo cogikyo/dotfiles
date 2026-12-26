@@ -22,20 +22,10 @@ import {
   type RepoInfo,
   type WorkflowInfo,
 } from "./decide.ts";
-import { count, measured } from "./label.ts";
+import { readHistory, type HistoryRow } from "./history.ts";
+import { count } from "./label.ts";
 import { Model } from "@opencode/schema/model";
-import {
-  Fallback,
-  format,
-  history,
-  pick,
-  policy,
-  restrict,
-  routing,
-  type Policy,
-  type Ref,
-  type Resolved,
-} from "./pick.ts";
+import { Fallback, format, pick, policy, restrict, routing, type Policy, type Ref, type Resolved } from "./pick.ts";
 import { api, type Outcome } from "./rpc.ts";
 import { admit, type Card, cardOf, checklist } from "./step.ts";
 
@@ -173,7 +163,6 @@ type LanesInput = typeof LanesInput.Type;
 const isLanesInput = Schema.is(LanesInput);
 const strictLanesInput = Schema.decodeUnknownOption(LanesInput, { onExcessProperty: "error" });
 
-type HistoryRow = ReturnType<typeof history>[number];
 type BuiltRow = { readonly child: Session.Info; readonly lane: string; readonly mid: string; readonly end: string };
 
 const cell = (text: string) => text.replace(/[\r\n]+/gu, " ");
@@ -181,6 +170,11 @@ const preview = (text: string, cap = 80) => (text.length <= cap ? text : `${text
 const byID = (a: Session.Info, b: Session.Info) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const footerBlock = (lines: readonly string[]) => (lines.length ? `\n\n${lines.join("\n")}` : "");
 const rowText = (row: BuiltRow, tokens: string, lane = row.lane) => `${lane} | ${row.mid} | ${tokens} | ${row.end}`;
+const formatRows = (rows: readonly BuiltRow[], sizes: Readonly<Record<string, number>> | undefined) =>
+  rows.map((row) => {
+    const tokens = sizes && Object.hasOwn(sizes, row.child.id) ? sizes[row.child.id] : undefined;
+    return rowText(row, tokens === undefined ? "-" : count(tokens));
+  });
 
 function parseCursor(raw: string, all: boolean): string | Tool.Error {
   const prefix = all ? "a:" : "d:";
@@ -468,9 +462,6 @@ export default Plugin.define({
         return outcomes;
       });
 
-      const size = (child: Session.Info) =>
-        ctx.session.context({ sessionID: child.id }).pipe(Effect.map((messages) => measured(messages)?.tokens));
-
       const queued = (sessionID: string) => {
         try {
           const pending = opened(file, (db) => db.query<{ pending: number }, [string]>(inbox).get(sessionID)?.pending);
@@ -670,7 +661,17 @@ export default Plugin.define({
             ? (input.fallback ?? [])
             : input.fallback;
         const allowed = saved === undefined ? requested : policy(saved, requested);
-        const fallback = restrict(file, parentID, input.agent, allowed);
+        const fallback = yield* Effect.tryPromise((signal) =>
+          restrict(file, parentID, input.agent, allowed, signal),
+        ).pipe(
+          Effect.tapError((error) => Effect.logError("lanes: builder history failed", error)),
+          Effect.mapError(
+            () =>
+              new Tool.Error({
+                message: "lanes: builder history could not be read; retry the launch.",
+              }),
+          ),
+        );
         const picked = yield* Effect.promise(() => pick({ model: input.model, resume, fallback }, data));
         if ("error" in picked) return yield* new Tool.Error({ message: picked.error });
         return picked;
@@ -961,19 +962,13 @@ export default Plugin.define({
         );
       });
 
-      const readHistory = (parentID: string) =>
-        Effect.try(() => Map.groupBy(history(file, parentID), (row) => row.sessionID)).pipe(
+      const readEvidence = (parentID: string, sizeIDs: readonly string[]) =>
+        Effect.tryPromise((signal) => readHistory(file, parentID, sizeIDs, signal)).pipe(
+          Effect.map(({ rows, sizes }) => ({
+            historyRows: Map.groupBy(rows, (row) => row.sessionID),
+            sizes,
+          })),
           Effect.catch((error) => Effect.logError("lanes: assistant history failed", error).pipe(Effect.as(undefined))),
-        );
-
-      const loadEvidence = (parentID: string) =>
-        Effect.all([flowOf(parentID), readHistory(parentID)], { concurrency: "unbounded" });
-
-      const sizeRows = (rows: readonly BuiltRow[]) =>
-        Effect.forEach(rows, ({ child }) => size(child).pipe(Effect.option, Effect.map(Option.getOrUndefined)), {
-          concurrency: "unbounded",
-        }).pipe(
-          Effect.map((sizes) => rows.map((row, at) => rowText(row, sizes[at] === undefined ? "-" : count(sizes[at])))),
         );
 
       const rowFor =
@@ -1002,9 +997,12 @@ export default Plugin.define({
             content:
               "Tracked direct child not found. Pass an exact child sessionID (not a lane name); use lanes({}) or lanes({ all: true }) to list tracked direct children.",
           };
-        const [state, historyRows] = yield* loadEvidence(parentID);
+        const [state, evidence] = yield* Effect.all([flowOf(parentID), readEvidence(parentID, [child.id])], {
+          concurrency: "unbounded",
+        });
+        const historyRows = evidence?.historyRows;
         const row = rowFor(state?.flow?.links, historyRows)(child);
-        const [line] = yield* sizeRows([row]);
+        const [line] = formatRows([row], evidence?.sizes);
         const footer = footerBlock(listFooter([], state === undefined, historyRows));
         const full = `${LIST_HEADER}\n${line}${footer}`;
         if (Buffer.byteLength(full, "utf-8") <= LIST_MAX_BYTES) return { content: full };
@@ -1024,20 +1022,23 @@ export default Plugin.define({
         if (after instanceof Tool.Error) return yield* after;
         const list = yield* children(parentID);
         if (!list.length) return { content: "No subagent children." };
-        const [state, historyRows] = yield* loadEvidence(parentID);
+        const state = yield* flowOf(parentID);
         const links = state?.flow?.links;
         const { visible, omitted } = partitionChildren(list, all, links);
+        const ordered = visible.toSorted(byID);
+        const candidates = after === undefined ? ordered : ordered.filter((entry) => entry.id > after);
+        const limit = input.limit ?? (all ? HISTORY_PAGE_LIMIT : candidates.length);
+        const sizeIDs = candidates.slice(0, Math.min(limit, LIST_MAX_LINES)).map((entry) => entry.id);
+        const evidence = yield* readEvidence(parentID, sizeIDs);
+        const historyRows = evidence?.historyRows;
         const staticFooter = listFooter(omitted, state === undefined, historyRows);
         if (!visible.length) {
           const lead =
             state === undefined ? "No open children (workflow links unavailable)." : "No open or linked children.";
           return { content: `${lead}${footerBlock(staticFooter)}` };
         }
-        const ordered = visible.toSorted(byID);
-        const candidates = after === undefined ? ordered : ordered.filter((entry) => entry.id > after);
         if (!candidates.length)
           return { content: `No more matching children after cursor.${footerBlock(staticFooter)}` };
-        const limit = input.limit ?? (all ? HISTORY_PAGE_LIMIT : candidates.length);
         const packed = packPage(candidates, rowFor(links, historyRows), { all, limit, staticFooter });
         if (packed.oversized) {
           const { id, lane, bytes } = packed.oversized;
@@ -1045,7 +1046,7 @@ export default Plugin.define({
             content: `Child ${id} (${lane}) exceeds the 50 KiB page limit (${bytes} bytes) and was not truncated here so model history is not dropped. Inspect it with lanes({ sessionID: "${id}" }) and read the full saved output if the host spills it.${footerBlock(packed.footer)}`,
           };
         }
-        const rendered = yield* sizeRows(packed.selected);
+        const rendered = formatRows(packed.selected, evidence?.sizes);
         return { content: `${[LIST_HEADER, ...rendered].join("\n")}${footerBlock(packed.footer)}` };
       });
 

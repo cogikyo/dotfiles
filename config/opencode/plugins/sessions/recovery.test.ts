@@ -45,8 +45,8 @@ beforeEach(async () => {
   });
   db = new Database(`${dir}/db`);
   db.run(`
-    CREATE TABLE session_v2(id TEXT, parent_id TEXT, fork_session_id TEXT, title TEXT, time_suspended INTEGER);
-    CREATE TABLE session_message(id TEXT, session_id TEXT, type TEXT, data TEXT, seq INTEGER);
+    CREATE TABLE session_v2(id TEXT, parent_id TEXT, fork_session_id TEXT, title TEXT, time_suspended INTEGER, time_updated AS (0));
+    CREATE TABLE session_message(id TEXT, session_id TEXT, type TEXT, data TEXT, seq INTEGER, time_updated AS (0));
     CREATE TABLE session_part(message_id TEXT, ordinal INTEGER, data TEXT);
     CREATE TABLE session_inbox(session_id TEXT);
     INSERT INTO session_v2 VALUES('child','parent',NULL,NULL,1), ('parent',NULL,NULL,NULL,NULL);
@@ -147,15 +147,15 @@ function builder(...models: Ref[]) {
 const seats = (list?: string[]) => restrict(`${dir}/db`, "parent", "review/general", list);
 
 test("review substitutions need explicit permission and exclude current and prior builder models", async () => {
-  expect(seats(allowed)).toEqual([]);
+  expect(await seats(allowed)).toEqual([]);
   builder(astra, opus);
-  expect(seats()).toEqual([]);
-  expect(seats(allowed)).toEqual([neon.id]);
+  expect(await seats()).toEqual([]);
+  expect(await seats(allowed)).toEqual([neon.id]);
   await cap(opus.providerID);
-  expect(await pick({ model: format(pooled), fallback: seats(allowed) }, catalog)).toMatchObject({
+  expect(await pick({ model: format(pooled), fallback: await seats(allowed) }, catalog)).toMatchObject({
     model: format(neon),
   });
-  expect(await pick({ model: format(pooled), fallback: seats([astra.id]) }, catalog)).toHaveProperty("error");
+  expect(await pick({ model: format(pooled), fallback: await seats([astra.id]) }, catalog)).toHaveProperty("error");
 });
 
 const quota = { type: "provider.quota", message: "Out of credits" };

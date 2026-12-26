@@ -211,7 +211,7 @@ async function retryChild(ctx: Plugin.Context, store: string, event: SessionRetr
   const input = inspect(store, sessionID);
   if (!input || input.partial) return;
   const allowed = policy(child.metadata?.laneFallback);
-  const fallback = restrict(store, child.parentID, agent, allowed);
+  const fallback = await restrict(store, child.parentID, agent, allowed);
   if (!fallback?.length) return;
   const { data } = await ctx.model.list({ types: ["chat"] });
   const next = await nextChild(model, data, tried(run, input.id, model), fallback);

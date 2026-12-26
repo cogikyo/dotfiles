@@ -3,7 +3,6 @@ import { claudeAccounts } from "../anthropic/accounts.ts";
 import { mains, ranked, reopens, staleAfter, survey } from "../anthropic/pool.ts";
 import { Model } from "@opencode/schema/model";
 import { Schema } from "effect";
-import { opened } from "../mail/store.ts";
 import { survey as codex } from "../openai/pool.ts";
 import { missing } from "../sessions/model.ts";
 import { picks, pool } from "../sessions/picks.ts";
@@ -12,6 +11,7 @@ import { freeBlock, freeRoutes, readFree } from "../usage/free.ts";
 import { usageProviders, type UsageProviderSpec } from "../usage/providers.ts";
 import { Time } from "../usage/rpc.ts";
 import { formatProximity } from "../usage/status.ts";
+import { freshHistory } from "./history.ts";
 import type { Card } from "./step.ts";
 
 export type Ref = { providerID: string; id: string; variant?: string };
@@ -60,23 +60,16 @@ const pinned = (ref?: Ref) => ref && (accounts.has(ref.providerID) || free(ref))
 
 const pooled = (providerID: string) => (accounts.has(providerID) ? pool : providerID);
 
-export function history(store: string, parentID: string) {
-  return opened(store, (db) =>
-    db
-      .query<{ sessionID: string; agent: string; model: string | null }, [string]>(`
-    SELECT DISTINCT m.session_id AS sessionID, json_extract(m.data, '$.agent') AS agent,
-      json_extract(m.data, '$.model.id') AS model
-    FROM session_v2 s JOIN session_message m ON m.session_id = s.id
-    WHERE (s.parent_id = ?1 OR s.id = ?1) AND m.type = 'assistant'
-  `)
-      .all(parentID),
-  );
-}
-
-export function restrict(store: string, parentID: string, agent: string, fallback?: Policy) {
+export async function restrict(
+  store: string,
+  parentID: string,
+  agent: string,
+  fallback?: Policy,
+  signal?: AbortSignal,
+) {
   if (!agent.startsWith("review/")) return fallback;
   if (!fallback?.length) return [];
-  const built = history(store, parentID).filter((row) => row.agent?.startsWith("build/"));
+  const built = (await freshHistory(store, parentID, signal)).filter((row) => row.agent?.startsWith("build/"));
   if (!built.length || built.some((row) => !row.model)) return [];
   return fallback.filter((id) => !built.some((row) => row.model === id));
 }

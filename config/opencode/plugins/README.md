@@ -87,10 +87,12 @@ The `lanes` tool lists tracked direct children in immutable session ID order; `s
 It defaults to open children (including unnamed, idle, error, and interrupted ones) and currently linked workflow children even when closed, tagging linked rows with `(step N)`.
 When closed children are omitted, it prints their count and `build/*` or unknown-agent counts, flags unavailable workflow links or assistant history, and points to `{ sessionID }` or `{ all: true }`.
 Pass `{ sessionID }` alone for one tracked direct child, or `{ all: true }` with optional `limit` (default 50) and `cursor` for complete paged history; an `execute.before` hook rejects unknown fields.
-Listing pages stay within the host's 50 KiB UTF-8 and 2,000-line limits with a `cursor` continuation and size context only for returned rows; a single row over 50 KiB even after shortening its lane name points to exact `{ sessionID }` lookup, which prints the full row with an upfront spill warning.
+Listing pages stay within the host's 50 KiB UTF-8 and 2,000-line limits with a `cursor` continuation; one `lanes/history.ts` worker process reads the assistant history of the parent and all its direct children, and the sizes of the page's candidates, with a 60-second timeout.
+A single row over 50 KiB even after shortening its lane name points to exact `{ sessionID }` lookup, which prints the full row with an upfront spill warning.
 
 Check `model`, `used` (all distinct assistant model IDs, or `?` when unknown), and prior `agent` values on every builder for the current task before choosing a reviewer; do not exclude unrelated past builders.
-Its `tokens` column shows context usage from the latest assistant message since compaction in sidebar format, or `-` when unavailable, including just after compaction.
+Its `tokens` column shows context usage from the latest assistant message with recorded usage since compaction and before any staged revert, in sidebar format.
+It shows `-` when there is none, including just after compaction, or when the worker fails.
 `lanes_close` takes `{ lanes }` with lane names or child session IDs and returns `closed <entry>` or `skipped <entry>: <reason>` per entry; it never closes a running child.
 Closing moves the name from `lane` to `closed: { lane, by, at }` in child metadata and appends a session rule that denies every permission.
 `subagent` refuses the `sessionID` of a closed child; naming the old lane starts a fresh child.
@@ -3332,7 +3334,7 @@ Programs the server starts itself stay in its group, without these limits:
 - shell snippets in slash commands
 - formatters and worktree startup commands
 - MCP servers
-- the sessions tool's SQL worker
+- the sessions and lanes SQL workers
 
 `limit/zsh` holds the numbers: 8 GB for one command, 24 GB for all commands together, and a CPU weight of 20 for them all against 100 for a kitty tab.
 The weight only matters when the processor is full.
