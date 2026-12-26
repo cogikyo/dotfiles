@@ -173,6 +173,8 @@ function summary({ rows }: Ship) {
   return `Publish: ${rows.map((row) => `${marks[row.state]} ${label(row)}`).join(", ")}`;
 }
 
+const lookup =
+  "Look for the order with the seller. If it's there, report done. If it isn't, report unknown: a new order can take time to show.";
 const buyReport = ({ id }: Item) =>
   `call publish({ report: { item: "${id}", outcome, note } }) alone. Use done, failed or unknown. Put the order number or receipt in the note, never a card number.`;
 
@@ -193,8 +195,10 @@ function body(ship: Ship, next?: Row) {
       by,
       ...lines,
       `Cullyn approved exactly this purchase: ${JSON.stringify(next.item.body)}`,
-      "Check the item, seller, final total and renewal right before paying. If the total is higher, or anything else differs from the card, don't pay. Report failed, then offer a new card.",
-      "Pay once. If a payment was cut off by an error, a restart or a crash, it may have gone through: look for the order with the seller and never pay again. If that doesn't settle it, report unknown.",
+      "Before paying, ask the seller for the item, final total and renewal as they are now, in a step of its own. The card's numbers may be out of date. If the total is higher, or anything else differs from the card, don't pay. Report failed, then offer a new card.",
+      "Pay once. If it's unclear whether a payment went through, never pay on this approval again, whatever the seller shows.",
+      lookup,
+      "If money was taken on other terms, report unknown and say so in the note.",
       `Only after paying, or deciding not to, ${buyReport(next.item)}`,
     ].join("\n");
   const last = next
@@ -213,8 +217,9 @@ function restarted({ item }: Row) {
   return {
     description: `Check order: ${what}`,
     text: [
-      `OpenCode restarted while this purchase was open: ${JSON.stringify(what)} from ${JSON.stringify(item.target)}. It may already be paid.`,
-      "Look for the order with the seller. Don't pay again unless the seller shows there's no order. If you can't tell, report unknown.",
+      `OpenCode restarted while this purchase was open: ${JSON.stringify(what)} from ${JSON.stringify(item.target)}. It may already be paid, so never pay on this approval again, whatever the seller shows.`,
+      lookup,
+      "Before you offer another card, check the seller again, and say on the card that the first payment may have gone through.",
       `Then ${buyReport(item)}`,
     ].join("\n"),
   };
@@ -491,7 +496,8 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     const ship = yield* read(root);
     const at = ship?.rows.findIndex((row) => row.item.id === item && row.state === "started" && handed(row)) ?? -1;
     if (!ship || at < 0) return false;
-    yield* save(put(ship, at, { state: outcome, note, reported: true }));
+    const notices = ship.notices.map((notice) => (notice.delivered ? notice : { ...notice, delivered: true }));
+    yield* save(put({ ...ship, notices }, at, { state: outcome, note, reported: true }));
     return true;
   });
 

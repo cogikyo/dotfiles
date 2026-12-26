@@ -245,7 +245,6 @@ const Target = Schema.String.annotate({
   Schema.makeFilter(
     (text: string) =>
       (filled(text) && !/\p{Cc}/u.test(text) && bytes(text) <= caps.target) ||
-      invisible(text) ||
       "Give the target as one nonblank line of at most 200 bytes.",
   ),
 );
@@ -254,7 +253,6 @@ const Body = Schema.String.annotate({ description: "Exactly what the user approv
   Schema.makeFilter(
     (text: string) =>
       (filled(text) && !/(?![\n\t])\p{Cc}/u.test(text) && bytes(text) <= caps.body) ||
-      invisible(text) ||
       "Give a nonblank body of at most 16 KiB without control characters other than newlines and tabs.",
   ),
 );

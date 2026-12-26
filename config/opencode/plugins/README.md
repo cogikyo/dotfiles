@@ -574,9 +574,7 @@ It starts each effect only after the last one is confirmed, and shows approved, 
 - **Other deploys and buys** go to the agent, which acts once and calls `publish({ report: { item, outcome, note } })`.
   - The result marks them as reported, since the server didn't check them.
 
-Before paying, the agent checks the item, seller, final total and renewal.
-If the total is higher or anything else differs, don't pay. Report `failed` and offer a new card.
-After an interrupted payment, look for the order with the seller. If still unsure, report `unknown` and don't retry.
+The buy message tells the agent what to check before paying and what to do after an interruption.
 
 A failure or an unclear outcome stops the set, and nothing after it runs.
 After a restart, the server checks effects it started itself instead of repeating them.
@@ -588,7 +586,7 @@ A note that didn't arrive is sent again when the session next goes idle and afte
 If the session is closed or deleted, a desktop alert gives him the result instead.
 A deleted session's set is removed only after that alert goes out.
 
-If a buy reached the agent but has no report, each server restart sends one reminder: don't pay again unless the seller confirms there's no order.
+If a buy reached the agent but has no report, each server restart ends the approval and reminds the agent to look for the order, never to pay again on that card.
 A plugin reload sends none.
 
 OpenCode keeps an answered form only in memory, so accepting an answer doesn't mean it's saved.
@@ -787,8 +785,7 @@ Each version ignores the offers and sets another one saved.
 A queued or open card doesn't come back, a running set stops with nothing to say how far it got, and a plan he started asks him again.
 
 **Undoing buy support:** undo dotfiles first, after all buy cards close and every approved buy has a result.
-Undo costello once Lab has no unsettled plan or Publish picks, then Lab after a forms sync without versioned offers.
-Once OpenCode has offered a buy, keep Lab on a version that reads buys or it will reject whole syncs and lose access to threads with buys.
+For the rest, see [Going back](https://github.com/cogikyo/cogikyo/blob/master/docs/bridge-contract.md#versioned-offers) under **Versioned offers** in the bridge contract.
 
 ### Buy bodies
 
