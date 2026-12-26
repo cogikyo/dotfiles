@@ -1,6 +1,6 @@
 ---
 name: cogikyo
-description: Use when work or decisions touch Cullyn's homelab, home network, Cloudflare zones, NAS, hosts (costello, edge, neumann, abbott, apps, analytics), deploys on his apps host or how it runs LeadPier previews, cogictl, kiln, porter, vagariOS, hgmx.dev, cullyn.dev, alrodriguez.studio, cogikyo.com, his apartment audio and voice project, or OpenCode Sessions features in the TUI or Lab client.
+description: Use when work or decisions touch Cullyn's homelab, home network, Cloudflare zones, NAS, hosts (costello, edge, neumann, abbott, apps, analytics), deploys on his apps host or how it runs LeadPier previews, cogictl, kiln, porter, vagariOS, hgmx.dev, cullyn.dev, alrodriguez.studio, cogikyo.com, his apartment audio and voice project, or OpenCode Sessions features in the TUI or Lab client. Also use when he asks to buy a web domain, for any project.
 ---
 
 # Cogikyo
@@ -20,6 +20,7 @@ Build an artifact for cogikyo inside an hgmx app under `~/apps`, either a new ap
   - `README.md` indexes it.
   - `AGENTS.md` defines its source tags and which page owns each fact.
   - `sessions.md` names the session that owns each concern.
+- To buy a web domain for any project, follow **Buying a domain** in `network.md` there.
 - `rg` the docs for a term and read the matching section; read a whole file only when the task needs all of it.
 
 ## OpenCode Sessions
