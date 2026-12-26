@@ -36,7 +36,7 @@ A Sessions change usually affects both the TUI and the Lab client, so check its 
 The repo you start in does not settle scope.
 From either side, read the relevant sections of `~/cogikyo/docs/bridge-contract.md`, then inspect the matching paths on the other side:
 
-- **TUI and Server plugins:** `~/dotfiles/config/opencode/plugins/README.md`, then the relevant plugin, such as `sessions/`.
+- **TUI and Server plugins:** read the matching section of `~/dotfiles/config/opencode/plugins/README.md` ([Sessions](../../../plugins/README.md#sessions) for the pickers), then inspect the plugin source.
 - **Lab client:** `~/apps/lab.cogikyo.com/AGENTS.md` for owners and the file map, then Sessions source such as `views/pages/sessions/` and `routes/sessions.go`.
 - The contract's `dot:`, `lab:`, and `cog:` locators name the paths on each side.
 

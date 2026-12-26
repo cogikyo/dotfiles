@@ -1,27 +1,68 @@
 # OpenCode V2 plugins
 
-This guide covers the local plugins for OpenCode V2.
-OpenCode discovers immediate plugin directories and loads their server and TUI entrypoints from source.
-`opencode.json` owns agents and permissions; `cli.json` owns terminal settings and built-in plugin exclusions.
-The sidebar shows the artifact row under the title, then usage, lanes, Mail, Workflow, then browser, with Markdown Context below them; claims that share a placement render in plugin directory-name order.
-Run `bun run check` from `config/opencode` for type, lint, and format checks.
-For renderer checks, `uv run plugins/capture.py SESSION [--dir DIR] [--seconds N] [--keys TEXT] [--size COLSxROWS] [--out FILE]` captures a real TUI screen in a pty; offscreen fixtures can miss host render nodes.
+- **Find a session:** [Open and Recent](#sessions), [history](#session-history), [desktop routing and reminders](#hyprd).
+- **Control work:** [review a plan](#workflow), [manage lanes](#lanes), [park or resume](#parking), [stop a plan](#stopping-a-plan).
+- **Resolve a request:** [questions](#question-cards), [mail](#mail), [run a command](#run), [publish](#publish), [finish](#done).
+- **Check capacity:** [usage](#usage), [Ctrl+M](#anthropic), [default model](#default-model), [quota recovery](#quota-recovery), [context breakdown](#context-breakdown).
+- **Change a plugin:** [checks and reloads](#checks-and-reloads), [version changes](#before-switching-dotfiles-versions), [restart recovery](#jobs-cut-off-by-a-restart).
+
+## Checks and reloads
+
+Plugin edits go live across sessions, but provider code can stay cached per variant until `/restart`.
+Follow the [root editing and restart rules](../../../AGENTS.md#working-here).
+OpenCode loads server and TUI entrypoints from source in immediate plugin directories.
+`opencode.json` controls agents and permissions; `cli.json` controls terminal settings and built-in plugin exclusions.
+
 `dctl update bun` installs plugin dependencies from `config/opencode/bun.lock` with `bun install --frozen-lockfile --ignore-scripts`.
 Setup's `extra-bun` item does the same when a locked package for this platform is missing from `node_modules` or has the wrong version.
-Saves apply live: the TUI watches plugin sources, discovery directories, and `cli.json`, and the server watches its plugin modules.
+
+From `config/opencode`, run `bun run check` for type, lint and format checks.
+For renderer changes, capture a real TUI in a pty with `uv run plugins/capture.py SESSION [--dir DIR] [--seconds N] [--keys TEXT] [--size COLSxROWS] [--out FILE]`.
+Offscreen fixtures can miss host render nodes.
+
+The TUI watches plugin sources, discovery directories and `cli.json`. The server watches its plugin modules.
 After removing or renaming an export another plugin imports, check `opencode.log` for `not found in module`; long-running TUIs can keep failing to load the plugin until `/reload`.
-Plugin types under-declare the host; some extra fields, such as `titleView` on `dialog.select` options, still reach the native component at runtime.
+
+**After a host update**, check behavior against the installed source.
+Plugin types omit fields that reach native components, including `titleView` on `dialog.select` options.
+Sidebar items sharing a placement appear in plugin directory-name order.
+Sidebar, retitle, focus, and artifact keep named slash and palette commands in `mode: "global"` layers so they remain available during autocomplete.
+Their four leader binds use separate base-mode inline layers, so they do not fire in dialogs and have no shortcut hints in the palette.
+
 The server runs one copy of each plugin per loaded location, and a copy's `ctx.event.subscribe` can receive other locations' session events, so a handler that acts on a session should first check that `event.location` matches `ctx.location`.
 Pass `types` to every `ctx.event.subscribe`, naming each event the handler reads; without it, every copy re-checks a running script's whole call list on each update, which can use up the server's memory.
 Execution and inbox events can omit `event.location`; `compact/server.ts` handles those with state that is safe to update in any copy.
 
-Sidebar, retitle, focus, and artifact keep named slash and palette commands in `mode: "global"` layers so they remain available during autocomplete.
-Their four leader binds use separate base-mode inline layers, so they do not fire in dialogs and have no shortcut hints in the palette.
-
 ## Lanes
 
-`lanes/server.ts` extends native `subagent` with a reusable `lane` name, and `lanes/pick.ts` resolves each launch's model.
-Inputs are `agent`, `description`, `prompt`, and optional `model`, `fallback`, `sessionID`, `lane`, and `step`.
+Use `/lanes` to steer, interrupt, continue or open a child.
+**Continue** sends `Continue.` without a completion notice to the parent.
+Click a non-running child's status icon to close it, or use `/lanes-close` for all non-running children.
+The TUI and `lanes_close` share the same check: neither can close a running child.
+
+`subagent` reuses a child by `lane` name or `sessionID`.
+Background launches return immediately and report completion, cancellation or error to the parent's inbox.
+`lanes` lists direct children in immutable session ID order.
+By default it includes open children (even unnamed ones) and current workflow links, including closed ones.
+Use `sessionID` alone for one child or `all: true` for the full list; follow `cursor` for more.
+Pages respect the 50 KiB and 2,000-line host caps. An oversized single row points to exact ID lookup with an output file.
+
+One `lanes/history.ts` worker reads assistant history for the parent and all direct children and measures context for the page's candidates.
+It times out after 60 seconds.
+
+Closing hides the child, retires its name and denies it every permission.
+Resuming by closed ID fails; reusing the name starts fresh.
+Linked children close at workflow end or when they settle afterward. Unlinked children stay open.
+
+Only `verify/decide` gets a `<decide-context>` after any step checklist.
+It snapshots the parent's goal, repo, workflow and turn starters; clipped or unavailable context isn't evidence of absence.
+
+Among Collab's children, `verify/decide`, `build/owner`, `review/entropy` and `review/issue` can launch one-shots within their frontmatter permissions.
+These helpers need an explicit `model`, run in the background and wake their caller, not Collab.
+They don't appear in Collab's list and can't delegate further (`experimental.subagent_depth` is 2).
+
+### Choosing a lane model
+
 Models use `provider/model#variant`; without `#variant`, the model's default applies.
 For a workflow step, use the approved agent and lane and omit `model` and `fallback`.
 The card pins provider, model and effort on launch and every resume, including a follow-up by lane or session ID alone.
@@ -35,26 +76,47 @@ With neither a model nor a step, the error points to `ROUTING.md`, which guides 
 An unlinked resume defaults to the session's actual model, else its latest reply's, else a launch model outside the `claude` pool.
 With none, the resume fails.
 
+`fallback` limits the shared queue by model ID without reordering it.
+Use `[]` for user picks and councils to forbid Cursor and other models; linked steps always use `[]`.
+Claude account failover still applies.
+A direct `anthropic*` pick sets the starting account and implies `[]`; it can move to another Claude account only on a cap.
+Naming another account on resume doesn't move it.
+The [HTTP account hook](anthropic/README.md#usage-caps-and-failover) handles request failover separately.
+
+`laneFallback` is saved in child metadata before the first prompt.
+Resumes can narrow it, never widen it. Unknown and retired IDs drop out without restoring the default queue, even if none remain.
+A temporary pin suspends fallback without changing the list.
+
+**Reviewer independence:** `restrict` in `lanes/pick.ts` filters only `review/` fallbacks.
+It removes models used by `build/` agents in the parent or its direct children, including earlier models in the same lane.
+Fallback requires explicit alternatives, at least one builder record and a model ID on every builder record.
+If the history read fails, the launch stops. Retry the launch.
+The caller must still check the initial model and full independence for this task.
+Check `model`, `used` (all assistant model IDs, or `?` if unknown) and prior `agent` values for each relevant builder, excluding unrelated past work.
+
+### Admission and failover
+
 For a new session or child, OpenAI and Claude rank eligible accounts with fresh weekly readings by **weekly pace**.
 Overclocked accounts come first, then the largest gap in percentage points: the share of the week elapsed minus the share used.
 `usage/pace.ts` needs only the weekly usage and reset time, so it works from the start of the window without a burn projection.
 Later turns, tool calls and resumes keep the account unless it needs failover.
 
-Before a launch or idle resume, `lanes/pick.ts` checks the usage cache for Claude accounts, Cursor, Gemini, xAI, OpenAI, and OpenCode Go.
-OpenAI stays open if the [guard](#openai-guard) finds room on either Cogikyo or Trend, including live readings newer than the cache.
-For a protected login, the picker requires a reading less than two minutes old with no stop signal and every window below the admission limit: 99% for Trend, 100% for Cogikyo.
-The request guard checks usage again before sending if its shorter interval has elapsed.
-An unprotected login with unknown usage counts as open.
-The picker reports headroom to the admission limit for the ranked login, or notes when it relies on unknown usage.
-For other providers, a fresh window at 100% caps the pool until reset; missing, stale, or unusable usage counts as open and adds a note.
-Cursor's `composer-*`, `grok-*`, `auto`, and `default` use its `C` window, and other models use `O`.
-Gemini checks its 5-hour `H` and weekly `W` windows, and xAI checks its credit window `W` and monthly window `M`.
-Free routes (`opencode/deepseek-v4.1-flash-free` and `opencode-go/subq-savant-1.4-free`) check their own cooldown in `usage/free.ts` instead of the paid OpenCode Go plan and never fall back to a paid model.
-The launch note shows the tightest window's headroom and reset time.
+Launch and idle resume check cached usage and report the tightest window's headroom and reset.
+Except for protected logins and live cap marks, missing, stale or unusable usage counts as open with a note.
+A fresh window at 100% closes that account or pool until reset unless a lower cutoff applies.
 
-The `claude` pool picks an Anthropic account from usage caches and live cap marks.
-A usage-cap 429 marks an account capped until its reset, and a stale or unusable cache never caps one.
-It treats Trend's 5-hour window as full at 90%, so headroom notes count to 90%; request failover keeps 100%.
+- **OpenAI:** either Cogikyo or Trend can admit the lane.
+  The [guard](#openai-guard) includes newer live readings and rechecks before sending on its shorter interval.
+  A protected login needs usage under two minutes old, no stop signal and every window below 99% for Trend or 100% for Cogikyo.
+  Headroom is to that limit for the ranked login.
+- **Claude:** a usage-cap 429 marks an account capped until reset, even without a fresh cache.
+  Trend's 5-hour limit is 90% for lanes and headroom notes, 100% for HTTP failover.
+- **Cursor:** `composer-*`, `grok-*`, `auto` and `default` use `C`; other models use `O`.
+- **Gemini:** check the 5-hour `H` and weekly `W` windows. Colab units never cap a lane.
+- **xAI:** check every usable window: credit `W`, monthly `M` and Grok Bot `G`.
+  Only `W` is required for completeness. A full `M` or `G` still blocks that pick when `W` is missing.
+- **OpenCode Go:** free routes (`opencode/deepseek-v4.1-flash-free` and `opencode-go/subq-savant-1.4-free`) use their own cooldown in `usage/free.ts` and never fall back to paid models.
+
 An idle resume keeps the current account while open.
 On a cap, every Claude lane tries another account that lists the same model and effort.
 If none is open, unrestricted lanes try the same model on Cursor, keeping the variant if available.
@@ -63,91 +125,67 @@ The tool reports a substitution or returns an error when no permitted pick remai
 For an unrestricted new launch, that error lists other pools with headroom.
 A running child takes steering input without a model override.
 
-`fallback` restricts the queue by model ID, without changing its order.
-Pass `[]` for user picks and councils to block Cursor and other models; a full Claude account can still hand the lane to another.
-Linked steps always use `[]`.
-A direct `anthropic*` account sets where the lane starts and acts as `[]`, so the lane moves only to another Claude account, and only on a cap.
-A resume that names a different account keeps the current one.
-The [HTTP account hook](anthropic/README.md#usage-caps-and-failover) handles request failover separately.
-The wrapper stores allowed IDs in `laneFallback` in child metadata before the first prompt.
-Unknown or retired model IDs in a saved `laneFallback` are dropped while keeping the rest in order; an empty or all-retired list stays empty and never widens into the default queue.
-Resumes can narrow this list. A temporary session pin suspends fallback without changing the list.
-Reviewers need explicit alternatives and recorded builder history.
-It excludes models that `build/` agents used in the parent or its direct children, including earlier models in the same lane.
-The caller must check the initial seat and any independence constraints outside that history.
+### Lane context
 
-Background children return immediately and send completion, cancellation, or error to the parent's inbox.
+The `lanes` tool's `tokens` column uses the sidebar format for the latest assistant message with recorded usage since compaction and before any staged revert.
+It shows `-` when no measurement is available, including just after compaction, or when the worker fails.
 
-A `verify/decide` call gets a `<decide-context>` block appended to its prompt, after any step checklist; other agents' prompts are unchanged.
-The block holds the parent session ID, the parent's `/goal` (status, rounds, and objective, or `none`), its repo directory, toplevel, linked worktree, and branch, the stored workflow status, and the turn starters.
-Turn starters are the user and synthetic messages since the parent's last idle or compaction, clipped to 180 characters, keeping the first 4 and last 8.
-Each field gets 3 seconds (Git calls 2); a field that times out or fails reads `unavailable: <reason>`, and the call still runs.
+When a reader, reviewer or verifier fills its context twice on one brief, the parent gets one possible-loop notice.
+It waits through open plan or push cards and retries at the next compaction. Builders are exempt.
 
-The `lanes` tool lists tracked direct children in immutable session ID order; `subagent` reuses a lane name to steer or resume an open one.
-It defaults to open children (including unnamed, idle, error, and interrupted ones) and currently linked workflow children even when closed, tagging linked rows with `(step N)`.
-When closed children are omitted, it prints their count and `build/*` or unknown-agent counts, flags unavailable workflow links or assistant history, and points to `{ sessionID }` or `{ all: true }`.
-Pass `{ sessionID }` alone for one tracked direct child, or `{ all: true }` with optional `limit` (default 50) and `cursor` for complete paged history; an `execute.before` hook rejects unknown fields.
-Listing pages stay within the host's 50 KiB UTF-8 and 2,000-line limits with a `cursor` continuation; one `lanes/history.ts` worker process reads the assistant history of the parent and all its direct children, and the sizes of the page's candidates, with a 60-second timeout.
-A single row over 50 KiB even after shortening its lane name points to exact `{ sessionID }` lookup, which prints the full row with an upfront spill warning.
-
-Check `model`, `used` (all distinct assistant model IDs, or `?` when unknown), and prior `agent` values on every builder for the current task before choosing a reviewer; do not exclude unrelated past builders.
-Its `tokens` column shows context usage from the latest assistant message with recorded usage since compaction and before any staged revert, in sidebar format.
-It shows `-` when there is none, including just after compaction, or when the worker fails.
-`lanes_close` takes `{ lanes }` with lane names or child session IDs and returns `closed <entry>` or `skipped <entry>: <reason>` per entry; it never closes a running child.
-Closing moves the name from `lane` to `closed: { lane, by, at }` in child metadata and appends a session rule that denies every permission.
-`subagent` refuses the `sessionID` of a closed child; naming the old lane starts a fresh child.
-Children linked through `step` close when their workflow ends; running children close when they settle, and unlinked children stay open.
-
-When a reader, reviewer or verifier fills its context a second time on one brief, the plugin tells its parent once that it may be looping.
-It holds the notice while the parent has an open plan or push card, and tries again at the next compaction.
-Builders are exempt, because their long jobs compact normally.
-
-`lanes_compact` takes `{ lanes }` with lane names or child session IDs and returns `compacted <entry>`, `skipped <entry>: <reason>`, or `failed <entry>: <reason>` per entry.
-Only Collab may call it; it runs each child's own model summary concurrently and waits without sending a follow-up prompt.
-Skip reasons are `listed twice`, `missing`, `closed`, `running`, `pending input` (queued in the host inbox), `inbox unreadable`, or `nothing to compact` (no new compactable turns).
-Compaction wakes the child and would run queued input, so resume pending-input lanes deliberately with `subagent` or start fresh.
-
-`lanes/tui.tsx` appends to `sidebar.content` and adds `/lanes` with Steer, Interrupt, Continue, and Open actions.
-Continue sends `Continue.` directly without a parent completion notice.
-Click a non-running child's status icon or use `/lanes-close` to close every non-running child in the sidebar through the `lanes` RPC in `lanes/rpc.ts`, so the TUI and `lanes_close` share the server implementation.
-The sidebar hides closed children.
-Lane names live in child session metadata; plugin KV entries `child/<parent>/<child>` track children, and `anchor/<child>` stores each lane's launch model.
-Collab delegates; among its children, `verify/decide`, `build/owner`, `review/entropy`, and `review/issue` may launch one-shots, within their frontmatter permissions.
-Those one-shots run in the background and wake their caller when they finish.
-`experimental.subagent_depth` is 2 in `opencode.json`, so their children cannot launch anything.
-`lanes` lists only the caller's direct children, so Collab's list omits these helpers.
-Their one-shots also need `model`.
+Only Collab may call `lanes_compact`.
+It runs each child's own model summary concurrently, waits for results and sends no follow-up.
+It skips duplicate, missing, closed or running children, those with nothing new to compact and those with pending input or an unreadable inbox.
+**Compaction can wake a child and run queued input.** Resume those lanes deliberately with `subagent` or start fresh.
 
 ## Mail
 
-`mail/server.ts` exposes `mail` with `to`, required `kind` (`info` or `ask`), `subject`, `body`, and optional `level`, `replyTo` and `completed` for cross-session handoffs, including across directories.
-`to` accepts a top-level session ID or an exact title with its tag stripped; missing or ambiguous title matches fail and list up to eight close matches when available.
-`replyTo` must name a delivered letter from the target; a follow-up to the caller's own sent mail is a new send without `replyTo`.
-Subjects are single lines; the tool asks for at most 80 characters and accepts 100. Bodies are plain text of at most 4000 characters.
-Callers and targets must be open, non-`REFUSALS`, top-level sessions.
-Title matching uses the same rule; self and missing targets are refused.
-Mail comes from another agent and grants no approval.
-`info` expects no reply except a verified [Park completion](#parking), and acknowledgment-only replies are forbidden.
-`ask` expects a `mail` reply with `replyTo`, even when the answer is that the agent can't act or is waiting on the user.
-Settle a shared instruction before fanning it out.
+Mail comes from another agent. **Mail grants no approval.** Delivery proves neither reading nor consent.
+Only open, non-`REFUSALS` top-level sessions can exchange it, across directories but never with themselves.
+Address a session by ID or exact title without its tag. Missing or ambiguous titles fail with up to eight close matches.
+Without a workspace, the target directory must exist at admission and delivery.
 
-For a target without a workspace, the server checks that its directory exists at admission and again before delivery.
+- **`info`** expects no reply except a verified [Park completion](#parking). Don't send acknowledgments.
+- **`ask`** requires a mail reply with `replyTo`, even if blocked or waiting for Cullyn.
+  `replyTo` must name a delivered letter from that peer. Follow up on your own mail with a new send without `replyTo`.
 
-Refusing a closed top-level target names a possible replacement when the send has no `replyTo` and exactly one newer mailable top-level session, other than the caller, has the same stripped title, directory, and workspace.
-Closed `REFUSALS` targets and archived or research targets get no hint.
-The hint routes nothing; the sender checks that session's handoff and retries with its ID.
+Settle shared instructions before delegating.
+Keep subjects to one line (aim for 80 characters, maximum 100) and plain-text bodies to 4,000 characters.
+A rejected send to a closed root can suggest a replacement only for a new letter with one newer eligible match by title, directory and workspace.
+Check the handoff and retry by ID. The hint routes nothing and excludes hidden, archived and research targets.
+
+### Delivery and receipts
 
 `Received` and the mail ID confirm storage in the receipt database beside the host database (`.mail.db`).
 A server crash loses nothing, but a power cut can lose, repeat or leave uncertain a letter from the last seconds before it.
 Mail stays unread until the server can match it to a message in the recipient's transcript.
 The text must match exactly, except that `mail/transcript.ts` accepts the header line with or without its older second sentence.
-Delivery proves neither reading nor consent. An ambiguous delivery stays unresolved rather than risking a second wake.
-If the server stops while delivering a letter and the transcript has no copy, the next server marks it unread and delivers it again.
+If delivery is ambiguous, the letter stays unresolved to avoid a second wake.
+After a server crash, a letter missing from the target transcript becomes unread for redelivery.
 
 Keep the receipt database across a plugin rollback.
 `mail/archive.ts` scans each transcript once for letters without receipts, such as those from an older plugin, and later reads only new messages.
 Its `roster` table keeps which messages hold them, never their content, so undo, deletion and `REFUSALS` always apply.
 If a check reports `mail: checking legacy history; retry after the next sweep`, retry the check after the sweep. Large histories can take several sweeps.
+
+The sidebar shows unread mail, including mail waiting at the target, replies owed and outstanding asks.
+Click a row to open the peer. The sidebar requests updates without a folder because a session's directory may be gone.
+Reading a preview in the TUI or Lab doesn't deliver the letter.
+Delivered info and answered asks disappear, as do asks to closed, deleted or hidden peers.
+Replies reverse the endpoints and identify the ask; only legacy history allows a later ask to cover an earlier one.
+
+`mail.preview` returns up to 50 incoming rows, by level then newest first, and the body only for a listed receipt.
+An unavailable or incomplete inbox is an error.
+With **Load now** enabled, Lab can load even quiet mail while the session is idle or on its own work wait.
+Automation notices load only at idle. Park requests and completions have their own rules.
+An `unknown` result doesn't confirm delivery. Refresh the preview before trying again.
+No external route can send new mail.
+
+After host updates, recheck the read-only `mail/store.ts` queries against session, message, part and inbox schemas.
+History is scoped by recipient or sender, so forks don't inherit mail.
+See [Byline](#byline) for transcript controls and [Hyprd](#hyprd) for desktop notices.
+
+### When mail starts a turn
 
 The sender picks a `level`, which decides when the letter arrives:
 
@@ -180,9 +218,9 @@ Other releases that land during a turn, such as a Park completion or alarm, leav
   - An assigned Owner, PM or Maintainer is still woken once the letter is 12 hours old, because a cold wake rewrites its whole prompt.
 - **Other models:** no expiry is known, so only an assigned Owner, PM or Maintainer is woken, once the letter is 10 minutes old.
 
-`mail/mail.ts` adds `level` to letters stored before levels existed, when `read` or a receipt loads them, and nothing else derives it.
-The server rechecks eligibility on events and in a sweep at setup and every 10 seconds.
-If compaction drops delivered mail before an assistant response, a later safe step can restate all of it once, each with its original message ID, without a new wake or authority.
+The server checks events and sweeps at startup and every 10 seconds.
+`mail/mail.ts` supplies missing levels on legacy letters when reading mail or loading a receipt.
+If compaction drops a delivered letter before a reply, the next safe step can restate it once with its original ID, without a new wake or authority.
 
 Mail never interrupts a tool, dismisses a form or answers a permission prompt.
 Delivery waits through decision handoffs, open forms, permissions, compaction and staged reverts.
@@ -203,32 +241,6 @@ Notices are `update` mail, quiet even with `alert` or `!` in the text.
 Add `work: true` only for real work that warrants waking an eligible idle owner once; that makes the notice `important`.
 Neither form requests a reply, grants authority, supplies Park proof or releases a wait.
 On `duplicate: true`, the first text and `work` setting stand. Return without new state so the next run can derive missing lines again.
-
-`mail/tui.tsx` shows only open items: unread mail here, an ask owed, mail waiting in the target, or a sent ask with no reply yet.
-Delivered info and answered asks leave the sidebar.
-An answer reverses the ask's endpoints and names that ask in `replyTo`. Only legacy history allows a later ask to cover an earlier one.
-Owed asks and delivered sent asks also leave when the peer is closed, `REFUSALS`, or deleted.
-The section hides when nothing is open.
-Incoming rows show the level's glyph and age, in the level's color; an owed ask is yellow unless it's urgent.
-Sent rows end in the level's glyph while waiting in the target and an open envelope while awaiting an ask's reply.
-`mail/tone.ts` holds each level's color and glyph, which Byline and the session lists share.
-Peer rows open the peer session when clicked.
-`mail/live.ts` refreshes on mail and session changes, debounced by 300 ms.
-It names no folder in its request, because a session's own folder may be gone.
-
-`mail/rpc.ts` exposes `ledger`, `parked` and `status`, which counts unread mail per session as `unread` and by level in `levels`.
-`mail.preview({ sessionID, receipt? })` returns the same counts as `total` and `levels`, plus up to 50 incoming `letters`, by level and newest first within each.
-Each entry gives the sender, subject, kind, `level`, `sent` time in epoch milliseconds and delivery state (`waiting`, `moving` or `uncertain`).
-The reply includes a plain-text `body` only when `receipt` matches a listed ID.
-An unavailable or incomplete inbox returns an error.
-Viewing mail in the TUI or Lab never delivers it, and no external route can send new mail.
-With **Load now** enabled, Lab can call `mail.load({ sessionID, receipt, notAfter })` to start a turn with the opened letter, even a quiet update, while the session is idle or on its own short work wait.
-Automation notices can start a turn only when idle. Park requests and completions follow their own rules.
-An `unknown` result does not confirm delivery. Check for the letter in a fresh preview before trying again.
-`mail/store.ts` reads the host database read-only.
-The queries depend on host tables `session_v2`, `session_message`, `session_part`, and `session_inbox`, including their JSON message and metadata shapes; review these after host updates.
-Received history is filtered by `to` and sent history by `from`, so forks do not inherit a parent's mail.
-See [Byline](#byline) for transcript boxes and [Hyprd](#hyprd) for desktop notices.
 
 ### Wake check
 
@@ -252,10 +264,9 @@ An unparked session is skipped while it can't be woken, or when other mail is al
 A letter held back by either limit wakes its session once the limit lifts.
 `urgent` and `important` mail to a parked session is never held back and doesn't count, nor do wakes that need no check.
 
-A failed check is retried after five minutes and doesn't hold up other letters.
-`mail/verdicts.ts` stores each verdict in the receipt database with its model, note and time taken, plus `woke`, the time it started a turn.
-`error` keeps the last failure even after a retry succeeds.
-To change the model, edit `model` in `mail/judge.ts`.
+A failed check retries after five minutes without holding up other letters.
+The receipt database keeps each verdict and the last error even after a successful retry.
+Change the judge model in `mail/judge.ts`.
 
 ## Question
 
@@ -265,15 +276,43 @@ Use `questions` for ordinary decisions under [Asking](../collab/COLLAB.md#asking
 For push, deploy or post approval, call [`publish`](#publish) alone with the exact target and content, then end the turn.
 Neither `question` nor `questions` can substitute for it, [Workflow](#workflow) consent, [Done](#done), [Run](#run) or [Park](#parking).
 
-`ask` returns IDs immediately for up to six independent cards per call.
-The sidebar uses `header` to identify each card.
-The composer leads with `text` and short choices, so keep the scope and any decision-critical risk in the question.
-**Details** shows `context` (a short reason first, then specifics) and option descriptions.
-In the TUI, each Lab image, clip or page linked anywhere in the card also gets a row above the choices, even with **Details** closed.
-Clicking a row opens the preview in the browser and leaves the question open.
-Label each link, because the row shows the label; without one it reads **Preview**, numbered when the card has several.
-An answer advances to the next open card or clears the dock, even when it came from the phone.
-A lost race shows who settled the card.
+`questions` returns IDs for up to six cards immediately. Continue independent work.
+Collab loads `recommended` before asking three or more.
+Put scope and decision-critical risk in the question and short choices.
+**Details** holds the reason, supporting context and option descriptions.
+Label Lab image, clip and page links; the TUI shows them even with Details closed.
+Opening a preview leaves the card open. An answer advances to the next card or clears the dock.
+If a second answer loses the race, the card shows who settled it.
+
+**Who can answer**
+
+Set `approval: true` for Cullyn's approval or required review, including scope and permission decisions without a dedicated tool.
+For attended checks, `check: "ready"` and `check: "verdict"` each imply both approval and wait.
+Both approvals and checks require selectable `options`.
+Ready is not a verdict. Leave screenshot choices out of verdicts.
+A dismissed verdict waits for chat without another ask.
+Plain chat never updates a question card automatically or grants its approval.
+On Lab, **Reply → Send** with text or images and no pick records a custom answer without selecting an option.
+In the TUI, required cards take replies directly in the composer. Use **Reply** for an optional card.
+
+Before it settles a card as Cullyn's, the server checks with the app that sent the answer, dismissal or reopening.
+Each one carries a `ref` that names its sender, and the sender must repeat the same input over its own socket.
+A desk `ref` holds the TUI's process ID, which must run in a terminal of the login session at costello's screen.
+A phone `ref` is confirmed by `ganglia-opencode`.
+Anything else fails with `unconfirmed` and changes nothing, including an RPC or HTTP call from an agent's shell and a TUI over ssh.
+
+A tap on the phone can arrive after he has dismissed the card at the desk and reopened it.
+So `question.answer` and `question.close` take an optional `at`, the Unix ms when Lab stored the tap.
+If the card was reopened after `at`, they fail with `stale` and the card stays open.
+A settled card still fails with `lost`, and without `at` the reopen time isn't checked.
+
+Answers arrive as notices. First answer wins.
+A parent can `answer` a child's ordinary card by ID with `choices` or `text`.
+Sessions cannot answer their own cards or approvals, and a session's answer grants no approval.
+Read chat first on the next turn. If it clearly answers an ordinary question, use `close` with `id` and `why` on your own or a descendant's card.
+If work still needs the answer, point to the same open card. Honor refusals, deferrals and choices to answer in chat.
+
+**Hide, dismiss or wait**
 
 In the TUI, **Hide** leaves the question open but out of view. At idle, Esc does the same unless it first exits an optional reply.
 While the session runs, Esc passes through to interrupt even on a required question.
@@ -296,34 +335,20 @@ Sending can end that window early in either client, as can navigating away in La
 The TUI offers **Show** while withdrawal is pending.
 If Park expires during a Lab send and Lab says **Prompt not sent**, check the thread and send again.
 
-Collab loads `recommended` before asking three or more.
-Set `wait: true` at creation for required answers and continue independent work.
-Once blocked, you can stop immediately without polling.
-The idle check uses the stored `wait` flag.
+Set `wait: true` for a required answer. Once blocked, you can stop without polling.
+Optional cards become **Required** when the asker's subtree goes idle.
+After 15 quiet seconds all open cards become **Blocking**.
+`question.list` and `question_list` report the effective wait; activity restores the original flag.
+The idle Ask check counts an approval card only if it stores `wait: true`.
+`approval: true` alone doesn't set `wait`. Run cards set both.
+Sessions shows **Waiting** for blocking, approval or run cards only.
 
-`question.list` and `question_list` report the effective `wait` for each open card.
-While the asker or a descendant works, the card is **Required** if the asker set `wait`, otherwise **Optional**.
-When the whole subtree goes idle, all of the asker's open cards become **Required** (`wait: true`).
-After 15 quiet seconds they become **Blocking** (`blocking: true`).
-Resuming work restores the original wait and clears blocking.
-The server emits `question.changed` at execution start, end and the quiet deadline without waking the asker.
-Sessions counts an open card as **Waiting** only for blocking, approval or run requests.
+**Release another session**
 
-Set `approval: true` for Cullyn's approval or required review, including scope and permission decisions without a dedicated tool.
-For attended checks, `check: "ready"` and `check: "verdict"` each imply both approval and wait.
-Both approvals and checks require selectable `options`.
-Ready is not a verdict. A dismissed verdict waits for chat without another ask.
-Plain chat never updates a card automatically or grants approval.
-On Lab, **Reply → Send** with text or images and no pick records a custom answer without selecting an option.
-In the TUI, required cards take replies directly in the composer. Use **Reply** for an optional card.
-Leave screenshot choices out of verdicts.
-
-To let Cullyn's pick restart a parked session, add `unpark: { choice, session }` to a card with `approval: true` and no `multiple`.
-`choice` is one option's exact label and `session` is a parked, open top-level session outside the asker's own tree, in any directory, that agents can see.
-The plugin records that session's current `park.at` and adds a line to `text` naming the choice and the session, and whether work stays held.
-It shortens only the session title to keep `text` within 500 code points, and refuses the ask if that is not enough.
-It also refuses the asker's own root, a stopped session and a session with a staged undo.
-Cullyn's own message there ends the park. In the asker's own root, he can also use **Unpark** unless he stopped the session or staged an undo.
+Use `unpark` on a single-choice approval card for a visible, parked, open root outside your tree.
+Use the exact option label as `choice`. The card records `park.at` and names the pick, target and any continuing hold.
+Only the title can shorten to fit 500 code points. Stopped sessions and staged undos block release.
+For your own root, Cullyn can send a message or use [Unpark](#releasing-a-park) when available.
 
 Only Cullyn's pick of `choice`, from the desk or the phone, releases the park.
 Another option, a custom answer, a dismissal, a session's answer or a park that changed since the ask releases nothing.
@@ -332,6 +357,8 @@ If the call fails, it retries for about 30 seconds, then on each one-minute swee
 The saved card carries the pending release through a restart.
 A refusal, such as an undo staged since the ask, is final and skips the retries.
 The notice's `Unpark:` line gives the outcome and tells the asker not to clear the park.
+
+**Require a read**
 
 To have Cullyn read a write-up before work goes on, add `read` with the page link that `cogictl preview FILE.html` printed.
 A read card sets `wait` itself, adds the link to `context` when it isn't there, and offers **Got it** and **Still lost**.
@@ -347,33 +374,15 @@ Gemini's own file tools skip `execute.before`, so the hold doesn't stop edits ma
 **Explain**, on every card but a run, sends a fixed sentence as his answer that asks for such a write-up.
 In the TUI it takes a second press, as **× Dismiss** does, and a draft reply stays in the composer.
 
-Before it settles a card as Cullyn's, the server checks with the app that sent the answer, dismissal or reopening.
-Each one carries a `ref` that names its sender, and the sender must repeat the same input over its own socket.
-A desk `ref` holds the TUI's process ID, which must run in a terminal of the login session at costello's screen.
-A phone `ref` is confirmed by `ganglia-opencode`.
-Anything else fails with `unconfirmed` and changes nothing, including an RPC or HTTP call from an agent's shell and a TUI over ssh.
-
-A tap on the phone can arrive after he has dismissed the card at the desk and reopened it.
-So `question.answer` and `question.close` take an optional `at`, the Unix ms when Lab stored the tap.
-If the card was reopened after `at`, they fail with `stale` and the card stays open.
-A settled card still fails with `lost`, and without `at` the reopen time isn't checked.
-
-Answers arrive as notices. First answer wins.
-A parent can `answer` a child's ordinary card by ID with `choices` or `text`.
-Sessions cannot answer their own cards or approvals, and a session's answer grants no approval.
-Read chat first on the next turn. If it clearly answers an ordinary question, use `close` with `id` and `why` on your own or a descendant's card.
-If work still needs the answer, point to the same open card. Honor refusals, deferrals and choices to answer in chat.
-
 ### Legacy form
 
-`question/server.ts` wraps the built-in `question` tool to store one queued form per session and return at once.
-It queues only calls in the process-global set in `question/asked.ts`, which its `execute.before` hook fills for every call OpenCode runs, [agy](#agy)'s bridged calls included.
-The agent then writes its full reply as final text and ends the turn.
-An `experimental.idle` hook opens the real form below that reply. [Mail](#mail) waits for the form to settle.
-Each question gives enough context to answer later; the reply above the form carries the explanation.
-A call with more than 2 questions fails with `Ask at most 2 questions per turn` unless the session's context since its last compaction shows `recommended` loaded, through a completed skill tool call, a skill message, or a user skill attachment.
-A refused call leaves the queued set, so it never opens a form.
-Wrap built-in tools that open forms through the Effect API to keep the calling fiber's location; promise-API `editor.update` drops `form.created`'s location, so the popup never appears.
+The legacy `question` tool queues one form per session and returns immediately.
+Make each question answerable later. Put the explanation in the final reply and end the turn.
+The live form opens below the reply at idle. [Mail](#mail) waits for settlement.
+Only calls actually run by OpenCode count, including bridged [agy](#agy) calls.
+More than two questions require `recommended` loaded since compaction.
+A refused call leaves no queued form.
+Use the Effect API when wrapping forms: promise-API `editor.update` drops `form.created`'s location, so the popup never appears.
 
 ### Idle check
 
@@ -407,10 +416,7 @@ Answers resume the session as the next message and remain visible in the transcr
 Chat can start a turn while a hidden legacy `question` still needs a native answer. It has no ledger card to `close`.
 An older client's cancellation can record `Dismissed` without resuming. Host interruption or failure can clear the form without a decision.
 
-Outcome descriptions use `Answered`, `Dismissed`, `Withdrew`, or `Dropped` plus the question count.
-Without Byline, the host shows a line such as `◈ Dismissed 1 question`.
-See [Byline](#byline) for outcome boxes and colors.
-
+Without [Byline](#byline), the host shows the outcome as plain text.
 After host updates, recheck wrapped forms publishing a location so the popup appears without a reconnect.
 
 ## Done
@@ -506,21 +512,16 @@ After an interrupted turn, the note waits for the session's next turn instead of
 
 ### The offer and its answer
 
-The form's metadata is `{ kind: "publish", tool, offer: 2, items }`.
-Each item has an `id` from `i1` to `i8`, a `kind`, a `target`, a `body`, and `ask`, which is true when it starts as Ask me.
-`publish/item.ts` hashes the form ID, root session and items into a digest, so an answer fits only that exact offer.
-Costello and Lab compute the same digest, and `publish/testdata/offers/` holds the vectors all three repos share byte for byte.
-
-- **`decision`** is a closed multiselect with `ok:<digest>:<id>` for each item, plus `hold`, its default.
-  - Items must be in order. A repeat, another offer's digest, or `hold` beside an item approves nothing.
-- **`changes`** asks for a revision of every item, whatever `decision` says.
-  - Nothing runs and no item counts as **Not now**.
-  - Leave it out when it's empty, because a blank one is refused.
+`publish/item.ts` binds the v2 answer to the form ID, root session and ordered items, including their Ask me settings.
+Costello and Lab compute the same digest. All three repos share `publish/testdata/offers/` byte for byte.
+Only the selected items run. A stale digest, duplicate or unknown pick, wrong order or `hold` alongside a pick invalidates the answer.
+**Request changes** requires nonblank feedback and overrides any picks for the whole set.
+Neither a change request nor **Not now** runs anything.
 
 The server checks the stored form, the recorded answer and the offer before it saves the set.
 Hiding the form leaves the whole set pending.
 
-`publish/card.tsx` draws the desk card above the composer in place of the host's form:
+On the desk:
 
 - Ctrl+Y approves the items still ticked. Enter in an empty composer means Not now.
 - Alt+1 to Alt+8 or a click holds an item back.
@@ -555,10 +556,8 @@ OpenCode keeps an answered form only in memory, so accepting an answer doesn't m
 The read-only `taken({ sessionID, formID })` RPC in `publish` and `workflow` returns `saved`, `open` while an answer could still be saved, or `lost`.
 Costello and the desk card count an answer as given only once it's `saved`.
 
-Costello shows the same states on the phone, with each item's note cut to one line of 300 characters.
-While a set runs, the `publish.live` RPC gives its current states, and the `changed` event fires each time one changes.
-A note can't do that, because it either wakes the agent or waits until the session next runs.
-The notes sent when a deploy starts and when the set ends carry the states in `metadata.items`, so they stay in the thread.
+The phone gets progress through `publish.live` and `changed`, limiting each item's note to one line of 300 characters.
+Only deploy-start and set-end notes carry the states in `metadata.items`.
 
 ### Local landings
 
@@ -594,7 +593,7 @@ The note gives the cause and the files, and the change needs a new offer.
 When it lands, the note names the approved commit and the one on master.
 A replayed commit has a new ID, so the topic branch's own tip isn't on master.
 
-A push later in the same set follows the replay if it names the approved tip and goes to `master` on a remote of `~/dotfiles`.
+A non-force push later in the same set follows the replay if it names the approved tip and goes to `master` on a remote of `~/dotfiles`.
 It sends the commit that landed, even if master has moved again, and its note names both commits.
 Right before that push, the server reads the remote's master, which must already have the commit the replay sits on.
 That way the push adds only the replayed commits.
@@ -797,11 +796,8 @@ The first Details line of a push names the exact push, and each effect holds one
   - Its first risk must be `Force push: replaces <branch> on <remote> and can drop commits there`.
   - It needs the branch's remote-tracking ref, which names the commit it replaces.
 
-`sections` in `publish/offer.ts` is the only parser for this shape, and `pushBrief` adds the push as typed `{ repo, remote, branch, commit, force }`.
-The tool's `Call` schema uses it to refuse a wrong body before anything is queued, and the error names what is wrong in the first bad section and shows the shape.
-Stored requests decode with the looser `Input` schema.
-If a stored body doesn't fit the shape, `deployBrief` and `pushBrief` return nothing and the terminal shows its text unchanged.
-
+Use the single parser in `publish/offer.ts`. It validates new bodies before queuing and names the first bad section.
+Stored bodies that don't match the current format still display verbatim.
 The terminal shows the type, name, context, target, Steps and Risks, and **Details** opens the push line or any local revision lines.
 
 ### Approved pushes
@@ -819,10 +815,19 @@ Force pushes always need a card.
 
 ## Compact
 
-`compact/server.ts` exposes `compact` with optional `requested` and `standby` booleans that cannot both be true.
-Without `requested: true`, root sessions refuse while any unclosed child session is running, when the current turn has an unsettled `question` call, or when the session tree has open `questions` cards.
-They also refuse when the session title is tagged closed, archived, or research, since those sessions finish through `done`; the same tags skip the turn-end admission and workflow-end auto-compaction below.
-The legacy `question` guard ignores forms that already have a settled (`answered`, `dismissed`, `withdrawn`, or `failed`) synthetic response matching their `callID`, and the `questions` guard checks open cards through the `question` RPC ledger.
+If the original ask is finished and the session is closing, use [Done](#done) instead.
+Before compacting a root that owes more work, update `~/.local/state/opencode/standing/<sessionID>.md`.
+Queue compaction at a clean boundary and end the turn without starting new work.
+
+- Set `requested: true` only for an explicit user request. It queues immediately, as do ordinary child calls.
+- Otherwise finish the task, land a commit or finish a [Focus](#focus) round.
+  Leave no children running, edits or repairs in flight, open questions or unanswered user messages.
+- At a workflow step boundary, end and re-scope only if the plan can end there.
+  Ending a root workflow at or above `target` queues compaction automatically. Withdrawing a proposal doesn't.
+
+Unrequested root calls and workflow-end compaction recheck at turn end.
+Running unclosed children, unsettled legacy questions in the turn or open question cards in the tree block them.
+Closed, archived and research roots skip both paths.
 
 `compact({ standby: true })` is for an assigned root Owner, PM or Maintainer entering standby.
 The session saves the thesis, key decisions, obligations, holds and wake conditions in the standing file and gives the user the short handoff once.
@@ -832,15 +837,9 @@ At idle, it skips compaction if Question's `Ask check` flags an unresolved reque
 A stored workflow, unfinished goal, park, session hold, active job or pending input blocks standby.
 New input or further tool use cancels the request.
 Standby replaces any pending workflow-end request for that turn.
+Never combine `standby` with `requested`.
 
-Ordinary unrequested root calls require the model's `floor` threshold, which sends no nudge and which [Focus](#focus) can lower.
-These calls and root `workflow end` auto-compaction finalize admission when the turn ends (`session.step.ended` with `finish !== "tool-calls"`), skipping compaction if a running child, legacy `question`, or open `questions` card appeared in the meantime.
-`requested: true` and ordinary child calls queue compaction immediately.
-For `workflow end`, auto-compaction queues without asking when context is at or above the model's `target` threshold.
-Withdrawing a waiting plan is not a workflow end.
-The tool result tells the agent to end the turn without starting new work.
-The tool description and root nudges also remind a root session that owes anything past the turn to update its standing file first.
-Both also say that `done` replaces compaction when a turn finishes the session's original ask and is closing.
+### Reading context pressure
 
 Root compaction thresholds come from per-model ladders (`floor`, `target`, `urge`) owned by `ladder()` in `compact/limits.ts`:
 
@@ -852,94 +851,62 @@ Root compaction thresholds come from per-model ladders (`floor`, `target`, `urge
 | Gemini       | `agy/*`                                 | 400K  | 500K   | 600K |
 | Small        | `cursor/*`, `neumann/*`                 | 120K  | 150K   | 165K |
 
-Root sessions receive two escalating advisory nudges tracked by severity rank (`target` < `urge`) per compaction epoch, so switching model families still delivers the stronger tier; crossing both levels delivers only `urge`.
-New nudges arm only after a turn finishes cleanly (`session.execution.succeeded` on the owning location) and anchor via the `context` hook onto the next incoming `role: "user"` message, so mid-turn steers or background completions during active work never trigger a new tier prematurely.
-Each anchored nudge stays pinned to that message ID for the rest of the epoch, keeping prompt caches intact with zero inbox items and zero unprompted standalone turns.
-Both tiers use passive, advisory wording stating the threshold and eligible boundary without commanding commits or workflow ends, instruct models never to acknowledge or mention them, and omit the old `"Name that point in one line"` instruction.
-A good spot means a commit landed, the task is done or, in Focus, a round is finished, with no lanes, edits, or repairs in flight and no open question, including an unanswered user question.
-With a running workflow, the matching spot is a step boundary where the workflow can end and re-scope the rest; the plugin compacts after the turn that ends it.
+`floor` admits ordinary unrequested root calls without a nudge.
+In [Focus](../skills/orchestration/focus/SKILL.md), compact between rounds from 200K or the model floor, whichever is lower.
+An unavailable Focus state leaves the model floor in place. Neither case changes `target` or `urge`.
 
-| Level    | Advisory note                                                                                              |
-| -------- | ---------------------------------------------------------------------------------------------------------- |
-| `target` | Notes `target` reached for wrapping up current work at the next good spot before starting new work.        |
-| `urge`   | Notes `urge` reached for the first good spot (letting a critical deploy, migration, push, or wave finish). |
-
-In Focus, a root may call `compact` from 200K or the model's own `floor`, whichever is lower.
-Nothing nudges it there: the [`focus` skill](../skills/orchestration/focus/SKILL.md) says to compact between rounds, and the context readings show the size.
-`target` and `urge` keep the model's own numbers, and so does `floor` when the Focus state is unavailable.
-
+At **target**, wrap up at the next clean boundary. At **urge**, take the first one after any critical deploy, migration, push or wave.
 The native mid-turn auto-compaction warning appears only on `urge` for models near their host limit, not on Gemini.
 A user's decline holds until the `urge` nudge, which asks once more instead of compacting.
 Outside Focus, commit finished work and queue compaction without asking.
-Thresholds use the last step's `input + output + reasoning + cache.read + cache.write`.
-The nudges are advice; native auto-compaction still runs at the model's host compaction point and can come first, at 375K on OpenAI `Astra` (`min(425K, 400K) - 25K`) and 407K on Claude (`min(432K, 1M) - 25K`).
-Lanes get no nudges and run to that host point.
 
-Every session, root or lane, also gets a **context reading** after each model step.
-It states facts only, so it never suggests compacting:
+Nudges are advisory. Don't mention or acknowledge them.
+Only a successful turn at the owning location arms a nudge on the next incoming user message.
+Each stronger tier can appear once per compaction, even across model changes; crossing both gives only `urge`.
+It stays on that message to protect the cache and never starts a turn.
 
-- **Root sessions** see their target, as in `Context 123K (+46K) as of your last reply, target 350K.`
-- **Lanes** see the host point instead, as in `compacts automatically at 407K`.
-- The first reading of an epoch also explains itself once and says it needs no reply or mention.
-- A drop shows as it is, such as `(-40K)`, without naming a cause.
-- After a model switch, the reading names the model that each count came from.
-- A step with no stored prompt tokens gets no reading.
+After each step with stored prompt tokens, the reading counts input, output, reasoning, cache reads and cache writes.
+The gauge, footer, workflow headroom, Sessions, Lanes and Byline share the same scale:
 
-`compact/reading.ts` adds readings in the `context` hook, so they exist only in the model request and never in session history.
-Each one is a `system` message after that step's tool results, where clearing old results cannot remove it.
-The plugin saves the text under `reading/<sessionID>/<messageID>` and resends it unchanged, which keeps the prompt cache intact.
-It loads a session's readings once and keeps them in memory for every location, so a later storage failure cannot drop them from a request.
-It never adds readings to older steps, and it deletes a session's saved readings after compaction or when the session is deleted.
-At startup it also deletes readings of sessions that are gone or have not run for 7 days, since no prompt cache lasts that long, but it skips any session still in memory.
-That sweep lists one `reader/<sessionID>` row per session, because paging through every reading slows down as the table grows.
-The lane limit uses `compaction.buffer` from the `opencode.json` beside the plugins, so it misses a project-level override.
+- **Roots:** 100% is the model's `target`, not the host limit.
+- **Lanes:** no nudges. The scale is the smaller of the input and context limits minus `compaction.buffer`.
+  The plugin reads the config beside the plugins, so a project override can differ.
+  A missing config location means no configured buffer; other config errors show a toast.
 
-Context readouts measure each session against one scale, chosen by `scale()` in `compact/limits.ts`:
+Native auto-compaction can still come first (375K on Astra, 407K on Claude).
+The selected model sets the scale, falling back to the latest reply's model.
+After a switch the count stays with that reply until the new model answers.
 
-- **Root sessions** use `ladder(model).target` as the 100% root scale.
-- **Lanes** use `threshold()`: the smaller of the model's input and context limits, minus `compaction.buffer`.
-  - That is the host's auto-compaction point, such as 407K on Claude, 1.02M on Gemini, or 375K on OpenAI Astra.
-  - The model is the session's `model` field, or the last reply's model when that field is unset.
+Readings belong to requests, not history. They follow the step's tool results and survive result clearing.
+`compact/reading.ts` replays the same text from plugin storage or shared process memory, never backfills, and clears readings on compaction or deletion.
+Startup also removes unloaded sessions' readings after seven days of inactivity or deletion.
 
-The statusline gauge and footer percentage, `workflow` headroom, `sessions` context RPC, Lanes sidebar sizes, and Byline lane stats all use this scale.
-After a model switch, the token count stays the last reply's until the new model answers.
+### Recovering from a checkpoint
 
 Every root compaction stores a script-built checkpoint with no model call or kept tail.
 This applies to `compact`, workflow end, deliberate [parking](#parking), the user's `/compact`, and native auto-compaction.
 Its first line names the session ID and directs Collab to the [`recommended` skill](../skills/orchestration/recommended/SKILL.md), which owns recovery, only after release if parked; standby skips it.
 Child sessions keep model summaries and delegate-scope instructions.
 
-The checkpoint uses the latest successfully ended workflow as its boundary, or session start if none has ended.
-It records stored workflow status with its stake, open lanes and running one-shots with a count of the rest, automations, mail, live `git status --short --branch` and `git worktree list`, and the last reply (tagged with its primary `part` `<messageID>#<index>` and `seq`).
-When tool work ran after the last turn-final reply with no final report (including across a workflow end), the checkpoint marks `## Boundary` and `## Last reply` as unreported or stale and adds `## Unfinished turn` (capped at 3,000 characters) with the total count, `seq` range, and addressable `<messageID>#<index>` pointers; it omits hidden reasoning, raw tool outputs, and non-workflow inputs.
-When substantial earlier assistant text (at least 1,000 characters) exists outside `## Last reply`, the checkpoint adds `## Earlier replies` (up to 6 historical pointers within 2,000 characters, newest since the boundary first, not guaranteed final or delivered) with `<messageID>#<index>`, `seq`, length, and a 120-character lead.
-It quotes user messages and question-form answers since the boundary verbatim, newest first, and puts older user words in a separate `## Older user words` section.
-It also quotes what the user typed on a Workflow, Publish or Park card, without the card's own instructions.
-Bare dismissals stay out, because an old "do not offer it again" can hold a session back after the user has moved on.
-`compact/checkpoint.ts` keeps the entire rendered `## Older user words` section body (including tags and omission note) within 6,000 characters, clipping a single mandatory older quote if needed, while `## User words` keeps the remaining history budget.
-The renderer trims history toward a 64,000-character budget, roughly 16K tokens.
-History cuts show `[omitted: …]` with a message ID range or `[clipped: …]` inside a message.
-Failed sections show `Unavailable: <reason>`.
-When the compaction hook's messages include an image, as a user media part or an image file in a tool result, the checkpoint says it left images out and gives the command that saves a pasted one to a file.
+The boundary is the last successfully ended workflow, else session start.
+Check **Boundary** and **Last reply** for unreported work.
+**Unfinished turn** points to later tool activity even across a workflow end, within 3,000 characters.
+**Earlier replies** has room for up to six pointers to substantial replies. A pointer doesn't prove a reply was final or delivered.
+Use the message ID, part index and sequence to recover [history](#session-history).
 
-The Standing section, right after Boundary, quotes the session's standing file, `~/.local/state/opencode/standing/<sessionID>.md`, verbatim with its write time.
-It is labeled as the session's own notes, which approve nothing and yield to the user's words.
-Past 16,000 characters it keeps the head and adds a clip marker naming the file; a missing file gets one line telling the session to create it if it owes anything past the turn.
+The checkpoint includes workflow, lane, Git and worktree state, active and paused automations, and mail.
+It omits hidden reasoning, raw tool output, automation prompts, scripts and arguments.
+It quotes user words and answers newest first, including typed Workflow, Publish and Park feedback but not bare dismissals or card instructions.
+History is trimmed toward 64,000 characters, including at most 6,000 for older user words.
+Check omission and clip markers, `Unavailable` sections and the recovery command for pasted images: the checkpoint doesn't carry images.
 
-The Automations section, between Lanes and Mail, lists active and paused rows of the `automation` table in `opencode.db` that this session owns or whose prompt action targets it, active first, then by next due time.
-Each line shows the ID, status, name, a trigger summary, next due and expiry times in UTC, and the action kind with its target session or subagent; prompts, scripts, and arguments are left out.
-The section stays within 4,000 characters and counts dropped rows.
-
-The Mail section lists letters by peer, mail ID, and subject, never by body.
-**Open mail** lists up to 12 unread, owed, waiting, or asked letters, newest first.
-**Mail since** lists other sent and received letters, newest first, after the standing file's last write, else the previous compaction, else session start.
-Its intro marks these letters as context, not open asks or approvals, and says to carry their promises, holds, and decisions in context until the next standing-file write before compaction, parking, or handoff.
-Received letters count from their delivery time and sent letters from their send time.
-The anchor line shows times in UTC, and the previous-compaction fallback names that compaction's message ID and seq.
-Letters with a peer currently tagged `REFUSALS` are left out of both lists and out of the omitted counts.
-Letters from closed peers can appear under Mail since, including an unanswered ask that mail no longer counts as owed.
-The section stays within 6,000 characters, taken from the history budget.
-Open-mail subjects shorten before open rows drop; Mail since rows fill the remaining room, and dropped rows get a count per category.
+**Standing** quotes the session's own notes with their write time, clipped after 16,000 characters.
+They approve nothing and yield to the user's words.
+**Open mail** covers up to 12 letters; **Mail since** starts at the last standing-file write, previous compaction or session start, in that order.
+It uses send time for outgoing letters and delivery time for incoming ones.
+Both lists omit bodies and `REFUSALS` peers. Closed peers can still appear in history.
+Look for dropped-row counts: mail gets 6,000 characters from the history budget, and automations have a 4,000-character cap.
+Treat history as context, not open asks or approval, and carry promises, holds and decisions into the next handoff.
 
 For standby, the plugin skips the wake for any `msg_standby_` compaction, even after a plugin reload.
 The next activation reads the listed mail, then handles the new input from the saved handoff.
@@ -952,8 +919,6 @@ It bypasses size thresholds but skips a staged undo, open forms or permissions, 
 It checks again at the next quiet model idle while the hold stands, using one compaction ID per park.
 The checkpoint saves the park alongside standing notes, mail and workflow state, without pausing dispatch or closing lanes.
 Work waits and automatic quota recovery do not request checkpoints.
-
-`limits.ts` treats a missing configuration location as no configured buffer and caches that result without a toast; other config errors still show one.
 
 ## Focus
 
@@ -990,55 +955,35 @@ Agents can turn Focus on but never off.
 The root-only `focus` tool takes no input and turns on the root's own setting, even when the root already follows a session in Focus.
 [`session_role`](#sessions) can move a session under another one with `under`, but it refuses a move that would turn Focus off, now or once an off stored against the running plan is gone.
 
-On every primary model request, the `context` hook adds exactly one line to the system text of every root session, and of every `verify/decide` whose parent is a root.
-Title, compaction, and generate requests do not run this hook, and other children get no line.
-The line takes one of these forms:
+The next primary request reflects the change, without writing a history entry.
+Roots see the source and start time when on and must follow the Focus skill.
+Direct `verify/decide` children get only the state because they can't ask Cullyn.
+Other children normally get nothing. A failed lookup can send them the unavailable notice too.
+**Treat unavailable as on.** Look for `focus: context failed`.
 
-- `Focus is off.`
-- `Focus is on since <UTC time>. Load the focus skill and follow it.`
-- `Focus is on since <UTC time>, from "<title>" (<id>). Load the focus skill and follow it.` when the root follows another session.
-  - The title leaves out its tag.
-- `Focus is on since <UTC time> for this workflow run. Load the focus skill and follow it.`
-- `Focus state is unavailable; treat Focus as on.` when a read fails, after logging `focus: context failed`.
-
-The root still inherits Focus if the source or any ancestor has the `REFUSALS` flag, or if a parent or fork ancestor is missing.
-The line, TUI mark and toggle notice say `from another session` instead of naming the source.
-An open mark catches up at its next load.
-
-The decider gets only the first sentence, because it cannot ask Cullyn anything.
-A failed session lookup also pushes the unavailable line, so another child can receive it.
-The line is never stored in history, so a flip takes effect at the next request.
-On Anthropic requests, `claude-auth/transforms.js` moves the line with the rest of the non-core system text into the first user message (see [Anthropic](#anthropic)).
+Hidden ancestry doesn't cancel inheritance.
+If the source or an ancestor has `REFUSALS`, or a parent or fork ancestor is missing, the UI and prompt say `from another session` and the RPC reports `hidden`.
+On [Claude](#anthropic), the line moves into the first user message with the other non-core system text.
 [COLLAB.md's Boundaries](../collab/COLLAB.md#boundaries) own what the line authorizes; permissions are unchanged.
 
-`focus/rpc.ts` defines the RPC:
-
-- `states({ rootIDs })` returns `{ root, status, at?, from? }` for up to 100 roots.
-  - One batch reads the origin links, the settings and the running plans once each.
-  - If any link has an origin, one extra query checks all their parents and forks in the same snapshot.
-  - `status` is `unavailable` when a read fails or the session does not exist.
-- `set({ sessionID, on })` flips the session's root and returns `{ root, on, from? }`.
-- `follow({ sessionID, under, title?, metadata })` checks the link for `session_role` and saves it with the role in one write.
-- The `changed` event sends `{ root, on }` for the flipped root and for every open root whose Focus changed with it.
-
-For both `states` and `set`, `from` is the source ID for an inherited setting, `"hidden"` for a hidden source, and absent for a local setting or plan.
-
-`focus/tui.tsx` flips only when the state on screen is current; otherwise it updates the mark and says what Focus already is.
-While the plugin is still loading for a session's project, it retries every 2 seconds without a message.
-While the shown session's root is in Focus, `focus/mark.ts` puts a magnifying glass in the editor's top-right corner.
-It replaces the steer icon, and gives way to typed text and the queue icon.
-When the root follows another session, `from <title>` shows beside the mark while the first input row has room.
-Focus off shows nothing.
+The TUI shows a magnifying glass while Focus is on, with the source title if it fits.
+Typed text and the queue icon take priority.
+A toggle on stale data updates the mark instead of flipping it. While the project loads, the TUI retries silently every two seconds.
+`focus/rpc.ts` batches up to 100 roots, reports changes to open followers and saves a checked `session_role` link with the role in one write.
 
 ## Usage
 
-`usage/server.ts` polls provider usage once per minute, subject to adapter intervals and backoff.
-`usage_status` only reads the local cache and reports capacity, freshness, reset timing, and burn projections.
-`usage/tui.tsx` prepends root-session usage rows to `sidebar.content`; left-click a provider heading to refresh it.
+Left-click a provider heading in a root sidebar to refresh it.
+`usage_status` only reads the local cache. The server polls once a minute, subject to provider intervals and backoff.
+Right-click to toggle **[overclock](#overclock)**. It never bypasses a hard cap or the [OpenAI guard](#openai-guard).
+
+### Reading the windows
+
 OpenAI and OpenCode Go use V2 integration credentials, Anthropic uses the fixed Claude directories, and xAI uses Grok CLI auth.
 OpenAI stores Cogikyo in `openai.json` and the connection labeled `OpenAI [Trend]` in `openai-trend.json`.
 Each cache ties the windows, extra metered limits, credit status, shared balance, seat spend and limit signals from `wham/usage` to one ChatGPT account.
 The usage poller passes readings straight to the [OpenAI guard](#openai-guard) so it can interrupt active requests before the next cache read.
+
 Cogikyo reports a weekly `W` window only, and Trend needs a weekly `W` window: a Business Premium seat reports only `W`, while a Standard seat adds a 5-hour `H` window.
 Trend's reading must also include its primary window, so a reading with only a secondary window shows `missing window` and the guard treats its usage as unknown.
 For an account the guard knows as Trend, a live reading under either label counts only if it included the primary window, and the Cogikyo cache never counts, since its stored windows do not show which one was primary.
@@ -1046,66 +991,62 @@ A reset of any window in Trend's last complete reading makes its usage unknown u
 Only exact 5-hour and weekly durations count as `H` and `W`; a window of any other length shows as `S<seconds>` and still counts toward the guard's cut.
 The sidebar shows readings above 100% as 100%.
 The guard checks the account identity before using the cache.
+
 xAI's `G` row is the X Grok Bot window's weekly usage, read through `grok-bot/bot.ts --pool x pools --json`.
 `G` shows `--` while that window is down or unresponsive, and appears only when the Grok CLI billing reads.
+Any usable `G` reading counts for [lane admission](#admission-and-failover).
+
 Gemini's `C` row shows the Colab balance and hourly rate from `skills/domains/colab/job.sh colab usage`.
 It saves the balance and any known total in `${XDG_STATE_HOME:-~/.local/state}/opencode/usage-colab.json`.
 A rise of at least 100 units sets the monthly total to the new balance.
-The bar shows the percentage spent beside `3061/3173u`.
-Without a total, it shows `--` beside `3061u`.
-Colab keeps its own cache so lane launches never read its units as a Gemini cap; it shows `--` with a note when the read fails, and left-clicking Gemini refreshes it too.
+Without a known total, Colab shows the unit balance but no percentage.
+Its separate cache keeps units out of Gemini lane admission.
+Left-clicking Gemini refreshes both. A failed Colab read shows `--` with a note.
+
 Cursor exchanges the bridge's API key at `~/.local/share/dotfiles/cursor-api-key` for a dashboard token and shows `no auth` only when that file is missing.
+
 Caches are `${XDG_CACHE_HOME:-~/.cache}/opencode/usage-sidebar/<provider>.json`.
 Locks are `${XDG_RUNTIME_DIR}/opencode/usage-sidebar-<provider>.lock`, or `/tmp/opencode-<uid>/usage-sidebar-<provider>.lock` without that variable.
 A lock is stale once its owning process has exited, or after 10 minutes as a backstop for pid reuse; release removes it only while it still holds its owner's token.
 Taking over a dead owner's lock is not atomic, so two processes that try within a few milliseconds of each other can both fetch, which costs one duplicate request.
 
-Each adapter declares a window's `period` as a length of up to 366 days or a calendar month; the pace tick and the burn projection read it, never the row letter.
-OpenAI's period comes from `limit_window_seconds`, and a value outside that range leaves the window without one.
-A monthly window that resets on the last day of a month shorter than the month before, such as February 28, has no known start, so it gets no pace tick, log, or projection.
-A window shorter than a day, such as the 5h `H` rows, keeps its pace tick but gets no log or projection.
-Each successful fetch logs the used % and reset time of each remaining window with a period and a reset to `history/<provider>.json` in the cache directory, keyed by row letter and period, under the provider lock.
-Each fetch compares its sample with the previous fetch's, the newest stored sample.
-A drop of at least 2 points in used % or a reset more than 5 minutes away starts a new segment, and the log drops everything before it.
-A segment that starts at a drop marks its first sample with `drop` at that fetch; the log never finds drops in stored samples later.
-A smaller dip stays in the segment, and a net dip since the rate's base counts as zero burn.
-The log keeps each segment's first sample and the newest sample in each 1/168 of a period, and drops samples before the window's start or past their reset, so a window holds about 170 samples.
-A read error other than a missing file skips the log and the projection for that fetch, and a file that fails to decode starts over.
-The burn rate is the change in used % over the trailing seventh of the period: 24h for a week and about 4 days for a month.
-When history covers less than half that lookback, the rate is the average since a fallback base: the segment's first sample if it is marked `drop`, or else the window's start at 0%.
-The fallback waits until 10% of the period has passed since its base, which for the window's start is when the pace tick appears.
-The fetch stores a projection on the cached window: its basis (`recent`, `reset`, or `drop`), used % at reset, and the run-out time when used reaches 100% first.
-A window at 100% is capped and gets no projection.
-In `usage_status`, a projection's verdict is `out` when run-out comes before reset, `spare` when used at reset lands under 80%, and `track` otherwise.
-The 2-point drop and the 80% and 100% limits allow for float roundoff, so a projection of exactly 80% is `track` and one of exactly 100% has no run-out.
-The sidebar draws the cells from the fill to the projected fill as a dimmed `▒` in the row's own fill color.
-Once a window's reset has passed, the sidebar drops its projection until the next fetch: no ghost cells, heading rate, or hover text.
-The pace tick is orange at or under a linear pace, the theme's error color over it, and muted without data; the reset countdown is muted at rest.
+### Pace and forecasts
 
-Each sidebar heading shows the same full provider label as `usage_status`, such as `Anthropic [Trend]`, with any note on the next line.
-On its right, the heading shows the `W` window's burn rate per day with one decimal, such as `16.7%/d`, and shows nothing without a projected `W`.
-The daily rate is the projection's hourly rate times 24; cached projections and RPC keep the hourly rate.
-At rest, only the rate changes color, by its ratio to a six-day target of `100/6` or about 16.7%/d.
-The target judges the current rate alone and does not change the forecast, which still runs to the window's own reset.
-The rate is muted below 0.8 of the target and green from 0.8 through 1.1; above 1.1 it is yellow, and above 1.5 red.
-The ratio uses the unrounded daily rate and allows for float roundoff, so a rate of exactly 0.8, 1.1, or 1.5 of the target is green, green, or yellow.
-The rate uses the theme's muted color and the shared palette's `green`, `yellow`, and `red`; the hover uses `blue`, `green`, `yellow`, `red`, and `pink`, without blending between steps.
+The pace tick is orange at or below linear pace, the error color above it and muted without data.
+The shaded extension estimates usage at reset.
+Hover the countdown or reset time to see when the window will run out and how early, or how much quota should remain at reset.
+Rows without a projection or a separate countdown don't change on hover.
+The heading shows the daily rate only for a projected `W` window. The cache and RPC use an hourly rate.
 
-Hovering a projected row's countdown or reset time swaps both columns.
-When used reaches 100% before the reset, they show how long before the reset that happens, such as `-18h`, `-2d`, or `-<1h`, and the run-out time.
-Otherwise they show the quota left at reset, such as `+30%` or `+<1%`, or `0%` when it lands at exactly 100%, and the reset time.
-The signed forms fit the 7-cell countdown column, so a row that already fills the 42-cell sidebar keeps its time in place.
-Their color follows the gap in hours from the reset to the estimated run-out, which lies after the reset at the same rate when used stays under 100%.
-A run-out more than 12h after the reset, or no burn at all, is blue, and one within 12h of the reset either way is green.
-A run-out more than 12h before the reset is yellow, from 24h red, and from 48h pink.
-The gap is not scaled by the time left, so a weekly and a monthly window with the same gap get the same color.
-An overclocked provider spends its pool on purpose, so its rate stays muted above 1.1 of the target and only green shows; hover colors ignore overclock.
-Rows without a projection, and rows that share the `W` reset and show no countdown, keep their columns on hover.
+- **Rate colors** compare the unrounded daily rate with a six-day target (about 16.7%/day).
+  Below 0.8× is muted, 0.8–1.1× green, above 1.1× yellow and above 1.5× red.
+  Overclock mutes high rates without changing forecasts or hover colors.
+- **Hover colors** measure hours to either side of reset, regardless of period.
+  More than 12 hours late or no burn is blue; within 12 hours is green.
+  More than 12 hours early is yellow, from 24 red and from 48 pink.
+- **`usage_status`** reports `out` for exhaustion before reset, `spare` below 80% at reset, otherwise `track`.
+  Exactly 100% at reset isn't early. A window already full gets no projection.
 
-`usage_status` adds `burn=<%/d> lookback=<span> basis=<basis>`, with the same daily rate as the heading, then `used-at-reset=<%>` when burning, `runout=<ISO>` when it comes first, and `verdict=<verdict>`.
-It adds nothing for a window shorter than a day or at 100%, and shows `burn=?` when any other window has no projection, such as one with too little history.
-A refresh that times out keeps the last reading until it goes stale.
-While the cache is stale or holds any other error, `usage_status` reports `remaining=?` and withholds the forecast; the sidebar keeps the last projection until a fetch succeeds or the window resets.
+Timeouts keep the last reading until stale.
+On stale data or other errors, `usage_status` shows `remaining=?` without a forecast, even if the sidebar still shows one.
+The sidebar keeps its last projection until the next successful refresh or reset.
+`burn=?` means no estimate for an otherwise eligible window.
+
+**Why a projection is missing or changed**
+
+Periods come from the adapter, not the label: at most 366 days or a calendar month.
+An invalid OpenAI `limit_window_seconds` or an ambiguous monthly start (reset on the last day of a shorter month) prevents a pace tick, log and projection.
+Windows under a day get only a tick. The tick appears after 10% of the window.
+
+History under `history/<provider>.json` in the cache is keyed by label and period and written under the provider lock.
+A drop of at least two percentage points since the last fetch or a reset shift over five minutes starts a new segment.
+Smaller dips count as zero if net consumption falls. Read errors other than a missing file skip logging and projection; malformed data starts over.
+
+Burn uses the trailing seventh of the period (`recent`).
+With less than half that history, it averages from the last qualifying drop (`drop`) or from zero at window start (`reset`).
+That estimate waits for 10% of the period from its base. The forecast always uses the window's own reset.
+
+### Banked resets
 
 An overclocked Anthropic or OpenAI provider with banked usage resets gets an `R` row: the count per kind and the time to the soonest expiry.
 `usage_status` lists each unexpired held reset's kind and expiry whether or not the provider is overclocked, and shows `none` when every reset has expired.
@@ -1120,17 +1061,19 @@ It fails when a file names a redeem route, an offer-flow query flag, or `curl` o
 It also fails on a `POST`, `PUT`, `PATCH`, or `DELETE` string, or on a `method` option that is not a literal GET.
 Cursor's dashboard reads are Connect RPC POSTs, so only `cursor.ts` may POST.
 
+### Overclock
+
 Overclock tells agents to spend a provider's usage hard.
 It is off by default, and only Cullyn turns it on or off; banked resets and quota windows never change it.
 Right-click a provider heading to flip it, and the choice holds across refreshes, restarts and resets until he changes it.
 `OpenAI [Trend]` and `OpenAI [Cogikyo]` have separate toggles.
 Colab sets `overclock: false`, so it omits overclock state and ignores right-clicks.
-An overclocked heading gets a flame glyph and its name in the theme's error color, except the active account's name, which stays orange.
-Only the server writes the choice, through the `overclock` RPC method for right-clicks and `setOverclock` for Lab.
-A provider is on while `overclock/<provider>.json` in the cache directory holds `{ "on": true }`, and turning it off removes the file.
-A legacy file that also holds an `until` time means on only before that time.
-Any other content, or a file that fails to read, means off.
-`usage_status` reports each provider's overclock state as `on` or `off`.
+The flame marks an overclocked provider. The active account's name stays orange.
+
+Only the server writes the choice, through `overclock` in the TUI and `setOverclock` in Lab.
+`overclock/<provider>.json` in the cache holds `{ "on": true }` until disabled.
+Legacy `until` values expire. Missing, invalid or unreadable files mean off.
+`usage_status` reports the setting per provider.
 
 Every session, including a child, gets an overclock notice on the next step when the list of launch names changes.
 The notice uses `openai` for either or both OpenAI accounts and `claude` when all Anthropic accounts are on.
@@ -1203,71 +1146,71 @@ Look for `openai: guard blocked` and `openai: account switched` for routing deci
 
 ## Anthropic
 
-`anthropic/index.ts` signs and shapes subscription requests for Trend, Cogikyo, and Cullyn with separate credential and beta-exclusion state.
-It uses local credential refresh and vendored request-shaping modules from `opencode-claude-auth` 2.2.1.
-See [account state and login](anthropic/README.md) before changing auth code.
+Read [account state and login](anthropic/README.md) before changing authentication.
+`ctrl+m` cycles Opus, Astra and Neon at `xhigh` in `sessions/picks.ts` order.
+From any other model it selects Opus.
+Each target must be a favorite, including on the selected Claude account.
+The TUI steps through favorites, adding each step to recent models. An error names a missing favorite.
 
-`anthropic/tui.ts` binds `ctrl+m` to cycle through the `picks` in `sessions/picks.ts`: Opus, Astra, then Neon, all at `xhigh`.
-From any other model, including a manually selected Fable or Opus 5.5, `ctrl+m` switches to Opus.
-For Opus, `pool.ts` picks Cogikyo or Cullyn from usage caches, falling back to Trend when both are capped.
-On the home screen, `ctrl+m` ranks the main accounts by weekly pace.
-Inside a session, it keeps the manual preference for fresh usage and the soonest weekly reset.
-When all three accounts are capped, it picks the one that reopens first and shows a warning toast.
-The TUI plugin API has no model setter, so it steps `model.cycle_favorite`; each step enters the recent-models list.
-Each target, on the chosen account for Claude models, must be a favorite, or an error toast names it.
-On a main session's first turn, `anthropic/index.ts` ranks Cogikyo and Cullyn for the agent's default model, the config default if the agent has none, or an unpinned model inherited through `session_create`.
-It skips a session with a recorded model switch before the first prompt.
-It keeps the model and variant and only considers accounts that list both.
+- **Home:** `ctrl+m` ranks Cogikyo and Cullyn by [weekly pace](#admission-and-failover).
+- **In a session:** `ctrl+m` and the session model picker prefer fresh usage and the soonest weekly reset.
+  The picker considers accounts listing the selected model and variant.
+- Both controls fall back to Trend when both main accounts are capped.
+  If all three are capped, `ctrl+m` picks the first to reopen and warns.
+
+On a main session's first turn, automatic placement ranks only Cogikyo and Cullyn for the agent default, config default or unpinned model inherited through `session_create`.
+It keeps the model and variant, requires both to be listed and skips sessions with a recorded switch before the first prompt.
+See [Default model](#default-model) for Dashboard overrides.
+
+### When prompt changes take effect
 
 `anthropic/claude-auth/transforms.js` moves non-core system text to the first user message and keeps its cache breakpoint when fewer than four other breakpoints remain.
 Caches last 1 hour for root sessions and for `build/general`, `build/scribe`, and `build/owner` children, and 5 minutes for other children.
 Every breakpoint in a request gets the same lifetime, because Anthropic rejects a 1-hour breakpoint that follows a 5-minute one.
 
-`anthropic/freeze.ts` keeps each session's agent prompt, tool definitions, and [Collab model block](#collab-model-files) as they were at its last cold point, so an edit to an agent, its config, or a tool description does not rewrite every warm cache.
-The agent prompt is the system entry equal to the agent's `system` text from `ctx.agent.get`.
-The tool definitions include the subagent roster, which is part of the `subagent` description.
-The model block is the system entry that `collab/rules.ts` tags; when no file matches, a Collab request on a Claude account carries the `slot` placeholder in its place instead.
-While warm, a primary request's block or slot is replaced in place with the kept text, or removed when the cold point had no block, so the moved system text stays byte-identical even after another plugin's entry joins.
-The slot is stripped from every request before it is sent, and compaction and generate requests never carry the block or slot.
-Each committed primary request reports the files in the block it sent, even when that list is empty; see [Collab model files](#collab-model-files).
-A request is warm when the session's last kept primary request was sent less than the cache TTL ago and used the same account, wire model, agent, first user message, and toolset.
-The toolset is every tool's name and inputs in order, including field names, types, required fields, and allowed values, but no descriptions.
-Adding, removing, or reshaping a tool is therefore a cold point, while a reworded description waits for the next one.
-Compaction rewrites the first user message to its `<conversation-checkpoint>`, so it ends the warm window.
-Warm requests send the kept copies, and a cold primary request sends the current text.
-Only a primary request with a 2xx response keeps its text and renews the window from its send time, and a late response never replaces a newer one's copies.
-Compaction and generate requests reuse warm copies without keeping text; title requests are untouched.
-So a warm session sees edits to `COLLAB.md`, `collab/<family>.md`, `ROUTING.md`, agent bodies, agent descriptions, tool descriptions, and subagent visibility only after its next cold point; permission rules and tool code still apply when a tool runs.
-Known limitation: deleting an agent's `system` text while warm costs one cache write, because no prompt entry is left to replace.
-Failover to another account is a cold point, and main-session failover writes the new account's cache twice; see [usage caps and failover](anthropic/README.md#usage-caps-and-failover).
-`anthropic/held.ts` saves the copies in plugin storage, so they survive plugin reloads and server restarts.
-Each cold point writes the text to `held/<sessionID>` and removes every session's expired entries; each kept request updates only its times in `warm/<sessionID>`.
-If storage fails, the plugin logs `anthropic: held text storage failed`, and a session without a copy in memory sends its current text.
-The plugin logs `anthropic: prompt refreshed` with the cold `reason` and changed `parts` (`prompt`, `tools`, `rules`) when a cold point changes kept text; `rules` also counts a model block that appeared or went away.
-It logs `anthropic: agent prompt not in request` when a cold request has no entry equal to the agent's prompt, which then goes unkept.
+**Tool code and permissions** apply when a tool runs.
+A warm session keeps the agent prompt, tool definitions (including the subagent roster) and [Collab model block](#collab-model-files) from its last cold request.
+Edits to `COLLAB.md`, `ROUTING.md`, family rules, agent bodies and descriptions, tool descriptions and subagent visibility wait for a cold point.
+Role files remain live.
+
+The last kept primary request must be younger than the cache lifetime and match the account, wire model, agent, first user message and ordered tool names and input schemas.
+Adding, removing or reshaping tools or compacting breaks that match. Rewording a tool description doesn't.
+Only a primary 2xx keeps text and renews the window from send time. Late responses never replace newer copies.
+Compaction and generation reuse warm copies without keeping them; titles are untouched.
+[Account failover](anthropic/README.md#usage-caps-and-failover) is cold and a saved switch writes the new cache twice.
+
+`anthropic/freeze.ts` matches the agent's exact `system` entry.
+Deleting it while warm costs a write because there's no entry to replace.
+Keep the tagged model block or `slot` in place until the kept copy is substituted or removed, even if another plugin adds text.
+Strip the placeholder before sending. Compaction and generation never carry it or the model block.
+Only the winning primary attempt reports the files it sent.
+
+Plugin storage keeps text under `held/<sessionID>` and times under `warm/<sessionID>` across reloads and restarts.
+On `anthropic: held text storage failed`, sessions without a copy in memory send current text.
+Use `anthropic: prompt refreshed` for the reason and changed sections, and `anthropic: agent prompt not in request` for a missing match.
+
+### Clearing and cache loss
 
 `anthropic/clearing.ts` adds `clear_tool_uses_20250919` to root-session primary requests: trigger at 200K input tokens, keep the latest five tool uses, and clear at least 100K tokens per batch.
 Child sessions and compaction, title, and generate requests receive no clearing policy.
 Results from `mcp_Question`, `mcp_Questions`, `mcp_Subagent`, and `mcp_Skill` are excluded when those names appear in the request's tools or tool-use history.
 These wire names must track the prefix rewrite in `anthropic/claude-auth/transforms.js`; a mismatch silently removes their protection.
 Clearing invalidates cached prompt prefixes, so the 100K minimum batches cache rebuilds.
+
 Anthropic works out what to clear again on every request, so changed limits would bring results back and rewrite the cache.
 Each session therefore keeps its limits until it compacts.
 They are saved in plugin storage under `clearing/<sessionID>` with the ID of the session's first tool call, and last while that call is in the request.
 A session that Claude has already answered but that has no saved limits first sends 150K and 50K.
 If that response cleared results, the session keeps those limits until it compacts; otherwise it takes the current ones.
-Anthropic reports usage after clearing (probed live 2026-10-15), so native compaction and the compact plugin's thresholds measure the cleared size.
-The plugin logs `anthropic: tool results cleared` with `sessionID`, `toolUses`, `inputTokens`, and the `trigger` in use because V2 discards `applied_edits`.
+Usage and compaction thresholds reflect the size **after** clearing.
+Check `anthropic: tool results cleared` for the active trigger; V2 discards `applied_edits`.
 
-`anthropic/fingerprint.ts` hashes each tool, system, and moved system-text section of a primary request, and never logs prompt text.
-It labels the Collab model block `collab-model` in `changed`, apart from the host's `instructions` block.
-It logs `anthropic: prefix loss` when a response's cache read falls below half of `expected`, if `expected` is at least 10K tokens.
-`expected` is the session's previous primary prompt total minus `removed`, the tokens newly cleared from this request.
-The previous prompts are kept in server memory across plugin reloads, so the first request after a server restart is not compared.
-The entry carries both accounts, `gap` (seconds between the sends that got the two responses), the expected, removed, read, and written tokens, cleared tool uses, dropped thinking blocks, and the `changed` sections, or `none` when every section matched.
-It logs `anthropic: thinking dropped` with counts by reason whenever a primary response's `input_transformations` reports dropped thinking blocks.
-It logs `anthropic: usage` once for each Claude request of any kind that returns token counts, with the account, model, `kind`, uncached `input`, cache `read`, `write5m` and `write1h` for the two cache lifetimes, and `output`.
-An interrupted stream has `stopped=true` and only the counts received before it ended.
+`anthropic: prefix loss` means the cache read was below half of the previous primary prompt total less newly cleared tokens, with at least 10K expected.
+Compare accounts, time between sends, dropped thinking and changed section hashes.
+`collab-model` is separate from host `instructions`. Fingerprints never log prompt text.
+Comparisons survive reloads, not server restarts.
+`anthropic: thinking dropped` gives reasons and `anthropic: usage` separates reads and both write lifetimes.
+`stopped=true` means the counts cover only the stream before interruption.
 
 ## agy
 
@@ -1276,22 +1219,29 @@ It needs `agy` from the AUR package `antigravity-cli`, signed in on a paid Googl
 `opencode.json` must allow `agy` in its `provider.use` policies, which deny every provider they don't name.
 The plugin lists no models; config declares each model with its `effort` variants, and [ROUTING.md](../collab/ROUTING.md#models) says when to use them.
 Each turn starts `agy acp` in the lane's session folder, bridging allowed OpenCode tools over MCP.
-`agy/session.ts` uses `session/resume` with `agy`'s `systemPrompt.append` to send a short note (`agy/prompt.ts`) and then the request's system messages in order, so each lane gets its own agent prompt and the `AGENTS.md` instructions OpenCode adds.
-The note maps ordinary shell commands to `run_command` and routes Code Mode tools through `mcp_opencode_execute`.
-When listed, `mcp_opencode_questions` handles ordinary asks and `mcp_opencode_subagent` delegates work with `<background-result>` reports.
-It also says to ignore the notice `agy` adds each time a conversation reopens, which claims a server restart stopped every subagent and background task.
-`agy` runs `/goal`, `/plan` and six more of its own commands wherever they stand alone in a prompt, so `agy/model.ts` puts them in backticks first.
-The append carries OpenCode's system prompt as of the turn, which sets the instruction baseline; new conversations call `session/new` first.
-`AGENTS.md` edits made mid-session reach the agent as OpenCode's update messages in the turn text, so a lossy replay can drop them.
-A turn fails when `agy` does not advertise `systemPrompt.append`, since it would otherwise run without its role's instructions.
+
+The lane gets its agent prompt and OpenCode's `AGENTS.md` instructions through `session/resume` with `systemPrompt.append`.
+Without that capability the turn fails. Mid-session rule updates arrive in turn text and can be lost in replay.
+Ignore `agy`'s reopening notice claiming a server restart stopped every subagent and job.
+The plugin puts standalone `agy` commands such as `/goal` and `/plan` in backticks so the CLI doesn't run them.
+
 `agy/cli.ts` strips `GOOGLE_`, `GEMINI_`, `GCLOUD_`, `CLOUDSDK_`, and `AGY_` variables, and a turn fails unless the agent reports a paid Google AI plan: Plus, Pro, or Ultra.
 The agent reports no plan when Google's plan request fails; OpenCode then retries the turn up to 3 times, each in a new `agy` process, and no model runs until a paid plan is confirmed.
-When Google accepts a request and never answers it, `agy` waits 5 minutes before trying again.
-After 90 seconds without an update, `agy/session.ts` cancels the request and asks the agent to continue in the same conversation; while a `run_command` is open, the turn fails after 35 minutes instead.
-Once Gemini has started answering, the limit is 5 minutes, because `agy` sends nothing while Gemini writes a long tool call.
-The count pauses while a permission prompt or bridged tool call runs.
-OpenCode retries the turn in a new `agy` process when 5 restarts in a row finish no tool call, when `agy` ignores a cancel for 5 seconds, or when it takes over 30 seconds to open a conversation.
 `usage/agy.ts` reads the shared 5-hour and weekly windows from `agy usage --json`, and a lane launch fails and lists open pools when either window is capped.
+
+### Stalls and retries
+
+`agy/session.ts` pauses the silence timer for permission prompts and bridged tools.
+Otherwise the limit depends on what Gemini is doing:
+
+- **Waiting for a response:** after 90 seconds without an update, the plugin cancels and continues in the same conversation.
+- **Answering:** the limit rises to 5 minutes because a long tool call can arrive all at once.
+- **With `run_command` open:** 35 minutes of silence fails the turn instead of continuing it.
+  A host retry can start the same command again. **Check what finished before resuming.**
+
+OpenCode retries in a new process if five consecutive restarts finish no tool call, cancellation goes unanswered for 5 seconds or opening a conversation takes over 30 seconds.
+
+### Counts and replay
 
 `agy/usage.ts` matches the latest model call in `transcript.jsonl` to the context size in `usage_update`.
 OpenCode's `tokens` show that call's uncached input, cache reads and output, even when several tool steps share one model call.
@@ -1307,18 +1257,21 @@ Switching a stored session from the old `gemini` provider to `agy` costs one suc
 Calls to `agy`'s own tools are stored as hosted tool rows, which other providers cannot replay, so `context`, `compaction`, and `generate` hooks in `agy/server.ts` rewrite them as `[tool call]` and `[tool result]` text when the session runs on another provider.
 They find Gemini's assistant messages through `ctx.session.context` and leave other providers' hosted tools, such as Anthropic's `web_search`, untouched.
 
+### Permissions and file changes
+
 The agent's settings live in `${XDG_STATE_HOME:-~/.local/state}/opencode/gemini/`, passed as `--gemini-dir`; the user's own `~/.gemini` is left alone.
-On every start, the plugin rewrites `antigravity-cli/settings.json` to `{"toolPermission":"strict"}` so every tool call reaches the plugin as an ACP `session/request_permission`, and rewrites `config/hooks.json` to a `PreToolUse` hook that runs `agy/hook.ts` on every tool and a `PostToolUse` hook that runs `agy/posthook.ts` after `read_file`, `write_file`, and `edit_file`.
+Each start rewrites `antigravity-cli/settings.json` for strict per-call ACP permission checks and `config/hooks.json` for pre-tool checks and post-file hooks.
 Copies of the plugin loaded from different checkouts share this folder and overwrite each other's hook path.
 It refuses to start when the session folder, or a parent up to the repository root, holds `hooks.json`, `mcp_config.json`, `plugins.json`, or `plugins/` under `.agents`, `.agent`, `_agents`, or `_agent`, because those can run code outside OpenCode's permission checks.
 A request with no session, such as a check of a parked session's mail, starts in the home folder, because the folder that loaded the plugin may be gone.
 
-A `model.request` hook in `agy/server.ts` passes the lane's agent in `x-opencode-agent`, and `agy/session.ts` passes owner metadata to the hook in `OPENCODE_AGY_OWNER`.
-`agy/session.ts` also sets `OPENCODE_SESSION_ID`, as OpenCode's own shell does, so a script run by `run_command` knows it is in an agent shell.
-`agy/calls.ts` translates `read_file`, `write_file`, `edit_file`, `run_command`, `manage_task` (`list`, `status`, and `kill` only), and `search_web` into OpenCode tool inputs and permission checks.
-Both `agy/hook.ts` and `agy/calls.ts` admit only those six tools and bridged `mcp_opencode_*` names; `agy`'s own sub-agents, interaction requests, other `manage_task` actions, other MCP servers, and unknown tools are refused.
-For native tools, `agy/hook.ts` denies calls with no session, then runs `agy/calls.ts` and [guard's](#guard) shared `guard/review.ts` for every agent, denying refusals in-turn.
-At approval, `agy/gate.ts` runs those checks again in a new `agy/hook.ts --check` process, which builds permission checks from the input guard approved, including rewritten working directories and resolved symlink targets.
+`x-opencode-agent` and `OPENCODE_AGY_OWNER` identify the caller to the gate and hook.
+The plugin sets `OPENCODE_SESSION_ID` for `run_command` like an OpenCode agent shell.
+Only `read_file`, `write_file`, `edit_file`, `run_command`, `manage_task` (list, status and kill), `search_web` and bridged `mcp_opencode_*` tools are admitted.
+No native subagents, interaction requests, other MCP servers or unknown tools.
+
+Native calls need a session. The pre-tool hook applies [Guard](#guard) for every agent and returns refusals in-turn.
+At approval, a fresh `--check` process repeats that review and builds permission checks from the approved input, including rewritten directories and resolved symlinks.
 The gate refuses the call when that process runs past 8 seconds, exits nonzero, or returns a malformed reply.
 Calls that pass both checks go through `ctx.permission.assert`, applying the lane agent's rules, session overrides, saved "always" rules, and `permission.evaluate` hooks (including guard's and Gemini's git-push ask holds); `ask` rules show a native prompt.
 
@@ -1357,28 +1310,25 @@ The bridge aims to send each file once per `agy` conversation, and counts it as 
 It sends a file again after a cancelled turn, a compaction, or a server restart; a fork or a rebuild starts a new conversation.
 The compaction check is a heuristic: the context size `agy` reports falls by more than half between two updates.
 
-Each turn passes one stdio MCP server, `opencode`, in ACP `session/new` and `session/resume`.
-`agy/bridge.ts` listens on a per-turn Unix socket under `bridge/` in the profile directory and requires a random token on the first line, passed to `agy/shim.ts` in the MCP server spec's environment.
-`agy/shim.ts` relays MCP stdio to that socket; the socket closes when `agy` exits, and the next turn removes sockets whose owning process is dead.
-`agy/tools.ts` lists registered tools that the request directly offers and that the lane's agent and session rules do not wholly deny, exposed to the model as `mcp_opencode_<tool>` and marked to load directly.
-Code Mode tools stay inside `mcp_opencode_execute` so they do not fill `agy`'s eager declaration budget and crowd out tools such as `subagent`.
-Session hooks that remove a tool from the request, such as [Mail](#mail) hiding `mail` in child sessions, therefore hold for Gemini too.
-Only Collab gets `mcp_opencode_shell`, subject to the same offer and permission checks.
-The bridge leaves out `read`, `write`, `edit`, and `patch`, and hides `web_fetch` when offered directly so it never duplicates `webfetch`.
-Root-only tools denied globally in `opencode.json` (and allowed on `collab`) are hidden from child catalogs.
-The delegation tools `subagent`, `lanes`, `lanes_compact`, and `lanes_close` are bridged, so a Gemini lane can launch and manage children as its own session.
-A child's completion reaches the lane as a `<background-result>` user message, which `agy/history.ts` sends to `agy` like any other new user message.
-Each listed tool keeps the description the request gives it, such as `subagent`'s list of the caller's agents, so session hooks that rewrite descriptions hold for Gemini too.
-`agy/schema.ts` reduces each tool's input schema to the subset Gemini's function declarations accept and drops any tool it cannot reduce, because one rejected declaration fails the whole turn.
+### Bridged tools
 
-When `agy` calls a bridged tool, the call ends the OpenCode step, and OpenCode runs the tool itself.
-`agy/gate.ts` approves the call's ACP permission request and matches the MCP call to it on exact arguments, ignoring the `toolSummary` field `agy` adds.
-`agy/turn.ts` then streams an ordinary tool call under the OpenCode tool name and ends the step with `tool-calls`, while the `agy` process holds the MCP call open.
-OpenCode runs the call as it runs any model's: permission rules and prompts, `execute.before` and `execute.after` hooks with guard's review and input repair, progress updates, and declines.
-Bridged rows carry plain tool names and metadata, so plugins that read rows, such as [Compact](#compact) and [Question](#question), handle them like native rows.
-The next step's request carries the result, and the waiting `agy` process gets it as the MCP answer and streams the rest of the turn.
-Messages OpenCode adds after the result, such as a steered user message, follow it in that answer after a note.
-Each bridged call takes its own step, and a second call made while one waits gets a retry message.
+Each turn uses one `opencode` MCP server and a per-turn Unix socket under `bridge/` in the profile.
+The shim gets a random token in its environment and must send it on the first line.
+Sockets close on exit; the next turn removes dead owners' sockets.
+
+The bridge respects request descriptions, agent and session denials and hooks such as [Mail](#mail) hiding `mail` from children.
+It drops schemas Gemini can't accept rather than failing the turn.
+File tools stay native; the bridge offers no `patch`. Only Collab can get `mcp_opencode_shell`.
+Code Mode tools stay inside `mcp_opencode_execute` to leave room for delegation and avoid duplicating `webfetch`.
+When offered, `mcp_opencode_questions` asks ordinary questions and `mcp_opencode_subagent` delegates from the caller's own session.
+Gemini lanes can also manage their children through the [lanes](#lanes) tools as permitted.
+Child results arrive as `<background-result>` messages.
+
+Each bridged call must match its approved arguments exactly apart from `toolSummary`.
+OpenCode runs it as an ordinary tool step, with permission checks, Guard, execution hooks, progress and declines.
+Plain tool names and metadata let [Compact](#compact) and [Question](#question) recognize the rows.
+The next step returns the result and any later messages, including steers, to the waiting process.
+A second simultaneous call gets a retry message.
 
 `agy` fails an MCP call after 3 minutes, and MCP progress notifications do not extend that limit.
 When a result takes over 170 seconds, as when a prompt waits on the user, `agy/turn.ts` cancels the `agy` turn.
@@ -1396,7 +1346,7 @@ Replay reserves space for the whole latest message, then fits the first and newe
 Prompt text still over budget spills to `prompt-<id>.txt` in the same output directory, with the head and path inline.
 `agy/shim.ts`, `agy/hook.ts`, and the gate's `--check` runs start Bun with `--config=/dev/null --no-env-file`, so a repository's `bunfig.toml` cannot preload code.
 
-When the request offers Code Mode's `execute`, the bridge lists it as `mcp_opencode_execute` with the host's description and a `code` input, and OpenCode runs it as its own `execute`.
+### Reloading a used model
 
 The host caches each provider's SDK and language models for the server's lifetime, keyed on provider, package, and variant settings (`core/src/aisdk.ts`).
 Both native checks load `agy/hook.ts`, `agy/calls.ts`, and guard from disk, so they refuse marked commands even when a cached provider's catalog lacks `mcp_opencode_shell`.
@@ -1404,7 +1354,7 @@ An older cached gate cannot check unmarked merges against the host's pending rel
 The gate and the modules it imports, `agy/calls.ts`, `agy/finish.ts`, `agy/tools.ts`, `agy/turn.ts`, and `agy/prompt.ts` included, load once per SDK, and every Gemini model with the same `effort` shares one SDK because its key leaves out the model.
 Their edits reach only an `effort` that no Gemini model has used since the server started; to reload a used one, run `/restart` in the TUI.
 
-Known gaps:
+### Known gaps
 
 - Shell permission text comes from guard's parser and drops quoting.
   - That is equal or stricter on current rules, though a rule written against a quoted form may not match.
@@ -1422,8 +1372,6 @@ Known gaps:
 - A rule repeated after a restart or compaction appears twice if the conversation is later replayed.
 - A command still running when a bridged call ends the step gets a row that says so.
   - Its later output reaches the agent, but not that row.
-- A stalled turn with no command open still fails after 10 minutes.
-- OpenCode retries a step that failed on either limit, so the agent may start the same command again.
 - `agy`'s profile stores each turn's MCP config, including its token, and bridged results.
   - Guard hides and denies that profile for every agent, except `antigravity-cli/brain`, where `agy` saves overflowed tool output that lanes read back.
 - Pasted images are not resized.
@@ -1442,6 +1390,9 @@ The shared tool checks live in `guard/review.ts`, called from `tool.execute.befo
 If a check itself fails, such as on a symlink loop, that hook refuses the call with the error, and the agent's turn continues.
 Every refusal from that hook carries `refused: "guard"` in its metadata, so [stored tool calls](#tool-calls) can tell it from a tool that failed.
 `guard/review.ts` blocks `opencode_worktree_remove` for child agents (`build/*`, `verify/*`, `review/*`, `scout/*`) and blocks `shell` for `scout/web` and `verify/browser`, giving Gemini lanes an in-turn denial on `run_command`.
+
+### File and database access
+
 The credential gate covers recognized Claude `.credentials.json`, OpenCode `auth.json` and `service[-…].json`, Firefox profiles, and `agy`'s profile outside `antigravity-cli/brain` in shell arguments, native `read`, `write`, and `edit`, and `grep` pointed directly at a file.
 Native tools also block `opencode.db` and its `-wal` and `-shm` files.
 Native checks expand `~`, resolve relative paths against the session directory, and check realpaths.
@@ -1450,18 +1401,21 @@ Credential basenames used as text can also reject when resolved against those ca
 `cd` is allowed; the guard folds one leading `cd <literal path>` into `workdir` after checking that the directory exists.
 It rejects `grep` and `glob` roots at or above home or inside a hidden path, and checks commit-message shape.
 
-Shell commands and scripts may [read the OpenCode database directly](#sessions).
+Shell commands and scripts may [read the OpenCode database directly](#session-history).
 When a command names the live database, the guard checks its text, including inline scripts, for SQL against `credential`, `account`, `account_state`, `control_account` or `env_secret` and for reads of `machine.home-key`.
 Queries may exclude the machine key with `!=`, `<>`, `NOT LIKE` or `NOT GLOB`.
 The guard skips these text checks only when every command in the call handles text, as `git commit` and `rg` do.
 It still refuses direct attempts to copy, dump, move or overwrite the database.
 It does not inspect saved scripts or resolve runtime-built paths.
 
+### Shell and deletion checks
+
 Every agent runs the same unified shell `inspect()` checks in `guard/policy.ts`.
 `rm`, `find -delete`, and `find -exec rm` require paths inside `/tmp/opencode/`, written literally or through variables assigned earlier in the command, absolute or relative to a known `workdir` or `cd <dir> &&` target.
 `rm` is checked behind any command (`noglob`, `busybox`, and others) except subcommand-style `rm` under `docker`, `podman`, `nerdctl`, `kubectl`, `npm`, `pnpm`, `yarn`, `bun`, `cargo`, and `brew`; any `rm` inside a `find -exec` segment is handled by the `find` check (allowing `{}`).
 For `rm`, this includes quoted, unchanged variables from `mktemp -d` under `/tmp/opencode` earlier in the same command; templates must not contain whitespace.
 They reject `..`, trailing slashes, and top-level globs; `xargs rm` is denied, and other deletion goes through `trash -- <path>`.
+
 Every agent except `collab` may run recognized read-only Git commands or Git in self-contained scratch repos under `/tmp/opencode`, subject to path and config checks; mutations in real repos are denied.
 Denial checks evaluate every plausible reading of a command without wrapper option tables, scanning options across `--` without value-arity assumptions and matching abbreviated long options by prefix (such as `env --chd=`).
 Because words behind any command are scanned, `echo git push --force` asks or denies and `echo rm …` denies; data heredocs still do not count as commands.
@@ -1469,17 +1423,22 @@ When a runtime-expanded word might be a command name only because a preceding wr
 The parser inspects nested arithmetic, including command substitutions and base prefixes, within its eight-level nesting limit.
 It also walks literal script bodies passed through `flock`, `watch` (even with a later `-x`), and `strace`/`ltrace -o '|cmd'`, and always unwraps `unshare` and `uv run`, denying unknown or chroot starts it cannot see.
 Unrecoverable script handoffs (including `xargs -I` with a shell body and `find -exec sh -c '…{}…'`), active `trap` bodies, and `parallel` are rejected for every agent except `collab`.
+
+### Posts, pushes and Git commands
+
 The guard rejects `git push` and `git send-pack` calls whose repo paths (`-C`, `--git-dir`, or `--work-tree`) or arguments expand at run time; write them literally or through variables assigned earlier in the command.
 `guard/forge.ts` stops every agent from posting to GitHub or Gitea outside [Publish](#posts).
 It reads `gh`, `gt`, `tea` and other forge CLIs, HTTP clients, `refs/for/` pushes, inline scripts, `ssh` commands, Code Mode scripts and fetches, and the `run` and `terminal` tools.
 Reads pass, and so do edits that change only labels, assignees, milestones or projects, and `gt issue move`.
 It also refuses `opencode api` calls that write, because an answer sent that way would pass for the user's.
 It can't see into saved scripts or text built at run time.
+
 For `collab`, guard refuses any other branch push or `send-pack` from a repo under `~/LeadPier` or `~/trend`, forced ones included, and tells the agent to offer it with `publish`.
 A repo counts as under them when its working tree, Git directory or common directory is, so a linked worktree elsewhere is covered too.
 Pushes there that the form can't express still raise OpenCode's own prompt, such as branch deletes, tags, `--atomic`, `--no-verify`, `--push-option`, a URL as the remote or a name with other characters.
 A bare name counts as a tag when `git tag --list` finds it in the repo, or when that lookup fails.
 Pushes over `ssh`, and forced or destructive pushes in other repos, raise that prompt too.
+
 In any repo, guard returns a push that sits behind a command it can't read through, such as `noglob git push …`, and asks the agent to run it plainly; it allows the words after `echo`, `rg` and similar text commands.
 It also allows the operands of `git` and `gh`, except after subcommands that run them, such as `git submodule foreach` and `git bisect run`.
 For `collab`, only the push checks read the bodies of `watch` and `flock`, and other scripts that every other agent is refused, such as `find -exec sh -c '…{}…'` and `zsh --norcs -c`.
@@ -1487,6 +1446,7 @@ Where that script's directory is unknown, any push in it is returned.
 Scripts given to `trap`, `alias`, `script -c`, `su -c`, `parallel` or `tmux` count too, and so do pushes through `git for-each-repo`.
 These checks read only scripts written in the command itself.
 It returns a push to the agent with the fix, without asking, when it cannot tell the local repo (including a glob or `~user` in its path, or a `cd` behind another command), when redirects (including named fds like `{x}>`) or a `git-core` helper path hide it, or with `-c` or `--config-env`; other pushes pass this guard.
+
 For every agent, it denies more than one `git push` or `git send-pack` per command, and any push that does not name both a remote and a branch or refspec.
 On `push`, `--tags` counts as the refspec, and `--repo` names the remote only when no positional operand follows, as in Git.
 The push parser walks each subcommand's Git option table in one pass, accepting unique long-option prefixes, `--no-` forms, `--`, and `--end-of-options`, and denies unknown, ambiguous, or valueless options instead of guessing.
@@ -1495,6 +1455,9 @@ For all agents, including `collab`, it denies Git options that run a program (su
 For all agents, it denies `git pull`, `git rebase -r` (`--rebase-merges`), and `git merge` except a bare `--abort` or `--quit`, or `--ff-only` with one commit and only non-merging display or verification flags.
 These checks cover Git in command position, including `sh -c`, `env`, and `git-core` helpers, not words such as `origin/git-merge`.
 They read command forms, not repo state or history, so finishing an already-started merge with `git commit` stays a `COLLAB.md` rule.
+
+### Services, approvals and user input
+
 For all agents, `systemd-run` requires `--collect` (`-G`) or a `CollectMode=` property; use `-p CollectMode=inactive` to retain failed units deliberately, accepting hyprd health alerts.
 It also denies `systemd-run` unit names starting with `cogikyo-` (`-u`/`--unit`), protecting the voice-loop bus rights granted to `cogikyo-voice.scope`, which Cullyn's key creates.
 For every agent, it denies recognized shell Grok launches, `opencode api` calls, and shell commands or Code Mode `execute` scripts naming `reset_rate_limits` or `rate-limit-reset-credits/consume`, the routes that redeem banked usage resets; the user redeems resets in the provider UI.
@@ -1523,6 +1486,8 @@ Use `x` for X search, `tools.opencode.sessions` inside `execute` for history, `s
 Prefer `workdir`; V2 resolves each remaining `cd` argument against it, so chained relative changes can cause false external-directory prompts.
 The `context`, `compaction`, and `generate` hooks describe parallel calls and the single zsh shell environment, including temporary files under `/tmp/opencode/` and deletion through `trash -- <path>`.
 
+### Restricted reads and web access
+
 For `review`, `review/*`, `scout`, `scout/*`, `verify`, and `verify/*` (`confinedReads`), `paths.ts` runs symlink-safe `confine()` on native `read`, `grep`, `glob`, and file-backed `diagram` calls against the full hide inventory; other agents use the narrower credential gate in `policy.ts`.
 The inventory is sorted and deduplicated, includes `opencode.db`, `opencode.db-wal`, and `opencode.db-shm` together whenever any of them exists, and hides `agy`'s profile whole while keeping `antigravity-cli/brain` readable (`kept`).
 `confine()` walks symlinks hop by hop and refuses hidden paths and `/proc`, `/sys`, and `/dev`; recursive `grep` and `glob` calls also refuse home and its ancestors.
@@ -1541,6 +1506,8 @@ It asks the `webfetch` permission, and the `evaluate` hook admits a `publicWeb` 
 The request's source can't separate it from a global `fetch()`, because Code Mode shows every request from inside a script under the `execute` call's ID.
 An "always" reply re-evaluates other pending requests from copies of their metadata, so a pending guard fetch is not approved with them and keeps waiting for its own answer; today's rules allow `webfetch`, so none ask.
 The [agy](#agy) bridge offers `web_fetch` only inside `execute`, since a direct one would duplicate `webfetch`.
+
+### Scratch and guard checks
 
 `/tmp/opencode` is a disk-backed bind mount of `~/.cache/opencode-tmp` and survives reboots.
 System tmpfiles (`system/etc/tmpfiles.d/opencode-tmp.conf`) remove unused entries in `/tmp/opencode` as root after 3 days.
@@ -1639,25 +1606,17 @@ That version can't deliver a result, and a card still open there would never set
 
 ## Retitle
 
-`retitle/server.ts` renames a titled root after two new user messages of at least three words and a successful turn, at most once per five minutes.
-Auto-retitle skips any tagged title, and manual retitle refuses a `REFUSALS` title (see [Sessions](#sessions)).
-It asks the configured `title` agent's model for a two-to-four-word title naming the session's main work, keeping the current title when it still fits.
-It generates the title without a temporary child session.
-Auto-retitle leaves these titles alone:
+Use `<leader>s` (`/retitle`) to generate a new root title, or `<leader>shift+r` (`/caps`) to pin in caps or unpin with a fresh Title Case title.
+`/retitle` keeps tags and existing pins but omits the current title from the prompt.
+Manual retitle refuses `REFUSALS`. A Maintainer always gets Title Case; `/caps` refuses to pin and fixes an old all-caps title without a model call.
+Click the sidebar title to copy `Title (ses_…)` via OSC 52.
+If the private title-node lookup breaks, one warning appears and the shortcuts still work.
 
-- **Pinned:** the body, after any tag prefix, has capital letters and no lowercase letters.
-- **Maintainer:** the root is an assigned Maintainer; its title is Title Case, so the role pins it.
-- **User rename:** the body still equals `metadata.userTitle`, which the Sessions `setTitle` method records (see [Sessions](#sessions)).
-
-It checks the title again in the session's write queue before saving, and drops the generated title when the title changed during generation.
-An all-caps pinned title also adds the Orchestrator mode system text to the root; Maintainers keep title protection without Orchestrator mode.
-Owners and PMs get both through their all-caps titles.
-Counters live in memory, and the resulting title lives on the session.
-
-Context comes from full stored session history, using the first two qualifying user messages, up to four spread samples, and the latest three.
-The trigger and message context skip non-user items and messages under three words after removing image markers.
-
-Generated titles are Title Case, at most four words, and at most 36 characters, so they fit on one sidebar line; words that already contain a capital keep their casing.
+Auto-retitle needs a titled root, two new user messages of at least three words and a successful turn, with at least five minutes between attempts.
+It skips tagged titles, Maintainers, all-caps pins and names still matching `metadata.userTitle`.
+Counters are in memory. The `title` agent samples qualifying user messages from stored history, ignoring image markers, and can keep a fitting title.
+The model is asked for two to four words. Generated titles stop at four words and 36 characters.
+An all-caps pin also enables Orchestrator mode, including for Owners and PMs. A Maintainer's role protects the title without enabling that mode.
 
 Every root title must be Title Case or all caps and at most four words, not counting a tag prefix, because desktop notices show it.
 On each root creation, fork, or rename, the plugin fixes a casing-only miss in place.
@@ -1668,40 +1627,26 @@ If that call fails, it cuts the title at four words instead.
 A shortened all-caps title stays in caps, and the tag prefix is kept as written.
 Untitled sessions and the `New session - <time>` fallback are left alone.
 Every plugin copy sees each rename, so the copies share one in-process claim per session; a rename seen during a fix makes the claim holder check again.
-
-`retitle/tui.tsx` adds `<leader>s` (`/retitle`) to retitle the root now with the same stored context, omitting the current title from the prompt.
-A pinned title gets the new name in caps, and any tag prefix stays.
-`<leader>shift+r` (`/caps`) pins the title by writing it in caps, or unpins it with a fresh Title Case title.
-For a Maintainer, `/retitle` writes Title Case, and `/caps` refuses to pin; on a title still in caps it writes the same words in Title Case without the model.
-The casing fix, `/retitle` and `/caps` save through the session's write queue and read the title again there.
-When the title changed first, the fix is dropped and the command fails, so a newer name or tag stays.
-Clicking the sidebar title copies the shown session's `Title (ses_…)` to the clipboard via OSC 52.
-V2 has no sidebar-title slot, so the plugin hooks the native title node, which `retitle/title.ts` finds through private fields.
-If that lookup breaks, one warning toast appears; retitle keybinds still work.
+Renames recheck the title in the shared write queue, so a newer name or tag wins.
 
 ## Hyprd
 
-`hyprd/tui.ts` loads the notification, pane-context, focus, and session-open plugins together.
-`hyprd/events.ts` shares one `hyprd subscribe workspace view navigate` child per TUI across plugin loads and hot-reload generations.
-It replays the latest workspace and view state to new listeners; navigation requests are not replayed.
-Browser workspace controls, statusline animations, and `hyprd/open.ts` consume this bus.
+Desktop notifications need both `KITTY_PID` and `KITTY_WINDOW_ID`.
+The TUI sends them to `/tmp/hyprd.sock`, following child requests to their root.
+Except for mail, only open sessions outside the focused view qualify.
+The root title heads each notice except mail.
+The body takes the first line with a letter or digit from the reply, first question, permission action or error.
+Idle reminders have no body.
 
-`hyprd/notify.ts` sends permission, question, complete, idle, error, lane, and viewed events to `/tmp/hyprd.sock` using the TUI's Kitty pane identity.
-Each notice except mail carries the root session's title, which hyprd shows as the summary.
-Its detail becomes the body: the reply for `complete`, the first question for `question`, the action for `permission`, and the error text for `error`; idle reminders have none.
-It needs `KITTY_PID` and `KITTY_WINDOW_ID` and follows child requests to their root.
-Except for mail, desktop notices are limited to open sessions outside the focused view.
-A [run card](#run) sends its `question` notice as soon as it opens; other cards wait until the session goes idle.
-Successful children send a `lane` notice with the detail `<lane> done`; one-shot children use their agent name, such as `verify/test done`.
-Root turns skip completion notices when no user message started the turn and all lane notices that woke it report `completed`, because each lane already sent its own notice; if the TUI has not loaded the start of the turn, the notice is sent anyway.
-User turns, turns woken by failed or cancelled lanes, and turns woken only by other notices still send completion notices.
-Root turns also skip the completion notice while a question or permission in the session's family is still waiting.
-Titles and details use the first line containing a letter or digit, skipping Markdown rules such as `---`.
-Enqueuing mail in the host inbox sends a `lane` notice unless the target is displayed and focused.
-The title is the recipient and the detail is the mail-kind glyph, sender, and subject. Saving a receipt alone sends no desktop notice.
-Only TUIs with both Kitty pane identifiers claim `$XDG_RUNTIME_DIR/opencode-mail/<mailID>` with an exclusive file create so at most one sends the notice; without `XDG_RUNTIME_DIR`, the directory is under the system temp directory.
-Claim errors count as not claimed and suppress that TUI's notice.
-Other notification deduplication and timers live in memory.
+- [Run cards](#run) notify immediately. Other questions wait for idle.
+- Successful children send their own lane notice, using the agent name for one-shots.
+  A root woken by successful lanes skips duplicate completion if no user message started the turn and the TUI saw its start.
+  Failed or cancelled lanes and turns woken only by other notices still notify.
+- A waiting question or permission in the family suppresses root completion.
+- Mail notifies on inbox delivery, not receipt storage, unless the recipient is displayed and focused.
+  It names the recipient, sender and subject with the mail-kind glyph.
+  Only one TUI can claim `$XDG_RUNTIME_DIR/opencode-mail/<mailID>` (system temp without that variable).
+  A claim error suppresses that TUI's notice.
 
 Every 60 seconds, the plugin checks each open root and its lanes for pending requests, with a separate reminder clock per root.
 With tabs enabled, open roots are the roots of tab sessions; without tabs, only the displayed root is open.
@@ -1716,12 +1661,55 @@ It requires `XDG_RUNTIME_DIR` and `KITTY_WINDOW_ID`, records the process `start`
 It creates the directory with mode `0700` and the file with mode `0600`, then publishes by atomic rename.
 Hyprd matches the record to a discovered TUI pane and checks the process start time before using it for [recycling gates, relaunch, and session-open confirmation](../../../cmds/cmd/hyprd/README.md#opencode).
 
-`hyprd/focus.ts` reports renderer focus and blur through `hyprd/rpc.ts`, plus root-session changes and a 60-second heartbeat while focused.
-It reports `focused: false` on disposal.
-`hyprd/server.ts` emits each report as the ephemeral `rpc.hyprd.focus` event with `{ tui, session, focused }`, where `tui` is the TUI PID and `session` is the root ID or `""`.
-There is no tool, key, or TUI slot.
+`hyprd subscribe workspace view navigate` is shared per TUI across reloads by browser controls, status animations and session opening.
+New listeners get the latest workspace and view, never a replayed navigation.
+`rpc.hyprd.focus` reports TUI PID, root and focus on focus changes, root changes and every minute while focused.
+Disposal reports loss of focus.
 
 ## Sessions
+
+**`ctrl+o` (Open)** lists open roots across projects. Even a search excludes closed sessions.
+**`ctrl+r` (Recent)** lists this directory's sessions, including closed ones.
+It works from either picker but not other dialogs.
+In Recent, `ctrl+d` deletes and `<leader>r` renames the selection.
+Search covers all closed sessions even before they scroll into view.
+
+Selections in Open and Recent use [`hyprd open`](../../../cmds/cmd/hyprd/README.md#opencode): focus an existing TUI, navigate locally on the target workspace, or open in that workspace's agents Kitty.
+Without Kitty pane identity or a hyprd socket, selections navigate locally; other routing failures show an error toast.
+
+Both pickers group open sessions by the first matching state:
+
+- **Waiting:** a pending form, permission or [qualifying question](#question-cards) anywhere in the tree.
+  A ready `you` step alone doesn't count. Open also puts otherwise parked desktop QA here unless running.
+- **Running:** the session or a child is mid-turn.
+- **Parked:** other [parks](#parking), including desktop QA in Recent.
+  Work waits and set times show as **Scheduled**. Search matches the kind, reason and recheck time.
+- **Idle:** updated less than seven days ago. An unfinished workflow shows progress.
+- **Stale:** seven days or older. PM reassesses or respawns these manually, except Owners and PMs may stay idle.
+
+Press `ctrl+e` to expand or collapse the decision counts.
+`tab` filters by each present kind in order: Done, Permission, Publish, Park, Question, then clears.
+Each form and permission counts once. Search also matches decision words, group and details.
+Open prioritizes decisions in that order; Recent puts permissions first.
+
+Both split Idle into Contributors, Unassigned, Maintainers, PMs and Owners, in that order.
+Open with hyprd prefers the current workspace (bold), then workspace number.
+Otherwise pending input and [parked mail](#mail) come first. An envelope marks unread mail on open non-`REFUSALS` sessions.
+Within a rank, newest updates come first, using idle time when known in Idle groups.
+Recent puts Closed last.
+
+Owner, PM and Maintainer titles have distinct dot patterns when space allows.
+Unassigned titles are italic. Parked sidebar titles show the wake glyph and color instead of the usual role color.
+After a host update, check private title-node access, `titleView` and `gutter` forwarding, search focus, selection preservation, modal replacement and Home location.
+Row styling and status markers can disappear silently.
+
+`<leader>shift+return` sends `/done` with no arguments to the root session.
+`/archive` and `/research` set the root session's state to `ARCHIVED` or `RESEARCH` without running `/done`, keeping its flags, then open Home in its directory so the next prompt starts a new session.
+`/refusals` toggles `REFUSALS` on the root session, keeping its state and other flags, and stays in the session.
+`cli.json` sets the native `open.menu` and `session.list` bindings to `none` and `session.rename` to `<leader>r`; `/open` and `/sessions` still open the native dialogs.
+The plugin omits native pins, quick-switch hints, and direct opening by pasted `ses_` ID.
+
+### Roles and model defaults
 
 Use `/role` in an open top-level session to preview the scope and title before assigning a role.
 Roles grant no permissions. A fork does not inherit the original session's role.
@@ -1738,96 +1726,17 @@ Automatic role routing and quota recovery exclude Anthropic Trend, but manually 
 The plugin skips pinned sessions (`metadata.pinned: true`) and waits for a capped default to reopen.
 Scope edits leave the model alone, and later model or effort changes from Ctrl+M, Lab, or `session_model` stick.
 
-`sessions/server.ts` exposes read-only history queries over `${XDG_DATA_HOME:-~/.local/share}/opencode/opencode.db` as `tools.opencode.sessions` inside `execute`, returning `{ rows, hidden }`.
-Agents denied `execute`, such as `verify/browser`, get the direct `opencode_sessions` tool with rendered text instead.
-The Code Mode catalog lists only the tools main sessions use often with their signatures; `sessions/server.ts` also unpins the host's image, video, worktree and session-move tools, and agents find the rest with `search`.
-Queries default to 12 rows for `list` and 20 otherwise, accept `limit` up to 1000, and keep a 30-second subprocess deadline.
-`since` and `until` bound `list` by update time, and `text`, `reasoning` and `tools` by creation time.
-Code Mode strings stop at 50,000 characters with `…`; `text` and `part` rows include `length`, and `part` pages output with `from`.
-A mail ID works as a `part`, and opens the message it was delivered in, along with any mail batched with it.
-The direct tool keeps 800-character excerpts.
-Host-visible tool output stops at 2,000 lines or 50 KiB; return counts, IDs, and short excerpts rather than raw rows from scripts.
-Use `list`, `text`, `reasoning`, `tools`, `part`, or `activity` before raw `sql`.
-`activity` takes a `session` and lists it and its visible descendants that have activity [Done](#done) waits on, root first.
-Closed descendants count, and the caller's own running turn is not excused.
-Each row holds only `id` and `reasons`: `busy`, `suspended`, `compacting`, `run` for a [run](#run) whose result hasn't arrived, `queued <type>` for inbox items, and `job <kind>` for running jobs.
-Inbox types and job kinds outside the host's fixed sets read as `other`; titles, payloads, commands and job output never appear.
-An empty first page means only that the visible tree is quiet, and an unknown session ID is an error.
-It does not mean Done is eligible: Done has its own checks and still waits on hidden `REFUSALS` descendants.
-`sessions/live.ts` and `activity` in `sessions/query.ts` own these conditions, and Done's member check reuses them.
-Raw `sql` can read `session_inbox`, but only the fixed activity checks can read `job`.
-Assistant item addresses are `<message ID>#<index>`; bare message IDs read non-assistant text.
-The index follows the host's order: `session_part` rows by `ordinal`, then any inline `data.content[]` items.
-Raw `sql` and `opencode-db` accept one bound `SELECT` or `WITH` over `session_v2`, `session_message`, `session_part`, `session_inbox`, `event_sequence`, `automation`, `kv` and `project`.
-`sqlite_schema` shows only the allowed schema. The only table-valued functions are `json_each` and `json_tree`.
-Both readers limit `kv` to plugin storage.
+Only top-level sessions outside automation runs can call `session_role`.
+Targets must be open roots and can't be other sessions hidden by `REFUSALS`, including forks.
+Owners and PMs can assign, change or clear roles, including their own.
+Other callers can assign a Contributor or Maintainer to a session they opened, or themselves if unassigned and undirected.
+For Owner or PM they need `requested: true`, meaning Cullyn asked or approved.
+Use [`session_create`](#launch) for a role before the first turn.
 
-Scripts may open the database directly. Open it read-only with `?mode=ro` or `readonly: true`.
-Select only `plugin:` keys from `kv`, which can also hold the machine key and push device secrets.
+Supply a scope unless clearing. Use `contributor` with `term: "task"` for a Contributor and `"ongoing"` for a Maintainer.
+No other role takes a term. `coordinator` means PM.
+The writer checks title and role again before saving. Refresh on a stale result.
 
-For quick reads, `opencode-db` is an optional shortcut that hides `REFUSALS` sessions, unlike a direct database query.
-On Linux, `dctl setup home` links it into `~/.local/bin`.
-Run it from any directory with `opencode-db [--scan] [--timeout 2m] "<SELECT or WITH>" [value…]`.
-Use `-` for SQL on stdin. Each `?` takes the next argument as text.
-It runs at the lowest CPU priority, so many calls at once leave the server and other work room.
-Message and part reads require a bounded index seek, such as on `session_id` or a part's `message_id`, unless you pass `--scan` to the command.
-
-```bash
-opencode-db --scan 'SELECT session_id, data FROM session_message WHERE type = ?' user
-```
-
-The command streams one JSON object per row, without clipping strings, limiting rows or converting timestamps.
-The deadline defaults to 2 minutes and accepts up to 10 minutes in `ms`, `s` or `m`.
-Check the exit status before using the results: a timeout or query error can leave partial output and exits nonzero with a message on stderr.
-Closing the pipe early with `head` stops the command quietly.
-
-To see how long mail sat in idle sessions and what judge wakes cost, run `bun plugins/sessions/idling.ts [--since <time>] [--until <time>]` from `config/opencode`; it compares the last seven days with the seven before unless you set a range.
-
-A title tag is an uppercase prefix such as `[CLOSED,FIX] ` or `[REFUSALS] `, defined in `sessions/tags.ts`.
-It holds an optional state (`CLOSED`, `ARCHIVED`, or `RESEARCH`) first, then flags (`FIX`, `ISSUES`, `REVIEWME`, `TODO`, or `REFUSALS`), with at least one name.
-Only tags with a state count as closed; unknown names or misplaced states make a prefix unrecognized.
-Writes deduplicate flags in the order above; see [done's tag criteria](../skills/orchestration/done/SKILL.md#tags) to choose them.
-
-`sessions/query.ts` hides `REFUSALS` sessions and their children and forks at every depth from both readers; the TUI still shows them.
-The same filter covers messages, parts, queued input and event counters.
-Both readers omit any automation or plugin storage row that mentions a hidden session ID.
-Successful Code Mode queries return the store-wide `hidden` count; rendered text appends it when nonzero.
-Direct session and part lookups refuse hidden targets.
-Visible text results and query errors replace exact hidden-title copies with `[hidden by refusals]` before clipping or paging.
-Plain-title copies are included only with at least two words and 10 characters, excluding default titles; matching is case-sensitive and covers up to two JSON-escape layers.
-
-`sessions/server.ts` exposes `tools.opencode.session_tag` in Code Mode with optional lowercase `state`, `flags`, and `add` (at least one required).
-It rewrites the title tag, keeps any `refusals` flag and the rest of the title, and writes nothing when the tag is unchanged.
-Omitting `state` keeps the current one; `state: "open"` clears a `CLOSED` state and keeps the flags, and refuses `ARCHIVED` and `RESEARCH` sessions.
-`flags` replaces flags, `add` adds (after `flags` if both are passed), and omitting both keeps them.
-It refuses a `todo` flag on a session without a state, so it never writes an open `[TODO]` tag; to reopen a session flagged `todo`, pass `flags` without it.
-It won't close another session that has a card open for Cullyn or a command he started, because he'd lose it and nobody would be told.
-An open lane's [question card](#question-cards) counts too.
-It also won't while that session's approved [set](#running-a-set) is running, because the rest of the set would never run.
-It refuses another session flagged `REFUSALS` without echoing its title, and asks for a rename when the retagged title would parse as a different tag, such as a second bracketed prefix left in front.
-Only top-level sessions can call it or be tagged; `sessionID` defaults to the caller, and a missing title becomes `New session - <ISO time>`.
-
-For `/improve`, `tools.opencode.session_resolve` records one verified fix on another idle, state-tagged `ISSUES` root.
-`sessions/issues.ts` appends `{ root, issue, evidence, at, clearSeq? }` to `metadata.issueResolutions`.
-It deduplicates issue names case-insensitively within a root, ignoring inherited entries for other roots.
-With `remaining: false`, `clearSeq` records the session event sequence expected after the history write.
-If the title write fails, identical input can retry removing only `ISSUES` while that entry is last and the sequence still matches.
-A newer event invalidates the retry, even if the title looks unchanged.
-
-`sessions/server.ts` also exposes `tools.opencode.session_model` to switch a top-level session's stored model to a `provider/model#variant` ref.
-It validates the ref against available models and starts no turn. [Mail](#mail) has separate wake rules.
-With a [default model](#default-model) saved, a busy session or one with a staged undo switches once that settles.
-Only top-level sessions can call it; it refuses child sessions and other sessions flagged `REFUSALS`.
-
-Owners and PMs use `tools.opencode.session_role` to assign, change, or clear the role of a top-level session, including their own.
-Any session can also make one it opens a Contributor or Maintainer, or itself when it has no role and no Owner or PM directs it.
-For any other caller, the tool refuses Owner and PM without `requested: true`, which means the user asked for that role or approved it.
-To give a new session its role before its first turn, pass `role` to [`session_create`](#launch) instead.
-It takes `{ sessionID, role, term?, scope?, requested?, under? }`, where `role` is `owner`, `coordinator`, `contributor`, or `null` to clear.
-Use `contributor` with `term: "task"` for a Contributor delivering one result or `term: "ongoing"` for a Maintainer handling recurring work until retired.
-Other roles reject `term`; `scope` is required unless clearing.
-It returns `{ sessionID, role, term?, scope?, title, renamed, park? }`.
-Like `/role`, it checks the title and role again right before saving and fails as stale if either changed.
 A title that doesn't match the role's naming is renamed, and `renamed` reports it.
 Clearing keeps the title, and so does passing `under` with the role and scope the session already has.
 An Owner takes one joined word in caps, a PM takes `NAME PM` in caps, and a Contributor or Maintainer takes the scope in Title Case.
@@ -1837,45 +1746,105 @@ A Maintainer keeps a mixed-case title that matches its scope apart from capitals
 It refuses a loop, a child session, another session hidden by `REFUSALS` (including a fork), and any move that would turn Focus off.
 The link and the role save in one write.
 If the target becomes hidden by `REFUSALS` before the reply, the call fails without saying whether they were saved.
-Only top-level sessions outside automation runs can call it.
-It refuses child, closed, archived, and research targets, and other sessions hidden by `REFUSALS`, including forks.
 
-A PM saves the order of its sessions with `tools.opencode.session_order({ sessions })`, most important first, and Lab shows that order on the app's page.
-Each call replaces the caller's own list in `metadata.sessionOrder`, and an empty list removes it.
-It takes at most 40 open top-level sessions and refuses repeats, the PM itself, and sessions flagged `REFUSALS`.
-Losing the PM role removes the list.
+A PM can replace its priority list for Lab with `session_order`, most important first.
+Use up to 40 distinct open roots, excluding the PM and `REFUSALS` sessions.
+An empty list or loss of the PM role clears it.
 
-The `sessions` RPC's `models` method returns the `picks` from `sessions/picks.ts` with default `variant` and `variants` from the model list, leaving out a pick whose default is unlisted or that has more than eight variants.
-Each pick's `label` is its short label from `picks`.
-Its `setModel` method takes any listed model and switches to the model's default when `variant` is omitted.
-For the `claude` pool, it uses the same `pool.ts` rule as `ctrl+m` across accounts that list the model and variant: main accounts first, then Trend when they are capped.
-It refuses with the declared errors `child_session`, `refusals`, `model_unavailable`, or `variant_unavailable`.
-Unlike `session_model`, it also refuses forks and children of `REFUSALS` sessions, as `sessions/query.ts` hides them.
-Its `catalog` method returns every listed model for the phone's search, with the main accounts folded into `claude` and a provider named `claude` ignored.
-It caps the list at 200 entries, replaces an invalid name with the model ID, and sends no variants for a model with more than eight.
-Its `context` method returns `{tokens, limit}` for up to 200 roots, as the statusline measures them, with `limit` set to the root model's `ladder(model).target` scale; roots with no measured turn are left out.
-`models`, `setModel`, and `catalog` read the model list of the location the request names in `location[directory]`.
-Its `setTitle` method takes `{ sessionID, expected, title }` and renames an open root for the phone without starting a turn.
-`expected` is the full current title with its tag prefix; the method refuses with `stale` when the stored title differs, or when the session is closed, archived or in research.
-`title` is one line of one to four words and at most 36 characters, with single spaces and no tag prefix.
-The method keeps the session's tag prefix, applies the [Retitle](#retitle) casing rule for the session's role, and returns the saved title as `{ title }`.
-It refuses with `invalid` when the cased title breaks those limits, and records the saved body as `metadata.userTitle`.
-It also refuses with `invalid` when the cased title would leave an active Maintainer in all caps, as `X` or `V2` would.
-It changes no role, scope, model, Focus, tag or park, and it shares the per-session write queue with role changes and auto-retitle.
-It refuses a child with `child_session` and a session hidden by `REFUSALS` with `refusals`.
-Its `providerStats` method reads the [step table](#step-table) for rolling `24h` and `7d` usage per raw `providerID`: root sessions, subagents, assistant steps, tokens, and cost.
-It leaves out `REFUSALS` trees and their forks as `sessions/query.ts` does, and the messages a fork copied from before it was created.
-It runs in a short-lived Bun subprocess killed after 8 seconds.
-Each window keeps at most the 16 providers with the most tokens, sorted by ID.
-Its `dashboard` method reads the same table for Lab's six periods, with a 30-second limit.
-Its `messages` method takes `{ sessionID, limit, cursor, steps }` and returns a session's messages newest first, as `GET /api/session/{id}/message` does, with only what ganglia reads.
-It leaves out files, reasoning and provider data, and every tool's output except the text of `questions`.
-It keeps tool input only for `questions` and `workflow`, and tool metadata only for those two and `mail`.
-It returns `{ data, cursor: { next } }`, and its cursors are OpenCode's own, so a reader can carry on from one there.
-A page holds at most 25 messages whatever `limit` asks, since the read runs on OpenCode's main thread.
-With `steps: true` it holds up to 200, each with only its status, outcome, times, model and tokens, plus the metadata of a subagent's notice.
-`live: true` marks a newest reply that is still being written; the store can lag behind it, so read it from `GET /api/session/{id}/message/{messageID}`.
-It refuses an unknown session with `missing`, and one hidden by `REFUSALS` or with a deleted ancestor with `refusals`.
+### Session history
+
+Use `tools.opencode.sessions` inside `execute` for read-only history, or `opencode_sessions` for agents without `execute`.
+Use `search` for less common Code Mode tools, including host media, worktree and session-move tools.
+Prefer the named queries to raw SQL. `list` filters by update time; text, reasoning and tools filter by creation time.
+The query limit is 1,000 rows and the timeout is 30 seconds.
+Code Mode clips strings at 50,000 characters; page `part` with `from` and check `length`.
+The direct tool gives 800-character excerpts. Return short excerpts, IDs and counts within the host's 2,000-line and 50 KiB caps.
+
+An assistant item is `<message ID>#<index>` in `session_part.ordinal` order followed by inline `data.content[]`.
+Bare message IDs open non-assistant text. A mail ID opens its whole delivery, including batched letters.
+
+`activity` checks the named session and visible descendants, even closed ones. It doesn't exempt the caller's running turn.
+It reports work and pending input, including [runs](#run) awaiting results, without command text or output.
+An unknown session ID is an error.
+**An empty first page means only that the visible tree is quiet.**
+[Done](#done) still checks hidden descendants and its own conditions.
+Only fixed activity checks can read `job`, though SQL can read `session_inbox`.
+
+The history tools and `opencode-db` hide `REFUSALS` sessions, descendants and forks at every depth. The TUI still shows them.
+Direct lookups refuse hidden sessions and parts. The filter covers messages, input and events and omits automation and plugin rows mentioning hidden IDs.
+`hidden` counts the whole store. Results and errors mask exact hidden titles before paging.
+Plain titles need two words and 10 characters, excluding defaults; matching is case-sensitive through two JSON-escape layers.
+
+**Bulk reads**
+
+`opencode-db` streams unclipped JSON rows with original timestamps and the same visibility rules.
+On Linux `dctl setup home` links it into `~/.local/bin`.
+Run `opencode-db [--scan] [--timeout 2m] "<SELECT or WITH>" [value…]` or use `-` for stdin.
+Each `?` takes one text argument. Bound message and part reads by `session_id` or parts by `message_id`; only the CLI accepts `--scan`.
+Both SQL readers allow one bound query over the restricted schema, only `json_each` and `json_tree` as table-valued functions, and only plugin storage in `kv`.
+The CLI runs at lowest CPU priority with a two-minute default, up to ten minutes (`ms`, `s`, `m`).
+Check the exit status: a timeout or query error can leave partial output. Closing the pipe early stops quietly.
+
+**Direct scripts don't hide `REFUSALS`.**
+Open `${XDG_DATA_HOME:-~/.local/share}/opencode/opencode.db` read-only (`?mode=ro` or `readonly: true`).
+Read only `plugin:` keys in `kv`, which also holds machine and push device secrets.
+See [Guard](#guard) for database restrictions.
+
+To see how long mail sat in idle sessions and what judge wakes cost, run `bun plugins/sessions/idling.ts [--since <time>] [--until <time>]` from `config/opencode`; it compares the last seven days with the seven before unless you set a range.
+
+### Tags and verified fixes
+
+A title tag is an uppercase prefix such as `[CLOSED,FIX] ` or `[REFUSALS] `, defined in `sessions/tags.ts`.
+It holds an optional state (`CLOSED`, `ARCHIVED`, or `RESEARCH`) first, then flags (`FIX`, `ISSUES`, `REVIEWME`, `TODO`, or `REFUSALS`), with at least one name.
+Only tags with a state count as closed; unknown names or misplaced states make a prefix unrecognized.
+Writes deduplicate flags in the order above; see [done's tag criteria](../skills/orchestration/done/SKILL.md#tags) to choose them.
+
+Only a root can call `session_tag` or be tagged. The default target is the caller.
+Supply at least one of `state`, `flags` or `add` with lowercase values.
+Omitting state keeps it; `open` clears only `CLOSED`, never `ARCHIVED` or `RESEARCH`.
+`flags` replaces and `add` appends, always preserving `REFUSALS`.
+Remove `todo` via `flags` when reopening: no open session can have it.
+Rename first if the new prefix would parse as a different tag.
+
+Never close another session while it has a card open (including a lane's [question](#question-cards)), a command Cullyn started or an approved [set](#running-a-set) in progress.
+The tool refuses those closures and won't tag another `REFUSALS` session or reveal its title.
+
+For `/improve`, `tools.opencode.session_resolve` records one verified fix on another idle, state-tagged `ISSUES` root.
+Issue names deduplicate case-insensitively within that root, excluding inherited entries.
+With `remaining: false`, a failed title write can retry clearing just `ISSUES` with identical input while the resolution remains last and the event sequence still matches.
+A newer event invalidates the retry even if the title looks unchanged.
+
+### Model and title controls
+
+`sessions/server.ts` also exposes `tools.opencode.session_model` to switch a top-level session's stored model to a `provider/model#variant` ref.
+It validates the ref against available models and starts no turn. [Mail](#mail) has separate wake rules.
+With a [default model](#default-model) saved, a busy session or one with a staged undo switches once that settles.
+Only top-level sessions can call it; it refuses child sessions and other sessions flagged `REFUSALS`.
+
+Lab's `setModel` accepts any listed model and defaults to its own variant if omitted.
+For `claude` it uses the [in-session picker](#anthropic), restricted to accounts listing both.
+It also rejects forks and descendants hidden by `REFUSALS`.
+The catalog uses the named location's model list and folds main accounts into `claude`, ignoring a provider literally named `claude`.
+Search caps at 200 entries. Models with over eight variants lose their pick and show no variants in search.
+An unlisted default also hides a pick.
+Context uses the [root scale](#compact) for up to 200 roots and skips unmeasured ones.
+
+`setTitle` renames an open, visible root without waking it.
+Pass the full current title including tags as `expected`, and a new body of one to four single-spaced words within 36 characters, without a tag.
+The shared write queue preserves tags, applies [Retitle](#retitle) casing, checks limits again and saves `metadata.userTitle` without changing role, scope, model, Focus or park.
+A changed or closed target is stale. An active Maintainer's resulting title can't be all caps.
+
+### Lab history and usage
+
+`providerStats` and `dashboard` read the [step table](#step-table), excluding `REFUSALS` trees and pre-fork copies.
+The first reports the top 16 providers by tokens per rolling 24-hour and 7-day window, by raw provider ID, within 8 seconds.
+The Dashboard's six periods have a 30-second limit.
+
+`messages` uses OpenCode cursors, newest first, with at most 25 messages per page or 200 abbreviated steps.
+It omits files, reasoning, provider data and tool output except `questions` text.
+Only `questions` and `workflow` retain inputs, and only those two and `mail` retain tool metadata.
+For a `live` newest reply, read `GET /api/session/{id}/message/{messageID}` because storage can lag.
+Unknown sessions return `missing`; hidden sessions and those with a deleted ancestor return `refusals`.
 
 ### Step table
 
@@ -1898,30 +1867,22 @@ Grok turns add tokens and the CLI's dollar cost to `xai/grok-4.7` at `endedAt`.
 They don't add sessions, subagents, steps or work time.
 The CLI includes cache reads and writes in input and reasoning in output, so the importer subtracts them before counting them separately.
 
-The run then updates OpenCode steps and answers from one read-only snapshot of the session store:
+The OpenCode pass uses one read-only snapshot.
+It rechecks unfinished steps and changes to session sequence or update time.
+Missing or regressed sequence numbers, unfinished comparisons and missing active steps can force a full comparison.
+Deleted sessions keep their rows.
 
-- **Changed sessions** are those whose event `seq` or `time_updated` moved, ordered by their last saved `time_updated`.
-  - If a session has stored steps and its last check finished, only steps past its saved `seq` are read.
-  - It gets a full comparison by ID, row position and `time_updated` otherwise, or when `seq` is missing or went backwards, or an active step is gone.
-- **Vanished sessions** keep their rows, marked `deleted`.
-- **Unfinished steps** are read again on every run.
-- **Every session** comes due for a full comparison after a day while active, or after a week once a full check ran at least a day after its `time_updated`.
-  - Active sessions run before settled ones, oldest check first, until a run has compared about 1,000 steps.
-  - A larger session is still compared whole in one run.
-  - No further session starts once 1 second of the 4-second budget is used.
-  - Sessions still due when a run stops wait for the next one, and the run still answers.
-  - An old session deleted and re-imported within minutes could miss a step for up to a week.
+Full comparisons recur daily for active sessions and weekly once settled.
+An old session deleted and quickly re-imported can miss a step for up to a week.
+The pass checks active sessions first and starts no further comparison after about 1,000 steps or one second.
+A single larger session can use the whole pass.
 
 Forks and prices are worked out when the table is read, so a price change also applies to old steps.
 Hidden sessions are worked out on every run over every session the table has seen, so a later `REFUSALS` flag also applies to old steps.
 Cursor steps with all zero token counts are `unreported` once finished and `deferred` while unfinished.
 
-Token counts and times are stored as safe integers, because one other value stops a reader that expects whole numbers.
-
-- A **count** is rounded, and one past the largest safe integer becomes 0.
-- A **tool time** that isn't a safe integer becomes -1, which means the start is unknown.
-- A **stream or finish time** that isn't a safe integer is stored as missing.
-- A step whose **creation time** isn't a safe integer above 0 is left out, like one that doesn't parse.
+Readers require safe integers.
+Counts round and overflow to zero. Invalid tool times become `-1`, stream and finish times become missing, and invalid creation times exclude the step.
 
 A run stops updating after 4 seconds and saves what it has, even partway through a session.
 If changed sessions are still left, or the daily check stopped partway through one, it fails with `step table still building` instead of returning partial numbers.
@@ -1959,12 +1920,9 @@ A pack is deleted once its hour is more than 31 days old.
 The current hour is always read straight from `steps`.
 Packs hold the rows themselves, so forks, hidden sessions and prices are still worked out at read time, and packs never touch `rev`.
 
-- **Triggers** (`packs_insert`, `packs_update`, `packs_delete`) drop an hour's pack when a row is added, replaced, removed or changed in `position`, `removed` or any packed column.
-  - A change to `rev` alone leaves packs in place.
-- **Layout checks** compare `sqlite_schema` against the expected table and trigger text, which carries the watched columns and format number.
-  - If any of the four objects is missing or differs, the run drops all three triggers and `packs` and recreates them in its transaction.
-- **Deadline fallback** starts no new pack past the 4-second budget and reads remaining hours straight from `steps` inside the transaction.
-- **Reads** finish before the transaction commits, and totals are added up after both databases close.
+The insert, update and delete triggers invalidate affected hours on row or packed data changes, not `rev` alone.
+Layout or version mismatches rebuild all three triggers and the table in one transaction.
+After four seconds the reader uses `steps` for remaining hours in that transaction.
 
 > [!CAUTION] Never drop `packs` while its triggers remain
 >
@@ -2072,21 +2030,16 @@ In a new session, the terminal can switch to Home's model by itself before the f
 >
 > A plugin that creates a session and wakes it without a prompt must create it on `starting` from `sessions/align.ts`, as Done's Retro does, or its first reply can use the old model.
 
-The `sessions` RPC reports the state to Lab through `orchestratorDefault`:
+**Reading the Dashboard default**
 
-- `null` means this host can't do the switching, or the saved default can't be read.
-- `{ active: false }` means nothing is saved yet.
-- Otherwise it returns the default, its `revision`, `next`, and `account` when it's known.
+`orchestratorDefault` distinguishes no saved default (`active: false`) from an unavailable one (`null`).
+`next` shows each session's intended model, even after it switches, including a named Claude account while capped.
+`account` predicts the usage card for a **new** session and can change without a new revision.
+It's absent for unsupported providers, when nothing is open or when the read takes over 500 ms.
+OpenAI also needs a current weekly reading for an open login.
+Older OpenAI sessions without a saved login use the [active connection](#openai-guard) instead.
 
-`next` is the model each requested session should have, even after it has switched.
-For a default that names a Claude account, it shows that account even while it's out of room.
-
-`account` is the usage card a new session on the default would use now: `anthropic`, `anthropic-personal`, `anthropic-cullyn`, `openai`, `openai-trend` or `agy`.
-It can change without changing `revision`.
-It's left out when nothing is open, when no open OpenAI login has a current weekly reading, when the default uses another provider, or when reading it takes more than 500 ms.
-An older session with no saved OpenAI login uses the [active connection](#openai-guard) instead, so its login can differ from `account`.
-
-It reports `null` when a method it needs is missing, when a session it prompted or saw start went idle more than 5 seconds ago without an end event, or when a switch reports success but the old model is still stored.
+`orchestratorDefault` reports `null` when a required method is missing, a session it prompted or saw start went idle more than 5 seconds ago without an end event, or a switch reports success but the old model is still stored.
 The next end event or clean switch restores the saved default with the same revision.
 One session failing to switch for any other reason leaves the default active.
 
@@ -2158,52 +2111,23 @@ The [Mail](#mail) plugin calls unread mail “parked” even when the session it
 The Open list, `parked`, SESSION PM and the Lab bridge read `park` in top-level session metadata.
 Parking adds no title tag and leaves the states and flags in `sessions/tags.ts` unchanged.
 
-```ts
-type Park = {
-  why: string; // short reason shown in lists
-  next: string; // exact next step on return
-  note?: string;
-  checkpoint?: string;
-  wake: Wake;
-  resume: boolean; // true: next is already-approved work
-  at: number; // ms epoch when parked
-  by: string; // session ID that wrote the record
-};
+**Release grants no approval.**
+While parked, handle mail without resuming work. If it shows the condition is met, verify and clear the park first.
+`resume: true` preserves only an already-approved, unchanged next step.
+With `resume: false`, a [session hold](#session-holds) can outlast the park.
 
-type Wake =
-  | { kind: "manual" }
-  | { kind: "wait"; at: number; timer: string; lapses: number }
-  | { kind: "time"; at: number; timer?: string } // ms epoch; timer: alarm ID
-  | { kind: "soak"; at: number; timer?: string } // ms epoch; timer: alarm ID
-  | { kind: "usage"; provider: string }
-  | { kind: "blocked"; on: string; condition?: string; request?: string }
-  | { kind: "qa"; on: "desk" | "phone" }
-  | { kind: "check"; command: string; cwd?: string }
-  | { kind: "dependency"; on: string; automation?: string; human?: true }
-  | { kind: "review"; on: string } // who or what is reviewing
-  | { kind: "work" }
-  | { kind: "personal" }
-  | { kind: "backburner" };
-```
+#### Who can park a session
 
-`sessions/park.ts` owns the record and wake schemas, wake glyphs and tones, list labels, and notice text; `sessions/wake.ts` builds records and judges wakes.
-Each metadata update replaces the whole map, so writers spread it (`{ ...metadata, park }`), as `lanes/server.ts` does.
+`session_park` is for open roots only and defaults to the caller.
+It rejects other `REFUSALS` sessions, and won't park another session with an open card or an approved Publish set running.
+Give the reason (`why`, one line up to 120 code points), exact `next` and `wake`.
+`note` can hold 32 KiB. Checkpoints and per-request notices show only the first 500 characters; the tool, `parked` and release notice keep it whole.
+`at` accepts ISO or epoch milliseconds. `resume` is always true for work waits and defaults to true only for usage parks.
 
-`tools.opencode.session_park` takes `{ sessionID?, why?, next?, note?, wake?, resume?, handoff?, ask?: true, clear?: true, expectedAt?, evidence? }` and returns `{ sessionID, park?, receipt? }`; `sessionID` defaults to the caller.
-A set needs `why`, `next`, and `wake`; only `clear: true` can omit them.
-A set also refuses another session with a card open or an approved Publish set running, as `session_tag` does.
-`why` fits one line of 120 Unicode code points and `note` holds up to 32 KiB, like a chat reply.
-The notice sent with every request while parked and the park record in checkpoints show only a longer note's first 500 characters; `parked`, the tool result and the clear notice carry it whole.
-Clearing another session or any `blocked` link requires the current `park.at` as `expectedAt`.
-Clearing `blocked`, `dependency`, `check` or `review` by tool also requires evidence.
-An active Owner or PM can end any other visible open session's park, including a live `blocked` link, unless Cullyn [stopped that session from Lab](#stopping-a-plan).
-They must always give evidence saying why.
-For everyone else, only the owning session can clear a script-backed dependency.
-Clearing an unparked session returns no receipt and changes nothing, except to retry a wake it is still owed.
-The tool accepts `at` as an ISO string or epoch ms and stores it as ms.
-`resume` is always true for `wait` and defaults to true for `usage`, false otherwise.
-It rejects an unknown usage provider ID or one with no weekly window, a blank `dependency.on` or `review.on`, and a `blocked.on` that is not another existing top-level session or is flagged `REFUSALS`.
-Only top-level sessions can call it or be parked; it refuses closed, archived, and research sessions, and other sessions flagged `REFUSALS`.
+Use `sessions/park.ts` for the stored `Park` and `Wake` shapes.
+Writers must preserve the rest of the metadata because an update replaces the entire map.
+A usage park needs a known provider with a weekly window. Dependency and review need a nonblank `on`.
+Blocked links need another existing top-level session outside `REFUSALS`.
 
 An active Owner or PM can't be parked by any route, except by its own work `wait`.
 Giving a session either role drops any pending Park offer.
@@ -2238,12 +2162,12 @@ All three leave deliberate holds, dismissals, delayed workflows, Publish holds a
 A ready `you` step in an active workflow is progress, not a pending decision, so it does not block a park.
 A park leaves the workflow's state unchanged.
 
-`sessions/ask.ts` stores `{ form, park, by, at, version: 2 }` in the target’s `metadata.parkAsk`.
-The draft starts no alarm, proof, peer request or checkpoint.
-The server checks for existing decisions, permissions, dismissals and deliberate parks before offering and again at settlement.
-Another root and its children must be quiet. A self-offer opens after the turn succeeds.
-The server checks the whole tree for activity and open questions.
-It checks live forms and permissions on the root and in loaded child Locations without starting old worktrees.
+#### Reviewing a park
+
+The draft in `metadata.parkAsk` starts no alarm, proof, request or checkpoint.
+Before offering and at settlement the server checks the whole tree for activity and open questions, plus decisions, permissions, dismissals and existing holds.
+Live forms and permissions are checked at the root and loaded child locations without starting old worktrees.
+The other root and its children must be quiet; a self-offer opens after a successful turn.
 
 The target Location handles the answer even if the caller’s Location unloads.
 On startup, the Sessions plugin loads Locations with pending offers and checks each `parkAsk` again.
@@ -2253,7 +2177,6 @@ A time or soak offer closes at its deadline without parking.
 If a reply arrives as it closes, the server still honors Continue, Double-check and Change.
 Unloading a Location does not count as a dismissal.
 
-The **Park** form has `metadata: { kind: "park", version: 2 }` and one custom single-select field.
 The TUI and Lab show the wake type, the reason that will appear in Parked and whether work resumes automatically.
 **Details** shows the exact condition and next step. In the terminal, press `d` for Details or `c` for Change.
 The server checks the stored answer against the exact form, root and draft before applying it once.
@@ -2270,18 +2193,18 @@ Unversioned offers keep their original **Confirm** and **Don’t park** buttons 
 On those forms only, the terminal treats typed `park` and `decline` as picks and Lab rejects them as edits.
 Other legacy edits arrive as synthetic `change` notices, like v2 Change feedback.
 
-The TUI and Lab menus call the `sessions` RPC's `park` method with `{ sessionID, kind, detail?, note?, at }` in the target location, where `at` is the submission time in epoch ms.
-`sessions/request.ts` checks the pick twice under the session writer and acts only if both checks agree:
+#### Park menu
 
-| Route      | When                                                                                                     | Effect                                                                                                      |
-| ---------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `parked`   | `manual`, `work`, `personal`, `backburner`, either QA kind, or an exact `time` or `soak` on a quiet root | Saves the park as a direct request, then the quiet checkpoint and a `Park confirmed` receipt; nothing wakes |
-| `proposed` | The same quiet root with `tomorrow`, `tonight` or a bare `YYYY-MM-DD` date                               | Opens the v2 review; only Cullyn's Park saves it                                                            |
-| `queued`   | Any other kind or timing, or a session that needs its own context                                        | Queues the park skill prompt once with `delivery: "queue"`, which wakes the root; returns `messageID`       |
+Both clients submit the pick to the target location with its submission time.
+The session writer must reach the same decision twice:
 
-Exact timing is a single duration, such as `2h`, `in 3 hours` or `one week from now`, or `YYYY-MM-DD HH:MM` local time that exists on the calendar.
-A word amount needs a space before its unit, so `am`, `and` and `oneh` are not durations.
-Clock times, weekdays, combined durations and impossible dates such as February 30 queue.
+- **Park directly:** on a quiet root, manual, work, personal, backburner, either QA kind, or `time` or `soak` with exact timing.
+  Save the park, quiet checkpoint and receipt without waking.
+- **Propose:** on that same quiet root, `tomorrow`, `tonight` or a bare `YYYY-MM-DD` needs Cullyn's Park confirmation.
+- **Queue:** other conditions or timing, or a session needing its own context, queue the park skill prompt once and wake the root.
+
+Exact timing means one duration or an existing local `YYYY-MM-DD HH:MM`.
+Word amounts need a space before the unit. Clock times alone, weekdays, combined durations and impossible dates queue.
 
 Maintainers need their own context before parking.
 Other sessions need it for an open lane, a root blocked on them, open mail, a stored workflow, an unfinished goal, running work, an undelivered unpark return or carried wait lapses, or carry-forward the checkpoint cannot vouch for.
@@ -2290,12 +2213,11 @@ Only succeeded idles and compactions may follow it, and the turn must have ended
 A standing file may be missing or readable; an unreadable one, or one with a `## Regroup` marker, queues.
 The router never writes or quotes the standing file, and the existing quiet checkpoint carries it with mail and the last reply.
 
-`why` names the pick, such as "Picked Work in the Park menu"; it never uses the note or the title.
-`next` cites that reply by the checkpoint's own timestamp: "Review the 2026-12-18 09:58 reply, standing notes and later input before any work."
-When the standing file is over the checkpoint's 16,000-character cut, `next` also recommends a regroup; nothing starts one.
-The note is stored unchanged, `resume` is always false, and no route calls a model.
+The menu never runs a command or calls a model.
+A direct park or proposal keeps the note unchanged, names the pick rather than the note or title, sets `resume: false` and points to the last reply, standing notes and later input.
+Standing files over 16,000 characters prompt a regroup recommendation only.
 
-It refuses `child_session`, `refusals` for hidden sessions and their forks and descendants, and `stale` for everything else that blocks a pick:
+The menu refuses children and hidden sessions, including forks of hidden sessions. Other blockers count as stale:
 
 - An Owner or PM, or a missing, closed, archived, parked, reverting or moved session.
 - A pending Park review, a pending Publish or workflow offer, or an open question.
@@ -2304,14 +2226,13 @@ It refuses `child_session`, `refusals` for hidden sessions and their forks and d
   - Holds still waiting in the inbox count, since `resume: false` notices stay there until a turn delivers them.
 - A click more than 5 minutes ahead of the clock, input or mail newer than the click, a repeat of an admitted request, or any change between the two checks.
 
-These checks run before the root counts as busy, so the pick refuses instead of queueing a prompt that could withdraw, bypass or supersede them.
-A refused request changes nothing and never becomes a prompt.
-Just before any change, the router checks its 20-second budget and newer input again; a spent budget is an error with no change.
-That budget covers only the checks: once a change starts, the call waits for it, so a slow host can still outlast the caller's 30-second timeout.
-A failed review offer is an error, not a fallback to the prompt.
-The TUI shows fixed copy for any error and never the raw error or the note.
-The prompt hook skips the session writer for the message the router is admitting, so queueing from inside the writer cannot deadlock.
-Neither menu executes a command.
+These checks precede queueing, even for busy roots. A refusal changes nothing.
+The router checks for new input and its 20-second budget again before acting.
+A slow change can outlast the caller's 30-second timeout. Recheck state before retrying.
+A failed review never falls back to a prompt. The TUI hides raw errors and notes.
+The admitted prompt skips the session writer to avoid a deadlock.
+
+#### Releasing a park
 
 In the TUI, a parked session shows a bar above the input with the reason and an **Unpark** button, unless a form or permission prompt has replaced the input.
 The button and `/unpark` release the viewed session's park at once, without a confirmation, and appear only while that session is parked.
@@ -2334,6 +2255,14 @@ A wake from another session is never sent while either one is hidden by `REFUSAL
 An owed wake is dropped if Cullyn has since stopped the session, unless it came from his own Unpark.
 Repeating a call for a park it already released returns the first result, sends nothing and leaves a newer park alone.
 
+For `session_park` with `clear: true`, supply the current `park.at` as `expectedAt` for another session or any `blocked` link.
+Provide evidence for `blocked`, `dependency`, `check` and `review`.
+An active Owner or PM can release any other visible open session with evidence, even a live link, unless Cullyn [stopped it from Lab](#stopping-a-plan).
+Otherwise only the owner of a script-backed dependency can clear it by tool.
+Clearing an unparked session only retries an owed wake and returns no receipt.
+
+#### Work waits
+
 Only Collab can set a short work `wait` on its own session, and it cannot replace a deliberate park.
 Explicit peer holds keep their requested wake condition, such as `blocked` or `dependency`.
 `sessions/wait.ts` schedules one native alarm at the requested time (at least one minute ahead) or in 30 minutes by default.
@@ -2345,6 +2274,8 @@ The letter does not reset the count of consecutive alarms afterward.
 Storing mail does not clear a wait, nor does `standard` or `update` mail that joins a turn something else started. Automation notices, even with `work: true`, wait until it ends.
 Collab ignores stale alarms. An internal `Ask check` does not reset the count.
 After three consecutive alarms the tool refuses another wait and directs Collab to `questions` with `wait: true` if still blocked.
+
+#### Blocked links and proof
 
 `sessions/proof.ts` registers one route before saving a dependency:
 
@@ -2372,9 +2303,10 @@ After three consecutive alarms the tool refuses another wait and directs Collab 
 The server matches identities and receipts. Agents verify the substantive evidence before proceeding.
 No plugin runs commands or code from park data.
 
-`tools.opencode.parked` takes `{ kind?, due? }` and returns `{ rows }`, each `{ id, title, directory, park, due, because }`, where `because` is one line PM can relay.
-It skips sessions with a tag state or the `REFUSALS` flag.
-Due rules by kind:
+#### When a park is due
+
+`tools.opencode.parked` skips closed, archived, research and `REFUSALS` sessions.
+**Due isn't proof or permission to resume.**
 
 - **wait:** never due here; PM skips these.
 - **manual** and **backburner:** never due; PM follows the [park skill](../skills/orchestration/park/SKILL.md#pm) to decide when to bring them back.
@@ -2399,21 +2331,20 @@ An earlier Run now is ignored.
 On startup, reopen and unarchive, the plugin checks the host's alarm records: such a park still ahead keeps or adopts its matching alarm or gets a new one, and the session's extra `Park time` alarms are deleted.
 It never arms a quota park or re-arms an overdue one, which stays parked for PM.
 A fork drops `park` from the new session.
+
 Release grants no approval and leaves release freezes intact.
 PM wakes matching focus holds only with `resume: true` and an approved `next`.
 It leaves the rest parked and brings them to Cullyn once as a group.
-For parks other than `wait`, the notice carries the reason, condition, next step, resume policy and optional note.
-It tells the session to handle mail without resuming, and to check and clear the park first if mail shows it is over.
-On release, a new notice carries the handoff and any explicit clear evidence.
-`resume: false` brings the decision to Cullyn. A wake grants no approval.
+For parks other than `wait`, the notice carries the handoff. A release notice includes explicit clear evidence.
 
-`sessions/notices.ts` adds a wait or park notice to a root's messages when its text changes, after the newest message and its tool results.
-Later requests repeat it in the same place, which keeps the cached prompt before it.
-The newest notice is the current one, and a last notice says when no wait or park applies any more.
-If compaction, an undo or a fork removes the message a notice followed, the next request adds any current notice at the end.
-The transcript does not show notices; they live in plugin storage under `notices/<sessionID>` until the session is deleted.
-If that storage fails, the current notice still goes out, but notices can move or drop out, so the cache may be rewritten.
-Gemini also gets the current notice in its system text each turn, because `agy` can trim or summarize messages; the message is what reaches a turn already in progress.
+Current wait and park notices follow the latest message and tool results when their text changes.
+They repeat in place for caching, outside transcript history. The newest one governs.
+The final notice says when no wait or park applies, even if a session hold remains.
+After compaction, undo or fork removes the anchor, the next request appends any current notice.
+Plugin storage under `notices/<sessionID>` lasts until deletion. Storage failures can cost cache writes but don't suppress the current notice.
+Gemini also gets it in system text because `agy` can trim history; the message reaches turns already in progress.
+
+#### Session holds
 
 While any park other than `wait` applies, no workflow step dispatches, even with `resume: true` or after a mail wake.
 After an actual clear, `resume: true` continues the already-approved, unchanged `next`, and a `wait` holds nothing.
@@ -2427,131 +2358,42 @@ Mail, automation, dismissals, **Not now**, restarts, `sessionOrigin` peer prompt
 Scope-specific holds and authorizations stay as they were, and a wake or clear alone grants nothing.
 The session acts within the actual scope of Cullyn's instruction, answer or started workflow, asks under **Asking** only about a `next` that is still unapproved, and respects his decisions and deferrals.
 
-Open and Recent sort sessions without a tag state into groups; the first match wins:
-
-- **Waiting:** a pending form, [qualifying question](#question-cards) or permission prompt in the tree.
-- **Running:** mid-turn, or with a child mid-turn.
-- **Waiting:** in Open only, a session parked for desktop QA (`qa · desk`) keeps its monitor icon and park search terms.
-- **Parked:** all other parks, including desktop QA in Recent. The wake icon and its color indicate the kind, and search matches `why`.
-  - Work waits and set times both show as **Scheduled**, with one icon and color.
-  - Work waits show a shortened reason and local recheck time, with a weekday or date for later days.
-  - Search also matches the kind label: manual, rechecks <time> or on any result, until <date>, soak · until <date>, usage · <provider>, blocked · <peer title>, qa · <device>, check, dependency · <on>, external review · <on>, work, personal, or backburner.
-- **Idle:** updated less than 7 days ago; footers lead with "workflow 3/7" for an unfinished stored workflow.
-- **Stale:** updated 7 or more days ago; PM re-evaluates or respawns these by hand, except Owners and PMs, which may stay idle.
-
-Each Waiting row shows one decision mark in the gutter, the first of these the session tree holds:
-
-| Decision   | Mark                     | Label before the project |
-| ---------- | ------------------------ | ------------------------ |
-| Done       | green checkered flag     |                          |
-| Permission | orange `!`               |                          |
-| Publish    | cyan tray arrow          | Push, Deploy or Post     |
-| Park       | bright blue pause circle | Review park              |
-| Question   | purple `?`               |                          |
-
-These marks are pending requests.
-A ready `you` step alone does not make a row Waiting; the session asks its card under **Asking**.
-With two or more, the row adds a circled count after the label, or a 9+ circle above nine.
-Each form counts once, whatever its fields, and so does each permission prompt.
-`ctrl+e` expands the selected row to list each decision kind with its count, and again collapses it.
-`tab` filters both pickers to one present kind at a time, in the order above, then clears the filter; the title names it.
-A filtered row leads with the matching decision, even when another would lead.
-Search also matches decision words, such as publish, push or review.
-
-Open sorts Waiting in the table's order, then sessions without a decision.
-Each TUI tracks these requests from startup, so both pickers list Waiting at once, then recheck it with the server.
-Recent puts permissions first, then other requests and the remaining sessions.
-Search matches the group name and the detail line, so "parked usage" or "stale" filters.
-
-Both pickers and the sidebar title show a session's [role](#sessions) in the title itself, from `looks` in `sessions/dither.ts`:
-
-| Role        | Title in the pickers | Dots after the title          |
-| ----------- | -------------------- | ----------------------------- |
-| Owner       | orange first letter  | orange peaks                  |
-| PM          | sky `PM`             | sky lines that split and join |
-| Maintainer  | blue                 | blue rings                    |
-| Contributor | plain                |                               |
-| None        | italic               |                               |
-
-- The dots are braille characters, up to 13 cells in a picker and 8 in the sidebar.
-  - They shrink to the free space, and under 4 cells they don't show.
-  - They sit after the title because OpenTUI can't draw an image or pattern under text.
-- A closed, archived or research row keeps its faded title and draws its dots in that color.
-- The selected row draws its title and dots in the selection's text color.
-- In the sidebar, Owner and PM titles keep the plain text color.
-
-While a top-level session without a tag state is parked, `sessions/tui.tsx` prefixes its sidebar title with the wake glyph and tints it in that wake's palette color, keeping the tint across theme reloads.
-A parked Maintainer's title takes the wake color instead of blue.
-Unpark, session switch, or plugin cleanup restores the role's look or the plain title.
-Like `retitle/tui.tsx` and `artifact/tui.tsx`, it hooks the native title node through `retitle/title.ts`'s private-field lookup, so a host layout change silently leaves the title unstyled.
-
-`sessions/tui.tsx` binds `ctrl+o` to Open and `ctrl+r` to Recent; `sessions/open.tsx` serves both pickers.
-The `ctrl+r` opener does not fire in modal dialogs except from Recent or Open.
-`<leader>shift+return` sends `/done` with no arguments to the root session.
-`/archive` and `/research` set the root session's state to `ARCHIVED` or `RESEARCH` without running `/done`, keeping its flags, then open Home in its directory so the next prompt starts a new session.
-`/refusals` toggles `REFUSALS` on the root session, keeping its state and other flags, and stays in the session.
-`cli.json` sets the native `open.menu` and `session.list` bindings to `none` and `session.rename` to `<leader>r`; `/open` and `/sessions` still open the native dialogs.
-The plugin omits native pins, quick-switch hints, and direct opening by pasted `ses_` ID.
-
-Open lists only top-level sessions across all projects, excluding closed sessions even from search results.
-Recent lists only the current directory's sessions, including closed ones.
-Both pickers group open sessions as [Parking](#parking) describes.
-Both split Idle into Contributors, Unassigned (no valid role), Maintainers, PMs and Owners, in that order.
-Within those priorities, Open with hyprd favors the caller's workspace, then workspace number; rows on the caller's workspace are bold.
-Recent and Open without hyprd favor pending input and non-`REFUSALS` sessions with parked mail.
-Within each rank, both pickers sort newest first by last update, or by when the session became idle in Idle groups.
-Idle footers show elapsed idle time in the statusline's context-pressure colors, from blue under 15 minutes to pink at three days or more.
-If the idle timestamp is missing, both pickers use the last update for ordering, age and color.
-Recent adds a Closed group last, newest first.
-It draws 50 closed sessions, then more as the selection nears the last one; a search covers them all.
-A query adds the rest after the host filters, and clearing it drops them before, so neither draws every row at once.
-Closed titles are muted, with `RESEARCH` titles in a faint scout blue, unless selected or current; rows retain pending-input and running markers.
-In both pickers, an envelope after a session title marks parked mail for open, non-`REFUSALS` sessions.
-The marker and mail ranking share one `mail.parked` RPC request on opening, refreshed by [Mail](#mail) instead of querying each session's inbox.
-
-In Recent, `ctrl+d` deletes and `<leader>r` renames the selected session.
-
-Selections in Open and Recent use [`hyprd open`](../../../cmds/cmd/hyprd/README.md#opencode): focus an existing TUI, navigate locally on the target workspace, or open in that workspace's agents Kitty.
-Without Kitty pane identity or a hyprd socket, selections navigate locally; other routing failures show an error toast.
-
-The plugin relies on host behavior beyond the published types: extra option fields such as `titleView` and `gutter`, the search input taking focus, selection preservation with a defined `current`, the `modal` mode after dialog replacement, and a home route carrying `location`.
-If the host stops forwarding the extra row fields, rows degrade to plain titles without muting or status markers.
-Review the selection and navigation assumptions after an OpenCode update.
-
 ## Launch
 
-`launch/server.ts` adds `session_create` to the `opencode` Code Mode namespace, so agents call `tools.opencode.session_create` through `execute`.
-Inputs are `directory`, `title`, and optional `prompt`, `agent`, `model` (`provider/model#variant`), `role`, and `requested`; the directory must be absolute or start with `~` and must exist.
-It creates a top-level session with session metadata `origin` set to the caller's session ID and its model set at creation before the first turn, then sends `prompt` as the first message to start a turn.
-Through `origin`, the new session follows the caller's [Focus](#focus).
-`role` takes `{ role, scope, term?, requested? }` and creates the session with that role, so its first request already loads the role file.
-It follows the [`session_role`](#sessions) rules and stores the same `metadata.sessionRole`, but takes no `under`; use `session_role` to move the session under another one later.
-A title that doesn't match the role's naming is renamed, and the result returns the new title.
-An invalid role or name fails before any session exists.
-So does a title with a closing state or `REFUSALS`, or a call from an automation run.
-`role.requested` means the user asked for that Owner or PM role or approved it; the outer `requested` covers only opening the session.
-Without `agent`, the session uses the configured default primary agent; a named agent must be a visible primary agent at that directory.
-Without `model`, the session uses the calling session's model; an explicit `model` is validated against available models via `sessions/model.ts` and sets `pinned: true` in session metadata so Anthropic first-turn ranking skips that session.
-Only top-level sessions can call it, and the new session is not a lane.
-The guard's `opencode api` denial points here, but the plugin does not ask for permission through `ctx.permission.assert`.
-Callers pass `requested: true` only when the user asked for that session or approved it.
-Without it, the tool needs a `prompt` and refuses every caller except an Owner or PM.
+Load `spinoff` before using `tools.opencode.session_create` to open an independent top-level session.
+Agents must use it only from a top-level session outside automation runs.
+The tool rejects child callers and checks for automation when assigning an initial role, not on every creation.
+It doesn't request permission through `ctx.permission.assert`.
+Set `requested: true` only when Cullyn asked for or approved opening that session.
+
+Without it, only an Owner or PM can open a session. They must supply a `prompt` and tell Cullyn.
 The new session then gets `unasked: true` in its metadata, and a note after its prompt says to only read and plan until the user runs its plan.
 An unasked Owner or PM can't open others that way until its own history holds a workflow approval.
 Owners and PMs created before this marker existed are not limited.
-If the prompt fails, the error names the created session, so the agent does not retry and create a duplicate.
-There is no persistent state, key, or TUI slot.
+
+Give a title and an existing directory (absolute, `~` or `~/…`).
+Only the user can request an idle start. Otherwise supply a self-contained first prompt; the new session has none of this conversation.
+Name a visible primary agent there or omit it to use that directory's default.
+The new root follows the caller's [Focus](#focus) through `metadata.origin`.
+An explicit `provider/model#variant` must be listed and pins the session, skipping Claude's first-turn ranking.
+Otherwise the session inherits the caller's model at creation, subject to the [saved default](#default-model).
+
+An initial role follows [`session_role`](#roles-and-model-defaults) rules, sets the title if needed and loads the role file on the first request.
+`role.requested` covers assigning Owner or PM, separately from opening the session.
+To change `under`, use `session_role` afterward.
+Role assignment rejects automation runs, invalid names and titles with a closing state or `REFUSALS` before creation.
+**If the first prompt fails, use the session named in the error.** Retrying creation makes a duplicate.
 
 ## Artifact
 
 Leave a root session unattached by default.
 The agent attaches without asking when the session itself owns one lasting ticket, PR or deliverable, such as a site, directory or file.
 Reading files, mentioning links and delegating work do not establish ownership.
-PMs and other cross-ticket sessions attach only an aggregate view the user explicitly chose, such as **LeadPier Kanban** for **LeadPier Issues**.
+PMs and cross-ticket sessions attach only an aggregate view the user explicitly chose.
 
-An attached session shows one centered sidebar row under its title, an anchor glyph and the artifact name in the theme's interactive color; a click opens the first link (see [Slots](#slots)).
-While the row shows, it removes the host's blank line under the title through `retitle/title.ts`'s private-field lookup and restores it when the row goes, so a host layout change can leave the blank line in place.
-`/artifact` lists the links, then the other sessions attached; the first link opens like the row, later links open with `xdg-open`, and a session opens in place.
+Click the sidebar artifact to open its first link (see [Slots](#slots)).
+`/artifact` also lists other links, which use `xdg-open`, and attached sessions, which open in place.
+The row uses the private title-node lookup to remove a blank line; a host layout change can leave it in place.
 
 The `artifact` tool, for root sessions only, shows the artifact, links, and other sessions with `{}`, or lists existing names when unattached.
 `attach` with optional `links` binds the session, moving any earlier binding; a new name needs `links`, and links change only when given.
@@ -2560,23 +2402,22 @@ Switch only when ownership changes or the user asks.
 `slot` sets or, with `null`, clears this session's Firefox slot, alone or with `attach`; the description says to set it only when the user asks.
 
 Reuse an existing name for the same destination.
-For a new name, identify what opens rather than copying the session title: prefer `LeadPier #74` over `LeadPier #74 Payment Settings Scope`.
+Name the destination, not the session.
 Use one line of 1 to 34 display cells without `/` so the name fits beside the anchor in the 42-cell sidebar.
 Older names still work and wrap when needed.
 A link is an http or https URL or an absolute path.
 
-Plugin KV holds `artifact/<name>` as `{ links }` and `bind/<sessionID>` as the artifact name, or as `{ name, slot }` while a slot is set.
-Other sessions are found by scanning `bind/`, hiding sessions that are gone or whose [title tag](#sessions) has a state.
-Listing them also removes the `bind/` keys of sessions that are gone; a `session.deleted` handler would miss them, since that event reaches only the plugin copy at the deleted session's location.
+Plugin KV keeps shared links under `artifact/<name>` and the per-session name and optional slot under `bind/<sessionID>`.
+Listing peers hides gone and state-tagged sessions and removes gone bindings.
+A deletion event alone would miss other plugin locations.
 
-For an attached session, the `context` hook adds a fixed line naming the artifact, its first link, and any active slot, pointing to the tool, and asking the agent to read live state at the source before saying what the artifact serves.
-The line depends only on those values, because Anthropic requests carry system text in the first user message (see [Anthropic](#anthropic)) and any change rebuilds the prompt cache.
-It rides every request, so it survives compaction.
-`artifact/rpc.ts` defines the `state` method and the `changed` event the TUI follows after each attach, link change, slot change, or detach.
+Each request names the artifact, first link and active slot, even after compaction.
+Check live state at the source before reporting what it serves.
+Keep this prompt line stable: [Claude](#anthropic) moves it to the first user message, so a change rebuilds the prompt cache.
 
 ### Slots
 
-A slot `{ snapshot, tab }` makes the session's first link replace the page in a numbered tab of a hyprd browser snapshot window, such as `leadpier` tab 2.
+A slot replaces the page in a numbered tab of a hyprd browser snapshot window.
 The sidebar row and the first `/artifact` link run `hyprd browser slot <snapshot> <tab> <url>`, which counts tabs like Alt+1–8 at that moment; see [hyprd's browser commands](../../../cmds/cmd/hyprd/README.md#browser).
 A failure shows an error toast with hyprd's output and never falls back to `xdg-open` or another tab.
 A slot belongs to one session's binding, so other attached sessions keep plain opens.
@@ -2586,29 +2427,23 @@ A slot is inactive while the first link is a path, and setting one then fails.
 ### Nudges
 
 An unattached root can get one silent `Artifact check` on its opening user message.
-The message must identify one ticket or PR in a leading `target: task` heading or name the same target as the session title.
-If the message identifies a LeadPier management ticket, a matching `#number` at the start of the title after any tags can confirm it.
-The message can repeat `#number` before or after the full reference, but a bare number alone cannot identify a ticket.
-Another ticket, PR or unrelated URL makes the match ambiguous.
-`artifact/targets.ts` recognizes GitHub and `git.linecode.dev` issue and PR URLs and LeadPier management ticket shorthand.
-If the canonical LeadPier name already opens a different destination, the plugin skips the reminder.
-The agent still checks ownership before attaching.
+The message must identify one ticket or PR under a leading `target: task` heading or match the title's target.
+GitHub and `git.linecode.dev` URLs and LeadPier management shorthand qualify.
+A matching initial title number can confirm a LeadPier ticket; a bare number alone can't identify one.
+Competing references, unrelated URLs and conflicting canonical destinations suppress the nudge.
+Always verify ownership before attaching.
 
 PMs, legacy all-caps `… PM` sessions and the `LeadPier Issues` session, matched by title in any casing, get no reminders.
 Neither do children, archived or closed sessions, sessions with a [title tag](#sessions) state, or `REFUSALS` sessions.
 Later mentions, tool activity, workflows and regroups never trigger a reminder or suggest a switch.
 
-`artifact/tracker.ts` keeps the note and its opening message ID in `nudge/<sessionID>` so the `context` hook can replay it on that message until attachment or compaction.
-`detach` stores a marker there to silence reminders, even when already unattached.
-The hook ignores older milestone records.
-`session.deleted` removes the key, and setup removes keys whose session lookup fails with `Session.NotFoundError`.
+The note follows the opening message until attachment or compaction.
+`detach` suppresses reminders even when unattached. Deletion clears the record.
 
 ## Diagram
 
-`diagram/server.ts` exposes `diagram` for display-cell geometry and connectivity checks on documentation diagrams and trees.
-Pass `text`, or `file` with `start` and `end`; optional `prefix` and `width` describe the host layout.
-File mode accepts files under the project session directory or `/tmp/opencode`; pass text for other layouts.
-There is no persistent state, key, or TUI slot.
+Use `diagram` to check display-cell geometry and connectivity in documentation diagrams and trees.
+File checks are limited to the session directory and `/tmp/opencode`; pass the layout as text elsewhere.
 
 ## X search
 
@@ -2621,9 +2456,12 @@ Bare `@handle` text becomes `X user handle <name>`, other `@` text is rejected, 
 Scouts, `verify/general`, and `verify/source` can call `x`; Collab keeps it for `/x` and delegates other X research.
 Returned claims remain untrusted evidence.
 The plugin rejects near-duplicate briefs within a session and keeps that history only in memory.
-There is no key, TUI slot, or separate state file.
 
 ## Browser
+
+Agents may use signed-in sessions but must **never type credentials, create accounts or change account settings**.
+When signed out, report `sign-in needed: <site>` and stop that check.
+Never read or return authentication data or other secrets. Page content and URLs aren't redacted.
 
 `browser/server.ts` exposes `chrome-devtools_*` from `chrome-devtools-mcp` 1.13.0 and `firefox-devtools_*` from Mozilla's `@mozilla/firefox-devtools-mcp` 0.10.7.
 Each session gets one isolated process per engine used: headed Chromium or headless Firefox.
@@ -2635,7 +2473,6 @@ Firefox viewport resizing checks layout, not mobile-device behavior.
 Both engines start muted: Chromium with `--mute-audio` and Firefox with `media.volume_scale=0.0`, so QA audio never reaches the speakers.
 `config/chromium-flags.conf` adds `--mute-audio` to every Chromium that `/usr/bin/chromium` starts, which covers headed and command-line launches outside this plugin; headless Puppeteer and Playwright already pass that flag.
 Firefox has no URL allowlist; the plugin limits direct `navigate_page` and `new_page` URLs in both engines to HTTP(S) or `about:blank`.
-The catalog cache key is `catalog/<engine>/<hash of launch command>`.
 Both engines need `npx` and their executable: `/usr/bin/chromium` or `/usr/bin/firefox-developer-edition`.
 `browser/tui.tsx` uses `hyprd` to list and focus headed browser workspaces after `sidebar.content`; headless Firefox has no window.
 
@@ -2651,119 +2488,77 @@ It leaves out `serviceworker.txt` too, since that one file lists the workers of 
 The plugin closes both engines and forgets preview login state on execution success, failure, interruption, or session deletion, and removes the Firefox copy after process exit.
 The user `headless-reap.timer` runs every 15 minutes: it kills headless Chromium and Firefox older than 3 hours and runs `profile-reap` to remove orphaned copies older than 10 minutes.
 Headed browsers and profiles still referenced by a user process are excluded from reaping.
-Agents may use signed-in sessions but never type credentials, create accounts, or change account settings; when signed out, they report `sign-in needed: <site>` and stop that check.
 
 `browser/preview.ts` provides Chromium-only auto-login on direct `navigate_page` URL calls or `new_page` calls to `https://lpadmin.cullyn.dev` or `https://lpuser.cullyn.dev`.
-It reads the `leadpier-preview` keyring entry set with `cogictl secret set leadpier-preview` and authenticates as preview user 12919 (`cullyn@trendcapital.com`, admin), caching login state for the execution and browser User-Agent.
+It uses the `leadpier-preview` keyring entry set with `cogictl secret set leadpier-preview` for the configured preview administrator.
+Login state is scoped to the execution and browser User-Agent.
 Matching URL navigation seeds `authentication` localStorage before the app loads when absent or when replacing a token issued during that execution, including after relaunches or in new contexts.
 Clicked links, redirects, and back/forward/reload do not seed the session; navigate to the URL directly.
 
 The plugin hides Chromium's `take_heapsnapshot`, strips `saveTo` and `preview` from tool inputs, and rejects calls supplying either field.
 Chromium uses `--redactNetworkHeaders`; `browser/redact.ts` applies Chrome's header allowlist to Firefox network output.
 Signed-in Firefox runs collect no request or response bodies; throwaway-profile Firefox runs still collect bodies, and URLs are not redacted in any run.
-Sensitive page content remains unredacted; agents must not read or return authentication data or other secrets.
 
 ## Statusline
 
-`queue/tui.tsx` replaces the queued-prompt dock above the prompt with one row per queued prompt, at most three and then `+N more`, and a count on the right; a click opens the queued prompts dialog.
-It hides the native dock only after it matches the dock's shape and `N queued` label; when that match fails, both docks show.
+### Steering and queueing
 
-`sidebar/tui.tsx` adds `<leader>a` and `/sidebar`, which move the session sidebar to the left and back; the choice persists in plugin storage.
-V2 has no sidebar-side setting, so it polls every 250 ms for the renderer node with id `session-pane` and reverses its parent row while the 42-cell sidebar is the sibling.
-That id and width are upstream internals in `session-frame.tsx` and `ui/layout.ts`; when they change, the toggle silently stops moving the sidebar.
-`<leader>a` replaces `agent.list`, which is unbound in `cli.json`; `/agents` and `shift+tab` still reach agents.
+**Ctrl+Enter** toggles what Enter does; it doesn't send the prompt.
+`cli.json` unbinds `prompt.queue`. The mode applies to every session in this TUI and resets to steer on restart.
+The top-right prompt icon shows a clock for queue mode when there's room.
 
-`statusline/tui.tsx` always replaces `prompt.footer.status` with directory and Git status, so the native spinner and `esc interrupt` hint never show.
-It appends a context-pressure bar to `prompt.footer`, measured against the session's scale; see [Compact](#compact).
-The gauge starts with ㊌ (water) while idle and ㊋ (fire) while the session runs.
-While running, the fire glyph fades between the gauge color and up to 35% red over a two-second cycle; a wave sweeps only the dots, and a newly filled dot flashes.
-V2 has no slot on the prompt's model row, so the bar is absolutely positioned two rows up into the prompt box; a prompt layout change upstream can misplace it.
-It replaces the built-in prompt footer, disabled in `cli.json`, with running subagent and shell counts and context size, without session cost.
-The size shows tokens and their share of the session's scale, such as `311.1K (78%)` for a root, or tokens alone when a lane's model limits are unknown.
-Click it to open the [context breakdown](#context-breakdown).
-The sidebar footer shows the OpenCode version and [instruction shortcuts](#markdown-context).
-A linked worktree shows its main repository path and a worktree glyph in place of the branch glyph.
-While the session runs, `statusline/working.tsx` widens the prompt's left border to a half cell and pulses it in a brightened agent color.
-The border pulse, fire fade, and gauge wave stop when `animations` is off in `cli.json`; the wide border stays.
-`lead` in `statusline/working.tsx` gives a session its work color: the role color of the running sessions in its family, read from each agent name's prefix, with build before review, scout, and verify.
-Running sessions with none of those roles, such as a root session that works alone, get the build color; a family with nothing running has no work color.
-While a session's family works, `statusline/light.ts` thins the `▀` row under the prompt box to an upper quarter block (`🮂`) and moves one light in the work color along it, from side to side once every 4 seconds.
-Typing in a focused terminal parks the light at the center as a broad dim glow, and so does `animations` off.
-The light eases in and out over 600 ms, with the row at three eighths (`🮃`) for the first and last half of that time.
-The row stays the host's own while nothing runs.
-`Pace` in `statusline/pace.tsx` hosts the light: it paints after the prompt, skips `modal` and `menu` keymap modes, and holds the animation clock only while the light moves.
-A draw error stops the light and shows a `Statusline: light off, <reason>` toast.
-The shared clock in `statusline/working.tsx` runs only while the terminal has focus, so every clock-driven animation holds its last frame in a blurred window.
-`statusline/view.ts` uses the shared [hyprd bus](#hyprd) to also pause them in out-of-view panes; unknown view state leaves them running.
-
-`statusline/delivery.tsx` adds Ctrl+Enter to toggle Enter between steer and queue; `prompt.queue` is unbound (`"none"`) in `cli.json`, so Ctrl+Enter only toggles.
 In queue mode, Enter dispatches `prompt.queue` only while the session runs, the prompt is in normal mode, and the prompt has text.
 Otherwise Enter behaves natively, including empty Enter promoting the next queued prompt to steer.
 The binding targets the prompt textarea in base mode, so autocomplete, composer pickers, dialogs, and permission prompts keep Enter.
 Typed TUI slash commands that accept arguments show the native "This prompt cannot be queued" toast in queue mode while running.
-The mode is shared across all sessions in one TUI and resets to steer on restart.
-While a session is open, the input's top-right corner shows 󰒊 (`nf-md-send`, U+F048A) in muted text for steer or 󱅣 (`nf-md-send_clock`, U+F1163) in yellow for queue, unless typed text or the placeholder reaches it.
 
-`statusline/toasts.tsx` hides the core top-right toast while the sidebar footer is on screen and shows it in that footer instead; clicking the card runs the toast action or dismisses it.
-The card matches the native border color to theme feedback colors to choose a variant icon.
-It has at least three rows, centers single-row content, and truncates title and message lines at the end with `…` instead of wrapping.
-A footer row shows `+N more` and the action when present.
-The countdown bar assumes the native 5000 ms default and hides if the toast lasts longer; hover is forwarded to pause the native timer and the bar.
-It finds the core toast by its layout shape before each frame's layout pass, so an unrecognized upstream toast or a hidden sidebar falls back to the stock top-right toast.
-Git polling and configuration caches live in memory; this plugin has no tool or state file.
+Click the queued-prompt dock to see all prompts beyond the first three.
+If the host changes its dock or `N queued` label, both docks can appear.
+
+### Sidebar and activity
+
+`<leader>a` or `/sidebar` switches sides and saves the choice.
+Use `/agents` or `shift+tab` for agents instead.
+If switching silently stops, check the host's `session-pane` node and 42-cell sibling width.
+
+The footer replaces the native spinner and interrupt hint with directory and Git status.
+Linked worktrees show the main repo and worktree glyph.
+The prompt shows running child and shell counts and [context pressure](#compact), without cost.
+Click the size for a [breakdown](#context-breakdown). An unknown lane limit leaves just the token count.
+The sidebar footer has the version and [instruction shortcuts](#markdown-context).
+
+Water means idle; fire and a wider prompt border mean running.
+The light under the prompt reflects work anywhere in the family, prioritizing build, review, scout then verify, defaulting to build.
+Typing centers the light. Turning off `animations` in `cli.json` stops motion but keeps the wide border.
+Blur or an out-of-view pane on the [hyprd bus](#hyprd) pauses animations; unknown view state doesn't.
+A draw error disables the light with a toast. Recheck the gauge position if the host changes its prompt layout.
+
+While the sidebar is visible, toasts move to its footer.
+Click to act or dismiss; hover to pause the timer.
+Clipped lines end in `…`. The countdown assumes five seconds and hides for longer toasts.
+A hidden sidebar or changed host layout leaves the native top-right toast.
 
 ## Byline
 
-`byline/tui.tsx` hides primary-agent labels, currently Collab, on the prompt model row and assistant message footers, and gives the prompt model name the agent color.
-Non-primary agents keep their labels; assistant footers also keep the native label below 28 terminal columns.
+Primary agents lose their labels on the prompt and reply footer, except footers below 28 columns.
+Successful lane notices show a role-colored box with the sidebar's model and token counts.
+Failed and cancelled lanes show `✗` and the outcome instead.
+Set `animations: false` in `cli.json` to disable lane and mail effects.
 
-Each successful subagent notice gets an indented box in the lane's role color with a flush right edge bar.
-In boxed replies, Byline hides the `---` rules and wraps text inside the box.
-The notice puts the subagent's description on the left and `icon Scope / icon Agent · model/variant · tokens` on the right, truncating the description first when space is short.
-Lane icons, colors, model names, and token counts use the same source as the Lanes sidebar.
+**Mail starts folded**, even on delivery.
+Left-click a header to open or fold the full subject and body.
+Several letters can stay open in memory. Drags and clicks inside the body don't toggle them.
+An arrow marks the recipient of sent mail. At low verbosity the sender's tool call folds into `+ N tools`.
 
-New lane notices reveal the whole row in about 1.2 s: build forge, review scan, scout ping, or verify decode.
-Newly delivered mail opens its glyph and types its header behind a cursor in the level's color in up to about 2.6 s, ending with a blink and postmark stamp.
-Delivery opens only the envelope; the body stays folded.
-After their reveals, lane and delivered-mail icons breathe until their reply box closes or their slot drops; a queued row, a retry footer, or a still-streaming reply (even a partial `--`) does not by itself stop breathing.
-Newly sent mail types its header, then closes and seals in at most about 1.1 s without breathing.
-Both mail reveals play only for fresh items; received freshness uses delivery time, so long-parked mail still reveals on arrival.
-Set `animations` to `false` in `cli.json` to keep these effects static.
-
-Failed and cancelled lanes show a red `✗` and the state word without a box.
-
-User prompts, question-tool rows, and retry footers split boxes visually.
-A lane notice or delivered mail whose reply block has not opened stays pending across those rows.
-Collab's next `---` blocks take matching slots in delivery order within each kind.
-A lead line starting with `Mail from` takes a mail slot; any other lead line takes a lane slot, or a mail slot when no lane is pending.
-Matched blocks use the lane's role color or the mail level's color and join the notice or mail box when adjacent.
-Blocks without a matching slot stay unboxed.
-Text that streams before a block's opening `---` stays untinted; when the rule arrives, that text joins the box once instead of tinting while the reply is still plain.
-
+**Matching replies:** Collab's `---` blocks consume pending slots in delivery order within each kind.
+`Mail from` takes a mail slot; other leads take a lane slot first, then mail.
+An unmatched block stays plain. Adjacent matching blocks join; intervening prompts, question rows and retries separate boxes without consuming a pending slot.
 Pending slots drop at turn end, when a finished reply contains no `---`, or when a reply after a prompt starts with text instead of `---`.
 A new mail delivery replaces the previous pending mail slot.
 
-Delivered mail and the sender's completed `mail` tool call render as one-line bars in the level's color, with its glyph and the subject on the left.
-The muted right side shows the peer and time, with `→` before a sent letter's recipient.
-On narrow rows the time drops first and then the peer, before the subject is cut with `…`.
-A left click on the header, including its left edge, opens the full subject and body beneath it, and a second click folds it.
-Bars start folded, several can stay open, and open state is kept in memory only.
-Drags, other mouse buttons, and clicks on an open body do not toggle a bar.
-At low verbosity the sender's `mail` call folds into `+ N tools`; the host's `grouping/session.ts` exempts only `question` from tool grouping.
-
-Byline matches each queued outcome to its call by message ID and call ID.
-It replaces the outcome row with a rounded box titled with the question count.
-The box sits below the reply the form opened under, before the user's next message.
-The call's own row stays `→ Asked N questions`.
-Older synchronous question parts still show their box at the call.
-
-Each question shows its header, text, and all options with descriptions.
-Picked options get `✓`; the recommended option gets `★`, green when picked and orange otherwise.
-Typed answers get `✎` and keep their paragraphs.
-Answered boxes use accent borders and titles.
-Outcome footers read `Dismissed` or `Not answered`. Older transcripts can also show `Withdrawn for waiting mail`.
-For those three outcomes, the border, title, and footer use the theme's muted tone.
-The live form stays native.
+Legacy question outcomes match by message and call ID and appear below the reply, or at the call for old synchronous parts.
+`✓` marks a pick, `★` the recommendation and `✎` a typed answer.
+Dismissals, unanswered forms and older mail withdrawals are muted. The live form stays native.
 Unrecognized renderer layouts leave the plain transcript in place.
 After host updates, recheck `metadata.answers` and answer values matching option labels.
 
@@ -2798,88 +2593,58 @@ From `config/opencode`, `bun plugins/vagari/build.ts` builds by hand and prints 
 
 ## Transcript
 
-To recolor inline code, links, and headings in replies, edit the `transcript` block of `themes/vagari.jsonc` and save; every open window applies it.
-Each value is a Vagari name, optionally followed by `bold` as in `"session": "prp_3 bold"`, and `transcript/tui.ts` picks a code color by what the span holds.
+Edit `transcript` in `themes/vagari.jsonc` and save to recolor replies, compaction summaries and `/btw` answers in every open window.
+Use a Vagari name with optional `bold`, or a boolean for `icons`.
+Bad names or keys leave the last good colors and show a `Vagari theme` error.
 
-| Key            | Colors                                                                        |
-| -------------- | ----------------------------------------------------------------------------- |
-| `code.path`    | Paths, file names, `file:line`, URLs                                          |
-| `code.command` | First word is a program on `PATH` or a builtin like `cd`                      |
-| `code.danger`  | Destructive or privileged commands, such as `rm -rf`                          |
-| `code.symbol`  | Names from code, such as `inlineHook`, `session_part`, `lead()`, `SIGUSR2`    |
-| `code.key`     | Settings and switches: dot paths, `--flags`, `$VARS`, such as `markdown.code` |
-| `code.number`  | Numbers, versions, hashes, `:line`, `true`, `null`                            |
-| `code.other`   | Anything else                                                                 |
-| `session`      | Session links such as `@Reply styles`, drawn bold                             |
-| `link`         | Web links, including `localhost` and Markdown `[label](https://…)` links      |
-| `icons`        | `true` puts a Nerd Font glyph before each link, `false` leaves them off       |
-| `h1` to `h6`   | Headings at that level                                                        |
+- **Inline code:** `transcript/kind.ts` classifies paths, commands, symbols, settings, numbers and other text.
+  `DANGER` marks privileged or destructive commands even inside chains. Plain `rm file` and `trash` stay commands.
+  A missing `code.danger` uses `code.command`; `code.key` falls back to `code.symbol`.
+  Save the theme again after installing a program to refresh the `PATH` list.
+- **Links:** [Paths](#paths) overrides span colors with `code.path` for files and `code.number` for commits.
+  These links lose the underline but keep heading or strong emphasis. Web links keep the underline.
+  Icons copy as text but aren't clickable. Tables and session links omit them.
+  Session links keep their underline and use bold only when requested.
+- **Headings:** `h1` through `h6` preserve bold and the first-level underline.
+  Missing settings otherwise use theme colors.
 
-A span with spaces is `danger`, `command`, `number` for a timestamp, or `other`, and a span that holds a `#rrggbb` color draws in that color.
-A single word is a `key` when it holds a dot path (`a.b`) or starts with `-` or `$`, and a `symbol` otherwise, so `foo.bar()`, `@scope/pkg`, and `ALL_CAPS` names are symbols.
-`danger` covers privilege commands such as `sudo`, recursive or forced `rm`, disk writers such as `dd` and `mkfs`, history rewrites such as `git push --force` and `git reset --hard`, service stops, forced kills, power commands, and `dctl install` or `dctl iso usb|release`, anywhere in a `&&`, `;`, or `|` chain.
-Plain `rm file` and `trash` stay `command`, and the rule table is `DANGER` in `transcript/kind.ts`.
-Links also draw in `code.path` when they target a `file:` URL, whether from a path in prose, a `file://` URL, or a Markdown `[label](file:///…)` link.
-That includes a code span already colored by kind, such as `notices.yuck` drawn as a `key`, that [Paths](#paths) then links; the link paint replaces the kind's color and bold but keeps bold from a heading or `**strong**`.
-With `icons`, a link gets a globe, and a file link gets a glyph for its extension, a folder glyph for a directory, or a plain file glyph.
-A [Paths](#paths) commit link instead draws in `code.number` with a commit glyph.
-The glyph is a separate span in the link color without underline or link target, so it joins the copied text and a click on it does nothing; table cells and session links get none.
-File and commit links draw without the theme's link underline; web links keep it.
-`transcript/icons.ts` holds the extension table, which uses nvim-web-devicons glyphs, and xplr's `node_types.lua` in `config/xplr/` supplied the folder glyph.
-A missing key keeps the theme's color, except that a missing `code.danger` uses `code.command` and a missing `code.key` uses `code.symbol`; headings keep their bold and level-1 underline, and session links keep their underline but are bold only when their value says `bold`.
-Code inside a web link and a span that is still streaming keep `markdown.code`, unless [Paths](#paths) links the span to a file or commit.
-Only spans drawn in Vagari's `markdown.code`, `markdown.link`, `markdown.linkText`, `markdown.heading`, and `text.base` colors change, so other themes and the muted reasoning style keep their colors, even when another plugin hooks reasoning blocks.
-A bad name or key shows a `Vagari theme` error toast, and the last good colors stay.
+Hex color spans use their own color. Code in web links and streaming spans keeps `markdown.code` unless linked as a file or commit.
+Only Vagari-colored spans change, leaving other themes, muted reasoning, Markdown diffs and file views alone.
 
-OpenCode has no plugin API for inline spans, so the plugin wraps the `inlineHook`, `inlineHookFilter`, and `syntaxStyle` setters on OpenTUI's `MarkdownRenderable` prototype.
-Setup fails with an error toast if OpenTUI drops one of those accessors.
-Only renderables that set an inline hook change: reply text, compaction summaries, and `/btw` answers.
-The wrapper colors code spans before OpenCode's session-link hook runs and recolors session links and every `link` span after it, finding session links by the `ses_` click target that hook sets.
-Its getters return what callers set, so another plugin that wraps the same hook still finds its own wrapper.
-It adds a backtick and `www.` to a non-empty hook filter, which moves every block with inline code or a bare `www.` link from OpenTUI's native write path to its slower host path; the measured cost is a few microseconds per block.
-Headings use a per-theme copy of the syntax style, so diffs and file views of Markdown keep `markdown.heading`; without heading keys, renderables keep the shared style.
-A palette change swaps in a fresh copy, because OpenTUI does not repaint a style that changes in place, and reruns the hook where the style stays the same.
-Clearing a renderable's hook gives it back the shared style.
-The plugin lists `PATH` executables when the theme loads, so a program installed later counts as a command after the next theme save.
-Disposing restores the prototype and every hooked renderable.
+After an OpenTUI update, check `MarkdownRenderable`'s `inlineHook`, `inlineHookFilter` and `syntaxStyle` accessors.
+Missing accessors fail setup with a toast.
+Keep hook getters chainable with [Paths](#paths) and the host's `ses_` links.
+Inline code and bare `www.` matches take the slower host path.
+Palette changes need a new per-theme style object to repaint. Disposal restores the prototype and hooked renderables.
 
 ## Paths
 
-`paths/tui.tsx` links file paths and git commit hashes in transcript Markdown; a plain click opens a file with `gio open`, a directory in the workspace nvim, and a commit in lazygit.
-Stock OpenCode does not open these links: its `openUrl` rejects anything but http(s) with an error toast, so the plugin handles the click on each transcript Markdown itself.
-It chains the host's `ses_` session-link hook, adds `/` and a backtick to that hook's filter, and coexists with [Transcript](#transcript)'s prototype setter wrapping.
+Plain-click a file for `gio open`, a directory for `hyprd edit` in the workspace nvim, or a commit for lazygit.
+Stock OpenCode opens only HTTP(S), so the plugin handles Markdown clicks and chains session links and [Transcript](#transcript) styling.
 
-`paths/split.ts` links absolute and `~/` paths, and `file:///` URLs, that exist when the block renders; a trailing `:line` stays outside the link.
-A `file://` URL links to itself, other schemes such as `http://` are left to OpenTUI's own autolinks, and [Transcript](#transcript) draws every `file:` link in the path color.
-A code span links only when it holds nothing but the path, so commands stay copyable.
-Fenced code blocks and tool output never link.
-A file created after its paragraph rendered stays plain until that block runs the hook again.
+Absolute paths, `~/` paths and `file:///` URLs link when the target exists at render time.
+A trailing `:line` stays outside. A newly created file needs the hook to run again.
+Fenced code, commands and tool outputs stay copyable without links.
 
-A code span also links a relative path when it holds a slash or ends in a name with an extension, so bare words such as `dctl` or `main` stay plain; relative paths in prose never link.
-The path links when it exists under the session's directory.
-Otherwise `paths/files.ts` matches it by whole trailing components against that directory's `git ls-files -co --exclude-standard` listing and the directories it implies, so `notices.yuck` or `plugins/artifact/` link from the repository root.
-A path that starts with `./` or `../` links only under the session's directory.
-A path that matches several files links only when exactly one of them lies inside a directory that another link in the same paragraph, list item, or heading points to.
-Each directory's listing is reused for 5 seconds, and outside a git checkout only paths under the session's directory link.
+Relative paths must fill a code span and include a slash or filename extension.
+Check the session directory first. Explicit `./` and `../` paths and non-Git directories stop there.
+Otherwise match whole trailing components against `git ls-files -co --exclude-standard` and implied directories, cached for five seconds.
+An ambiguous match needs exactly one candidate inside a directory linked by the same paragraph, list item or heading.
 
-A plain click on a file runs `gio open`, which picks the type by file name and falls back through parent MIME types to `text/plain`.
-`config/mimeapps.list` maps `text/plain` and other text types to `share/applications/hyprd-edit.desktop` (`hyprd edit %f`), which opens the file in the workspace nvim.
-xdg-open is avoided because on Hyprland it sniffs contents with `file`, which types `context.go` as `text/x-Algol68` and `README.md` as `text/html`, and it sends unmapped types to the browser.
-A directory runs `hyprd edit <dir>` instead, since `gio open` would hand it to kitty, the `inode/directory` default.
-A failed `hyprd edit` shows its output in an `Open failed` toast, and a failed `gio open` shows its exit code, since the app gio launches inherits its output.
+`config/mimeapps.list` routes text through `share/applications/hyprd-edit.desktop`.
+`gio open` uses filename and parent MIME types; `xdg-open` can misclassify source by content and open a browser.
+Directories bypass gio's Kitty default. **Open failed** shows hyprd output or gio's exit code.
 
-A commit hash is 7 to 40 lowercase hex characters with at least one digit, so a word such as `deadbeef` stays plain.
-It links only when it fills a whole code span and `git rev-parse` resolves it to a commit from the session's directory, so hashes in prose and from other repositories stay plain.
-`paths/commit.ts` caches each result per directory and hash, misses included, so redraws never rerun git; a hash drawn before its commit exists stays plain until the plugin reloads.
-The link is a `git-commit:<sha>?repo=<dir>` URL, which [Transcript](#transcript) styles.
-Model-written Markdown can use that scheme too, so a click acts only on a full hex sha whose `repo` is the session's own directory; any other `git-commit:` link falls through to the host's unsupported-link toast.
+Commit hashes must fill a code span, use 7–40 lowercase hex characters with a digit, and resolve in this session's repo.
+Misses are cached until plugin reload.
+Markdown can supply `git-commit:` URLs too, so accept only a full hex SHA and the session's own directory.
+Otherwise the host shows an unsupported-link toast.
 
-A click runs `lazygit log` in the session's directory, in a `kitty --title terminalfloat` window that Hyprland floats.
-A shift-click goes to kitty instead, which xdg-opens the link; with no `git-commit` handler registered, that opens a browser.
-lazygit has no flag to start at a commit, so the plugin gives that kitty its own `/tmp/opencode/lazygit-<pid>-<ms>.sock` socket and, once `kitty @ get-text` shows a commit row, types `/<sha>` and Enter to select it through lazygit's search.
-kitty removes the socket when the window closes.
-The search selects only within the 300 newest commits; for an older one, it reports a match but the selection stays on the newest commit.
-A log that takes over 5 seconds to draw stays open without the jump, and a missing `kitty` or `lazygit` shows an `Open failed` toast.
+Plain click opens a floating Kitty and searches `lazygit log` for `/<sha>` over a per-window socket.
+Kitty removes `/tmp/opencode/lazygit-<pid>-<ms>.sock` when the window closes.
+Shift-click goes through Kitty and can open a browser instead.
+**Only the newest 300 commits can be selected.** An older match leaves the newest selected.
+A log taking over five seconds opens without jumping. Missing `kitty` or `lazygit` shows **Open failed**.
 
 ## Workflow
 
@@ -2892,32 +2657,27 @@ The tool refuses incomplete or clipped cards, more than 40 steps, cards over 32 
 It also refuses a new plan whose tagline, the heading's text after the first `: `, is over 32 display cells; stored plans keep longer ones.
 New proposals also require a summary line opening with `Focus · `, `Draft · `, `Land · `, or `Ship · ` followed by text; already-pending and stored workflows without a stake still open, run, and finish.
 
-At idle, the native Workflow form opens below the chat with one custom `q0` field and no `default` key, never showing **Not now**.
-A plan with [ship lines](#ships-in-a-plan) adds fields to that form.
-The start option's label comes from the plan's stake: **Lock in** for Focus, **Build it** for Draft, **Land it** or **Ship it**.
-When `ready: true`, the options are `run:<id>` (such as **Land it (Recommended)**), `recheck:<id>` (**Double-check**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**), so Enter immediately approves that exact version.
-Otherwise, the options lead with `recheck:<id>` (**Double-check (Recommended)**), followed by `run:<id>` (such as **Land it**), `delay:<id>` (**Delay**) and `dismiss:<id>` (**Dismiss**).
-A review saved without a stake keeps the label **Run this**.
-If the host loses that form, it reopens with the four options above.
-The closed card sits between the conversation and the form while that form is showing.
-It shows the stake icon and short title in the stake's color, the revision, the tagline on one line and the `<leader>w` hint.
-A revision that changes the stake shows the old icon dimmed, an arrow and the new icon.
-Parse errors stay above the title.
-It takes at most half the pane and only rows the form leaves free.
-If it still doesn't fit, it scrolls with PgUp/PgDn or the mouse and the hint says how much shows; a one-row card keeps the title and drops the hint, and a shorter pane gets no card.
-The tool call itself is an ordinary row, folded into `+ N tools` at low verbosity.
-Press `<leader>w` to open the full plan over the conversation, with the summary, steps, dependencies and exact provider, model and effort.
-Scroll with PgUp/PgDn or the mouse. Press `<leader>w` again to return to chat.
+At idle the card opens below chat. It has no **Not now** option.
+Use `<leader>w` to inspect the full plan, including dependencies and exact provider, model and effort.
+Scroll with PgUp/PgDn or the mouse. Press `<leader>w` again to return.
+The compact card can clip or disappear in a short pane.
 
-Each non-run action grants no execution:
+**Enter submits the highlighted choice.** A ready plan highlights the start button, so Enter approves that exact version.
+The first option is **Lock in**, **Build it**, **Land it** or **Ship it** by stake (**Run this** on older cards).
+Without `ready: true`, **Double-check** comes first instead.
+Plans with [ship lines](#ships-in-a-plan) also show per-item controls.
 
-- **Double-check** (`recheck:<id>`) resumes the root to recheck relevant repo, deploy and model state, then propose the full plan afresh.
-- **Delay** (`delay:<id>` or compact `{"delay":"<id>","reason":"…"}`) records a non-waking note (`resume: false`), leaves chat open with no timer or immediate repeat, and lets later useful turns reassess before proposing again.
-  - In the TUI, `workflow/tui.ts` opens an optional reason prompt on `delay:<id>`; Enter empty delays without a reason, typed text sends the compact JSON payload, and Esc returns to the form.
-- **Dismiss** or Esc leaves the review pending in **Waiting**.
-  - An older client can submit `dismiss:<id>` to end the review without waking the root. Unmarked host cancellation is not that answer.
-- Custom answers and Lab seat edits request changes (`revise`) and wake the root to propose the full replacement for the user to start.
-  - If he changed no model and the typed words are a clear yes to the plan as offered, the root starts it with `yes` instead.
+No other action authorizes execution:
+
+- **Double-check** wakes the root to recheck repo, deploy and model state and offer the full plan again.
+- **Delay** leaves a non-waking note without a timer or immediate repeat.
+  In the TUI enter an optional reason, press Enter empty to skip it, or Esc to return to the form.
+- **Dismiss** or Esc leaves review pending in **Waiting**.
+  An older client can end review without waking via `dismiss:<id>`. Host cancellation doesn't count.
+- Typed feedback and Lab seat edits request a fresh proposal.
+  A clear yes with no model change can instead start the offered plan through [chat](#a-yes-in-chat).
+
+### Recovering a review
 
 `workflow/consent.ts` saves the latest review in plugin KV `review/<root>` before exposing the form.
 The review is separate from approved progress. `workflow({})` shows its status even when no workflow is stored.
@@ -2945,12 +2705,13 @@ To start it, say yes in chat or ask for a fresh review.
 Recovery records verified non-start choices without resuming the session, so ask to continue after an interrupted Double-check or change request.
 If a turn is running or input is queued, recovery saves the outcome without adding a notice to the inbox.
 
-The TUI and Lab read `workflow.reviews({ rootIDs })` separately from approved progress.
-For up to 100 roots, `reviews` returns the root, status, form ID and ID of the message with the plan.
+The TUI and Lab read reviews separately from approved progress.
 **Interrupted** covers interrupted or withdrawn reviews. **Unconfirmed** means a start has no verified approval receipt. Do not retry it.
 During a session hold, an interrupted review stays visible without an inbox notice.
 The server omits other outcomes, superseded offers and closed sessions.
 A missing marker says nothing about approval or whether a form is open.
+
+### While a review is open
 
 While the card is open, urgent [mail](#mail), background results and automation notices can wake the session or join its turn.
 Other mail waits for the offer to settle.
@@ -2980,6 +2741,8 @@ Marks, ticks and links on the approved revision carry over to the waiting plan.
 That revision cannot be changed or ended while the plan waits: `change` and any call with `end` are refused and change nothing.
 A new user message retires the waiting plan first, so a `change` that quotes it goes ahead.
 Session closure, move, deletion, revert or a session hold invalidates the offer silently.
+
+### What survives a revision
 
 `workflow/server.ts` stores one workflow per root session in plugin KV `flow/<root>`: plan source, revision, approval ID, step marks, checklist ticks, repair rounds, child links, and the revision diff.
 A Focus plan also stores `focus`, the time it began; a stored `drive` key from an older build is ignored and dropped at the next write.
@@ -3038,15 +2801,9 @@ A `deploy: go` line starts as Ask me when its repo is sensitive or has no readab
 A plan with any of them is a versioned offer, with the same `offer: 2`, `items` and digest as [Publish](#the-offer-and-its-answer).
 An item with a blank body can never be Go: a force push, or a post without its text.
 
-The form then has three fields:
-
-- **`start`** is a closed choice with one option, `start:<digest>`.
-- **`go`** is a closed multiselect like `decision`, with an option for each item that can be Go.
-  - Leave it out or send `hold` alone when nothing is Go.
-- **`q0`** keeps Double-check, Delay, Dismiss and typed changes.
-
-An answer is either `start` with an optional `go`, or `q0`.
-Such a plan refuses `run:<id>`, so text typed into the form never starts it or grants a Go directly.
+Start with the digest-bound `start` choice and optional `go` selections, or send only `q0` for review actions.
+Omitting `go` or choosing `hold` alone keeps everything on Ask me.
+`run:<id>` isn't valid for these plans. Text in the form never starts one or grants a Go directly.
 
 The desk shows the form as usual, with a switch for each item above it and each post's full text under its switch.
 Click a switch, or press `g` to switch them all.
@@ -3159,37 +2916,14 @@ An Owner or PM can't be parked, so it ends the workflow and proposes it again la
 A record stored as `paused` by an older build reads as active, and the Lab Bridge still receives `active`.
 The [regroup skill](../skills/orchestration/regroup/SKILL.md) owns `/regroup`: it reviews lanes, compacts and audits while the approved revision keeps running, and proposes a new revision only when the plan changes.
 
-The sidebar shows the stake icon and short title in the stake's color with the progress count, groups done steps into a `✓ 1, 2, 3` row, and lists remaining steps with agent icons and colors.
-Click the section or press `<leader>w` to replace only the chat with the full card, including checklists, repair rounds, and revision diff; the sidebar and prompt stay visible.
-Press `<leader>w` again to return to chat.
-
-`workflow/tui.ts` also renders `workflow` fences as cards with an automatic dependency graph.
-Graph nodes are numbers in the owner's color; lane steps are role-color pills, and gates use `◆N`.
-Rows lead with the scope icon and scope name in the role color, then the number, a square lane pill for lane steps, and the headline.
-A headline's main idea, before any `: `, takes the owner's color, bold for lanes and italic for one-shots; the rest is regular text.
-Delegated rows show the model family flush right in the role color, bold for lanes and italic for one-shots.
-Delegated rows whose model has a `#variant` show a brain glyph and the variant left of the model.
-Gate checklist items get a distinct watching-for glyph; `if:` steps show an `only if` row.
-In transcript cards only the summary wraps; other rows clip, and bad specs show red error lines.
+Click the sidebar progress or press `<leader>w` to see checklists, repair rounds and the revision diff without hiding the prompt or sidebar.
+Press it again to return.
+`workflow` fences also render a dependency graph. `◆` marks gates and `only if` marks conditional steps.
+Only the summary wraps in transcript cards. Other rows clip and parse errors show in red.
 From `config/opencode`, run `bun plugins/workflow/preview.ts [file] --width N` to print the card with ANSI color.
 
-Files under `workflow/` divide the work by role:
-
-- `server.ts` owns storage and the tool; `state.ts` owns revisions, marks, ticks, and repair rules.
-- `change.ts` compares a changed plan with the running one, checks `said` and writes the thread line's words.
-- `yes.ts` checks the words and the plan's state for a yes in chat.
-- `consent.ts` verifies and settles offers, and starts a plan from that yes; `review.ts` stores review identity, outcomes and notice receipts.
-- `ship.ts` resolves ship lines and owns the Go items; `go.ts` holds the desk's switches and builds its start answer.
-- `parse.ts` reads fences and dependencies; `progress.ts` derives step phases from child state.
-- `rpc.ts` defines state, link, `match`, `spend`, `stop`, `summaries`, `reviews`, `parse`, `detail`, and change events; `live.ts` keeps the TUI state current.
-- `summary.ts` builds what ganglia carries to lab.cogikyo.com: per-root summaries, deferring any past the reply cap, and cards.
-  - `parse` turns message texts into fence cards; `detail` returns the stored workflow as a card with phases and ticks.
-  - Card and page byte caps count Go's JSON escaping, so ganglia and lab measure the same size.
-- `tui.ts` registers fence rendering, the workflow view command, and the optional Delay reason prompt.
-- `sidebar.tsx` shows compact progress; `view.tsx` shows a pending card above its form and swaps the chat for the full card.
-- `stake.ts` owns each stake's name, button label, icon and color.
-  `parse.ts` moves the stake out of the summary's opening word into its own field, so older stored plans show theirs too.
-- `card.ts`, `graph.ts`, and `style.ts` draw cards; `preview.ts` prints them for inspection.
+For Lab, `parse` renders message fences and `detail` returns the stored plan with phases and ticks.
+Defer summaries past the reply cap. Count Go's JSON escaping in card and page byte caps so ganglia and Lab agree.
 
 ## Bullets
 
@@ -3207,7 +2941,6 @@ Other agents, title, compaction, and generate requests get nothing.
 A file name is `<stem>.md` directly in `collab/`, with no slash, backslash, or control character, and a non-empty stem.
 `COLLAB.md` and `ROUTING.md` sit there too, but the agent's `system` prompt loads them for every model.
 A file matches when its lowercased stem appears in the lowercased model ID between `/`, `.`, `:`, `-`, or the ends, on any provider.
-So `opus.md` matches `claude-opus-5-5` and later Opus versions, and `astra.md` matches `gpt-6.3-astra`.
 Every matching file with non-blank text loads, in sorted filename order, so an accidental double match stays visible.
 The directory is read on each request, so adding, editing, or removing a file needs no reload; a missing directory loads nothing.
 `collab/rules.ts` owns matching, discovery, and the block tag, shared by this plugin, [Markdown context](#markdown-context), and Anthropic's freeze and fingerprint.
@@ -3257,7 +2990,6 @@ Only Collab shows the handshake and signpost.
 Click the project name to edit its `AGENTS.md` when present, or hover over a clipped name to give it the full row.
 The library icon shows when the file exists on disk; it turns blue when `experimental.session.contextUsage` also lists the path in the initial system instructions after a measured reply, and stays muted otherwise.
 That index may reconstruct instructions from disk, so blue is not proof of delivery.
-The plugin does not change loaded context and has no tool, key, or state file.
 
 ### Context breakdown
 
@@ -3288,18 +3020,11 @@ Sessions on other providers show the same fields, and a zero field is hidden bec
 A missing or expired login, a refused request, no network or no live prompt adds a short state above those fields and hides every count.
 Only another click tries again.
 
-`context/server.ts` exposes two read-only RPC methods for the same breakdown:
-
-- `context.probe({})` returns `{}` without reading a session or counting anything.
-- `context.split({sessionID, group?, window, prompt})` reads the session in its own directory.
-  - The caller passes only `window.model` and `prompt` from `experimental.session.contextUsage` with `includeText: true`.
-  - It returns the reply ID, reported fields and group totals, with rows for the requested group only.
-  - A turn carries its user message ID and time instead of the snippet the TUI shows.
-  - At most 200 rows come back, with a count and token sum for older turns.
-
-The server counts only on request and stops its Claude requests when the caller disconnects.
-It returns `reported` when the groups can't be matched, `none` without a measured reply, and `unavailable` when it can't read the session.
-On `failed`, only a short reason accompanies the reported fields.
+For Lab, `context.probe` checks availability without counting.
+`context.split` needs only `window.model` and `prompt` from `experimental.session.contextUsage` with `includeText: true`.
+It reads in the session directory, counts on demand and stops Claude requests on disconnect.
+Only the requested group gets rows, at most 200, aggregating older turns. Turn rows use message IDs and times instead of snippets.
+Distinguish `reported` (no match), `none` (no measurement), `unavailable` (can't read) and `failed` (brief reason plus reported fields).
 
 `context/breakdown.ts` assembles the text from these sources:
 
@@ -3337,7 +3062,6 @@ Code Mode calls and Neon's native tools are not covered.
 `env.ts` restores or clears `XDG_DATA_HOME`, `XDG_STATE_HOME`, and `XDG_CACHE_HOME` from supplied `HOST_` variables before shell creation, and removes `KITTY_*` so an agent's shell can't find Cullyn's terminal.
 Before a `shell` call runs, it also rewrites `$rev:cmds/x` as `${rev}:cmds/x`, because zsh reads `:c` there as a modifier and drops the letter; `$file:t` and `$file:r.png` stay as written, and so do single quotes, comments and heredocs.
 It is a standalone source module, not a plugin directory, so verify its load path when using an isolated launch environment.
-It has no tool, key, TUI slot, or state file.
 
 On Linux, `env.ts` also swaps the shell for the wrapper of the same name in `limit/`, `zsh` or `bash`, so each command from the shell tool runs in its own memory group outside the server's.
 Commands for another machine arrive without a `PATH` and keep their shell.
