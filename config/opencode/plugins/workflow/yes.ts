@@ -32,7 +32,7 @@ const waiting = `
   LIMIT 1`;
 
 const newest = `
-  SELECT id, type, data -> '$.metadata.seen_at' AS seen,
+  SELECT id, type, data -> '$.metadata.seen_at' AS seen, data -> '$.metadata.plan' AS plan,
     CASE WHEN json_type(data, '$.metadata.post') IS NULL THEN coalesce(data ->> '$.text', '') END AS text
   FROM session_message
   WHERE session_id = ?1 AND seq > ?2
@@ -48,7 +48,13 @@ function quoted(words: string, text: string) {
   return new RegExp(`(?<!${letter})${RegExp.escape(flat(words))}(?!${letter})`, "iu").exec(flat(text))?.[0];
 }
 
-type Last = { readonly id: string; readonly type: string; readonly text: string | null; readonly seen: string | null };
+type Last = {
+  readonly id: string;
+  readonly type: string;
+  readonly text: string | null;
+  readonly seen: string | null;
+  readonly plan: string | null;
+};
 
 function checkOpening(at: number | undefined, seen: unknown) {
   if (at === undefined) throw new Error(`Not started. I can't confirm this plan's card ever opened. ${FRESH}`);
@@ -67,7 +73,10 @@ export function heard(file: string, { sessionID, sequence, formID }: Review, wor
     );
   if (!last)
     throw new Error("Not started. The user has typed nothing since you offered this plan, so wait for their answer.");
-  if (last.seen !== null) checkOpening(at, JSON.parse(last.seen));
+  if (last.plan !== null) {
+    if (last.type !== "user" || JSON.parse(last.plan) !== formID)
+      throw new Error(`Not started. The plan card from Lab doesn't match this plan. ${FRESH}`);
+  } else if (last.seen !== null) checkOpening(at, JSON.parse(last.seen));
   const text = last.type === "user" ? last.text : written(last.text ?? "");
   if (text === null || text === undefined)
     throw new Error(

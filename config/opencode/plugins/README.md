@@ -3000,8 +3000,9 @@ The tool can't judge that, so it checks where the words came from and whether th
 - **The words** must appear, as whole words, in the newest thing Cullyn typed since the offer, here, on Lab or on that plan's card without a model change.
   - Case and spacing don't matter. Answers to other cards don't count, nor does a "just send it" that names a Publish card.
   - A message or card answer from him still in the inbox refuses the start, so the session reads it first.
-- **From Lab**, the plan's card must have opened before the page's snapshot (`metadata.seen_at`), even if it has since closed or the page left it out.
-  - If the newest message is too old or the card never opened, the tool refuses the start without looking for an earlier yes.
+- **From Lab**, the form ID in `metadata.plan` must match the latest plan's card, regardless of the snapshot time.
+  - Without `metadata.plan`, the card must have opened before the page's snapshot (`metadata.seen_at`), even if it has since closed or the page left it out.
+  - The tool never falls back to an earlier yes.
 - **The plan** can't have started already, been dismissed, delayed or sent to Double-check, or been followed by a [Stop](#stopping-a-plan).
   - Those answers stay on the saved review even when newer input closes its card.
   - Only the latest offer is kept, and `withdraw` deletes it, so a replaced or withdrawn plan can't start.
