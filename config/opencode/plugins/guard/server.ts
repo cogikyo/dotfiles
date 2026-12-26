@@ -4,7 +4,7 @@ import { Tool } from "@opencode/schema/tool";
 import { Effect, Option, Schema } from "effect";
 import path from "node:path";
 import { check, fetchPublic, formats, type Request } from "./fetch.ts";
-import { forgeRequest, postReason, serverReason, serverWrite } from "./forge.ts";
+import { forgeRequest, serverReason, serverWrite } from "./forge.ts";
 import { screen, temp } from "./paths.ts";
 import { publicWeb, redeemReason, redeemRequest } from "./policy.ts";
 import { guard } from "./release.ts";
@@ -269,9 +269,10 @@ export default Plugin.define({
             event.message = redeemReason;
             return;
           }
-          if (forgeRequest(event.action, event.resources, event.metadata)) {
+          const post = forgeRequest(event.action, event.resources, event.metadata);
+          if (post) {
             event.effect = "deny";
-            event.message = postReason;
+            event.message = post;
             return;
           }
           if (serverWrite(event.action, event.resources)) {

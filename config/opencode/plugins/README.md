@@ -1430,6 +1430,8 @@ The guard rejects `git push` and `git send-pack` calls whose repo paths (`-C`, `
 `guard/forge.ts` stops every agent from posting to GitHub or Gitea outside [Publish](#posts).
 It reads `gh`, `gt`, `tea` and other forge CLIs, HTTP clients, `refs/for/` pushes, inline scripts, `ssh` commands, Code Mode scripts and fetches, and the `run` and `terminal` tools.
 Reads pass, and so do edits that change only labels, assignees, milestones or projects, and `gt issue move`.
+Agents can also create a private repo under `cogikyo` with `gh repo create`, in the shell or through `run`.
+The name must be written out, `--private` must be there, and only `--description`, `--source`, `--remote` and `--clone` can join it.
 It also refuses `opencode api` calls that write, because an answer sent that way would pass for the user's.
 It can't see into saved scripts or text built at run time.
 

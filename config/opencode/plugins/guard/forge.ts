@@ -1,8 +1,10 @@
 import path from "node:path";
 import { argv, launches, remote, type Command, type Launch } from "./shell.ts";
 
-export const postReason =
-  "agents can't post to a forge on their own: this writes to GitHub or Gitea; offer the exact text as a `post` effect with `publish`, and it is sent once Cullyn approves it; reads are fine";
+const postReason =
+  "agents can't post to a forge on their own: this writes to GitHub or Gitea; offer the exact text as a `post` effect with `publish`, and it is sent once Cullyn approves it; that covers issues, PRs, comments, PR reviews and new releases, so for anything else, such as repo settings, give Cullyn the link to the page to do it himself; reads are fine";
+const repoReason =
+  "agents can create only private repos under cogikyo: `gh repo create cogikyo/NAME --private`, with the name written out, plus `--description`, `--source`, `--remote` or `--clone` if needed; run it in a call of its own, and push to it as a separate step; for any other repo, give Cullyn the link https://github.com/new to create it himself";
 const metaReason = `${postReason}; label, assignee, milestone and project edits, and \`gt issue move\`, work when the command changes nothing else`;
 
 const host =
@@ -32,6 +34,7 @@ const texts = new Set(
   ),
 );
 const placed = new Set(["-R", "--repo", "--host", "--user", "--remote", "--cwd", "--hostname"]);
+const valued = new Set(["-d", "--description", "-s", "--source", "-r", "--remote"]);
 const meta = new Set([
   "--add-assignee",
   "--remove-assignee",
@@ -83,6 +86,19 @@ function request(args: readonly string[]) {
   return methods.length ? methods.some((method) => writes.test(method)) : fields.length > 0;
 }
 
+function creation(args: readonly string[]) {
+  if (args.length === 1 && args[0] === "--help") return;
+  const rest: string[] = [];
+  let secret = false;
+  for (let at = 0; at < args.length; at++) {
+    const [flag, value] = args[at].split(/=(.*)/su);
+    if (args[at] === "--private") secret = true;
+    else if (valued.has(flag)) at += value === undefined ? 1 : 0;
+    else if (args[at] !== "--clone" && args[at] !== "-c") rest.push(args[at]);
+  }
+  return secret && rest.length === 1 && /^(?:cogikyo\/)?\w[\w.-]*$/u.test(rest[0]) ? undefined : repoReason;
+}
+
 function client(name: string, args: readonly string[]) {
   const { found, rest } = operands(args, 1);
   const [group] = found;
@@ -90,6 +106,8 @@ function client(name: string, args: readonly string[]) {
   if (group === "api") return request(rest) ? postReason : undefined;
   const { found: inner, rest: tail } = operands(rest, 1);
   const [sub] = inner;
+  if (name === "gh" && group === "repo" && (sub === "create" || sub === "new"))
+    return args[1] === sub ? creation(tail) : repoReason;
   if (!sub || reads.has(sub) || tail[0] === "--help" || tail[0] === "-h") return;
   if (name === "tea" && /^(?:i|issues?|pr|pulls?)$/u.test(group) && /^#?\d+$/u.test(sub)) return;
   if (name === "gt" && (sub === "comment" || sub === "review"))
@@ -145,12 +163,17 @@ export function posting(source: string, launched: readonly Launch[]) {
     if (command[0] === "git" && command.some((word) => review.test(word)))
       return `pushing to \`refs/for/\` opens a pull request; ${postReason}`;
   }
-  if (commands.some(([name]) => interpreters.test(path.basename(name))) && scripted(source)) return postReason;
+  if (commands.some(([name]) => interpreters.test(path.basename(name)))) return scripted(source);
 }
 
 export function scripted(code: string) {
-  if (host.test(code) && verb.test(code)) return true;
-  return [...code.matchAll(calls)].some(([, name, rest]) => !!client(name, rest.split(breaks).filter(Boolean)));
+  if (host.test(code) && verb.test(code)) return postReason;
+  for (const [, name, rest] of code.matchAll(calls)) {
+    const words = rest.split(breaks).filter(Boolean);
+    const made = name === "gh" && /^repo (?:create|new)\b/u.test(words.join(" "));
+    const reason = made ? repoReason : client(name, words);
+    if (reason) return reason;
+  }
 }
 
 export const serverReason =
@@ -162,13 +185,13 @@ export function serverWrite(action: string, resources: readonly string[]) {
 
 export function forgeRequest(action: string, resources: readonly string[], metadata?: Record<string, unknown>) {
   if (action === "webfetch")
-    return (
-      resources.some((url) => host.test(url) || host.test(URL.parse(url)?.href ?? "")) &&
+    return resources.some((url) => host.test(url) || host.test(URL.parse(url)?.href ?? "")) &&
       /"method":\s*"(?!GET"|HEAD")/iu.test(JSON.stringify(metadata ?? {}))
-    );
-  if (action !== "shell") return false;
+      ? postReason
+      : undefined;
+  if (action !== "shell") return;
   const command = metadata?.command;
-  return [...resources, ...(typeof command === "string" ? [command] : [])].some(
-    (line) => !!posting(line, launches(line, undefined, {}, false)),
-  );
+  return [...resources, ...(typeof command === "string" ? [command] : [])]
+    .map((line) => posting(line, launches(line, undefined, {}, false)))
+    .find(Boolean);
 }
