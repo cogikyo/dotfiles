@@ -24,7 +24,6 @@ export const usageProviders = {
     staleAfterMS: 2 * 60_000,
     required: ["W"],
     protected: true,
-    overclock: false,
   },
   anthropic: {
     id: claudeAccounts.trend.id,

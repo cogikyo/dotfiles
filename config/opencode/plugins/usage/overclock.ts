@@ -3,7 +3,7 @@ import path from "node:path";
 import { Option, Schema } from "effect";
 import { claudeAccounts } from "../anthropic/accounts.ts";
 import { cacheDir, withExclusiveLock, writeJSON } from "./cache.ts";
-import { usageProviderList } from "./providers.ts";
+import { usageProviderList, usageProviders } from "./providers.ts";
 
 const QUEUES = Symbol.for("opencode.usage.overclock.queues");
 
@@ -39,7 +39,8 @@ export function line(on: readonly string[]) {
   if (on.length === 0) return undefined;
   const pooled = accounts.every((id) => on.includes(id));
   const names = pooled ? ["claude", ...on.filter((id) => !accounts.includes(id))] : on;
-  return `Overclock is on for ${names.join(", ")}: spend these pools hard and ignore their headroom; a hard cap still stops a launch.`;
+  const launches = new Set(names.map((id) => (id === usageProviders.openaiTrend.id ? usageProviders.openai.id : id)));
+  return `Overclock is on for ${[...launches].join(", ")}: spend these pools hard and ignore their headroom; a hard cap still stops a launch.`;
 }
 
 function file(providerID: string) {

@@ -1058,7 +1058,8 @@ Cursor's dashboard reads are Connect RPC POSTs, so only `cursor.ts` may POST.
 Overclock tells agents to spend a provider's usage hard.
 It is off by default, and only Cullyn turns it on or off; banked resets and quota windows never change it.
 Right-click a provider heading to flip it, and the choice holds across refreshes, restarts and resets until he changes it.
-Providers with `overclock: false` (OpenAI Trend and Colab) omit overclock state and ignore right-clicks.
+`OpenAI [Trend]` and `OpenAI [Cogikyo]` have separate toggles.
+Colab sets `overclock: false`, so it omits overclock state and ignores right-clicks.
 An overclocked heading gets a flame glyph and its name in the theme's error color, except the active account's name, which stays orange.
 Only the server writes the choice, through the `overclock` RPC method for right-clicks and `setOverclock` for Lab.
 A provider is on while `overclock/<provider>.json` in the cache directory holds `{ "on": true }`, and turning it off removes the file.
@@ -1067,8 +1068,9 @@ Any other content, or a file that fails to read, means off.
 At startup the server rewrites a legacy file that still means on as `{ "on": true }` and leaves every other file untouched.
 `usage_status` reports each provider's overclock state as `on` or `off`.
 
-Every session, including a child, gets an overclock notice on the next step when the list changes.
-It names the active providers by launch name, uses `claude` when all Anthropic accounts are on and says when all providers are off.
+Every session, including a child, gets an overclock notice on the next step when the list of launch names changes.
+The notice uses `openai` for either or both OpenAI accounts and `claude` when all Anthropic accounts are on.
+It says when all providers are off.
 Like a [park notice](#parking), it stays after the same message and its tool results so the earlier prompt stays cached.
 If compaction removes that message, the next request repeats the current setting.
 `agy` also gets the setting in its system text because it can trim its own history.
