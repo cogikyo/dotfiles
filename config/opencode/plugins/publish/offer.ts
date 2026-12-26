@@ -300,7 +300,7 @@ export function decide(bound: Bound, answer: Form.Answer): Decision[] | undefine
   if (Object.keys(rest).length) return;
   if (changes !== undefined) {
     if (typeof changes !== "string" || !filled(changes) || changes.includes("\0") || bytes(changes) > 32 * 1024) return;
-    return bound.items.map((_, index) => (index ? { kind: "hold" } : { kind: "changes", request: changes }));
+    return bound.items.map(() => ({ kind: "changes", request: changes }));
   }
   const ids = picked(bound, decision);
   return ids && bound.items.map(({ id }) => ({ kind: ids.includes(id) ? "approved" : "hold" }));

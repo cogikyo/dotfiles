@@ -491,7 +491,8 @@ Costello and Lab compute the same digest, and `publish/testdata/offers/` holds t
 
 - **`decision`** is a closed multiselect with `ok:<digest>:<id>` for each item, plus `hold`, its default.
   - Items must be in order. A repeat, another offer's digest, or `hold` beside an item approves nothing.
-- **`changes`** is free text that asks for changes and holds every item, whatever `decision` says.
+- **`changes`** asks for a revision of every item, whatever `decision` says.
+  - Nothing runs and no item counts as **Not now**.
   - Leave it out when it's empty, because a blank one is refused.
 
 The server checks the stored form, the recorded answer and the offer before it saves the set.

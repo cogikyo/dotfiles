@@ -111,7 +111,7 @@ const handed = (row: Row) => row.item.kind === "deploy" && !local(row);
 const settled = ({ ended, notices }: Ship) => !!ended && notices.every(({ delivered }) => delivered);
 export const approved = ({ rows }: Ship) => rows.some(({ state }) => state !== "held");
 export const kinds = ({ rows, request }: Ship): Decision["kind"][] =>
-  rows.map(({ state }, index) => (state !== "held" ? "approved" : request && !index ? "changes" : "hold"));
+  rows.map(({ state }) => (state !== "held" ? "approved" : request ? "changes" : "hold"));
 
 function shut(session: Session.Info) {
   const { park, ...metadata } = session.metadata ?? {};
