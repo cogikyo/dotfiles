@@ -3,6 +3,7 @@ import { Schema } from "effect";
 import { admission, onPublishReleased, publishPending, tryReserveAdmission } from "../publish/pending.ts";
 import { holding } from "../publish/saved.ts";
 import { dismissed, Question, releasing } from "../question/ledger.ts";
+import { tag } from "../sessions/tags.ts";
 import { reviewing } from "../workflow/review.ts";
 import { opened } from "./store.ts";
 
@@ -16,21 +17,24 @@ declare global {
 const decisions = (globalThis.mailDecisions ??= new Map());
 const listeners = (globalThis.mailReleased ??= new Set());
 
-export const waiting = (question: Question, scope?: "tree") =>
+const live = `SELECT title FROM session_v2 WHERE id=? AND time_archived IS NULL AND json_type(metadata,'$.closed') IS NULL`;
+
+export const waiting = (question: Question, tree?: Database) =>
   releasing(question) ||
-  question.notices.some(
-    (notice) =>
-      notice.to === question.asker &&
-      !notice.delivered &&
-      (!scope ||
-        notice.state === "answered" ||
-        (question.state === "closed" && dismissed(question, notice) && !notice.forwarded)),
-  );
+  question.notices.some((notice) => {
+    if (notice.delivered) return false;
+    if (!tree) return notice.to === question.asker;
+    if (notice.state !== "answered" && !(question.state === "closed" && dismissed(question, notice))) return false;
+    if (notice.to === question.asker && (notice.forwarded || notice.by === question.parent)) return false;
+    if (notice.to === question.root) return true;
+    const target = tree.query<{ title: string | null }, [string]>(live).get(notice.to);
+    return !!target && !tag(target.title ?? undefined)?.state;
+  });
 
 const ledger = `plugin:${Buffer.from("question", "utf16le").swap16().toString("hex")}:q/*`;
 
 export function clearOfCards(db: Database, id: string, scope?: "tree" | "open") {
-  const tree = scope === "tree" ? scope : undefined;
+  const tree = scope === "tree" ? db : undefined;
   return !db
     .query<{ value: string }, [string, string, string]>("SELECT value FROM kv WHERE key GLOB ? AND value ->> ? = ?")
     .all(ledger, tree ? "$.root" : "$.asker", id)
