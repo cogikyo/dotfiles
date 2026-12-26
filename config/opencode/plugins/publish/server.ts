@@ -224,7 +224,7 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
 const execute = (run: Run) =>
   Effect.fn("publish.execute")(function* ({ effects, report, withdraw: back }: Call, context: Tool.Context) {
     if (effects) return yield* queue(run, { effects }, context);
-    if (back) return yield* withdraw(context);
+    if (back) return yield* withdraw(run, context);
     const { sessionID } = context;
     if (!(yield* run.ships.report(sessionID, report!)))
       return yield* new Tool.Error({ message: `No approved deploy ${report!.item} is waiting for a report.` });

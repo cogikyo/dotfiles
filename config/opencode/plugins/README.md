@@ -524,7 +524,7 @@ A model switch, an instruction update (a `system` message) or a compaction withi
 After a restart or once the server queues urgent mail for a session with an open card, [automatic messages leave the card open](#cards-after-a-restart).
 
 If the work is wrong or has changed, call `publish({ withdraw: true })` alone to take back the unanswered card.
-This also works before the card opens.
+This also works before the card opens and while he can still approve a closed card.
 Withdrawal sends no note, uses no Go and leaves nothing for "just send it" to approve.
 The session can offer a corrected set in the same turn.
 If Cullyn already answered, his answer stands and any approved set keeps running.
@@ -675,7 +675,8 @@ Attachments, automations, mail and any other text approve nothing.
 - With no card on the page, the latest offer must predate the page's snapshot (`metadata.seen_at`), even if its card never opened.
 - If Lab couldn't read the cards, the words approve nothing.
 
-At home, the words still work whether the card is open, never opened or is already gone.
+At home, the words normally work whether the card is open, never opened or is already gone.
+After a withdrawal, the words approve nothing at home or in Lab until the session opens another Publish card.
 
 **Some offers need more than the words:**
 

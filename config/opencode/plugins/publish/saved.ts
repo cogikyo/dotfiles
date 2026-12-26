@@ -9,6 +9,7 @@ import { Row } from "./set.ts";
 
 const prefix = "offer2/";
 const card = (sessionID: string) => `card/${sessionID}`;
+const withdrawal = (sessionID: string) => `withdrawn/${sessionID}`;
 const recorded = Schema.is(
   Schema.Struct({ messageID: Schema.String, callID: Schema.String, formID: Schema.NonEmptyString }),
 );
@@ -105,7 +106,12 @@ export function saves({ storage }: Pick<Plugin.Context, "storage">) {
   const remove = (sessionID: string) =>
     storage.remove(prefix + sessionID).pipe(Effect.andThen(storage.remove(card(sessionID))));
 
+  const withdraw = (sessionID: string) =>
+    storage.set(withdrawal(sessionID), true).pipe(Effect.andThen(remove(sessionID)));
+  const withdrawn = (sessionID: string) => storage.get(withdrawal(sessionID));
+  const clearWithdrawal = (sessionID: string) => storage.remove(withdrawal(sessionID));
+
   const list = () =>
     scan(storage, prefix).pipe(Effect.map((entries) => entries.map(({ key }) => key.slice(prefix.length))));
-  return { write, read, lost, form, remove, list };
+  return { write, read, lost, form, remove, withdraw, withdrawn, clearWithdrawal, list };
 }

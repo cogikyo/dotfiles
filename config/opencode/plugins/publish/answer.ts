@@ -93,6 +93,10 @@ export const answer = Effect.fn("publish.answer")(function* (
   if (!standing(entry)) return invalidate(entry, "session");
   if (stored.status === "pending" && !Deferred.isDoneUnsafe(entry.signal)) {
     entry.confirmed = true;
+    const { sessionID } = entry.context;
+    yield* run.saves
+      .clearWithdrawal(sessionID)
+      .pipe(Effect.catchCause((cause) => Effect.logWarning("publish: withdrawal not cleared", { sessionID, cause })));
     yield* run.records.update(entry, { state: "review", formID: info.id });
     yield* Effect.raceAllFirst([Deferred.await(entry.signal), cancel(run, entry, info), monitor(run, entry, info)]);
   }

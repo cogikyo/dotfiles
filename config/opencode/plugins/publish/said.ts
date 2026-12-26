@@ -72,6 +72,10 @@ export const heard = Effect.fn("publish.heard")(function* (run: Run, said: Said)
     );
   if (!held) {
     yield* checkCard(run, said, offer);
+    if (yield* run.saves.withdrawn(sessionID))
+      return yield* refuse(
+        "The session took its last card back, and the new one hasn't opened yet. Wait for the card.",
+      );
     if (entry && withdrawn(entry)) return yield* back();
     const callID = "context" in offer ? offer.context.id : offer.callID;
     return void run.typed.set(messageID, { sessionID, callID });

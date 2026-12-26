@@ -64,7 +64,10 @@ export const finish = Effect.fn("publish.finish")(function* (run: Run, entry: En
       }),
     ),
     Effect.ensuring(
-      Effect.suspend(() => (entry.kept || lost ? Effect.void : run.saves.remove(sessionID))).pipe(
+      Effect.suspend(() => {
+        if (entry.kept || lost) return Effect.void;
+        return !entry.delivered && withdrawn(entry) ? run.saves.withdraw(sessionID) : run.saves.remove(sessionID);
+      }).pipe(
         Effect.catchCause((cause) => {
           entry.kept = true;
           return Effect.logError("publish: saved offer not removed", { sessionID, cause });

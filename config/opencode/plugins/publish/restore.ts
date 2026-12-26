@@ -159,13 +159,31 @@ const released = (sessionID: Session.ID, pending: (entry: Entry | undefined) => 
     return Effect.sync(stop);
   });
 
-export const withdraw = Effect.fn("publish.withdraw")(function* ({ sessionID }: Tool.Context) {
+const wait = Effect.timeoutOrElse({
+  duration: "30 seconds",
+  orElse: () =>
+    new Tool.Error({
+      message:
+        "The Publish card may still be open, or Cullyn may have just answered. Check before offering anything else.",
+    }),
+});
+
+const accepted = (run: Run, sessionID: string, callID: string) =>
+  [...run.typed.values()].some((call) => call.sessionID === sessionID && call.callID === callID);
+const answered = { content: "Cullyn already answered the Publish card. The result will follow." };
+const gone = { content: "The Publish card is gone. Nothing ran and Cullyn can no longer approve it." };
+const missing = () => new Tool.Error({ message: "There is no unanswered Publish card to take back." });
+const unconfirmed = () =>
+  new Tool.Error({
+    message: "Could not confirm withdrawal of the Publish card. Check the card before offering anything else.",
+  });
+
+export const withdraw = Effect.fn("publish.withdraw")(function* (active: Run, { sessionID }: Tool.Context) {
   const entry = offers.get(sessionID);
-  if (!entry?.offered || !current(entry))
-    return yield* new Tool.Error({ message: "There is no unanswered Publish card to take back." });
+  if (!entry) return yield* withdrawSaved(active, sessionID);
+  if (!entry.offered || !current(entry)) return yield* missing();
   const run = entry.owner;
-  const callID = entry.context.id;
-  const typed = [...run.typed.values()].some((call) => call.sessionID === sessionID && call.callID === callID);
+  const typed = accepted(run, sessionID, entry.context.id);
   if (!typed && !answering(entry)) {
     if (run.closed || !run.owned.has(entry))
       return yield* new Tool.Error({ message: "The Publish card is already closing." });
@@ -175,22 +193,10 @@ export const withdraw = Effect.fn("publish.withdraw")(function* ({ sessionID }: 
       yield* finish(run, entry);
     }
   }
-  yield* released(sessionID, (live) => live === entry).pipe(
-    Effect.timeout("30 seconds"),
-    Effect.mapError(
-      () =>
-        new Tool.Error({
-          message:
-            "The Publish card may still be open, or Cullyn may have just answered. Check before offering anything else.",
-        }),
-    ),
-  );
-  if (entry.delivered || typed) return { content: "Cullyn already answered the Publish card. The result will follow." };
-  if (entry.kept || entry.reason !== "cancelled")
-    return yield* new Tool.Error({
-      message: "Could not confirm withdrawal of the Publish card. Check the card before offering anything else.",
-    });
-  return { content: "The Publish card is gone. Nothing ran and Cullyn can no longer approve it." };
+  yield* released(sessionID, (live) => live === entry).pipe(wait);
+  if (entry.delivered || typed) return answered;
+  if (entry.kept || entry.reason !== "cancelled") return yield* unconfirmed();
+  return gone;
 });
 
 const slot = Effect.fn("publish.slot")(function* (sessionID: string) {
@@ -201,6 +207,22 @@ const slot = Effect.fn("publish.slot")(function* (sessionID: string) {
     yield* Effect.promise(() => busy);
   }
 });
+
+const withdrawSaved = Effect.fn("publish.withdrawSaved")(function* (run: Run, sessionID: Session.ID) {
+  const free = yield* Effect.acquireRelease(slot(sessionID).pipe(wait), (release) => Effect.sync(() => release?.()), {
+    interruptible: true,
+  });
+  const saved = free && (yield* run.saves.lost(sessionID));
+  if (!saved || (yield* run.ships.read(sessionID))?.callID === saved.callID) return yield* missing();
+  if (accepted(run, sessionID, saved.callID)) return answered;
+  yield* run.saves.withdraw(sessionID).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logError("publish: saved offer not removed", { sessionID, cause }).pipe(Effect.andThen(unconfirmed)),
+    ),
+    Effect.uninterruptible,
+  );
+  return gone;
+}, Effect.scoped);
 
 const direct = Effect.fn("publish.direct")(function* (run: Run, { sessionID, callID, messageID, at }: Typed) {
   const session = yield* find(run, sessionID);
