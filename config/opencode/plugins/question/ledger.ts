@@ -51,6 +51,7 @@ export const Question = Schema.Struct({
   }),
   digest: Schema.optionalKey(Schema.String),
   unpark: Schema.optionalKey(Unpark),
+  read: Schema.optionalKey(Schema.String),
   settled: Schema.optionalKey(Settled),
   notices: Schema.Array(Notice),
 });
@@ -94,12 +95,13 @@ export function create(
     context: ask.context,
     options: ask.options ?? [],
     multiple: ask.multiple ?? false,
-    wait: held || (ask.wait ?? false),
+    wait: held || ask.read !== undefined || (ask.wait ?? false),
     approval,
     ...(ask.check ? { check: ask.check } : {}),
     ...(ask.reraises ? { reraises: ask.reraises } : {}),
     ...(run ? { terminal: run.terminal, digest: run.digest } : {}),
     ...(unpark ? { unpark } : {}),
+    ...(ask.read ? { read: ask.read } : {}),
     state: "open",
     notices: [],
   } satisfies Question;
@@ -166,7 +168,7 @@ function commented(question: Question, given: Given): Given {
 export function answer(question: Question, actor: Actor, reply: Given, ref?: string): Decision {
   const given = commented(question, reply);
   if (!user(actor) && actor.by === question.asker) return refuse("own_question");
-  if (!user(actor) && question.approval) return refuse("approval_only");
+  if (!user(actor) && (question.approval || question.read)) return refuse("approval_only");
   if (invalid(question, given) || (question.terminal && given.choices?.includes(runIt))) return refuse("bad_answer");
   if (question.state !== "open") return settledAlready(question);
   const settled: Settled = {
@@ -193,7 +195,7 @@ export function reopen(question: Question): Decision {
 }
 
 export function row(question: Question, title: string, idle?: "idle" | "blocking"): Row {
-  const { call: _call, notices: _notices, unpark: _unpark, digest: _digest, settled, ...rest } = question;
+  const { call: _call, notices: _notices, unpark: _unpark, digest: _digest, read: _read, settled, ...rest } = question;
   if (!settled) {
     const waiting = question.state === "open" && idle !== undefined;
     return { ...rest, title, wait: question.wait || waiting, blocking: waiting && idle === "blocking" };

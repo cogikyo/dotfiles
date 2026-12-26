@@ -74,6 +74,12 @@ const Unpark = Schema.Struct({
   session: Schema.String.check(Schema.isPattern(/^ses_[A-Za-z0-9_]+$/u, { expected: "a session ID such as ses_…" })),
 });
 
+const Page = Schema.String.check(
+  Schema.isPattern(/^https:\/\/lab\.cogikyo\.com\/sessions\/html\/[0-9a-f]{64}$/u, {
+    expected: "the page link `cogictl preview` printed",
+  }),
+);
+
 export const Ask = Schema.Struct({
   header: Line(caps.header),
   text: Prose(caps.text),
@@ -85,6 +91,7 @@ export const Ask = Schema.Struct({
   check: Schema.optionalKey(Check),
   reraises: Schema.optionalKey(QuestionID),
   unpark: Schema.optionalKey(Unpark),
+  read: Schema.optionalKey(Page),
 }).check(
   Schema.makeFilter(
     ({ options = [] }) => new Set(options.map(({ label }) => label)).size === options.length || "option labels repeat",
@@ -151,7 +158,7 @@ export const refusals = {
   not_reopenable: "an answered question stays answered, and a closed run stays closed",
   unconfirmed: "it can't be confirmed as Cullyn's, from his phone or a TUI at his desk",
   own_question: "a session cannot answer its own question",
-  approval_only: "only Cullyn may answer an approval question",
+  approval_only: "only Cullyn may answer an approval or a page he was asked to read",
   not_allowed: "only the asker, an ancestor of it, or Cullyn may close a question",
 } as const;
 

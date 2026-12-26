@@ -41,7 +41,7 @@ function* shell(input: Record<string, unknown>) {
   if (typeof command === "string") yield* command.match(shellPath) ?? [];
 }
 
-function* paths({ name, input: raw, directory }: Call) {
+export function* paths({ name, input: raw, directory }: Pick<Call, "name" | "input" | "directory">) {
   const input: Record<string, unknown> | null = raw && JSON.parse(raw);
   if (!input || typeof input !== "object") return;
   switch (name) {

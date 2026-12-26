@@ -3,7 +3,7 @@ import { SessionMessage } from "@opencode/schema/session-message";
 import { DateTime, Schema } from "effect";
 import { flat, plain } from "../mail/mail.ts";
 import { opened } from "../mail/store.ts";
-import { frozen, halted } from "../sessions/hold.ts";
+import { frozen, halted, humanInput } from "../sessions/hold.ts";
 import { inventory } from "../sessions/inventory.ts";
 import { parked } from "../sessions/park.ts";
 import { runIt, withdraw, type Result } from "../run/runner.ts";
@@ -124,6 +124,8 @@ const labeler =
     return `session "${found ? sessionLabel(found) : id}" (${id})`;
   };
 
+const typed = `SELECT 1 FROM session_message WHERE session_id = ?1 AND time_created > ?2 AND ${humanInput("data", "lab")} LIMIT 1`;
+
 const shortest = 16;
 
 function announce(text: string, choice: string, title: string, held: boolean) {
@@ -234,6 +236,11 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
       .filter((run) => run.sessionID === sessionID)
       .map(({ id }) => ({ id, wait: true, approval: false })),
   ];
+
+  const unread = async (sessionID: string) =>
+    (await book.all()).find((question) => question.asker === sessionID && question.state === "open" && question.read);
+
+  const spoke = ({ asker, at }: Question) => opened(file, (db) => !!db.query(typed).get(asker, at));
 
   const plan = async (question: Question): Promise<Notice[]> => {
     const by = question.settled?.by ?? "user";
@@ -675,6 +682,8 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     listed,
     list,
     openFor,
+    unread,
+    spoke,
     settle,
     run,
     runs,

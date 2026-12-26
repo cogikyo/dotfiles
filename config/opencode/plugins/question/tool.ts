@@ -1,6 +1,7 @@
 import type { Rpc } from "@opencode/schema/rpc";
 import { Effect, Schema } from "effect";
 import { confirmed, type Claim } from "./confirm.ts";
+import { reading } from "./reading.ts";
 import { answer, close, order, previewLost, previewRow, reopen } from "./ledger.ts";
 import { api, Ask, caps, Choices, Prose, QuestionID, refusals, Row, State, Text } from "./rpc.ts";
 import { DAY, type Call, type Service, type Settled, type Viewed } from "./service.ts";
@@ -11,7 +12,7 @@ export const Input = Schema.Struct({
     Schema.Array(Ask)
       .check(Schema.isMinLength(1), Schema.isMaxLength(caps.asks))
       .annotate({
-        description: `Open 1 to ${caps.asks} independent cards. Use a short sidebar header (≤${caps.header}). Lead text (≤${caps.text}) with one short, self-contained question in plain language about the desired outcome. Don't ask Cullyn to diagnose the cause. Text and labels alone must show the target, scope, consequences and material risk days later. In options (≤${caps.options}; required for approval and check), give each real outcome a short, distinct action label. For yes/no decisions, include a choice to decline or keep what's there. Hide leaves the card open. Dismiss closes it without answering or approving. Details shows context (≤${caps.context}) for a brief reason, evidence and where to review it, and description for trade-offs. Optional: multiple, wait (set true up front for a required answer), approval (set true for Cullyn alone to decide), check (ready or verdict for an attended live check; implies wait and approval), reraises (the qst_ ID this one asks again), unpark (the choice that restarts a parked session, and that session's ID).`,
+        description: `Open 1 to ${caps.asks} independent cards. Use a short sidebar header (≤${caps.header}). Lead text (≤${caps.text}) with one short, self-contained question in plain language about the desired outcome. Don't ask Cullyn to diagnose the cause. Text and labels alone must show the target, scope, consequences and material risk days later. In options (≤${caps.options}; required for approval and check), give each real outcome a short, distinct action label. For yes/no decisions, include a choice to decline or keep what's there. Hide leaves the card open. Dismiss closes it without answering or approving. Details shows context (≤${caps.context}) for a brief reason, evidence and where to review it, and description for trade-offs. Optional: multiple, wait (set true up front for a required answer), approval (set true for Cullyn alone to decide), check (ready or verdict for an attended live check; implies wait and approval), reraises (the qst_ ID this one asks again), unpark (the choice that restarts a parked session, and that session's ID), read (a Lab page he must read first).`,
       }),
   ),
   answer: Schema.optionalKey(
@@ -42,6 +43,7 @@ export const description = [
   "`ask` returns IDs at once. Continue independent work. A required wait permits idle immediately once blocked. Optional applies only during active work. All open cards show Blocking after 15 quiet seconds in the asker's subtree. Answers arrive as notices; do not poll.",
   "Set `approval: true` for Cullyn's approval or required review, including scope and permission decisions without a dedicated tool. Approvals and live checks need selectable `options`. Chat never grants card approval.",
   "To ask whether to restart a parked session outside your own tree, add `unpark: { choice, session }` to an approval card. Cullyn's pick of `choice` releases that park, so never clear it yourself.",
+  "`read` takes the link `cogictl preview` printed for a write-up. Only Cullyn answers that card, with “Got it” or “Still lost”, and you can't start new work until he does.",
   "Parents see their children's asks and may answer ordinary ones. First answer wins. Never answer your own card or an approval. A session's answer approves nothing.",
   "Check chat first. Close your own or a descendant's card with a reason when a clear ordinary reply or other change makes it unnecessary. If still blocked, use the same open card. Respect refusals and deferrals.",
   "`list` shows open questions and those settled in the last day; `read` shows one in full with its answer images.",
@@ -126,7 +128,7 @@ export function tool(core: Service) {
   const ask = async (asks: NonNullable<Input["ask"]>, call: Call) => {
     validateAsks(asks);
     validateUnparks(asks);
-    const made = await core.ask(asks, call);
+    const made = await core.ask(asks.map(reading), call);
     const parent = made[0]?.parent;
     return [
       `Asked ${made.map((question) => `${question.id} ("${question.header}")`).join(", ")}.`,
@@ -182,6 +184,10 @@ export function tool(core: Service) {
     if (input.close) {
       const { id, why } = input.close;
       const { question } = await visible(id, caller);
+      if (question.read && question.asker === caller && question.state === "open" && !core.spoke(question))
+        throw new Error(
+          `questions: ${id} waits for Cullyn to read its page, so leave it open until he answers or replies`,
+        );
       const ancestor = (await core.lineage(question.asker)).slice(1).includes(caller);
       const result = await core.settle(id, (current) => close(current, { by: caller, ancestor }, why));
       return outcome(result, id, `Closed ${id}.`);

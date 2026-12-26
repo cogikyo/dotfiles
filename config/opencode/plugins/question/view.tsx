@@ -143,6 +143,8 @@ function DockChoices(props: {
   );
 }
 
+const explain = "I'm lost. Load the explain skill and write this up for me to read before anything else.";
+
 type DockProps = { context: Context; store: LiveStore; sessionID: string; row: Row; replies: Replies };
 
 function dismissal(props: DockProps) {
@@ -223,6 +225,15 @@ function Dock(props: DockProps) {
               label={props.replies.attached(props.row) ? "Cancel reply" : "↩ Reply"}
               disabled={props.replies.pending()}
               run={() => props.replies.reply(props.row)}
+            />
+          </Show>
+          <Show when={!props.row.terminal}>
+            <Action
+              context={props.context}
+              label="Explain"
+              quiet
+              disabled={busy()}
+              run={() => void props.store.answer(props.sessionID, props.row, { text: explain })}
             />
           </Show>
           <Action

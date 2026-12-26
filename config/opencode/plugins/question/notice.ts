@@ -1,4 +1,5 @@
 import type { Question, Unpark } from "./ledger.ts";
+import { told } from "./reading.ts";
 
 export type Name = (sessionID: string) => string;
 
@@ -79,6 +80,7 @@ export function answered(question: Question, name: Name): Text {
       ...release(question, name),
       ...answer(question),
       ...unrun(question),
+      ...told(question),
     ].join("\n"),
     description: `Answered by ${who}: ${question.header}`,
   };
@@ -126,7 +128,8 @@ export const reopened = (question: Question): Text => ({
 function flags(question: Question) {
   const marks = [
     ...(question.wait ? ["waits on an answer"] : []),
-    ...(question.approval ? ["Cullyn only"] : []),
+    ...(question.approval || question.read ? ["Cullyn only"] : []),
+    ...(question.read ? ["nothing new starts until he answers"] : []),
     ...(question.check ? [`live check ${question.check}`] : []),
     ...(question.reraises ? [`re-raises ${question.reraises}`] : []),
   ];

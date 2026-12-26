@@ -1,0 +1,55 @@
+import path from "node:path";
+import { paths } from "../sessions/reach.ts";
+import type { Question } from "./ledger.ts";
+import { caps, type Ask } from "./rpc.ts";
+
+const lost = "Still lost";
+const scratch = "/tmp/opencode/";
+
+export function reading(ask: Ask): Ask {
+  const { read, options = [{ label: "Got it" }] } = ask;
+  if (!read) return ask;
+  const choices = options.some(({ label }) => label === lost) ? options : [...options, { label: lost }];
+  if (choices.length > caps.options)
+    throw new Error(
+      `questions: a \`read\` card adds “${lost}”, so pass at most ${caps.options - 1} options (on "${ask.header}")`,
+    );
+  const context = ask.context.includes(read) ? ask.context : `${ask.context}\n\n[Read this first](${read})`;
+  const over = Array.from(context).length - caps.context;
+  if (over > 0)
+    throw new Error(`questions: cut ${over} characters from \`context\` to fit the page link (on "${ask.header}")`);
+  return { ...ask, options: choices, context };
+}
+
+export function starts(tool: string, input: unknown, directory: string) {
+  const given: Record<string, unknown> = typeof input === "object" && input !== null ? { ...input } : {};
+  switch (tool) {
+    case "publish":
+    case "run":
+      return true;
+    case "workflow":
+      return ["propose", "change", "yes"].some((key) => given[key] !== undefined);
+    case "subagent":
+      return typeof given.agent === "string" && given.agent.startsWith("build/");
+    case "edit":
+    case "write":
+    case "patch": {
+      const files = [...paths({ name: tool, input: JSON.stringify(given), directory })];
+      return !files.length || files.some((file) => !path.resolve(directory, file).startsWith(scratch));
+    }
+  }
+  return false;
+}
+
+export const held = ({ id, header }: Question) =>
+  `Cullyn is still reading the page on ${id} ("${header}"), so until he answers you can only read, search, scout, review, run shell commands, send mail and write under ${scratch}; if he has replied in chat, close the card first.`;
+
+export function told({ read, approval, settled }: Question) {
+  if (!read || settled?.by !== "user") return [];
+  const rewrite =
+    "rewrite the part he's stuck on instead of adding to it, send the new page and ask again before anything else.";
+  if (settled.choices?.includes(lost)) return [`He's still lost, so ${rewrite}`];
+  if (!settled.choices)
+    return [`If he's still lost, ${rewrite} Otherwise go on with work already approved; this approves nothing new.`];
+  return approval ? [] : ["He has read the page. Go on with work already approved; this approves nothing new."];
+}

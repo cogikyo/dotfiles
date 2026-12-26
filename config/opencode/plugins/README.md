@@ -331,6 +331,19 @@ The saved card carries the pending release through a restart.
 A refusal, such as an undo staged since the ask, is final and skips the retries.
 The notice's `Unpark:` line gives the outcome and tells the asker not to clear the park.
 
+To have Cullyn read a write-up before work goes on, add `read` with the page link that `cogictl preview FILE.html` printed.
+A read card sets `wait` itself, adds the link to `context` when it isn't there, and offers **Got it** and **Still lost**.
+If the asker passes its own options, the card still adds **Still lost**.
+Only Cullyn can answer it, and **Got it** approves nothing.
+While it's open, `question/server.ts` refuses the asker's `publish`, `run`, `build/*` subagents, new or changed workflow plans, and edits outside `/tmp/opencode/`.
+Shell commands, reads, scouts, reviews, mail and lanes already running go on.
+Any answer or dismissal ends the hold, even if the page has expired.
+The asker can close the card itself only after Cullyn has typed in that session.
+Gemini's own file tools skip `execute.before`, so the hold doesn't stop edits made with them.
+
+**Explain**, on every card but a run, sends a fixed sentence as his answer that asks for such a write-up.
+A draft reply stays in the composer.
+
 Before it settles a card as Cullyn's, the server checks with the app that sent the answer, dismissal or reopening.
 Each one carries a `ref` that names its sender, and the sender must repeat the same input over its own socket.
 A desk `ref` holds the TUI's process ID, which must run in a terminal of the login session at costello's screen.

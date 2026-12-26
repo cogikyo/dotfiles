@@ -19,6 +19,7 @@ import { alert, arrived } from "./arrived.ts";
 import { asked } from "./asked.ts";
 import { exempt, marker, review, type Turn } from "./check.ts";
 import { Question } from "./ledger.ts";
+import { held, starts } from "./reading.ts";
 import { api } from "./rpc.ts";
 import { service, type Host, type Service } from "./service.ts";
 import { claim } from "./store.ts";
@@ -463,8 +464,13 @@ export default Plugin.define({
         });
 
       yield* ctx.tool.hook("execute.before", (event) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           if (event.tool === "question") asked.add(event.id);
+          if (!starts(event.tool, event.input, ctx.location.directory)) return;
+          const question = yield* Effect.promise(() =>
+            core.unread(event.sessionID).catch((error: unknown) => void fail("read hold", error)),
+          );
+          if (question) return yield* new Tool.Error({ message: held(question) });
         }),
       );
 
