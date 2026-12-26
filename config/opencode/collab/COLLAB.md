@@ -25,7 +25,7 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - Force pushes, and every push to a sensitive repo.
   - Every post in his name, on any repo: issues, PRs, comments, reviews and releases.
     - Mail between sessions isn't a post.
-  - Every purchase, at any price.
+  - Anything that spends his money, at any price, including upgrades, top-ups, metered services and trials that charge later.
   - Live-check Ready calls and verdicts, and action on weekly `test-review` findings.
 - **Sessions opened without his yes** only read and plan, and open no others, until he starts their plan.
   - Owners and PMs give each separate concern its own session, and tell him about each one.
@@ -88,7 +88,7 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - `publish` for a push or deploy needing the user's yes, and for every post, with its exact text.
     - Offer everything that ships together as one set, in the order it runs.
     - Publish itself acts on "just send it". Never post because he said so in chat.
-  - `publish` with one `buy` alone for every purchase. Only his tap on that card approves it.
+  - `publish` with one `buy` alone for anything that spends his money. Only his tap on that card approves it.
     - If he needs to open a page, put the link on a card. Never send him to a terminal on his phone.
   - `workflow` for a new or revised workflow, under **Workflows**.
   - `run` for commands that need root or his input. It doesn't block, so keep working until its result arrives.

@@ -279,7 +279,7 @@ Change the judge model in `mail/judge.ts`.
 ### Question cards
 
 Use `questions` for ordinary decisions under [Asking](../collab/COLLAB.md#asking).
-For push, deploy or post approval, call [`publish`](#publish) alone with the exact target and content, then end the turn.
+For push, deploy, post or buy approval, call [`publish`](#publish) alone with the exact target and content, then end the turn.
 Neither `question` nor `questions` can substitute for it, [Workflow](#workflow) consent, [Done](#done), [Run](#run) or [Park](#parking).
 
 `questions` returns IDs for up to six cards immediately. Continue independent work.
@@ -509,12 +509,14 @@ It leaves worktrees, scratch and their processes to Collab under the [Cleanup ru
 
 ## Publish
 
-Collab calls `publish` for a push or deploy that needs the user's yes, and for every post in his name, under [Asking](../collab/COLLAB.md#asking).
+Collab calls `publish` for a push or deploy that needs Cullyn's yes, every post in his name and anything that spends his money, under [Asking](../collab/COLLAB.md#asking).
 One call offers a set of 1–8 `effects` in the order they run, and queues one **Publish** form per session for idle.
 
 - **Push** and **Deploy** effects are `{ type, target, body }`, and their bodies follow the [shape below](#deploy-and-push-bodies).
   - The target is one nonblank line of at most 200 bytes.
 - **Post** effects name the forge, the object and the exact text, as [Posts](#posts) lists.
+- **Buy** is `{ type: "buy", target, body }` with the seller as `target` and the [body below](#buy-bodies).
+  - It goes alone on a v2 card with `ask: true`.
 - A body holds at most 16 KiB and an offer 64 KiB, with newlines and tabs as the only control characters.
   - The limits also cover the resolved targets and the details the server adds to a post, because his phone can't show more.
 
@@ -569,11 +571,15 @@ It starts each effect only after the last one is confirmed, and shows approved, 
   - A later non-force push of a landing's tip to that `master` in the same set sends [the commit that landed](#local-landings).
 - **Local landings** put the approved commits on `~/dotfiles` master, as [Local landings](#local-landings) describes.
 - **Posts** go through the forge's own CLI, as [Posts](#posts) describes.
-- **Other deploys** go to the agent, which runs the deploy once and calls `publish({ report: { item, outcome, note } })`.
+- **Other deploys and buys** go to the agent, which acts once and calls `publish({ report: { item, outcome, note } })`.
   - The result marks them as reported, since the server didn't check them.
 
+Before paying, the agent checks the item, seller, final total and renewal.
+If the total is higher or anything else differs, don't pay. Report `failed` and offer a new card.
+After an interrupted payment, look for the order with the seller. If still unsure, report `unknown` and don't retry.
+
 A failure or an unclear outcome stops the set, and nothing after it runs.
-After a restart, the server checks an effect that had started instead of repeating it, and an unclear one stops the set.
+After a restart, the server checks effects it started itself instead of repeating them.
 One note then gives each item's outcome and exact target, and its `metadata.decisions` lists `approved`, `hold` or `changes` per item for the [Ask check](#question).
 Every approval works once, so anything held back, failed or not reached needs a new offer.
 
@@ -582,12 +588,15 @@ A note that didn't arrive is sent again when the session next goes idle and afte
 If the session is closed or deleted, a desktop alert gives him the result instead.
 A deleted session's set is removed only after that alert goes out.
 
+If a buy reached the agent but has no report, each server restart sends one reminder: don't pay again unless the seller confirms there's no order.
+A plugin reload sends none.
+
 OpenCode keeps an answered form only in memory, so accepting an answer doesn't mean it's saved.
 The read-only `taken({ sessionID, formID })` RPC in `publish` and `workflow` returns `saved`, `open` while an answer could still be saved, or `lost`.
 Costello and the desk card count an answer as given only once it's `saved`.
 
 The phone gets progress through `publish.live` and `changed`, limiting each item's note to one line of 300 characters.
-Only deploy-start and set-end notes carry the states in `metadata.items`.
+Notes for approved sets carry the states in `metadata.items`.
 
 ### Local landings
 
@@ -683,6 +692,7 @@ After a withdrawal, the words approve nothing at home or in Lab until the sessio
 
 **Some offers need more than the words:**
 
+- Only **Buy** on the card approves spending. Neither chat nor holding a row in Lab's session list counts.
 - A set with a force push or a post needs its card.
 - One post on its own works only while its card is open.
   - The composer adds the form ID and digest he is looking at as `metadata.post`, and `publish/said.ts` checks both.
@@ -775,6 +785,28 @@ An offer that another running server owns is left alone for as long as that serv
 
 Each version ignores the offers and sets another one saved.
 A queued or open card doesn't come back, a running set stops with nothing to say how far it got, and a plan he started asks him again.
+
+**Undoing buy support:** undo dotfiles first, after all buy cards close and every approved buy has a result.
+Undo costello once Lab has no unsettled plan or Publish picks, then Lab after a forms sync without versioned offers.
+Once OpenCode has offered a buy, keep Lab on a version that reads buys or it will reject whole syncs and lose access to threads with buys.
+
+### Buy bodies
+
+Lab stores the whole card. Leave out card numbers, keys and street addresses.
+Publish rejects invisible characters anywhere on the card and checks only `Pays:` for a card number.
+Give prices with a currency symbol and two decimals. `Price` includes tax and shipping.
+
+```text
+Buy: <item, 1–40 characters>
+<one or two sentences on one line, up to 144 characters>
+
+Price: <maximum total now, such as $11.17>
+Renews: <No, $11.17 a year or $20.00 every 3 months, up to 40 characters>
+Pays: <account or card on file, up to 60 characters>
+
+Details:
+<exact page, cart or command, then optional background>
+```
 
 ### Deploy and push bodies
 
@@ -2895,6 +2927,7 @@ The tool also tells the session to say which words it took as the yes.
 
 `push:`, `deploy:` and `post:` lines under a step list what the plan will ship, and `workflow/ship.ts` resolves each to its real target when the plan is proposed.
 The [workflow skill](../skills/prose/diagrams/workflow/SKILL.md) gives their form.
+Plans refuse `buy:`. A Go never covers spending.
 A `deploy: go` line starts as Ask me when its repo is sensitive or has no readable `origin`.
 A plan with any of them is a versioned offer, with the same `offer: 2`, `items` and digest as [Publish](#the-offer-and-its-answer).
 An item with a blank body can never be Go: a force push, or a post without its text.
@@ -2908,7 +2941,7 @@ Click a switch, or press `g` to switch them all.
 
 The choices live under plugin KV `ship/<root>`, apart from the plan, so an older build can still read `flow/<root>`.
 Saving them is what starts the plan: after a crash, the plan starts from them, with the same choices.
-Before `publish` opens a card, it asks `workflow.match` whether an unused Go covers every item in the set.
+For eligible sets, `publish` asks `workflow.match` whether an unused Go covers every item before opening a card.
 If one does, the set starts without a card. Otherwise the user reviews all of it.
 While a [session hold](#parking) applies, no Go counts.
 A Go needs its step ready, and the same kind and target. A post also needs the same preview and text, and a force push never matches.

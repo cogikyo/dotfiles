@@ -3,6 +3,7 @@ import { Session } from "@opencode/schema/session";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Cause, Effect, Option, Schedule, Schema, Semaphore } from "effect";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { ineligible } from "../done/state.ts";
 import { aim, type Due, landed as pushed, send as push } from "../guard/push.ts";
 import { candidates, root as dotfiles } from "../guard/release.ts";
@@ -49,6 +50,7 @@ export type Row = typeof Row.Type;
 const Notice = Schema.Struct({
   id: SessionMessage.ID,
   item: Schema.optionalKey(Schema.String),
+  restart: Schema.optionalKey(Schema.Literal(true)),
   delivered: Schema.Boolean,
 });
 type Notice = typeof Notice.Type;
@@ -171,6 +173,9 @@ function summary({ rows }: Ship) {
   return `Publish: ${rows.map((row) => `${marks[row.state]} ${label(row)}`).join(", ")}`;
 }
 
+const buyReport = ({ id }: Item) =>
+  `call publish({ report: { item: "${id}", outcome, note } }) alone. Use done, failed or unknown. Put the order number or receipt in the note, never a card number.`;
+
 function body(ship: Ship, next?: Row) {
   const { rows, form, said: message } = ship;
   const what = rows.length > 1 ? "set" : local(rows[0]) ? "landing" : rows[0].item.kind;
@@ -188,9 +193,9 @@ function body(ship: Ship, next?: Row) {
       by,
       ...lines,
       `Cullyn approved exactly this purchase: ${JSON.stringify(next.item.body)}`,
-      "Check the seller and final total right before paying. If the seller differs or the total exceeds the card's price, don't pay. Report failed, then offer a new card.",
-      "Pay once. If the result is unclear, report unknown, don't try again, and check with the seller before offering another card.",
-      `Call publish({ report: { item: "${next.item.id}", outcome, note } }) alone. Use done, failed or unknown. Put the order number or receipt in the note, never a card number.`,
+      "Check the item, seller, final total and renewal right before paying. If the total is higher, or anything else differs from the card, don't pay. Report failed, then offer a new card.",
+      "Pay once. If a payment was cut off by an error, a restart or a crash, it may have gone through: look for the order with the seller and never pay again. If that doesn't settle it, report unknown.",
+      `Only after paying, or deciding not to, ${buyReport(next.item)}`,
     ].join("\n");
   const last = next
     ? [
@@ -201,6 +206,18 @@ function body(ship: Ship, next?: Row) {
         "Every approval here is spent. Don't repeat any of it. Anything held back, failed or not reached needs a new offer.",
       ];
   return [by, ...lines, ...last].join("\n");
+}
+
+function restarted({ item }: Row) {
+  const what = name(item);
+  return {
+    description: `Check order: ${what}`,
+    text: [
+      `OpenCode restarted while this purchase was open: ${JSON.stringify(what)} from ${JSON.stringify(item.target)}. It may already be paid.`,
+      "Look for the order with the seller. Don't pay again unless the seller shows there's no order. If you can't tell, report unknown.",
+      `Then ${buyReport(item)}`,
+    ].join("\n"),
+  };
 }
 
 function declined({ form, rows, request }: Ship) {
@@ -238,12 +255,12 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     rows: ship.rows.map((row, index) => (index === at ? { ...row, ...result } : row)),
   });
 
-  const owe = (ship: Ship, item?: string): Ship => ({
+  const owe = (ship: Ship, fields: Pick<Notice, "item" | "restart"> = {}): Ship => ({
     ...ship,
-    notices: [...ship.notices, { id: SessionMessage.ID.create(), ...(item && { item }), delivered: false }],
+    notices: [...ship.notices, { id: SessionMessage.ID.create(), ...fields, delivered: false }],
   });
 
-  const note = (ship: Ship, { id, item }: Notice) => {
+  const note = (ship: Ship, { id, item, restart }: Notice) => {
     const { root, form, said: message, since = 0, rows, notices } = ship;
     const { items, ...call } = progress(ship);
     const answered = (form ?? message) && notices[0].id === id;
@@ -251,7 +268,11 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     return {
       id,
       sessionID: root,
-      ...(approved(ship) ? { description: summary(ship), text: body(ship, next) } : declined(ship)),
+      ...(restart
+        ? restarted(rows[0])
+        : approved(ship)
+          ? { description: summary(ship), text: body(ship, next) }
+          : declined(ship)),
       metadata: {
         source: "publish",
         state: answered ? "answered" : "result",
@@ -356,7 +377,7 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
       return;
     }
     const under = put(ship, at, { state: "started" });
-    const started = handed(row) ? owe(under, row.item.id) : under;
+    const started = handed(row) ? owe(under, { item: row.item.id }) : under;
     yield* save(started);
     if (handed(row)) return void (yield* deliver(started));
     if (local(row)) yield* hooks.landing(ship, at, "landing");
@@ -432,8 +453,18 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
 
   const resume = (root: string) =>
     Effect.gen(function* () {
-      const ship = yield* read(root);
+      let ship = yield* read(root);
       if (!ship || settled(ship) || foreign(ship.owner)) return;
+      const first = ship.rows[0];
+      if (
+        first.item.kind === "buy" &&
+        first.state === "started" &&
+        ship.notices[0]?.delivered &&
+        !isDeepStrictEqual(ship.owner, self())
+      ) {
+        ship = owe(ship, { restart: true });
+        yield* save(ship);
+      }
       const held = ship.rows.find(local);
       if (held && !ship.ended) candidates.set(root, local(held)!);
       yield* advance(yield* verified(ship));
@@ -471,7 +502,7 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
   ): Ship => ({
     ...base,
     ...decisions?.flatMap((item) => (item.kind === "changes" ? { request: item.request } : []))[0],
-    ...((base.form ?? base.said) && rows[0].item.kind !== "buy" && { retire: true }),
+    ...((base.form ?? base.said) && { retire: true }),
     owner: self(),
     at: Date.now(),
     notices: [],

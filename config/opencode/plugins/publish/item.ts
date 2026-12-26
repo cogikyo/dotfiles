@@ -53,6 +53,8 @@ export function picked(bound: Bound, value: unknown) {
 }
 
 export const caps = { target: 200, body: 16 * 1024, offer: 64 * 1024 };
+export const unseen = /([\p{Cf}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u{1d159}]|(?![ \n\t])\p{White_Space})/u;
+export const code = (char: string) => `U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`;
 const bytes = (text: string) => Buffer.byteLength(text);
 
 export function oversized(items: readonly Item[]) {

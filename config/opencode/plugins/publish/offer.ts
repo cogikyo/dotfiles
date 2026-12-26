@@ -1,7 +1,7 @@
 import { Form } from "@opencode/schema/form";
 import type { Tool } from "@opencode/schema/tool";
 import { Schema } from "effect";
-import { caps, digest, most, picked, yes, type Bound, type Item, type Type } from "./item.ts";
+import { caps, code, digest, most, picked, unseen, yes, type Bound, type Item, type Type } from "./item.ts";
 import { misshapen, Post } from "./post.ts";
 
 export const headers = { push: "Push", deploy: "Deploy", post: "Post", buy: "Buy" } satisfies Record<Type, string>;
@@ -37,7 +37,7 @@ Pays: <account or card on file, at most 60 characters>
 Details:
 <exact page, cart or command, then optional background>`,
 };
-export const buying = `For every purchase at any price, offer one effect alone: { type: "buy", target, body }. Only the user's tap on that card approves it, never chat or a plan. Lab stores the whole card, so never put a card number, key or street address anywhere on it. Use the seller as target and this exact body:\n${shapes.buy}`;
+export const buying = `For anything that spends his money at any price, including upgrades, top-ups, metered services and trials that charge later, offer one effect alone: { type: "buy", target, body }. Only his tap on that card approves it, never chat or a plan. Lab stores the whole card, so never put a card number, key or street address anywhere on it. Use the seller as target and this exact body:\n${shapes.buy}`;
 const forceRisk = (branch: string, remote: string) =>
   `Force push: replaces ${branch} on ${remote} and can drop commits there`;
 const versions = "If only docs, skills or site versions land first, the same change goes on top of them";
@@ -179,7 +179,7 @@ const cardNumber = /(?:\d[ .-]?){12}/u;
 function buyLine(line: string, prefix: string, limit = Infinity) {
   if (!line?.startsWith(prefix)) return;
   const text = line.slice(prefix.length);
-  if (text && text.trim() === text && !/[\t\p{Zl}\p{Zp}]/u.test(text) && Array.from(text).length <= limit) return text;
+  if (text && text.trim() === text && !text.includes("\t") && Array.from(text).length <= limit) return text;
 }
 
 function validRenewal(text: string) {
@@ -234,12 +234,18 @@ function revision(body: string) {
 
 const local = (effect: Effect) => effect.type === "deploy" && effect.target.trim() === destination;
 
+function invisible(text: string) {
+  const match = unseen.exec(text);
+  if (match) return `Remove the invisible character ${code(match[0])}.`;
+}
+
 const Target = Schema.String.annotate({
   description: "One line naming the seller, environment, destination, branch or ref.",
 }).check(
   Schema.makeFilter(
     (text: string) =>
       (filled(text) && !/\p{Cc}/u.test(text) && bytes(text) <= caps.target) ||
+      invisible(text) ||
       "Give the target as one nonblank line of at most 200 bytes.",
   ),
 );
@@ -248,11 +254,13 @@ const Body = Schema.String.annotate({ description: "Exactly what the user approv
   Schema.makeFilter(
     (text: string) =>
       (filled(text) && !/(?![\n\t])\p{Cc}/u.test(text) && bytes(text) <= caps.body) ||
+      invisible(text) ||
       "Give a nonblank body of at most 16 KiB without control characters other than newlines and tabs.",
   ),
 );
 
 const Action = Schema.Struct({ type: Schema.Literals(["push", "deploy", "buy"]), target: Target, body: Body }).check(
+  Schema.makeFilter(({ type, target, body }) => type !== "buy" || (invisible(target) ?? invisible(body) ?? true)),
   Schema.makeFilter(
     (effect) => !local(effect) || (effect.target === destination && !!revision(effect.body)) || instructions,
   ),
@@ -295,8 +303,6 @@ const problems = (effects: readonly Effect[]) =>
       return issue ? [{ path: ["effects", index], issue }] : [];
     }
     const { type, target, body } = effect;
-    if (type === "buy" && /[\p{Zl}\p{Zp}]/u.test(target))
-      return [{ path: ["effects", index, "target"], issue: "Give the seller on one line." }];
     const problem =
       type === "buy"
         ? buyBrief(body)

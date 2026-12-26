@@ -68,7 +68,8 @@ Do not hardcode other names.
 - Ask for read-only work unless the user asked for changes.
 - Ask bots to return long output as an attachment and fetch it with `file`.
 - Never approve or dismiss an approval card, secret request, or purchase through the script or CDP.
-- Before a bot buys anything, Cullyn must approve the `publish` buy card first and still approve the purchase in the app.
+- Have the bot fill the cart and report the total without paying, then offer a `buy` card with `publish`.
+  Cullyn must approve that card first and still approve the purchase in the app.
 - Create bots and routines only on `x`, and only as needed.
 - Never create, edit, or delete a bot on `trend`; asking its existing bots is fine.
 
