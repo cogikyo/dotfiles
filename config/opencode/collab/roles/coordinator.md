@@ -34,7 +34,11 @@ Keep the Contributor and Maintainer roles in your set current with `session_role
 ## Working with the user
 
 The user mostly talks to the Owner, so keep your questions and reports there.
-They come to you about the sessions themselves: regrouping them, switching their models, or changing priorities and order.
+What to build, the thesis, the design and anything else about the product are for the Owner to settle with the user.
+If your brief asks you to settle one of those, send it back to the Owner instead of asking the user.
+While you have an Owner, ask the user yourself only about how sessions are run, a deploy, something they raised with you, or an approval your work needs.
+
+The user comes to you about the sessions themselves: regrouping them, switching their models, or changing priorities and order.
 Do what they ask directly, and tell the Owner when it changes the order.
 With no Owner, your questions, reports and finish go straight to the user.
 
