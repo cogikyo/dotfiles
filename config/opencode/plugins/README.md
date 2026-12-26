@@ -535,6 +535,7 @@ The set also records that the plan's matching Goes still have to be used up, and
 It starts each effect only after the last one is confirmed, and shows approved, running, done, failed and not reached above the composer.
 
 - **Pushes** run from the server, which then reads the branch back from the remote.
+  - A later non-force push of a landing's tip to that `master` in the same set sends [the commit that landed](#local-landings).
 - **Local landings** put the approved commits on `~/dotfiles` master, as [Local landings](#local-landings) describes.
 - **Posts** go through the forge's own CLI, as [Posts](#posts) describes.
 - **Other deploys** go to the agent, which runs the deploy once and calls `publish({ report: { item, outcome, note } })`.
@@ -592,6 +593,14 @@ Git refuses to overwrite local changes in `~/dotfiles`, including untracked and 
 The note gives the cause and the files, and the change needs a new offer.
 When it lands, the note names the approved commit and the one on master.
 A replayed commit has a new ID, so the topic branch's own tip isn't on master.
+
+A push later in the same set follows the replay if it names the approved tip and goes to `master` on a remote of `~/dotfiles`.
+It sends the commit that landed, even if master has moved again, and its note names both commits.
+Right before that push, the server reads the remote's master, which must already have the commit the replay sits on.
+That way the push adds only the replayed commits.
+Nothing is pushed if the remote lacks that commit, if the server can't tell, or if the remote's master moves during the push.
+When the server can tell which other commits the push would have sent, the note names up to five.
+Force pushes and pushes to any other branch or repo still send the exact commit on the card.
 
 A plan's Go covers a landing only while master is at its base.
 If master has already moved when the change is offered, a card opens instead.
@@ -783,6 +792,7 @@ The first Details line of a push names the exact push, and each effect holds one
 - The **remote** is one of that repo's named remotes, with one push URL.
 - The **branch** is its name on the remote, without `refs/heads/`.
 - The **commit** is what the branch will point to, as 40 lowercase hex characters, and exists in that repo.
+  - After a replayed landing, the branch gets [the commit that landed](#local-landings) instead.
 - The word `force` marks a force push.
   - Its first risk must be `Force push: replaces <branch> on <remote> and can drop commits there`.
   - It needs the branch's remote-tracking ref, which names the commit it replaces.
@@ -803,7 +813,7 @@ A push can be offered only from a local session, and a set can't list two pushes
 The item's target is the remote's real push URL and the full branch ref, and a URL that starts with `-` is refused.
 Right before pushing, the server reads the remote again and pushes nothing if it no longer points to that URL.
 The repo path is the real top level of the checkout, or the Git directory when there is no working tree.
-The server pushes only the named commit to that ref, without tags or submodules.
+The server pushes only the named commit, or [its replay](#local-landings), to that ref, without tags or submodules.
 A force push uses `--force-with-lease` with the commit read when it was offered, so Git rejects it if the remote branch has moved.
 Force pushes always need a card.
 

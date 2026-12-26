@@ -2,9 +2,10 @@ import type { Plugin } from "@opencode/plugin/effect";
 import { Session } from "@opencode/schema/session";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Cause, Effect, Option, Schedule, Schema, Semaphore } from "effect";
+import path from "node:path";
 import { ineligible } from "../done/state.ts";
-import { landed as pushed, send as push } from "../guard/push.ts";
-import { candidates } from "../guard/release.ts";
+import { aim, type Due, landed as pushed, send as push } from "../guard/push.ts";
+import { candidates, root as dotfiles } from "../guard/release.ts";
 import { located, opened } from "../mail/store.ts";
 import { workWait } from "../mail/verdicts.ts";
 import { alert, arrived } from "../question/arrived.ts";
@@ -112,6 +113,15 @@ const settled = ({ ended, notices }: Ship) => !!ended && notices.every(({ delive
 export const approved = ({ rows }: Ship) => rows.some(({ state }) => state !== "held");
 export const kinds = ({ rows, request }: Ship): Decision["kind"][] =>
   rows.map(({ state }) => (state !== "held" ? "approved" : request ? "changes" : "hold"));
+
+function due({ rows }: Ship, prepared: typeof Pushed.Type): Due {
+  const landing = rows.find(local);
+  const replays = landing && local(landing);
+  if (landing?.state !== "done" || !landing.tip || landing.tip === replays?.tip) return prepared;
+  const master = aim(path.join(dotfiles, ".git"), prepared.remote, "master");
+  if (prepared.old || prepared.commit !== replays?.tip || prepared.target !== master) return prepared;
+  return { ...prepared, commit: landing.tip, replays };
+}
 
 function shut(session: Session.Info) {
   const { park, ...metadata } = session.metadata ?? {};
@@ -283,7 +293,7 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
 
   const perform = (ship: Ship, at: number): Effect.Effect<Result, unknown> => {
     const { effect, item, push: prepared, account, go } = ship.rows[at];
-    if (prepared) return Effect.promise(() => push(prepared));
+    if (prepared) return Effect.promise(() => push(due(ship, prepared)));
     if (effect.type === "post")
       return Effect.promise(async () => {
         const checked = await fresh(effect, item);
@@ -380,9 +390,10 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
       logged(root),
     );
 
-  const check = Effect.fn("publish.recheck")(function* (row: Row) {
+  const check = Effect.fn("publish.recheck")(function* (ship: Ship, at: number) {
+    const row = ship.rows[at];
     if (row.push) {
-      const seen = yield* Effect.promise(() => pushed(row.push!));
+      const seen = yield* Effect.promise(() => pushed(due(ship, row.push!)));
       return seen ?? { state: "unknown" as const, note: "The server restarted while it was pushing." };
     }
     if (row.effect.type === "post" && row.account) {
@@ -394,7 +405,7 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
 
   const verified = Effect.fn("publish.verified")(function* (ship: Ship) {
     const at = ship.rows.findIndex((row) => row.state === "started" && !handed(row));
-    const next = at < 0 ? ship : put(ship, at, yield* check(ship.rows[at]));
+    const next = at < 0 ? ship : put(ship, at, yield* check(ship, at));
     if (next !== ship) yield* save(next);
     yield* record(next);
     return next;

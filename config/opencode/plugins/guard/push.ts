@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import type { Push } from "../publish/offer.ts";
 import { expand } from "./paths.ts";
 import { plain } from "./policy.ts";
-import { env, exec } from "./release.ts";
+import { type Candidate, env, exec } from "./release.ts";
 
 export type Prepared = {
   readonly target: string;
@@ -16,10 +16,12 @@ export type Prepared = {
   readonly commit: string;
   readonly old?: string;
 };
+export type Due = Prepared & { readonly replays?: Candidate };
 export type Result = { readonly state: "done" | "failed" | "unknown"; readonly note: string };
 
 const run = promisify(execFile);
 const patience = 30 * 60 * 1000;
+export const aim = (common: string, remote: string, branch: string) => `${common} ${remote} ${branch}`;
 
 async function read(signal: AbortSignal, dir: string, ...args: string[]) {
   try {
@@ -56,7 +58,7 @@ export async function locate({ repo, remote, branch }: Pick<Push, "repo" | "remo
   const urls = (await read(signal, dir, "remote", "get-url", "--push", "--all", remote)).split("\n");
   if (urls.length !== 1) throw new Error(`${remote} pushes to ${urls.length} places. Name a remote with one push URL.`);
   if (urls[0].startsWith("-")) throw new Error(`${remote} pushes to ${urls[0]}, which Git would read as an option.`);
-  return { target: `${common} ${remote} ${branch}`, dir, remote, endpoint: urls[0], ref };
+  return { target: aim(common, remote, branch), dir, remote, endpoint: urls[0], ref };
 }
 
 export async function prepare({ commit, force, ...named }: Push, signal: AbortSignal): Promise<Prepared> {
@@ -78,14 +80,17 @@ export async function prepare({ commit, force, ...named }: Push, signal: AbortSi
 
 async function tip({ dir, endpoint, ref }: Prepared) {
   const { stdout } = await run("git", ["-C", dir, "ls-remote", "--", endpoint, ref], { env, timeout: 60_000 });
-  return stdout.split("\t")[0].trim();
+  const rows = stdout.split("\n").map((row) => row.split("\t"));
+  return rows.find(([id, name]) => name === ref && /^[a-f0-9]{40}$/u.test(id))?.[0] ?? "";
 }
 
-export async function landed(push: Prepared): Promise<Result | undefined> {
+export async function landed(push: Due): Promise<Result | undefined> {
   const now = await tip(push).catch(() => undefined);
   if (now === undefined)
     return { state: "unknown", note: `Could not read ${push.ref} on ${push.endpoint}. Check it before another push.` };
-  if (now === push.commit) return { state: "done", note: `${push.ref} is at ${push.commit}` };
+  if (now !== push.commit) return;
+  const from = push.replays ? `, the approved ${push.replays.tip} replayed on newer commits` : "";
+  return { state: "done", note: `${push.ref} is at ${push.commit}${from}` };
 }
 
 const aimed = ({ remote, endpoint }: Prepared) => [
@@ -103,13 +108,47 @@ async function moved(push: Prepared) {
   return found.some((address) => address !== endpoint);
 }
 
-export async function send(push: Prepared): Promise<Result> {
-  const { dir, remote, endpoint, ref, commit, old } = push;
+async function excess(push: Prepared, replays: Candidate): Promise<{ now: string } | { problem: string }> {
+  const { dir, remote, endpoint, ref, commit } = push;
+  const now = await tip(push);
+  if (!now) return { problem: `${endpoint} has no ${ref}.` };
+  const signal = AbortSignal.timeout(9000);
+  if (!(await read(signal, dir, "rev-parse", "--verify", "--quiet", `${now}^{commit}`)))
+    return { problem: `${ref} on ${remote} is at ${now.slice(0, 12)}, which ${dir} doesn't have. Fetch it first.` };
+  const revs = async (...args: string[]) => (await exec(signal, "-C", dir, "rev-list", ...args)).stdout.trim();
+  const count = await revs("--count", `${replays.base}..${replays.tip}`);
+  const extra = (await revs("--reverse", `${commit}~${count}`, `^${now}`)).split("\n").filter(Boolean);
+  if (!extra.length) return { now };
+  const names = extra.slice(0, 5).map((id) => id.slice(0, 12));
+  const list = names.join(", ") + (extra.length > 5 ? ` and ${extra.length - 5} more` : "");
+  return { problem: `It would also send commits that aren't on ${remote} and weren't in this set: ${list}.` };
+}
+
+const pinned = ({ remote, ref }: Prepared, now: string) => [
+  "-c",
+  "hook.pre-push.enabled=true",
+  "-c",
+  "hook.opencode-publish.enabled=true",
+  "-c",
+  "hook.opencode-publish.event=pre-push",
+  "-c",
+  `hook.opencode-publish.command=check() { while read -r _ _ to at; do [ "$to $at" = "${ref} ${now}" ] || { echo "Not pushed. ${ref} on ${remote} moved during the push." >&2; exit 1; }; done; }; check`,
+];
+
+export async function send(push: Due): Promise<Result> {
+  const { dir, remote, endpoint, ref, commit, old, replays } = push;
   if (await moved(push).catch(() => true))
     return { state: "failed", note: `Not pushed. ${remote} no longer pushes to ${endpoint}.` };
+  const checked =
+    replays &&
+    (await excess(push, replays).catch(({ stderr, message }: ExecFileException & { stderr?: string }) => ({
+      problem: `Could not check which commits this would send: ${(stderr?.trim() || message).slice(-600)}`,
+    })));
+  if (checked && "problem" in checked) return { state: "failed", note: `Not pushed. ${checked.problem}` };
+  const pin = checked ? pinned(push, checked.now) : [];
   const force = old ? [`--force-with-lease=${ref}:${old}`] : [];
   const flags = ["--no-follow-tags", "--recurse-submodules=no", ...force];
-  const args = ["-C", dir, ...aimed(push), "push", ...flags, "--", remote, `${commit}:${ref}`];
+  const args = ["-C", dir, ...aimed(push), ...pin, "push", ...flags, "--", remote, `${commit}:${ref}`];
   const reason = await run("git", args, { env, timeout: patience, maxBuffer: 16 * 1024 * 1024 }).then(
     () => undefined,
     ({ killed, stderr, message }: ExecFileException & { stderr?: string }) =>
