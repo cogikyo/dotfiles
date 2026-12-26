@@ -11,6 +11,13 @@ Cut words, boxes and extras hard.
 Then spend what's left on one idea that's drawn well and moves.
 Stopping after the cut leaves a plain default, and plain is still slop.
 
+## Settle the app before its landing page
+
+- Start no landing page until the user has agreed what the app is, who it's for and why they'd come back.
+  - A brief, a plan or an old description of the app doesn't count as agreement.
+  - If any of it is open, ask about that and draw nothing, instead of guessing on the page.
+- Then get the logo agreed on its own, before you start the page.
+
 ## Match what's there
 
 - Open the closest finished screen first, and reuse its parts, sizes, colors, icons and motion.
