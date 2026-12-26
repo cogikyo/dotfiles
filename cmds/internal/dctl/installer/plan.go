@@ -68,8 +68,15 @@ type cmd struct {
 func run(args ...string) cmd { return cmd{Args: args} }
 
 func (p plan) partition() []cmd {
+	sector := int64(p.Disk.Sector)
+	count := (1 << 20) / sector
+	tailSeek := p.Disk.Size/sector - count
+	bs := fmt.Sprintf("bs=%d", sector)
+	cnt := fmt.Sprintf("count=%d", count)
 	return []cmd{
-		run("wipefs", "--all", "--force", p.Disk.Path),
+		run("wipefs", "--all", p.Disk.Path),
+		run("dd", "if=/dev/zero", "of="+p.Disk.Path, bs, cnt, "conv=fsync"),
+		run("dd", "if=/dev/zero", "of="+p.Disk.Path, bs, fmt.Sprintf("seek=%d", tailSeek), cnt, "conv=fsync"),
 		run("sgdisk", "--new=1:0:"+espSize, "--typecode=1:ef00", "--new=2:0:0", "--typecode=2:8309", p.Disk.Path),
 		run("udevadm", "settle"),
 	}
@@ -80,6 +87,7 @@ func (p plan) format() []cmd {
 	return []cmd{
 		{Args: []string{"cryptsetup", "luksFormat", "--type=luks2", "--batch-mode", "--uuid=" + p.LUKSID, "--key-file=-", luks}, Key: true},
 		{Args: []string{"cryptsetup", "open", "--allow-discards", "--persistent", "--key-file=-", luks, mapper}, Key: true},
+		run("wipefs", "--all", p.Disk.part(1)),
 		run("mkfs.fat", "-F", "32", "-i", strings.ReplaceAll(p.ESPID, "-", ""), p.Disk.part(1)),
 		run("mkfs.btrfs", "--uuid="+p.RootID, "/dev/mapper/"+mapper),
 	}

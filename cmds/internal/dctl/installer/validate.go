@@ -59,6 +59,13 @@ func (s *session) validate(ctx context.Context, p plan) error {
 			errs = append(errs, fmt.Errorf("%s has no embedded cmdline and limine.conf lacks %s", name, want))
 		}
 	}
+	espOut, err := s.sh.output(ctx, "blkid", "-s", "UUID", "-o", "value", p.Disk.part(1))
+	switch got := strings.TrimSpace(string(espOut)); {
+	case err != nil:
+		errs = append(errs, err)
+	case !strings.EqualFold(got, p.ESPID):
+		errs = append(errs, fmt.Errorf("ESP UUID on %s is %q, fstab names %s", p.Disk.part(1), got, p.ESPID))
+	}
 	out, err := s.sh.output(ctx, "blkid", "-s", "UUID", "-o", "value", p.Disk.part(2))
 	switch got := strings.TrimSpace(string(out)); {
 	case err != nil:
@@ -69,6 +76,6 @@ func (s *session) validate(ctx context.Context, p plan) error {
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
-	s.u.OK("boot entries match %s, LUKS UUID %s", p.Disk.part(2), p.LUKSID)
+	s.u.OK("boot entries match %s (LUKS UUID %s) and %s (ESP UUID %s)", p.Disk.part(2), p.LUKSID, p.Disk.part(1), p.ESPID)
 	return nil
 }

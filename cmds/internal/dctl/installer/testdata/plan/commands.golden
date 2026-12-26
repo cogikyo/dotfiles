@@ -1,10 +1,13 @@
 # partition
-wipefs --all --force /dev/nvme0n1
+wipefs --all /dev/nvme0n1
+dd if=/dev/zero of=/dev/nvme0n1 bs=512 count=2048 conv=fsync
+dd if=/dev/zero of=/dev/nvme0n1 bs=512 seek=3907027120 count=2048 conv=fsync
 sgdisk --new=1:0:+4G --typecode=1:ef00 --new=2:0:0 --typecode=2:8309 /dev/nvme0n1
 udevadm settle
 # format
 cryptsetup luksFormat --type=luks2 --batch-mode --uuid=6f1c2a7e-3b4d-4e5f-8a9b-0c1d2e3f4a5b --key-file=- /dev/nvme0n1p2 <passphrase
 cryptsetup open --allow-discards --persistent --key-file=- /dev/nvme0n1p2 root <passphrase
+wipefs --all /dev/nvme0n1p1
 mkfs.fat -F 32 -i 5A3C91E7 /dev/nvme0n1p1
 mkfs.btrfs --uuid=0d9e8f7a-6b5c-4d3e-9f2a-1b0c9d8e7f6a /dev/mapper/root
 # subvolumes

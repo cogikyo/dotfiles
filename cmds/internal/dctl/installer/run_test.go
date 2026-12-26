@@ -57,6 +57,19 @@ func (f *fake) luksID() string {
 	return ""
 }
 
+func (f *fake) espID() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.calls {
+		if len(c) > 1 && c[0] == "mkfs.fat" {
+			if i := slices.Index(c, "-i"); i >= 0 && i+1 < len(c) && len(c[i+1]) == 8 {
+				return c[i+1][:4] + "-" + c[i+1][4:]
+			}
+		}
+	}
+	return ""
+}
+
 func (f *fake) mount(add string, drop func(string) bool) {
 	f.mounts = slices.DeleteFunc(f.mounts, drop)
 	if add != "" {
@@ -128,6 +141,9 @@ func (f *fake) output(ctx context.Context, args ...string) ([]byte, error) {
 		}
 		return []byte("kvm\n"), nil
 	case "blkid":
+		if strings.HasSuffix(args[len(args)-1], "1") {
+			return []byte(f.espID() + "\n"), nil
+		}
 		return []byte(f.luksID() + "\n"), nil
 	case "arch-chroot":
 		if slices.Contains(args, "list-heads") {
