@@ -128,7 +128,13 @@ export function tool(core: Service) {
   const ask = async (asks: NonNullable<Input["ask"]>, call: Call) => {
     validateAsks(asks);
     validateUnparks(asks);
+    if (asks.filter(({ read }) => read).length > 1) throw new Error("questions: ask one `read` card at a time");
+    const earlier = asks.some(({ read }) => read) ? await core.unread(call.sessionID) : [];
     const made = await core.ask(asks.map(reading), call);
+    const self = { by: call.sessionID, ancestor: false };
+    await Promise.all(
+      earlier.map(({ id }) => core.settle(id, (current) => close(current, self, "Replaced by a newer page."))),
+    );
     const parent = made[0]?.parent;
     return [
       `Asked ${made.map((question) => `${question.id} ("${question.header}")`).join(", ")}.`,

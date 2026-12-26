@@ -337,12 +337,13 @@ If the asker passes its own options, the card still adds **Still lost**.
 Only Cullyn can answer it, and **Got it** approves nothing.
 While it's open, `question/server.ts` refuses the asker's `publish`, `run`, `build/*` subagents, new or changed workflow plans, and edits outside `/tmp/opencode/`.
 Shell commands, reads, scouts, reviews, mail and lanes already running go on.
-Any answer or dismissal ends the hold, even if the page has expired.
-The asker can close the card itself only after Cullyn has typed in that session.
+Any answer or dismissal ends the hold, even if the page has expired, and so does closing the session.
+A session has one open read card at a time, so asking a new one closes the earlier one.
+The asker can close the card itself only after Cullyn has typed in that session since the card opened or reopened.
 Gemini's own file tools skip `execute.before`, so the hold doesn't stop edits made with them.
 
 **Explain**, on every card but a run, sends a fixed sentence as his answer that asks for such a write-up.
-A draft reply stays in the composer.
+In the TUI it takes a second press, as **× Dismiss** does, and a draft reply stays in the composer.
 
 Before it settles a card as Cullyn's, the server checks with the app that sent the answer, dismissal or reopening.
 Each one carries a `ref` that names its sender, and the sender must repeat the same input over its own socket.

@@ -39,7 +39,7 @@ const instructions = (hold: boolean, lead: boolean) =>
     "- Read newer chat first. Honor answers, declines, deferrals, chat choices, manual handoffs and /goal holds. A new result or deadline does not reopen a held decision. A dismissed live-check verdict waits for chat. Ready is not a verdict.",
     "- Hiding a card alone calls for no action. Close an ordinary `questions` card with `id` and `why` if chat clearly answered it. Chat never grants card approval. If still blocked, point to the same open request. Never duplicate or poll. Re-raise only if still required and not on hold.",
     hold
-      ? "- A resume:false park holds this session until Cullyn's input or until he starts a workflow. Start no approved work and relaunch no jobs. Check returned results, then ask for his go on the next step unless a request for it is open, answered or dismissed."
+      ? "- A resume:false park or an open `read` card holds this session until Cullyn's input or until he starts a workflow. Start no approved work and relaunch no jobs. Check returned results, then ask for his go on the next step unless a request for it is open, answered or dismissed."
       : "- Continue already-approved work now, including independent steps and post-commit work. During /regroup or recovery, start nothing that depends on a required audit or unresolved scope decision until it settles. Check returned results before updating the workflow. Do not relaunch jobs.",
     '- Short running jobs that report back here need no extra alarm. For a clear, short work wait, call `session_park` with `why`, `next` and `wake: {kind: "wait"}`. Set `wake.at` if known; otherwise it rechecks in 30 minutes or on any result. Relay the receipt. Do not poll or schedule a second alarm. After the third timeout ask via `questions` only if still blocked.',
     lead
@@ -286,7 +286,7 @@ const check = (
     const lanes = yield* progress(ctx, state?.flow);
     const standby =
       standsBy(recover(session)) && state !== undefined && !state.flow && (!goal || goal.status === "complete");
-    const hold = frozen(file, session);
+    const hold = frozen(file, session) || (yield* Effect.tryPromise(() => core.unread(sessionID))).length > 0;
     const verdict = review({
       sessionID,
       session,
@@ -467,10 +467,10 @@ export default Plugin.define({
         Effect.gen(function* () {
           if (event.tool === "question") asked.add(event.id);
           if (!starts(event.tool, event.input, ctx.location.directory)) return;
-          const question = yield* Effect.promise(() =>
+          const unread = yield* Effect.promise(() =>
             core.unread(event.sessionID).catch((error: unknown) => void fail("read hold", error)),
           );
-          if (question) return yield* new Tool.Error({ message: held(question) });
+          if (unread?.[0]) return yield* new Tool.Error({ message: held(unread[0]) });
         }),
       );
 

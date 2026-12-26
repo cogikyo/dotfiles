@@ -147,16 +147,16 @@ const explain = "I'm lost. Load the explain skill and write this up for me to re
 
 type DockProps = { context: Context; store: LiveStore; sessionID: string; row: Row; replies: Replies };
 
-function dismissal(props: DockProps) {
+function arming(props: DockProps) {
   const [armedAt, arm] = createSignal<number>();
   const disarm = () => arm(undefined);
-  const press = () => {
+  const press = (run: () => void) => {
     const at = armedAt();
     const now = Date.now();
     if (at === undefined) return arm(now);
     if (now - at < TAP_GUARD_MS) return;
     disarm();
-    void props.store.dismiss(props.sessionID, props.row);
+    run();
   };
   createEffect(() => {
     if (armedAt() === undefined) return;
@@ -173,16 +173,43 @@ function dismissal(props: DockProps) {
   return { armed: () => armedAt() !== undefined, disarm, press };
 }
 
+function Armed(props: {
+  context: Context;
+  arm: ReturnType<typeof arming>;
+  label: string;
+  confirm: string;
+  disabled: boolean;
+  run: () => void;
+}) {
+  return (
+    <box flexShrink={0} onMouseOut={() => props.arm.disarm()} onMouseScroll={() => props.arm.disarm()}>
+      <Action
+        context={props.context}
+        label={props.arm.armed() ? props.confirm : props.label}
+        quiet
+        primary={props.arm.armed()}
+        tone={props.arm.armed() ? props.context.theme.text.feedback.warning.base : undefined}
+        disabled={props.disabled}
+        run={() => props.arm.press(props.run)}
+      />
+    </box>
+  );
+}
+
 function Dock(props: DockProps) {
   const dimensions = useTerminalDimensions();
   const [details, show] = createSignal(false);
   const height = () => dimensions().height;
   const busy = () => props.replies.pending() || props.store.busy(props.row.id);
-  const dismiss = dismissal(props);
+  const dismiss = arming(props);
+  const lost = arming(props);
   createEffect(
     on(
       [details, busy, () => props.replies.attached(props.row), () => props.store.picked(props.sessionID, props.row.id)],
-      dismiss.disarm,
+      () => {
+        dismiss.disarm();
+        lost.disarm();
+      },
     ),
   );
 
@@ -228,10 +255,11 @@ function Dock(props: DockProps) {
             />
           </Show>
           <Show when={!props.row.terminal}>
-            <Action
+            <Armed
               context={props.context}
+              arm={lost}
               label="Explain"
-              quiet
+              confirm="Confirm"
               disabled={busy()}
               run={() => void props.store.answer(props.sessionID, props.row, { text: explain })}
             />
@@ -243,17 +271,14 @@ function Dock(props: DockProps) {
             disabled={busy()}
             run={() => props.replies.hide(props.row)}
           />
-          <box flexShrink={0} onMouseOut={dismiss.disarm} onMouseScroll={dismiss.disarm}>
-            <Action
-              context={props.context}
-              label={dismiss.armed() ? "× Confirm" : "× Dismiss"}
-              quiet
-              primary={dismiss.armed()}
-              tone={dismiss.armed() ? props.context.theme.text.feedback.warning.base : undefined}
-              disabled={busy()}
-              run={dismiss.press}
-            />
-          </box>
+          <Armed
+            context={props.context}
+            arm={dismiss}
+            label="× Dismiss"
+            confirm="× Confirm"
+            disabled={busy()}
+            run={() => void props.store.dismiss(props.sessionID, props.row)}
+          />
         </box>
       </box>
     </box>

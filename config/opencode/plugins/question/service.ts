@@ -237,10 +237,15 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
       .map(({ id }) => ({ id, wait: true, approval: false })),
   ];
 
-  const unread = async (sessionID: string) =>
-    (await book.all()).find((question) => question.asker === sessionID && question.state === "open" && question.read);
+  const unread = async (sessionID: string) => {
+    const open = (await book.all()).filter(
+      ({ asker, state, read }) => asker === sessionID && state === "open" && read !== undefined,
+    );
+    return (await view(open)).map(({ question }) => question);
+  };
 
-  const spoke = ({ asker, at }: Question) => opened(file, (db) => !!db.query(typed).get(asker, at));
+  const spoke = ({ asker, at, reopened = at }: Question) =>
+    opened(file, (db) => !!db.query(typed).get(asker, reopened));
 
   const plan = async (question: Question): Promise<Notice[]> => {
     const by = question.settled?.by ?? "user";
