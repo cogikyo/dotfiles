@@ -21,7 +21,8 @@ func NewClient(socketPath string) *Client {
 	return &Client{SocketPath: socketPath}
 }
 
-// Send writes command and returns the first response (15s deadline, 64 KiB cap).
+// Send writes command and returns the response, read until the daemon closes the connection (15s read deadline).
+// An empty response is an error.
 func (c *Client) Send(command string) (string, error) {
 	conn, err := net.Dial("unix", c.SocketPath)
 	if err != nil {
@@ -36,13 +37,15 @@ func (c *Client) Send(command string) (string, error) {
 	if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
 		return "", err
 	}
-	buf := make([]byte, 64*1024)
-	n, err := conn.Read(buf)
+	resp, err := io.ReadAll(conn)
 	if err != nil {
 		return "", err
 	}
+	if len(resp) == 0 {
+		return "", io.EOF
+	}
 
-	return string(buf[:n]), nil
+	return string(resp), nil
 }
 
 // StreamReconnect streams a subscription command, reconnecting when the daemon restarts.

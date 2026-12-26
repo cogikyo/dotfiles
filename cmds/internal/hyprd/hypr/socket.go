@@ -6,6 +6,7 @@ package hypr
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -44,7 +45,8 @@ func (c *Client) EventSocketPath() string {
 	return filepath.Join(filepath.Dir(c.socketPath), ".socket2.sock")
 }
 
-// Request sends a command and returns the raw response.
+// Request sends a command and returns the raw response, read until Hyprland closes the connection.
+// An empty response is an error.
 // Dialing has a three-second timeout, followed by a separate three-second deadline for writing and reading.
 func (c *Client) Request(command string) ([]byte, error) {
 	conn, err := net.DialTimeout("unix", c.socketPath, requestTimeout)
@@ -60,13 +62,15 @@ func (c *Client) Request(command string) ([]byte, error) {
 		return nil, fmt.Errorf("write command: %w", err)
 	}
 
-	buf := make([]byte, 64*1024)
-	n, err := conn.Read(buf)
+	resp, err := io.ReadAll(conn)
 	if err != nil {
 		return nil, fmt.Errorf("read response: %w", err)
 	}
+	if len(resp) == 0 {
+		return nil, fmt.Errorf("read response: %w", io.EOF)
+	}
 
-	return buf[:n], nil
+	return resp, nil
 }
 
 // Window mirrors the JSON from `hyprctl -j clients`.
