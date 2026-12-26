@@ -20,6 +20,7 @@ const (
 	bluezBatteryInterface = "org.bluez.Battery1"
 	bluezTransport        = "org.bluez.MediaTransport1"
 	bluezOperationTimeout = 12 * time.Second
+	bluezScanRetry        = 5 * time.Second
 	noiseOperationTimeout = 4 * time.Second
 	a2dpGrace             = 30 * time.Second
 	a2dpHeals             = 2
@@ -164,6 +165,7 @@ func (b *Bluetooth) Start(ctx context.Context, notify func(data any)) error {
 	var signalOwner string
 	var scanPending bool
 	var scanWanted bool
+	var retryC <-chan time.Time
 	var pending *bluetoothOperation
 	var token uint64
 	var deadline *time.Timer
@@ -324,7 +326,11 @@ func (b *Bluetooth) Start(ctx context.Context, notify func(data any)) error {
 			if signal.Sender == owner && a2dpTransportAdded(signal, path) {
 				audio.saw()
 			}
-			if signal.Sender == owner && relevantBluezSignal(signal, path) {
+			filterPath := path
+			if scanPending {
+				filterPath = ""
+			}
+			if signal.Sender == owner && relevantBluezSignal(signal, filterPath) {
 				bluezRevision++
 				if trackedBluezDisconnected(signal, path) {
 					audio.track(false)
@@ -381,10 +387,14 @@ func (b *Bluetooth) Start(ctx context.Context, notify func(data any)) error {
 				bluez = BluetoothState{Status: "unknown"}
 				clearNoise()
 				publish()
+				retryC = time.After(bluezScanRetry)
 			}
 			if scanWanted {
 				startScan()
 			}
+		case <-retryC:
+			retryC = nil
+			startScan()
 		case result := <-results:
 			if pending == nil || result.generation != generation || result.token != pending.token {
 				continue
@@ -780,29 +790,24 @@ func changedBluezOwner(signal *dbus.Signal) (string, bool) {
 }
 
 func relevantBluezSignal(signal *dbus.Signal, trackedPath dbus.ObjectPath) bool {
+	if len(signal.Body) < 2 {
+		return false
+	}
+	if signal.Name == "org.freedesktop.DBus.Properties.PropertiesChanged" {
+		iface, _ := signal.Body[0].(string)
+		return (iface == bluezDeviceInterface || iface == bluezBatteryInterface) &&
+			(trackedPath == "" || belongsToDevice(signal.Path, trackedPath))
+	}
+
+	path, ok := signal.Body[0].(dbus.ObjectPath)
+	if !ok || (trackedPath != "" && !belongsToDevice(path, trackedPath)) {
+		return false
+	}
 	switch signal.Name {
-	case "org.freedesktop.DBus.Properties.PropertiesChanged":
-		if len(signal.Body) == 0 {
-			return false
-		}
-		iface, ok := signal.Body[0].(string)
-		if !ok {
-			return false
-		}
-		if iface == bluezDeviceInterface {
-			return true
-		}
-		return iface == bluezBatteryInterface && belongsToDevice(signal.Path, trackedPath)
 	case "org.freedesktop.DBus.ObjectManager.InterfacesAdded":
-		if len(signal.Body) < 2 {
-			return false
-		}
 		interfaces, ok := signal.Body[1].(map[string]map[string]dbus.Variant)
 		return ok && (interfaces[bluezDeviceInterface] != nil || interfaces[bluezBatteryInterface] != nil || interfaces[bluezTransport] != nil)
 	case "org.freedesktop.DBus.ObjectManager.InterfacesRemoved":
-		if len(signal.Body) < 2 {
-			return false
-		}
 		interfaces, ok := signal.Body[1].([]string)
 		if !ok {
 			return false
