@@ -472,19 +472,19 @@ func writeSnapshotFile(snap Snapshot) (string, error) {
 	}
 	snap.Name = slug
 
-	root, err := repoSessionsRoot()
+	root, err := snapshotRoot()
 	if err != nil {
 		return "", err
 	}
 	dir := filepath.Join(root, slug)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	data, err := yaml.Marshal(snap)
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "snapshot.yaml"), data, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "snapshot.yaml"), data, 0o600); err != nil {
 		return "", err
 	}
 	return dir, nil
@@ -500,26 +500,27 @@ func resolveSnapshotDir(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	root, err := repoSessionsRoot()
+	root, err := snapshotRoot()
 	if err != nil {
 		return "", err
 	}
 	dir := filepath.Join(root, slug)
-	if !fileExists(filepath.Join(dir, "snapshot.yaml")) {
-		return "", fmt.Errorf("no snapshot found for %q", slug)
+	if _, err := os.Stat(filepath.Join(dir, "snapshot.yaml")); err != nil {
+		return "", fmt.Errorf("no snapshot found for %q: %w", slug, err)
 	}
 	return dir, nil
 }
 
-func repoSessionsRoot() (string, error) {
-	if dotfiles := strings.TrimSpace(os.Getenv("DOTFILES")); dotfiles != "" {
-		return filepath.Join(dotfiles, "cmds", "internal", "hyprd", "browser", "sessions"), nil
+func snapshotRoot() (string, error) {
+	dir := os.Getenv("XDG_STATE_HOME")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("snapshot root: %w", err)
+		}
+		dir = filepath.Join(home, ".local", "state")
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, "dotfiles", "cmds", "internal", "hyprd", "browser", "sessions"), nil
+	return filepath.Join(dir, "hyprd", "browser-sessions"), nil
 }
 
 func slugifySnapshotName(name string) (string, error) {

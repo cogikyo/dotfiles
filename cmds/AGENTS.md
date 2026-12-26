@@ -53,6 +53,6 @@ Keep `internal/machine` standard-library-only and prompts in `internal/dctl/setu
 - `../config/kitty/kitty.conf` includes `~/.local/state/hyprd/kitty.conf` by literal path; `internal/hyprd/kitty/font.go` writes it.
 - `internal/hyprd/notify/view.go` → `View` fields feed `../config/eww/yuck/notices.yuck`, including its `:initial` JSON, and the `lock` tally in `../config/quickshell/lock/shell.qml`; keep them aligned.
 - `hyprd health investigate` in `cmd/hyprd/health.go` finds the `dotfiles` session and the agents profile's `learn` tab in `config/hyprd.yaml` by name; keep them aligned.
-- `hyprd browser snapshot` writes tracked files under `internal/hyprd/browser/sessions/`.
+- Keep `hyprd browser snapshot`'s default folder `~/.local/state/hyprd/browser-sessions/` aligned with the literal path in `../config/opencode/plugins/guard/paths.ts` that hides it from agents.
 - `internal/ui` sets `DOTFILES_TREE=open` to continue a parent's tree or `closed` to start separate sections after a blank line; `dctl setup` passes it through sudo.
 - `dctl update cmd` parses raw `hyprd rebuild` output, so hyprd socket verbs stay plain text; only `hyprd vpn` and `hyprd opencode now|recycle` render trees.

@@ -12,6 +12,7 @@ import (
 	"dotfiles/cmds/internal/hyprd/windows"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
@@ -677,12 +678,12 @@ func executeList(args []string) (string, error) {
 	if len(args) != 0 {
 		return "", errors.New(browserListUsage)
 	}
-	root, err := repoSessionsRoot()
+	root, err := snapshotRoot()
 	if err != nil {
 		return "", err
 	}
 	entries, err := os.ReadDir(root)
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
 	var snaps []Snapshot

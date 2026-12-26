@@ -2,7 +2,9 @@ package browser
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
+	"io/fs"
 	"strconv"
 	"strings"
 	"sync"
@@ -94,6 +96,9 @@ func (b *Browser) RestoreSnapshot(name string, opts RestoreOptions) (string, err
 // EnsureSessionWindow ensures snapshot is open on workspace and returns its Hyprland window address.
 func (b *Browser) EnsureSessionWindow(name string, workspace int) (string, error) {
 	snap, _, err := loadSnapshot(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		snap.Name, err = slugifySnapshotName(name)
+	}
 	if err != nil {
 		return "", err
 	}

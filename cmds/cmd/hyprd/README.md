@@ -250,8 +250,10 @@ The normal flow is:
 3. Reference it in `cmds/config/hyprd.yaml` as `browser: <name>`, shorthand for `browser: {snapshot: <name>}`.
 4. Open the session with `hyprd layout <session>`, or let `hyprd init` open all init sessions at boot.
 
-Session layouts that use a browser require an explicit snapshot.
-A snapshot lives in `browser/sessions/<name>/snapshot.yaml`.
+Session layouts that use a browser must name a snapshot.
+If you haven't saved it yet, the session opens a new-tab window tagged with that name.
+hyprd saves each snapshot in `$XDG_STATE_HOME/hyprd/browser-sessions/<name>/snapshot.yaml` (default `~/.local/state/hyprd/browser-sessions/<name>/snapshot.yaml`).
+The snapshot stays on this machine and out of Git.
 Its `tabs` list holds loose URLs and `group:` blocks in tab-bar order, after an optional `pinned` list.
 
 Command meanings:

@@ -15,14 +15,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestRepoSnapshotsAndHyprdConfig(t *testing.T) {
-	root, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
-	if err != nil {
-		t.Fatalf("abs root: %v", err)
-	}
-	t.Setenv("DOTFILES", root)
-
-	data, err := os.ReadFile(filepath.Join(root, "cmds", "config", "hyprd.yaml"))
+func TestInitSessionsNameBrowserSnapshots(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "hyprd.yaml"))
 	if err != nil {
 		t.Fatalf("read hyprd.yaml: %v", err)
 	}
@@ -38,14 +32,6 @@ func TestRepoSnapshotsAndHyprdConfig(t *testing.T) {
 	for _, s := range initSessions {
 		if s.Browser.Snapshot == "" {
 			t.Fatalf("init session %q (ws%d) has no browser snapshot configured", s.Name, s.Workspace)
-		}
-		snap, _, err := loadSnapshot(s.Browser.Snapshot)
-		if err != nil {
-			t.Fatalf("loadSnapshot(%q) for init session %q: %v", s.Browser.Snapshot, s.Name, err)
-		}
-		tabs, _ := snap.Stats()
-		if tabs == 0 {
-			t.Fatalf("snapshot %q has 0 tabs", s.Browser.Snapshot)
 		}
 	}
 }
@@ -122,10 +108,9 @@ func TestLiveIPCRestoreAndGroupRestore(t *testing.T) {
 		}
 	}()
 
-	fakeDotfiles := t.TempDir()
-	t.Setenv("DOTFILES", fakeDotfiles)
-	snapDir := filepath.Join(fakeDotfiles, "cmds", "internal", "hyprd", "browser", "sessions", "demo")
-	if err := os.MkdirAll(snapDir, 0o755); err != nil {
+	t.Setenv("XDG_STATE_HOME", dir)
+	snapDir := filepath.Join(dir, "hyprd", "browser-sessions", "demo")
+	if err := os.MkdirAll(snapDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	snapYAML := `
@@ -143,7 +128,7 @@ tabs:
     tabs:
       - https://prod.test/
 `
-	if err := os.WriteFile(filepath.Join(snapDir, "snapshot.yaml"), []byte(snapYAML), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(snapDir, "snapshot.yaml"), []byte(snapYAML), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
