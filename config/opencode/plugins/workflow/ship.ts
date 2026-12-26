@@ -29,14 +29,14 @@ const decode = Schema.decodeUnknownOption(Ship, { onExcessProperty: "error" });
 const key = (root: string) => `ship/${root}`;
 const hash = (value: unknown) => new Bun.CryptoHasher("sha256").update(JSON.stringify(value)).digest("hex");
 
-function histories(steps: readonly Step[]) {
+function histories(steps: readonly Step[], limits: boolean) {
   const found = new Map<number, string>();
   const history = (n: number): string =>
     found.getOrInsertComputed(n, () => {
       const step = steps.find((one) => one.n === n)!;
       const { after, repair } = step;
       const past = (numbers: readonly number[]) => numbers.map(history).toSorted();
-      return hash([wording(step), past(after), repair ? [past(repair.to), repair.max] : null]);
+      return hash([wording(step), past(after), repair ? [past(repair.to), ...(limits ? [repair.max] : [])] : null]);
     });
   return new Map(steps.map(({ n }) => [n, history(n)]));
 }
@@ -102,7 +102,8 @@ const offered = (step: Step, { kind, text }: Line, signal: AbortSignal) =>
 
 export async function resolve(source: string, signal = AbortSignal.timeout(90_000)): Promise<Entry[]> {
   const { steps } = parse(source);
-  const before = histories(steps);
+  const limited = histories(steps, true);
+  const unlimited = histories(steps, false);
   const lines = steps.flatMap((step) =>
     step.details.flatMap((detail, at) => (shipped(detail) ? [{ step, detail, at }] : [])),
   );
@@ -114,7 +115,8 @@ export async function resolve(source: string, signal = AbortSignal.timeout(90_00
         .catch((error: Error) => {
           throw new Error(`Step ${step.n} \`${detail.kind}\`: ${error.message}.`);
         });
-      return { id: `i${index + 1}`, kind: detail.kind, ...found, step: step.n, at, before: before.get(step.n)! };
+      const before = (detail.kind === "push" ? unlimited : limited).get(step.n)!;
+      return { id: `i${index + 1}`, kind: detail.kind, ...found, step: step.n, at, before };
     }),
   );
   const large = oversized(entries);
@@ -128,14 +130,16 @@ export const plain = (entries: readonly Entry[]): Item[] =>
 function keep({ items, ...ship }: Ship, flow: Flow): Ship {
   const { steps } = parse(flow.source);
   const upstream = ancestors(steps);
-  const before = histories(steps);
+  const limited = histories(steps, true);
+  const unlimited = histories(steps, false);
   const waived = steps.filter((step) => flow.marks[step.n] === "skipped" && (checks(step) || !conditional(step)));
   return {
     ...ship,
     items: items.flatMap((item) => {
-      const step = steps.find(({ n }) => before.get(n) === item.before);
+      const before = item.kind === "push" ? unlimited : limited;
+      const step = steps.find(({ n }) => [before.get(n), limited.get(n)].includes(item.before));
       if (!step || waived.some(({ n }) => upstream.get(step.n)!.has(n))) return [];
-      return [{ ...item, step: step.n }];
+      return [{ ...item, step: step.n, before: before.get(step.n)! }];
     }),
   };
 }

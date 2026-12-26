@@ -2822,7 +2822,7 @@ A used Go names the set item or the card that used it, so repeating that step af
 Go items only ever go away:
 
 - A change to the plan keeps an item only if it, its step and every step before that are the same.
-  - Their order and any repair loop count too.
+  - Their order and any repair loop count too, except that a push keeps its Go when only a loop's number of rounds changes.
 - Answering a Publish card uses up the Go for each item on it, even on Not now.
 - Skipping a step before it turns it back to Ask me, unless that step has an `if:` and isn't a check.
 - Proposing again, ending or stopping the plan cancels them all.

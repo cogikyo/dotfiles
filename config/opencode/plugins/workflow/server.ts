@@ -71,7 +71,7 @@ const Input = Schema.Struct({
   }),
   change: Schema.optionalKey(Schema.String).annotate({
     description:
-      "The whole revised plan. Replaces the running one at once, keeping finished steps and running lanes, and shows the user what changed. A new title or a higher stake needs `propose`. A Go survives only if its step and everything before it are unchanged.",
+      "The whole revised plan. Replaces the running one at once, keeping finished steps and running lanes, and shows the user what changed. A new title or a higher stake needs `propose`. A Go survives only if its step and everything before it are unchanged. A push keeps its Go when only the number of repair rounds a gate allows changes.",
   }),
   said: Schema.optionalKey(Schema.String).annotate({
     description:

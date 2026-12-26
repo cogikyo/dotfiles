@@ -88,6 +88,7 @@ Quote the newest thing he typed since the offer, in chat or on that plan's card.
 - A Go works once, even if its effect fails. Never retry it. Offer it again for a card.
 - These turn unused Go items back to Ask me:
   - Changing the item, its step or any step before it.
+    - A push keeps its Go when only the number of repair rounds a gate allows changes.
   - Skipping a review, verify, gate or `you` step before it.
 - Ending, stopping or proposing the plan again cancels every one.
 
