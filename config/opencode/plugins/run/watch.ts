@@ -7,11 +7,13 @@ const pause = 2_000;
 
 declare global {
   var runWatches: Map<string, AbortSignal> | undefined;
+  var runReceipts: Set<string> | undefined;
 }
 
 // Every loaded location has its own copy of the plugin. One copy watches a run at a time.
 globalThis.runWatches ??= new Map();
 const watches = globalThis.runWatches;
+const receipts = (globalThis.runReceipts ??= new Set<string>());
 
 const over = ({ phase }: View) => phase === "ended" || phase === "lost";
 
@@ -24,9 +26,13 @@ export function watcher(core: Service, fail: (what: string, error: unknown) => v
     if (view.phase !== "offered" && view.phase !== "lost")
       await core.starting(id, view.by === "phone" ? "phone" : "tui");
     if (!over(view) || !view.result || view.told) return;
-    await core.ended(id, view.result);
+    if (!receipts.has(id)) {
+      await core.ended(id, view.result);
+      receipts.add(id);
+    }
     const reply = await call(id, "told");
     if (!reply.ok) throw new Error(reply.error ?? "The runner couldn't save the result receipt");
+    receipts.delete(id);
   };
 
   const follow = async (id: string) => {
@@ -67,6 +73,7 @@ export function watcher(core: Service, fail: (what: string, error: unknown) => v
 
   const sweep = async () => {
     const cards = await core.runs();
+    for (const id of receipts) if (!kept(id) || saved(id)?.told) receipts.delete(id);
     for (const [id, state] of cards) if (state === "open") adopt(id);
     for (const { id, at } of runs()) {
       const found = saved(id);
