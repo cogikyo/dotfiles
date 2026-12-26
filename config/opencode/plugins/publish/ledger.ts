@@ -2,7 +2,7 @@ import type { Plugin } from "@opencode/plugin/effect";
 import { Deferred, Effect, Schema, Semaphore } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { opened } from "../mail/store.ts";
-import { conceal, type Link } from "../sessions/query.ts";
+import { ancestors, conceal } from "../sessions/query.ts";
 import { history, valid } from "./history.ts";
 import { candidate, type Decision, type Input } from "./offer.ts";
 import { type Entry, offers } from "./pending.ts";
@@ -280,15 +280,9 @@ export function ledger(file: string, ctx: Plugin.Context, changed: Effect.Effect
   return { load, register, restore, update, observed, decided, mark, list };
 }
 
-const ancestry = `
-  WITH RECURSIVE tree(id, parent, fork, title) AS (
-    SELECT id, parent_id, fork_session_id, title FROM session_v2 WHERE id IN (SELECT value FROM json_each(?1))
-    UNION SELECT s.id, s.parent_id, s.fork_session_id, s.title FROM session_v2 s JOIN tree ON s.id IN (tree.parent, tree.fork)
-  ) SELECT * FROM tree`;
-
 function visible(file: string, rows: Release[]) {
-  const owners = JSON.stringify(rows.map((row) => row.sessionID));
-  const links = opened(file, (db) => db.query<Link, [string]>(ancestry).all(owners));
+  const owners = rows.map((row) => row.sessionID);
+  const links = opened(file, (db) => ancestors(db, owners));
   const hidden = conceal(links);
   const safe = new Map<string, string>();
   let count;

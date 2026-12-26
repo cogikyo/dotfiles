@@ -1,4 +1,3 @@
-import type { SessionApi } from "@opencode/client/effect/api";
 import { Plugin } from "@opencode/plugin/effect";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Deferred, Effect, Exit, Option, Schedule, Schema, Scope, Stream } from "effect";
@@ -12,7 +11,16 @@ import { dropped } from "./history.ts";
 import { tidy } from "./landing.ts";
 import { interrupted, ledger } from "./ledger.ts";
 import { Call, guidance, type Input, instructions, name } from "./offer.ts";
-import { current, type Entry, invalidate, offers, registerOffer, reply, type Run } from "./pending.ts";
+import {
+  current,
+  type Entry,
+  invalidate,
+  offers,
+  registerOffer,
+  reply,
+  type Run,
+  tryReserveAdmission,
+} from "./pending.ts";
 import { adopt, here, recover, take } from "./restore.ts";
 import { detach, finish, idle, suspend } from "./review.ts";
 import { api } from "./rpc.ts";
@@ -23,7 +31,6 @@ import { find } from "./tell.ts";
 
 export { awaiting } from "./history.ts";
 
-type Forms = SessionApi<unknown>["form"];
 const exact = Schema.decodeUnknownOption(Call, { onExcessProperty: "error" });
 
 const description = [
@@ -46,10 +53,6 @@ const endings: Record<string, string | undefined> = {
   "session.execution.started": AUTOMATIC,
   "session.execution.failed": "the turn that offered it failed",
 };
-
-function forms(session: Plugin.Context["session"]): session is Plugin.Context["session"] & { form: Forms } {
-  return "form" in session;
-}
 
 const watch = (run: Run) =>
   run.ctx.event
@@ -125,14 +128,15 @@ const watch = (run: Run) =>
       Effect.forkScoped({ startImmediately: true }),
     );
 
+const pending = () => new Tool.Error({ message: "Publish review, approved work or session input is already pending." });
+
 const register = Effect.fn("publish.register")(function* (run: Run, offer: Omit<Entry, "sequence">) {
   const entry = { ...offer, sequence: atCall(run.file, offer.context).sequence };
   const {
     context: { sessionID },
     local,
   } = entry;
-  if (run.closed || !registerOffer(entry))
-    return yield* new Tool.Error({ message: "Publish review or session input is already pending." });
+  if (run.closed || shipping(sessionID) || !registerOffer(entry)) return yield* pending();
   if (local) candidates.set(sessionID, local);
   const saved = yield* Effect.exit(run.saves.write(entry).pipe(Effect.andThen(run.records.register(entry))));
   if (Exit.isFailure(saved) || !current(entry) || run.closed) {
@@ -189,6 +193,11 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
   const { local, rows } = yield* check(input, session.location.workspaceID);
   const allowed = yield* goes(run, sessionID, { local, rows });
   if (allowed) {
+    const release = yield* Effect.acquireRelease(
+      Effect.sync(() => tryReserveAdmission(sessionID)),
+      (free) => Effect.sync(() => free?.()),
+    );
+    if (!release || run.closed || (yield* run.ships.busy(sessionID))) return yield* pending();
     if (local) candidates.set(sessionID, local);
     yield* run.saves.remove(sessionID);
     yield* run.ships.save(run.ships.create({ root: sessionID, callID, since: Date.now() }, allowed));
@@ -209,7 +218,7 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
     signal: Deferred.makeUnsafe(),
     stop: Deferred.makeUnsafe(),
   });
-});
+}, Effect.scoped);
 
 const execute = (run: Run) =>
   Effect.fn("publish.execute")(function* ({ effects, report }: Call, context: Tool.Context) {
@@ -249,7 +258,6 @@ export default Plugin.define({
   id: "publish",
   effect: (ctx) =>
     Effect.gen(function* () {
-      if (!forms(ctx.session)) return yield* Effect.die(new Error("Publish requires session forms."));
       const file = located(ctx.app.channel);
       let emit = Effect.void;
       const records = ledger(
