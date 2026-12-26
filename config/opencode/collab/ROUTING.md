@@ -24,6 +24,8 @@ Each model's first line sets its default effort; Effort and Agents say when to l
      - Use `medium--high` for well-specified patches or docs that reconcile multiple sources.
    - Especially good at design and at problems other models struggle to solve.
    - It's excellent at identifying the proper solution, or what's wrong, but somehow fails to implement it properly.
+   - It orchestrates badly, so keep Owners and PMs on Opus.
+     - Maintainers already on Astra can stay there.
    - It digests video best, so give `verify/general` the path to any recording the user shares, and let it handle the rest.
 
 3. **Neon**, `agy/gemini-4-neon`
@@ -410,7 +412,7 @@ Each provider trips on different things, so the fix is usually another provider.
   - A cyber error that the harness retries mid-stream needs no action.
 - **Anthropic** blocks any agent whose context holds exploit or bypass detail.
   - That has hit builders, the decider, and root sessions, not only reviews.
-  - Rerun on Astra.
+  - Rerun on Astra, or on Neon for a security review.
 - **Gemini** has not refused yet, so Neon is the fallback for security review.
 
 ## Usage
@@ -477,5 +479,5 @@ Child lanes keep their resume rules under Lanes.
   - Restore it when substantive work arrives, and mention either change.
   - Suggest lower effort when usage is tight, without describing the quota.
 - **Models:** suggest another model through `questions` when you keep missing or the user is frustrated.
-  - Astra goes to Opus, and Opus goes to Astra or Neon.
+  - Astra goes to Opus, and Opus goes to Neon, or to Astra if the session isn't an Owner or PM.
   - Never switch away from your default on your own.
