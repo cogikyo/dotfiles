@@ -1,21 +1,10 @@
 # eww
 
-Widget definitions and SCSS for the eww UI.
-See the [ewwd guide](../../cmds/cmd/ewwd/README.md) for signal and action behavior.
+- Include widgets in `eww.yuck` and import styles in `eww.scss`.
+- Use `hyprd subscribe` for workspaces and notifications, `ewwd subscribe` for [ewwd signals](../../cmds/cmd/ewwd/README.md).
+  - Extract `.data` from each JSON event with `jq --unbuffered`.
+  - Change ewwd providers in `../../cmds/internal/ewwd/providers/`.
+- Match Yuck `defwindow` names to `../../cmds/config/ewwd.yaml` → `windows.{full,compact}`.
 
-## Layout
-
-| Path       | Holds                             |
-| ---------- | --------------------------------- |
-| `eww.yuck` | Widget include entrypoint         |
-| `yuck/`    | Windows, widgets, listeners       |
-| `eww.scss` | Style import entrypoint           |
-| `styles/`  | Widget styles and `_palette.scss` |
-
-## Wiring
-
-- Add widget includes through `eww.yuck` and style imports through `eww.scss`.
-- Listeners use `hyprd subscribe` or `ewwd subscribe` and extract the JSON envelope's `.data` with unbuffered jq.
-- Signal providers live in `../../cmds/internal/ewwd/providers/`; workspace signals come from hyprd.
-- Names in `../../cmds/config/ewwd.yaml` → `windows.{full,compact}` must match Yuck `defwindow` names.
-- Keep `bar` within the top gap in `../../cmds/config/hyprd.yaml` → `windows.gaps_out.compact`; it reserves no space itself.
+`bar` reserves no space.
+For each `displays[]` profile with `eww: compact` in `../../cmds/config/hyprd.yaml`, keep `bar` within the top gap (the first value of `gaps_out.normal`).

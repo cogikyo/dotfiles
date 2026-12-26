@@ -1,61 +1,26 @@
 # Dotfiles
 
-Arch Linux + Hyprland environment, Go commands, and an offline UEFI installer with AMD/Intel machine profiles and a Framework Desktop preset, plus a macOS shell-and-Homebrew subset that `dctl` sets up on the same branch.
-Edits to linked `config/` files change what applications read; see [setup](./README.md) for how changes reach the system.
+> [!WARNING] Keep this file at the repo root.
+>
+> dctl requires `$DOTFILES/AGENTS.md` to find the checkout.
 
-> [!WARNING]
-> Keep this file at the repo root: dctl requires `$DOTFILES/AGENTS.md` to find the checkout.
+The [offline Arch/Hyprland installer](./README.md#installation) requires UEFI and uses AMD/Intel profiles with a Framework Desktop preset.
+The [macOS subset](./README.md#macos) uses the same branch.
 
-## Layout
+`dctl setup home` and `dctl setup firefox` link files from `config/`, so edits change what applications read.
+Go changes need a [build and install](cmds/README.md#installation).
+`dctl setup system` copies `system/` and renders machine-specific CPU-lane drop-ins under `/etc/systemd/user/`.
+Keep user units and their `.wants` links in `config/systemd/user/`.
 
-| Path               | Holds                                                        | Reaches the system by           |
-| ------------------ | ------------------------------------------------------------ | ------------------------------- |
-| `config/`          | Application settings                                         | Home/Firefox setup links        |
-| `cmds/`            | [Go commands](cmds/README.md)                                | Installer or targeted builds    |
-| `system/`          | Rootfs overlay                                               | `dctl setup system` copies      |
-| `packages/`        | Curated lists, PKGBUILDs, repo catalog, `brew.lst`           | ISO and dctl setup              |
-| `secrets/`         | Age ciphertext and manifest                                  | `dctl secrets decrypt`          |
-| `iso/`             | Archiso profile                                              | `sudo dctl iso build`           |
-| `share/`           | Fonts and assets                                             | Setup or application references |
-| `config/opencode/` | [Agents, skills, plugins](config/opencode/plugins/README.md) | Linked config                   |
-
-User units and their `.wants` links live in `config/systemd/user/`; machine-specific CPU-lane drop-ins are rendered into `/etc/systemd/user/` by `dctl setup system`.
-Local `AGENTS.md` files cover `cmds/`, `config/hypr/`, `config/eww/`, and `packages/`.
-
-## Commands
-
-| Command       | Role                         | Docs                               |
-| ------------- | ---------------------------- | ---------------------------------- |
-| `dctl`        | Install, setup, update, ISO  | [Guide](cmds/cmd/dctl/README.md)   |
-| `hyprd`       | Hyprland daemon and CLI      | [Guide](cmds/cmd/hyprd/README.md)  |
-| `ewwd`        | Widget signals and actions   | [Guide](cmds/cmd/ewwd/README.md)   |
-| `newtab`      | Firefox new-tab server       | [Guide](cmds/cmd/newtab/README.md) |
-| `keys`        | Svalboard keymap viewer      | [Guide](cmds/cmd/keys/README.md)   |
-| `src`         | Upstream source cache        | [Source](cmds/internal/src/)       |
-| `openai-auth` | ChatGPT sign-in for OpenCode | [Guide](cmds/README.md#commands)   |
-
-Hyprd and ewwd talk over `/tmp/<name>.sock`.
-
-## Where to look
-
-| Task                              | Path                                               |
-| --------------------------------- | -------------------------------------------------- |
-| Keybinds / monitor / window rules | `config/hypr/{binds,hyprland}.lua`                 |
-| Widgets / data                    | `config/eww/`, `cmds/internal/ewwd/providers/`     |
-| Session catalog / tab profiles    | `cmds/config/hyprd.yaml`, `config/kitty/sessions/` |
-
-## Terms
-
-- Three-body uses editor/agents/browser roles with a master, active slave, and shadow on `special:shadow`.
-- Monocle floats the focused window and parks tiled siblings on `special:mono<n>` until restored.
-- Split selects master-ratio presets; share mode changes gaps/ratios and suppresses notifications and widgets.
-- Full lock supervises the Quickshell lock with `qs -c lock` and has no manual unlock command.
+See the scoped rules for [Go commands](cmds/AGENTS.md), [packages](packages/AGENTS.md), [Hyprland](config/hypr/AGENTS.md) and [eww](config/eww/AGENTS.md).
+For OpenCode operations, see the [plugin guide](config/opencode/plugins/README.md).
 
 ## Hazards
 
-> [!CAUTION]
-> `dctl install` and `dctl iso usb` erase whole disks; `dctl iso release` publishes publicly.
-> Never run `hyprd rebuild` during a full lock.
+> [!CAUTION] `dctl install` and `dctl iso usb` erase whole disks.
+>
+> `dctl iso release` publishes publicly.
+> Never run `hyprd rebuild` during a full lock. There is no manual unlock command.
 
 ## Working here
 
