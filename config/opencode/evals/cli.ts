@@ -1,9 +1,11 @@
 import { $ } from "bun";
+import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { mkdir, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { pricing } from "../plugins/sessions/pricing.ts";
 import { Lost } from "./box.ts";
 import { load } from "./case.ts";
 import { collect, report, type Result, type Trial } from "./compare.ts";
@@ -11,7 +13,7 @@ import { type Copy, materialize, scratch } from "./copy.ts";
 import { grade, type View } from "./grade.ts";
 import { moments, turn } from "./history.ts";
 import { ask, cease, finish, guard, invite, most, play as playLive, Spent } from "./live.ts";
-import { capture, Halt, limit, opus, play, shelf, shut } from "./play.ts";
+import { capture, Halt, limit, opus, parse, play, shelf, shut } from "./play.ts";
 import type { Case, Entry, Transcript } from "./types.ts";
 
 const store = path.join(homedir(), ".local/state/opencode/sprint/evals");
@@ -27,7 +29,7 @@ const stops = {
 const usage = `Usage:
   bun evals/cli.ts play --copy <ref|dir> --case <file> [--mock <script>] [--steps N] [--live --host <session>]
   bun evals/cli.ts prompt --copy <ref|dir> [--case <file>]
-  bun evals/cli.ts compare --host <session> --a <ref|dir> --b <ref|dir> [--patch-b <file>] --cases <files…> [--steps 20] [--repeats 6] [--parallel 2] [--cogikyo <dir>] [--cogikyo-b <dir>]
+  bun evals/cli.ts compare --host <session> --a <ref|dir> --b <ref|dir> [--patch-b <file>] [--effort-a xhigh] [--effort-b xhigh] --cases <files…> [--steps 20] [--repeats 6] [--parallel 2] [--cogikyo <dir>] [--cogikyo-b <dir>]
   bun evals/cli.ts check --host <session> --cases <files…>`;
 
 export function view({ entries, stop }: Transcript): View {
@@ -122,10 +124,37 @@ async function read(files: string[]): Promise<Case[]> {
   return cases.map((of) => ({ ...of, at: of.at ?? known.get(of.source) }));
 }
 
+const efforts = ["low", "medium", "high", "xhigh", "max"];
+
+function opusAt(effort?: string) {
+  if (effort === undefined) return opus;
+  if (!efforts.includes(effort)) throw new Error(`${effort} is not one of ${efforts.join(", ")}`);
+  return opus.replace(/#.*/, `#${effort}`);
+}
+
+function meter() {
+  const db = new Database(path.join(homedir(), ".local/share/opencode/opencode.db"), { readonly: true });
+  const price = pricing(db, new Date().toISOString().slice(0, 10));
+  db.close();
+  return ({ model, tokens }: Transcript) => {
+    const { providerID, id } = parse(model);
+    const { estimate_usd, unpriced_tokens } = price(providerID, id, {
+      input_tokens: tokens.input,
+      output_tokens: tokens.output,
+      reasoning_tokens: tokens.reasoning,
+      cache_read_tokens: tokens.read,
+      cache_write_tokens: tokens.write,
+    });
+    return unpriced_tokens ? undefined : estimate_usd;
+  };
+}
+
 type Flags = {
   a: string;
   b: string;
   patch?: string;
+  effortA?: string;
+  effortB?: string;
   cogikyo?: string;
   cogikyoB?: string;
   cases: string[];
@@ -177,7 +206,10 @@ async function split({ plan, pairs }: Result) {
   return `\nThese plays used two accounts with the same model: A ${list(a)}; B ${list(b)}.\n`;
 }
 
-async function compare({ a, b, patch, cogikyo, cogikyoB, cases: files, host, steps, repeats, parallel }: Flags) {
+async function compare(flags: Flags) {
+  const { a, b, patch, cogikyo, cogikyoB, cases: files, host, steps, repeats, parallel } = flags;
+  const [modelA, modelB] = [opusAt(flags.effortA), opusAt(flags.effortB)];
+  const cost = meter();
   const cases = new Map<string, Case>();
   for (const of of await read(files)) {
     if (cases.has(of.id)) throw new Error(`${of.file}: id ${of.id} is used twice`);
@@ -186,10 +218,10 @@ async function compare({ a, b, patch, cogikyo, cogikyoB, cases: files, host, ste
   const first = await materialize({ from: a, cogikyo });
   const copies = { a: first, b: await materialize({ from: b, patch, cogikyo: cogikyoB ?? first.cogikyo }) };
   console.log(`Frozen cogikyo files: ${first.cogikyo}. To resume after they change, pass that as --cogikyo.`);
-  // Equal copies must not reuse each other's plays.
+  const twins = copies.a.id === copies.b.id && modelA === modelB;
   const sides = {
-    a: { id: copies.a.id, label: label(copies.a) },
-    b: { id: copies.b.id === copies.a.id ? `${copies.b.id}-b` : copies.b.id, label: label(copies.b) },
+    a: { id: copies.a.id, label: label(copies.a), model: modelA },
+    b: { id: twins ? `${copies.b.id}-b` : copies.b.id, label: label(copies.b), model: modelB },
   };
   const looks = new Map<string, ReturnType<typeof changes>>();
   const look = (of: Case) => {
@@ -221,7 +253,6 @@ async function compare({ a, b, patch, cogikyo, cogikyoB, cases: files, host, ste
     rig: await rig(),
     trials,
     ...sides,
-    model: opus,
     judge: { model: judge, ask: (system, prompt) => watch(async () => ask(host, judge, system, prompt)) },
     repeats,
     parallel,
@@ -229,7 +260,7 @@ async function compare({ a, b, patch, cogikyo, cogikyoB, cases: files, host, ste
     play: ({ id }, side) =>
       watch(async () => {
         const copy = side === sides.a ? copies.a : copies.b;
-        const played = await survive(() => playLive({ copy, case: cases.get(id)!, steps, host }));
+        const played = await survive(() => playLive({ copy, case: cases.get(id)!, model: side.model, steps, host }));
         const file = path.join(store, "transcripts", `${id}.${played.sessionID}.json`);
         await Bun.write(file, JSON.stringify(played, null, 2));
         const late = played.stop === "timeout";
@@ -238,8 +269,9 @@ async function compare({ a, b, patch, cogikyo, cogikyoB, cases: files, host, ste
           : played.stop === "failed"
             ? played.errors.join("; ") || "the turn failed"
             : undefined;
-        const { started, account } = played;
-        return { view: view(played), at: Date.parse(started), account, late, ...(failed && { failed }) };
+        const { started, account, ms, tokens } = played;
+        const spent = { ms, output: tokens.output + tokens.reasoning, cost: cost(played) };
+        return { view: view(played), at: Date.parse(started), account, spent, late, ...(failed && { failed }) };
       }),
   });
   const failures = result.failures.filter(({ line }) => !spoiled(line));
@@ -280,6 +312,8 @@ const { values, positionals } = parseArgs({
     a: { type: "string" },
     b: { type: "string" },
     "patch-b": { type: "string" },
+    "effort-a": { type: "string" },
+    "effort-b": { type: "string" },
     cogikyo: { type: "string" },
     "cogikyo-b": { type: "string" },
     cases: { type: "string", multiple: true },
@@ -336,6 +370,8 @@ try {
       a: need(values.a, "a"),
       b: need(values.b, "b"),
       patch: values["patch-b"],
+      effortA: values["effort-a"],
+      effortB: values["effort-b"],
       cogikyo: values.cogikyo,
       cogikyoB: values["cogikyo-b"],
       steps: Number(values.steps),

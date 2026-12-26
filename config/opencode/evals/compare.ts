@@ -12,8 +12,9 @@ export type Trial = Standard & {
   loaded: string[];
   changed?: string[];
 };
-type Side = { id: string; label: string };
-type Run = { view: View; at: number; failed?: string; late?: boolean };
+type Side = { id: string; label: string; model: string };
+type Spent = { ms: number; output: number; cost?: number };
+type Run = { view: View; at: number; spent?: Spent; failed?: string; late?: boolean };
 
 type Plan = {
   store: string;
@@ -21,7 +22,6 @@ type Plan = {
   trials: Trial[];
   a: Side;
   b: Side;
-  model: string;
   judge: { model: string; ask: Judge };
   repeats: number;
   parallel: number;
@@ -29,7 +29,7 @@ type Plan = {
   tell?: (line: string) => void;
 };
 
-export type Marked = { n: number; at: number; grade: Grade; saw: boolean };
+export type Marked = { n: number; at: number; grade: Grade; saw: boolean; spent?: Spent };
 type Pair = { trial: Trial; a: Marked[]; b: Marked[] };
 type Failure = { on: "a" | "b"; line: string; late: boolean };
 export type Result = { plan: Plan; pairs: Pair[]; failures: Failure[]; stopped: boolean };
@@ -53,7 +53,7 @@ async function save(file: string, value: unknown) {
 function files(plan: Plan, trial: Trial, side: Side, n: number) {
   const played = digest([trial.setup, trial.input, trial.frame]);
   const marked = digest([trial.pass, trial.fail, trial.checks, rules, plan.judge.model]);
-  const at = path.join(plan.rig, side.id, `${trial.id}.${played}`, slug(plan.model));
+  const at = path.join(plan.rig, side.id, `${trial.id}.${played}`, slug(side.model));
   return {
     run: path.join(plan.store, "runs", at, `${n}.json`),
     grade: path.join(plan.store, "grades", at, `${n}.${marked}.json`),
@@ -99,7 +99,7 @@ export async function collect(plan: Plan): Promise<Result> {
         mark = await grade(trial, run.view, plan.judge.ask);
         await save(file.grade, mark);
       }
-      pair[on].push({ n, at: run.at, grade: mark, saw: saw(trial, run.view) });
+      pair[on].push({ n, at: run.at, grade: mark, saw: saw(trial, run.view), spent: run.spent });
       inARow = 0;
       plan.tell?.(`${name}: ${mark.mark} (${mark.by}) ${mark.why}`);
     } catch (error) {
@@ -160,6 +160,34 @@ function sight(pairs: Pair[]) {
   ];
 }
 
+const average = (values: number[]) => values.reduce((total, value) => total + value, 0) / values.length;
+
+function spending(pairs: Pair[]) {
+  const cases = pairs
+    .map(({ a, b }) => ({ a: a.flatMap((run) => run.spent ?? []), b: b.flatMap((run) => run.spent ?? []) }))
+    .filter(({ a, b }) => a.length && b.length);
+  if (!cases.length) return [];
+  const row = (name: string, of: keyof Spent, show: (value: number) => string) => {
+    const mean = (on: "a" | "b") => average(cases.map((spent) => average(spent[on].map((run) => run[of] ?? NaN))));
+    const [a, b] = [mean("a"), mean("b")];
+    const cell = (value: number) => (Number.isFinite(value) ? show(value) : "unknown");
+    const change = a && Number.isFinite(b / a) ? `${points(b / a - 1)}%` : "";
+    return `| ${name} | ${cell(a)} | ${cell(b)} | ${change} |`;
+  };
+  return [
+    "",
+    "## Average play",
+    "",
+    `Over ${cases.length} cases, each weighted the same. Plays that failed or ran out of time aren't counted.`,
+    "",
+    "| | A | B | |",
+    "| --- | --- | --- | --- |",
+    row("Cost at API prices", "cost", (value) => `$${value.toFixed(2)}`),
+    row("Minutes", "ms", (value) => (value / 60_000).toFixed(1)),
+    row("Tokens written", "output", (value) => Math.round(value).toLocaleString("en-US")),
+  ];
+}
+
 export function report({ plan, pairs, failures, stopped }: Result) {
   const usable = pairs.filter(({ a, b }) => Math.min(settled(a).length, settled(b).length) > 2);
   const tallies = usable.map(({ trial, a, b }): Tally => ({
@@ -184,7 +212,7 @@ export function report({ plan, pairs, failures, stopped }: Result) {
   const lines = [
     `# ${title}${stopped && tallies.length ? " (unfinished)" : ""}`,
     "",
-    `A is ${plan.a.label}. B is ${plan.b.label}. ${plan.model}, up to ${plan.repeats} runs of each case per copy.`,
+    `A is ${plan.a.label}, on ${plan.a.model}. B is ${plan.b.label}, on ${plan.b.model}. Up to ${plan.repeats} runs of each case per side.`,
     "",
     ...(fix ? [sum("Behaviour to fix", fix)] : []),
     ...(keep ? [sum("Behaviour to keep", keep)] : []),
@@ -199,6 +227,7 @@ export function report({ plan, pairs, failures, stopped }: Result) {
         return `| ${id} | ${kind} | ${score(a)} | ${score(b)} | ${points(change)} | ${chance(p)} | ${note} |`;
       }),
     ...sight(pairs),
+    ...spending(usable),
     "",
     "## How far to trust this",
     "",

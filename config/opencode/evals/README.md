@@ -1,6 +1,6 @@
 # Agent evals
 
-Compare two versions of the agent prompts, skills and plugins by playing written cases against both.
+Compare two versions of the agent prompts, skills and plugins, or two Opus effort levels, on the same written cases.
 
 > [!IMPORTANT] Both `check` and `compare` spend real usage on the live server.
 >
@@ -35,6 +35,8 @@ Review `BAD` and `--` (no matching turn) before comparing.
 
 - `--a` and `--b` take a Git ref in `~/dotfiles` or a dotfiles directory.
 - `--patch-b <file>` applies a patch to B's copy.
+- `--effort-a` and `--effort-b` accept `low`, `medium`, `high`, `xhigh` (default) or `max`.
+  - Use the same ref on both sides to compare effort alone. Saved plays are separate for each effort.
 - `--repeats` defaults to 6 plays per case per side.
 - `--steps` limits model calls per play (default 20).
 - `--parallel` defaults to 2 concurrent plays and caps at 8.
@@ -69,8 +71,11 @@ They quote private sessions, so never copy them into this repo.
   - It also lists cases that always passed or always failed, which can't show a change.
 - **Never saw the change** means no graded play loaded a changed skill.
   - Those plays still count toward the score.
-- **Failed** plays, timeouts and `unclear` grades don't count.
+- **Failed** plays, timeouts and `unclear` grades don't count toward the score.
   - Each case needs at least three pass or fail grades per side.
+- **Average play** compares time, output tokens (including reasoning) and estimated API cost for the tested agent.
+  - It counts completed plays, even `unclear` ones, and weights each scored case with data on both sides equally.
+  - Older plays without usage data still count toward the score.
 
 Read a few transcripts before trusting the verdict. It covers only these cases.
 
