@@ -586,7 +586,7 @@ A note that didn't arrive is sent again when the session next goes idle and afte
 If the session is closed or deleted, a desktop alert gives him the result instead.
 A deleted session's set is removed only after that alert goes out.
 
-If a buy reached the agent but has no report, each server restart ends the approval and reminds the agent to look for the order, never to pay again on that card.
+If a buy reached the agent but has no report, the first server restart ends the approval and sends the agent just one reminder to look for the order, never to pay again on that card.
 A plugin reload sends none.
 
 OpenCode keeps an answered form only in memory, so accepting an answer doesn't mean it's saved.

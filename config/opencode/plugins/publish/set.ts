@@ -174,7 +174,8 @@ function summary({ rows }: Ship) {
 }
 
 const lookup =
-  "Look for the order with the seller. If it's there, report done. If it isn't, report unknown: a new order can take time to show.";
+  "Look for the order with the seller. If it's there on the approved terms, report done. If it isn't, report unknown: a new order can take time to show.";
+const otherTerms = "If money was taken on other terms, report unknown and say so in the note.";
 const buyReport = ({ id }: Item) =>
   `call publish({ report: { item: "${id}", outcome, note } }) alone. Use done, failed or unknown. Put the order number or receipt in the note, never a card number.`;
 
@@ -196,9 +197,8 @@ function body(ship: Ship, next?: Row) {
       ...lines,
       `Cullyn approved exactly this purchase: ${JSON.stringify(next.item.body)}`,
       "Before paying, ask the seller for the item, final total and renewal as they are now, in a step of its own. The card's numbers may be out of date. If the total is higher, or anything else differs from the card, don't pay. Report failed, then offer a new card.",
-      "Pay once. If it's unclear whether a payment went through, never pay on this approval again, whatever the seller shows.",
-      lookup,
-      "If money was taken on other terms, report unknown and say so in the note.",
+      `Pay once. If it's unclear whether a payment went through, never pay on this approval again, whatever the seller shows. ${lookup}`,
+      otherTerms,
       `Only after paying, or deciding not to, ${buyReport(next.item)}`,
     ].join("\n");
   const last = next
@@ -219,6 +219,7 @@ function restarted({ item }: Row) {
     text: [
       `OpenCode restarted while this purchase was open: ${JSON.stringify(what)} from ${JSON.stringify(item.target)}. It may already be paid, so never pay on this approval again, whatever the seller shows.`,
       lookup,
+      otherTerms,
       "Before you offer another card, check the seller again, and say on the card that the first payment may have gone through.",
       `Then ${buyReport(item)}`,
     ].join("\n"),
@@ -270,14 +271,18 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     const { items, ...call } = progress(ship);
     const answered = (form ?? message) && notices[0].id === id;
     const next = rows.find((row) => row.item.id === item);
+    const result = restart
+      ? restarted(rows[0])
+      : approved(ship)
+        ? { description: summary(ship), text: body(ship, next) }
+        : declined(ship);
+    if (ship.ended && rows[0].item.kind === "buy")
+      result.text +=
+        "\nNo purchase is approved now. Only `publish` opens a new card, and writing one in chat is not an offer.";
     return {
       id,
       sessionID: root,
-      ...(restart
-        ? restarted(rows[0])
-        : approved(ship)
-          ? { description: summary(ship), text: body(ship, next) }
-          : declined(ship)),
+      ...result,
       metadata: {
         source: "publish",
         state: answered ? "answered" : "result",
@@ -465,10 +470,14 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
         first.item.kind === "buy" &&
         first.state === "started" &&
         ship.notices[0]?.delivered &&
+        !ship.notices.some(({ restart }) => restart) &&
         !isDeepStrictEqual(ship.owner, self())
       ) {
-        ship = owe(ship, { restart: true });
-        yield* save(ship);
+        const open = yield* session.get({ sessionID: ship.root }).pipe(Effect.option);
+        if (Option.isSome(open) && !shut(open.value)) {
+          ship = owe(ship, { restart: true });
+          yield* save(ship);
+        }
       }
       const held = ship.rows.find(local);
       if (held && !ship.ended) candidates.set(root, local(held)!);
