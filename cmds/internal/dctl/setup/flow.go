@@ -467,6 +467,14 @@ func (e *execution) lock(ctx context.Context) {
 			stages = append(stages, s)
 		}
 	}
+	if len(e.ran) > 0 && len(stages) > 0 {
+		reports, err := f.evaluate(ctx, stages)
+		if err != nil {
+			e.cancel()
+			return
+		}
+		maps.Copy(e.results, reports)
+	}
 	rows := scope{shown: stages, force: e.scope.force, pulled: e.scope.pulled, named: e.scope.named}.plan(e.results, true)
 	if !slices.ContainsFunc(rows, func(w row) bool { return w.mark == todoMark }) {
 		return
