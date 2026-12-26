@@ -69,13 +69,17 @@ The lane renders both sizes, looks at them, fixes what's off and returns the fil
 
 1. Read the page yourself, at phone and desktop size, and check every claim against what you know.
    - Send wrong facts and unclear parts back to the lane.
-2. Run `cogictl preview` with the file's absolute path and take the page link it prints.
+2. Copy the page and its Markdown words to `~/.local/share/cogikyo-artifacts/write-ups/`, both named `<date>-<subject>`.
+   - Pages about LeadPier or Trend go in its `work/` folder, away from other projects' agents.
+3. Run `cogictl preview` with the file's absolute path and take the page link it prints.
    - Do this and the card from the top-level session, because Lab won't open a page a subagent sent.
-3. Ask one `questions` card with `read` set to that link.
+4. Ask one `questions` card with `read` set to that link.
    - Ask the page's question in `text`, and say about how many minutes it takes to read.
    - Leave `options` out when he only needs to understand. The card offers **Got it** and **Still lost**.
    - For an undecided question, ask that in `text` instead, with its options, its `reraises` ID, and `multiple` or `approval` if it had them.
-4. End the turn with one line saying the page is ready. Don't repeat the page in chat.
+5. End the turn with one line saying the page is ready, and put its link on the next line.
+   - Lab shows the link as a card, so he can open the page again after he answers.
+   - Don't repeat the page in chat.
 
 Lab drops the page after a day.
 If he says it won't open, or uses Explain on a card that already has a page, close that card if it's still open.
@@ -90,5 +94,4 @@ Then fix what has changed, send the page again and put the new link on a new car
   - Send the same lane the part he's stuck on, to show again from a different concrete case and cut what got in the way.
 - **A question back** gets a short answer in chat, unless it shows the page misled him.
   - Then close the card, fix the page and send it on a new one.
-- **Praise** means the page is worth keeping, and Lab drops it after a day.
-  - Copy it and his exact words into a dated folder in `~/.local/state/opencode/backlog/good-write-ups/`.
+- **When he says how a page landed**, good or bad, save his exact words beside its copy.
