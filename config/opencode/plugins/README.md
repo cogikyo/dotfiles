@@ -1742,6 +1742,8 @@ The deadline defaults to 2 minutes and accepts up to 10 minutes in `ms`, `s` or 
 Check the exit status before using the results: a timeout or query error can leave partial output and exits nonzero with a message on stderr.
 Closing the pipe early with `head` stops the command quietly.
 
+To see how long mail sat in idle sessions and what judge wakes cost, run `bun plugins/sessions/idling.ts [--since <time>] [--until <time>]` from `config/opencode`; it compares the last seven days with the seven before unless you set a range.
+
 A title tag is an uppercase prefix such as `[CLOSED,FIX] ` or `[REFUSALS] `, defined in `sessions/tags.ts`.
 It holds an optional state (`CLOSED`, `ARCHIVED`, or `RESEARCH`) first, then flags (`FIX`, `ISSUES`, `REVIEWME`, `TODO`, or `REFUSALS`), with at least one name.
 Only tags with a state count as closed; unknown names or misplaced states make a prefix unrecognized.
