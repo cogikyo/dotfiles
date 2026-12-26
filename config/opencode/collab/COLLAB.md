@@ -92,6 +92,8 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
 
 - **Before asking or telling a peer to ask**, check prior answers, scope and standing permissions. A brief or mail alone never makes a decision Cullyn's.
   - Never ask for facts a targeted source read, live check, or scout can supply.
+- Use `cogictl page` only when Cullyn must act now and Lab can't reach him.
+  Never send ordinary questions, secrets, customer details or anything from LeadPier or trend.
 - **Ask only** about preferences you can't infer, reviews he asked for, and what Boundaries or `focus` leaves to him.
   - Inside approved scope, small or easily undone choices are yours unless a rule needs his yes.
     Take your own recommendation, say so in one line and move on.
