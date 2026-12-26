@@ -1,73 +1,84 @@
 # Claude subscription accounts
 
-`accounts.ts` fixes the account identities and credential directories.
-`anthropic` is Trend at `~/.claude`, `anthropic-personal` is Cogikyo at `~/.claude-cogikyo`, and `anthropic-cullyn` is Cullyn at `~/.claude-cullyn`.
-The user logs in or repairs auth with `claude-auth trend`, `claude-auth cogikyo`, or `claude-auth cullyn`.
+**Only the user** signs in or repairs a login.
 Agents must not read credential files or change account state.
+`accounts.ts` fixes each provider's directory and login command:
 
-## Request and credential ownership
+| Account | Provider             | Directory           | User command          |
+| ------- | -------------------- | ------------------- | --------------------- |
+| Trend   | `anthropic`          | `~/.claude`         | `claude-auth trend`   |
+| Cogikyo | `anthropic-personal` | `~/.claude-cogikyo` | `claude-auth cogikyo` |
+| Cullyn  | `anthropic-cullyn`   | `~/.claude-cullyn`  | `claude-auth cullyn`  |
 
-`index.ts` registers account-bound HTTP hooks, adds the Claude system identity and cache hints (1h for root sessions and builders, 5m for other children), and tracks rejected long-context betas per account and model in memory.
-`headers.ts` builds request headers from local settings and the vendored model and beta rules.
-At startup, `index.ts` detects the CLI version with `claude --version` unless `ANTHROPIC_CLI_VERSION` is already set.
-Detection failure logs a warning and keeps the vendored `ccVersion` default.
-`claude-auth/` holds request transforms, signing, beta rules, and model configuration from upstream 2.2.1.
-Keep vendored files byte-identical when updating them, and put local policy in the wrapper modules.
-`transforms.js` is the exception, so carry its local changes over when updating:
+## Request handling
 
-- `transformResponseStream` sends all complete events in one chunk, because one chunk per event slows Claude when the server is busy.
-- It also passes a cancelled response on to the upstream request.
-- The system text move keeps its cache breakpoint.
+The HTTP hooks add Claude's system identity and sign requests using local settings and vendored model and beta rules.
+Rejected long-context betas stay excluded in memory per account and model.
+[Cache hints](../README.md#anthropic) last 1 hour for roots and `build/general`, `build/scribe` and `build/owner` children, 5 minutes for other children.
 
-`credentials.ts` reads `.credentials.json` from the fixed account directory and refreshes expired or rejected tokens.
-It locks refresh per account, re-reads disk under the lock, and adopts a token refreshed by another process before exchanging the old one.
-Refresh writes preserve other JSON fields and file mode, with an atomic rename only if the prior access token still matches.
-Every five minutes, and once at startup, each account refreshes a token that expires within one hour, so idle accounts stay signed in.
-The check reads only the local file; when refresh succeeds, network use is one refresh per token lifetime.
-A failed early refresh keeps the current token, logs the HTTP status and OAuth error code, and retries on the next check.
-When refresh fails for an expired or rejected token, `credentials.ts` runs one tool-free `claude -p` Haiku call with the account's `CLAUDE_CONFIG_DIR`.
-If the CLI writes a different, fresh access token to the credential file, the plugin adopts it.
-CLI recovery runs at most once per account every 15 minutes across processes.
-Refresh locks (`claude-auth-refresh-<digest>.lock`) and recovery markers (`claude-auth-recovery-<digest>`) live in `~/.local/share/opencode/` regardless of XDG overrides.
-This fixed path matters when testing with an isolated V2 data directory.
+Unless `ANTHROPIC_CLI_VERSION` is set, startup runs `claude --version`.
+Failure logs a warning and keeps the vendored `ccVersion`.
 
-Missing credentials or terminal refresh failures that CLI recovery cannot resolve return an authentication error with the account's login command.
-Transient refresh failures return a rate-limit error with a retry hint unless main-session failover succeeds.
-Authentication errors do not move a request to another account.
+Keep local policy in the wrappers and `claude-auth/` byte-identical to upstream `opencode-claude-auth` 2.2.1.
+When updating, carry over these changes to `transforms.js`, the only exception:
+
+- In `transformResponseStream`, batch all complete events into one chunk because OpenCode reads one per event-loop turn.
+- Forward response cancellations upstream, including on errors.
+- When moving non-core system text to the first user message, keep its cache breakpoint only if fewer than four others remain.
+
+## Credential refresh
+
+At startup and every five minutes, the plugin checks each account's `.credentials.json` locally.
+It refreshes within an hour of expiry, normally one exchange per token lifetime.
+Requests also renew expired or rejected tokens.
+
+`credentials.ts` re-reads the file under a per-account lock and adopts a fresh token from another process before trying an exchange.
+It writes by atomic rename only if the prior access token still matches, preserving other JSON fields and file mode.
+
+A failed early exchange leaves the current token in place and logs the HTTP status and OAuth code when available.
+Transient failures back off before retrying.
+After a terminal failure, the `Credentials` instance remembers the rejected refresh token and skips further exchanges for it.
+
+If renewal fails on a rejected token or one with at most a minute left, the plugin can run one tool-free `claude -p` Haiku call with the account's `CLAUDE_CONFIG_DIR`.
+It adopts only a different, fresh access token written to disk.
+Even failed CLI attempts count toward the limit of one per account every 15 minutes across processes.
+
+An isolated V2 data directory does **not** isolate refresh locks (`claude-auth-refresh-<digest>.lock`) or recovery markers (`claude-auth-recovery-<digest>`).
+Both live in `~/.local/share/opencode/` regardless of XDG overrides.
 
 ## Usage caps and failover
 
-`pool.ts` ranks eligible accounts for new sessions, pooled lanes and account failover.
-Among accounts with fresh usage and a weekly reset time, overclock comes first, then the largest gap between the percentage of the week elapsed and the percentage used.
-Accounts without a usable weekly reading come last.
-Root placement and failover never choose Trend, but a [default model](../README.md#default-model) can name it.
-Pooled lanes treat Trend's 5-hour window as full at 90%, while HTTP failover uses 100%.
+Missing credentials or unrecovered terminal failures return a 401 with the login command and never trigger failover.
+Transient refresh failures return a 429 with a retry hint unless a Cogikyo or Cullyn root can fail over.
 
-On the home screen, `ctrl+m` ranks the main accounts by weekly pace for a new session.
-In an existing session, `ctrl+m` and the session model picker prefer fresh usage and the soonest weekly reset.
-Both controls fall back to Trend only when both main accounts are capped.
-On an idle resume, [lanes](../README.md#lanes) keeps an open account and moves a capped lane to another open account.
-If none is open, an unrestricted lane tries Cursor, then the shared model queue.
+A usage-cap 429 triggers HTTP failover and marks the account capped in server memory until reset.
+`pool.ts` shares these marks and the weekly pace ranking with [lanes](../README.md#lanes).
+Cached usage counts toward caps only while fresh.
+Accounts without usable weekly readings rank last.
+HTTP failover treats Trend's 5-hour window as full at 100%, pooled lanes at 90%.
 
-Usage-cap 429s trigger failover; Cogikyo and Cullyn main sessions also fail over on transient credential failures.
-A usage-cap 429 marks the account capped in server memory until its reset.
-`pool.ts` owns the mark, so failover and lane picks agree, and a usage cache caps an account only while fresh.
+Automatic root placement and root failover choose only Cogikyo or Cullyn, though a [default model](../README.md#default-model) can name Trend.
 
-Main-session failover uses the ranked Cogikyo or Cullyn pick and saves the account only after a successful HTTP response, preserving model and variant across restarts and cap resets.
-Persistence skips title and compaction requests, pinned sessions, and user model changes made mid-request.
-The new account writes its prompt cache twice: once for the resent request OpenCode built for the old account, and again for the next request, which OpenCode builds for the saved account with a new `# Your Model` line and thinking blocks.
-Lanes keep a replacement until it caps, so their prompt cache stays warm; Trend roots keep one only while the original account's cap mark lasts.
-A Trend root that follows a default naming a Claude account saves the replacement as main sessions do, and the default brings it back when the named account reopens.
-This HTTP failover can use a different account without changing the child session's selected provider, whatever its `fallback` list.
-Either drops a replacement that is capped or unavailable.
-If every alternative is capped or lacks usable credentials, the original 429 is returned.
-The account hook marks that primary request as capped until the next primary Claude request in the session or the cap expires.
-The [session retry hook](../README.md#quota-recovery) handles model changes after account failover.
-Missing credentials alone do not trigger the switch.
+- **Cogikyo and Cullyn roots** save the replacement after a successful primary response.
+  The account, model and variant survive restarts and cap resets.
+- **Trend roots** keep a replacement only while Trend's cap mark lasts.
+  A root following a named Claude default saves the replacement instead and returns when the named account reopens.
+- **Children** keep a replacement to preserve the prompt cache, even after the original cap lifts.
+  HTTP failover can change accounts regardless of `fallback` without changing the child's selected provider.
+
+Both children and Trend roots drop capped or unavailable replacements.
+The hook never saves a switch for titles, compactions, pinned sessions or mid-request model changes.
+Saving a switch costs two cache writes on the new account: the resend built for the old account, then the next request with a new `# Your Model` line and thinking blocks.
+
+If all alternatives are capped or lack usable credentials, the hook returns the original 429.
+For a primary request that wasn't aborted, it records exhaustion until the session's next primary Claude request or cap expiry.
+[Quota recovery](../README.md#quota-recovery) handles model changes after account failover.
 
 ## Verification
 
-Run `bun run check` from `config/opencode` for local type, lint, and format checks.
-Code run from an agent's shell cannot load Claude credentials through the plugin.
-Test harnesses, and any server started there, get an authentication error that says to start OpenCode from a normal terminal.
-Credential refresh and signed live requests require separate user-approved verification because they can write real account files and refresh locks.
+Run `bun run check` from `config/opencode` for local type, lint and format checks.
+The plugin refuses credential reads in an agent's shell, including in test harnesses and servers started there.
+The authentication error calls for starting OpenCode from a normal terminal.
+
+Get separate user approval to test credential refresh or signed live requests.
+Both can write real account files and refresh locks.
