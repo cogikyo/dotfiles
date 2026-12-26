@@ -71,6 +71,9 @@ ewwd action timer alarm up <minutes>      # add minutes
 ewwd action backlight set 40%             # percent, clamped to 1–100
 ewwd action backlight step <up|down>      # ±2%, coalesced
 
+# Disk
+ewwd action computer refresh              # scan scratch, Trash and cache sizes
+
 # Weather
 ewwd action weather refresh               # refetch unless fetched <10m ago
 ```
@@ -115,7 +118,7 @@ Brightness changes made outside these actions, such as the brightness keys, open
 | network   | /proc/net/dev       | upload/download speeds                     |
 | date      | time                | time, date, clockface icons, weeks alive   |
 | clock     | time                | wall-aligned hour, minute, second          |
-| computer  | procfs/sysfs/statfs | RAM and root disk use, CPU temperature     |
+| computer  | proc/sys/statfs, du | RAM, disk, CPU temperature, folder sizes   |
 | battery   | sysfs power_supply  | charge, AC state, time to empty or full    |
 | backlight | sysfs backlight     | brightness percent; OSD on key changes     |
 | cycle-5   | time                | wall-aligned scalar display cycle          |
@@ -124,6 +127,14 @@ Brightness changes made outside these actions, such as the brightness keys, open
 | timer     | internal            | countdown timer and alarm                  |
 
 Each provider implements the `providers.Provider` interface and runs in its own goroutine. Providers that support user interaction also implement `providers.ActionProvider`.
+
+### Disk
+
+Right-click the disk in the full layout to measure the readable contents of `/tmp/opencode`, Trash and `~/.cache`.
+The refresh icon replaces the disk until the scan finishes. Further right-clicks do nothing while it runs.
+Hover shows the last successful scan's sizes and age (hours:minutes), even if a later scan failed.
+After `ewwd` restarts, the sizes stay hidden until the next successful scan.
+The disk gauge updates every second without running `du`.
 
 ### Voice
 

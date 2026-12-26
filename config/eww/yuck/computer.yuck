@@ -232,8 +232,7 @@
 
 (defwidget memory [compact key]
   (tip :compact compact :visible {computer-info.ram_available}
-    :text {compact ? "  󰍛 󰳽 btop  " :
-      "  ${computer-info.breakdown_available ? "󰪺 tmp ${computer-info.tmp_gib}G · 󰩹 trash ${computer-info.trash_gib}G · 󰃨 cache ${computer-info.cache_gib}G · " : ""}󰳽 btop/ncdu  "}
+    :text {compact ? "  󰍛 󰳽 btop  " : "  󰪺 tmp · 󰩹 trash · 󰃨 cache · 󰳽 btop/ncdu · 󰳾 󰑐  "}
     (eventbox
       :onhover {compact ? "" : "eww update hover=${key}"}
       :onhoverlost {compact ? "" : "eww update hover=''"}
@@ -262,15 +261,17 @@
             )
           )
         )
-        (eventbox :onclick {compact ? "${terminal} --title='terminalfloat' -e btop & disown" : "${terminal} --title='terminalfloat' -e ncdu -x -t 8 ~ & disown"}
+        (eventbox
+          :onclick {compact ? "${terminal} --title='terminalfloat' -e btop & disown" : "${terminal} --title='terminalfloat' -e ncdu -x -t 8 ~ & disown"}
+          :onrightclick {compact ? "" : "ewwd action computer refresh"}
           (box :class "gap" :visible {computer-info.disk_available} :style {compact ? "" : "padding: 6px 1.3em 4px 12px;"}
-            (label-ramp :icon "󰋊" :percent {computer-info.disk_used_percent} :bool {hover == key}
+            (label-ramp :icon {!compact && computer-info.scanning ? "󰑐" : "󰋊"} :percent {computer-info.disk_used_percent} :bool {hover == key}
               (slide-n-fade :bool {!compact && hover == key} :direction "right"
                 (label :style "margin-left: 6px;" :markup "<small>${computer-info.disk_used_gib}<sub>G</sub></small>")
               )
               (slide-n-fade :bool {!compact && hover == key && computer-info.breakdown_available} :direction "right"
                 (label :style "margin-left: 10px;"
-                  :markup "󰪺 <small>${computer-info.tmp_gib}<sub>G</sub></small>  󰩹 <small>${computer-info.trash_gib}<sub>G</sub></small>  󰃨 <small>${computer-info.cache_gib}<sub>G</sub></small>")
+                  :markup "󰪺 <small>${computer-info.tmp_gib}<sub>G</sub></small>  󰩹 <small>${computer-info.trash_gib}<sub>G</sub></small>  󰃨 <small>${computer-info.cache_gib}<sub>G</sub></small>  󰋚 <small>${computer-info.breakdown_age}</small>")
               )
             )
           )
@@ -281,7 +282,7 @@
 )
 
 (deflisten computer-info
-  :initial '{"ram_available":false,"ram_used_percent":0,"ram_used_gib":0,"disk_available":false,"disk_used_percent":0,"disk_used_gib":0,"temp_available":false,"temp_current":0,"temp_percent":0,"temp_max":0,"breakdown_available":false,"tmp_gib":0,"trash_gib":0,"cache_gib":0}'
+  :initial '{"ram_available":false,"ram_used_percent":0,"ram_used_gib":0,"disk_available":false,"disk_used_percent":0,"disk_used_gib":0,"temp_available":false,"temp_current":0,"temp_percent":0,"temp_max":0,"scanning":false,"breakdown_available":false,"breakdown_age":"","tmp_gib":0,"trash_gib":0,"cache_gib":0}'
   'ewwd subscribe computer | jq --unbuffered -c ".data"'
 )
 

@@ -228,6 +228,7 @@ Actions (for eww buttons/scrolls):
   ewwd action bluetooth toggle               Toggle tracked headphones
   ewwd action bluetooth reconnect            Reconnect tracked headphones
   ewwd action bluetooth noise_cycle <up|down> Cycle supported noise-control modes
+  ewwd action computer refresh              Scan scratch, Trash and cache sizes
   ewwd action music play                    Start playback
   ewwd action music pause                   Pause playback
   ewwd action music toggle                  Toggle play/pause
@@ -253,7 +254,7 @@ Providers:
   network    - Network speed monitoring
   date       - Date/time, clockface icons, weeks alive
   clock      - Wall-aligned hour, minute, and second
-  computer   - RAM and root disk use, CPU temperature
+  computer   - RAM and root disk use, CPU temperature, folder sizes
   battery    - Laptop charge, AC state, and time remaining
   backlight  - Panel brightness; flashes the OSD on outside changes
   cycle-5    - Wall-aligned five-second display cycle

@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"os/exec"
@@ -10,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"dotfiles/cmds/internal/machine"
 
 	"golang.org/x/sys/unix"
 )
@@ -27,6 +30,8 @@ type ComputerState struct {
 	TempCurrent     int     `json:"temp_current"`
 	TempPercent     int     `json:"temp_percent"`
 	TempMax         float64 `json:"temp_max"`
+	Scanning        bool    `json:"scanning"`
+	BreakdownAge    string  `json:"breakdown_age"`
 	Breakdown
 }
 
@@ -37,21 +42,18 @@ type Breakdown struct {
 	CacheGiB  int  `json:"cache_gib"`
 }
 
-const scanInterval = 2 * time.Minute
-
 type Computer struct {
-	state     StateSetter
-	done      chan struct{}
-	active    bool
-	tempBase  string
-	tempMax   int64
-	breakdown Breakdown
-	last      ComputerState
-	published bool
+	state    StateSetter
+	done     chan struct{}
+	refresh  chan struct{}
+	active   bool
+	tempBase string
+	tempMax  int64
+	last     *ComputerState
 }
 
 func NewComputer(state StateSetter) Provider {
-	return &Computer{state: state, done: make(chan struct{})}
+	return &Computer{state: state, done: make(chan struct{}), refresh: make(chan struct{})}
 }
 
 func (c *Computer) Name() string {
@@ -62,18 +64,48 @@ func (c *Computer) Start(ctx context.Context, notify func(data any)) error {
 	c.active = true
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
 	scans := make(chan Breakdown, 1)
-	go scanBreakdown(ctx, scans)
-	c.publish(notify)
-
-	for waitForNextBoundary(ctx, c.done, time.Second) {
-		select {
-		case c.breakdown = <-scans:
-		default:
+	var state ComputerState
+	var scanned time.Time
+	for {
+		if state.Available {
+			minutes := max(0, int(time.Since(scanned)/time.Minute))
+			state.BreakdownAge = fmt.Sprintf("%d:%02d", minutes/60, minutes%60)
 		}
-		c.publish(notify)
+		c.publish(state, notify)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-c.done:
+			return nil
+		case <-tick.C:
+		case <-c.refresh:
+			if !state.Scanning {
+				state.Scanning = true
+				go func() { scans <- readBreakdown(ctx) }()
+			}
+		case b := <-scans:
+			state.Scanning = false
+			if b.Available {
+				state.Breakdown = b
+				scanned = time.Now().Round(0)
+			}
+		}
 	}
-	return nil
+}
+
+func (c *Computer) HandleAction(args []string) (string, error) {
+	if len(args) != 1 || args[0] != "refresh" {
+		return "", errors.New("usage: computer refresh")
+	}
+	select {
+	case c.refresh <- struct{}{}:
+		return "ok", nil
+	case <-c.done:
+		return "", errors.New("computer provider stopped")
+	}
 }
 
 func (c *Computer) Stop() error {
@@ -84,50 +116,25 @@ func (c *Computer) Stop() error {
 	return nil
 }
 
-func (c *Computer) publish(notify func(data any)) {
-	state := c.read()
-	if c.published && c.last == state {
-		return
-	}
-	c.last = state
-	c.published = true
-	c.state.Set("computer", &state)
-	notify(&state)
-}
-
-func (c *Computer) read() ComputerState {
-	state := ComputerState{}
+func (c *Computer) publish(state ComputerState, notify func(data any)) {
 	state.RAMUsedPercent, state.RAMUsedGiB, state.RAMAvailable = readRAM()
 	state.DiskUsedPercent, state.DiskUsedGiB, state.DiskAvailable = readDisk("/")
 	state.TempCurrent, state.TempPercent, state.TempMax, state.TempAvailable = c.readTemperature()
-	state.Breakdown = c.breakdown
-	return state
-}
-
-func scanBreakdown(ctx context.Context, out chan<- Breakdown) {
-	for {
-		if b, ok := readBreakdown(ctx); ok {
-			select {
-			case out <- b:
-			case <-ctx.Done():
-				return
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(scanInterval):
-		}
+	if c.last != nil && *c.last == state {
+		return
 	}
+	c.last = &state
+	c.state.Set("computer", &state)
+	notify(&state)
 }
 
 // readBreakdown passes scratch to du first: one du call counts the /tmp/opencode bind mount of
 // ~/.cache/opencode-tmp once, under tmp; a separate call would count it again under cache.
 // /tmp itself is tmpfs, so only that mount holds disk space.
-func readBreakdown(ctx context.Context) (Breakdown, bool) {
+func readBreakdown(ctx context.Context) Breakdown {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return Breakdown{}, false
+		return Breakdown{}
 	}
 	b := Breakdown{Available: true}
 	targets := []struct {
@@ -143,30 +150,27 @@ func readBreakdown(ctx context.Context) (Breakdown, bool) {
 		args = append(args, t.path)
 	}
 
-	out, err := exec.CommandContext(ctx, "ionice", args...).Output()
-	if ctx.Err() != nil {
-		return Breakdown{}, false
+	out, err := machine.PooledContext(ctx, "ionice", args...).Output()
+	// An unreadable subdirectory makes du exit 1 even with all three totals.
+	if exit, ok := errors.AsType[*exec.ExitError](err); err != nil && (!ok || exit.ExitCode() != 1) {
+		return Breakdown{}
 	}
-	// du exits 1 when it cannot read a subdirectory or a path is missing; the totals it prints still hold.
-	if err != nil && !errors.As(err, new(*exec.ExitError)) {
-		return Breakdown{}, false
+	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	if len(lines) != len(targets) {
+		return Breakdown{}
 	}
-	for line := range strings.Lines(string(out)) {
-		size, path, ok := strings.Cut(strings.TrimSpace(line), "\t")
-		if !ok {
-			continue
+	for i, t := range targets {
+		size, path, ok := strings.Cut(lines[i], "\t")
+		if !ok || path != t.path {
+			return Breakdown{}
 		}
 		kib, err := strconv.ParseUint(size, 10, 64)
 		if err != nil {
-			continue
+			return Breakdown{}
 		}
-		for _, t := range targets {
-			if t.path == path {
-				*t.gib = int(math.Ceil(float64(kib) * 1024 / gib))
-			}
-		}
+		*t.gib = int(math.Ceil(float64(kib) * 1024 / gib))
 	}
-	return b, true
+	return b
 }
 
 const gib = 1 << 30

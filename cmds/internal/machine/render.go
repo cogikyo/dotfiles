@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"slices"
@@ -53,11 +54,15 @@ func (p Profile) Files() []File {
 }
 
 func Pooled(name string, args ...string) *exec.Cmd {
+	return PooledContext(context.Background(), name, args...)
+}
+
+func PooledContext(ctx context.Context, name string, args ...string) *exec.Cmd {
 	p, err := Read(Path)
 	if err != nil || len(p.Lane) == 0 {
-		return exec.Command(name, args...)
+		return exec.CommandContext(ctx, name, args...)
 	}
-	return exec.Command("taskset", slices.Concat([]string{"-c", strings.Join(pool(p.Lane), ","), name}, args)...)
+	return exec.CommandContext(ctx, "taskset", slices.Concat([]string{"-c", strings.Join(pool(p.Lane), ","), name}, args)...)
 }
 
 func pool(lane []int) []string {
