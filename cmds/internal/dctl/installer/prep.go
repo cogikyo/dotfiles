@@ -3,10 +3,12 @@ package installer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
 
+	"dotfiles/cmds/internal/dctl/binaries"
 	"dotfiles/cmds/internal/dctl/iso"
 	"dotfiles/cmds/internal/dctl/packages"
 	"dotfiles/cmds/internal/dctl/secureboot"
@@ -16,7 +18,7 @@ type prep struct {
 	wg      sync.WaitGroup
 	disks   survey
 	targets packages.Targets
-	errs    [4]error
+	errs    [5]error
 }
 
 func (s *session) prepare(ctx context.Context) *prep {
@@ -37,7 +39,28 @@ func (s *session) prepare(ctx context.Context) *prep {
 		}
 	})
 	p.wg.Go(func() { p.targets, p.errs[3] = packages.ReadTargets(s.path(iso.Targets)) })
+	p.wg.Go(func() {
+		for _, name := range binaries.Names {
+			path := s.binary(name)
+			info, err := os.Stat(path)
+			if err != nil {
+				p.errs[4] = fmt.Errorf("incomplete ISO: %w", err)
+				return
+			}
+			if !info.Mode().IsRegular() || info.Size() == 0 {
+				p.errs[4] = fmt.Errorf("incomplete ISO: expected a nonempty file at %s", path)
+				return
+			}
+		}
+	})
 	return p
+}
+
+func (s *session) binary(name string) string {
+	if name == "dctl" {
+		return s.exe
+	}
+	return s.path(iso.Bin, name)
 }
 
 func (p *prep) wait() error {

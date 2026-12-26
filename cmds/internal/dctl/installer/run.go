@@ -507,11 +507,7 @@ func (s *session) dotfiles(ctx context.Context) error {
 		return err
 	}
 	for _, name := range binaries.Names {
-		src := s.path(iso.Bin, name)
-		if name == "dctl" {
-			src = s.exe
-		}
-		if err := copyFile(src, filepath.Join(bin, name), 0o755); err != nil {
+		if err := copyFile(s.binary(name), filepath.Join(bin, name), 0o755); err != nil {
 			return err
 		}
 	}
