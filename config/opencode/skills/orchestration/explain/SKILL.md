@@ -15,8 +15,10 @@ Write about his ideas, and mention an event only when it changed one of them.
 
 ## Stop
 
-- Start no builds, plan changes, pushes, deploys or posts until he answers the card. Running lanes can finish.
-- Answer anything small in chat first, such as why a step failed or what a card is for. It doesn't belong on the page.
+- If he only asks about one detail, answer in chat and stop here.
+  - If he's lost, wants catching up or a write-up, or used Explain or `/explain`, make the page even when the answer is short.
+- Start nothing except the page until he answers its card. Running lanes can finish.
+- Answer side questions in chat, such as why a step failed or what a card is for. They don't belong on the page.
 - When he sent this from a question card, that question is still undecided. Put it on the page and ask it again below.
 
 ## Find the question
@@ -25,7 +27,6 @@ Write down the one question the page answers, as he would ask it.
 
 - Take it from his words and what he was looking at. Don't ask him to diagnose his own confusion.
 - If he only says he's lost, the question is what this work is really for and whether it still makes sense.
-- If a few sentences would answer it, answer in chat and make no page.
 
 ## Get the words right first
 
@@ -38,7 +39,8 @@ Add only the facts it can't find there, each marked as measured, reported or gue
 
 The lane writes the words as plain Markdown before it draws anything:
 
-- **It opens with the correction:** what you had mixed up or missed, or the answer in a sentence or two.
+- **Its title is the question**, and it opens with the answer in a sentence or two, including what you had mixed up.
+  - If the work has drifted from what he asked, it opens with that and what you'd do about it.
 - **Each section is one idea**, under a heading that names the idea.
 - **It says his ideas better than he did**, joins the ones he left apart, and keeps what he means above how it's built.
 - **It separates** what's settled, what's a current bet and what's still open.
@@ -72,7 +74,7 @@ The lane renders both sizes, looks at them, fixes what's off and returns the fil
 3. Ask one `questions` card with `read` set to that link.
    - Ask the page's question in `text`, and say about how many minutes it takes to read.
    - Leave `options` out when he only needs to understand. The card offers **Got it** and **Still lost**.
-   - To ask an undecided question again, pass its options, its `reraises` ID, and `approval: true` if it had that.
+   - For an undecided question, ask that in `text` instead, with its options, its `reraises` ID, and `multiple` or `approval` if it had them.
 4. End the turn with one line saying the page is ready. Don't repeat the page in chat.
 
 Lab drops the page after a day.
@@ -84,7 +86,7 @@ Then fix what has changed, send the page again and put the new link on a new car
 - **Got it**, or saying so in chat, means he has read it. Close the card if it's still open, then carry on with approved work.
   - It approves nothing new.
 - **Still lost** means the explanation failed, so change it instead of adding to it.
+  - Close the card first if it's still open, because its pause also stops the lane.
   - Send the same lane the part he's stuck on, to show again from a different concrete case and cut what got in the way.
 - **A question back** gets a short answer in chat, unless it shows the page misled him.
-  - Then close the card first, because its pause also stops the lane, fix the page and send it on a new card.
-- **If writing it showed the work had drifted** from what he asked, open the page with that and what you'd do about it.
+  - Then close the card, fix the page and send it on a new one.
