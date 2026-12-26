@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import type { Push } from "../publish/offer.ts";
 import { expand } from "./paths.ts";
 import { plain } from "./policy.ts";
-import { type Candidate, env, exec } from "./release.ts";
+import { env, exec, type Range } from "./release.ts";
 
 export type Prepared = {
   readonly target: string;
@@ -15,8 +15,9 @@ export type Prepared = {
   readonly ref: string;
   readonly commit: string;
   readonly old?: string;
+  readonly base?: string;
 };
-export type Due = Prepared & { readonly replays?: Candidate };
+export type Due = Prepared & { readonly replays?: Range };
 export type Result = { readonly state: "done" | "failed" | "unknown"; readonly note: string };
 
 const run = promisify(execFile);
@@ -78,19 +79,24 @@ export async function prepare({ commit, force, ...named }: Push, signal: AbortSi
   return { ...prepared, old };
 }
 
-async function tip({ dir, endpoint, ref }: Prepared) {
+export async function tip({ dir, endpoint, ref }: Prepared) {
   const { stdout } = await run("git", ["-C", dir, "ls-remote", "--", endpoint, ref], { env, timeout: 60_000 });
   const rows = stdout.split("\n").map((row) => row.split("\t"));
   return rows.find(([id, name]) => name === ref && /^[a-f0-9]{40}$/u.test(id))?.[0] ?? "";
 }
 
-export async function landed(push: Due): Promise<Result | undefined> {
-  const now = await tip(push).catch(() => undefined);
+function seen(push: Due, now: string | undefined): Result | undefined {
   if (now === undefined)
     return { state: "unknown", note: `Could not read ${push.ref} on ${push.endpoint}. Check it before another push.` };
   if (now !== push.commit) return;
   const from = push.replays ? `, the approved ${push.replays.tip} replayed on newer commits` : "";
-  return { state: "done", note: `${push.ref} is at ${push.commit}${from}` };
+  const advice =
+    push.base && push.replays ? `. If a local branch still has ${push.replays.tip}, rebase it onto origin/master.` : "";
+  return { state: "done", note: `${push.ref} is at ${push.commit}${from}${advice}` };
+}
+
+export async function landed(push: Due) {
+  return seen(push, await tip(push).catch(() => undefined));
 }
 
 const aimed = ({ remote, endpoint }: Prepared) => [
@@ -108,9 +114,9 @@ async function moved(push: Prepared) {
   return found.some((address) => address !== endpoint);
 }
 
-async function excess(push: Prepared, replays: Candidate): Promise<{ now: string } | { problem: string }> {
+async function excess(push: Prepared, replays: Range, onto?: string): Promise<{ now: string } | { problem: string }> {
   const { dir, remote, endpoint, ref, commit } = push;
-  const now = await tip(push);
+  const now = onto ?? (await tip(push));
   if (!now) return { problem: `${endpoint} has no ${ref}.` };
   const signal = AbortSignal.timeout(9000);
   if (!(await read(signal, dir, "rev-parse", "--verify", "--quiet", `${now}^{commit}`)))
@@ -135,17 +141,20 @@ const pinned = ({ remote, ref }: Prepared, now: string) => [
   `hook.opencode-publish.command=check() { while read -r _ _ to at; do [ "$to $at" = "${ref} ${now}" ] || { echo "Not pushed. ${ref} on ${remote} moved during the push." >&2; exit 1; }; done; }; check`,
 ];
 
-export async function send(push: Due): Promise<Result> {
+export function send(push: Due): Promise<Result>;
+export function send(push: Due, onto: string): Promise<Result | undefined>;
+export async function send(push: Due, onto?: string): Promise<Result | undefined> {
   const { dir, remote, endpoint, ref, commit, old, replays } = push;
   if (await moved(push).catch(() => true))
     return { state: "failed", note: `Not pushed. ${remote} no longer pushes to ${endpoint}.` };
   const checked =
     replays &&
-    (await excess(push, replays).catch(({ stderr, message }: ExecFileException & { stderr?: string }) => ({
+    (await excess(push, replays, onto).catch(({ stderr, message }: ExecFileException & { stderr?: string }) => ({
       problem: `Could not check which commits this would send: ${(stderr?.trim() || message).slice(-600)}`,
     })));
   if (checked && "problem" in checked) return { state: "failed", note: `Not pushed. ${checked.problem}` };
-  const pin = checked ? pinned(push, checked.now) : [];
+  const expected = checked?.now ?? onto;
+  const pin = expected ? pinned(push, expected) : [];
   const force = old ? [`--force-with-lease=${ref}:${old}`] : [];
   const flags = ["--no-follow-tags", "--recurse-submodules=no", ...force];
   const args = ["-C", dir, ...aimed(push), ...pin, "push", ...flags, "--", remote, `${commit}:${ref}`];
@@ -154,8 +163,10 @@ export async function send(push: Due): Promise<Result> {
     ({ killed, stderr, message }: ExecFileException & { stderr?: string }) =>
       killed ? "it took over 30 minutes" : (stderr?.trim() || message).slice(-600),
   );
-  const seen = await landed(push);
-  if (seen) return seen;
+  const now = await tip(push).catch(() => undefined);
+  const result = seen(push, now);
+  if (result) return result;
+  if (reason && onto && now && now !== onto) return;
   return reason
     ? { state: "failed", note: reason }
     : { state: "unknown", note: `Git reported success, but ${ref} on ${endpoint} is not at ${commit}.` };

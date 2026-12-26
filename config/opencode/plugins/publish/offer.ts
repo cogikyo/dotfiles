@@ -30,7 +30,9 @@ const shapes = {
 };
 const forceRisk = (branch: string, remote: string) =>
   `Force push: replaces ${branch} on ${remote} and can drop commits there`;
-export const guidance = `Put the environment in target (one line naming environment, destination, branch or ref). Body — Deploy: pick Ship for several changes going out together, even to production, Rocket for one change reaching production, or Package for anything else (preview, tool, library, local plugin landing). Push: always Ship, one push per effect; its first Details line is "${pushLine}", with an absolute or ~/ path, the branch name on the remote, the 40-character lowercase commit it will point to, and "force" only for a force push, whose first risk is "${forceRisk("<branch>", "<remote>")}". Deploy and push use exactly this shape, after any required local revision preamble:\n${shape("<type>", "<exact revision or push line, then optional background>")}`;
+const versions = "If only docs, skills or site versions land first, the same change goes on top of them";
+const docs = "If only docs or skills land first, the same change goes on top of them";
+export const guidance = `Put the environment in target (one line naming environment, destination, branch or ref). Body — Deploy: pick Ship for several changes going out together, even to production, Rocket for one change reaching production, or Package for anything else (preview, tool, library, local plugin landing). Push: always Ship, one push per effect; its first Details line is "${pushLine}", with an absolute or ~/ path, the branch name on the remote, the 40-character lowercase commit it will point to, and "force" only for a force push, whose first risk is "${forceRisk("<branch>", "<remote>")}". For a non-force push to ~/cogikyo origin master, unless a later item deploys or names the commit, include this exact step: "- ${versions}". If the push touches vagarios/ or cmds/internal/kiln/, use "- ${docs}" instead. Omit both unless the tip shares one base with local origin/master and adds a straight line of one or more nonempty commits. Deploy and push use exactly this shape, after any required local revision preamble:\n${shape("<type>", "<exact revision or push line, then optional background>")}`;
 export const instructions = `Offer a local OpenCode plugin fast-forward only when ready to land on approval. Ask separately for prerequisites, unrelated or conditional effects. Use one deploy with target "${destination}" and body starting "master BASE\\nTOPIC TIP\\n" directly before the deploy body. Use full lowercase commit IDs and a local topic branch name. BASE is the master commit the topic starts from. When master moves forward, the card stays open and Publish lands the same commits on top, so don't offer it again for that. A later non-force push of TIP to that master in the same set sends the commit that landed.`;
 
 const revisionPrefix = /^master [a-f0-9]{40}\n[\w][\w./-]* [a-f0-9]{40}\n/u;
@@ -48,6 +50,14 @@ const bullets = String.raw`((?:\n- \S.*(?:\n[ \t]+\S.*)*)+)$`;
 const stepList = new RegExp(`^Steps:${bullets}`, "u");
 const riskList = new RegExp(`^Risks:(?: none known$|${bullets})`, "u");
 const items = (list: string) => list.slice(3).split("\n- ");
+
+export function followStep(steps: string[], pins?: boolean) {
+  const lines = steps.filter((step) => step.startsWith(versions) || step.startsWith(docs));
+  if (pins === undefined)
+    return lines.length ? "Remove the step about following master. This push must be exact." : undefined;
+  const required = pins ? versions : docs;
+  if (lines.length !== 1 || lines[0] !== required) return `List this once under "Steps:": "- ${required}".`;
+}
 
 const headings = {
   deploy: {

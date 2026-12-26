@@ -3,8 +3,9 @@ import { Effect, Option, Schedule } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { prepare } from "../guard/push.ts";
 import { preflight, stale } from "../guard/release.ts";
+import { cogikyo, scope } from "./follow.ts";
 import { type Item, oversized } from "./item.ts";
-import { candidate, pushBrief, type Effect as Action, type Input } from "./offer.ts";
+import { candidate, followStep, pushBrief, type Effect as Action, type Input } from "./offer.ts";
 import type { Entry } from "./pending.ts";
 import { found, prepare as preview } from "./post.ts";
 import { sensitive } from "./sensitive.ts";
@@ -30,12 +31,45 @@ async function offered(effect: Action, index: number, signal: AbortSignal): Prom
   return { item, effect, push };
 }
 
-export const check = Effect.fn("publish.check")(function* (input: Input, workspaceID?: string) {
+function tied(later: Offered[], commit: string) {
+  return later.some(
+    ({ effect, item }) =>
+      effect.type === "deploy" ||
+      [item.target, item.body, ...Object.values(effect)].some(
+        (value) =>
+          typeof value === "string" &&
+          value.match(/\b[a-f0-9]{7,}\b/giu)?.some((word) => commit.startsWith(word.toLowerCase())),
+      ),
+  );
+}
+
+async function following(signal: AbortSignal, rows: Offered[], previous?: readonly Offered[]) {
+  for (const [index, { item, push }] of rows.entries()) {
+    if (!push) continue;
+    const base = previous?.[index]?.push?.base;
+    if (previous && !base) continue;
+    const eligible = push.target === cogikyo && !push.old && !tied(rows.slice(index + 1), push.commit);
+    const change = eligible ? await scope(signal, push, base) : undefined;
+    const problem = followStep(pushBrief(item.target, item.body)!.steps, change?.pins);
+    if (problem) throw new Error(`${item.id}: ${problem}`);
+    if (change) rows[index] = { ...rows[index], push: { ...push, base: change.base } };
+  }
+  return rows;
+}
+
+export const check = Effect.fn("publish.check")(function* (
+  input: Input,
+  workspaceID?: string,
+  previous?: readonly Offered[],
+) {
   const local = candidate(input);
   if (workspaceID && (local || input.effects.some(({ type }) => type === "push")))
     return yield* new Tool.Error({ message: "Only a local session can offer a push or a local landing." });
   const rows = yield* Effect.tryPromise({
-    try: (signal) => Promise.all(input.effects.map((effect, index) => offered(effect, index, signal))),
+    try: async (signal) => {
+      const items = await Promise.all(input.effects.map((effect, index) => offered(effect, index, signal)));
+      return following(signal, items, previous);
+    },
     catch: (error) => new Tool.Error({ message: `Not offered: ${(error as Error).message}` }),
   });
   const large = oversized(rows.map(({ item }) => item));
@@ -50,7 +84,7 @@ export const check = Effect.fn("publish.check")(function* (input: Input, workspa
 
 export const unchanged = Effect.fn("publish.unchanged")(function* (entry: Entry) {
   if (entry.form || (!entry.restored && entry.rows.every(({ item }) => item.kind === "deploy"))) return true;
-  const fresh = yield* check(entry.input, entry.workspaceID).pipe(
+  const fresh = yield* check(entry.input, entry.workspaceID, entry.rows).pipe(
     Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") }),
     Effect.timeout("1 minute"),
     Effect.option,

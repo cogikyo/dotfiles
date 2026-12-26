@@ -1,24 +1,29 @@
-import { Effect, Semaphore } from "effect";
-import { execFile, type ExecFileException } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readdir, realpath, rm, symlink } from "node:fs/promises";
+import { Effect } from "effect";
+import { execFile } from "node:child_process";
+import { realpath, symlink } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { home, within } from "../guard/paths.ts";
-import { type Candidate, contains, env, master, moved, root, uneven } from "../guard/release.ts";
-import { foreign, self } from "./owner.ts";
+import { type Candidate, contains, master, moved, root, uneven } from "../guard/release.ts";
 import type { Entry } from "./pending.ts";
-
-const LANDING = Symbol.for("opencode.publish.landing");
-const host = globalThis as typeof globalThis & { [LANDING]?: Semaphore.Semaphore };
-const line = (host[LANDING] ??= Semaphore.makeUnsafe(1));
-export const turn = <A, E, R>(work: Effect.Effect<A, E, R>) => line.withPermit(work);
+import {
+  type Attempt,
+  attempt,
+  type Failure,
+  files,
+  git,
+  maxBuffer,
+  names,
+  reason,
+  replay,
+  restarts,
+  short,
+} from "./replay.ts";
 
 const run = promisify(execFile);
+const repo = { dir: root };
 const store = path.join(root, ".git/objects");
 const config = "config/opencode";
-const rooms = path.join(home, ".cache/opencode-landing");
-const restarts = 3;
-const maxBuffer = 64 * 1024 * 1024;
 
 const clean = {
   HOME: home,
@@ -33,13 +38,6 @@ const typecheck = { args: ["node_modules/typescript/bin/tsc", "-p", "."], limit:
 const tests = { args: ["test", "--timeout=30000", "plugins"], limit: 240 };
 
 type Outcome = { readonly state: "done" | "failed" | "unknown"; readonly note: string };
-export type Attempt = { readonly tip: string; readonly remark?: string };
-type Failure = ExecFileException & { readonly stdout?: string | Buffer; readonly stderr?: string | Buffer };
-
-const short = (commit: string) => commit.slice(0, 12);
-const names = (files: readonly string[]) =>
-  files.slice(0, 5).join(", ") + (files.length > 5 ? ` and ${files.length - 5} more` : "");
-const reason = ({ stderr, message }: Failure) => (stderr?.toString().trim() || message).slice(0, 600);
 const failed = (why: string): Outcome => ({ state: "failed", note: `Nothing landed. ${why}` });
 const unread = (next: string): Outcome => ({
   state: "unknown",
@@ -66,82 +64,6 @@ export const drift = ({ local }: Entry) =>
         Effect.orElseSucceed(() => "unknown" as const),
       )
     : Effect.succeed(undefined);
-
-async function git(signal: AbortSignal, dir: string, args: readonly string[]) {
-  const work = run("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", dir, ...args], {
-    env: dir === root ? env : { ...env, GIT_OBJECT_DIRECTORY: store },
-    signal,
-    timeout: 60_000,
-    maxBuffer,
-    encoding: "buffer",
-  });
-  work.child.stdin?.on("error", () => undefined).end();
-  return (await work).stdout;
-}
-
-const files = async (signal: AbortSignal, dir: string, ...args: string[]) =>
-  (await git(signal, dir, [...args, "--name-only", "-z"])).toString().split("\0").filter(Boolean);
-
-async function diff(signal: AbortSignal, dir: string, id: string, context: 0 | 3) {
-  const flags = ["-p", `-U${context}`, "--full-index", "--no-prefix", "--no-ext-diff", "--no-textconv", "--no-renames"];
-  const text = (await git(signal, dir, ["diff-tree", "--no-commit-id", "--no-color", ...flags, id])).toString("latin1");
-  const found = new Map<string, string>();
-  for (const part of `\n${text.replace(/\n$/u, "")}`.split("\ndiff --git ").slice(1)) {
-    const [pair, ...rows] = part.split("\n");
-    const file = pair.slice(0, (pair.length - 1) / 2);
-    const kept = rows
-      .filter((row, at) => !(row.startsWith("index ") && rows[at + 1]?.startsWith("--- ")))
-      .filter((row) => !context || !row.startsWith("@@ "))
-      .map((row) => row.replace(/^@@ -\S+ \+\S+ @@/u, "@@"));
-    found.set(file, [found.get(file), ...kept].join("\n"));
-  }
-  return found;
-}
-
-async function commits(signal: AbortSignal, dir: string, range: string) {
-  const format = "--format=%H%x00%an%x00%ae%x00%ad%x00%B%x00";
-  const flags = ["--reverse", "--topo-order", "--no-commit-header", "--date=raw", format];
-  const fields = (await git(signal, dir, ["rev-list", ...flags, range])).toString("latin1").split("\0");
-  return Array.from({ length: Math.floor(fields.length / 5) }, (_, index) => {
-    const [id, ...words] = fields.slice(index * 5, index * 5 + 5);
-    return { id: id.trim(), words: words.join("\0") };
-  });
-}
-
-async function compare(signal: AbortSignal, dir: string, approved: string, replayed: string) {
-  const [before, after] = await Promise.all([commits(signal, dir, approved), commits(signal, dir, replayed)]);
-  if (before.length !== after.length)
-    throw new Error(`${before.length} commits were approved, but ${after.length} would land.`);
-  const nearby = new Set<string>();
-  for (const [index, { id, words }] of before.entries()) {
-    const next = after[index];
-    if (words !== next.words) throw new Error(`${short(id)} would land with a different message or author.`);
-    const differ = async (context: 0 | 3) => {
-      const [was, now] = await Promise.all([id, next.id].map((commit) => diff(signal, dir, commit, context)));
-      return [...new Set([...was.keys(), ...now.keys()])].filter((file) => was.get(file) !== now.get(file));
-    };
-    const around = await differ(3);
-    if (!around.length) continue;
-    const lines = new Set(await differ(0));
-    const changed = around.filter((file) => lines.has(file));
-    if (changed.length) throw new Error(`${short(id)} would land differently on today's master, in ${names(changed)}.`);
-    for (const file of around) nearby.add(file);
-  }
-  if (nearby.size) return `The lines are the same, but the text around them changed in ${[...nearby].join(", ")}.`;
-}
-
-async function stuck(signal: AbortSignal, dir: string, error: Failure) {
-  const at = await git(signal, dir, ["rev-parse", "--verify", "--quiet", "CHERRY_PICK_HEAD"]).then(
-    (id) => id.toString().trim(),
-    () => undefined,
-  );
-  if (!at) return reason(error);
-  const unmerged = await files(signal, dir, "diff", "--diff-filter=U");
-  if (unmerged.length) return `${short(at)} conflicts with today's master in ${names(unmerged)}.`;
-  if ((await files(signal, dir, "diff", "--cached")).length) return reason(error);
-  const touched = await files(signal, dir, "diff-tree", "-r", "--no-commit-id", at);
-  return `${short(at)} changes nothing on today's master${touched.length ? `, in ${names(touched)}` : ""}.`;
-}
 
 function blame(output: string) {
   const [results] = output.split(/^\d+ tests? failed:$/mu);
@@ -186,51 +108,6 @@ async function check(signal: AbortSignal, dir: string) {
   throw new Error(`On today's master, ${both}`);
 }
 
-async function sweep() {
-  await mkdir(rooms, { recursive: true, mode: 0o700 });
-  const place = await lstat(rooms);
-  if (!place.isDirectory() || place.uid !== process.getuid?.())
-    throw new Error(`${rooms} is not a directory this user owns.`);
-  for (const name of await readdir(rooms)) {
-    const [, pid, boot, ticks] = /^(\d+)_([\da-f-]+)\.(\d+)_[\dA-Za-z]{6}$/u.exec(name) ?? [];
-    if (!pid || foreign({ pid: Number(pid), started: `${boot}:${ticks}` })) continue;
-    await rm(path.join(rooms, name), { recursive: true, force: true, maxRetries: 3 });
-  }
-}
-
-export const tidy = turn(Effect.tryPromise(sweep));
-
-const attempt = <A>(work: (signal: AbortSignal) => Promise<A>) =>
-  Effect.tryPromise({ try: work, catch: (error) => error as Failure });
-
-const room = attempt(async () => {
-  const { pid, started } = self();
-  if (!started) throw new Error("The server can't read its own start time, so it can't mark a checkout as its own.");
-  await sweep();
-  return mkdtemp(path.join(rooms, `${pid}_${started.replace(":", ".")}_`));
-});
-
-const replay = ({ base, tip }: Candidate, onto: string) =>
-  Effect.acquireUseRelease(
-    room,
-    (dir) =>
-      attempt(async (signal) => {
-        await git(signal, dir, ["init", "--quiet", "--template="]);
-        await git(signal, dir, ["checkout", "--quiet", "--detach", onto]);
-        await git(signal, dir, ["cherry-pick", `${base}..${tip}`]).catch(async (error: Failure) => {
-          throw new Error(await stuck(signal, dir, error), { cause: error });
-        });
-        const next = (await git(signal, dir, ["rev-parse", "HEAD"])).toString().trim();
-        const nearby = await compare(signal, dir, `${base}..${tip}`, `${onto}..${next}`);
-        const retried = await check(signal, dir);
-        return { next, remark: [nearby, retried].filter(Boolean).join(" ") };
-      }),
-    (dir) =>
-      attempt(() => rm(dir, { recursive: true, force: true, maxRetries: 3 })).pipe(
-        Effect.catchCause((cause) => Effect.logError("publish: landing checkout not removed", { dir, cause })),
-      ),
-  );
-
 const prepare = Effect.fn("publish.prepare")(function* (local: Candidate, exact: boolean) {
   const onto = yield* attempt(async (signal) => {
     const head = await master(signal);
@@ -246,13 +123,13 @@ const prepare = Effect.fn("publish.prepare")(function* (local: Candidate, exact:
     return head;
   });
   if (onto === local.base) return { onto, next: local.tip, remark: undefined };
-  return { onto, ...(yield* replay(local, onto)) };
+  return { onto, ...(yield* replay(local, onto, store, check)) };
 });
 
 async function dirty(signal: AbortSignal, { base, tip }: Candidate) {
-  const touched = await files(signal, root, "diff", "--no-ext-diff", "--no-renames", base, tip);
+  const touched = await files(signal, repo, "diff", "--no-ext-diff", "--no-renames", base, tip);
   const flags = ["--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored", "--ignore-submodules=none"];
-  return (await git(signal, root, ["--literal-pathspecs", "status", ...flags, "--", ...touched])).toString("latin1");
+  return (await git(signal, repo, ["--literal-pathspecs", "status", ...flags, "--", ...touched])).toString("latin1");
 }
 
 export async function settled(local: Candidate, { tip, remark }: Partial<Attempt>): Promise<Outcome> {
@@ -270,7 +147,7 @@ async function forward(local: Candidate, onto: string, next: string): Promise<Ou
   const before = await dirty(signal, local);
   if ((await master(signal)) !== onto) return;
   const flags = ["--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-stat", "--quiet"];
-  const error = await git(signal, root, ["merge", ...flags, next]).then(
+  const error = await git(signal, repo, ["merge", ...flags, next]).then(
     () => undefined,
     (cause: Failure) => cause,
   );

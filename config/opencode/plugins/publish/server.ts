@@ -8,7 +8,6 @@ import { located } from "../mail/store.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { check } from "./check.ts";
 import { dropped } from "./history.ts";
-import { tidy } from "./landing.ts";
 import { interrupted, ledger } from "./ledger.ts";
 import { Call, guidance, type Input, instructions, name } from "./offer.ts";
 import {
@@ -22,6 +21,7 @@ import {
   tryReserveAdmission,
 } from "./pending.ts";
 import { adopt, here, recover, take, withdraw } from "./restore.ts";
+import { tidy } from "./replay.ts";
 import { detach, finish, idle, suspend } from "./review.ts";
 import { api } from "./rpc.ts";
 import { approve, heard } from "./said.ts";

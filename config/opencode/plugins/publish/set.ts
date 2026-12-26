@@ -10,10 +10,12 @@ import { located, opened } from "../mail/store.ts";
 import { workWait } from "../mail/verdicts.ts";
 import { alert, arrived } from "../question/arrived.ts";
 import { halts, stopped } from "../sessions/hold.ts";
+import { due as followed, follow } from "./follow.ts";
 import { Item } from "./item.ts";
-import { type Attempt, land, settled as landed, turn } from "./landing.ts";
+import { land, settled as landed } from "./landing.ts";
 import { candidate, Effect as Action, headers, name, type Decision, type Report } from "./offer.ts";
 import { confirm, fresh, send as post } from "./post.ts";
+import { type Attempt, turn } from "./replay.ts";
 import { type Progress, Stage } from "./rpc.ts";
 import { foreign, Owner, self } from "./owner.ts";
 import { scan } from "./scan.ts";
@@ -26,6 +28,7 @@ export const Pushed = Schema.Struct({
   ref: Schema.String,
   commit: Schema.String,
   old: Schema.optionalKey(Schema.String),
+  base: Schema.optionalKey(Schema.String),
 });
 
 export const Row = Schema.Struct({
@@ -114,7 +117,8 @@ export const approved = ({ rows }: Ship) => rows.some(({ state }) => state !== "
 export const kinds = ({ rows, request }: Ship): Decision["kind"][] =>
   rows.map(({ state }) => (state !== "held" ? "approved" : request ? "changes" : "hold"));
 
-function due({ rows }: Ship, prepared: typeof Pushed.Type): Due {
+function due({ rows }: Ship, prepared: typeof Pushed.Type, tip?: string): Due {
+  if (prepared.base && tip) return followed(prepared, tip);
   const landing = rows.find(local);
   const replays = landing && local(landing);
   if (landing?.state !== "done" || !landing.tip || landing.tip === replays?.tip) return prepared;
@@ -293,7 +297,6 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
 
   const perform = (ship: Ship, at: number): Effect.Effect<Result, unknown> => {
     const { effect, item, push: prepared, account, go } = ship.rows[at];
-    if (prepared) return Effect.promise(() => push(due(ship, prepared)));
     if (effect.type === "post")
       return Effect.promise(async () => {
         const checked = await fresh(effect, item);
@@ -307,8 +310,13 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
       kept = attempt;
       return save(put(ship, at, { state: "started", ...attempt }));
     };
+    const saved = (outcome: Result) => ({ ...outcome, ...kept });
+    if (prepared) {
+      if (!prepared.base || go) return Effect.promise(() => push(due(ship, prepared)));
+      return follow({ ...prepared, base: prepared.base }, keep).pipe(Effect.map(saved));
+    }
     return land(local(ship.rows[at])!, { exact: !!go, save: keep }).pipe(
-      Effect.map((outcome) => ({ ...outcome, ...kept })),
+      Effect.map(saved),
       Effect.onInterrupt(() =>
         save(put(ship, at, { state: "waiting" })).pipe(
           Effect.catchCause((cause) =>
@@ -393,7 +401,9 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
   const check = Effect.fn("publish.recheck")(function* (ship: Ship, at: number) {
     const row = ship.rows[at];
     if (row.push) {
-      const seen = yield* Effect.promise(() => pushed(due(ship, row.push!)));
+      if (row.push.base && !row.go && !row.tip)
+        return { state: "failed" as const, note: "The server stopped before pushing." };
+      const seen = yield* Effect.promise(() => pushed(due(ship, row.push!, row.tip)));
       return seen ?? { state: "unknown" as const, note: "The server restarted while it was pushing." };
     }
     if (row.effect.type === "post" && row.account) {

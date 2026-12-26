@@ -7,6 +7,7 @@ import { home } from "./paths.ts";
 import type { Landing } from "./policy.ts";
 
 export type Candidate = NonNullable<ReturnType<typeof candidate>>;
+export type Range = Pick<Candidate, "base" | "tip">;
 type State = { known: Map<string, Candidate> };
 
 const RELEASE = Symbol.for("opencode.publish.turn");
@@ -49,9 +50,9 @@ export async function master(signal: AbortSignal) {
   return commit;
 }
 
-export async function contains(signal: AbortSignal, head: string, commit: string) {
+export async function contains(signal: AbortSignal, head: string, commit: string, dir = root) {
   try {
-    await exec(signal, "merge-base", "--is-ancestor", commit, head);
+    await exec(signal, "-C", dir, "merge-base", "--is-ancestor", commit, head);
     return true;
   } catch (error) {
     if ((error as ExecFileException).code === 1) return false;
@@ -76,10 +77,10 @@ export const stale = (local: Candidate) =>
     if (!(await contains(signal, await master(signal), local.base))) return "That base is not on the dotfiles master.";
   }).pipe(Effect.orElseSucceed(() => "Cannot verify the local dotfiles refs."));
 
-export async function uneven(signal: AbortSignal, { base, tip }: Candidate) {
+export async function uneven(signal: AbortSignal, { base, tip }: Range, dir = root) {
   const flags = ["--reverse", "--topo-order", "--no-commit-header", "--format=%H %T %P"];
-  const rows = (await git(signal, "rev-list", ...flags, `${base}..${tip}`)).split("\n").filter(Boolean);
-  let last = { id: base, tree: (await git(signal, "rev-parse", `${base}^{tree}`)).trim() };
+  const rows = (await git(signal, "-C", dir, "rev-list", ...flags, `${base}..${tip}`)).split("\n").filter(Boolean);
+  let last = { id: base, tree: (await git(signal, "-C", dir, "rev-parse", `${base}^{tree}`)).trim() };
   for (const [id, tree, ...parents] of rows.map((row) => row.split(" "))) {
     if (parents.length !== 1 || parents[0] !== last.id) return "The approved commits include a merge.";
     if (tree === last.tree) return `${id.slice(0, 12)} is an empty commit.`;

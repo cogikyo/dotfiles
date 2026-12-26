@@ -600,7 +600,7 @@ It first checks that every approved commit follows the one before it and changes
 If master is still at the card's base, it fast-forwards to the approved tip.
 If master has moved forward, the server does this instead:
 
-1. It cherry-picks the approved commits onto master in a temporary checkout under `~/.cache/opencode-landing`.
+1. `publish/replay.ts` cherry-picks the approved commits onto master in a temporary checkout under `~/.cache/opencode-landing`.
 2. It compares each commit's message, author and diff with the approved one.
    - The same lines must change in the same files, in the same order.
    - If the three lines on either side of a change differ, the change still lands, and the note names the file.
@@ -628,7 +628,7 @@ Right before that push, the server reads the remote's master, which must already
 That way the push adds only the replayed commits.
 Nothing is pushed if the remote lacks that commit, if the server can't tell, or if the remote's master moves during the push.
 When the server can tell which other commits the push would have sent, the note names up to five.
-Force pushes and pushes to any other branch or repo still send the exact commit on the card.
+No other push follows a dotfiles landing.
 
 A plan's Go covers a landing only while master is at its base.
 If master has already moved when the change is offered, a card opens instead.
@@ -821,11 +821,28 @@ The first Details line of a push names the exact push, and each effect holds one
 - The **repo path** is absolute or starts with `~/`, and points into a Git repo.
 - The **remote** is one of that repo's named remotes, with one push URL.
 - The **branch** is its name on the remote, without `refs/heads/`.
-- The **commit** is what the branch will point to, as 40 lowercase hex characters, and exists in that repo.
+- The **commit** is the approved tip, as 40 lowercase hex characters, and exists in that repo.
   - After a replayed landing, the branch gets [the commit that landed](#local-landings) instead.
+  - A push to `~/cogikyo` can [follow master](#approved-pushes).
 - The word `force` marks a force push.
   - Its first risk must be `Force push: replaces <branch> on <remote> and can drop commits there`.
   - It needs the branch's remote-tracking ref, which names the commit it replaces.
+
+For a non-force push to `origin/master` in `~/cogikyo`, include this exact **Steps** bullet:
+
+```text
+- If only docs, skills or site versions land first, the same change goes on top of them
+```
+
+If any approved commit touches `vagarios/` or `cmds/internal/kiln/`, use this instead:
+
+```text
+- If only docs or skills land first, the same change goes on top of them
+```
+
+Omit both for other pushes or if a later item deploys or names the commit.
+The first seven or more hex digits count as a name.
+Also omit both unless the tip shares one base with the local `origin/master` and adds a straight line of one or more nonempty commits.
 
 Use the single parser in `publish/offer.ts`. It validates new bodies before queuing and names the first bad section.
 Stored bodies that don't match the current format still display verbatim.
@@ -840,9 +857,36 @@ A push can be offered only from a local session, and a set can't list two pushes
 The item's target is the remote's real push URL and the full branch ref, and a URL that starts with `-` is refused.
 Right before pushing, the server reads the remote again and pushes nothing if it no longer points to that URL.
 The repo path is the real top level of the checkout, or the Git directory when there is no working tree.
-The server pushes only the named commit, or [its replay](#local-landings), to that ref, without tags or submodules.
+The server pushes only the named commit or its approved replay to that ref, without tags or submodules.
 A force push uses `--force-with-lease` with the commit read when it was offered, so Git rejects it if the remote branch has moved.
 Force pushes always need a card.
+
+**Following `~/cogikyo` master.** The [step to follow master](#deploy-and-push-bodies) lets the server replay the approved commits.
+The offer saves their common base with the local `origin/master`.
+A plan's Go and older offers without that step still send the exact commit.
+
+After approval, `publish/follow.ts` reads master from the remote.
+If it differs from the saved base, the server fetches it without moving a local ref.
+Master must still contain the saved base.
+If the approved tip already contains master, the server pushes it as is.
+Otherwise the common base must be the same.
+Each new commit on master must have one parent and change only files the approved commits leave alone.
+
+- A commit may add, change or delete regular files under `docs/` and `skills/`.
+- Where the step allows site versions, a commit may instead be a Kiln site pin.
+  - Kiln must write and commit it with a site pin subject.
+  - Each changed file must match Kiln's JSON format and have mode `100644` before and after.
+  - Only `rev`, `lastModified`, `narHash`, `revCount` and `ref` may change in `vagarios/flake.lock`.
+    They must already exist under `locked` on an input with `flake: false`.
+  - `vagarios/vendor-hashes.json` may update only those inputs' revisions and hashes, with matching revisions.
+
+A merge, a hand pin or a code change, even one later undone, needs a new offer.
+The server replays a straight line of nonempty commits in a temporary checkout.
+It compares each message, author and diff as for a [local landing](#local-landings).
+It saves the new tip before pushing and checks that only the approved commits will go out.
+If master moves during the push, the server starts over at most three times.
+After a restart it checks the remote against the saved tip without pushing again.
+If a local branch still has the old tip, rebase it onto `origin/master`.
 
 ## Compact
 
