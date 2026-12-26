@@ -68,10 +68,7 @@ export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards) 
       status: async ({ rootIDs }) => status(box, rootIDs),
     });
     await rpc;
-    const session = ctx.session as Plugin.Context["session"] & {
-      hook(name: "experimental.step", callback: typeof runtime.step): Promise<unknown>;
-    };
-    await session.hook("experimental.step", runtime.step);
+    await ctx.session.hook("experimental.step", runtime.step);
     await Promise.all(
       (["context", "compaction", "generate"] as const).map((name) =>
         ctx.session.hook(name, async (event) => {

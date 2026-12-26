@@ -1,5 +1,4 @@
 import type { SessionExecutionFailed, SessionStepEnded } from "@opencode/client/promise";
-import type { SessionApi } from "@opencode/client/promise/api";
 import type { Plugin } from "@opencode/plugin";
 import { Goal } from "@opencode/schema/goal";
 import { Schema } from "effect";
@@ -117,21 +116,11 @@ export function inspect(
   if (!marked?.state && !marked?.flags.includes("refusals")) return row;
 }
 
-function hasForms(session: Plugin.Context["session"]): session is Plugin.Context["session"] & Pick<SessionApi, "form"> {
-  return "form" in session;
-}
-
-export async function forms(ctx: Plugin.Context, sessionID: string) {
-  const { session } = ctx;
-  if (!hasForms(session)) throw new Error("Session forms unavailable");
-  return session.form.list({ sessionID });
-}
-
 const stored = "SELECT metadata FROM session_v2 WHERE id = ?";
 
 export async function free(ctx: Plugin.Context, file: string, sessionID: string) {
   const [pending, permissions, { flow }, goal] = await Promise.all([
-    forms(ctx, sessionID),
+    ctx.session.form.list({ sessionID }),
     ctx.permission.list({ sessionID }),
     ctx.rpc(workflow).state({ sessionID }),
     ctx.rpc(Goal.Definition).get({ sessionID }),

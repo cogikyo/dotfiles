@@ -1,5 +1,4 @@
 import type { OpenCodeEvent } from "@opencode/client/promise";
-import type { SessionApi } from "@opencode/client/promise/api";
 import type { Plugin } from "@opencode/plugin";
 import { Form } from "@opencode/schema/form";
 import { Goal } from "@opencode/schema/goal";
@@ -73,21 +72,10 @@ export const events = [
   "plugin.updated",
 ] as const;
 
-function hasForms(session: Plugin.Context["session"]): session is Plugin.Context["session"] & Pick<SessionApi, "form"> {
-  return "form" in session;
-}
-
-function forms(ctx: Plugin.Context) {
-  if (!hasForms(ctx.session)) throw new Error("session_park: session forms unavailable");
-  return ctx.session.form;
-}
-
 export async function carded(ctx: Plugin.Context, sessionID: string) {
   const [open, { questions }] = await Promise.all([
     // A folder that can't load can't show a card either.
-    forms(ctx)
-      .list({ sessionID })
-      .catch(() => []),
+    ctx.session.form.list({ sessionID }).catch(() => []),
     // `since` adds commands that are still running.
     ctx.rpc(question).list({ root: sessionID, since: Date.now() }),
   ]);
@@ -95,12 +83,10 @@ export async function carded(ctx: Plugin.Context, sessionID: string) {
 }
 
 function lookup(ctx: Plugin.Context, sessionID: string, formID: string) {
-  return forms(ctx)
-    .get({ sessionID, formID })
-    .catch((error: unknown) => {
-      if (!missing(error)) throw error;
-      return undefined;
-    });
+  return ctx.session.form.get({ sessionID, formID }).catch((error: unknown) => {
+    if (!missing(error)) throw error;
+    return undefined;
+  });
 }
 
 const holding = (data: string) => `CASE ${data} ->> '$.metadata.source'
@@ -183,7 +169,7 @@ async function asking(
   const pending = await Promise.all(
     rows.map(async (site) => {
       if (site !== root && !loaded(site)) return sites.has(key(file, site));
-      const list = await forms(ctx).list({ sessionID: site.id });
+      const list = await ctx.session.form.list({ sessionID: site.id });
       return list.some((item) => !isDeepStrictEqual(item, own)) || waiting(site, site.id);
     }),
   );
@@ -282,8 +268,8 @@ export function proposals(
   fail: (error: unknown) => void,
 ) {
   const pending = new Map<string, Entry>();
-  const here = hasForms(ctx.session) ? key(file, ctx.location) : undefined;
-  const active = () => here !== undefined && sites.get(here) === site;
+  const here = key(file, ctx.location);
+  const active = () => sites.get(here) === site;
   const activated = Promise.withResolvers<void>();
   const remote = () => [...sites.values()].find((s) => s.file === file && key(file, s.ctx.location) !== here)?.ctx;
   const forget = (entry: Entry) => {
@@ -311,10 +297,7 @@ export function proposals(
     if (!active()) return;
     const { sessionID, id: formID } = entry.info;
     forget(entry);
-    if (!entry.open && !settled)
-      await forms(ctx)
-        .cancel({ sessionID, formID })
-        .catch(() => undefined);
+    if (!entry.open && !settled) await ctx.session.form.cancel({ sessionID, formID }).catch(() => undefined);
     const session = await ctx.session.get({ sessionID });
     const { parkAsk, ...metadata } = session.metadata ?? {};
     if (isDeepStrictEqual(parkAsk, entry.ask)) await ctx.session.update({ sessionID, metadata });
@@ -401,7 +384,7 @@ export function proposals(
       if (!detail) return remove(entry, true);
       if (detail.state.status === "pending") {
         try {
-          await forms(ctx).cancel({ sessionID, formID });
+          await ctx.session.form.cancel({ sessionID, formID });
           return remove(entry, true);
         } catch (error) {
           detail = await lookup(ctx, sessionID, formID);
@@ -522,7 +505,7 @@ export function proposals(
       await ctx.session.update({ sessionID, metadata });
       if (!timestamped(parkAsk)) return;
       const formID = parkAsk.form;
-      const api = forms(ctx);
+      const api = ctx.session.form;
       const own = (await api.list({ sessionID })).some((item) => item.id === formID && item.metadata?.kind === "park");
       if (own) await api.cancel({ sessionID, formID }).catch(fail);
     };
@@ -578,7 +561,7 @@ export function proposals(
     }
     watch(entry);
     if (!detail) {
-      entry.open = () => forms(remote() ?? ctx).create(info);
+      entry.open = () => (remote() ?? ctx).session.form.create(info);
       if (sessionID === ask.by && (session.time.busy ?? 0) > (session.time.idle ?? 0)) return;
       return show(entry);
     }
@@ -586,7 +569,6 @@ export function proposals(
   };
 
   const start = () => {
-    if (here === undefined) return;
     for (const other of sites.values()) other.warming.delete(here);
     const rows = opened(file, (db) =>
       db.query<{ id: string; directory: string; workspaceID: string | null }, []>(saved).all(),
@@ -596,12 +578,10 @@ export function proposals(
       if (target === here) void serial(row.id, () => restore(row.id)).catch(fail);
       else if (!sites.has(target) && ![...sites.values()].some((other) => other.warming.has(target))) {
         site.warming.add(target);
-        void forms(ctx)
-          .list({ sessionID: row.id })
-          .catch((error) => {
-            site.warming.delete(target);
-            fail(error);
-          });
+        void ctx.session.form.list({ sessionID: row.id }).catch((error) => {
+          site.warming.delete(target);
+          fail(error);
+        });
       }
     }
   };
@@ -658,8 +638,8 @@ export function proposals(
   const close = () => {
     for (const entry of pending.values()) forget(entry);
     activated.resolve();
-    if (here !== undefined && active()) sites.delete(here);
+    if (active()) sites.delete(here);
   };
-  if (here !== undefined) sites.set(here, site);
+  sites.set(here, site);
   return { offer, direct, receive, close, begin, start };
 }

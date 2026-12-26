@@ -3,7 +3,7 @@ import { Plugin } from "@opencode/plugin";
 import { Effect, Fiber, Schema } from "effect";
 import { located } from "../mail/store.ts";
 import { api as openai } from "../openai/rpc.ts";
-import { Failure, forms, free, inspect, started } from "./guard.ts";
+import { Failure, free, inspect, started } from "./guard.ts";
 import { tell, type Unheard, waiting } from "./jobs.ts";
 
 const types = ["session.execution.failed", "credential.switched", "session.step.ended"] as const;
@@ -73,7 +73,7 @@ async function check({ owner, file, source }: Run, entry: Incident): Promise<Tar
   const local = () => [...owner.listeners].findLast((listener) => home(listener, row));
   if (!local()) {
     // Listing forms loads the target location so we can check its permissions.
-    await forms(source.ctx, entry.sessionID);
+    await source.ctx.session.form.list({ sessionID: entry.sessionID });
     if (!local() && !source.signal.aborted)
       await new Promise<void>((resolve) => {
         const done = () => {
@@ -287,7 +287,7 @@ export function attach(ctx: Plugin.Context, file: string, fail: Fail) {
     if (target?.ready) return tell(target.ctx, file, item.sessionID);
     jobs.add(item.sessionID);
     // Listing forms loads the folder, which then takes its own sessions.
-    if (!target) await forms(ctx, item.sessionID);
+    if (!target) await ctx.session.form.list({ sessionID: item.sessionID });
   };
   const report = async (find: () => Unheard[]) => {
     const failed = () => {

@@ -1,5 +1,4 @@
 import type { OpenCodeEvent } from "@opencode/client/promise";
-import type { SessionApi } from "@opencode/client/promise/api";
 import type { Plugin } from "@opencode/plugin";
 import { parked } from "../sessions/park.ts";
 import { clearOfCards, deciding, follows, released, reserve, yields } from "./admission.ts";
@@ -82,10 +81,6 @@ function settle(box: Receipts, root: string, event: Event) {
     if (entry.box.host === box.host && entry.root === root && follows(event, entry.through)) publishing.delete(attempt);
 }
 
-function hasForms(session: Plugin.Context["session"]): session is Plugin.Context["session"] & Pick<SessionApi, "form"> {
-  return "form" in session;
-}
-
 export function decisions(ctx: Plugin.Context): Guards {
   const file = located(ctx.app.channel);
   return {
@@ -106,10 +101,7 @@ export function decisions(ctx: Plugin.Context): Guards {
         park.wake.request === (input.route === "request" ? input.receipt : row.mail.replyTo)
       );
     },
-    cold: async ({ sessionID }) => {
-      if (!hasForms(ctx.session)) return false;
-      return (await ctx.session.form.list({ sessionID })).length === 0;
-    },
+    cold: async ({ sessionID }) => (await ctx.session.form.list({ sessionID })).length === 0,
     released,
   };
 }
@@ -188,10 +180,7 @@ function desk(ctx: Plugin.Context, box: Receipts, ready: (id: string) => void) {
   const detach = attach(box);
   const unregister = register(box, ctx.location, {
     ready,
-    forms: async (sessionID) => {
-      if (!hasForms(ctx.session)) throw new Error("mail: session forms unavailable");
-      return ctx.session.form.list({ sessionID });
-    },
+    forms: (sessionID) => ctx.session.form.list({ sessionID }),
     permissions: (sessionID) => ctx.permission.list({ sessionID }),
   });
   return { unregister, detach };

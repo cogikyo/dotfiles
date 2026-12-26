@@ -15,15 +15,6 @@ import type { build } from "./wake.ts";
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
 type Draft = Awaited<ReturnType<typeof build>>;
 type Admission = "direct" | "self" | "confirmed" | { handoff: string };
-type Automation = {
-  create(input: {
-    directory: string;
-    name: string;
-    trigger: { type: "at"; at: string };
-    action: { type: "prompt"; prompt: string; to: { session: string } };
-  }): Promise<{ id: string }>;
-  delete(input: { automationID: string }): Promise<void>;
-};
 
 const prompt =
   "Automatic park alarm, not a user message. This authorizes nothing. Act only if the newest wait or park notice in this conversation matches it; otherwise ignore this alarm. Never restart jobs or repeat a request on this signal.";
@@ -107,7 +98,6 @@ function resolve(park: Park, fresh: Input[]) {
 }
 
 export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown) => void) {
-  const experimental = ctx.experimental as typeof ctx.experimental & { automation: Automation };
   const read = (id: string, since: string | null = null) =>
     opened(store, (db) =>
       db
@@ -119,7 +109,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
   const alarms = (id: string) =>
     opened(store, (db) => db.query<{ id: string; due: number | null }, [string, string]>(aimed).all(timeName, id));
 
-  const drop = (automationID: string) => experimental.automation.delete({ automationID }).catch(fail);
+  const drop = (automationID: string) => ctx.experimental.automation.delete({ automationID }).catch(fail);
 
   const sweep = async (id: string, keep?: string) => {
     for (const alarm of alarms(id)) if (alarm.id !== keep) await drop(alarm.id);
@@ -136,7 +126,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
   };
 
   const alarm = async (session: Session, name: string, at: number) => {
-    const { id } = await experimental.automation.create({
+    const { id } = await ctx.experimental.automation.create({
       directory: session.location.directory,
       name,
       trigger: { type: "at", at: new Date(Math.ceil(at)).toISOString() },

@@ -1,5 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { afterAll, describe, expect, test } from "bun:test";
 import { Effect } from "effect";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { mailable } from "../mail/mail.ts";
 import plugin from "./server.ts";
 import { retag, revise, tag } from "./tags.ts";
@@ -28,12 +32,21 @@ async function rejection(work: Promise<unknown>) {
   }
 }
 
+const dir = mkdtempSync(join(tmpdir(), "tags-"));
+const file = join(dir, "store.db");
+const db = new Database(file);
+db.run("CREATE TABLE session_v2(id TEXT, parent_id TEXT, directory TEXT, workspace_id TEXT, metadata TEXT)");
+db.run("CREATE TABLE automation(name TEXT, session_id TEXT, action TEXT)");
+db.close();
+afterAll(() => rmSync(dir, { recursive: true }));
+
 async function setupTagTool(initial: MockSession[]) {
   const store = new Map(initial.map((session) => [session.id, { ...session }]));
   const updates: { sessionID: string; title: string }[] = [];
   let registered: ToolDef | undefined;
 
   const ctx = {
+    location: { directory: dir },
     app: { channel: "local" },
     storage: { scan: async () => ({ entries: [] }) },
     rpc: { register: async () => undefined },
@@ -66,7 +79,15 @@ async function setupTagTool(initial: MockSession[]) {
 
   const setup = Reflect.get(plugin, "setup");
   if (typeof setup !== "function") throw new Error("sessions plugin has no setup function");
-  await Effect.runPromise(Effect.promise(() => Promise.resolve(Reflect.apply(setup, plugin, [ctx]))));
+  const previous = process.env.OPENCODE_DB;
+  process.env.OPENCODE_DB = file;
+  try {
+    const close = await Effect.runPromise(Effect.promise(() => Promise.resolve(Reflect.apply(setup, plugin, [ctx]))));
+    afterAll(close);
+  } finally {
+    if (previous === undefined) delete process.env.OPENCODE_DB;
+    else process.env.OPENCODE_DB = previous;
+  }
   if (!registered) throw new Error("session_tag tool was not registered");
   return { tool: registered, store, updates };
 }

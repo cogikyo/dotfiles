@@ -29,8 +29,9 @@ const dir = mkdtempSync(path.join(tmpdir(), "roles-"));
 const file = path.join(dir, "test.db");
 const db = new Database(file, { create: true });
 db.run(
-  "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, fork_session_id TEXT, title TEXT, metadata TEXT, time_archived INTEGER)",
+  "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, fork_session_id TEXT, title TEXT, metadata TEXT, time_archived INTEGER, directory TEXT, workspace_id TEXT)",
 );
+db.run("CREATE TABLE automation(name TEXT, session_id TEXT, action TEXT)");
 const was = process.env.OPENCODE_DB;
 const state = process.env.XDG_STATE_HOME;
 beforeAll(() => {
@@ -68,6 +69,7 @@ async function harness(...others: Session[]) {
   const failure = { update: false };
   let save!: Save;
   const ctx = {
+    location: { directory: dir },
     app: { channel: "dev" },
     storage: { scan: async () => ({ entries: [] }) },
     model: { list: async () => ({ data: [] }) },

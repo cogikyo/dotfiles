@@ -652,13 +652,7 @@ export default Plugin.define({
       const rpc = yield* register;
       yield* activate;
 
-      const steps = ctx.session as typeof ctx.session & {
-        hook(
-          name: "experimental.step",
-          callback: (event: { readonly sessionID: Session.ID }) => Effect.Effect<void>,
-        ): Effect.Effect<unknown>;
-      };
-      yield* steps.hook("experimental.step", ({ sessionID }) =>
+      yield* ctx.session.hook("experimental.step", ({ sessionID }) =>
         Effect.gen(function* () {
           if (!opened(file, (db) => halted(db, sessionID))) return;
           yield* ctx.session.interrupt({ sessionID });

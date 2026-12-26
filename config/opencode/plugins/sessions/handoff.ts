@@ -22,15 +22,8 @@ const key = (location: Location) => JSON.stringify([location.directory, location
 
 export const loaded = (location: Location) => desks.has(key(location));
 
-function forms(
-  session: Plugin.Context["session"],
-): session is Plugin.Context["session"] & Pick<SessionApi<unknown>, "form"> {
-  return "form" in session;
-}
-
 export const handoff = (ctx: Plugin.Context) =>
   Effect.gen(function* () {
-    if (!forms(ctx.session)) return;
     const id = key(ctx.location);
     const run = Effect.runPromiseWith(yield* Effect.context());
     const form = ctx.session.form;

@@ -147,10 +147,6 @@ export async function rebase(root: string, records: Store["records"], flow: Flow
   await records.save(draft);
 }
 
-function forms(session: Plugin.Context["session"]): session is Plugin.Context["session"] & { form: Forms } {
-  return "form" in session;
-}
-
 const transcript = `json_object('id', m.id, 'type', m.type, 'agent', m.data ->> '$.agent', 'outcome', m.data ->> '$.outcome',
       'metadata', m.data -> '$.metadata', 'content', json(${content("m")})) AS message`;
 
@@ -1250,7 +1246,6 @@ const recover = (run: Run) =>
   });
 
 export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Context, store: Store, notice: Started) {
-  if (!forms(ctx.session)) return yield* Effect.die(new Error("Workflow requires session forms."));
   const api = ctx.session.form;
   const scope = yield* Scope.Scope;
   const owned = new Set<Entry>();

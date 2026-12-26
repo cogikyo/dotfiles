@@ -76,20 +76,6 @@ const roots = `SELECT id, model FROM session_v2
 
 type Root = { id: string; model: string | null };
 
-function capable({ session, agent, model, event }: Plugin.Context) {
-  const calls: readonly unknown[] = [
-    session.get,
-    session.switchModel,
-    session.hook,
-    agent.get,
-    agent.list,
-    model.default,
-    model.list,
-    event.subscribe,
-  ];
-  return calls.every((call) => typeof call === "function");
-}
-
 type Models = Parameters<typeof candidate>[0];
 
 type Wanted = { model: Ref; selectedAt: number };
@@ -191,9 +177,7 @@ export function alignment(ctx: Plugin.Context, store: string, fail: (error: unkn
   };
 
   return {
-    ready: async () => {
-      if (capable(ctx)) await load(ctx, ctx.location);
-    },
+    ready: () => load(ctx, ctx.location),
     managed: (ids: readonly string[]) => candidates(ctx, store, ids, fail),
     account: (choice: Default) =>
       Promise.race([account(ctx, choice), Bun.sleep(brief).then(() => undefined)]).catch(() => undefined),
@@ -201,7 +185,7 @@ export function alignment(ctx: Plugin.Context, store: string, fail: (error: unkn
       const unreadable = saved() === null;
       if (state.unreadable && !unreadable) void sweep();
       state.unreadable = unreadable;
-      return !unreadable && !state.failed && capable(ctx) && !missed(store);
+      return !unreadable && !state.failed && !missed(store);
     },
     prompt: (sessionID: string) => {
       state.running.set(sessionID, Date.now());

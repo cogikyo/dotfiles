@@ -52,10 +52,6 @@ function current(run: Run, entry: Entry) {
   );
 }
 
-function forms(session: Plugin.Context["session"]): session is Plugin.Context["session"] & { form: Forms } {
-  return "form" in session;
-}
-
 const consent = Effect.fn("done.consent")(function* (api: Forms, file: string, context: Tool.Context) {
   const note = cleanupNote(file, context);
   if (!note) return;
@@ -314,7 +310,6 @@ export default Plugin.define({
   id: "done",
   effect: (ctx) =>
     Effect.gen(function* () {
-      if (!forms(ctx.session)) return yield* Effect.die(new Error("Done requires session forms."));
       const file = located(ctx.app.channel);
       const pending: Run["pending"] = offers.get(file) ?? new Map();
       offers.set(file, pending);

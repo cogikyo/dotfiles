@@ -22,12 +22,9 @@ export async function checkpoint(ctx: Plugin.Context, file: string, sessionID: s
   await ctx.session.wait({ sessionID });
   const safe = () => opened(file, (db) => !!db.query(ready).get(sessionID, id));
   if (!safe()) return;
-  const { form } = ctx.session as typeof ctx.session & {
-    form: { list(input: { sessionID: string }): Promise<readonly unknown[]> };
-  };
   const [messages, forms, permissions] = await Promise.all([
     ctx.session.context({ sessionID }),
-    form.list({ sessionID }),
+    ctx.session.form.list({ sessionID }),
     ctx.permission.list({ sessionID }),
   ]);
   if (forms.length || permissions.length || askedQuestion(messages)) return;

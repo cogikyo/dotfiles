@@ -30,6 +30,8 @@ const last = { sessionID, issue: "Wrong default", evidence: "def456: selector te
 const dir = mkdtempSync(join(tmpdir(), "issues-"));
 const file = join(dir, "store.db");
 const db = new Database(file);
+db.run("CREATE TABLE session_v2(id TEXT, parent_id TEXT, directory TEXT, workspace_id TEXT, metadata TEXT)");
+db.run("CREATE TABLE automation(name TEXT, session_id TEXT, action TEXT)");
 db.run("CREATE TABLE event_sequence(aggregate_id TEXT PRIMARY KEY, seq INTEGER)");
 db.run("INSERT INTO event_sequence VALUES (?, 0)", [sessionID]);
 const advance = () => db.run("UPDATE event_sequence SET seq = seq + 1 WHERE aggregate_id = ?", [sessionID]);
@@ -53,6 +55,7 @@ async function setup(afterWrite?: (past: Session) => void) {
   const tools = new Map<string, Tool>();
   let failTitle = false;
   const ctx = {
+    location: { directory: dir },
     app: { channel: "local" },
     storage: { scan: async () => ({ entries: [] }) },
     rpc: { register: async () => undefined },
