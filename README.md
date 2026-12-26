@@ -169,12 +169,12 @@ dctl iso usb /dev/sdX
 
 ### 3. Prepare the firmware
 
-Prepare the firmware now to avoid another visit during security enrollment.
+The live ISO is not signed for Secure Boot, so disable Secure Boot before booting it.
+Leave the Secure Boot keys alone until `dctl setup` says the system can enroll its own keys.
 
 1. Back up any data on the internal disk.
-2. Enter firmware setup and clear the Secure Boot keys to enter Setup Mode.
-   On the Framework Desktop, press F2 and choose **Erase all Secure Boot Settings**.
-3. Leave the TPM enabled and save; on the Framework Desktop, press F10.
+2. Enter firmware setup (F2 on the Framework Desktop) and turn Secure Boot off without clearing its keys.
+3. Leave the TPM enabled and save (F10 on the Framework Desktop).
 
 ### 4. Install
 

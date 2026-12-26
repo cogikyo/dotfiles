@@ -351,17 +351,16 @@ Naming a lock stage pulls in its full dependency chain before checks and still r
 Enrollment trusts only the owner's keys.
 It refuses automatic option-ROM trust and does not add Microsoft keys.
 
-1. Enter firmware setup and clear the Secure Boot keys to enter Setup Mode.
-   On the Framework Desktop, press F2 and choose **Erase all Secure Boot Settings**.
-   Leave the TPM enabled.
-2. Save (F10 on Framework); prepare PINs and age identities for the profile's YubiKeys before locking down.
-3. Run setup as the user and accept the lock confirmation once phase 1 is OK:
+1. Prepare PINs and age identities for the profile's YubiKeys before locking down, and leave the TPM enabled in firmware.
+2. Run setup as the user and accept the lock confirmation once phase 1 is OK:
 
    ```sh
    dctl setup
    ```
 
-4. Complete the `luks` prompts for the profile's 0–2 keys and confirm the paper recovery copy.
+3. Complete the `luks` prompts for the profile's 0–2 keys and confirm the paper recovery copy.
+4. Leave the Secure Boot keys alone until `dctl setup` tells you to clear them and enter Setup Mode.
+   When it does, reboot into firmware setup (F2 on the Framework Desktop), clear the Secure Boot keys (**Erase all Secure Boot Settings** on Framework), save (F10 on Framework), and run `dctl setup` again.
 5. Let `secureboot` enroll keys and sign images, then reboot with a configured YubiKey inserted or unlock with the passphrase.
    - If Secure Boot is still off, enable it in firmware setup and save (F2/F10 on Framework).
 6. Run setup again to seal `totp` once Secure Boot is enforced.
