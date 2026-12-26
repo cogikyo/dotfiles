@@ -2,6 +2,7 @@ import { realpathSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 import { Plugin } from "@opencode/plugin";
 import { Effect, Fiber, Schema } from "effect";
+import { card } from "./admission.ts";
 import { field } from "./field.ts";
 import { connect, decisions, type Guards } from "./host.ts";
 import { Input, Notice } from "./letter.ts";
@@ -14,7 +15,7 @@ const description = [
   "Send a message to the agent in another top-level session. Only open ones can send or receive mail.",
   "Pick `level` by what the target must do. urgent interrupts its turn, so it's rare. important is for anything it must act on that can wait until that turn ends. Both wake an idle target now. standard and update can each wake one once a small model's check finds that it needs the letter now. standard also keeps its scheduled wakes, such as shortly before the prompt cache expires. update is for things nobody has to act on. Waiting mail joins the start of the next turn.",
   "A parked target wakes only if a small model finds that a letter needs action before the park ends or brings a result it waits for.",
-  "Open decisions hold mail, but urgent mail gets past a Workflow card and leaves it open. A receipt confirms storage only, not delivery, reading or approval.",
+  "Open decisions hold mail, but urgent mail gets past a Workflow or Publish card and leaves it open. The receipt names any card holding the letter. A receipt confirms storage only, not delivery, reading or approval.",
   "Use ask only when your work depends on the reply. Answer each ask with replyTo set to its mail ID; a follow-up to your own mail omits it.",
   "Say in one to three sentences what the target must do or what changed, and why. Quote any decision of Cullyn's in his latest exact words, with its message or card ID and anything he said later that changes it. If there's more to find out, end with a `Look into:` line naming exact commits, files or IDs. Never send mail that only acknowledges. Settle a shared instruction before fanning it out, and only to affected owners. Close a session only after its final handoff.",
 ].join(" ");
@@ -50,6 +51,21 @@ async function attached<T>(file: string, call: { readonly signal: AbortSignal },
 }
 
 type Fail = (stage: string, error: unknown) => void;
+
+function delivery(file: string, mail: ReturnType<Receipts["send"]>, fail: Fail, guards?: Guards) {
+  if (!guards) return "delivery held until decision guards are available.";
+  try {
+    const held = card(file, mail.to);
+    if (held?.kind && !(held.urgent && mail.level === "urgent"))
+      return `held until Cullyn answers the recipient's ${held.kind} card. ${
+        held.urgent ? "Urgent mail gets past this kind of card." : "Urgent mail waits too."
+      }`;
+  } catch (error) {
+    fail("receipt", error);
+  }
+  return "delivery unconfirmed.";
+}
+
 export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards) {
   const file = realpathSync(located(ctx.app.channel));
   const box = new Receipts(file, mailbox(file));
@@ -90,15 +106,14 @@ export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards) 
         options: { codemode: false },
         execute: async (input, context) => {
           if ("automation" in context && context.automation) throw new Error("mail: use mail_notice in an automation");
-          const mail = await attached(file, context, (box) => {
-            const saved = box.send(context, input);
-            box.received?.(saved.to);
-            return saved;
+          return attached(file, context, (owner) => {
+            const mail = owner.send(context, input);
+            owner.received?.(mail.to);
+            return {
+              content: `Received ${mail.level} ${mail.kind} mail ${mail.id} for "${mail.recipient}" (${mail.to}); ${delivery(file, mail, fail, guards)}`,
+              metadata: mail,
+            };
           });
-          return {
-            content: `Received ${mail.level} ${mail.kind} mail ${mail.id} for "${mail.recipient}" (${mail.to}); ${guards ? "delivery unconfirmed" : "delivery held until decision guards are available"}.`,
-            metadata: mail,
-          };
         },
       });
       editor.add({

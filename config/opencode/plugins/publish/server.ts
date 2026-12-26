@@ -21,7 +21,7 @@ import {
   type Run,
   tryReserveAdmission,
 } from "./pending.ts";
-import { adopt, here, recover, take } from "./restore.ts";
+import { adopt, here, recover, take, withdraw } from "./restore.ts";
 import { detach, finish, idle, suspend } from "./review.ts";
 import { api } from "./rpc.ts";
 import { approve, heard } from "./said.ts";
@@ -85,8 +85,8 @@ const watch = (run: Run) =>
           const messageID = event.type === "session.inbox.enqueued" ? event.data.inboxID : "";
           const typed = run.typed.get(messageID);
           if (typed) {
-            run.typed.delete(messageID);
             yield* take(run, { ...typed, messageID, at: event.created }).pipe(Effect.forkIn(run.scope));
+            run.typed.delete(messageID);
             if (entry?.context.id === typed.callID && Deferred.isDoneUnsafe(entry.signal)) {
               entry.chat = { messageID, admitted: true };
               return;
@@ -106,10 +106,10 @@ const watch = (run: Run) =>
           if (!follows(event, entry.sequence)) return;
           if (event.type === "session.execution.succeeded") return yield* idle(run, sessionID);
           if (event.type === "session.execution.interrupted" && event.data.reason === "shutdown") return;
-          if (entry.restored && !typed && event.type !== "session.archived" && event.type !== "session.deleted") {
+          if (entry.stays && !typed && event.type !== "session.archived" && event.type !== "session.deleted") {
             const gone = yield* Effect.try(() => dropped(entry)).pipe(
               Effect.catchCause((cause) =>
-                Effect.logError("publish: kept a restored card unchecked", { sessionID, cause }).pipe(Effect.as(false)),
+                Effect.logError("publish: kept a card unchecked", { sessionID, cause }).pipe(Effect.as(false)),
               ),
             );
             const ended = event.type === "session.execution.failed" || event.type === "session.execution.interrupted";
@@ -181,10 +181,10 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
     (ended && DateTime.toEpochMillis(ended) >= DateTime.toEpochMillis(busy))
   )
     return yield* new Tool.Error({ message: "Only a running top-level Collab can offer Publish." });
-  if (offers.get(sessionID)?.restored)
+  if (offers.get(sessionID)?.stays)
     return yield* new Tool.Error({
       message:
-        "Cullyn's Publish card from before the restart is still his to answer, for exactly what it showed. It is open, or opens when this turn ends. Don't offer it again. If that work turns out to be wrong, tell Cullyn to pick Not now on the card, and why.",
+        "Cullyn still has a Publish card to answer. It is open, or opens when this turn ends. If the work is wrong or has changed, call publish({ withdraw: true }) first.",
     });
   if (yield* run.ships.busy(sessionID))
     return yield* new Tool.Error({
@@ -214,15 +214,17 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
     file: run.file,
     directory: session.location.directory,
     workspaceID: session.location.workspaceID,
-    owner: run.owned,
+    owner: run,
     signal: Deferred.makeUnsafe(),
+    withdrawal: Deferred.makeUnsafe(),
     stop: Deferred.makeUnsafe(),
   });
 }, Effect.scoped);
 
 const execute = (run: Run) =>
-  Effect.fn("publish.execute")(function* ({ effects, report }: Call, context: Tool.Context) {
+  Effect.fn("publish.execute")(function* ({ effects, report, withdraw: back }: Call, context: Tool.Context) {
     if (effects) return yield* queue(run, { effects }, context);
+    if (back) return yield* withdraw(context);
     const { sessionID } = context;
     if (!(yield* run.ships.report(sessionID, report!)))
       return yield* new Tool.Error({ message: `No approved deploy ${report!.item} is waiting for a report.` });
@@ -351,8 +353,12 @@ export default Plugin.define({
           continue;
         clearTimeout(entry.detached);
         entry.detached = undefined;
-        entry.owner.delete(entry);
-        entry.owner = run.owned;
+        if (entry.owner instanceof Set) {
+          entry.owner.delete(entry);
+          entry.stays = !!entry.restored;
+        } else entry.owner.owned.delete(entry);
+        entry.owner = run;
+        entry.withdrawal ??= Deferred.makeUnsafe();
         run.owned.add(entry);
         yield* adopt(run, entry);
       }

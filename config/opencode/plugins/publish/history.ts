@@ -34,7 +34,7 @@ export function awaiting(sessionID: string, busy: DateTime.Utc | number | undefi
   return (
     !!entry &&
     !!busy &&
-    (entry.restored || entry.busy === (typeof busy === "number" ? busy : DateTime.toEpochMillis(busy))) &&
+    (entry.stays || entry.busy === (typeof busy === "number" ? busy : DateTime.toEpochMillis(busy))) &&
     entry.context.messageID === messageID &&
     matches(entry.context.id, entry.input, part)
   );
@@ -100,7 +100,7 @@ export function registration(entry: Entry) {
   const row = opened(entry.file, (db) =>
     db
       .query<{ idle: number | null }, [string, number | null, string, string | null]>(registering)
-      .get(entry.context.sessionID, entry.restored ? null : entry.busy, entry.directory, entry.workspaceID ?? null),
+      .get(entry.context.sessionID, entry.stays ? null : entry.busy, entry.directory, entry.workspaceID ?? null),
   );
   return !row ? "gone" : row.idle ? "idle" : "busy";
 }
@@ -161,7 +161,7 @@ const last = `
 export const latest = (file: string, sessionID: string) =>
   opened(file, (db) => db.query<{ messageID: string; callID: string }, [string]>(last).get(sessionID) ?? undefined);
 
-export const valid = (entry: Entry) => current(entry) && !(entry.restored && dropped(entry)) && called(entry);
+export const valid = (entry: Entry) => current(entry) && !(entry.stays && dropped(entry)) && called(entry);
 
 export const lasting = (entry: Entry) => !strayed(entry) && called(entry);
 
@@ -175,7 +175,7 @@ function called(entry: Entry) {
       >(completed)
       .all(
         sessionID,
-        entry.restored ? null : entry.busy,
+        entry.stays ? null : entry.busy,
         messageID,
         id,
         entry.directory,
@@ -234,4 +234,4 @@ export function history(file: string, since: number, location?: { directory: str
 }
 
 export const standing = (entry: Entry) =>
-  entry.chat?.admitted ? current(entry) && (!entry.restored || lasting(entry)) : valid(entry);
+  entry.chat?.admitted ? current(entry) && (!entry.stays || lasting(entry)) : valid(entry);

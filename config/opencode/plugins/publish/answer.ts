@@ -1,11 +1,11 @@
 import type { Form } from "@opencode/schema/form";
-import { Deferred, Effect, Option, Schedule } from "effect";
+import { Deferred, Effect, Option, Predicate, Schedule } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { ineligible } from "../done/state.ts";
 import { here, standing } from "./history.ts";
 import { drift } from "./landing.ts";
 import { decide } from "./offer.ts";
-import { type Entry, invalidate, type Run } from "./pending.ts";
+import { type Entry, invalidate, type Run, withdrawn } from "./pending.ts";
 
 export const bound = (entry: Entry, form: string) => ({
   form,
@@ -25,7 +25,23 @@ function detail(run: Run, entry: Entry, info: Form.Info) {
   );
 }
 
+const dismiss = Effect.fn("publish.dismiss")(function* (run: Run, entry: Entry, info: Form.Info) {
+  const state = yield* detail(run, entry, info);
+  if (state?.status !== "pending") return state;
+  const { sessionID } = entry.context;
+  yield* run.api
+    .cancel({ sessionID, formID: info.id, message: "The session withdrew this Publish card." })
+    .pipe(Effect.catchIf(Predicate.isTagged("Form.AlreadySettledError"), () => Effect.void));
+  return yield* detail(run, entry, info);
+});
+
 export const close = Effect.fn("publish.close")(function* (run: Run, entry: Entry) {
+  if (entry.reason === "reload" && withdrawn(entry)) {
+    const state = entry.form && (yield* dismiss(run, entry, entry.form).pipe(Effect.orElseSucceed(() => undefined)));
+    entry.kept = !!entry.form && state?.status !== "cancelled";
+    if (!entry.kept) entry.reason = "cancelled";
+    return false;
+  }
   if (!entry.form) return true;
   if (entry.sending) return false;
   const state = yield* detail(run, entry, entry.form);
@@ -42,6 +58,13 @@ export const close = Effect.fn("publish.close")(function* (run: Run, entry: Entr
 
 const closed = (entry: Entry) =>
   Effect.sleep("5 seconds").pipe(Effect.andThen(Effect.sync(() => invalidate(entry, "cancelled"))));
+
+const cancel = Effect.fn("publish.cancel")(function* (run: Run, entry: Entry, info: Form.Info) {
+  yield* Deferred.await(entry.withdrawal);
+  const state = yield* dismiss(run, entry, info);
+  if (state?.status === "answered") return yield* Deferred.await(entry.signal);
+  invalidate(entry, state?.status === "cancelled" ? "cancelled" : "unknown");
+});
 
 const monitor = Effect.fn("publish.monitor")(function* (run: Run, entry: Entry, info: Form.Info) {
   const { sessionID } = entry.context;
@@ -71,7 +94,7 @@ export const answer = Effect.fn("publish.answer")(function* (
   if (stored.status === "pending" && !Deferred.isDoneUnsafe(entry.signal)) {
     entry.confirmed = true;
     yield* run.records.update(entry, { state: "review", formID: info.id });
-    yield* Effect.raceFirst(Deferred.await(entry.signal), monitor(run, entry, info));
+    yield* Effect.raceAllFirst([Deferred.await(entry.signal), cancel(run, entry, info), monitor(run, entry, info)]);
   }
   entry.confirmed = false;
   if (!standing(entry)) return invalidate(entry, "session");

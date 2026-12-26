@@ -1,6 +1,13 @@
 import type { Database } from "bun:sqlite";
 import { Schema } from "effect";
-import { admission, onPublishReleased, publishPending, tryReserveAdmission } from "../publish/pending.ts";
+import {
+  admission,
+  offers,
+  onPublishReleased,
+  publishPending,
+  tryReserveAdmission,
+  unanswered,
+} from "../publish/pending.ts";
 import { holding } from "../publish/saved.ts";
 import { dismissed, Question, releasing } from "../question/ledger.ts";
 import { tag } from "../sessions/tags.ts";
@@ -57,7 +64,7 @@ export function reconsider(id: string) {
   for (const listener of listeners) queueMicrotask(() => listener(id));
 }
 
-export function protect(id: string, kind?: "workflow") {
+export function protect(id: string, kind?: "workflow" | "Finished" | "Park" | "question") {
   if (admission(id)) throw new Error("Session input is being admitted. No decision was registered.");
   const owners = decisions.get(id) ?? new Set<symbol>();
   const token = Symbol(kind);
@@ -73,18 +80,31 @@ export function protect(id: string, kind?: "workflow") {
 export const deciding = (file: string | undefined, id: string) =>
   decisions.has(id) || publishPending(id) || (file !== undefined && (!!holding(file, id) || !!reviewing(file, id)));
 
-export function yields(file: string, id: string) {
+export function card(file: string, id: string) {
   const owners = decisions.get(id);
-  return (
-    !publishPending(id) &&
-    !holding(file, id) &&
-    (!owners || [...owners].every((token) => token.description === "workflow")) &&
-    reviewing(file, id) === "open"
-  );
+  const other = owners && [...owners].find((token) => token.description !== "workflow");
+  if (other) return { kind: other.description, urgent: false };
+  if (
+    opened(file, (db) =>
+      db.query("SELECT 1 FROM session_v2 WHERE id=? AND json_type(metadata,'$.parkAsk') IS NOT NULL").get(id),
+    )
+  )
+    return { kind: "Park", urgent: false };
+  const review = reviewing(file, id);
+  if (publishPending(id) || holding(file, id)) return { kind: "Publish", urgent: !owners && !review };
+  if (owners || review) return { kind: "Workflow", urgent: true, review };
+}
+
+export function yields(file: string, id: string) {
+  const held = card(file, id);
+  if (!held?.urgent) return false;
+  if (held.kind === "Workflow") return held.review === "open";
+  const entry = offers.get(id);
+  return !!entry && unanswered(entry);
 }
 
 export const reserve = (file: string, id: string, urgent = false) =>
-  !deciding(file, id) || (urgent && yields(file, id)) ? tryReserveAdmission(id) : undefined;
+  !deciding(file, id) || (urgent && yields(file, id)) ? tryReserveAdmission(id, urgent) : undefined;
 
 export function sequence(file: string, sessionID: string) {
   return opened(file, (db) => {

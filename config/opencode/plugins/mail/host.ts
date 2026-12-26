@@ -1,5 +1,6 @@
 import type { OpenCodeEvent } from "@opencode/client/promise";
 import type { Plugin } from "@opencode/plugin";
+import { offers } from "../publish/pending.ts";
 import { parked } from "../sessions/park.ts";
 import { clearOfCards, deciding, follows, released, reserve, yields } from "./admission.ts";
 import { helium } from "./judge.ts";
@@ -196,7 +197,11 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
     guard: (target, owned) => (signal.aborted ? "unknown" : (guards?.guard(target, owned) ?? "unknown")),
     authorize: (input, db, row) => !signal.aborted && guards?.authorize(input, db, row),
     reserve: (input) => (signal.aborted ? undefined : guards?.reserve(input)),
-    synthetic: (wake) => ctx.session.synthetic(wake),
+    synthetic: (wake) => {
+      const entry = offers.get(wake.sessionID);
+      if (entry) entry.stays = true;
+      return ctx.session.synthetic(wake);
+    },
     ...publication(box),
     changed,
   });

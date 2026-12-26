@@ -157,6 +157,7 @@ Check the handoff and retry by ID. The hint routes nothing and excludes hidden, 
 ### Delivery and receipts
 
 `Received` and the mail ID confirm storage in the receipt database beside the host database (`.mail.db`).
+If a card holds the letter, the receipt names the kind of card and says whether urgent mail can pass it once it opens.
 A server crash loses nothing, but a power cut can lose, repeat or leave uncertain a letter from the last seconds before it.
 Mail stays unread until the server can match it to a message in the recipient's transcript.
 The text must match exactly, except that `mail/transcript.ts` accepts the header line with or without its older second sentence.
@@ -224,7 +225,9 @@ If compaction drops a delivered letter before a reply, the next safe step can re
 
 Mail never interrupts a tool, dismisses a form or answers a permission prompt.
 Delivery waits through decision handoffs, open forms, permissions, compaction and staged reverts.
-Urgent mail is the exception for an open [Workflow](#workflow) card: it wakes the session, and the card stays open.
+Urgent mail can wake the session through an open [Workflow](#workflow) or [Publish](#publish) card.
+The card stays open and other mail waits.
+If another decision also holds the session, urgent mail waits too.
 Undelivered [question card](#question-cards) answers and closing or reopening notices block a wake, as do competing input, an execution claim or a failed or interrupted last turn.
 An open question card blocks only wakes that the [wake check](#wake-check) starts for `standard` and `update` mail.
 Other mail still wakes the session, and the card stays open and answerable while it handles the mail.
@@ -516,11 +519,18 @@ Invalid input fails instead of being trimmed or clipped, and an `execute.before`
 
 Only a running top-level Collab can call it, and only one offer or running set can exist per session.
 The form opens at idle only if the completed local call is the turn's last tool, with stored input and `{ handoff: "publish" }` metadata matching the offer.
-New input, a new execution, inbox items, a move or a deletion drop the offer and cancel an open form.
+New input, a new execution, inbox items, a move or a deletion normally drop the offer and cancel an open form.
 A model switch, an instruction update (a `system` message) or a compaction within the turn doesn't.
-After a restart, [far less drops it](#cards-after-a-restart).
+After a restart or once the server queues urgent mail for a session with an open card, [automatic messages leave the card open](#cards-after-a-restart).
 
-When a card closes and Cullyn didn't cause it, one note names the card, gives the reason and wakes the session.
+If the work is wrong or has changed, call `publish({ withdraw: true })` alone to take back the unanswered card.
+This also works before the card opens.
+Withdrawal sends no note, uses no Go and leaves nothing for "just send it" to approve.
+The session can offer a corrected set in the same turn.
+If Cullyn already answered, his answer stands and any approved set keeps running.
+If he types "just send it" while the session takes the card back, the server tells him to check for a new card.
+
+When the server drops a card, one note names it, gives the reason and wakes the session.
 His own message, `/goal`, `/skill`, `!command` or agent switch closes the card without a note, unless he also said "just send it" for that card and nothing was sent.
 Closing, archiving or parking the session never sends one.
 
@@ -687,7 +697,7 @@ If a reload hits while the card is still closing, nothing runs and a note says s
 **After a card is gone**, its pushes and deploys stay approvable for an hour, across restarts too.
 That covers a card closed by his own message, by an automatic message or by a failed turn, and one that never opened.
 The server marks the saved offer with `until`, and a later offer replaces it.
-It keeps nothing if he answered or dismissed the card, if the offer changed while the card was open, or if the card couldn't be closed.
+It keeps nothing if he answered or dismissed the card, the session withdrew it, the offer changed while the card was open or the card couldn't be closed.
 
 If the offer no longer fits when he types the words, nothing runs and a note tells the session why.
 
@@ -727,13 +737,14 @@ The server repeats the offer checks, and the card returns only if all of these s
 - The session has no newer input from Cullyn, which means what `humanInput` in `sessions/hold.ts` defines, a skill, a `!command`, an agent switch or a new `/goal`.
   - `/goal resume` doesn't count, because its message looks the same as the goal's automatic rounds.
 
-Automatic messages never close or replace this card, before or after it opens.
-These include a child's result, mail, an Ask check, an automation, an answer to another card and the host's restart notice.
+Automatic messages never close or replace a restored card, before or after it opens.
+The same rule applies to an open card once the server queues urgent mail for its session.
+Automatic messages include a child's result, mail, an Ask check, an automation, an answer to another card and the host's restart notice.
 The turn they start can use tools, fail or be interrupted, and Cullyn can answer the card while it runs.
-A new `publish` call is refused until he answers the card or it closes.
-If the offered work turns out to be wrong, the agent tells him to pick Not now, and why.
+A new offer has to wait until he answers, the session [withdraws the offer](#publish) or the card closes.
 
 If the server stops after he answers but before the set is saved, nothing runs and the card comes back unanswered.
+If a plugin reload interrupts a withdrawal, the card comes back unless the server confirms it was cancelled or it never opened.
 A "just send it" already in the chat for a post doesn't close its card or approve it, so he answers again.
 For pushes and deploys, it closes the card without approving it, so he types it again.
 Once the set is saved, the card never comes back.

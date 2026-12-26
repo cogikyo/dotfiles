@@ -190,7 +190,8 @@ function batch(plans: Plan[], shown: Receipt[]) {
 
 async function clear(desk: Desk, sessionID: string) {
   const [forms, permissions] = await Promise.all([desk.forms(sessionID), desk.permissions(sessionID)]);
-  if (permissions.length || forms.some(({ metadata }) => metadata?.kind !== "workflow")) return;
+  if (permissions.length || forms.some(({ metadata }) => metadata?.kind !== "workflow" && metadata?.kind !== "publish"))
+    return;
   return forms.length ? "review" : "clear";
 }
 

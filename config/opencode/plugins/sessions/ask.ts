@@ -356,7 +356,7 @@ export function proposals(
     if (owner.pending.has(sessionID) || sites.get(key(file, location)) !== owner)
       throw new Error("session_park: target changed before review");
     const entry = { info, ask, busy, directory: session.location.directory, open, sequence: sequence(file, sessionID) };
-    const release = protect(sessionID);
+    const release = protect(sessionID, "Park");
     owner.pending.set(sessionID, entry);
     try {
       await ctx.session.update({ sessionID, metadata: { ...session.metadata, parkAsk: ask } });
@@ -492,7 +492,7 @@ export function proposals(
 
   const settle = async (entry: Entry, event?: Reply) => {
     const { sessionID, id: formID } = entry.info;
-    const release = protect(sessionID);
+    const release = protect(sessionID, "Park");
     try {
       const result = await parkWrite(sessionID, entry.ask.park.wake, () => answer(entry, event));
       if (!result) return;

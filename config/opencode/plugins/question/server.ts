@@ -323,7 +323,7 @@ const asToolError = (error: unknown) =>
 
 const direct = (ask: Execute, input: Queued["input"], context: Tool.Context) =>
   Effect.acquireUseRelease(
-    Effect.try({ try: () => protect(context.sessionID), catch: asToolError }),
+    Effect.try({ try: () => protect(context.sessionID, "question"), catch: asToolError }),
     () => ask(input, context),
     (release) => Effect.sync(release),
   ).pipe(Effect.map(({ content, metadata }) => ({ content, metadata })));
@@ -415,7 +415,13 @@ export default Plugin.define({
           try: () => {
             const { sessionID } = context;
             if (queued.has(sessionID)) throw new Error(TWICE);
-            queued.set(sessionID, { ask, input, context, ...atCall(file, context), release: protect(sessionID) });
+            queued.set(sessionID, {
+              ask,
+              input,
+              context,
+              ...atCall(file, context),
+              release: protect(sessionID, "question"),
+            });
             return { content: QUEUED };
           },
           catch: asToolError,

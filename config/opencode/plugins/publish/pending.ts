@@ -37,8 +37,9 @@ export type Entry = {
   file: string;
   directory: string;
   workspaceID?: string;
-  owner: Set<Entry>;
+  owner: Run;
   signal: Deferred.Deferred<Form.Answer | undefined>;
+  withdrawal: Deferred.Deferred<void>;
   stop: Deferred.Deferred<void>;
   worker?: boolean;
   form?: Form.Info;
@@ -50,6 +51,7 @@ export type Entry = {
   offered?: boolean;
   detached?: ReturnType<typeof setTimeout>;
   restored?: Saved;
+  stays?: boolean;
   kept?: boolean;
 };
 
@@ -62,7 +64,7 @@ const host = globalThis as typeof globalThis & {
   [LISTENERS]?: Set<Listener>;
   [ADMISSIONS]?: Map<string, Promise<void>>;
 };
-export const offers = (host[OFFERS] ??= new Map());
+export const offers = (host[OFFERS] ??= new Map<string, Entry>());
 const listeners = (host[LISTENERS] ??= new Set());
 const admissions = (host[ADMISSIONS] ??= new Map());
 
@@ -72,8 +74,17 @@ export function publishPending(sessionID: string): boolean {
 
 export const admission = (sessionID: string) => admissions.get(sessionID);
 
-export function tryReserveAdmission(sessionID: string) {
-  if (publishPending(sessionID) || admissions.has(sessionID)) return;
+export const withdrawn = (entry: Entry) => !!entry.withdrawal && Deferred.isDoneUnsafe(entry.withdrawal);
+
+export const answering = (entry: Entry) => entry.sending || !!entry.chat || Deferred.isDoneUnsafe(entry.signal);
+
+export const unanswered = (entry: Entry) =>
+  !!entry.withdrawal && !!entry.form && !!entry.confirmed && current(entry) && !withdrawn(entry) && !answering(entry);
+
+export function tryReserveAdmission(sessionID: string, urgent = false) {
+  if (admissions.has(sessionID)) return;
+  const entry = offers.get(sessionID);
+  if (entry && (!urgent || !unanswered(entry))) return;
   const { promise, resolve } = Promise.withResolvers<void>();
   admissions.set(sessionID, promise);
   return () => {
@@ -87,7 +98,7 @@ export function registerOffer(entry: Entry) {
   const { sessionID } = entry.context;
   if (publishPending(sessionID) || admissions.has(sessionID)) return false;
   offers.set(sessionID, entry);
-  entry.owner.add(entry);
+  entry.owner.owned.add(entry);
   return true;
 }
 
@@ -100,7 +111,7 @@ export function release(entry: Entry) {
   const { sessionID } = entry.context;
   if (offers.get(sessionID) !== entry) return;
   offers.delete(sessionID);
-  entry.owner.delete(entry);
+  entry.owner.owned.delete(entry);
   for (const listener of listeners)
     void Promise.resolve()
       .then(() => listener(sessionID))
@@ -112,7 +123,7 @@ export function current(entry: Entry) {
 }
 
 export function reply(entry: Entry, id: string, at: number, answer?: Form.Answer) {
-  if (entry.form?.id !== id || entry.sending) return;
+  if (entry.form?.id !== id || entry.sending || (answer === undefined && withdrawn(entry))) return;
   entry.answered ??= at;
   Deferred.doneUnsafe(entry.signal, Effect.succeed(structuredClone(answer)));
 }

@@ -133,7 +133,7 @@ const queue = (run: Run) =>
           sequence: atCall(file, context).sequence,
           idle: Deferred.makeUnsafe(),
           stop: Deferred.makeUnsafe(),
-          release: protect(sessionID),
+          release: protect(sessionID, "Finished"),
         };
         pending.set(sessionID, offer);
         return offer;

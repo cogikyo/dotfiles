@@ -6,7 +6,7 @@ import { humanUser, stopped } from "../sessions/hold.ts";
 import { bound } from "./answer.ts";
 import { digest, type Prompt, send, sends, yes } from "./item.ts";
 import { cardOnly } from "./offer.ts";
-import { type Entry, offers, type Run } from "./pending.ts";
+import { type Entry, offers, type Run, withdrawn } from "./pending.ts";
 import type { Saved } from "./saved.ts";
 
 type Said = {
@@ -33,6 +33,7 @@ class Refused extends Error {
   }
 }
 const refuse = (why: string, reason?: "session_changed") => Effect.die(new Refused(why, reason));
+const back = () => refuse("The session took that Publish card back. Check for a new one.");
 
 function* checkCard(run: Run, { sessionID, metadata = {} }: Said, offer: Entry | Saved) {
   const { post, seen_at: seen } = metadata;
@@ -50,7 +51,7 @@ export const heard = Effect.fn("publish.heard")(function* (run: Run, said: Said)
   const { seen_at: seen, post } = metadata;
   const entry: Entry | undefined = offers.get(sessionID);
   if (!entry && post !== undefined && seen === undefined) return yield* refuse("That post is no longer open.");
-  if (!send(prompt.text) || (entry && entry.owner !== run.owned)) return;
+  if (!send(prompt.text) || (entry && entry.owner !== run)) return;
   const offer = entry ?? (yield* run.saves.lost(sessionID));
   if (!offer) return post === undefined ? undefined : yield* refuse("That offer is no longer available.");
   if (!humanUser(messageID, origin === "lab" ? others : metadata))
@@ -71,15 +72,18 @@ export const heard = Effect.fn("publish.heard")(function* (run: Run, said: Said)
     );
   if (!held) {
     yield* checkCard(run, said, offer);
+    if (entry && withdrawn(entry)) return yield* back();
     const callID = "context" in offer ? offer.context.id : offer.callID;
     return void run.typed.set(messageID, { sessionID, callID });
   }
+  if (entry && withdrawn(entry)) return yield* back();
   if (!entry?.form || !entry.confirmed || !sends(bound(entry, entry.form.id), prompt, post))
     return yield* refuse(
       `${held.id} is a ${cardOnly(held)}, so it needs its card. If you can't see the card, ask for it again.`,
     );
   const stop = stopped(yield* run.ctx.session.get({ sessionID }).pipe(Effect.orDie));
   if (stop && stop.at > entry.startedAt) return yield* refuse("You hit Stop after it was offered, so use its card.");
+  if (withdrawn(entry)) return yield* back();
   entry.chat = { messageID };
 });
 

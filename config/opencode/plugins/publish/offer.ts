@@ -237,9 +237,14 @@ const problems = (effects: readonly Effect[]) =>
 export const Call = Schema.Struct({
   effects: Schema.optionalKey(Input.fields.effects),
   report: Schema.optionalKey(Report),
+  withdraw: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "Take back this session's unanswered Publish card if the work is wrong or has changed. Pass alone. An approved set keeps running.",
+  }),
 }).check(
-  Schema.makeFilter(({ effects, report }) => {
-    if (!effects === !report) return "Pass either effects or report, not both.";
+  Schema.makeFilter(({ effects, report, withdraw }) => {
+    if ([effects, report, withdraw].filter(Boolean).length !== 1)
+      return "Pass exactly one of effects, report or withdraw.";
     return effects ? problems(effects) : true;
   }),
 );

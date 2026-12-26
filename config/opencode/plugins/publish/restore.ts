@@ -14,6 +14,7 @@ import { drift } from "./landing.ts";
 import { candidate } from "./offer.ts";
 import {
   admission,
+  answering,
   current,
   type Entry,
   invalidate,
@@ -22,6 +23,7 @@ import {
   registerOffer,
   type Run,
   tryReserveAdmission,
+  withdrawn,
 } from "./pending.ts";
 import { finish, start } from "./review.ts";
 import { foreign } from "./owner.ts";
@@ -62,10 +64,12 @@ function revive(run: Run, session: Session.Info, saved: Saved): Entry {
     file: run.file,
     directory: location.directory,
     workspaceID: location.workspaceID,
-    owner: run.owned,
+    owner: run,
     signal: Deferred.makeUnsafe(),
+    withdrawal: Deferred.makeUnsafe(),
     stop: Deferred.makeUnsafe(),
     restored: saved,
+    stays: true,
     offered: true,
   };
 }
@@ -89,7 +93,9 @@ const later = (run: Run, sessionID: string, tries: number) =>
 
 const resume = Effect.fn("publish.resume")(function* (run: Run, entry: Entry) {
   const { sessionID, id: callID } = entry.context;
-  if (!isDeepStrictEqual(yield* run.saves.read(sessionID), entry.restored)) {
+  const saved = yield* run.saves.read(sessionID);
+  if (!current(entry)) return;
+  if (!isDeepStrictEqual(saved, entry.restored)) {
     entry.restored = undefined;
     entry.kept = true;
     invalidate(entry, "session");
@@ -115,7 +121,7 @@ const revisit = Effect.fn("publish.revisit")(function* (run: Run, sessionID: str
     return yield* run.api.list({ sessionID }).pipe(Effect.ignore, Effect.forkIn(run.scope), Effect.asVoid);
   if (run.closed) return;
   const live = offers.get(sessionID);
-  if (live) return live.owner === run.owned ? undefined : yield* later(run, sessionID, tries);
+  if (live) return live.owner === run ? undefined : yield* later(run, sessionID, tries);
   if (saved === "unreadable") return yield* discard(run, session.id);
   if (yield* recorded(run, sessionID, saved.callID)) return yield* settled(run, sessionID);
   const entry = revive(run, session, saved);
@@ -141,16 +147,51 @@ const restore = (run: Run, sessionID: string, tries = 60): Effect.Effect<void> =
 
 type Typed = { sessionID: Session.ID; callID: string; messageID: string; at: number };
 
-const released = ({ sessionID, callID }: Typed) =>
+const released = (sessionID: Session.ID, pending: (entry: Entry | undefined) => boolean) =>
   Effect.callback<void>((resume) => {
     const done = () => {
-      if (offers.get(sessionID)?.context.id === callID) return;
+      if (pending(offers.get(sessionID))) return;
       stop();
       resume(Effect.void);
     };
     const stop = onPublishReleased((id) => id === sessionID && done());
     done();
+    return Effect.sync(stop);
   });
+
+export const withdraw = Effect.fn("publish.withdraw")(function* ({ sessionID }: Tool.Context) {
+  const entry = offers.get(sessionID);
+  if (!entry?.offered || !current(entry))
+    return yield* new Tool.Error({ message: "There is no unanswered Publish card to take back." });
+  const run = entry.owner;
+  const callID = entry.context.id;
+  const typed = [...run.typed.values()].some((call) => call.sessionID === sessionID && call.callID === callID);
+  if (!typed && !answering(entry)) {
+    if (run.closed || !run.owned.has(entry))
+      return yield* new Tool.Error({ message: "The Publish card is already closing." });
+    Deferred.doneUnsafe(entry.withdrawal, Effect.void);
+    if (!entry.worker) {
+      invalidate(entry, "cancelled");
+      yield* finish(run, entry);
+    }
+  }
+  yield* released(sessionID, (live) => live === entry).pipe(
+    Effect.timeout("30 seconds"),
+    Effect.mapError(
+      () =>
+        new Tool.Error({
+          message:
+            "The Publish card may still be open, or Cullyn may have just answered. Check before offering anything else.",
+        }),
+    ),
+  );
+  if (entry.delivered || typed) return { content: "Cullyn already answered the Publish card. The result will follow." };
+  if (entry.kept || entry.reason !== "cancelled")
+    return yield* new Tool.Error({
+      message: "Could not confirm withdrawal of the Publish card. Check the card before offering anything else.",
+    });
+  return { content: "The Publish card is gone. Nothing ran and Cullyn can no longer approve it." };
+});
 
 const slot = Effect.fn("publish.slot")(function* (sessionID: string) {
   while (true) {
@@ -197,7 +238,7 @@ const direct = Effect.fn("publish.direct")(function* (run: Run, { sessionID, cal
 
 export const take = (run: Run, typed: Typed) =>
   Effect.gen(function* () {
-    yield* released(typed);
+    yield* released(typed.sessionID, (live) => live?.context.id === typed.callID);
     const free = yield* slot(typed.sessionID);
     const why = yield* (free ? direct(run, typed) : Effect.succeed("a newer offer replaced it")).pipe(
       Effect.catchCause((cause) =>
@@ -220,6 +261,10 @@ export const recover = Effect.fn("publish.recover")(function* (run: Run) {
 
 export const adopt = Effect.fn("publish.adopt")(function* (run: Run, entry: Entry) {
   const { sessionID } = entry.context;
+  if (withdrawn(entry)) {
+    invalidate(entry, "reload");
+    return yield* finish(run, entry);
+  }
   if (!entry.delivered && !entry.sending)
     yield* run.saves
       .write(entry)

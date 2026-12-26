@@ -9,7 +9,7 @@ import { standing, strayed, valid } from "./history.ts";
 import { drift } from "./landing.ts";
 import { interrupted } from "./ledger.ts";
 import { cardOnly, decide, form } from "./offer.ts";
-import { current, type Entry, invalidate, offers, release, type Run } from "./pending.ts";
+import { current, type Entry, invalidate, offers, release, type Run, withdrawn } from "./pending.ts";
 import { lasts } from "./saved.ts";
 import { approved, kinds } from "./set.ts";
 import { tell } from "./tell.ts";
@@ -48,6 +48,7 @@ export const finish = Effect.fn("publish.finish")(function* (run: Run, entry: En
     if (entry.kept) return;
     lost =
       open &&
+      !withdrawn(entry) &&
       !!entry.offered &&
       entry.answered === undefined &&
       entry.reason !== "cancelled" &&
@@ -64,7 +65,10 @@ export const finish = Effect.fn("publish.finish")(function* (run: Run, entry: En
     ),
     Effect.ensuring(
       Effect.suspend(() => (entry.kept || lost ? Effect.void : run.saves.remove(sessionID))).pipe(
-        Effect.catchCause((cause) => Effect.logError("publish: saved offer not removed", { sessionID, cause })),
+        Effect.catchCause((cause) => {
+          entry.kept = true;
+          return Effect.logError("publish: saved offer not removed", { sessionID, cause });
+        }),
       ),
     ),
     Effect.ensuring(
@@ -131,22 +135,29 @@ const settle = Effect.fn("publish.settle")(function* (run: Run, entry: Entry, in
     );
 });
 
-const ask = Effect.fn("publish.ask")(function* (run: Run, entry: Entry) {
+const prepare = Effect.fn("publish.prepare")(function* (run: Run, entry: Entry) {
   const { sessionID } = entry.context;
   if (!entry.form) yield* run.ctx.session.wait({ sessionID });
   if (!valid(entry) || ineligible(yield* run.ctx.session.get({ sessionID }))) return invalidate(entry, "session");
   const reason = yield* drift(entry);
   if (reason) return invalidate(entry, reason);
+  if (entry.form) return;
+  yield* run.records.update(entry, { state: "opening" });
+  if (!(yield* unchanged(entry))) return invalidate(entry, "refs");
+});
+
+const ask = Effect.fn("publish.ask")(function* (run: Run, entry: Entry) {
   const adopted = !!entry.form;
+  const ready = prepare(run, entry);
+  yield* adopted ? ready : Effect.raceFirst(ready, Deferred.await(entry.withdrawal));
   if (!entry.form) {
-    yield* run.records.update(entry, { state: "opening" });
-    if (!(yield* unchanged(entry))) return invalidate(entry, "refs");
+    if (withdrawn(entry)) return invalidate(entry, "cancelled");
     if (!valid(entry)) return invalidate(entry, "session");
     entry.form = form(
       entry.context,
       entry.rows.map(({ item }) => item),
     );
-    const created = yield* run.api.create(structuredClone(entry.form));
+    const created = yield* run.api.create(structuredClone(entry.form)).pipe(Effect.uninterruptible);
     if (!isDeepStrictEqual(entry.form, created)) return;
   }
   if (!valid(entry)) return invalidate(entry, "session");
@@ -156,7 +167,7 @@ const ask = Effect.fn("publish.ask")(function* (run: Run, entry: Entry) {
 export function detach(run: Run, entry: Entry) {
   entry.confirmed = false;
   entry.detached = setTimeout(() => {
-    if (entry.owner !== run.owned) return;
+    if (entry.owner !== run) return;
     entry.detached = undefined;
     entry.kept = !entry.delivered;
     invalidate(entry, "reload");
@@ -171,7 +182,7 @@ export const start = (run: Run, entry: Entry) => {
     Effect.onExit((exit) =>
       Effect.suspend(() => {
         if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) && current(entry)) {
-          if (!entry.sending && !Deferred.isDoneUnsafe(entry.signal)) {
+          if (!withdrawn(entry) && !entry.sending && !Deferred.isDoneUnsafe(entry.signal)) {
             detach(run, entry);
             return Effect.void;
           }
