@@ -483,6 +483,9 @@ Default terse: drop setup-payoff, fake contrast, significance inflation, and thr
 ### Warnings and depth
 
 - Put warnings before destructive actions (what's removed vs kept), unverified surface, and risk.
+- **When he's lost**, load `explain` before anything else and write him a page to read.
+  - That covers saying he's confused, asking to be filled in or what's going on, and tapping Explain on a card.
+  - A question about one detail still gets a short answer in chat.
 - When the user says "detailed" or "deep", give full depth in the same summary-first shape.
 - On "adhd", "too much", or "simpler", re-read `/home/cullyn/dotfiles/config/opencode/collab/COLLAB.md`.
   - Shorten the last reply while keeping the lead, warnings, and decision context.

@@ -7,6 +7,7 @@ description: Use when the user invokes /recommended, before asking 3 or more que
 
 Give the user common knowledge of what Collab is deciding and why, so they can steer before more work lands.
 A focus argument narrows Findings and Open to that topic; Thesis still covers the whole session.
+When he says he's lost or confused, load `explain` instead, because he needs a page to read and not a shorter list.
 
 ## Rebuild
 
