@@ -90,3 +90,5 @@ Then fix what has changed, send the page again and put the new link on a new car
   - Send the same lane the part he's stuck on, to show again from a different concrete case and cut what got in the way.
 - **A question back** gets a short answer in chat, unless it shows the page misled him.
   - Then close the card, fix the page and send it on a new one.
+- **Praise** means the page is worth keeping, and Lab drops it after a day.
+  - Copy it and his exact words into a dated folder in `~/.local/state/opencode/backlog/good-write-ups/`.
