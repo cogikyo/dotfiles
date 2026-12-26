@@ -3,15 +3,23 @@ declare global {
   var sessionAdmits: Set<string> | undefined;
 }
 
-const queues = (globalThis.sessionWrites ??= new Map());
 const admits = (globalThis.sessionAdmits ??= new Set());
 
-export function serial<T>(sessionID: string | symbol, work: () => Promise<T>) {
-  const run = (queues.get(sessionID) ?? Promise.resolve()).then(work, work);
-  const tail = run.catch(() => undefined);
-  queues.set(sessionID, tail);
-  void tail.then(() => queues.get(sessionID) === tail && queues.delete(sessionID));
-  return run;
+function queue<K>(queues: Map<K, Promise<unknown>>) {
+  return <T>(key: K, work: () => Promise<T>) => {
+    const run = (queues.get(key) ?? Promise.resolve()).then(work, work);
+    const tail = run.catch(() => undefined);
+    queues.set(key, tail);
+    void tail.then(() => queues.get(key) === tail && queues.delete(key));
+    return run;
+  };
+}
+
+export const serial = queue<string | symbol>((globalThis.sessionWrites ??= new Map()));
+
+export function writes(name: string) {
+  const host = globalThis as typeof globalThis & { [key: symbol]: Map<string, Promise<unknown>> | undefined };
+  return queue<string>((host[Symbol.for(name)] ??= new Map()));
 }
 
 export async function admit<T>(messageID: string, work: () => Promise<T>) {

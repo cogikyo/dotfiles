@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { Schema } from "effect";
 import { opened } from "../mail/store.ts";
+import { writes } from "../sessions/writes.ts";
 import { Question, type Image } from "./ledger.ts";
 import { caps } from "./rpc.ts";
 
@@ -17,24 +18,7 @@ export type Storage = {
   }>;
 };
 
-const QUEUES = Symbol.for("opencode.question.queues");
-
-function queues() {
-  const host = globalThis as typeof globalThis & { [QUEUES]?: Map<string, Promise<unknown>> };
-  return (host[QUEUES] ??= new Map());
-}
-
-export function serial<T>(key: string, work: () => Promise<T>): Promise<T> {
-  const shared = queues();
-  const run = (shared.get(key) ?? Promise.resolve()).then(work, work);
-  const tail = run.catch(() => undefined);
-  shared.set(key, tail);
-  void tail.then(() => {
-    if (shared.get(key) === tail) shared.delete(key);
-    return undefined;
-  });
-  return run;
-}
+export const serial = writes("opencode.question.queues");
 
 const CLAIMS = Symbol.for("opencode.question.claims");
 

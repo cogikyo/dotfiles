@@ -25,7 +25,7 @@ import { reconsider } from "../mail/admission.ts";
 import { located, opened } from "../mail/store.ts";
 import { api as question } from "../question/rpc.ts";
 import { agents, barred, halt, halted } from "../sessions/hold.ts";
-import { serial as exclusive } from "../sessions/writes.ts";
+import { serial as exclusive, writes as queue } from "../sessions/writes.ts";
 import { offer, vet } from "./offer.ts";
 import { children, type Child } from "./progress.ts";
 import { flowKey, involvedAt, reviews, reviewStatus, unsettled } from "./review.ts";
@@ -148,12 +148,7 @@ function parseInput(input: unknown): { readonly value: Input } | { readonly erro
   return { value };
 }
 
-const QUEUES = Symbol.for("opencode.workflow.queues");
-
-function shared() {
-  const host = globalThis as typeof globalThis & { [QUEUES]?: Map<string, Promise<unknown>> };
-  return (host[QUEUES] ??= new Map());
-}
+const serial = queue("opencode.workflow.queues");
 
 function relink(before: Flow, after: Flow, lanes: Readonly<Record<string, Child>>) {
   const changed = new Set(after.diff?.changed.map(({ n }) => n));
@@ -201,7 +196,6 @@ export default Plugin.define({
         log(Effect.logError(`workflow: ${what} failed`, { error: explain(error) }));
 
       const parents = new Map<string, string | undefined>();
-      const queues = shared();
 
       const root = async (sessionID: string): Promise<string> => {
         if (!parents.has(sessionID)) parents.set(sessionID, (await session(sessionID)).parentID);
@@ -229,15 +223,6 @@ export default Plugin.define({
 
       const ships = vault(ctx, promise);
 
-      const serial = <T>(top: string, work: () => Promise<T>) => {
-        const run = (queues.get(top) ?? Promise.resolve()).then(work, work);
-        const tail = run.catch(() => undefined);
-        queues.set(top, tail);
-        void tail.then(() => {
-          if (queues.get(top) === tail) queues.delete(top);
-        });
-        return run;
-      };
       const load = (top: string) => serial(top, () => verifiedFlow(top));
 
       type Next = Flow | { end: Flow } | undefined;

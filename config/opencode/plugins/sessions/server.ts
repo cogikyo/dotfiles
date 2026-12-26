@@ -450,17 +450,27 @@ export default Plugin.define({
         return "unconfirmed";
       }
     };
-    const assign = (change: Change, by?: Parameters<typeof unparks.assigned>[1], under?: string) =>
-      serial(change.sessionID, async () => {
-        if (by) reachable(change.sessionID, by.id);
-        const saved = await save(change, under);
-        if (saved !== "saved") return { saved };
-        const park = await unparks.assigned(change.sessionID, by).catch((error: unknown) => {
+    const assign = async (change: Change, by?: Parameters<typeof unparks.assigned>[1], under?: string) => {
+      const { sessionID } = change;
+      const { saved, park } = await serial(sessionID, async () => {
+        if (by) reachable(sessionID, by.id);
+        const result = await save(change, under);
+        if (result !== "saved") return { saved: result };
+        const notice = await unparks.assigned(sessionID, by).catch((error: unknown) => {
           fail(error);
           return "Couldn't finish ending its park. Set the same role again to retry.";
         });
-        return { saved, park };
+        return { saved: result, park: notice };
       });
+      if (by) reachable(sessionID, by.id);
+      if (saved === "cycle")
+        throw new Error(`session_role: ${under} is ${sessionID} or already follows it, so this would be a loop`);
+      if (saved === "off")
+        throw new Error(
+          `session_role: following ${under} would turn Focus off for ${sessionID}; only the user can do that, with /focus`,
+        );
+      return { saved, park };
+    };
     await ctx.rpc.register(api, {
       setRole: async (change) => (await assign(change)).saved,
       limited: async ({ roots }) => limited(store, roots),
@@ -622,13 +632,6 @@ export default Plugin.define({
           if (name?.issue) throw new Error(`session_role: ${name.issue}`);
           if (under) await followable(under, caller.id);
           const { saved, park } = await assign(change, caller, under);
-          reachable(sessionID, caller.id);
-          if (saved === "cycle")
-            throw new Error(`session_role: ${under} is ${sessionID} or already follows it, so this would be a loop`);
-          if (saved === "off")
-            throw new Error(
-              `session_role: following ${under} would turn Focus off for ${sessionID}; only the user can do that, with /focus`,
-            );
           if (saved === "stale")
             throw new Error(`session_role: ${sessionID} is stale; its title or role changed, so read it again`);
           if (saved === "unconfirmed")

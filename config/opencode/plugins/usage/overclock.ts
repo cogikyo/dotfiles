@@ -2,26 +2,11 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { Option, Schema } from "effect";
 import { claudeAccounts } from "../anthropic/accounts.ts";
+import { writes } from "../sessions/writes.ts";
 import { cacheDir, withExclusiveLock, writeJSON } from "./cache.ts";
 import { usageProviderList, usageProviders } from "./providers.ts";
 
-const QUEUES = Symbol.for("opencode.usage.overclock.queues");
-
-function queues(): Map<string, Promise<unknown>> {
-  const host: typeof globalThis & { [QUEUES]?: Map<string, Promise<unknown>> } = globalThis;
-  return (host[QUEUES] ??= new Map());
-}
-
-function serialize<T>(key: string, run: () => Promise<T>): Promise<T> {
-  const map = queues();
-  const task = (map.get(key) ?? Promise.resolve()).then(run, run);
-  const tail = task.catch(() => undefined);
-  map.set(key, tail);
-  void tail.finally(() => {
-    if (map.get(key) === tail) map.delete(key);
-  });
-  return task;
-}
+const serialize = writes("opencode.usage.overclock.queues");
 
 const Choice = Schema.Struct({ on: Schema.Boolean, until: Schema.optional(Schema.String) });
 type Choice = typeof Choice.Type;
