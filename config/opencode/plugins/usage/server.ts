@@ -12,7 +12,7 @@ import { opencodeGoUsage } from "./opencode-go.ts";
 import { openaiUsage } from "./openai.ts";
 import { agyUsage } from "./agy.ts";
 import { colabUsage } from "./colab.ts";
-import { isTarget, line, migrate, overclocked, setOverclock, toggle } from "./overclock.ts";
+import { isTarget, line, overclocked, setOverclock, toggle } from "./overclock.ts";
 import { refresh } from "./poll.ts";
 import { usageProvider } from "./providers.ts";
 import { Effect, Fiber, Schema } from "effect";
@@ -206,10 +206,7 @@ export default Plugin.define({
       opencodeGoUsage(credentials),
     ];
 
-    await migrate().catch((error: unknown) =>
-      log(Effect.logError("usage: overclock migration failed", { error: String(error) })),
-    );
-    await seedFree(ctx.app.channel).catch(fail);
+    await seedFree().catch(fail);
 
     let emit: ((snapshot: Snapshot) => Promise<void>) | undefined;
     const service = createUsageService(

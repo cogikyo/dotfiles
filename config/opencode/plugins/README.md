@@ -1097,7 +1097,6 @@ Only the server writes the choice, through the `overclock` RPC method for right-
 A provider is on while `overclock/<provider>.json` in the cache directory holds `{ "on": true }`, and turning it off removes the file.
 A legacy file that also holds an `until` time means on only before that time.
 Any other content, or a file that fails to read, means off.
-At startup the server rewrites a legacy file that still means on as `{ "on": true }` and leaves every other file untouched.
 `usage_status` reports each provider's overclock state as `on` or `off`.
 
 Every session, including a child, gets an overclock notice on the next step when the list of launch names changes.

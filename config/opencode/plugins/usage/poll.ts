@@ -42,9 +42,7 @@ async function fetchAndCache(adapter: ProviderAdapter, force: boolean) {
 
   const fetchedAt = adapter.account === null ? adapter.absentAt : Date.now();
   const windows =
-    "account" in adapter && !adapter.account
-      ? usage.windows
-      : await track(adapter, usage.windows, fetchedAt, latest.account);
+    "account" in adapter && !adapter.account ? usage.windows : await track(adapter, usage.windows, fetchedAt);
   const cache = {
     ...identity(adapter, usage, latest, fetchedAt),
     usage: cleanUsage({ ...usage, windows }),

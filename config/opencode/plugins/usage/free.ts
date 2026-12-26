@@ -6,7 +6,7 @@ import type { Plugin } from "@opencode/plugin";
 import { Option, Schema } from "effect";
 import { opened } from "../mail/store.ts";
 import { withExclusiveLock, writeJSON } from "./cache.ts";
-import { ACTIVITY_BINS, type Activity, Free, FreeOutcome, Time } from "./rpc.ts";
+import { ACTIVITY_BINS, type Activity, Free, type FreeOutcome, Time } from "./rpc.ts";
 import { HOUR_MS } from "./types.ts";
 
 export const deepseek = "opencode/deepseek-v4.1-flash-free";
@@ -15,14 +15,6 @@ export const freeRoutes: ReadonlySet<string> = new Set([deepseek, subq]);
 const root = path.join(process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"), "opencode");
 const file = path.join(root, "usage-free.json");
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Free));
-const legacy = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Record(
-      Schema.String,
-      FreeOutcome.mapFields(({ providerID, modelID }) => ({ providerID, modelID, resetAt: Time })),
-    ),
-  ),
-);
 const refusal = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -67,17 +59,11 @@ async function optional(name: string) {
   }
 }
 
-export async function seedFree(channel: string) {
+export async function seedFree() {
   if ((await optional(file)) !== undefined) return;
   await withExclusiveLock("free", async () => {
     if ((await optional(file)) !== undefined) return;
-    const text = await optional(path.join(root, channel, "tui", "plugin.usage.limits.json"));
-    const now = Date.now();
-    const history: History = {};
-    for (const [id, limit] of Object.entries(legacy(text ?? "{}"))) {
-      if (limit.resetAt > now) history[id] = { ...limit, at: now };
-    }
-    await writeJSON(file, fresh(history, now));
+    await writeJSON(file, {});
   });
 }
 

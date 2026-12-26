@@ -56,10 +56,6 @@ function active(choice: Choice | undefined, now: number) {
   return choice?.on === true && (choice.until === undefined || Date.parse(choice.until) > now);
 }
 
-function promotable(choice: Choice | undefined, now: number) {
-  return choice?.until !== undefined && active(choice, now);
-}
-
 export async function isOverclocked(providerID: string, now = Date.now()) {
   return isTarget(providerID) && active(await read(providerID), now);
 }
@@ -90,15 +86,4 @@ export function toggle(providerID: string, now = Date.now) {
 
 export function setOverclock(providerID: string, on: boolean, now = Date.now) {
   return apply(providerID, () => on, now);
-}
-
-export async function migrate(now = Date.now) {
-  await Promise.all(
-    targets.map(async (id) => {
-      if (!promotable(await read(id), now())) return;
-      await locked(id, async () => {
-        if (promotable(await read(id), now())) await writeJSON(file(id), { on: true });
-      });
-    }),
-  );
 }

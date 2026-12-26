@@ -3,7 +3,6 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { Option, Schema } from "effect";
 import { cacheDir, writeJSON } from "./cache.ts";
-import { usageProviders } from "./providers.ts";
 import { Percent, Time, type Period, type Projection } from "./rpc.ts";
 import { HOUR_MS, type ProviderAdapter, type UsageWindow } from "./types.ts";
 
@@ -87,24 +86,22 @@ function proof(account: string, id: string, series: string, sample: Sample) {
   return createHmac("sha256", account).update(data).digest("base64url");
 }
 
-function verified(history: History, id: string, account: string, previous?: string | null): History {
+function verified(history: History, id: string, account: string): History {
   const matched: Record<string, readonly Sample[]> = {};
   for (const [series, samples] of Object.entries(history)) {
     const last = samples.at(-1);
     if (!last) continue;
     const { proof: stored, ...sample } = last;
-    if (stored === undefined) {
-      if (id !== usageProviders.openai.id || (previous && previous !== account)) continue;
-    } else if (stored !== proof(account, id, series, sample)) continue;
+    if (stored !== proof(account, id, series, sample)) continue;
     matched[series] = samples.with(samples.length - 1, sample);
   }
   return matched;
 }
 
-export async function track({ id, account }: Source, windows: UsageWindow[], at: number, previous?: string | null) {
+export async function track({ id, account }: Source, windows: UsageWindow[], at: number) {
   const history = await read(id);
   if (!history) return windows;
-  const prior = account ? verified(history, id, account, previous) : history;
+  const prior = account ? verified(history, id, account) : history;
   const next = { ...log(prior, windows, at) };
   if (account) {
     for (const [series, samples] of Object.entries(next)) {
