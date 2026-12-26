@@ -17,7 +17,7 @@ import type { Flow } from "../workflow/state.ts";
 import { Ask, followup, form } from "./decision.ts";
 import { loaded, waiting, type opener } from "./handoff.ts";
 import { frozen, humanInput } from "./hold.ts";
-import { Asked, line, parked, Park } from "./park.ts";
+import { Asked, parked, Park } from "./park.ts";
 import { blocker, type Handoff } from "./proof.ts";
 import { eligible, leads } from "./roles.ts";
 import { tag } from "./tags.ts";
@@ -38,11 +38,14 @@ type Entry = {
   busy?: number;
   directory: string;
   open?: ReturnType<typeof opener>;
+  timer?: ReturnType<typeof setTimeout>;
 };
+const deadline = ({ wake }: Park) => (wake.kind === "time" || wake.kind === "soak" ? wake.at : Infinity);
 type Site = {
   ctx: Plugin.Context;
   file: string;
   pending: Map<string, Entry>;
+  watch: (entry: Entry) => void;
   show: (entry: Entry) => Promise<void>;
   activated: Promise<void>;
   warming: Set<string>;
@@ -283,6 +286,21 @@ export function proposals(
   const active = () => here !== undefined && sites.get(here) === site;
   const activated = Promise.withResolvers<void>();
   const remote = () => [...sites.values()].find((s) => s.file === file && key(file, s.ctx.location) !== here)?.ctx;
+  const forget = (entry: Entry) => {
+    clearTimeout(entry.timer);
+    if (pending.get(entry.info.sessionID) === entry) pending.delete(entry.info.sessionID);
+  };
+  const watch = (entry: Entry) => {
+    const at = deadline(entry.ask.park);
+    if (!active() || at === Infinity || pending.get(entry.info.sessionID) !== entry) return;
+    entry.timer = setTimeout(
+      () => {
+        if (Date.now() < at) return watch(entry);
+        void settle(entry).catch(fail);
+      },
+      Math.min(at - Date.now(), 2_147_483_647),
+    );
+  };
   const begin = async (session: Session) => {
     const { parkAsk, ...metadata } = session.metadata ?? {};
     if (!timestamped(parkAsk) || parkAsk.at >= (session.time.busy ?? 0)) return session;
@@ -292,7 +310,7 @@ export function proposals(
   const remove = async (entry: Entry, settled = false) => {
     if (!active()) return;
     const { sessionID, id: formID } = entry.info;
-    if (pending.get(sessionID) === entry) pending.delete(sessionID);
+    forget(entry);
     if (!entry.open && !settled)
       await forms(ctx)
         .cancel({ sessionID, formID })
@@ -317,8 +335,6 @@ export function proposals(
       pending.get(sessionID) !== entry
     )
       return;
-    const { wake } = entry.ask.park;
-    if ((wake.kind === "soak" || wake.kind === "time") && wake.at <= Date.now()) return;
     return session;
   };
   const show = async (entry: Entry) => {
@@ -326,7 +342,8 @@ export function proposals(
     const open = entry.open;
     delete entry.open;
     try {
-      if (!(await current(entry))) throw new Error("session_park: the target changed before review");
+      if (!(await current(entry)) || deadline(entry.ask.park) <= Date.now())
+        throw new Error("session_park: the target changed before review");
       await open(entry.info);
     } catch (error) {
       await remove(entry);
@@ -344,6 +361,7 @@ export function proposals(
     if (!(await available(ctx, file, session, { offering: self ? busy : undefined, resume: park.resume })))
       throw new Error("session_park: leave active work, existing holds, open decisions and dismissals alone");
     if (park.wake.kind === "blocked") await blocker(ctx, file, sessionID, park.wake.on);
+    if (deadline(park) <= Date.now()) throw new Error("session_park: propose a future wake time");
     const ask = { form: Form.ID.create(), park, by: park.by, at: park.at, version: 2 } as const;
     const info = form(sessionID, ask);
     const location = place(sessionID, file);
@@ -365,6 +383,7 @@ export function proposals(
     } finally {
       release();
     }
+    owner.watch(entry);
     if (!self) await owner.show(entry);
     const receipt = self
       ? "Queued Park for review. Give your final reply and end the turn."
@@ -375,9 +394,22 @@ export function proposals(
   type Reply = Extract<OpenCodeEvent, { type: "form.replied" | "form.cancelled" }>;
   const answer = async (entry: Entry, event?: Reply) => {
     const { sessionID, id: formID } = entry.info;
-    if (pending.get(sessionID) !== entry) return;
+    if (!active() || pending.get(sessionID) !== entry) return;
     const other = event?.type === "form.cancelled" && !event.location ? remote() : undefined;
     let detail = await lookup(other ?? ctx, sessionID, formID);
+    if (!event && deadline(entry.ask.park) <= Date.now()) {
+      if (!detail) return remove(entry, true);
+      if (detail.state.status === "pending") {
+        try {
+          await forms(ctx).cancel({ sessionID, formID });
+          return remove(entry, true);
+        } catch (error) {
+          detail = await lookup(ctx, sessionID, formID);
+          if (!detail) return remove(entry, true);
+          if (detail.state.status === "pending") throw error;
+        }
+      }
+    }
     if (event?.type === "form.cancelled" && !event.location && !other) await Bun.sleep(10);
     for (let i = 0; i < 3 && detail?.state.status === "pending"; i++) {
       await Bun.sleep(10);
@@ -385,7 +417,7 @@ export function proposals(
     }
     if (!active() || detail?.state.status === "pending") return;
     if (!detail) {
-      pending.delete(sessionID);
+      forget(entry);
       await restore(sessionID);
       return;
     }
@@ -401,7 +433,7 @@ export function proposals(
       )
         return;
       const value = state.status === "answered" ? state.answer.q0 : undefined;
-      pending.delete(sessionID);
+      forget(entry);
       const suffix = entry.ask.version ? `:${formID}` : "";
       if (
         entry.ask.version &&
@@ -409,8 +441,10 @@ export function proposals(
         (typeof value !== "string" || !value.trim() || Object.keys(state.answer).length !== 1)
       )
         return;
-      if (value === `park${suffix}`)
+      if (value === `park${suffix}`) {
+        if (deadline(entry.ask.park) <= Date.now()) return;
         return await parking.set(session, { ...entry.ask.park, at: Date.now() }, "confirmed");
+      }
       const declined = value === `decline${suffix}`;
       if (!declined && typeof value === "string" && value.trim()) {
         const action = followup(entry.info, entry.ask.park.wake, value);
@@ -438,7 +472,11 @@ export function proposals(
     }
   };
 
-  const confirm = async (sessionID: string, park: Park, formID?: string) => {
+  const confirm = async (
+    sessionID: string,
+    { park, receipt }: Awaited<ReturnType<typeof parking.set>>,
+    formID?: string,
+  ) => {
     await checkpoint(ctx, file, sessionID, park).catch(fail);
     await ctx.session.wait({ sessionID });
     const session = await ctx.session.get({ sessionID });
@@ -446,7 +484,7 @@ export function proposals(
     await ctx.session.synthetic({
       sessionID,
       description: "Park confirmed",
-      text: line(park),
+      text: receipt,
       resume: false,
       metadata: { source: "park", state: "confirmed", ...(formID && { formID }) },
     });
@@ -473,7 +511,7 @@ export function proposals(
     if (!active() || pending.has(sessionID)) return;
     const session = await ctx.session.get({ sessionID });
     const { parkAsk, ...metadata } = session.metadata ?? {};
-    const ask = Option.getOrUndefined(decode(parkAsk));
+    const stored = Option.getOrUndefined(decode(parkAsk));
     if (parkAsk === undefined || !active()) return;
     const location = place(sessionID, file);
     if (!location || key(file, location) !== here) return;
@@ -488,22 +526,26 @@ export function proposals(
       const own = (await api.list({ sessionID })).some((item) => item.id === formID && item.metadata?.kind === "park");
       if (own) await api.cancel({ sessionID, formID }).catch(fail);
     };
-    if (!ask) return stale();
-    const { park, form: formID } = ask;
+    if (!stored) return stale();
+    const { park, form: formID } = stored;
     const wake = Option.getOrUndefined(proposed(park.wake));
     if (
       !valid(session) ||
       !wake ||
       wake.kind === "wait" ||
-      park.by !== ask.by ||
-      park.at !== ask.at ||
-      ask.at <= 0 ||
-      ask.at > Date.now() ||
-      ask.at < session.time.created ||
-      ask.at < (session.time.busy ?? 0) ||
-      opened(file, (db) => !!db.query(newer).get(sessionID, ask.at))
+      park.by !== stored.by ||
+      park.at !== stored.at ||
+      stored.at <= 0 ||
+      stored.at > Date.now() ||
+      stored.at < session.time.created ||
+      stored.at < (session.time.busy ?? 0) ||
+      opened(file, (db) => !!db.query(newer).get(sessionID, stored.at))
     )
       return stale();
+    const detail = await lookup(ctx, sessionID, formID);
+    if (!active()) return;
+    if (!detail && deadline(park) <= Date.now()) return stale();
+    const ask = detail ? stored : { ...stored, form: Form.ID.create() };
     let info: ReturnType<typeof form>;
     try {
       const { at, by, ...terms } = park;
@@ -520,23 +562,27 @@ export function proposals(
       directory: location.directory,
       sequence: sequence(file, sessionID),
     };
-    const detail = await lookup(ctx, sessionID, formID);
     if (!active()) return;
     if (detail) {
       const { state, ...found } = detail;
       if (!isDeepStrictEqual(found, info)) return stale();
+    } else {
+      const fresh = await ctx.session.get({ sessionID });
+      if (!active() || !isDeepStrictEqual(fresh.metadata, session.metadata)) return;
+      await ctx.session.update({ sessionID, metadata: { ...metadata, parkAsk: ask } });
     }
     pending.set(sessionID, entry);
     if (detail && detail.state.status !== "pending") {
       void settle(entry).catch(fail);
       return;
     }
-    if (!detail && sessionID === ask.by && (session.time.busy ?? 0) > (session.time.idle ?? 0)) {
+    watch(entry);
+    if (!detail) {
       entry.open = () => forms(remote() ?? ctx).create(info);
-      return;
+      if (sessionID === ask.by && (session.time.busy ?? 0) > (session.time.idle ?? 0)) return;
+      return show(entry);
     }
-    if (!(await current(entry, true))) return remove(entry, !detail);
-    if (!detail) await forms(remote() ?? ctx).create(info);
+    if (!(await current(entry, true))) return remove(entry);
   };
 
   const start = () => {
@@ -586,7 +632,7 @@ export function proposals(
         if (entry.open) void serial(sessionID, () => show(entry)).catch(fail);
         return;
       case "session.deleted":
-        pending.delete(sessionID);
+        forget(entry);
         return;
       case "session.renamed":
         if (!tag(event.data.title)?.state && !tag(event.data.title)?.flags.includes("refusals")) return;
@@ -605,12 +651,12 @@ export function proposals(
       default:
         return;
     }
-    pending.delete(sessionID);
+    forget(entry);
     void serial(sessionID, () => remove(entry)).catch(fail);
   };
-  const site: Site = { ctx, file, pending, show, activated: activated.promise, warming: new Set() };
+  const site: Site = { ctx, file, pending, watch, show, activated: activated.promise, warming: new Set() };
   const close = () => {
-    pending.clear();
+    for (const entry of pending.values()) forget(entry);
     activated.resolve();
     if (here !== undefined && active()) sites.delete(here);
   };

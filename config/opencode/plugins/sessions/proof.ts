@@ -9,6 +9,7 @@ import { origin, type Receipt, type Receipts } from "../mail/receipts.ts";
 import { send } from "../mail/server.ts";
 import { bounded, current, historyLimit, opened } from "../mail/store.ts";
 import { sameEnvelope } from "../mail/transcript.ts";
+import { halts } from "./hold.ts";
 import { inventory } from "./inventory.ts";
 import { handoff, proofName, type Park, type Wake } from "./park.ts";
 import { active, eligible, standsBy } from "./roles.ts";
@@ -79,6 +80,10 @@ export async function blocker(ctx: Plugin.Context, file: string, id: string, on:
   }
   const peer = await ctx.session.get({ sessionID: on });
   if (!reachable(peer)) throw new Error("session_park: blocked needs an open peer without a staged undo");
+  if (opened(file, (db) => halts(db, peer)))
+    throw new Error(
+      "session_park: Cullyn stopped that session. He needs to reply there before it can take the request.",
+    );
   return peer;
 }
 

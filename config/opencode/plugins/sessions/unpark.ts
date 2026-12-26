@@ -199,6 +199,11 @@ export function releases(
       if (session.parentID) return refuse("child_session", "is a child session; only roots park");
       if (inventory(store).hidden.has(sessionID))
         return refuse("refusals", "is hidden from agents by the refusals flag");
+      if (parked(session.metadata)?.at === parkedAt && stopped(session))
+        return context.error("stale", "This session is stopped. Reply there to resume it.", {
+          sessionID,
+          stopped: true,
+        });
       const ended = await end(session, parkedAt, { by: "Cullyn", own: true });
       return typeof ended === "string" ? refuse("stale", ended) : ended;
     });

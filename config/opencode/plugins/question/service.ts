@@ -524,6 +524,8 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
       throw new Error(
         `questions: ${session} has a staged undo, so a pick can't unpark it; Cullyn's own message there ends that park`,
       );
+    if (opened(file, (db) => halted(db, session)))
+      throw new Error(`questions: Cullyn stopped ${session}. He needs to reply there to resume it.`);
     const text = announce(item.text, choice, cleanTitle(sessionLabel(found), session), frozen(file, found));
     return { item: { ...item, text }, unpark: { choice, session, at: park.at } };
   };

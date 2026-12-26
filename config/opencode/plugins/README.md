@@ -2215,7 +2215,10 @@ It checks live forms and permissions on the root and in loaded child Locations w
 
 The target Location handles the answer even if the caller’s Location unloads.
 On startup, the Sessions plugin loads Locations with pending offers and checks each `parkAsk` again.
-After a reload, eviction or restart, it reuses the matching form or restores a missing one with the same ID, terms and deadline.
+After a reload, eviction or restart, it reuses the matching form or restores a missing one with a new ID so the phone can show it again.
+The terms and deadline stay the same.
+A time or soak offer closes at its deadline without parking.
+If a reply arrives as it closes, the server still honors Continue, Double-check and Change.
 Unloading a Location does not count as a dismissal.
 
 The **Park** form has `metadata: { kind: "park", version: 2 }` and one custom single-select field.
@@ -2287,6 +2290,7 @@ Call it only for his own action. Agents use `session_park`, which has its own cl
 
 - `parkedAt` must match the current `park.at`; a changed, ended or unreadable park returns `stale`.
 - A staged undo also returns `stale` before anything is cleared, because the host would not wake the session.
+- A stopped session stays parked and returns `stale`. Reply there to resume it.
 - Children return `child_session`, and hidden sessions return `refusals`.
 - `held: true` means a session hold still applies after the release.
 
@@ -2313,6 +2317,7 @@ After three consecutive alarms the tool refuses another wait and directs Collab 
 `sessions/proof.ts` registers one route before saving a dependency:
 
 - **Blocked:** `on` is the peer's session ID and `condition` names the exact result.
+  - A stopped peer can't take the request. If the peer is parked, the receipt says the request waits for it to unpark.
   - The server checks for cycles at proposal and registration and serializes blocked writes across roots.
   - The server stores one `info` request and saves its ID as `wake.request`.
   - Only the current saved park can wake an eligible idle peer for that request.

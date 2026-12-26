@@ -65,6 +65,10 @@ const Active = Schema.Struct({
 export const Apply = Schema.Struct({ ...Next.fields, expectedRevision: Schema.String });
 
 const refused = Schema.toStandardSchemaV1(Schema.Struct({ sessionID: Schema.String }));
+const unchanged = Schema.Struct({ sessionID: Schema.String, stopped: Schema.optionalKey(Schema.Literal(true)) });
+export const stoppedPark = Schema.is(
+  Schema.Struct({ type: Schema.Literal("stale"), data: Schema.Struct({ stopped: Schema.Literal(true) }) }),
+);
 const refusals = { stale: refused, child_session: refused, refusals: refused };
 export const refusal = Schema.is(Schema.Struct({ type: Schema.Literals(["stale", "child_session", "refusals"]) }));
 const rejected = Schema.toStandardSchemaV1(Schema.Struct({}));
@@ -350,7 +354,7 @@ export const api = Rpc.define({
     unpark: {
       input: Schema.toStandardSchemaV1(Unpark),
       output: Schema.toStandardSchemaV1(Schema.Struct({ held: Schema.Boolean })),
-      errors: refusals,
+      errors: { ...refusals, stale: Schema.toStandardSchemaV1(unchanged) },
     },
     setTitle: {
       input: Schema.toStandardSchemaV1(Rename),

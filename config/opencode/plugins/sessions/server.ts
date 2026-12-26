@@ -24,7 +24,7 @@ import { Resolution, Resolve, resolve } from "./issues.ts";
 import { read } from "./messages.ts";
 import { catalog, models, orchestratorDefault, select, setModel, setOrchestratorDefault } from "./model.ts";
 import { notices, parkNotice } from "./notices.ts";
-import { Asked, kinds, line, Park, parked, proofName, waitAlarm } from "./park.ts";
+import { Asked, kinds, Park, parked, proofName, waitAlarm } from "./park.ts";
 import { settling } from "./proof.ts";
 import { render } from "./query.ts";
 import { readReach } from "./reach.ts";
@@ -724,7 +724,7 @@ export default Plugin.define({
                 throw new Error("session_park: only open roots may propose a park");
               return asks.offer(session, { ...draft, wake: draft.wake }, open);
             }
-            const park = await parking.set(
+            const { park, receipt } = await parking.set(
               session,
               draft,
               input.handoff !== undefined
@@ -733,7 +733,6 @@ export default Plugin.define({
                   ? "direct"
                   : admitted(store, context, sessionID, draft.wake),
             );
-            const receipt = line(park);
             if (park.wake.kind === "wait") return { output: { sessionID, park, receipt }, content: receipt };
             if (sessionID !== caller.id) void checkpoint(ctx, store, sessionID, park).catch(fail);
             return { output: { sessionID, park, receipt }, content: `Parked session ${sessionID}. ${receipt}` };

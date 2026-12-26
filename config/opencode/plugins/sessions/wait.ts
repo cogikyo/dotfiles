@@ -4,7 +4,7 @@ import { protect, reconsider } from "../mail/admission.ts";
 import { read as letter, routine } from "../mail/mail.ts";
 import { current as receipts, opened } from "../mail/store.ts";
 import { available } from "./ask.ts";
-import { parked, proofName, reminder, timeName, waitInput, waitName, type Park, type Wake } from "./park.ts";
+import { line, parked, proofName, reminder, timeName, waitInput, waitName, type Park, type Wake } from "./park.ts";
 import { hold, owns } from "./hold.ts";
 import { accept, activeProof, blocker, cutoff, register, returned, settling, verified } from "./proof.ts";
 import { active, eligible, leads, standsBy, stayOpen } from "./roles.ts";
@@ -196,7 +196,11 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
     await remove(sessionID, previous, timerOf(next)).catch(fail);
   };
 
-  const schedule = async (session: Session, draft: Draft, admission: Admission): Promise<Park> => {
+  const schedule = async (
+    session: Session,
+    draft: Draft,
+    admission: Admission,
+  ): Promise<{ park: Park; receipt: string }> => {
     const { park: old, parkAsk, lapsed, waitInput: anchor, parkReturn, ...rest } = session.metadata ?? {};
     const { wake } = draft;
     if (wake.kind !== "wait") {
@@ -227,11 +231,14 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
         wake: await arm(session, await register(ctx, store, session.id, { wake, at })),
         checkpoint: `msg_park_${session.id}_${crypto.randomUUID()}`,
       };
+      let receipt = line(park);
       try {
-        if (wake.kind === "blocked" && admission !== "direct") {
+        if (wake.kind === "blocked") {
           const peer = await blocker(ctx, store, session.id, wake.on);
-          if ((accepted && !standsBy(active(peer))) || !(await ready()))
+          if (admission !== "direct" && ((accepted && !standsBy(active(peer))) || !(await ready())))
             throw new Error("session_park: the handoff or target changed before parking");
+          if (peer.metadata?.park !== undefined && parked(peer.metadata)?.wake.kind !== "wait")
+            receipt += " The other session is parked too. It won't see this request until it unparks.";
         }
         await write(session, {
           ...rest,
@@ -250,7 +257,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
           });
       }
       if (park.wake.kind === "blocked") reconsider(park.wake.on);
-      return park;
+      return { park, receipt };
     }
     if (!allowed(session)) throw new Error("session_park: cannot schedule a wait on a closed session or a staged undo");
     const prior = parked(session.metadata)?.wake;
@@ -266,7 +273,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
       throw new Error("session_park: cannot start a wait without current input or from a stale alarm");
     const park = { ...draft, wake: { ...wake, timer: await alarm(session, waitName, wake.at), lapses } };
     await write(session, { ...rest, park, waitInput: { id: input.id } });
-    return park;
+    return { park, receipt: line(park) };
   };
 
   const set = async (session: Session, draft: Draft, admission: Admission) => {

@@ -146,8 +146,6 @@ export function form(sessionID: string, { form: id, park, version }: typeof Ask.
     throw new Error(
       "session_park: do not register a script before approval. Ask about a peer or a human signal instead.",
     );
-  if ((wake.kind === "soak" || wake.kind === "time") && wake.at <= Date.now())
-    throw new Error("session_park: propose a future wake time");
   const lines = [
     park.why,
     wakeText(park, version ? undefined : peer),

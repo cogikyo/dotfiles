@@ -6,7 +6,7 @@ import { feedback } from "./decision.ts";
 import { prose } from "./park-detail.ts";
 import { fits, glyph, parked, tone, validReason, type Wake } from "./park.ts";
 import { eligible, leads } from "./roles.ts";
-import { api, refusal } from "./rpc.ts";
+import { api, refusal, stoppedPark } from "./rpc.ts";
 import type { Context, Session } from "./source.ts";
 import { tag } from "./tags.ts";
 
@@ -29,6 +29,7 @@ const unparkable = { message: "This session can’t be unparked", variant: "warn
 const releases = {
   released: { message: "Session unparked", variant: "success" },
   held: { message: "Unparked. Work stays on hold until you reply here.", variant: "info" },
+  stopped: { message: "Still parked. You stopped this session. Reply here to resume it.", variant: "warning" },
   stale: { message: "Not unparked. The session changed or its park ended.", variant: "warning" },
   child_session: unparkable,
   refusals: unparkable,
@@ -238,7 +239,7 @@ async function release(context: Context, { session, record }: NonNullable<Return
     .unpark({ sessionID: session.id, parkedAt: record.at }, { location: { directory: session.location.directory } })
     .then(
       (reply) => (reply.held ? "held" : "released"),
-      (error: unknown) => (refusal(error) ? error.type : "failed"),
+      (error: unknown) => (stoppedPark(error) ? "stopped" : refusal(error) ? error.type : "failed"),
     );
   context.ui.toast.show(releases[result]);
 }
