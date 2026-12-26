@@ -18,20 +18,21 @@ type Said = {
 };
 
 class Refused extends Error {
+  constructor(
+    why: string,
+    readonly reason?: string,
+  ) {
+    super(`Nothing was approved. ${why}`);
+  }
+
   [HttpServerRespondable.symbol]() {
-    return HttpServerResponse.json({ _tag: "InvalidRequestError", message: this.message }, { status: 400 });
+    return HttpServerResponse.json(
+      { _tag: "InvalidRequestError", message: this.message, reason: this.reason },
+      { status: 400 },
+    );
   }
 }
-const refuse = (why: string) => Effect.die(new Refused(`Nothing was approved. ${why}`));
-
-function invalid({ prompt, delivery, metadata = {} }: Said, { startedAt }: Entry | Saved) {
-  if (delivery !== "steer") return "A queued message can't approve anything, so send it now instead.";
-  if (prompt.files?.length || prompt.agents?.length || prompt.skills?.length)
-    return "Send only those words, with nothing attached.";
-  const seen = metadata.seen_at;
-  if (seen !== undefined && (typeof seen !== "number" || !Number.isSafeInteger(seen) || seen <= startedAt))
-    return "Your phone's view was too old for this offer. Check the latest card.";
-}
+const refuse = (why: string, reason?: "session_changed") => Effect.die(new Refused(why, reason));
 
 function* checkCard(run: Run, { sessionID, metadata = {} }: Said, offer: Entry | Saved) {
   const { post, seen_at: seen } = metadata;
@@ -40,7 +41,7 @@ function* checkCard(run: Run, { sessionID, metadata = {} }: Said, offer: Entry |
   const form = "context" in offer ? offer.form?.id : yield* run.saves.form(sessionID, offer);
   const items = offer.rows.map(({ item }) => item);
   if (!form || !isDeepStrictEqual(post, { form, digest: digest({ form, root: sessionID, items }) }))
-    return yield* refuse("That card doesn't match the latest offer. Check the latest card.");
+    return yield* refuse("That card doesn't match the latest offer. Check the latest card.", "session_changed");
 }
 
 export const heard = Effect.fn("publish.heard")(function* (run: Run, said: Said) {
@@ -54,17 +55,26 @@ export const heard = Effect.fn("publish.heard")(function* (run: Run, said: Said)
   if (!offer) return post === undefined ? undefined : yield* refuse("That offer is no longer available.");
   if (!humanUser(messageID, origin === "lab" ? others : metadata))
     return entry ? yield* refuse("Only Cullyn can approve an open card.") : undefined;
-  const why = invalid(said, offer);
-  if (why) return yield* refuse(why);
+  if (said.delivery !== "steer")
+    return yield* refuse("A queued message can't approve anything, so send it now instead.");
+  if (prompt.files?.length || prompt.agents?.length || prompt.skills?.length)
+    return yield* refuse("Send only those words, with nothing attached.");
   const held = offer.rows.find(({ item }) => cardOnly(item))?.item;
+  const byTime = !held && post === undefined;
+  if (
+    seen !== undefined &&
+    (typeof seen !== "number" || !Number.isSafeInteger(seen) || seen <= (byTime ? offer.startedAt : 0))
+  )
+    return yield* refuse(
+      "Your phone's view was too old for this offer. Check the latest card.",
+      byTime ? "session_changed" : undefined,
+    );
   if (!held) {
     yield* checkCard(run, said, offer);
     const callID = "context" in offer ? offer.context.id : offer.callID;
     return void run.typed.set(messageID, { sessionID, callID });
   }
-  if (!entry) return yield* refuse("That offer needs its card.");
-  const { form, confirmed } = entry;
-  if (!form || !confirmed || !sends(bound(entry, form.id), prompt, post))
+  if (!entry?.form || !entry.confirmed || !sends(bound(entry, entry.form.id), prompt, post))
     return yield* refuse(
       `${held.id} is a ${cardOnly(held)}, so it needs its card. If you can't see the card, ask for it again.`,
     );

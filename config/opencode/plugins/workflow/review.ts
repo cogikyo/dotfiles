@@ -64,6 +64,7 @@ export type Result = typeof Result.Type;
 const decode = Schema.decodeUnknownSync(Review, { onExcessProperty: "error" });
 const encode = Schema.encodeSync(Review);
 export const reviewKey = (root: string) => `review/${root}`;
+export const openingKey = (root: string) => `opened/${root}`;
 export const flowKey = (root: string) => `flow/${root}`;
 const namespace = `plugin:${"workflow"
   .split("")
@@ -202,6 +203,7 @@ export function reviews(
   };
   const remove = async (root: string) => {
     await promise(ctx.storage.remove(reviewKey(root)));
+    await promise(ctx.storage.remove(openingKey(root)));
     await changed(root);
   };
   const send = (row: Review, note: Omit<Note, "state"> & { state: Result["state"]; said?: string }) =>

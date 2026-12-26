@@ -36,6 +36,7 @@ const newest = `
     CASE WHEN json_type(data, '$.metadata.post') IS NULL THEN coalesce(data ->> '$.text', '') END AS text
   FROM session_message
   WHERE session_id = ?1 AND seq > ?2
+    AND (json_type(data, '$.metadata.seen_at') IS NOT NULL OR substr(id, 5, 12) > substr(?3, 5, 12))
     AND (${typed} OR (type = 'synthetic' AND data ->> '$.metadata.source' = 'workflow'
       AND data ->> '$.metadata.state' = 'revise' AND data ->> '$.metadata.formID' = ?3))
   ORDER BY seq DESC LIMIT 1`;
@@ -64,7 +65,7 @@ export function heard(file: string, { sessionID, sequence, formID }: Review, wor
     throw new Error(
       "Not started. Something newer from the user is waiting. Read it before you take anything as a yes.",
     );
-  if (!last || (last.seen === null && last.id.slice(4, 16) <= formID.slice(4, 16)))
+  if (!last)
     throw new Error("Not started. The user has typed nothing since you offered this plan, so wait for their answer.");
   if (last.seen !== null) checkOpening(at, JSON.parse(last.seen));
   const text = last.type === "user" ? last.text : written(last.text ?? "");

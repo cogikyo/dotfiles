@@ -41,6 +41,7 @@ import {
 } from "./offer.ts";
 import {
   delivery,
+  openingKey,
   ref,
   reviewing,
   reviewKey,
@@ -881,7 +882,6 @@ const close = (run: Run) =>
     for (const entry of run.owned) yield* finish(run, entry);
   }).pipe(Effect.uninterruptible);
 
-const openingKey = (sessionID: string) => `opened/${sessionID}`;
 const isOpening = Schema.is(Schema.Struct({ formID: Form.ID, at: Schema.Int }));
 
 async function openedAt(run: Run, { sessionID, formID }: Review) {

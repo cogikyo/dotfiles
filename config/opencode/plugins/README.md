@@ -608,9 +608,16 @@ If the reply is lost, it looks for the post, and an unclear result counts as spe
 ### Just send it
 
 The message "just send it" approves every push and deploy in the session's last offer, in any case and with an optional final period or exclamation mark.
-It works whether the card is open, never opened or is already gone, because Cullyn doesn't have to see it.
 It has to be sent now, because a queued message approves nothing.
 Attachments, automations, mail and any other text approve nothing.
+
+**For ordinary pushes and deploys from Lab**, the check depends on what the page showed when he sent the words:
+
+- If Lab names a card, its form ID and digest must match the latest offer, even if the card has since closed.
+- With no card on the page, the latest offer must predate the page's snapshot (`metadata.seen_at`), even if its card never opened.
+- If Lab couldn't read the cards, the words approve nothing.
+
+At home, the words still work whether the card is open, never opened or is already gone.
 
 **Some offers need more than the words:**
 
@@ -648,7 +655,7 @@ If the offer no longer fits when he types the words, nothing runs and a note tel
 - Another approved set is still running.
 - Its commits couldn't be checked in time.
 
-After the hour, or with nothing kept, the words are ordinary chat.
+After the hour, or with nothing kept, the words are ordinary chat unless they name a card, in which case the server refuses them.
 The result note names the message and says whether it approved a push, deploy, landing, post or set.
 
 ### Cards after a restart
@@ -2971,8 +2978,10 @@ The [workflow skill](../skills/prose/diagrams/workflow/SKILL.md#a-yes-in-chat) s
 The tool can't judge that, so it checks where the words came from and whether the plan can still start.
 
 - **The words** must appear, as whole words, in the newest thing Cullyn typed since the offer, here, on Lab or on that plan's card without a model change.
-  - Case and spacing don't matter. Answers to other cards don't count, nor does a "just send it" for a post.
+  - Case and spacing don't matter. Answers to other cards don't count, nor does a "just send it" that names a Publish card.
   - A message or card answer from him still in the inbox refuses the start, so the session reads it first.
+- **From Lab**, the plan's card must have opened before the page's snapshot (`metadata.seen_at`), even if it has since closed or the page left it out.
+  - If the newest message is too old or the card never opened, the tool refuses the start without looking for an earlier yes.
 - **The plan** can't have started already, been dismissed, delayed or sent to Double-check, or been followed by a [Stop](#stopping-a-plan).
   - Those answers stay on the saved review even when newer input closes its card.
   - Only the latest offer is kept, and `withdraw` deletes it, so a replaced or withdrawn plan can't start.
