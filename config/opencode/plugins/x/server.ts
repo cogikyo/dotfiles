@@ -50,7 +50,7 @@ const stop = new Set(
     " ",
   ),
 );
-const runs = new Map<string, { brief: string; words: Set<string> }[]>();
+type Run = { brief: string; words: Set<string> };
 
 const Input = Schema.Struct({
   brief: Schema.String.check(Schema.isMinLength(1)).annotate({
@@ -59,13 +59,8 @@ const Input = Schema.Struct({
   }),
 });
 
-function forget(sessionID?: string) {
-  if (sessionID === undefined) runs.clear();
-  else runs.delete(sessionID);
-}
-
-function reject(sessionID: string, candidate: Set<string>) {
-  for (const earlier of runs.get(sessionID) ?? []) {
+function reject(runs: Run[], candidate: Set<string>) {
+  for (const earlier of runs) {
     const score = jaccard(candidate, earlier.words);
     if (score < similar) continue;
     const quote = earlier.brief.length > 160 ? `${earlier.brief.slice(0, 160)}…` : earlier.brief;
@@ -145,10 +140,11 @@ export default Plugin.define({
     const fiber = Fiber.getCurrent();
     if (!fiber) throw new Error("x: setup started outside the plugin fiber");
     const log = Effect.runForkWith(fiber.context);
+    const runs = new Map<string, Run[]>();
     const controller = new AbortController();
     void (async () => {
       for await (const { data } of ctx.event.subscribe({ types: ["session.deleted"], signal: controller.signal }))
-        forget(data.sessionID);
+        runs.delete(data.sessionID);
     })().catch((error: unknown) => log(Effect.logError("x: watch sessions failed", { error: String(error) })));
 
     await ctx.tool.transform((editor) =>
@@ -162,8 +158,8 @@ export default Plugin.define({
           const brief = args.brief.trim();
           const text = prompt(brief);
           const run = { brief, words: words(brief) };
-          reject(context.sessionID, run.words);
           const session = runs.get(context.sessionID) ?? [];
+          reject(session, run.words);
           session.push(run);
           runs.set(context.sessionID, session);
           try {
@@ -176,9 +172,6 @@ export default Plugin.define({
       }),
     );
 
-    return () => {
-      controller.abort();
-      forget();
-    };
+    return () => controller.abort();
   },
 });
