@@ -58,14 +58,14 @@ export const Question = Schema.Struct({
 export type Question = typeof Question.Type;
 
 export type Actor =
-  | { readonly by: "user"; readonly via: typeof Via.Type }
+  | { readonly by: "user"; readonly via: typeof Via.Type; readonly at?: number }
   | { readonly by: string; readonly ancestor: boolean };
 export type Given = {
   readonly choices?: readonly string[];
   readonly text?: string;
   readonly images?: readonly Image[];
 };
-type Kind = "own_question" | "approval_only" | "not_allowed" | "bad_answer" | "not_reopenable";
+type Kind = "own_question" | "approval_only" | "not_allowed" | "bad_answer" | "not_reopenable" | "stale";
 export type Refusal =
   | { readonly type: "lost"; readonly message: string; readonly data: Lost }
   | { readonly type: Kind; readonly message: string };
@@ -122,6 +122,9 @@ function stamp(actor: Actor, ref: string | undefined) {
   return { by: actor.by, ...(user(actor) ? { via: actor.via } : {}), at: Date.now(), ...(ref ? { ref } : {}) };
 }
 
+const outdated = ({ reopened = 0 }: Question, actor: Actor) =>
+  user(actor) && actor.at !== undefined && reopened > actor.at;
+
 export function lost(question: Question): Lost {
   const { settled } = question;
   return {
@@ -171,6 +174,7 @@ export function answer(question: Question, actor: Actor, reply: Given, ref?: str
   if (!user(actor) && (question.approval || question.read)) return refuse("approval_only");
   if (invalid(question, given) || (question.terminal && given.choices?.includes(runIt))) return refuse("bad_answer");
   if (question.state !== "open") return settledAlready(question);
+  if (outdated(question, actor)) return refuse("stale");
   const settled: Settled = {
     ...stamp(actor, ref),
     ...(given.choices?.length ? { choices: given.choices } : {}),
@@ -183,6 +187,7 @@ export function answer(question: Question, actor: Actor, reply: Given, ref?: str
 export function close(question: Question, actor: Actor, why?: string, ref?: string): Decision {
   if (!user(actor) && actor.by !== question.asker && !actor.ancestor) return refuse("not_allowed");
   if (question.state !== "open") return settledAlready(question);
+  if (outdated(question, actor)) return refuse("stale");
   const settled: Settled = { ...stamp(actor, ref), ...(why?.trim() ? { why } : {}) };
   return { next: { ...question, state: "closed", settled }, changed: true };
 }

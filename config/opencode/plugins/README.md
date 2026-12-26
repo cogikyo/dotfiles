@@ -353,6 +353,11 @@ A desk `ref` holds the TUI's process ID, which must run in a terminal of the log
 A phone `ref` is confirmed by `ganglia-opencode`.
 Anything else fails with `unconfirmed` and changes nothing, including an RPC or HTTP call from an agent's shell and a TUI over ssh.
 
+A tap on the phone can arrive after he has dismissed the card at the desk and reopened it.
+So `question.answer` and `question.close` take an optional `at`, the Unix ms when Lab stored the tap.
+If the card was reopened after `at`, they fail with `stale` and the card stays open.
+A settled card still fails with `lost`, and without `at` the reopen time isn't checked.
+
 Answers arrive as notices. First answer wins.
 A parent can `answer` a child's ordinary card by ID with `choices` or `text`.
 Sessions cannot answer their own cards or approvals, and a session's answer grants no approval.

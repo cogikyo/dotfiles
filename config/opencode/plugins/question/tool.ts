@@ -302,8 +302,9 @@ export function rpcHandlers(core: Service): {
         if (files instanceof BadImage)
           return yield* Effect.fail(context.error("bad_image", refusals.bad_image, { reason: refusals.bad_image }));
         const given = { choices: input.choices, text: input.text, images: files };
+        const actor = { by: "user", via: input.via, at: input.at } as const;
         const result = yield* Effect.promise(() =>
-          core.settle(input.id, (question) => answer(question, { by: "user", via: input.via }, given, input.ref), {
+          core.settle(input.id, (question) => answer(question, actor, given, input.ref), {
             asker: input.session,
             images: files,
           }),
@@ -312,6 +313,8 @@ export function rpcHandlers(core: Service): {
         if ("gone" in result) return yield* Effect.fail(missing());
         if (result.refuse.type === "lost")
           return yield* Effect.fail(context.error("lost", refusals.lost, previewLost(result.refuse.data)));
+        if (result.refuse.type === "stale")
+          return yield* Effect.fail(context.error("stale", refusals.stale, { reason: refusals.stale }));
         return yield* Effect.fail(context.error("bad_answer", refusals.bad_answer, { reason: refusals.bad_answer }));
       }),
     close: (input, context) =>
@@ -320,14 +323,15 @@ export function rpcHandlers(core: Service): {
           return yield* Effect.fail(
             context.error("unconfirmed", refusals.unconfirmed, { reason: refusals.unconfirmed }),
           );
+        const actor = { by: "user", via: input.via, at: input.at } as const;
         const result = yield* Effect.promise(() =>
-          core.settle(input.id, (question) => close(question, { by: "user", via: input.via }, input.why, input.ref), {
-            asker: input.session,
-          }),
+          core.settle(input.id, (question) => close(question, actor, input.why, input.ref), { asker: input.session }),
         );
         if ("next" in result) return { question: previewRow(result.row) };
         if ("refuse" in result && result.refuse.type === "lost")
           return yield* Effect.fail(context.error("lost", refusals.lost, previewLost(result.refuse.data)));
+        if ("refuse" in result && result.refuse.type === "stale")
+          return yield* Effect.fail(context.error("stale", refusals.stale, { reason: refusals.stale }));
         return yield* Effect.fail(context.error("gone", refusals.gone, { id: input.id }));
       }),
     run: ({ id }) => Effect.promise(() => core.run(id)),

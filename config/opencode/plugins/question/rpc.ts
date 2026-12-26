@@ -153,6 +153,7 @@ export const refusals = {
   bad_scope: "pass root or session, not both",
   gone: "the question is gone, or its asker is not that session",
   lost: "the question was already settled",
+  stale: "the question was reopened after he answered or dismissed it",
   bad_answer: "an answer needs distinct listed choices, one unless the question takes several, or text or images",
   bad_image: "an image must be a png, jpeg or webp data URI or a file under /tmp/opencode/, of 1 byte to 8 MiB",
   not_reopenable: "an answered question stays answered, and a closed run stays closed",
@@ -183,6 +184,7 @@ export const Answer = Schema.Struct({
   images: Schema.optionalKey(
     Schema.Array(Schema.Struct({ uri: Schema.String })).check(Schema.isMaxLength(caps.images)),
   ),
+  at: Schema.optionalKey(Schema.Int),
   via: Via,
   ref: Ref,
 });
@@ -192,6 +194,7 @@ const Close = Schema.Struct({
   id: QuestionID,
   session: Schema.String,
   why: Schema.optionalKey(Text(caps.why)),
+  at: Schema.optionalKey(Schema.Int),
   via: Via,
   ref: Ref,
 });
@@ -203,6 +206,7 @@ const portable = Schema.toStandardSchemaV1;
 const lost = portable(Lost);
 const gone = portable(Schema.Struct({ id: Schema.String }));
 const unconfirmed = portable(Reason);
+const stale = portable(Reason);
 
 export const api = Rpc.define({
   id: "question",
@@ -211,9 +215,9 @@ export const api = Rpc.define({
     answer: {
       input: portable(Answer),
       output: portable(One),
-      errors: { lost, gone, unconfirmed, bad_answer: portable(Reason), bad_image: portable(Reason) },
+      errors: { lost, stale, gone, unconfirmed, bad_answer: portable(Reason), bad_image: portable(Reason) },
     },
-    close: { input: portable(Close), output: portable(One), errors: { lost, gone, unconfirmed } },
+    close: { input: portable(Close), output: portable(One), errors: { lost, stale, gone, unconfirmed } },
     /** What a runner checks before it starts: whether its card still waits, and the digest of the spec the card shows. */
     run: {
       input: portable(Schema.Struct({ id: QuestionID })),
