@@ -4,13 +4,20 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/signal"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
+
+// openLimit is the longest command, in bytes, a client may send while keeping its side open, as OpenCode does.
+const openLimit = 4096
+
+const longTimeout = 2 * time.Second
 
 type CommandHandler func(command string) string
 
@@ -104,14 +111,14 @@ func (s *Server) acceptLoop() {
 }
 
 func (s *Server) handleClient(conn net.Conn) {
-	buf := make([]byte, 4096)
-	n, err := conn.Read(buf)
-	if err != nil || n == 0 {
+	command, err := readCommand(conn)
+	if err != nil {
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			fmt.Fprintf(conn, "error: command over %d bytes never ended", openLimit)
+		}
 		conn.Close()
 		return
 	}
-
-	command := strings.TrimSpace(string(buf[:n]))
 
 	if strings.HasPrefix(command, "subscribe") {
 		topics := ParseSubscribeCommand(command)
@@ -130,4 +137,26 @@ func (s *Server) handleClient(conn net.Conn) {
 	response := s.Handler(command)
 	conn.Write([]byte(response))
 	conn.Close()
+}
+
+// readCommand returns a command of up to openLimit bytes at once.
+// A longer one ends when the client closes its write side, and is an error if that takes over longTimeout.
+func readCommand(conn net.Conn) (string, error) {
+	buf := make([]byte, openLimit+1)
+	n, err := conn.Read(buf)
+	if err != nil {
+		return "", err
+	}
+	command := string(buf[:n])
+	if n > openLimit {
+		if err := conn.SetReadDeadline(time.Now().Add(longTimeout)); err != nil {
+			return "", err
+		}
+		rest, err := io.ReadAll(conn)
+		if err != nil {
+			return "", err
+		}
+		command += string(rest)
+	}
+	return strings.TrimSpace(command), nil
 }

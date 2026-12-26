@@ -21,16 +21,19 @@ func NewClient(socketPath string) *Client {
 	return &Client{SocketPath: socketPath}
 }
 
-// Send writes command and returns the response, read until the daemon closes the connection (15s read deadline).
-// An empty response is an error.
+// Send writes command, closes the write side to mark its end, and returns the response.
+// It reads until the daemon closes the connection (15s read deadline); an empty response is an error.
 func (c *Client) Send(command string) (string, error) {
-	conn, err := net.Dial("unix", c.SocketPath)
+	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: c.SocketPath, Net: "unix"})
 	if err != nil {
 		return "", err
 	}
 	defer conn.Close()
 
 	if _, err := conn.Write([]byte(command)); err != nil {
+		return "", err
+	}
+	if err := conn.CloseWrite(); err != nil {
 		return "", err
 	}
 
