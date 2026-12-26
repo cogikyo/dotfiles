@@ -1,7 +1,7 @@
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Schema } from "effect";
 import { runIt } from "../run/runner.ts";
-import { caps, Check, Option, refusals, State, Terminal, Via, type Ask, type Lost, type Row } from "./rpc.ts";
+import { caps, card, refusals, settlement, Via, type Ask, type Lost, type Row, type Terminal } from "./rpc.ts";
 
 export const Image = Schema.Struct({ mime: Schema.String, size: Schema.Int, sha256: Schema.String });
 export type Image = typeof Image.Type;
@@ -28,14 +28,8 @@ const Notice = Schema.Struct({
 export type Notice = typeof Notice.Type;
 
 const Settled = Schema.Struct({
-  by: Schema.String,
-  via: Schema.optionalKey(Via),
-  at: Schema.Number,
-  ref: Schema.optionalKey(Schema.String),
-  choices: Schema.optionalKey(Schema.Array(Schema.String)),
-  text: Schema.optionalKey(Schema.String),
+  ...settlement,
   images: Schema.optionalKey(Schema.Array(Image)),
-  why: Schema.optionalKey(Schema.String),
 });
 type Settled = typeof Settled.Type;
 
@@ -49,31 +43,15 @@ const Unpark = Schema.Struct({
 export type Unpark = typeof Unpark.Type;
 
 export const Question = Schema.Struct({
-  id: Schema.String,
-  asker: Schema.String,
-  parent: Schema.optionalKey(Schema.String),
-  root: Schema.String,
+  ...card,
   call: Schema.Struct({
     messageID: Schema.String,
     callID: Schema.String,
     flow: Schema.optionalKey(FlowSnapshot),
   }),
-  at: Schema.Number,
-  header: Schema.String,
-  text: Schema.String,
-  context: Schema.String,
-  options: Schema.Array(Option),
-  multiple: Schema.Boolean,
-  wait: Schema.Boolean,
-  approval: Schema.Boolean,
-  check: Schema.optionalKey(Check),
-  reraises: Schema.optionalKey(Schema.String),
-  terminal: Schema.optionalKey(Terminal),
   digest: Schema.optionalKey(Schema.String),
   unpark: Schema.optionalKey(Unpark),
-  state: State,
   settled: Schema.optionalKey(Settled),
-  reopened: Schema.optionalKey(Schema.Number),
   notices: Schema.Array(Notice),
 });
 export type Question = typeof Question.Type;

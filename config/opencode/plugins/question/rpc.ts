@@ -92,23 +92,22 @@ export const Ask = Schema.Struct({
 );
 export type Ask = typeof Ask.Type;
 
-export const Settled = Schema.Struct({
+export const settlement = {
   by: Schema.String,
   via: Schema.optionalKey(Via),
   at: Schema.Number,
   ref: Schema.optionalKey(Schema.String),
   choices: Schema.optionalKey(Schema.Array(Schema.String)),
   text: Schema.optionalKey(Schema.String),
-  images: Schema.optionalKey(Schema.Int),
   why: Schema.optionalKey(Schema.String),
-});
+};
+export const Settled = Schema.Struct({ ...settlement, images: Schema.optionalKey(Schema.Int) });
 
-export const Row = Schema.Struct({
+export const card = {
   id: Schema.String,
   asker: Schema.String,
   parent: Schema.optionalKey(Schema.String),
   root: Schema.String,
-  title: Schema.String,
   at: Schema.Number,
   header: Schema.String,
   text: Schema.String,
@@ -121,9 +120,13 @@ export const Row = Schema.Struct({
   reraises: Schema.optionalKey(Schema.String),
   terminal: Schema.optionalKey(Terminal),
   state: State,
+  reopened: Schema.optionalKey(Schema.Number),
+};
+export const Row = Schema.Struct({
+  ...card,
+  title: Schema.String,
   blocking: Schema.Boolean,
   settled: Schema.optionalKey(Settled),
-  reopened: Schema.optionalKey(Schema.Number),
 });
 export type Row = typeof Row.Type;
 
@@ -197,10 +200,6 @@ const unconfirmed = portable(Reason);
 export const api = Rpc.define({
   id: "question",
   methods: {
-    typed: {
-      input: portable(Schema.Struct({ sessionID: Schema.String })),
-      output: portable(Schema.Struct({})),
-    },
     list: { input: portable(Scope), output: portable(Listed), errors: { bad_scope: portable(Reason) } },
     answer: {
       input: portable(Answer),

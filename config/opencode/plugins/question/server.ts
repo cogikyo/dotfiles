@@ -1,4 +1,3 @@
-import type { SessionApi } from "@opencode/client/effect/api";
 import { Plugin } from "@opencode/plugin/effect";
 import { Goal } from "@opencode/schema/goal";
 import { Session } from "@opencode/schema/session";
@@ -121,15 +120,9 @@ declare global {
 globalThis.questionChecking ??= new Set();
 const checking = globalThis.questionChecking;
 
-function forms(
-  session: Plugin.Context["session"],
-): session is Plugin.Context["session"] & Pick<SessionApi<unknown>, "form"> {
-  return "form" in session;
-}
-
 const available = (ctx: Plugin.Context, file: string, sessionID: Session.ID) =>
   Effect.gen(function* () {
-    if (deciding(file, sessionID) || !forms(ctx.session)) return false;
+    if (deciding(file, sessionID)) return false;
     const [open, permissions] = yield* Effect.all([
       ctx.session.form.list({ sessionID }),
       ctx.permission.list({ sessionID }),
@@ -401,9 +394,7 @@ export default Plugin.define({
       let emit = noop;
       const core = service(hostFor(ctx, run), file, (question) => emit(question), fail);
       yield* Effect.addFinalizer(() => Effect.sync(core.stop));
-      const rpc = yield* ctx.rpc
-        .register(api, { typed: () => Effect.succeed({}), ...rpcHandlers(core) })
-        .pipe(Effect.orDie);
+      const rpc = yield* ctx.rpc.register(api, rpcHandlers(core)).pipe(Effect.orDie);
       emit = (question) =>
         run(rpc.events.emit("changed", { id: question.id, root: question.root }).pipe(Effect.asVoid));
 
@@ -530,10 +521,7 @@ export default Plugin.define({
         });
       });
 
-      const hooks = ctx.session as Plugin.Context["session"] & {
-        hook(name: "experimental.step", callback: (event: Step) => Effect.Effect<void>): Effect.Effect<unknown>;
-      };
-      yield* hooks.hook("experimental.step", (event) =>
+      yield* ctx.session.hook("experimental.step", (event) =>
         restate(ctx, file, core, event).pipe(
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logError("question: step hook failed", cause),
