@@ -70,7 +70,8 @@ The lane renders both sizes, looks at them, fixes what's off and returns the fil
 1. Read the page yourself, at phone and desktop size, and check every claim against what you know.
    - Send wrong facts and unclear parts back to the lane.
 2. Copy the page and its Markdown words to `~/.local/share/cogikyo-artifacts/write-ups/`, both named `<date>-<subject>`.
-   - Pages about LeadPier or Trend go in its `work/` folder, away from other projects' agents.
+   - Give each new version its own name, so it never replaces an earlier one.
+   - Pages about LeadPier or Trend go in its `work/` folder.
 3. Run `cogictl preview` with the file's absolute path and take the page link it prints.
    - Do this and the card from the top-level session, because Lab won't open a page a subagent sent.
 4. Ask one `questions` card with `read` set to that link.
