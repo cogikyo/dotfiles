@@ -68,6 +68,8 @@ type Lock struct {
 	intent      string
 	mu          sync.Mutex
 	saved       *lockState
+	stop        func() // stops the client that took the lock; nil until one has
+	again       bool   // a request came while the compositor was unlocked, and no lock has answered it
 	inFull      bool
 	boot        bool
 	restarting  bool
@@ -117,11 +119,12 @@ func (l *Lock) Wait() {
 }
 
 // Full starts lock supervision asynchronously; returning does not mean the compositor is locked.
+// Once the compositor has unlocked, a request stops the closing client and locks again.
 func (l *Lock) Full() (string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.inFull {
-		return "lock: already running", nil
+		return l.relock(), nil
 	}
 	l.record(intentPending)
 	if l.restarting {
@@ -131,6 +134,53 @@ func (l *Lock) Full() (string, error) {
 	l.inFull = true
 	go l.hold(false)
 	return "lock: full", nil
+}
+
+// relock requires l.mu to be held.
+// If the compositor's state is unknown, it leaves the client running and locks again after it exits.
+func (l *Lock) relock() string {
+	locked, err := l.hypr.Locked()
+	if err == nil && locked {
+		return "lock: already running"
+	}
+	l.again = true
+	l.record(intentPending)
+	if l.stop == nil {
+		return "lock: already running"
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "hyprd lock: query session lock: %v; locking again after the client exits\n", err)
+	} else {
+		l.stop()
+	}
+	return "lock: locking again"
+}
+
+func (l *Lock) relocking() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.again
+}
+
+func (l *Lock) launching() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.stop, l.again = nil, false
+	l.record(intentPending)
+}
+
+// secured settles earlier requests only if the compositor is still locked, because the client may have unlocked before hyprd noticed the lock.
+func (l *Lock) secured(stop func()) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.stop = stop
+	if l.again {
+		if locked, err := l.hypr.Locked(); err != nil || !locked {
+			return
+		}
+		l.again = false
+	}
+	l.record(intentAcquired)
 }
 
 func (l *Lock) BeginRestart() bool {
@@ -198,7 +248,7 @@ func (l *Lock) superviseForeign(acquired bool) bool {
 		case locked:
 			if !acquired {
 				acquired = true
-				l.record(intentAcquired)
+				l.secured(l.stopForeign)
 			}
 			unlockedAt = time.Time{}
 		case acquired && unlockedAt.IsZero():
@@ -246,7 +296,7 @@ func (l *Lock) hold(adopted bool) {
 		}
 		adopted = false
 		l.submap(barrierSubmap)
-		l.record(intentPending)
+		l.launching()
 		if launch == 0 {
 			l.cover()
 		}
@@ -303,7 +353,7 @@ func (l *Lock) awaitUnlock(exited <-chan error, stop context.CancelFunc, deadlin
 		stop()
 		return false, fmt.Errorf("lock not secure after %v; stopped the lock client: %v", lockWait, <-exited)
 	case <-log.secure:
-		l.record(intentAcquired)
+		l.secured(stop)
 		l.submap("reset")
 		return true, l.awaitRelease(exited, stop, log)
 	}
@@ -319,6 +369,9 @@ func (l *Lock) awaitRelease(exited <-chan error, stop context.CancelFunc, log *l
 		case err := <-exited:
 			if log.done(log.abort) {
 				return fmt.Errorf("lock client aborted the lock: %v", err)
+			}
+			if l.relocking() {
+				err = nil
 			}
 			return l.checkRelease(err)
 		case <-log.abort:
@@ -378,11 +431,13 @@ func (l *Lock) submap(name string) {
 
 func (l *Lock) cover() {
 	l.mu.Lock()
-	if !l.inFull || l.saved != nil {
+	if !l.inFull {
 		l.mu.Unlock()
 		return
 	}
-	l.saved = l.capture()
+	if l.saved == nil {
+		l.saved = l.capture()
+	}
 	l.mu.Unlock()
 	videoUntil.Store(time.Now().Add(videoGrace).UnixNano())
 
@@ -456,14 +511,21 @@ func (l *Lock) readIntent() string {
 	return intentPending
 }
 
+// release restores the session, or locks it again if a request came after the unlock.
 func (l *Lock) release() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.again {
+		l.stop, l.again, l.boot = nil, false, false
+		go l.hold(false)
+		return
+	}
 	saved := l.saved
 	if saved == nil {
 		saved = l.capture()
 	}
 	l.saved = nil
+	l.stop = nil
 	l.inFull = false
 	l.record("")
 	l.submap("reset")
