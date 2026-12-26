@@ -10,6 +10,7 @@ const parks: Readonly<Record<string, State>> = {
   declined: "held",
   dismissed: "held",
   confirmed: "answered",
+  blocked: "answered",
   continued: "answered",
   recheck: "answered",
   change: "answered",

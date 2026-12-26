@@ -17,7 +17,7 @@ import { Ask, followup, form } from "./decision.ts";
 import { loaded, waiting, type opener } from "./handoff.ts";
 import { frozen, humanInput } from "./hold.ts";
 import { Asked, parked, Park } from "./park.ts";
-import { blocker, type Handoff } from "./proof.ts";
+import { blocker, type Handoff, StoppedBlocker } from "./proof.ts";
 import { eligible, leads } from "./roles.ts";
 import { tag } from "./tags.ts";
 import type { timers } from "./wait.ts";
@@ -284,7 +284,7 @@ export function proposals(
         if (Date.now() < at) return watch(entry);
         void settle(entry).catch(fail);
       },
-      Math.min(at - Date.now(), 2_147_483_647),
+      Math.max(0, Math.min(at - Date.now(), 2_147_483_647)),
     );
   };
   const begin = async (session: Session) => {
@@ -426,7 +426,19 @@ export function proposals(
         return;
       if (value === `park${suffix}`) {
         if (deadline(entry.ask.park) <= Date.now()) return;
-        return await parking.set(session, { ...entry.ask.park, at: Date.now() }, "confirmed");
+        try {
+          return await parking.set(session, { ...entry.ask.park, at: Date.now() }, "confirmed");
+        } catch (error) {
+          if (!(error instanceof StoppedBlocker)) throw error;
+          await ctx.session.synthetic({
+            sessionID,
+            text: `Not parked. ${error.message}`,
+            description: "Not parked: blocking session stopped",
+            metadata: { source: "park", state: "blocked", formID },
+            resume: false,
+          });
+          return;
+        }
       }
       const declined = value === `decline${suffix}`;
       if (!declined && typeof value === "string" && value.trim()) {

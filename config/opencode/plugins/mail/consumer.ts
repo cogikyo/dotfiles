@@ -118,7 +118,7 @@ const handoff = `
 export const passive = `type='synthetic' AND delivery='steer' AND wake_on_restart=0 AND
   CASE payload ->> '$.metadata.source'
     WHEN 'done' THEN payload ->> '$.metadata.state' IN ('withdrawn','closed','research','archived')
-    WHEN 'park' THEN payload ->> '$.metadata.state' IN ('confirmed','declined','dismissed')
+    WHEN 'park' THEN payload ->> '$.metadata.state' IN ('confirmed','declined','dismissed','blocked')
     WHEN 'question' THEN payload ->> '$.metadata.state' IN ('dismissed','closed','reopened')
     WHEN 'workflow' THEN payload ->> '$.metadata.state' IN ('dismissed','delayed','withdrawn','interrupted','recheck','revise')
     WHEN 'publish' THEN payload ->> '$.metadata.state' IN ('rejected','withdrawn')

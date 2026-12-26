@@ -68,6 +68,8 @@ const reachable = (session: Session) =>
   !session.id.startsWith("ses_aut_") &&
   !session.metadata?.automation;
 
+export class StoppedBlocker extends Error {}
+
 export async function blocker(ctx: Plugin.Context, file: string, id: string, on: string) {
   if (!on.startsWith("ses_") || on === id) throw new Error("session_park: blocked.on must be another session ID");
   const { roots, hidden } = inventory(file);
@@ -81,8 +83,8 @@ export async function blocker(ctx: Plugin.Context, file: string, id: string, on:
   const peer = await ctx.session.get({ sessionID: on });
   if (!reachable(peer)) throw new Error("session_park: blocked needs an open peer without a staged undo");
   if (opened(file, (db) => halts(db, peer)))
-    throw new Error(
-      "session_park: Cullyn stopped that session. He needs to reply there before it can take the request.",
+    throw new StoppedBlocker(
+      "Cullyn stopped the blocking session. He needs to reply there before it can take the request.",
     );
   return peer;
 }

@@ -320,7 +320,8 @@ To let Cullyn's pick restart a parked session, add `unpark: { choice, session }`
 `choice` is one option's exact label and `session` is a parked, open top-level session outside the asker's own tree, in any directory, that agents can see.
 The plugin records that session's current `park.at` and adds a line to `text` naming the choice and the session, and whether work stays held.
 It shortens only the session title to keep `text` within 500 code points, and refuses the ask if that is not enough.
-It also refuses the asker's own root and a session with a staged undo. Cullyn's own message there ends either park, and **Unpark** in the TUI works in the asker's root.
+It also refuses the asker's own root, a stopped session and a session with a staged undo.
+Cullyn's own message there ends the park. In the asker's own root, he can also use **Unpark** unless he stopped the session or staged an undo.
 
 Only Cullyn's pick of `choice`, from the desk or the phone, releases the park.
 Another option, a custom answer, a dismissal, a session's answer or a park that changed since the ask releases nothing.
