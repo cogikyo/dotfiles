@@ -12,7 +12,7 @@ import { caps, type Load, type Refusal } from "./rpc.ts";
 import { bodyHash, late, observe, reconcile, restore } from "./transcript.ts";
 import { audit, roster, windowed } from "./archive.ts";
 import { rest, starts } from "./timing.ts";
-import { woken } from "./verdicts.ts";
+import { brakes, woken } from "./verdicts.ts";
 
 const settling = `status IN ('step','waking','queued') OR late=${late.sweep} OR
   (status='delivered' AND unseen=1 AND repeat IS NOT NULL AND repeatID IS NULL)`;
@@ -52,7 +52,9 @@ const schema = `
   DROP TABLE IF EXISTS triage;
   CREATE TABLE IF NOT EXISTS verdict (host TEXT NOT NULL, id TEXT NOT NULL, park INTEGER NOT NULL,
     started INTEGER NOT NULL, until INTEGER NOT NULL, decision TEXT, note TEXT, ms INTEGER, PRIMARY KEY(host,id,park));
+  CREATE INDEX IF NOT EXISTS leased ON verdict(host, until) WHERE until>0;
 `;
+const added = { retry: "INTEGER", woke: "INTEGER", model: "TEXT", error: "TEXT" };
 
 const decode = Schema.decodeUnknownSync(Input, { onExcessProperty: "error" });
 const notice = Schema.decodeUnknownSync(Notice, { onExcessProperty: "error" });
@@ -235,7 +237,20 @@ export class Receipts {
     if (!store && file !== ":memory:") closeSync(openSync(file, "a", 0o600));
     this.db = new Database(file, { create: true });
     this.db.exec(schema);
+    this.widen();
     this.upgrade();
+  }
+
+  private widen() {
+    this.db
+      .transaction(() => {
+        const columns = this.db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('verdict')").all();
+        const present = new Set(columns.map(({ name }) => name));
+        for (const [name, type] of Object.entries(added))
+          if (!present.has(name)) this.db.run(`ALTER TABLE verdict ADD COLUMN ${name} ${type}`);
+        this.db.run("CREATE INDEX IF NOT EXISTS woke ON verdict(host, woke) WHERE woke IS NOT NULL");
+      })
+      .immediate();
   }
 
   private impatient<T>(run: () => T) {
@@ -537,8 +552,9 @@ export class Receipts {
     if (!rows.length) return false;
     if (!db) return opened(this.host, (host) => this.wakes(id, host));
     const idle = rest(db, id);
+    const resting = brakes(this);
     return rows.some((row) => {
-      if (row.route === "completion" || woken(this, row.mail.id, idle.park)) return true;
+      if (row.route === "completion" || (!resting(id, row.mail) && woken(this, row.mail.id, idle.phase))) return true;
       return !idle.held && (exact(row) ? saved(db, row) : starts(row.mail, idle));
     });
   }

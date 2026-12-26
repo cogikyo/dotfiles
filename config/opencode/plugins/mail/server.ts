@@ -12,8 +12,8 @@ import { current, located, mailbox } from "./store.ts";
 
 const description = [
   "Send a message to the agent in another top-level session. Only open ones can send or receive mail.",
-  "Pick `level` by what the target must do. urgent interrupts its turn, so it's rare. important is for anything it must act on that can wait until that turn ends. Both wake an idle target now. standard wakes one shortly before its prompt cache expires. update is for things nobody has to act on and never wakes it. Waiting mail joins the start of the next turn.",
-  "A parked target wakes only if a small model finds that a letter needs action before the park ends or brings a result it waits for. Updates skip that check.",
+  "Pick `level` by what the target must do. urgent interrupts its turn, so it's rare. important is for anything it must act on that can wait until that turn ends. Both wake an idle target now. standard and update can each wake one once a small model's check finds that it needs the letter now. standard also keeps its scheduled wakes, such as shortly before the prompt cache expires. update is for things nobody has to act on. Waiting mail joins the start of the next turn.",
+  "A parked target wakes only if a small model finds that a letter needs action before the park ends or brings a result it waits for.",
   "Open decisions hold mail, but urgent mail gets past a Workflow card and leaves it open. A receipt confirms storage only, not delivery, reading or approval.",
   "Use ask only when your work depends on the reply. Answer each ask with replyTo set to its mail ID; a follow-up to your own mail omits it.",
   "Say in one to three sentences what the target must do or what changed, and why. Quote any decision of Cullyn's in his latest exact words, with its message or card ID and anything he said later that changes it. If there's more to find out, end with a `Look into:` line naming exact commits, files or IDs. Never send mail that only acknowledges. Settle a shared instruction before fanning it out, and only to affected owners. Close a session only after its final handoff.",

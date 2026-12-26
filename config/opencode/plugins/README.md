@@ -149,12 +149,14 @@ If a check reports `mail: checking legacy history; retry after the next sweep`, 
 
 The sender picks a `level`, which decides when the letter arrives:
 
-| Level       | Target is working               | Target is idle                                 |
-| ----------- | ------------------------------- | ---------------------------------------------- |
-| `urgent`    | Joins at its next model step    | Starts a turn now                              |
-| `important` | Waits, then starts its own turn | Starts a turn now                              |
-| `standard`  | Waits                           | Starts a turn shortly before its cache expires |
-| `update`    | Waits                           | Waits for the next turn and never starts one   |
+| Level       | Target is working               | Target is idle                                                   |
+| ----------- | ------------------------------- | ---------------------------------------------------------------- |
+| `urgent`    | Joins at its next model step    | Starts a turn now                                                |
+| `important` | Waits, then starts its own turn | Starts a turn now                                                |
+| `standard`  | Waits                           | Starts a turn if needed now, or shortly before its cache expires |
+| `update`    | Waits                           | Starts a turn only if needed now                                 |
+
+For `standard` and `update` mail, a small model's [wake check](#wake-check) decides whether the session needs the letter now.
 
 Use `urgent` rarely, because it interrupts someone's work.
 If the reader must act and it can wait for them to finish, it's `important`; `update` is for things nobody has to act on.
@@ -163,13 +165,13 @@ An `ask` or a Park completion can't be `standard` or `update`; the send fails.
 
 Waiting mail joins the first step of the next turn, whatever starts it.
 Each start takes up to 12 letters and 24,000 characters of body text, counting the letter that woke the session, highest level first, then oldest.
-The rest stays pending under its own level's rules, so leftover `important` mail starts another turn and leftover updates wait.
+The rest stays pending under its own level's rules, so leftover `important` mail starts another turn and leftover `standard` or `update` mail gets a new wake check.
 A new turn also begins when a goal round, queued prompt or background result is waiting after a finished reply, without an idle gap.
 Compaction inside a step does not begin one.
 A turn that Cullyn's message starts in a parked session collects the pile too, because his message ends the park.
 Other releases that land during a turn, such as a Park completion or alarm, leave the pile for the next one.
 
-`mail/timing.ts` decides when `standard` mail starts a turn in an idle, unparked session:
+`mail/timing.ts` decides when `standard` mail starts a turn in an idle, unparked session without passing the wake check:
 
 - **Claude:** 5 minutes before the prompt cache expires, from the clock that `anthropic/held.ts` records and exports as `expiry`.
   - Expired clocks are deleted, so no clock means the cache is gone and the letter waits for the next turn.
@@ -184,17 +186,13 @@ Mail never interrupts a tool, dismisses a form or answers a permission prompt.
 Delivery waits through decision handoffs, open forms, permissions, compaction and staged reverts.
 Urgent mail is the exception for an open [Workflow](#workflow) card: it wakes the session, and the card stays open.
 Undelivered [question card](#question-cards) answers and closing or reopening notices block a wake, as do competing input, an execution claim or a failed or interrupted last turn.
-An open question card alone does not. It stays open and answerable while the session handles the mail.
+An open question card blocks only wakes that the [wake check](#wake-check) starts for `standard` and `update` mail.
+Other mail still wakes the session, and the card stays open and answerable while it handles the mail.
 A background job's leftover notice doesn't block a wake either if it starts no turn, as when a restart cut the job off.
 It joins the same turn, ahead of the letter.
 While a [park release](#parking) still owes its wake, mail starts no turn and **Load now** is refused for up to a minute, but mail can join the release's turn.
 
-While a session is [parked](#parking), `mail/judge.ts` has Gemini Helium read each letter except an `update` once per park, retrying a failed check after five minutes.
-It skips sessions [stopped from Lab](#stopping-a-plan), which no mail can wake.
-A letter can wake the session if it needs action before the park ends or brings something the session waits for.
-Any other letter stays unread until the park ends, as do updates and automation notices.
-During a work `wait`, only `standard` mail needs this check; `important` and `urgent` mail follow the ordinary rules above.
-`mail/verdicts.ts` stores each verdict in the receipt database.
+For a [parked](#parking) session, the [wake check](#wake-check) decides which mail starts a turn.
 A mail wake approves no work and leaves a deliberate park in place. Only the matching Park completion ends one by itself.
 Once a park ends, it no longer affects mail, even if a [session hold](#parking) still freezes workflow steps.
 
@@ -229,6 +227,33 @@ An `unknown` result does not confirm delivery. Check for the letter in a fresh p
 The queries depend on host tables `session_v2`, `session_message`, `session_part`, and `session_inbox`, including their JSON message and metadata shapes; review these after host updates.
 Received history is filtered by `to` and sent history by `from`, so forks do not inherit a parent's mail.
 See [Byline](#byline) for transcript boxes and [Hyprd](#hyprd) for desktop notices.
+
+### Wake check
+
+When mail for an idle session wouldn't start a turn by itself, `mail/judge.ts` has Gemini Helium read each letter and decide whether to wake the session.
+
+- **Not parked:** it checks `standard` and `update` mail against the session's last reply and the last eight letters it sent.
+  - A letter wakes the session if it can act on it now, or if it brings something the session was waiting for.
+  - That includes the end of a hold the session put on another session.
+  - Mail still unread after the session's next reply is checked again.
+- **[Parked](#parking):** it checks letters of every level once per park, against what the park waits for, even while the session is working.
+  - A letter can wake the session if it needs action before the park ends or brings something the session waits for.
+  - Any other letter stays unread until the park ends.
+  - During a work `wait`, `important` and `urgent` mail start a turn without this check.
+
+Automation notices, Park requests and completions never get this check.
+
+The check skips sessions [stopped from Lab](#stopping-a-plan).
+`standard` and `update` mail is also left alone while the session has any card open, and a card that opens during the check stops the wake.
+An unparked session is skipped while it can't be woken, or when other mail is already waking it, because that turn collects the rest.
+`standard` and `update` mail that passes wakes the same session at most once in 15 minutes, and at most three sessions a minute overall.
+A letter held back by either limit wakes its session once the limit lifts.
+`urgent` and `important` mail to a parked session is never held back and doesn't count, nor do wakes that need no check.
+
+A failed check is retried after five minutes and doesn't hold up other letters.
+`mail/verdicts.ts` stores each verdict in the receipt database with its model, note and time taken, plus `woke`, the time it started a turn.
+`error` keeps the last failure even after a retry succeeds.
+To change the model, edit `model` in `mail/judge.ts`.
 
 ## Question
 
@@ -2269,7 +2294,7 @@ Explicit peer holds keep their requested wake condition, such as `blocked` or `d
 `sessions/wait.ts` schedules one native alarm at the requested time (at least one minute ahead) or in 30 minutes by default.
 The `Waiting` receipt and notice give the reason, recheck time and next step.
 New results, including a failed job or a peer's reply, clear the wait for reassessment and take priority over a simultaneous alarm.
-Without a matching alarm, a `standard` letter that passes the [mail check](#mail) and starts a turn can clear the wait on its own.
+Without a matching alarm, a `standard` or `update` letter that passes the [wake check](#wake-check) and starts a turn can clear the wait on its own.
 If the alarm arrives with that letter, the deadline still counts.
 The letter does not reset the count of consecutive alarms afterward.
 Storing mail does not clear a wait, nor does `standard` or `update` mail that joins a turn something else started. Automation notices, even with `work: true`, wait until it ends.

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { propose } from "../sessions/roles.ts";
 import { Consumer, type Host, register } from "./consumer.ts";
-import { decisions } from "./host.ts";
+import { connect, decisions } from "./host.ts";
 import { Receipts } from "./receipts.ts";
 
 const pm = "ses_pm";
@@ -16,7 +16,7 @@ const schema = `
     time_compacting INTEGER, time_suspended INTEGER, time_busy INTEGER, time_idle INTEGER,
     doorbell INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT);
-  CREATE TABLE session_part (session_id TEXT, message_id TEXT, type TEXT, data TEXT);
+  CREATE TABLE session_part (session_id TEXT, message_id TEXT, ordinal INTEGER, type TEXT, data TEXT);
   CREATE TABLE session_inbox (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, payload TEXT, delivery TEXT,
     wake_on_restart INTEGER, time_created INTEGER);
   CREATE TABLE event_sequence (aggregate_id TEXT, seq INTEGER);
@@ -68,6 +68,7 @@ function fixture(target: string, metadata: object, guard?: (file: string) => Hos
     box,
     wakes,
     consumer,
+    unregister,
     [Symbol.dispose]: () => {
       unregister();
       box.db.close();
@@ -143,4 +144,48 @@ test("a job notice left by a restart holds mail only while its own turn is due",
   world.db.run("UPDATE session_v2 SET doorbell = 0 WHERE id = ?", [pm]);
   await world.consumer.sweep();
   expect(world.wakes.map(({ sessionID, delivery }) => [sessionID, delivery])).toEqual([[pm, "steer"]]);
+});
+
+test("an ordinary letter wakes an idle, unparked session when the model says it's needed now", async () => {
+  using world = fixture(pm, {});
+  const { directory, box } = world;
+  world.unregister();
+  const woke = Promise.withResolvers<string>();
+  const context = {
+    location: { directory },
+    event: {
+      async *subscribe({ signal }: { signal: AbortSignal }) {
+        await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+        yield* [];
+      },
+    },
+    experimental: { generate: { text: async () => ({ text: '{"note":"","asks":"yes","news":"no"}' }) } },
+    permission: { list: async () => [] },
+    session: {
+      form: { list: async () => [] },
+      synthetic: async ({ sessionID }: { sessionID: string }) => woke.resolve(sessionID),
+    },
+  };
+  const runtime = connect(context as never, box, {
+    emit: async () => {},
+    fail: (_, error) => woke.reject(error),
+    guards: {
+      guard: () => "clear",
+      reserve: () => () => {},
+      authorize: () => false,
+      cold: () => false,
+      clearOfCards: () => true,
+      released: () => () => {},
+    },
+  });
+  try {
+    box.send(
+      { sessionID: sender, messageID: "msg_1", id: "1" },
+      { to: pm, kind: "info", subject: "Builds can run again", body: "The hold you were waiting on is over." },
+    );
+    box.received?.(pm);
+    expect(await woke.promise).toBe(pm);
+  } finally {
+    await runtime.close();
+  }
 });

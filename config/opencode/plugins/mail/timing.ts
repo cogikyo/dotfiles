@@ -3,14 +3,14 @@ import { expiry } from "../anthropic/held.ts";
 import { parked, type Park } from "../sessions/park.ts";
 import { active, claude, standsBy } from "../sessions/roles.ts";
 import type { Mail } from "./mail.ts";
-import { workWait } from "./verdicts.ts";
+import { phase, workWait } from "./verdicts.ts";
 
 const minute = 60_000;
 const lead = 5 * minute;
-// A cold Claude session rewrites its whole prompt to wake, so standard mail waits 12 hours for a turn it can join.
+// A cold Claude session rewrites its whole prompt to wake, so standard mail that isn't needed now waits 12 hours for a turn it can join.
 const patience = { claude: 12 * 60 * minute, other: 10 * minute };
 
-export type Rest = { park?: Park; held: boolean; expires: number; patience: number };
+export type Rest = { park?: Park; phase?: number; held: boolean; expires: number; patience: number };
 
 type Row = { title: string | null; metadata: string | null; provider: string | null };
 
@@ -20,10 +20,17 @@ export function rest(db: Database, id: string): Rest {
     .get(id);
   const metadata = JSON.parse(row?.metadata ?? "{}");
   if (!row || metadata.park !== undefined)
-    return { park: parked(metadata), held: !workWait(id, metadata), expires: 0, patience: Infinity };
+    return {
+      park: parked(metadata),
+      phase: row ? phase(db, id, metadata) : undefined,
+      held: !workWait(id, metadata),
+      expires: 0,
+      patience: Infinity,
+    };
   const cached = !!row.provider && claude.has(row.provider);
   const standing = standsBy(active({ id, title: row.title ?? undefined, metadata, time: {} }));
   return {
+    phase: phase(db, id, metadata),
     held: false,
     expires: (cached && expiry(db, id)) || 0,
     patience: standing ? patience[cached ? "claude" : "other"] : Infinity,

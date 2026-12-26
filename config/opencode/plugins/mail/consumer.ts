@@ -4,13 +4,13 @@ import { activity } from "../sessions/query.ts";
 import { serial } from "../sessions/writes.ts";
 import { halted } from "../sessions/hold.ts";
 import { control } from "./control.ts";
-import { levels } from "./mail.ts";
+import { levels, routine } from "./mail.ts";
 import { exact, located, type Outcome, type Receipt, type Receipts, type Recovery, urgent } from "./receipts.ts";
 import type { Load, Loaded, Refusal } from "./rpc.ts";
-import { place } from "./store.ts";
+import { locate, place } from "./store.ts";
 import { rest, type Rest, starts } from "./timing.ts";
 import { incarnation, message, type Message, waking } from "./transcript.ts";
-import { workWait, woken } from "./verdicts.ts";
+import { brakes, type Gate, spend, workWait, woken } from "./verdicts.ts";
 
 export type Location = { directory: string; workspaceID?: string | null };
 type Desk = {
@@ -24,7 +24,7 @@ type Guard = "clear" | "review" | "registering" | "open" | "settling" | "grant" 
 type Wake = Message & { sessionID: string; id: string; delivery: "queue" | "steer"; resume: true };
 export type Host = {
   cold(target: Target): Promise<boolean> | boolean | undefined;
-  clearOfCards(db: Database, id: string, scope?: "tree"): boolean;
+  clearOfCards(db: Database, id: string, scope?: "tree" | "open"): boolean;
   guard(target: Target, owned: boolean): Guard;
   authorize(input: Admission, db: Database, row: Receipt): boolean | undefined;
   reserve(input: Admission): (() => void) | undefined;
@@ -38,7 +38,7 @@ type Step = {
   first: boolean;
   messages: { text: string; description?: string; metadata?: Record<string, unknown> }[];
 };
-type Plan = { row: Receipt; original?: string };
+type Plan = { row: Receipt; original?: string; phase?: number };
 type Drain = { events: Set<string>; done: Promise<void>; recovery: Recovery };
 type Cold = { at: string; id: string };
 
@@ -233,7 +233,10 @@ function select(row: Receipt, { step, opening, held, judged, user, idle }: Stanc
   }
   if (row.status !== "pending") return;
   if (step) return row.route !== "completion" && (opening || urgent(row)) ? { row } : undefined;
-  if (exact(row) || (!user && (judged || starts(row.mail, idle)))) return { row };
+  if (exact(row)) return { row };
+  if (user) return;
+  if (!held && starts(row.mail, idle)) return { row };
+  if (judged) return { row, phase: idle.phase };
 }
 
 function claim(box: Receipts, plan: Plan, floor: number, wake?: string) {
@@ -284,7 +287,7 @@ function loadGuard(db: Database, host: Host, here: State, row: Receipt): Refusal
   if (waiting && row.route === "notice") return "mail_notice";
 }
 
-export class Consumer {
+export class Consumer implements Gate {
   private after = "";
   constructor(
     readonly box: Receipts,
@@ -361,6 +364,24 @@ export class Consumer {
     return loadGuard(db, host, here, row) ?? { row, here, desk };
   }
 
+  quiet(db: Database, sessionID: string, parked: boolean) {
+    const { box, host } = this;
+    if (!parked) {
+      const location = locate(db, sessionID);
+      const plans = location && this.plans(db, { sessionID, location }, owner(box, location));
+      if (plans?.guard !== "clear" || plans.here.user || plans.candidates.length) return false;
+    }
+    return host.clearOfCards(db, sessionID, "open");
+  }
+
+  async free(sessionID: string) {
+    const { box } = this;
+    const location = place(sessionID, box.host);
+    const desk = location && owner(box, location);
+    if (desk) return (await clear(desk, sessionID)) === "clear";
+    return !!location && !desks.has(key(box, location));
+  }
+
   step(event: Step, location: Location): Promise<void | { error: unknown }> {
     return serial(queue(this.box, event.sessionID), async () => {
       if (!this.box.ready(event.sessionID)) return;
@@ -422,6 +443,9 @@ export class Consumer {
     const { roots, hidden } = screen(db, new Set([sessionID, ...rows.map(({ mail }) => mail.from)]));
     if (!roots.has(sessionID)) return;
     const waiting = workWait(sessionID, metadata);
+    let open: boolean | undefined;
+    const allowed = ({ mail }: Receipt) =>
+      step || !routine(mail) || (open ??= !brakes(box)(sessionID, mail) && host.clearOfCards(db, sessionID, "open"));
     const held = idle.held && !(step && opening && here.human);
     box.reconcile(
       db,
@@ -431,7 +455,7 @@ export class Consumer {
     const candidates = rows.flatMap((row): Plan[] => {
       if (hidden.has(row.mail.from) || (waiting && row.route === "notice")) return [];
       if ((review || guard === "review") && !urgent(row)) return [];
-      const judged = woken(box, row.mail.id, idle.park);
+      const judged = woken(box, row.mail.id, idle.phase) && allowed(row);
       const plan = select(row, { step, opening, held, judged, user: here.user, idle });
       if (!plan) return [];
       if (exact(row) && (!plan.original || held || row.route === "request")) {
@@ -451,7 +475,7 @@ export class Consumer {
       if (row.status === "delivered") return repeated.has(row) || present.has((row.repeatID ?? row.hostID)!);
       return row.status !== "pending" && row.status !== "ambiguous";
     });
-    return { here, shown, candidates: candidates.toSorted((a, b) => priority(a) - priority(b)) };
+    return { here, guard, shown, candidates: candidates.toSorted((a, b) => priority(a) - priority(b)) };
   }
 
   private admit(db: Database, target: Target, row: Receipt) {
@@ -530,6 +554,7 @@ export class Consumer {
         if (!plans || !plan || (exact(plan.row) && host.authorize(input, db, plan.row) !== true)) return;
         box.reconcile(db, [plan.row]);
         if (plan.row.status !== "pending") return;
+        if (plan.phase !== undefined) spend(box, plan.row.mail.id, plan.phase);
         return claimWake(box, { row: plan.row, here: plans.here }, attempt, input);
       });
       if (!wake) return;

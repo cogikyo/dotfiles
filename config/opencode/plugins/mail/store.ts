@@ -223,8 +223,9 @@ export function ledger(sessionID: string, file: string): Ledger {
   return opened(file, (db) => history(sessionID, db, advance(db, sessionID, unscanned) ?? unscanned));
 }
 
-export const place = (id: string, file: string) =>
-  opened(file, (db) => db.query<Place, [string]>(placed).get(id) ?? undefined);
+export const locate = (db: Database, id: string) => db.query<Place, [string]>(placed).get(id) ?? undefined;
+
+export const place = (id: string, file: string) => opened(file, (db) => locate(db, id));
 
 const claim = `
   SELECT session.time_suspended IS NOT NULL AND NOT ${dismissed} AS held FROM session_v2 session WHERE session.id = ?1`;

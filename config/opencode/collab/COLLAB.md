@@ -376,6 +376,7 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
   - `urgent` interrupts someone's work, so it's rare.
   - If they must act and it can wait for them to finish, it's `important`.
   - `standard` is worth reading soon. `update` is for things nobody has to act on.
+    A small model wakes an idle receiver for either one if it needs the letter now.
 - Batch routine progress into one handoff.
   - Send required notices, replies, blockers, and anything that unblocks a peer promptly.
 - **Act on routine mail as written**, and send a scout for a `Look into:` line.

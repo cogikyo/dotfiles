@@ -226,7 +226,7 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
     judging = true;
     void track(
       "judge",
-      assess(box, judge, signal, reconsider).finally(() => {
+      assess(box, judge, consumer, { signal, wake: reconsider }).finally(() => {
         judging = false;
       }),
     );
