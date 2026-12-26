@@ -10,14 +10,43 @@ import (
 
 const minSize int64 = 32 << 30
 
+type partition struct {
+	Name      string
+	Size      int64
+	FSType    string
+	Label     string
+	PartLabel string
+}
+
 type disk struct {
-	Path   string
-	Model  string
-	Serial string
-	WWN    string
-	Tran   string
-	Size   int64
-	Sector int
+	Path    string
+	Model   string
+	Serial  string
+	WWN     string
+	Tran    string
+	Size    int64
+	Sector  int
+	FSType  string
+	Label   string
+	Parts   []partition
+	Holders []string
+}
+
+func (d disk) inUse() string {
+	if len(d.Holders) == 0 {
+		return ""
+	}
+	return "in use by " + strings.Join(d.Holders, ", ") + "; close or deactivate it first"
+}
+
+func (d disk) sameIdentity(o disk) bool {
+	return d.Path == o.Path &&
+		d.Model == o.Model &&
+		d.Serial == o.Serial &&
+		d.WWN == o.WWN &&
+		d.Tran == o.Tran &&
+		d.Size == o.Size &&
+		d.Sector == o.Sector
 }
 
 func (d disk) part(n int) string {
@@ -57,6 +86,8 @@ type blockdev struct {
 	UUID        string     `json:"uuid"`
 	PartUUID    string     `json:"partuuid"`
 	Label       string     `json:"label"`
+	FSType      string     `json:"fstype"`
+	PartLabel   string     `json:"partlabel"`
 	Mountpoints []string   `json:"mountpoints"`
 	Children    []blockdev `json:"children"`
 }
@@ -88,6 +119,26 @@ func (b blockdev) mounts() []string {
 		}
 		return true
 	})
+	return out
+}
+
+func (b blockdev) holders() []string {
+	var out []string
+	for _, c := range b.Children {
+		c.walk(func(dev blockdev) bool {
+			if dev.Type != "part" {
+				name := dev.Path
+				if name == "" {
+					name = dev.Name
+				}
+				if dev.Type != "" {
+					name += " (" + dev.Type + ")"
+				}
+				out = append(out, name)
+			}
+			return true
+		})
+	}
 	return out
 }
 
@@ -151,14 +202,30 @@ func scan(lsblk []byte, boot string) (survey, error) {
 		if b.Path == "" {
 			return survey{}, fmt.Errorf("lsblk: device %q has no path", b.Name)
 		}
+		parts := make([]partition, 0, len(b.Children))
+		for _, c := range b.Children {
+			if c.Type == "part" {
+				parts = append(parts, partition{
+					Name:      c.Name,
+					Size:      c.Size,
+					FSType:    strings.TrimSpace(c.FSType),
+					Label:     strings.TrimSpace(c.Label),
+					PartLabel: strings.TrimSpace(c.PartLabel),
+				})
+			}
+		}
 		d := disk{
-			Path:   b.Path,
-			Model:  strings.TrimSpace(b.Model),
-			Serial: strings.TrimSpace(b.Serial),
-			WWN:    b.WWN,
-			Tran:   b.Tran,
-			Size:   b.Size,
-			Sector: b.Sector,
+			Path:    b.Path,
+			Model:   strings.TrimSpace(b.Model),
+			Serial:  strings.TrimSpace(b.Serial),
+			WWN:     b.WWN,
+			Tran:    b.Tran,
+			Size:    b.Size,
+			Sector:  b.Sector,
+			FSType:  strings.TrimSpace(b.FSType),
+			Label:   strings.TrimSpace(b.Label),
+			Parts:   parts,
+			Holders: b.holders(),
 		}
 		if reason := b.refusal(medium); reason != "" {
 			s.Refused = append(s.Refused, refusal{d, reason, b.Type != "disk" && b.Path != medium})
@@ -172,7 +239,11 @@ func scan(lsblk []byte, boot string) (survey, error) {
 func (s survey) pick(path string) (disk, error) {
 	if path != "" {
 		if i := slices.IndexFunc(s.Candidates, func(d disk) bool { return d.Path == path }); i >= 0 {
-			return s.Candidates[i], nil
+			d := s.Candidates[i]
+			if reason := d.inUse(); reason != "" {
+				return disk{}, fmt.Errorf("refusing %s: %s", d.Path, reason)
+			}
+			return d, nil
 		}
 		if i := slices.IndexFunc(s.Refused, func(r refusal) bool { return r.Disk.Path == path }); i >= 0 {
 			return disk{}, fmt.Errorf("refusing %s: %s", path, s.Refused[i].Reason)
@@ -183,17 +254,23 @@ func (s survey) pick(path string) (disk, error) {
 		return disk{}, errors.New("no installable disk")
 	}
 	nvme := slices.DeleteFunc(slices.Clone(s.Candidates), func(d disk) bool { return d.Tran != "nvme" })
+	var picked disk
 	switch {
 	case len(s.Candidates) == 1:
-		return s.Candidates[0], nil
+		picked = s.Candidates[0]
 	case len(nvme) == 1:
-		return nvme[0], nil
+		picked = nvme[0]
+	default:
+		paths := make([]string, len(s.Candidates))
+		for i, d := range s.Candidates {
+			paths[i] = d.Path
+		}
+		return disk{}, fmt.Errorf("more than one installable disk: %s", strings.Join(paths, ", "))
 	}
-	paths := make([]string, len(s.Candidates))
-	for i, d := range s.Candidates {
-		paths[i] = d.Path
+	if reason := picked.inUse(); reason != "" {
+		return disk{}, fmt.Errorf("refusing %s: %s", picked.Path, reason)
 	}
-	return disk{}, fmt.Errorf("more than one installable disk: %s", strings.Join(paths, ", "))
+	return picked, nil
 }
 
 func (d disk) recheck(lsblk []byte, boot string) error {
@@ -205,8 +282,11 @@ func (d disk) recheck(lsblk []byte, boot string) error {
 	if err != nil {
 		return err
 	}
-	if now != d {
+	if !now.sameIdentity(d) {
 		return fmt.Errorf("disk %s changed: was %s, now %s", d.Path, d, now)
+	}
+	if now.FSType != d.FSType || now.Label != d.Label || !slices.Equal(now.Parts, d.Parts) {
+		return fmt.Errorf("partitions or labels on %s changed after confirmation; run dctl install again", d.Path)
 	}
 	return nil
 }

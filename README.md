@@ -185,7 +185,7 @@ The installer creates the encrypted system and desktop from bundled packages.
 2. Review the detected hardware and confirm the preset or choose a Wi-Fi policy and 0, 1, or 2 YubiKeys (default 2).
    Wi-Fi defaults off on desktops and on when a battery is detected; the Framework preset forces it off.
 3. Enter the hostname, login password for `cullyn`, timezone, and disk passphrase.
-4. Check the selected disk before confirming **Erase `<disk>` and install?**.
+4. Check the selected disk and its partitions, then type its device path to confirm the erase.
 5. At the completed summary, remove the USB and reboot.
 
 ### 5. First login

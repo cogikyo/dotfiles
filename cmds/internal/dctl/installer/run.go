@@ -18,6 +18,8 @@ import (
 	"dotfiles/cmds/internal/dctl/execx"
 	"dotfiles/cmds/internal/dctl/iso"
 	"dotfiles/cmds/internal/ui"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -193,7 +195,7 @@ func choose(u *ui.UI, found survey, test *iso.Answers) (disk, error) {
 		if i < 0 {
 			return disk{}, fmt.Errorf("DCTLTEST: no installable disk has serial %q", test.Serial)
 		}
-		return found.Candidates[i], nil
+		return found.pick(found.Candidates[i].Path)
 	}
 	for _, r := range found.Refused {
 		if !r.Quiet {
@@ -202,6 +204,10 @@ func choose(u *ui.UI, found survey, test *iso.Answers) (disk, error) {
 	}
 	for _, c := range found.Candidates {
 		facts := slices.DeleteFunc([]string{c.Model, gb(c.Size), c.Tran}, func(f string) bool { return f == "" })
+		if reason := c.inUse(); reason != "" {
+			u.Info("in-use %s: %s (%s)", c.Path, strings.Join(facts, ", "), reason)
+			continue
+		}
 		u.Info("installable %s: %s", c.Path, strings.Join(facts, ", "))
 	}
 	d, err := found.pick("")
@@ -213,6 +219,39 @@ func choose(u *ui.UI, found survey, test *iso.Answers) (disk, error) {
 
 func gb(size int64) string { return fmt.Sprintf("%.0f GB", float64(size)/1e9) }
 
+func humanSize(size int64) string {
+	switch {
+	case size >= 1<<40:
+		return fmt.Sprintf("%.1f TiB", float64(size)/(1<<40))
+	case size >= 1<<30:
+		return fmt.Sprintf("%.1f GiB", float64(size)/(1<<30))
+	case size >= 10<<20:
+		return fmt.Sprintf("%.0f MiB", float64(size)/(1<<20))
+	case size >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(size)/(1<<20))
+	case size >= 1<<10:
+		return fmt.Sprintf("%.0f KiB", float64(size)/(1<<10))
+	default:
+		return fmt.Sprintf("%d B", size)
+	}
+}
+
+func describeFS(fstype, label, partlabel string) string {
+	var parts []string
+	if fstype != "" {
+		parts = append(parts, fstype)
+	} else {
+		parts = append(parts, "unrecognized fs")
+	}
+	if label != "" {
+		parts = append(parts, fmt.Sprintf("label %q", label))
+	}
+	if partlabel != "" {
+		parts = append(parts, fmt.Sprintf("name %q", partlabel))
+	}
+	return strings.Join(parts, ", ")
+}
+
 func (s *session) consent(d disk) error {
 	if s.u.Yes() {
 		return errors.New("--yes cannot consent to erasing a disk; run dctl install without it")
@@ -223,12 +262,35 @@ func (s *session) consent(d disk) error {
 			s.u.KV(kv[0], kv[1])
 		}
 	}
-	ok, err := s.u.Confirm(fmt.Sprintf("Erase %s and install?", d.Path))
+	switch {
+	case len(d.Parts) > 0:
+		s.u.KV("partitions", len(d.Parts))
+		width := 0
+		for _, p := range d.Parts {
+			width = max(width, len(p.Name))
+		}
+		for _, p := range d.Parts {
+			s.u.Detail("  %-*s  %9s  %s", width, p.Name, humanSize(p.Size), describeFS(p.FSType, p.Label, p.PartLabel))
+		}
+	case d.FSType != "" || d.Label != "":
+		s.u.KV("partitions", "none")
+		s.u.KV("filesystem", describeFS(d.FSType, d.Label, ""))
+	default:
+		s.u.KV("contents", "no partitions or filesystem recognized; data may still be present")
+	}
+	if err := unix.IoctlSetInt(int(os.Stdin.Fd()), unix.TCFLSH, unix.TCIFLUSH); err != nil {
+		return fmt.Errorf("flush keyboard input before confirmation: %w; nothing was written", err)
+	}
+	typed, err := s.u.Text("Type "+d.Path+" to erase it", "")
 	if err != nil {
+		if errors.Is(err, ui.ErrCanceled) {
+			s.u.Info("canceled; nothing was written")
+			return fmt.Errorf("%w; nothing was written", err)
+		}
 		return err
 	}
-	if !ok {
-		return errors.New("declined; nothing was written")
+	if typed != d.Path {
+		return errors.New("confirmation did not match; nothing was written")
 	}
 	return nil
 }

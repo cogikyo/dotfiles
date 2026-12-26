@@ -81,6 +81,6 @@ func (s *session) lsblk(ctx context.Context) (boot string, out []byte, err error
 	if boot == "" {
 		return "", nil, errors.New("boot medium not identified: no archisosearchuuid= in /proc/cmdline")
 	}
-	out, err = s.sh.output(ctx, "lsblk", "-J", "-b", "-o", "NAME,PATH,TYPE,SIZE,RO,RM,TRAN,MODEL,SERIAL,WWN,LOG-SEC,UUID,PARTUUID,LABEL,MOUNTPOINTS")
+	out, err = s.sh.output(ctx, "lsblk", "-J", "-b", "-o", "NAME,PATH,TYPE,SIZE,RO,RM,TRAN,MODEL,SERIAL,WWN,LOG-SEC,UUID,PARTUUID,LABEL,FSTYPE,PARTLABEL,MOUNTPOINTS")
 	return boot, out, err
 }

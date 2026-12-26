@@ -62,11 +62,13 @@ The installer chooses the only eligible disk, or the only eligible NVMe disk.
 An ambiguous selection stops before writing.
 
 - Eligible disks must be unmounted, writable, non-removable, and not USB-connected.
+- Installation stops if the chosen disk is in use by an open LUKS, RAID, or LVM volume; it never moves on to another disk.
 - Minimum size: 32 GiB; identity: serial or WWN; sector size: 512 or 4096 bytes.
 - The boot medium must be identified and excluded.
 - Occupied `/mnt` or open `/dev/mapper/root` stops installation.
-- Consent shows disk identity and asks **Erase `<disk>` and install?**, default **No**.
-  - `--yes` is refused; identity and eligibility are rechecked after consent.
+- Consent shows disk identity and partitions (size, filesystem, label, and partition name), or notes that no partitions or filesystem were recognized (data may still be present), and requires typing the exact device path.
+  - `--yes` is refused; a wrong, empty, or canceled answer writes nothing and says so.
+  - Identity, partitions, and eligibility are rechecked after consent.
 
 ### Installed files and layout
 
