@@ -2,7 +2,9 @@ package packages
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,16 +20,18 @@ const (
 )
 
 type Bridge struct {
-	recipe string
-	dir    string
-	run    execx.Runner
+	recipe  string
+	dir     string
+	pending string
+	run     execx.Runner
 }
 
 func NewBridge(root paths.Root, run execx.Runner) Bridge {
 	return Bridge{
-		recipe: root.Packages("cursor-sdk-bridge"),
-		dir:    filepath.Join(root.Home, ".local", "share", "cursor-sdk-bridge"),
-		run:    run,
+		recipe:  root.Packages("cursor-sdk-bridge"),
+		dir:     filepath.Join(root.Home, ".local", "share", "cursor-sdk-bridge"),
+		pending: filepath.Join(root.Home, ".local", "state", "dctl", "cursor-bridge.pending"),
+		run:     run,
 	}
 }
 
@@ -58,25 +62,38 @@ func (b Bridge) Fix(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	changed := b.source(ctx, pin) != nil
-	if changed {
-		if err := b.checkout(ctx, pin); err != nil {
+	checkout := b.source(ctx, pin) != nil
+	if checkout || b.deps(ctx) != nil {
+		if err := os.MkdirAll(filepath.Dir(b.pending), 0o755); err != nil {
 			return err
 		}
-	}
-	if changed || b.deps(ctx) != nil {
+		if err := os.WriteFile(b.pending, []byte("install"), 0o600); err != nil {
+			return err
+		}
+		if checkout {
+			if err := b.checkout(ctx, pin); err != nil {
+				return err
+			}
+		}
 		if err := b.run.Run(ctx, b.dir, "npm", "ci", "--omit=dev", "--ignore-scripts", "--replace-registry-host=always", "--no-audit", "--no-fund"); err != nil {
 			return err
 		}
-		changed = true
-	}
-	if !changed && b.active(ctx) == nil {
+		if err := os.WriteFile(b.pending, []byte("restart"), 0o600); err != nil {
+			return err
+		}
+	} else if b.active(ctx) == nil {
 		return nil
 	}
 	if err := b.run.Run(ctx, "", "systemctl", "--user", "reset-failed", bridgeUnit); err != nil {
 		return err
 	}
-	return b.run.Run(ctx, "", "systemctl", "--user", "restart", bridgeUnit)
+	if err := b.run.Run(ctx, "", "systemctl", "--user", "restart", bridgeUnit); err != nil {
+		return err
+	}
+	if err := os.Remove(b.pending); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func (b Bridge) pin() (string, error) {
@@ -141,6 +158,11 @@ func patchID(ctx context.Context, diff string) (string, error) {
 }
 
 func (b Bridge) deps(ctx context.Context) error {
+	if pending, err := os.ReadFile(b.pending); err == nil && string(pending) != "restart" {
+		return fmt.Errorf("%s dependency install unfinished", bridgeUnit)
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	if _, err := b.run.Output(ctx, b.dir, "npm", "ls", "--all", "--omit=dev"); err != nil {
 		return fmt.Errorf("%s dependencies differ from package-lock.json: %w", b.dir, err)
 	}
@@ -148,6 +170,11 @@ func (b Bridge) deps(ctx context.Context) error {
 }
 
 func (b Bridge) active(ctx context.Context) error {
+	if _, err := os.Stat(b.pending); err == nil {
+		return fmt.Errorf("%s needs a restart", bridgeUnit)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	state, err := b.run.Output(ctx, "", "systemctl", "--user", "is-active", bridgeUnit)
 	if err != nil {
 		return fmt.Errorf("%s is %s", bridgeUnit, state)

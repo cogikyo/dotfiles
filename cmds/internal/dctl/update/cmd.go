@@ -39,6 +39,9 @@ func cmd(ctx context.Context, u *ui.UI, root paths.Root, run execx.Runner, all, 
 		return err
 	}
 	err = commands(ctx, u, root, run, all, dirty, pick(binaries.Names, only))
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if errors.Is(err, ui.ErrCanceled) {
 		return err
 	}
@@ -112,39 +115,48 @@ func commands(ctx context.Context, u *ui.UI, root paths.Root, run execx.Runner, 
 		return err
 	}
 	var errs []error
-	changed := 0
+	changed := false
 	for _, name := range names {
 		fresh, dst := filepath.Join(tmp, name), filepath.Join(bin, name)
-		if same(fresh, dst) {
-			if name == "ewwd" {
-				restarted, err := reconfigure(ctx, u, root, run)
-				if restarted {
-					changed++
-				}
+		replace := !same(fresh, dst)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if replace {
+			changed = true
+			if name == "hyprd" {
+				// The daemon owns state preservation and lock checks around its binary swap.
+				errs = append(errs, rebuild(ctx, u, run))
+				continue
+			}
+			if err := os.Rename(fresh, dst); err != nil {
 				errs = append(errs, err)
+				continue
 			}
+			u.OK("replaced %s", dst)
+		}
+		if !slices.Contains(services, name) {
 			continue
 		}
-		changed++
-		if name == "hyprd" {
-			// The daemon owns state preservation and lock checks around its binary swap.
-			errs = append(errs, rebuild(ctx, u, run))
-			continue
-		}
-		if err := os.Rename(fresh, dst); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		u.OK("replaced %s", dst)
-		if slices.Contains(services, name) {
-			_, err := run.Output(ctx, "", "systemctl", "--user", "restart", name+".service")
-			errs = append(errs, err)
-			if name == "ewwd" && err == nil {
-				errs = append(errs, awaitEwwd(ctx, u, run, "restarted ewwd"))
+		note := "restarted " + name
+		if !replace {
+			reason, err := stale(ctx, root, run, dst)
+			if err != nil || reason == "" {
+				errs = append(errs, err)
+				continue
 			}
+			changed = true
+			note += ": " + reason
+		}
+		if _, err := run.Output(ctx, "", "systemctl", "--user", "restart", name+".service"); err != nil {
+			errs = append(errs, err)
+		} else if name == "ewwd" {
+			errs = append(errs, awaitEwwd(ctx, u, run, note))
+		} else if !replace {
+			u.OK("%s", note)
 		}
 	}
-	if changed == 0 {
+	if !changed {
 		u.OK("dotfiles commands unchanged")
 	}
 	return errors.Join(errs...)
@@ -159,10 +171,11 @@ func same(a, b string) bool {
 	return err == nil && bytes.Equal(x, y)
 }
 
-func reconfigure(ctx context.Context, u *ui.UI, root paths.Root, run execx.Runner) (bool, error) {
-	out, err := run.Output(ctx, "", "systemctl", "--user", "show", "ewwd.service", "--timestamp=us+utc", "-p", "ActiveState", "-p", "ActiveEnterTimestamp")
+func stale(ctx context.Context, root paths.Root, run execx.Runner, dst string) (string, error) {
+	name := filepath.Base(dst)
+	out, err := run.Output(ctx, "", "systemctl", "--user", "show", name+".service", "--timestamp=us+utc", "-p", "ActiveState", "-p", "ActiveEnterTimestamp", "-p", "MainPID")
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	props := map[string]string{}
 	for l := range strings.Lines(out) {
@@ -170,11 +183,27 @@ func reconfigure(ctx context.Context, u *ui.UI, root paths.Root, run execx.Runne
 		props[k] = v
 	}
 	if props["ActiveState"] != "active" {
-		return false, nil
+		return "", nil
+	}
+	if pid := props["MainPID"]; pid != "0" {
+		running, err := os.Stat("/proc/" + pid + "/exe")
+		if err != nil {
+			return "", err
+		}
+		installed, err := os.Stat(dst)
+		if err != nil {
+			return "", err
+		}
+		if !os.SameFile(running, installed) {
+			return "binary changed on disk", nil
+		}
+	}
+	if name != "ewwd" {
+		return "", nil
 	}
 	start, err := time.Parse("Mon 2006-01-02 15:04:05.000000 MST", props["ActiveEnterTimestamp"])
 	if err != nil {
-		return false, fmt.Errorf("ewwd start time: %w", err)
+		return "", fmt.Errorf("ewwd start time: %w", err)
 	}
 	var stale []string
 	// ewwd reads both files at startup from ~/dotfiles, ignoring DOTFILES.
@@ -184,19 +213,16 @@ func reconfigure(ctx context.Context, u *ui.UI, root paths.Root, run execx.Runne
 			continue
 		}
 		if err != nil {
-			return false, err
+			return "", err
 		}
 		if info.ModTime().After(start) {
 			stale = append(stale, filepath.Base(rel))
 		}
 	}
 	if len(stale) == 0 {
-		return false, nil
+		return "", nil
 	}
-	if _, err := run.Output(ctx, "", "systemctl", "--user", "restart", "ewwd.service"); err != nil {
-		return true, err
-	}
-	return true, awaitEwwd(ctx, u, run, "restarted ewwd: "+strings.Join(stale, ", ")+" changed")
+	return strings.Join(stale, ", ") + " changed", nil
 }
 
 func awaitEwwd(ctx context.Context, u *ui.UI, run execx.Runner, done string) error {
@@ -205,6 +231,9 @@ func awaitEwwd(ctx context.Context, u *ui.UI, run execx.Runner, done string) err
 		_, err := run.Output(ctx, "", "ewwd", "status")
 		if err == nil {
 			break
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("ewwd not ready after restart: %w", err)

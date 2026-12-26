@@ -47,8 +47,11 @@ func (f *fake) Output(_ context.Context, _ string, name string, args ...string) 
 	switch line {
 	case "git status --porcelain --untracked-files=all -- cmds":
 		return f.dirty, nil
-	case "systemctl --user show ewwd.service --timestamp=us+utc -p ActiveState -p ActiveEnterTimestamp":
-		return f.unit, nil
+	case "systemctl --user show ewwd.service --timestamp=us+utc -p ActiveState -p ActiveEnterTimestamp -p MainPID":
+		return f.unit + "\nMainPID=0", nil
+	case "systemctl --user show newtab.service --timestamp=us+utc -p ActiveState -p ActiveEnterTimestamp -p MainPID",
+		"systemctl --user show keys.service --timestamp=us+utc -p ActiveState -p ActiveEnterTimestamp -p MainPID":
+		return "ActiveState=inactive\nMainPID=0", nil
 	case "hyprd rebuild":
 		if strings.HasPrefix(f.rebuild, "error:") {
 			return f.rebuild, errors.New("exit status 1")
