@@ -68,8 +68,9 @@ const rows = `
       WHEN 'publish' THEN EXISTS (
         SELECT 1 FROM json_each(m.data, '$.metadata.decisions') WHERE value = 'changes')
     END)
-    OR (m.type = 'compaction' AND json_extract(m.data, '$.status') = 'completed'))
-  ORDER BY m.seq`;
+    OR (m.type = 'compaction' AND json_extract(m.data, '$.status') = 'completed'))`;
+
+const latest = "SELECT max(seq) FROM session_message WHERE session_id = ?1 AND type = 'assistant'";
 
 /** A card's notice also tells the session what to do next, and that's out of date once it has compacted. */
 function ruling(source: string | null, text: string) {
@@ -99,6 +100,11 @@ function decodeEntry(row: Row): Entry {
   return { ...base, kind: "assistant", finish: row.finish ?? undefined, parts };
 }
 
-export function history(sessionID: string, file: string): readonly Entry[] {
-  return opened(file, (db) => db.query<Row, [string]>(rows).all(sessionID)).map(decodeEntry);
-}
+const select = (sessionID: string, file: string, query: string): readonly Entry[] =>
+  opened(file, (db) => db.query<Row, [string]>(`${query} ORDER BY m.seq`).all(sessionID)).map(decodeEntry);
+
+export const history = (sessionID: string, file: string) => select(sessionID, file, rows);
+
+/** The latest assistant message and everything after it, small enough to read on the server's thread. */
+export const readTail = (sessionID: string, file: string) =>
+  select(sessionID, file, `${rows} AND m.seq >= (${latest})`);

@@ -2,7 +2,7 @@ import type { Plugin } from "@opencode/plugin";
 import type { RpcCallContext } from "@opencode/plugin/promise/rpc";
 import { Schema } from "effect";
 import { isDeepStrictEqual } from "node:util";
-import { history, type Entry } from "../compact/history.ts";
+import { readTail, type Entry } from "../compact/history.ts";
 import { notes } from "../compact/live.ts";
 import { open as outstanding } from "../mail/mail.ts";
 import { ledger, opened, place } from "../mail/store.ts";
@@ -101,7 +101,7 @@ function reply(entries: readonly Entry[], at: number) {
 async function carry(store: string, session: Session, at: number) {
   const { busy = 0, idle = 0 } = session.time;
   if (session.outcome !== "succeeded" || Math.max(busy, idle) >= at) return;
-  const last = reply(history(session.id, store), at);
+  const last = reply(readTail(session.id, store), at);
   if (!last) return;
   const standing = await notes(session.id);
   if (standing.state === "unreadable") return;
