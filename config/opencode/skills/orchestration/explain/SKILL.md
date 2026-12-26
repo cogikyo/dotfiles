@@ -30,7 +30,8 @@ Everything on it still has to teach him something he needs.
 ## Hand it to Astra
 
 Astra designs and writes the page, because it explains best in few words and a page can show what chat can't.
-Launch one `build/general` lane on `openai/gpt-6.3-astra#xhigh` with `fallback: []`, and tell him in one line that a page is on its way.
+Launch one `build/general` lane on `openai/gpt-6.3-astra#xhigh` with `fallback: []`.
+The page takes a while, so end that turn with the gist in two or three plain sentences and say the page is on its way.
 Give the lane what only this session knows, and leave the design to it:
 
 - His exact words about being lost, what he was looking at, and what he first asked for.
@@ -66,7 +67,8 @@ The lane renders both sizes, looks at them, fixes what's off and returns the fil
 4. End the turn with one line saying the page is ready. Don't repeat the page in chat.
 
 Lab drops the page after a day.
-If he says it won't open, or uses Explain on a card that already has a page, fix what has changed, send it again and put the new link on a new card.
+If he says it won't open, or uses Explain on a card that already has a page, close that card if it's still open.
+Then fix what has changed, send the page again and put the new link on a new card.
 
 ## After
 
@@ -74,5 +76,6 @@ If he says it won't open, or uses Explain on a card that already has a page, fix
   - It approves nothing new.
 - **Still lost** means the explanation failed, so change it instead of adding to it.
   - Send the same lane the part he's stuck on, to show again from a different concrete case and cut what got in the way.
-- **A question back** gets a short answer in chat, unless it shows the page misled him. Then fix the page and send it again.
+- **A question back** gets a short answer in chat, unless it shows the page misled him.
+  - Then close the card first, because its pause also stops the lane, fix the page and send it on a new card.
 - **If writing it showed the work had drifted** from what he asked, open the page with that and what you'd do about it.
