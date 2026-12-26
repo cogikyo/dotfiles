@@ -23,7 +23,7 @@ async function offered(effect: Action, index: number, signal: AbortSignal): Prom
     return { item: { id, kind: "post", target, body, ask: true }, effect, ...sent };
   }
   const { type: kind, target, body } = effect;
-  if (kind === "deploy") return { item: { id, kind, target, body, ask: false }, effect };
+  if (kind === "deploy" || kind === "buy") return { item: { id, kind, target, body, ask: kind === "buy" }, effect };
   const { push: named } = pushBrief(target, body)!;
   const push = await prepare(named, signal);
   const ask = named.force || (await sensitive(push.dir, push.endpoint));

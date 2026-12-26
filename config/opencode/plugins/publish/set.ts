@@ -111,7 +111,7 @@ export const shipping = (root: string, callID?: string) =>
 
 const decode = Schema.decodeUnknownOption(Ship, { onExcessProperty: "error" });
 const local = ({ effect }: Row) => candidate({ effects: [effect] });
-const handed = (row: Row) => row.item.kind === "deploy" && !local(row);
+const handed = (row: Row) => row.item.kind === "buy" || (row.item.kind === "deploy" && !local(row));
 const settled = ({ ended, notices }: Ship) => !!ended && notices.every(({ delivered }) => delivered);
 export const approved = ({ rows }: Ship) => rows.some(({ state }) => state !== "held");
 export const kinds = ({ rows, request }: Ship): Decision["kind"][] =>
@@ -183,6 +183,15 @@ function body(ship: Ship, next?: Row) {
     `${row.item.id}. ${label(row)}: ${said(row)}${row.note ? `. ${row.note}` : ""}`,
     `   Target: ${JSON.stringify(row.item.target)}`,
   ]);
+  if (next?.item.kind === "buy")
+    return [
+      by,
+      ...lines,
+      `Cullyn approved exactly this purchase: ${JSON.stringify(next.item.body)}`,
+      "Check the seller and final total right before paying. If the seller differs or the total exceeds the card's price, don't pay. Report failed, then offer a new card.",
+      "Pay once. If the result is unclear, report unknown, don't try again, and check with the seller before offering another card.",
+      `Call publish({ report: { item: "${next.item.id}", outcome, note } }) alone. Use done, failed or unknown. Put the order number or receipt in the note, never a card number.`,
+    ].join("\n");
   const last = next
     ? [
         `Run ${next.item.id} now, exactly as approved and once: ${JSON.stringify(next.item.body)}`,
@@ -462,7 +471,7 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
   ): Ship => ({
     ...base,
     ...decisions?.flatMap((item) => (item.kind === "changes" ? { request: item.request } : []))[0],
-    ...((base.form ?? base.said) && { retire: true }),
+    ...((base.form ?? base.said) && rows[0].item.kind !== "buy" && { retire: true }),
     owner: self(),
     at: Date.now(),
     notices: [],

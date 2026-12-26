@@ -41,7 +41,7 @@ const description = [
   'Run a script directly, `sudo ./fix.sh` and not `sudo sh fix.sh`, so root runs exactly the file he approved. Its `$0` is then `/proc/self/fd/3`, so find its folder with `dirname "$(readlink -f "$0")"`.',
   "The result says which command stopped it, its exit code and the last output from before he typed anything.",
   "Guard checks these commands as it does in the shell. When it refuses, do what the refusal suggests. Some refusals also offer `insist`, for when nothing else works.",
-  "Get any approval the user or repository requires first. Don't use it to push, deploy or post; those go through `publish`.",
+  "Get any approval the user or repository requires first. Don't use it to push, deploy, post or buy; those go through `publish`.",
   "Only top-level sessions can call it. A child returns the commands to its parent as a blocker.",
 ].join(" ");
 

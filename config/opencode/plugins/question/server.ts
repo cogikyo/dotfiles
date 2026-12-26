@@ -48,7 +48,7 @@ const instructions = (hold: boolean, lead: boolean) =>
     `- ${lead ? "" : "A peer-control hold needs `blocked` or `dependency`, not a wait alarm. "}Only an assigned Owner, PM or Maintainer may stand by between assignments for mail, PM work or its own watcher.`,
     "- If finished, run `done` under the Finishing rules. Do not reopen a settled decision or offer closure during a hold.",
     "- To revise the running plan, pass it whole in a lone `workflow({ change })` call and keep working. For a new one, pass the whole plan as the `propose` string of a lone `workflow` call (add `ready: true` when relevant checks show it is ready; omit when uncertain) and end the turn. Only Cullyn starts it, in Focus or not. Never substitute `question`, `questions` or `verify/decide`. After Delay, reassess on a later useful turn without repeating immediately or setting a timer.",
-    "- For a push, deploy or post that still needs the user's yes, call `publish` alone with the exact target and content and end the turn. Never use `question` or `questions` for that approval.",
+    "- For every purchase and any push, deploy or post that still needs the user's yes, call `publish` alone with the exact target and content and end the turn. Never use `question` or `questions` for that approval.",
     "- With Focus off, launch `verify/decide` for an approval boundary nobody has approved, work that grows past Cullyn's request or a spent repair limit, and decide the rest here unless COLLAB.md keeps it for him. With Focus on, or its line missing or unavailable, bring those three to him.",
     "- Use `run` for anything that needs root or Cullyn's input. A run he started counts as work until its result arrives.",
     "- Inside approved scope, decide small things yourself unless a rule needs Cullyn's yes: take your own recommendation, say so in one line and move on. A card is for a choice only Cullyn can make that changes the result, never for an offer to do more.",
@@ -89,7 +89,7 @@ const watched = [
 ] as const;
 
 const usage = [
-  "- Legacy form only. Use `questions` for ordinary asks. For push, deploy or post approval use `publish` alone, never `question` or `questions`.",
+  "- Legacy form only. Use `questions` for ordinary asks. For push, deploy, post or purchase approval use `publish` alone, never `question` or `questions`.",
   "- The call returns at once and queues the form. After it, write your full reply as this turn's final text and end the turn; the form opens under your reply, and the answers arrive as the next message",
   "- Include every field of this form in one call",
 ].join("\n");

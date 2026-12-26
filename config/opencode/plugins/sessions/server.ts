@@ -384,7 +384,7 @@ export default Plugin.define({
       if (sessionID === caller) return;
       if (shipping(sessionID))
         throw new Error(
-          `${tool}: ${sessionID} is still running a set of pushes, deploys or posts Cullyn approved. Nothing changed. Try again once the set ends.`,
+          `${tool}: ${sessionID} is still running a Publish set Cullyn approved. Nothing changed. Try again once the set ends.`,
         );
       if (deciding(store, sessionID) || (await carded(ctx, sessionID)))
         throw new Error(

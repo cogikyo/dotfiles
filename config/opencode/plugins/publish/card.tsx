@@ -5,7 +5,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untra
 import { chatEditor, restore } from "../question/quote.ts";
 import { Action, bold, ink, Rail, secondary } from "../question/sidebar.tsx";
 import { digest, type Item, offered, send, yes } from "./item.ts";
-import { cardOnly, deployBrief, headers, pushBrief } from "./offer.ts";
+import { buyBrief, cardOnly, deployBrief, headers, pushBrief } from "./offer.ts";
 import { Exact } from "./exact.tsx";
 import { api, type Shipped, type Stage } from "./rpc.ts";
 
@@ -23,6 +23,17 @@ const list = (heading: string, items: readonly string[]) =>
 
 function brief({ kind, target, body }: Item) {
   if (kind === "post") return { title: target, text: body, details: "" };
+  if (kind === "buy") {
+    const parsed = buyBrief(body);
+    if (typeof parsed === "string") return { title: target, text: body, details: "" };
+    const { name, lead, price, renews, pays, details } = parsed;
+    const renewal = renews === "No" ? "Doesn't renew" : `Renews ${renews}`;
+    return {
+      title: `${name} · ${price}`,
+      text: `${target} · ${renewal} · ${pays}\n\n${lead}`,
+      details,
+    };
+  }
   const parsed = kind === "push" ? pushBrief(target, body) : deployBrief(target, body);
   if (!parsed) return { title: target, text: body, details: "" };
   const { name, lead, steps, risks, details, refs } = parsed;

@@ -208,6 +208,7 @@ function seat(owner: Lane, words: readonly string[]) {
 }
 
 function detail(draft: Draft, body: string, line: number, fail: Fail) {
+  if (/^buy:/i.test(body)) return fail("A plan can't approve a purchase. Offer it alone as a `buy` with `publish`.");
   if (body.startsWith("- ") || body === "-") {
     const text = body.slice(1).trim();
     if (text) draft.details.push({ kind: "item", n: items(draft).length + 1, text });

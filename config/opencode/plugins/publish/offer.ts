@@ -4,7 +4,7 @@ import { Schema } from "effect";
 import { caps, digest, most, picked, yes, type Bound, type Item, type Type } from "./item.ts";
 import { misshapen, Post } from "./post.ts";
 
-export const headers = { push: "Push", deploy: "Deploy", post: "Post" } satisfies Record<Type, string>;
+export const headers = { push: "Push", deploy: "Deploy", post: "Post", buy: "Buy" } satisfies Record<Type, string>;
 
 const bytes = (text: string) => Buffer.byteLength(text);
 const filled = (text: string) => text.trim() !== "" && text.isWellFormed();
@@ -27,7 +27,17 @@ const pushLine = "<repo path> <remote> <branch> <full commit>[ force]";
 const shapes = {
   deploy: shape("<Ship, Rocket or Package>", "<exact revision, then optional background>"),
   push: shape("Ship", `${pushLine}\n<optional background>`),
+  buy: `Buy: <what, 1–40 characters>
+<one or two plain sentences, one line, at most 144 characters>
+
+Price: <maximum total including tax and shipping, e.g. $11.17>
+Renews: <No, or a price and how often, e.g. $20.00 every 3 months, at most 40 characters>
+Pays: <account or card on file, at most 60 characters>
+
+Details:
+<exact page, cart or command, then optional background>`,
 };
+export const buying = `For every purchase at any price, offer one effect alone: { type: "buy", target, body }. Only the user's tap on that card approves it, never chat or a plan. Lab stores the whole card, so never put a card number, key or street address anywhere on it. Use the seller as target and this exact body:\n${shapes.buy}`;
 const forceRisk = (branch: string, remote: string) =>
   `Force push: replaces ${branch} on ${remote} and can drop commits there`;
 const versions = "If only docs, skills or site versions land first, the same change goes on top of them";
@@ -163,8 +173,48 @@ export function pushBrief(target: string, body: string): PushBrief | undefined {
   return typeof parsed === "string" ? undefined : { target, refs: "", ...parsed };
 }
 
+const money = /^[A-Z]{0,3}\p{Sc}(?:\d+|\d{1,3}(?:,\d{3})+)\.\d{2}$/u;
+const cardNumber = /(?:\d[ .-]?){12}/u;
+
+function buyLine(line: string, prefix: string, limit = Infinity) {
+  if (!line?.startsWith(prefix)) return;
+  const text = line.slice(prefix.length);
+  if (text && text.trim() === text && !/[\t\p{Zl}\p{Zp}]/u.test(text) && Array.from(text).length <= limit) return text;
+}
+
+function validRenewal(text: string) {
+  if (text === "No") return true;
+  const match = /^(\S+) (a|every)(?: ([1-9]\d*))? (?:minute|hour|day|week|fortnight|month|quarter|year)(s?)$/u.exec(
+    text,
+  );
+  if (!match) return false;
+  const [, amount, frequency, count, plural] = match;
+  if (count && frequency !== "every") return false;
+  return money.test(amount) && plural === (Number(count) > 1 ? "s" : "");
+}
+
+export function buyBrief(body: string) {
+  const [title, context, blank, cost, renewal, payment, gap, header, ...details] = body.split("\n");
+  const what = buyLine(title, "Buy: ", 40);
+  if (!what) return 'Start with "Buy: " and the item name in 1–40 characters.';
+  const lead = buyLine(context, "", 144);
+  if (!lead || blank !== "")
+    return "Give one or two sentences on one line of at most 144 characters under the item, then a blank line.";
+  const price = buyLine(cost, "Price: ");
+  if (!price || !money.test(price)) return 'Give "Price:" as the full total with a currency symbol and two decimals.';
+  const renews = buyLine(renewal, "Renews: ", 40);
+  if (!renews || !validRenewal(renews))
+    return 'Give "Renews:" as "No", "$11.17 a year" or "$20.00 every 3 months" in at most 40 characters.';
+  const pays = buyLine(payment, "Pays: ", 60);
+  if (!pays || cardNumber.test(pays))
+    return 'Give "Pays:" as the account or card on file in 1–60 characters, without a card number.';
+  if (gap !== "" || header !== "Details:" || !details[0]?.trim())
+    return 'After one blank line, put "Details:" on its own line with the exact page, cart or command directly below.';
+  return { name: what, lead, price, renews, pays, details: details.join("\n") };
+}
+
 export function cardOnly({ kind, target, body }: Pick<Item, "kind" | "target" | "body">) {
-  if (kind === "post") return "post";
+  if (kind === "post" || kind === "buy") return kind;
   return kind === "push" && pushBrief(target, body)?.push.force !== false ? "force push" : undefined;
 }
 
@@ -185,7 +235,7 @@ function revision(body: string) {
 const local = (effect: Effect) => effect.type === "deploy" && effect.target.trim() === destination;
 
 const Target = Schema.String.annotate({
-  description: "One line naming the environment, destination, branch or ref.",
+  description: "One line naming the seller, environment, destination, branch or ref.",
 }).check(
   Schema.makeFilter(
     (text: string) =>
@@ -202,7 +252,7 @@ const Body = Schema.String.annotate({ description: "Exactly what the user approv
   ),
 );
 
-const Action = Schema.Struct({ type: Schema.Literals(["push", "deploy"]), target: Target, body: Body }).check(
+const Action = Schema.Struct({ type: Schema.Literals(["push", "deploy", "buy"]), target: Target, body: Body }).check(
   Schema.makeFilter(
     (effect) => !local(effect) || (effect.target === destination && !!revision(effect.body)) || instructions,
   ),
@@ -217,18 +267,25 @@ export const Input = Schema.Struct({
     .check(
       Schema.isMinLength(1),
       Schema.isMaxLength(most),
+      Schema.makeFilter(
+        (effects) =>
+          effects.length === 1 ||
+          !effects.some(({ type }) => type === "buy") ||
+          "Offer one buy per card, with no other effects.",
+      ),
       Schema.makeFilter((effects) => effects.filter(local).length <= 1 || instructions),
     ),
 });
 export type Input = typeof Input.Type;
 
 export const Report = Schema.Struct({
-  item: Schema.String.check(Schema.isPattern(/^i[1-8]$/)).annotate({ description: "The deploy's ID in the set." }),
+  item: Schema.String.check(Schema.isPattern(/^i[1-8]$/)).annotate({ description: "The deploy or buy ID in the set." }),
   outcome: Schema.Literals(["done", "failed", "unknown"]),
   note: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)).annotate({
-    description: "One line of evidence, such as the revision now serving.",
+    description:
+      "One line of evidence, such as the revision now serving or the order number. Never include a card number.",
   }),
-}).annotate({ description: "Result of the approved deploy you were told to run. Pass it alone, without effects." });
+}).annotate({ description: "Result of the approved deploy or buy. Pass it alone, without effects." });
 export type Report = typeof Report.Type;
 
 const problems = (effects: readonly Effect[]) =>
@@ -238,7 +295,14 @@ const problems = (effects: readonly Effect[]) =>
       return issue ? [{ path: ["effects", index], issue }] : [];
     }
     const { type, target, body } = effect;
-    const problem = type === "push" ? pushSections(body) : sections("deploy", split(target, body).text);
+    if (type === "buy" && /[\p{Zl}\p{Zp}]/u.test(target))
+      return [{ path: ["effects", index, "target"], issue: "Give the seller on one line." }];
+    const problem =
+      type === "buy"
+        ? buyBrief(body)
+        : type === "push"
+          ? pushSections(body)
+          : sections("deploy", split(target, body).text);
     return typeof problem === "string"
       ? [{ path: ["effects", index, "body"], issue: `${problem} A ${type} body has this shape:\n${shapes[type]}` }]
       : [];
@@ -271,6 +335,10 @@ export function candidate({ effects }: Input) {
 
 export function name({ kind, target, body }: Pick<Item, "kind" | "target" | "body">) {
   if (kind === "post") return target;
+  if (kind === "buy") {
+    const brief = buyBrief(body);
+    return typeof brief === "string" ? target : brief.name;
+  }
   const brief = kind === "push" ? pushBrief(target, body) : deployBrief(target, body);
   return brief?.name ?? target;
 }

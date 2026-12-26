@@ -5,11 +5,12 @@ import { goable, Item, most, oversized } from "../publish/item.ts";
 import { destination } from "../publish/offer.ts";
 import { misshapen, Post, prepare } from "../publish/post.ts";
 import { sensitive } from "../publish/sensitive.ts";
-import { ancestors, conditional, parse, shipped, topic, type Line, type Step } from "./parse.ts";
+import { ancestors, conditional, parse, shipped, ships, topic, type Line, type Step } from "./parse.ts";
 import { checks, ready, wording, type Flow } from "./state.ts";
 
 const Entry = Schema.Struct({
   ...Item.fields,
+  kind: Schema.Literals(ships),
   step: Schema.Int,
   at: Schema.Int,
   before: Schema.String,

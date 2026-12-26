@@ -115,5 +115,22 @@
       ]
     },
     "digest": "6372cb0cb28f44549e8a116201e9c331509265f841f958c0ea21ff74436e48ea"
+  },
+  {
+    "name": "one buy",
+    "offer": {
+      "form": "frm_05",
+      "root": "ses_05",
+      "items": [
+        {
+          "id": "i1",
+          "kind": "buy",
+          "target": "Cloudflare Registrar",
+          "body": "Buy: geometryofemotion.com\nOne year of the domain, with your details kept out of public lookups. No refunds.\n\nPrice: $11.17\nRenews: $11.17 a year\nPays: card on file at Cloudflare\n\nDetails:\ncf registrar registrations create geometryofemotion.com",
+          "ask": true
+        }
+      ]
+    },
+    "digest": "e4dd5b4430edfe63c76fca5d1e4b9b2ee47a211a3445b7addc625cab8a3ab822"
   }
 ]

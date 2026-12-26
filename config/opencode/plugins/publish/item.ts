@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { isDeepStrictEqual } from "node:util";
 
-export const kinds = ["push", "deploy", "post"] as const;
+export const kinds = ["push", "deploy", "post", "buy"] as const;
 export type Type = (typeof kinds)[number];
 export const most = 8;
 
@@ -20,6 +20,7 @@ export const Items = Schema.Array(Item).check(
   Schema.isMinLength(1),
   Schema.isMaxLength(most),
   Schema.makeFilter((items) => items.every(({ id }, index) => id === `i${index + 1}`) || "items are numbered in order"),
+  Schema.makeFilter((items) => items.every(({ kind, ask }) => kind !== "buy" || (ask && items.length === 1))),
 );
 
 export type Bound = { readonly form: string; readonly root: string; readonly items: readonly Item[] };
@@ -72,10 +73,11 @@ const isItems = Schema.is(Items);
 
 export function offered(form: { readonly metadata?: Readonly<Record<string, unknown>> } | undefined) {
   const { kind, offer, items } = form?.metadata ?? {};
-  return (kind === "publish" || kind === "workflow") && offer === 2 && isItems(items) ? items : undefined;
+  if (offer !== 2 || !isItems(items)) return;
+  if (kind === "publish" || (kind === "workflow" && items[0].kind !== "buy")) return items;
 }
 
-export const goable = ({ body }: Pick<Item, "body">) => body.trim() !== "";
+export const goable = ({ kind, body }: Item) => kind !== "buy" && body.trim() !== "";
 
 export const send = (text: string) => /^just send it[.!]?$/iu.test(text.trim());
 

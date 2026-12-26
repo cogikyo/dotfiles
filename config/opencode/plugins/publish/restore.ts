@@ -11,7 +11,7 @@ import { stopped } from "../sessions/hold.ts";
 import { unchanged } from "./check.ts";
 import { dropped, lasting, latest, mourned, registration, strayed } from "./history.ts";
 import { drift } from "./landing.ts";
-import { candidate } from "./offer.ts";
+import { candidate, cardOnly } from "./offer.ts";
 import {
   admission,
   answering,
@@ -229,6 +229,7 @@ const direct = Effect.fn("publish.direct")(function* (run: Run, { sessionID, cal
   if (!session || (yield* recorded(run, sessionID, callID))) return;
   const saved = yield* run.saves.lost(sessionID);
   if (saved?.callID !== callID) return "that card was already answered, replaced or reloading";
+  if (saved.rows.some(({ item }) => cardOnly(item))) return "this offer needs its own card";
   if (yield* run.ships.busy(sessionID)) return "another approved set is still running";
   const entry = revive(run, session, saved);
   const end = (why: string) => run.saves.remove(sessionID).pipe(Effect.as(why));

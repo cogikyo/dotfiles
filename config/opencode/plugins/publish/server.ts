@@ -9,7 +9,7 @@ import { api as workflow } from "../workflow/rpc.ts";
 import { check } from "./check.ts";
 import { dropped } from "./history.ts";
 import { interrupted, ledger } from "./ledger.ts";
-import { Call, guidance, type Input, instructions, name } from "./offer.ts";
+import { buying, Call, guidance, type Input, instructions, name } from "./offer.ts";
 import {
   current,
   type Entry,
@@ -34,14 +34,15 @@ export { awaiting } from "./history.ts";
 const exact = Schema.decodeUnknownOption(Call, { onExcessProperty: "error" });
 
 const description = [
-  "Ask the user to approve what leaves this machine or reaches production: pushes that need their yes, deploys, and every issue, PR, comment, review or release posted in their name.",
+  "Ask the user to approve purchases, pushes that need their yes, deploys, and every issue, PR, comment, review or release posted in their name.",
   "Pass everything that ships together as one set of 1–8 effects in the order they run. The user approves the whole set at once, holds back any item, or asks for changes.",
   "Publish runs approved pushes, local landings and posts itself, one at a time, each only after the last is confirmed, and stops the set at the first failure or doubt.",
-  "It hands you an approved deploy to run once; report it with `report` before anything after it starts.",
+  "It hands you an approved deploy or buy to run once; report it with `report` before anything after it starts.",
   "Call it alone and end the turn, unless the result says the running plan already approved the set. An approval covers exactly these effects once; any change needs a new call.",
   "A post is the exact text the user will read before approving, so draft it in full. Never post any other way.",
   instructions,
   guidance,
+  `\n${buying}`,
 ].join(" ");
 
 const QUEUED =
@@ -156,7 +157,7 @@ const goes = Effect.fn("publish.goes")(function* (
   sessionID: string,
   { local, rows }: Pick<Entry, "local" | "rows">,
 ) {
-  if (rows.some(({ push }) => push?.old)) return;
+  if (rows.some(({ item, push }) => item.kind === "buy" || push?.old)) return;
   if (local && !(yield* based(local))) return;
   const { goes } = yield* run.ctx
     .rpc(workflow)
@@ -188,7 +189,7 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
     });
   if (yield* run.ships.busy(sessionID))
     return yield* new Tool.Error({
-      message: "The last approved set is still running. Report its deploy, or wait for its result.",
+      message: "The last approved set is still running. Report its deploy or buy, or wait for its result.",
     });
   const { local, rows } = yield* check(input, session.location.workspaceID);
   const allowed = yield* goes(run, sessionID, { local, rows });
@@ -227,7 +228,7 @@ const execute = (run: Run) =>
     if (back) return yield* withdraw(run, context);
     const { sessionID } = context;
     if (!(yield* run.ships.report(sessionID, report!)))
-      return yield* new Tool.Error({ message: `No approved deploy ${report!.item} is waiting for a report.` });
+      return yield* new Tool.Error({ message: `No approved deploy or buy ${report!.item} is waiting for a report.` });
     yield* run.ships.drive(sessionID).pipe(Effect.forkIn(run.scope));
     return { content: "Reported. The rest of the set and its result will follow." };
   });
