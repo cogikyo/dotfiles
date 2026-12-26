@@ -881,6 +881,14 @@ const close = (run: Run) =>
     for (const entry of run.owned) yield* finish(run, entry);
   }).pipe(Effect.uninterruptible);
 
+const openingKey = (sessionID: string) => `opened/${sessionID}`;
+const isOpening = Schema.is(Schema.Struct({ formID: Form.ID, at: Schema.Int }));
+
+async function openedAt(run: Run, { sessionID, formID }: Review) {
+  const card = await run.promise(run.ctx.storage.get(openingKey(sessionID)));
+  if (isOpening(card) && card.formID === formID) return card.at;
+}
+
 async function open(run: Run, entry: Entry) {
   const { sessionID } = entry.context;
   const current = snapshot(run.file, entry);
@@ -907,7 +915,11 @@ async function open(run: Run, entry: Entry) {
   entry.open = true;
   const info = native(entry);
   const created = await run.promise(run.api.create(structuredClone(info)));
-  return isDeepStrictEqual(info, created) && !!snapshot(run.file, entry);
+  if (!isDeepStrictEqual(info, created)) return false;
+  const createdAt = Date.now();
+  if ((await openedAt(run, draft)) === undefined)
+    await run.promise(run.ctx.storage.set(openingKey(sessionID), { formID: info.id, at: createdAt }));
+  return !!snapshot(run.file, entry);
 }
 
 function verifiedReply(entry: Entry, state: Form.State | undefined, signal: Extract<Signal, { kind: "reply" }>) {
@@ -1049,13 +1061,14 @@ async function agree(run: Run, sessionID: Session.ID, busy: number, { yes, ship 
     throw new Error(
       `Not started. No offered plan is left to start, because none was offered here or you took it back. ${FRESH}`,
     );
+  const shown = await openedAt(run, row);
   const vouch = async () => {
     const session = await run.promise(run.ctx.session.get({ sessionID }));
     if (run.closed || running(run, session, sessionID) !== busy || !sameLocation(run.ctx, row))
       throw new Error("Not started. This session moved, closed, stopped running or went on hold after that offer.");
     const spent = spentBy(run.file, row, session);
     if (spent) throw new Error(`Not started. ${spent}`);
-    return heard(run.file, row, yes);
+    return heard(run.file, row, yes, shown);
   };
   const words = await vouch();
   if (plan.base !== (before?.rev ?? 0))

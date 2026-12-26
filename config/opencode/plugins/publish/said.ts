@@ -1,11 +1,13 @@
 import type { Session } from "@opencode/schema/session";
 import { Effect } from "effect";
 import { HttpServerRespondable, HttpServerResponse } from "effect/http";
+import { isDeepStrictEqual } from "node:util";
 import { humanUser, stopped } from "../sessions/hold.ts";
 import { bound } from "./answer.ts";
 import { digest, type Prompt, send, sends, yes } from "./item.ts";
 import { cardOnly } from "./offer.ts";
 import { type Entry, offers, type Run } from "./pending.ts";
+import type { Saved } from "./saved.ts";
 
 type Said = {
   readonly sessionID: Session.ID;
@@ -22,28 +24,49 @@ class Refused extends Error {
 }
 const refuse = (why: string) => Effect.die(new Refused(`Nothing was approved. ${why}`));
 
+function invalid({ prompt, delivery, metadata = {} }: Said, { startedAt }: Entry | Saved) {
+  if (delivery !== "steer") return "A queued message can't approve anything, so send it now instead.";
+  if (prompt.files?.length || prompt.agents?.length || prompt.skills?.length)
+    return "Send only those words, with nothing attached.";
+  const seen = metadata.seen_at;
+  if (seen !== undefined && (typeof seen !== "number" || !Number.isSafeInteger(seen) || seen <= startedAt))
+    return "Your phone's view was too old for this offer. Check the latest card.";
+}
+
+function* checkCard(run: Run, { sessionID, metadata = {} }: Said, offer: Entry | Saved) {
+  const { post, seen_at: seen } = metadata;
+  if (post === undefined) return;
+  if (seen === undefined) return yield* refuse("That post is no longer open.");
+  const form = "context" in offer ? offer.form?.id : yield* run.saves.form(sessionID, offer);
+  const items = offer.rows.map(({ item }) => item);
+  if (!form || !isDeepStrictEqual(post, { form, digest: digest({ form, root: sessionID, items }) }))
+    return yield* refuse("That card doesn't match the latest offer. Check the latest card.");
+}
+
 export const heard = Effect.fn("publish.heard")(function* (run: Run, said: Said) {
-  const { sessionID, messageID, prompt, delivery, metadata = {} } = said;
+  const { sessionID, messageID, prompt, metadata = {} } = said;
   const { origin, ...others } = metadata;
+  const { seen_at: seen, post } = metadata;
   const entry: Entry | undefined = offers.get(sessionID);
-  if (!entry && metadata.post !== undefined) return yield* refuse("That post is no longer open.");
+  if (!entry && post !== undefined && seen === undefined) return yield* refuse("That post is no longer open.");
   if (!send(prompt.text) || (entry && entry.owner !== run.owned)) return;
-  const saved = entry ? undefined : yield* run.saves.lost(sessionID);
-  const callID = entry?.context.id ?? saved?.callID;
-  if (!callID) return;
+  const offer = entry ?? (yield* run.saves.lost(sessionID));
+  if (!offer) return post === undefined ? undefined : yield* refuse("That offer is no longer available.");
   if (!humanUser(messageID, origin === "lab" ? others : metadata))
     return entry ? yield* refuse("Only Cullyn can approve an open card.") : undefined;
-  if (delivery !== "steer") return yield* refuse("A queued message can't approve anything, so send it now instead.");
-  if (prompt.files?.length || prompt.agents?.length || prompt.skills?.length)
-    return yield* refuse("Send only those words, with nothing attached.");
-  const held = entry?.rows.find(({ item }) => cardOnly(item))?.item;
-  if (!entry || (!held && metadata.post === undefined)) return void run.typed.set(messageID, { sessionID, callID });
+  const why = invalid(said, offer);
+  if (why) return yield* refuse(why);
+  const held = offer.rows.find(({ item }) => cardOnly(item))?.item;
+  if (!held) {
+    yield* checkCard(run, said, offer);
+    const callID = "context" in offer ? offer.context.id : offer.callID;
+    return void run.typed.set(messageID, { sessionID, callID });
+  }
+  if (!entry) return yield* refuse("That offer needs its card.");
   const { form, confirmed } = entry;
-  if (!form || !confirmed || !sends(bound(entry, form.id), prompt, metadata.post))
+  if (!form || !confirmed || !sends(bound(entry, form.id), prompt, post))
     return yield* refuse(
-      held
-        ? `${held.id} is a ${cardOnly(held)}, so it needs its card. If you can't see the card, ask for it again.`
-        : "That post is no longer open.",
+      `${held.id} is a ${cardOnly(held)}, so it needs its card. If you can't see the card, ask for it again.`,
     );
   const stop = stopped(yield* run.ctx.session.get({ sessionID }).pipe(Effect.orDie));
   if (stop && stop.at > entry.startedAt) return yield* refuse("You hit Stop after it was offered, so use its card.");

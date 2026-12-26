@@ -8,6 +8,10 @@ import { scan } from "./scan.ts";
 import { Row } from "./set.ts";
 
 const prefix = "offer2/";
+const card = (sessionID: string) => `card/${sessionID}`;
+const recorded = Schema.is(
+  Schema.Struct({ messageID: Schema.String, callID: Schema.String, formID: Schema.NonEmptyString }),
+);
 const namespace = `plugin:${Buffer.from("publish", "utf16le").swap16().toString("hex")}:`;
 export const grace = 2 * 60 * 1000;
 export const lasts = 60 * 60 * 1000;
@@ -52,7 +56,7 @@ export function holding(file: string, sessionID: string) {
 
 export function saves({ storage }: Pick<Plugin.Context, "storage">) {
   const write = (entry: Entry, until?: number) =>
-    Effect.suspend(() => {
+    Effect.gen(function* () {
       const { context, busy, startedAt, input, rows } = entry;
       const row: Saved = {
         messageID: context.messageID,
@@ -64,7 +68,13 @@ export function saves({ storage }: Pick<Plugin.Context, "storage">) {
         owner: self(),
         ...(until && { until }),
       };
-      return storage.set(prefix + context.sessionID, structuredClone(row));
+      if (until && entry.form)
+        yield* storage.set(card(context.sessionID), {
+          messageID: context.messageID,
+          callID: context.id,
+          formID: entry.form.id,
+        });
+      yield* storage.set(prefix + context.sessionID, structuredClone(row));
     }).pipe(Effect.tap(() => Effect.sync(() => orphans.delete(entry.context.sessionID))));
 
   const read = (sessionID: string) =>
@@ -81,9 +91,21 @@ export function saves({ storage }: Pick<Plugin.Context, "storage">) {
       Effect.map((saved) => (saved && saved !== "unreadable" && (saved.until ?? 0) > Date.now() ? saved : undefined)),
     );
 
-  const remove = (sessionID: string) => storage.remove(prefix + sessionID);
+  const form = (sessionID: string, saved: Saved) =>
+    storage
+      .get(card(sessionID))
+      .pipe(
+        Effect.map((value) =>
+          recorded(value) && value.messageID === saved.messageID && value.callID === saved.callID
+            ? value.formID
+            : undefined,
+        ),
+      );
+
+  const remove = (sessionID: string) =>
+    storage.remove(prefix + sessionID).pipe(Effect.andThen(storage.remove(card(sessionID))));
 
   const list = () =>
     scan(storage, prefix).pipe(Effect.map((entries) => entries.map(({ key }) => key.slice(prefix.length))));
-  return { write, read, lost, remove, list };
+  return { write, read, lost, form, remove, list };
 }

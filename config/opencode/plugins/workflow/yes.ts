@@ -32,9 +32,10 @@ const waiting = `
   LIMIT 1`;
 
 const newest = `
-  SELECT id, type, CASE WHEN json_type(data, '$.metadata.post') IS NULL THEN coalesce(data ->> '$.text', '') END AS text
+  SELECT id, type, data -> '$.metadata.seen_at' AS seen,
+    CASE WHEN json_type(data, '$.metadata.post') IS NULL THEN coalesce(data ->> '$.text', '') END AS text
   FROM session_message
-  WHERE session_id = ?1 AND seq > ?2 AND substr(id, 5, 12) > substr(?3, 5, 12)
+  WHERE session_id = ?1 AND seq > ?2
     AND (${typed} OR (type = 'synthetic' AND data ->> '$.metadata.source' = 'workflow'
       AND data ->> '$.metadata.state' = 'revise' AND data ->> '$.metadata.formID' = ?3))
   ORDER BY seq DESC LIMIT 1`;
@@ -46,9 +47,15 @@ function quoted(words: string, text: string) {
   return new RegExp(`(?<!${letter})${RegExp.escape(flat(words))}(?!${letter})`, "iu").exec(flat(text))?.[0];
 }
 
-type Last = { readonly id: string; readonly type: string; readonly text: string | null };
+type Last = { readonly id: string; readonly type: string; readonly text: string | null; readonly seen: string | null };
 
-export function heard(file: string, { sessionID, sequence, formID }: Review, words: string): Words {
+function checkOpening(at: number | undefined, seen: unknown) {
+  if (at === undefined) throw new Error(`Not started. I can't confirm this plan's card ever opened. ${FRESH}`);
+  if (typeof seen !== "number" || !Number.isSafeInteger(seen) || seen <= at)
+    throw new Error(`Not started. The phone's view was too old for this plan. ${FRESH}`);
+}
+
+export function heard(file: string, { sessionID, sequence, formID }: Review, words: string, at?: number): Words {
   const { unread, last } = opened(file, (db) => ({
     unread: db.query(waiting).get(sessionID),
     last: db.query<Last, [string, number, string]>(newest).get(sessionID, sequence, formID),
@@ -57,8 +64,9 @@ export function heard(file: string, { sessionID, sequence, formID }: Review, wor
     throw new Error(
       "Not started. Something newer from the user is waiting. Read it before you take anything as a yes.",
     );
-  if (!last)
+  if (!last || (last.seen === null && last.id.slice(4, 16) <= formID.slice(4, 16)))
     throw new Error("Not started. The user has typed nothing since you offered this plan, so wait for their answer.");
+  if (last.seen !== null) checkOpening(at, JSON.parse(last.seen));
   const text = last.type === "user" ? last.text : written(last.text ?? "");
   if (text === null || text === undefined)
     throw new Error(
