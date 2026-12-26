@@ -1,6 +1,5 @@
 import type { Plugin } from "@opencode/plugin";
 import { Model } from "@opencode/schema/model";
-import type { Database } from "bun:sqlite";
 import { Schema } from "effect";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -11,7 +10,7 @@ import type { Ref } from "../lanes/pick.ts";
 import { located, opened } from "../mail/store.ts";
 import { known, load, place, stalled } from "./locations.ts";
 import { pool } from "./picks.ts";
-import { conceal, flagged, type Link } from "./query.ts";
+import { ancestors, ancestry, conceal, flagged, type Link } from "./query.ts";
 import { claude, eligible, provider } from "./roles.ts";
 import { tag } from "./tags.ts";
 
@@ -177,17 +176,6 @@ export async function identify(ctx: Plugin.Context, sessionID: string) {
   const session = await ctx.session.get({ sessionID });
   if (!current() || !open(session) || session.agent !== undefined || known(session.location)) return;
   await load(ctx, session.location);
-}
-
-const ancestry = `
-  WITH RECURSIVE ancestors(id, parent, fork, title) AS (
-    SELECT id, parent_id, fork_session_id, title FROM session_v2 WHERE id IN (SELECT value FROM json_each(?1))
-    UNION SELECT s.id, s.parent_id, s.fork_session_id, s.title FROM session_v2 s
-      JOIN ancestors a ON s.id IN (a.parent, a.fork)
-  )`;
-
-export function ancestors(db: Database, ids: readonly string[]) {
-  return db.query<Link, [string]>(`${ancestry} SELECT * FROM ancestors`).all(JSON.stringify(ids));
 }
 
 export function hiddenRoot(store: string, id: string) {

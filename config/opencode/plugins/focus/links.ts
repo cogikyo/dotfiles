@@ -1,6 +1,5 @@
 import { opened } from "../mail/store.ts";
-import { ancestors } from "../sessions/choices.ts";
-import { below as descendants, flagged } from "../sessions/query.ts";
+import { ancestors, below as descendants, flagged } from "../sessions/query.ts";
 import { tag } from "../sessions/tags.ts";
 
 export type Link = {

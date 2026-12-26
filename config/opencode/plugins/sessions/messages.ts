@@ -1,20 +1,12 @@
 import { SessionLegacy } from "@opencode/schema/session-legacy";
 import { Schema } from "effect";
 import { opened } from "../mail/store.ts";
-import { conceal, type Link } from "./query.ts";
+import { ancestors, conceal } from "./query.ts";
 import { Cursor, type Page, type Read } from "./rpc.ts";
 
 // Runs on the host's main thread, so a page of parts stays small; its cursor continues from there.
 const partRows = 25;
 const encode = Schema.encodeSync(Cursor);
-
-const kin = `
-  WITH RECURSIVE kin(id, parent, fork, title) AS (
-    SELECT id, parent_id, fork_session_id, title FROM session_v2 WHERE id = ?1
-    UNION
-    SELECT s.id, s.parent_id, s.fork_session_id, s.title FROM kin JOIN session_v2 s ON s.id IN (kin.parent, kin.fork)
-  )
-  SELECT * FROM kin`;
 
 const page = (data: string) => `
   SELECT id, type, seq, ${data} AS data,
@@ -64,7 +56,7 @@ export const read = (file: string, input: Read): Page | "missing" | "refusals" =
   opened(file, (db) =>
     db.transaction(() => {
       const { sessionID, cursor, limit } = input;
-      const family = db.query<Link, [string]>(kin).all(sessionID);
+      const family = ancestors(db, [sessionID]);
       if (!family.length) return "missing";
       const ids = new Set(family.map(({ id }) => id));
       for (const { parent, fork } of family)

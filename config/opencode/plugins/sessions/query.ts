@@ -357,6 +357,17 @@ export function list(values: Iterable<string>) {
 
 export type Link = { id: string; parent: string | null; fork: string | null; title: string | null };
 
+export const ancestry = `
+  WITH RECURSIVE ancestors(id, parent, fork, title) AS (
+    SELECT id, parent_id, fork_session_id, title FROM session_v2 WHERE id IN (SELECT value FROM json_each(?1))
+    UNION SELECT s.id, s.parent_id, s.fork_session_id, s.title FROM session_v2 s
+      JOIN ancestors a ON s.id IN (a.parent, a.fork)
+  )`;
+
+export function ancestors(db: Database, ids: readonly string[]) {
+  return db.query<Link, [string]>(`${ancestry} SELECT * FROM ancestors`).all(JSON.stringify(ids));
+}
+
 export const flagged = (link: Link) => !!tag(link.title ?? undefined)?.flags.includes("refusals");
 
 export function below(links: readonly Pick<Link, "id" | "parent" | "fork">[], roots: Iterable<string>) {
