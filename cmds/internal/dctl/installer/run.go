@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -35,19 +36,20 @@ var (
 )
 
 type session struct {
-	u           *ui.UI
-	sh          shell
-	root        string
-	exe         string
-	bundle      string
-	testMounted bool
-	lock        *os.File
-	log         *os.File
-	opened      bool
-	mounted     bool
-	ask         func(context.Context) (iso.Answers, error)
-	confirm     func(disk) error
-	times       []iso.Phase
+	u               *ui.UI
+	sh              shell
+	root            string
+	exe             string
+	bundle          string
+	testMounted     bool
+	lock            *os.File
+	log             *os.File
+	opened          bool
+	mounted         bool
+	bootEntryFailed bool
+	ask             func(context.Context) (iso.Answers, error)
+	confirm         func(disk) error
+	times           []iso.Phase
 }
 
 type step struct {
@@ -158,6 +160,11 @@ func (s *session) main(ctx context.Context) (err error) {
 	}
 	s.u.Begin("summary", "")
 	s.u.OK("installed %s on %s in %s", p.Hostname, p.Disk.Path, time.Since(start).Round(time.Second))
+	if s.bootEntryFailed {
+		s.u.Warn("UEFI boot entry was not registered (firmware boot list may be full)")
+		s.u.Detail("the drive will start through the EFI/BOOT/BOOTX64.EFI fallback; select the drive in your firmware boot menu if needed")
+		s.u.Detail("after booting, remove old entries with `efibootmgr` and `sudo efibootmgr -b <num> -B`, then run `sudo limine-install` before Secure Boot setup")
+	}
 	s.u.Info("remove the USB stick")
 	s.u.Info("reboot")
 	s.u.Info("unlock with the disk passphrase; the boot TOTP shows `not set up yet` until dctl setup seals it")
@@ -329,7 +336,7 @@ func (s *session) install(ctx context.Context, p plan, a iso.Answers, pkgs []str
 		{"dotfiles", "", s.logged("git checkout from the ISO bundle", func(ctx context.Context) error { return s.dotfiles(ctx) })},
 		{"setup", "", func(ctx context.Context) error { return s.setup(ctx) }},
 		{"snapshots", "", s.logged("snapper root config", cmds(p.snapshots()))},
-		{"bootloader", "Limine on the EFI partition", s.logged("limine-install", cmds([]cmd{run(chroot("limine-install")...)}))},
+		{"bootloader", "Limine on the EFI partition", func(ctx context.Context) error { return s.bootloader(ctx) }},
 		{"kernel", "unified kernel image and boot entries", s.logged("limine-update", cmds([]cmd{run(chroot("limine-update")...)}))},
 		{"verify", "", func(ctx context.Context) error { return s.validate(ctx, p) }},
 	}
@@ -345,11 +352,49 @@ func (s *session) install(ctx context.Context, p plan, a iso.Answers, pkgs []str
 			s.u.End(ui.Err, "")
 			return fmt.Errorf("%s: %w", st.name, err)
 		}
+		if st.name == "bootloader" && s.bootEntryFailed {
+			s.u.End(ui.Warn, "")
+			continue
+		}
 		s.u.End(ui.OK, "")
 	}
 	if err := copyFile(s.log.Name(), s.path(target, installLog), 0o644); err != nil {
 		return fmt.Errorf("keep install log: %w", err)
 	}
+	return nil
+}
+
+func (s *session) bootloader(ctx context.Context) error {
+	installFallback := s.logged("limine-install --no-efi-register --fallback", func(ctx context.Context) error {
+		return s.sh.run(ctx, nil, run(chroot("limine-install", "--no-efi-register", "--fallback")...))
+	})
+	if err := installFallback(ctx); err != nil {
+		return err
+	}
+	pos, _ := s.log.Seek(0, io.SeekCurrent)
+	fmt.Fprintf(s.log, "==> register UEFI boot entry\n")
+	err := s.u.Spin(ctx, "register UEFI boot entry", func(ctx context.Context) error {
+		return s.sh.run(execx.Logged(ctx, s.log), nil, run(chroot("limine-install")...))
+	})
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return err
+	}
+	data, rerr := os.ReadFile(s.log.Name())
+	if rerr != nil {
+		return errors.Join(err, rerr)
+	}
+	added := string(data[min(pos, int64(len(data))):])
+	var exitErr *exec.ExitError
+	isExit1 := errors.As(err, &exitErr) && exitErr.ExitCode() == 1
+	if !isExit1 || !strings.Contains(added, "Failed to add EFI boot entry") || strings.Contains(added, "post hook failed") {
+		s.showLogTail(data)
+		return err
+	}
+	s.bootEntryFailed = true
+	s.u.Warn("UEFI boot entry registration failed (NVRAM may be full); installed EFI/BOOT/BOOTX64.EFI fallback")
 	return nil
 }
 
@@ -364,11 +409,15 @@ func (s *session) logged(label string, do func(context.Context) error) func(cont
 		if rerr != nil {
 			return errors.Join(err, rerr)
 		}
-		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-		s.u.Info("last lines of %s", installLog)
-		s.u.Detail("%s", strings.Join(lines[max(0, len(lines)-20):], "\n"))
+		s.showLogTail(data)
 		return err
 	}
+}
+
+func (s *session) showLogTail(data []byte) {
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	s.u.Info("last lines of %s", installLog)
+	s.u.Detail("%s", strings.Join(lines[max(0, len(lines)-20):], "\n"))
 }
 
 const testUnit = "dctltest-setup.service"

@@ -86,7 +86,9 @@ Root snapshots cannot restore the boot images or the other subvolumes.
 - Creates a shallow `~/dotfiles` checkout from the bundled `master` tip.
 - Installs prebuilt commands in `~/.local/bin/` and disables root password login.
 - Writes `/etc/dctl/machine` and installs base packages plus the CPU/GPU vendor sets selected by that record.
-- Applies `system`, `packages`, and `home`; rebuilds and checks Limine boot images.
+- Applies `system`, `packages`, and `home`; installs Limine (including the `EFI/BOOT/BOOTX64.EFI` fallback), rebuilds boot images, and checks the UKI, `limine.conf`, and both partition UUIDs.
+  - If UEFI boot entry registration fails (for example, when firmware NVRAM is full), installation still finishes using the `EFI/BOOT/BOOTX64.EFI` fallback.
+  - The summary reports the failed registration and how to clear old entries and run `sudo limine-install` before Secure Boot setup.
 - Snapper retains five hourly and seven daily root snapshots.
 - Secure Boot keys are enrolled later; installation does not require Setup Mode.
 

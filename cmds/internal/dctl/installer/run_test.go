@@ -89,6 +89,11 @@ func (f *fake) run(_ context.Context, _ []byte, c cmd) error {
 		f.mount("", func(m string) bool { return m == last })
 	case args[0] == "mount" && strings.HasPrefix(last, target):
 		f.mount(last, func(m string) bool { return m == last })
+	case line == "arch-chroot -r /mnt limine-install --no-efi-register --fallback":
+		esp := filepath.Join(f.root, "mnt", "boot")
+		put(f.t, filepath.Join(f.root, "mnt", "usr", "share", "limine", "BOOTX64.EFI"), []byte("limine"), 0o644)
+		put(f.t, filepath.Join(esp, "EFI", "limine", "limine_x64.efi"), []byte("limine"), 0o644)
+		put(f.t, filepath.Join(esp, "EFI", "BOOT", "BOOTX64.EFI"), []byte("limine"), 0o644)
 	case line == "arch-chroot -r /mnt limine-update":
 		f.kernel()
 	case slices.Contains(args, "init"):

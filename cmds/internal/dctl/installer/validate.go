@@ -1,6 +1,7 @@
 package installer
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -26,6 +27,23 @@ func (s *session) validate(ctx context.Context, p plan) error {
 	}
 	want := "rd.luks.name=" + p.LUKSID + "=" + mapper
 	var errs []error
+	wantLimine, err := os.ReadFile(s.path(target, "usr", "share", "limine", "BOOTX64.EFI"))
+	switch {
+	case err != nil:
+		errs = append(errs, fmt.Errorf("read packaged limine binary: %w", err))
+	case len(wantLimine) == 0:
+		errs = append(errs, errors.New("packaged /usr/share/limine/BOOTX64.EFI is empty"))
+	default:
+		for _, rel := range []string{filepath.Join("EFI", "limine", "limine_x64.efi"), filepath.Join("EFI", "BOOT", "BOOTX64.EFI")} {
+			got, err := os.ReadFile(filepath.Join(dir, rel))
+			switch {
+			case err != nil:
+				errs = append(errs, fmt.Errorf("missing bootloader %s: %w", rel, err))
+			case !bytes.Equal(got, wantLimine):
+				errs = append(errs, fmt.Errorf("bootloader %s (%d bytes) does not match /usr/share/limine/BOOTX64.EFI (%d bytes)", rel, len(got), len(wantLimine)))
+			}
+		}
+	}
 	for _, uki := range ukis {
 		name := filepath.Base(uki)
 		if !strings.Contains(string(conf), name) {
