@@ -587,6 +587,7 @@ If the session is closed or deleted, a desktop alert gives him the result instea
 A deleted session's set is removed only after that alert goes out.
 
 If a buy reached the agent but has no report, the first server restart ends the approval and sends the agent just one reminder to look for the order, never to pay again on that card.
+A parked or closed session gets the reminder without waking up.
 A plugin reload sends none.
 
 OpenCode keeps an answered form only in memory, so accepting an answer doesn't mean it's saved.

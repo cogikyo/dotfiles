@@ -1,7 +1,7 @@
 import type { Plugin } from "@opencode/plugin/effect";
 import { Session } from "@opencode/schema/session";
 import { SessionMessage } from "@opencode/schema/session-message";
-import { Cause, Effect, Option, Schedule, Schema, Semaphore } from "effect";
+import { Cause, Effect, Exit, Option, Schedule, Schema, Semaphore } from "effect";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { ineligible } from "../done/state.ts";
@@ -208,6 +208,9 @@ function body(ship: Ship, next?: Row) {
       ]
     : [
         "Every approval here is spent. Don't repeat any of it. Anything held back, failed or not reached needs a new offer.",
+        ...(rows[0].item.kind === "buy"
+          ? ["No purchase is approved now. Only `publish` opens a new card, and writing one in chat is not an offer."]
+          : []),
       ];
   return [by, ...lines, ...last].join("\n");
 }
@@ -271,18 +274,14 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     const { items, ...call } = progress(ship);
     const answered = (form ?? message) && notices[0].id === id;
     const next = rows.find((row) => row.item.id === item);
-    const result = restart
-      ? restarted(rows[0])
-      : approved(ship)
-        ? { description: summary(ship), text: body(ship, next) }
-        : declined(ship);
-    if (ship.ended && rows[0].item.kind === "buy")
-      result.text +=
-        "\nNo purchase is approved now. Only `publish` opens a new card, and writing one in chat is not an offer.";
     return {
       id,
       sessionID: root,
-      ...result,
+      ...(restart
+        ? restarted(rows[0])
+        : approved(ship)
+          ? { description: summary(ship), text: body(ship, next) }
+          : declined(ship)),
       metadata: {
         source: "publish",
         state: answered ? "answered" : "result",
@@ -299,7 +298,12 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     let told = ship;
     for (const notice of ship.notices.filter(({ delivered }) => !delivered)) {
       const message = note(told, notice);
-      const here = yield* arrived(session.synthetic(message)).pipe(
+      let quiet = false;
+      if (notice.restart) {
+        const open = yield* Effect.exit(session.get({ sessionID: ship.root }));
+        quiet = Exit.isSuccess(open) && !!shut(open.value);
+      }
+      const here = yield* arrived(session.synthetic(quiet ? { ...message, resume: false } : message)).pipe(
         Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") }),
       );
       if (!here && (approved(told) || told.request))
@@ -473,11 +477,8 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
         !ship.notices.some(({ restart }) => restart) &&
         !isDeepStrictEqual(ship.owner, self())
       ) {
-        const open = yield* session.get({ sessionID: ship.root }).pipe(Effect.option);
-        if (Option.isSome(open) && !shut(open.value)) {
-          ship = owe(ship, { restart: true });
-          yield* save(ship);
-        }
+        ship = owe(ship, { restart: true });
+        yield* save(ship);
       }
       const held = ship.rows.find(local);
       if (held && !ship.ended) candidates.set(root, local(held)!);
