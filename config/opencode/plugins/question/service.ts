@@ -294,7 +294,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
               delivery: "steer",
               resume: wakes(question, item, target),
             }));
-          if (item.state === "ended" && !recorded) await undelivered(question.text, item);
+          if (item.state === "ended" && (!recorded || closed(target))) await undelivered(question.text, item);
           sent.push(item.id);
         }
       } finally {
@@ -462,7 +462,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
         delivery: "steer",
         resume: !closed(target),
       }));
-    if (!recorded) await undelivered(reason, text);
+    if (!recorded || closed(target)) await undelivered(reason, text);
   };
 
   /** Closes the books on a run whose folder is gone. One that was answered or dismissed is already settled. */

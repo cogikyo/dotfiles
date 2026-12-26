@@ -25,7 +25,8 @@ export function watcher(core: Service, fail: (what: string, error: unknown) => v
       await core.starting(id, view.by === "phone" ? "phone" : "tui");
     if (!over(view) || !view.result || view.told) return;
     await core.ended(id, view.result);
-    await call(id, "told");
+    const reply = await call(id, "told");
+    if (!reply.ok) throw new Error(reply.error ?? "The runner couldn't save the result receipt");
   };
 
   const follow = async (id: string) => {
