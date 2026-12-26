@@ -5,50 +5,59 @@ description: Use when Cullyn says he's lost or confused, asks to be filled in or
 
 # Explain
 
-> [!INFO] He should finish the page able to say what this session is doing, why, and what he'd pick.
+> [!INFO] The page restates the thinking behind the work, so he can check that you both mean the same thing.
 >
-> - He reads it slowly, away from chat, maybe tomorrow and maybe on his phone.
+> - He should finish it able to say what he's after, how the ideas fit together, and where you might have him wrong.
 > - New work waits until he has read it, because he can't steer what he doesn't follow.
 
-Depth is right here, so the terse defaults for chat don't apply to the page.
-Everything on it still has to teach him something he needs.
+A log of what the session did explains nothing, however well it's drawn.
+Write about his ideas, and mention an event only when it changed one of them.
 
 ## Stop
 
 - Start no builds, plan changes, pushes, deploys or posts until he answers the card. Running lanes can finish.
-- Work out what lost him from his words and the last thing he was looking at.
-  - If that isn't clear, cover the whole session. Don't ask him to diagnose his own confusion.
+- Answer anything small in chat first, such as why a step failed or what a card is for. It doesn't belong on the page.
 - When he sent this from a question card, that question is still undecided. Put it on the page and ask it again below.
 
-## Gather
+## Find the question
 
-- Rebuild the goal from his own messages, starting with the first, and note each one that changed direction.
-  - Read them in the session history, since a summary or a checkpoint may already hold the misunderstanding.
-- Check live state for anything the page will call done, running or broken.
-- Stop once you can explain it. Put what you couldn't find out on the page as unknown.
+Write down the one question the page answers, as he would ask it.
 
-## Hand it to Astra
+- Take it from his words and what he was looking at. Don't ask him to diagnose his own confusion.
+- If he only says he's lost, the question is what this work is really for and whether it still makes sense.
+- If a few sentences would answer it, answer in chat and make no page.
 
-Astra designs and writes the page, because it explains best in few words and a page can show what chat can't.
+## Get the words right first
+
 Launch one `build/general` lane on `openai/gpt-6.3-astra#xhigh` with `fallback: []`.
 The page takes a while, so end that turn with the gist in two or three plain sentences and say the page is on its way.
-Give the lane what only this session knows, and leave the design to it:
 
-- His exact words about being lost, what he was looking at, and what he first asked for.
-- What he should be able to say after reading, including anything he has to decide.
-- The facts, each marked as measured, reported or guessed, with paths to the sources, screenshots, clips and data behind them.
-- What has gone wrong or looks odd so far, including your own mistakes.
+Give the lane the question, and where to find every message and card answer he wrote about this work.
+It reads them all itself, because your summary would carry your misunderstanding along.
+Add only the facts it can't find there, each marked as measured, reported or guessed.
 
-Set these rules for the page:
+The lane writes the words as plain Markdown before it draws anything:
 
-- **Visuals do the explaining:** diagrams, charts, images, and motion or steps he can play with where something changes over time.
-  - Each one shows a real thing from this session. Leave out any drawing whose loss costs no idea.
+- **It opens with the correction:** what you had mixed up or missed, or the answer in a sentence or two.
+- **Each section is one idea**, under a heading that names the idea.
+- **It says his ideas better than he did**, joins the ones he left apart, and keeps what he means above how it's built.
+- **It separates** what's settled, what's a current bet and what's still open.
+- **It ends with the whole thing in one or two sentences**, once everything that could be swapped out is gone.
+- **Every sentence matters:** delete each one in turn, and leave it out if he'd understand no less.
+- **It leaves out** commit IDs, clock times, session names, test counts and tool names, unless the question is about them.
+
+Check the words yourself against his messages, and send them back until they're right.
+If they read like a report on the session, they've failed.
+
+## Then draw it
+
+Resume the lane to turn those words into the page. The design is its own to choose, within these rules:
+
+- **The words stay as checked**, except where a drawing says something better and replaces it.
+- **A drawing shows how ideas relate or how something behaves.** Leave out any whose loss costs no idea.
   - Charts hold only measured numbers, with where they came from.
   - Playing with a part shows a consequence, and never hides a fact he'd miss by not touching it.
-- **One idea and one example** carry the whole page, from the moment he lost the thread to what he decides.
-- **Words are few and plain**, addressed to him, with every term explained where it first appears.
-  - Don't let it fall back to a document of headings, paragraphs and bullets.
-- **The first screen gives him the point**, and the rest rewards five to ten slow minutes.
+- **Everything is big:** body text of at least 19 px on a phone and 21 px on a desktop, with drawings that fill the width.
 - **One HTML file** up to 2 MiB under `/tmp/opencode/explain/`, for Lab's sandbox: inline scripts and styles, `data:` images, no network, no web fonts, no video files.
 - **It works at 360 px and on a wide desktop**, dark like Lab, and still makes sense without scripts or motion.
 
@@ -61,7 +70,7 @@ The lane renders both sizes, looks at them, fixes what's off and returns the fil
 2. Run `cogictl preview` with the file's absolute path and take the page link it prints.
    - Do this and the card from the top-level session, because Lab won't open a page a subagent sent.
 3. Ask one `questions` card with `read` set to that link.
-   - Say in one sentence what the page explains and about how many minutes it takes.
+   - Ask the page's question in `text`, and say about how many minutes it takes to read.
    - Leave `options` out when he only needs to understand. The card offers **Got it** and **Still lost**.
    - To ask an undecided question again, pass its options, its `reraises` ID, and `approval: true` if it had that.
 4. End the turn with one line saying the page is ready. Don't repeat the page in chat.
