@@ -49,6 +49,8 @@ const description = [
   "Only primary sessions can call it.",
 ].join(" ");
 
+const assignment = "Assignment from another session, not a message from Cullyn.";
+
 const unasked =
   "The user didn't ask for this session. Until they run your plan or tell you directly to start, only read, scout and plan, with no edits or remote changes. You can't open other sessions until they run your plan or ask for one.";
 
@@ -134,7 +136,7 @@ export default Plugin.define({
             await ctx.session
               .prompt({
                 sessionID: session.id,
-                text: input.requested ? input.prompt : `${input.prompt}\n\n${unasked}`,
+                text: `${assignment}\n\n${input.prompt}${input.requested ? "" : `\n\n${unasked}`}`,
               })
               .catch((error: unknown) => {
                 const reason = error instanceof Error ? error.message : String(error);

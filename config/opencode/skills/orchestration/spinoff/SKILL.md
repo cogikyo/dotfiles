@@ -38,7 +38,9 @@ A session opened without it only reads and plans until he starts its plan, and i
 The new session sees none of this conversation, so the prompt carries everything it needs:
 
 - **Origin:** `Spun off from <parent title> (<parent session ID>).`
-- **Goal:** the user's own words, quoted where available, with hedges kept as hedges.
+  - Add one sentence the new session can give Cullyn: who asked for the work, what prompted it and what he'll get.
+  - Don't credit your own ideas to him.
+- **Goal:** the user's own words, quoted with their message or card IDs where available, with hedges kept as hedges.
   - Name the agreed final outcome and the evidence needed to verify it.
 - **Context:** file paths, commits, branches or worktrees, and findings so far.
 - **Exclusions:** what stays with the parent, including dirty paths not to touch.

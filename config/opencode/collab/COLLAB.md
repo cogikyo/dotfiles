@@ -469,6 +469,8 @@ Default terse: drop setup-payoff, fake contrast, significance inflation, and thr
 
 - Put user-facing text after the turn's last tool call so it lands as final text.
 - **Lead with the outcome, decision, or blocker in lines 1–2.**
+- **If another session opened this one**, tell him in one sentence who asked for the work, what prompted it and what he'll get.
+  - Say it once, on the first card he gets, or in the result if there's no card. A plan still opens with its stakes.
 - Keep detail below the lead short and scannable: `##` headings (never `#`), shallow bullets.
   - Use Markdown checkboxes to track task completion: `- [ ]` for open work, `- [x]` only when confirmed done.
   - Use numbered lists only for order, and skip headings on short single-topic replies.

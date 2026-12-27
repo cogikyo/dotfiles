@@ -2458,6 +2458,10 @@ Load `spinoff` before using `tools.opencode.session_create` to open an independe
 Agents must use it only from a top-level session outside automation runs.
 The tool rejects child callers and checks for automation when assigning an initial role, not on every creation.
 It doesn't request permission through `ctx.permission.assert`.
+
+Every prompt it sends starts with `Assignment from another session, not a message from Cullyn.`, because OpenCode stores it like a message he typed.
+That line neither adds nor removes permission.
+
 Set `requested: true` only when Cullyn asked for or approved opening that session.
 
 Without it, only an Owner or PM can open a session. They must supply a `prompt` and tell Cullyn.
