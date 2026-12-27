@@ -27,6 +27,19 @@ Stopping after the cut leaves a plain default, and plain is still slop.
 - Change only what was asked, and never quietly drop something that worked.
 - Keep a small fix looking like the screen it's on, and give a new screen its own idea.
 
+## Redraw from what they picked
+
+- Start from the last draft the user liked for this design, even if later ones failed.
+  - From any other screen, take only the parts they liked.
+- Sort what they've said into three lists, and put all three in the plan and in every brief:
+  - **Keep:** what they picked or liked. Every new draft has it.
+    - If two picks clash, give each its own draft instead of blending them.
+  - **Change:** the edits they asked for, and what they ruled out.
+  - **Open:** what they left undecided. Make drafts clearly different, but only here.
+- Quote their words in each list, because a retelling is where a pick gets lost.
+- Their latest word on a part wins, but rejecting a whole draft doesn't undo an earlier pick.
+- Say what to take from each reference you pass on, such as its style or its layout.
+
 ## Find the one idea
 
 - Say in one sentence which real thing the work is about.
@@ -80,6 +93,7 @@ Don't add these, even when an older screen has them.
 ## Prove it
 
 - Look at it at real size, beside the closest finished screen.
+  - Put a redraw beside the draft it started from, and check **Keep** and **Change** against the user's words.
 - For every word, box and color, say what goes wrong without it, or delete it.
   - Then do it again, because the first cut leaves filler behind.
 - Check the finished screen against each AI habit above, and fix what you find before showing it.
