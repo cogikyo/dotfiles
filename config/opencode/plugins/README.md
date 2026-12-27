@@ -1215,8 +1215,16 @@ An ordinary 429 or 402 without a quota signal requires a new usage read instead.
 The guard activates a replacement only when leaving a closed login and sets both the bearer token and account header from the same login.
 With no usable login, it returns a local quota error for [recovery](#quota-recovery).
 
-Server locations share the highest reading for each window until reset.
+Server locations share each window's highest reading and its matching reset time.
 A reset time that moves forward by at least 10 minutes starts a new window, so a banked reset can lower usage immediately.
+Otherwise the guard ignores lower readings and earlier windows, and an undated reading cannot replace a dated one.
+After 10 minutes without confirmation of the high, the guard takes the usage and reset time together from the next fresh, complete live poll that gives both.
+
+The 99% and 100% rules still apply when a reading gives a conflicting reset time or none at all.
+A conflicting stop expires at its own reset.
+To lift a stop early, a fresh, complete live poll sent after the stop must show a refill or correct the reading after 10 minutes without confirmation.
+A refill must move the reset at least 10 minutes past both dates in a conflict.
+If the stop has no reset time, only the 10-minute correction can clear it.
 A later clean reading below 100% clears a limit signal or quota 429.
 
 The guard checks response headers at the start of each response.

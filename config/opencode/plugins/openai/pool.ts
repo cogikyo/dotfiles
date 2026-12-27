@@ -5,6 +5,7 @@ import { usageProviders } from "../usage/providers.ts";
 import type { Billing, Codex, UsageWindow } from "../usage/types.ts";
 
 const resetTolerance = 10 * 60_000;
+const nearLimit = 99;
 const maxAge = 15_000;
 const readTimeout = 3000;
 const retryDelay = 200;
@@ -13,6 +14,8 @@ const { openai, openaiTrend } = usageProviders;
 export const interrupted = "OpenAI protected cut";
 
 type Window = { label: string; usedPercent: number; reset?: number; expires: number; at: number };
+type Cap = { at: number; expires: number; through: number; full: boolean };
+type Source = "poll" | "forward" | "stale";
 type Limits = Awaited<ReturnType<typeof readLimits>>;
 type Trigger = "100%" | "limit reached" | "seat spend rose" | "usage limit" | "unknown usage";
 type Flight = { login: Account; log: (trigger: Trigger, interrupted: number) => void };
@@ -25,6 +28,7 @@ export type State = {
   retryAt: number;
   balanceRead: number;
   windows: Map<string, Window>;
+  caps?: Map<string, Cap>;
   sides: Map<string, string>;
   limit?: { trigger: Trigger; until: number; at: number };
   seat: { used: number; at: number }[];
@@ -37,6 +41,7 @@ export type State = {
   failed: { at: number; next: number };
   invalidated: number;
   now: number;
+  beforeRollback?: number;
   checking?: Promise<void>;
 };
 
@@ -73,24 +78,65 @@ function stateFor(account: string, spec: Spec) {
   return state;
 }
 
-function valid(windows: UsageWindow[], now: number) {
+function valid(spec: Spec, data: Sample, windows: UsageWindow[], now: number) {
+  if (data.usable === false || !complete(spec, data.windows, data.primary)) return false;
   return windows.every(
     ({ usedPercent, resetAt }) =>
       usedPercent !== undefined && usedPercent >= 0 && (resetAt === undefined || Date.parse(resetAt) > now),
   );
 }
 
-function merge(last: Window, next: Window) {
-  if (next.at > last.at && next.reset && last.reset && next.reset - last.reset >= resetTolerance) return next;
-  if (next.usedPercent < last.usedPercent) {
-    if (!last.reset && next.reset) return { ...last, reset: next.reset, expires: next.reset };
-    return last;
+function supersedes(last: Window | Cap, next: Window, source: Source) {
+  if (source === "stale" || !next.reset) return false;
+  const cap = "full" in last;
+  if ((cap || last.usedPercent >= nearLimit) && (source !== "poll" || next.at <= last.at)) return false;
+  const reset = cap ? last.through : last.reset;
+  if (reset && next.reset - reset >= resetTolerance) return true;
+  return source === "poll" && Math.floor(next.at) - Math.floor(last.at) >= resetTolerance;
+}
+
+function asCap({ at, reset, usedPercent }: Window): Cap {
+  const expires = reset ?? Infinity;
+  return { at, expires, through: expires, full: usedPercent >= 100 };
+}
+
+function hold(state: State, label: string, cap: Cap) {
+  const caps = (state.caps ??= new Map());
+  const last = caps.get(label);
+  cap.through = Math.max(cap.through, state.windows.get(label)?.reset ?? 0);
+  if (last) {
+    cap.at = Math.max(last.at, cap.at);
+    cap.expires = Math.max(last.expires, cap.expires);
+    cap.through = Math.max(last.through, cap.through);
+    cap.full ||= last.full;
   }
+  caps.set(label, cap);
+}
+
+function reconcile(state: State, next: Window, source: Source) {
+  const cap = state.caps?.get(next.label);
+  if (!cap) return;
+  if (next.usedPercent >= cutoff(state.spec)) cap.at = Math.max(cap.at, next.at);
+  else if (supersedes(cap, next, source)) state.caps?.delete(next.label);
+}
+
+function conflicts(last: Window, next: Window) {
+  return last.reset !== undefined && (!next.reset || Math.abs(last.reset - next.reset) >= resetTolerance);
+}
+
+function merge(state: State, next: Window, source: Source) {
+  const { label, usedPercent } = next;
+  const last = state.windows.get(label);
+  const replace = !last || supersedes(last, next, source);
+  if (last && conflicts(last, next)) {
+    if (usedPercent >= nearLimit && (!replace || next.expires < last.expires)) hold(state, label, asCap(next));
+    if (!replace) return last;
+  }
+  reconcile(state, next, source);
+  if (replace) return next;
+  if (usedPercent < last.usedPercent || (usedPercent === last.usedPercent && next.at <= last.at)) return last;
+  if (last.usedPercent >= nearLimit && next.expires < last.expires) hold(state, label, asCap(last));
   next.at = Math.max(last.at, next.at);
-  if (last.reset && (!next.reset || next.reset < last.reset)) {
-    next.reset = last.reset;
-    next.expires = last.reset;
-  }
   return next;
 }
 
@@ -106,14 +152,15 @@ function highest(state: State, windows: UsageWindow[]) {
   return readings.values();
 }
 
-function update(state: State, windows: UsageWindow[], at: number) {
+function update(state: State, windows: UsageWindow[], at: number, source: Source) {
   const changes = [];
   for (const { label, usedPercent, resetAt } of highest(state, windows)) {
     const last = state.windows.get(label);
     const reset = resetAt ? Date.parse(resetAt) : undefined;
-    const expires = reset ?? (usedPercent >= 100 ? Infinity : at + openai.staleAfterMS);
+    const expires = reset ?? (usedPercent >= cutoff(state.spec) ? Infinity : at + openai.staleAfterMS);
+    if (expires <= state.now) continue;
     const next = { label, usedPercent, reset, expires, at };
-    const reading = last ? merge(last, next) : next;
+    const reading = merge(state, next, source);
     state.windows.set(label, reading);
     if (last && reading.usedPercent !== last.usedPercent)
       changes.push({ window: label, usedPercent, delta: usedPercent - last.usedPercent });
@@ -125,8 +172,11 @@ export function invalidate(state: State) {
   state.invalidated = sampleTime(state.checked);
 }
 
+const beforeRollback = (state: State) => state.beforeRollback ?? 0;
+
 function expire(state: State, now: number) {
   if (now < state.now) {
+    state.beforeRollback = Math.max(beforeRollback(state), state.now);
     state.checked = state.balanceRead = 0;
     state.failed = { at: 0, next: 0 };
     invalidate(state);
@@ -134,17 +184,22 @@ function expire(state: State, now: number) {
     state.seat = [];
     state.retryAt = Math.min(state.retryAt, now + rateBackoff);
     if (state.limit) state.limit.at = 0;
-    for (const window of state.windows.values()) window.at = 0;
+  }
+  for (const readings of [state.windows, state.caps]) {
+    if (!readings) continue;
+    for (const [label, window] of readings) {
+      if (now < state.now || !window.at) window.at = now;
+      if ("usedPercent" in window && window.usedPercent >= cutoff(state.spec))
+        window.expires = window.reset ?? Infinity;
+      if (window.expires > now) continue;
+      if (window.expires > state.checked) {
+        invalidate(state);
+        state.primary = false;
+      }
+      readings.delete(label);
+    }
   }
   state.now = now;
-  for (const [label, window] of state.windows) {
-    if (window.expires > now) continue;
-    if (window.expires > state.checked) {
-      invalidate(state);
-      state.primary = false;
-    }
-    state.windows.delete(label);
-  }
   if (state.limit && state.limit.until <= now) {
     invalidate(state);
     state.limit = undefined;
@@ -157,8 +212,25 @@ function fresh(state: State, guarded: boolean, now: number, staleAfter?: number)
   return state.checked > state.failed.at && now - Math.floor(state.checked) < age;
 }
 
+function current(state: State, live: boolean) {
+  const overlap = beforeRollback(state) - Math.floor(state.checked);
+  if (overlap >= 0 && overlap <= maxAge) return false;
+  return fresh(state, live || protectedLogin(state.spec, state.billing), state.now);
+}
+
 function cutoff(spec: Spec) {
-  return spec.id === openaiTrend.id ? 99 : 100;
+  return spec.id === openaiTrend.id ? nearLimit : 100;
+}
+
+function stops(state: State, guarded: boolean) {
+  const closed = Array.from(state.caps?.values() ?? []).filter((cap) => cap.full || cutoff(state.spec) === nearLimit);
+  for (const window of state.windows.values()) {
+    if (window.usedPercent >= cutoff(state.spec)) closed.push(asCap(window));
+  }
+  const limit = guarded || state.limit?.trigger === "usage limit" ? state.limit : undefined;
+  const reset = closed.length ? Math.max(...closed.map((cap) => cap.expires)) : limit?.until;
+  const trigger: Trigger | undefined = closed.some((cap) => cap.full) ? "100%" : limit?.trigger;
+  return { closed: closed.length > 0, trigger, reset };
 }
 
 export function capacity(state: State, staleAfter?: number) {
@@ -167,15 +239,11 @@ export function capacity(state: State, staleAfter?: number) {
   const windows = [...state.windows.values()].toSorted((a, b) => b.usedPercent - a.usedPercent);
   const guarded = protectedLogin(state.spec, state.billing);
   const known = fresh(state, guarded, now, staleAfter) && complete(state.spec, windows, state.primary);
-  const closed = windows.filter(({ usedPercent }) => usedPercent >= cutoff(state.spec));
-  const limit = guarded || state.limit?.trigger === "usage limit" ? state.limit : undefined;
-  const reset = closed.length ? Math.max(...closed.map((window) => window.reset ?? Infinity)) : limit?.until;
+  const stop = stops(state, guarded);
   const tightest = known ? windows[0] : undefined;
-  const left = tightest ? Math.max(0, cutoff(state.spec) - tightest.usedPercent) : 0;
-  const trigger: Trigger | undefined = windows.some(({ usedPercent }) => usedPercent >= 100)
-    ? "100%"
-    : (limit?.trigger ?? (guarded && !known ? "unknown usage" : undefined));
-  return { open: !closed.length && !trigger, guarded, trigger, left, tightest, reset };
+  const left = tightest && !stop.closed ? cutoff(state.spec) - tightest.usedPercent : 0;
+  const trigger = stop.trigger ?? (guarded && !known ? "unknown usage" : undefined);
+  return { open: !stop.closed && !trigger, guarded, trigger, left, tightest, reset: stop.reset };
 }
 
 function interrupt(state: State, trigger: Trigger) {
@@ -187,7 +255,9 @@ function interrupt(state: State, trigger: Trigger) {
 }
 
 function interval(state: State) {
-  return [...state.windows.values()].some((window) => window.usedPercent >= 99) ? 5000 : 10_000;
+  return state.caps?.size || [...state.windows.values()].some((window) => window.usedPercent >= nearLimit)
+    ? 5000
+    : 10_000;
 }
 
 function poll(state: State) {
@@ -255,9 +325,10 @@ function clears(trigger: Trigger, signal: Signal) {
   return signal.windows.length && signal.windows.every((window) => (window.usedPercent ?? 100) < 100);
 }
 
-function apply(state: State, signal: Signal, at: number, changes?: Changes) {
+function apply(state: State, signal: Signal & { at: number; source: Source }, changes?: Changes) {
   expire(state, Date.now());
-  const delta = update(state, signal.windows, at);
+  const { at, source } = signal;
+  const delta = update(state, signal.windows, at, source);
   changes?.push(...delta);
   const dropped = updateBilling(state, signal.billing, at);
   limits(state, signal, at);
@@ -287,7 +358,7 @@ function updateBilling(state: State, billing: Billing | undefined, at: number) {
 export type Changes = ReturnType<typeof update>;
 
 export function observe(state: State, signal: Signal, changes: Changes) {
-  const dropped = apply(state, signal, sampleTime(state.checked), changes);
+  const dropped = apply(state, { ...signal, at: sampleTime(state.checked), source: "forward" }, changes);
   const flight = state.flights.values().next().value;
   if (flight && ((dropped && balanceDue(state)) || capacity(state).trigger === "unknown usage"))
     void refresh(state, flight.login);
@@ -307,42 +378,45 @@ function sides(state: State, windows: UsageWindow[]) {
     const side = `${prefix}${seen.has(prefix) ? "secondary" : "primary"}`;
     seen.add(prefix);
     state.sides.set(side, label);
+    const cap = state.caps?.get(side);
+    if (cap) {
+      state.caps?.delete(side);
+      hold(state, label, cap);
+    }
     const unknown = state.windows.get(side);
     if (unknown) {
       state.windows.delete(side);
-      const last = state.windows.get(label);
-      const next = { ...unknown, label };
-      state.windows.set(label, last ? merge(last, next) : next);
+      state.windows.set(label, merge(state, { ...unknown, label }, "stale"));
     }
   }
 }
 
 type Sample = { windows: UsageWindow[]; codex?: Codex; usable?: boolean; primary: boolean; fetchedAt?: number };
 
-function snapshot(state: State, data: Sample) {
+function snapshot(state: State, data: Sample, origin: Source) {
   const now = Date.now();
   expire(state, now);
   const { extra = [], blocked, sampledAt, spent, ...billing } = data.codex ?? {};
   const at = sampledAt ?? data.fetchedAt ?? sampleTime();
   if (Math.floor(at) > now) return false;
   const windows = [...data.windows, ...extra];
-  const usable = data.usable !== false && complete(state.spec, data.windows, data.primary) && valid(windows, now);
+  const usable = valid(state.spec, data, windows, now);
+  const live = origin === "poll";
+  let source: Source = "stale";
   if (usable && at >= state.checked) {
     sides(state, windows);
     state.checked = at;
     state.primary = data.primary;
     if (state.invalidated <= at) state.invalidated = 0;
+    if (sampledAt !== undefined && current(state, live)) source = origin;
   }
-  const live = data.fetchedAt === undefined;
-  apply(
-    state,
-    {
-      windows: usable ? windows : windows.filter((window) => (window.usedPercent ?? 0) >= cutoff(state.spec)),
-      blocked,
-      billing: live && spent !== undefined ? { ...billing, spent } : billing,
-    },
+  apply(state, {
     at,
-  );
+    source,
+    windows: usable ? windows : windows.filter((window) => (window.usedPercent ?? 0) >= cutoff(state.spec)),
+    blocked,
+    billing: live && spent !== undefined ? { ...billing, spent } : billing,
+  });
   return usable;
 }
 
@@ -353,7 +427,7 @@ function failure(state: State, at: number, next = 0) {
 }
 
 function received(state: State, data: Limits) {
-  if ("windows" in data) return snapshot(state, data);
+  if ("windows" in data) return snapshot(state, data, "poll");
   if (data.note === "429") {
     state.retryAt = Date.now() + rateBackoff;
     if (protectedLogin(state.spec, state.billing)) interrupt(state, "unknown usage");
@@ -407,9 +481,12 @@ export function report(spec: Spec, login: Account, data: Limits) {
 
 function cached(state: State, view: ProviderCacheView, spec: Spec) {
   const at = view.codex?.sampledAt ?? view.fetchedAt ?? 0;
-  if (at > state.checked && !snapshot(state, { ...view, primary: spec.protected })) failure(state, at);
-  const { failedAt } = view;
-  if (!failedAt || failedAt < state.checked || failedAt > Date.now()) return;
+  const { failedAt = 0 } = view;
+  const after = beforeRollback(state);
+  const source = view.issue || view.error || failedAt >= at ? "stale" : "forward";
+  if (at > Math.max(state.checked, after) && !snapshot(state, { ...view, primary: spec.protected }, source))
+    failure(state, at);
+  if (failedAt <= after || failedAt < state.checked || failedAt > Date.now()) return;
   if (failedAt > state.failed.at) state.failed = { at: failedAt, next: 0 };
   if (view.error === "429") state.retryAt = Math.max(state.retryAt, failedAt + rateBackoff);
 }
