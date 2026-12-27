@@ -47,13 +47,13 @@ Add only the facts it can't find there, each marked as measured, reported or gue
 
 The lane writes the words as plain Markdown, in a file under `/tmp/opencode/explain/`, before it draws anything:
 
-- **Its title is the question**, and it opens with the answer in a sentence or two, including what you had mixed up.
-  - If the work has drifted from what he asked, it opens with that and what you'd do about it.
+- **Its title is his question.** Give the answer in the first sentence, even on a deep dive.
+  - Say what you had mixed up.
+  - If the work has drifted from what he asked, the answer is where it went off course and how you'd fix it.
 - **Each section is one idea**, under a heading that names the idea.
 - **It says his ideas better than he did**, joins the ones he left apart, and keeps what he means above how it's built.
 - **It separates** what's settled, what's a current bet and what's still open.
-- **It ends with the whole thing in one or two sentences**, once everything that could be swapped out is gone.
-- **Every sentence matters:** delete each one in turn, and leave it out if he'd understand no less.
+- **Keep it short** unless he asks for a deep dive. Cut every sentence he can do without.
 - **It leaves out** commit IDs, clock times, session names, test counts and tool names, unless the question is about them.
 
 Check the words yourself against his messages, and send them back until they're right.
@@ -86,7 +86,9 @@ The lane renders both sizes, looks at them, fixes what's off and returns the fil
    - `link` is the one you just got, and `page` and `words` are the absolute paths of the HTML you sent and its Markdown.
    - If the page changes after that, send it again and use the new link.
    - Add `work: true` inside `read` for a page about LeadPier or Trend from a session outside `~/LeadPier` and `~/trend`.
-   - Ask the page's question in `text`, and say about how many minutes it takes to read.
+   - Write `header` as `Subject · point` (40 characters max). State the thesis or choice in a few words.
+   - Ask one short, self-contained question in `text`. Keep the scope, consequences and material risks there.
+   - Put background in `context` or on the page. Leave out reading time.
    - Leave `options` out, because he reads the page and then replies in his own words.
      - When there's a clear next step, offer that step as the only option.
 5. End the turn with one line saying the page is ready. Don't repeat the page in chat.
