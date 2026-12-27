@@ -40,14 +40,16 @@ export const waiting = (question: Question, tree?: Database) =>
 
 const ledger = `plugin:${Buffer.from("question", "utf16le").swap16().toString("hex")}:q/*`;
 
-export function clearOfCards(db: Database, id: string, scope?: "tree" | "open") {
+export function clearOfCards(db: Database, id: string, scope?: "tree" | "check") {
   const tree = scope === "tree" ? db : undefined;
   return !db
     .query<{ value: string }, [string, string, string]>("SELECT value FROM kv WHERE key GLOB ? AND value ->> ? = ?")
     .all(ledger, tree ? "$.root" : "$.asker", id)
     .map(({ value }) => JSON.parse(value))
     .some(
-      (value) => Schema.is(Question)(value) && ((scope === "open" && value.state === "open") || waiting(value, tree)),
+      (value) =>
+        Schema.is(Question)(value) &&
+        ((scope === "check" && value.terminal && value.state === "open") || waiting(value, tree)),
     );
 }
 

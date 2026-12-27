@@ -3,6 +3,7 @@ import { screen } from "../sessions/inventory.ts";
 import { activity } from "../sessions/query.ts";
 import { serial } from "../sessions/writes.ts";
 import { halted } from "../sessions/hold.ts";
+import type { clearOfCards } from "./admission.ts";
 import { control } from "./control.ts";
 import { levels, routine } from "./mail.ts";
 import { exact, located, type Outcome, type Receipt, type Receipts, type Recovery, urgent } from "./receipts.ts";
@@ -24,7 +25,7 @@ type Guard = "clear" | "review" | "registering" | "open" | "settling" | "grant" 
 type Wake = Message & { sessionID: string; id: string; delivery: "queue" | "steer"; resume: true };
 export type Host = {
   cold(target: Target): Promise<boolean> | boolean | undefined;
-  clearOfCards(db: Database, id: string, scope?: "tree" | "open"): boolean;
+  clearOfCards: typeof clearOfCards;
   guard(target: Target, owned: boolean): Guard;
   authorize(input: Admission, db: Database, row: Receipt): boolean | undefined;
   reserve(input: Admission): (() => void) | undefined;
@@ -372,7 +373,7 @@ export class Consumer implements Gate {
       const plans = location && this.plans(db, { sessionID, location }, owner(box, location));
       if (plans?.guard !== "clear" || plans.here.user || plans.candidates.length) return false;
     }
-    return host.clearOfCards(db, sessionID, "open");
+    return host.clearOfCards(db, sessionID, "check");
   }
 
   async free(sessionID: string) {
@@ -446,7 +447,7 @@ export class Consumer implements Gate {
     const waiting = workWait(sessionID, metadata);
     let open: boolean | undefined;
     const allowed = ({ mail }: Receipt) =>
-      step || !routine(mail) || (open ??= !brakes(box)(sessionID, mail) && host.clearOfCards(db, sessionID, "open"));
+      step || !routine(mail) || (open ??= !brakes(box)(sessionID, mail) && host.clearOfCards(db, sessionID, "check"));
     const held = idle.held && !(step && opening && here.human);
     box.reconcile(
       db,

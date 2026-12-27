@@ -230,9 +230,8 @@ Delivery waits through decision handoffs, open forms, permissions, compaction an
 Urgent mail can wake the session through an open [Workflow](#workflow) or [Publish](#publish) card.
 The card stays open and other mail waits.
 If another decision also holds the session, urgent mail waits too.
-Undelivered [question card](#question-cards) answers and closing or reopening notices block a wake, as do competing input, an execution claim or a failed or interrupted last turn.
-An open question card blocks only wakes that the [wake check](#wake-check) starts for `standard` and `update` mail.
-Other mail still wakes the session, and the card stays open and answerable while it handles the mail.
+A [question card](#question-cards) stays open and answerable while the session handles mail.
+An undelivered answer, closing or reopening notice blocks a wake, as do competing input, an execution claim or a failed or interrupted last turn.
 A background job's leftover notice doesn't block a wake either if it starts no turn, as when a restart cut the job off.
 It joins the same turn, ahead of the letter.
 While a [park release](#parking) still owes its wake, mail starts no turn and **Load now** is refused for up to a minute, but mail can join the release's turn.
@@ -263,7 +262,9 @@ When mail for an idle session wouldn't start a turn by itself, `mail/judge.ts` h
 Automation notices, Park requests and completions never get this check.
 
 The check skips sessions [stopped from Lab](#stopping-a-plan).
-`standard` and `update` mail is also left alone while the session has any card open, and a card that opens during the check stops the wake.
+An open question card blocks neither the check nor the wake it starts.
+For `standard` and `update` mail, an undelivered question notice or an open [Run](#run) card blocks the check.
+If either appears during the check, it blocks the wake.
 An unparked session is skipped while it can't be woken, or when other mail is already waking it, because that turn collects the rest.
 `standard` and `update` mail that passes wakes the same session at most once in 15 minutes, and at most three sessions a minute overall.
 A letter held back by either limit wakes its session once the limit lifts.
