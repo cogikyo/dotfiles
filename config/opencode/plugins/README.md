@@ -192,12 +192,12 @@ See [Byline](#byline) for transcript controls and [Hyprd](#hyprd) for desktop no
 
 The sender picks a `level`, which decides when the letter arrives:
 
-| Level       | Target is working               | Target is idle                                                   |
-| ----------- | ------------------------------- | ---------------------------------------------------------------- |
-| `urgent`    | Joins at its next model step    | Starts a turn now                                                |
-| `important` | Waits, then starts its own turn | Starts a turn now                                                |
-| `standard`  | Waits                           | Starts a turn if needed now, or shortly before its cache expires |
-| `update`    | Waits                           | Starts a turn only if needed now                                 |
+| Level       | Target is working               | Target is idle                                    |
+| ----------- | ------------------------------- | ------------------------------------------------- |
+| `urgent`    | Joins at its next model step    | Starts a turn now                                 |
+| `important` | Waits, then starts its own turn | Starts a turn now                                 |
+| `standard`  | Waits                           | Starts a turn if needed now or when a timer fires |
+| `update`    | Waits                           | Starts a turn only if needed now                  |
 
 For `standard` and `update` mail, a small model's [wake check](#wake-check) decides whether the session needs the letter now.
 
@@ -216,10 +216,10 @@ Other releases that land during a turn, such as a Park completion or alarm, leav
 
 `mail/timing.ts` decides when `standard` mail starts a turn in an idle, unparked session without passing the wake check:
 
-- **Claude:** 5 minutes before the prompt cache expires, from the clock that `anthropic/held.ts` records and exports as `expiry`.
-  - Expired clocks are deleted, so no clock means the cache is gone and the letter waits for the next turn.
-  - An assigned Owner, PM or Maintainer is still woken once the letter is 12 hours old, because a cold wake rewrites its whole prompt.
-- **Other models:** no expiry is known, so only an assigned Owner, PM or Maintainer is woken, once the letter is 10 minutes old.
+- **Claude, any role:** 5 minutes before the prompt cache expires.
+  - `anthropic/held.ts` reports the deadline through `expiry` and deletes expired clocks.
+  - Without a live clock, the letter waits for the next turn unless it passes the wake check.
+- **Other models:** after 10 minutes, only for an assigned Owner, PM or Maintainer.
 
 The server checks events and sweeps at startup and every 10 seconds.
 `mail/mail.ts` supplies missing levels on legacy letters when reading mail or loading a receipt.

@@ -7,8 +7,7 @@ import { phase, workWait } from "./verdicts.ts";
 
 const minute = 60_000;
 const lead = 5 * minute;
-// A cold Claude session rewrites its whole prompt to wake, so standard mail that isn't needed now waits 12 hours for a turn it can join.
-const patience = { claude: 12 * 60 * minute, other: 10 * minute };
+const patience = 10 * minute;
 
 export type Rest = { park?: Park; phase?: number; held: boolean; expires: number; patience: number };
 
@@ -33,7 +32,7 @@ export function rest(db: Database, id: string): Rest {
     phase: phase(db, id, metadata),
     held: false,
     expires: (cached && expiry(db, id)) || 0,
-    patience: standing ? patience[cached ? "claude" : "other"] : Infinity,
+    patience: !cached && standing ? patience : Infinity,
   };
 }
 
