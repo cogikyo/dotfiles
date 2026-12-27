@@ -84,9 +84,8 @@ The lane renders both sizes, looks at them, fixes what's off and returns the fil
    - Ask the page's question in `text`, and say about how many minutes it takes to read.
    - Leave `options` out, because he reads the page and then replies in his own words.
      - When there's a clear next step, offer that step as the only option.
-5. End the turn with one line saying the page is ready, and put its link on the next line.
-   - Lab shows the link as a card, so he can open the page again after he answers.
-   - Don't repeat the page in chat.
+5. End the turn with one line saying the page is ready. Don't repeat the page in chat.
+   - Put the link on the next line only if you proposed a workflow instead of sending a read card.
 
 The read card saves the page, its words and his answer for good, so don't copy them anywhere yourself.
 
