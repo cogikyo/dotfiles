@@ -13,6 +13,7 @@ const Result = Schema.Struct({
   index: Schema.Int,
   exit: Schema.Int,
   reason: Schema.Literals(["exited", "stopped", "refused", "lost"]),
+  stop_by: Schema.optionalKey(Schema.Literals(["Cullyn", "systemd"])),
   denied: Schema.optionalKey(Schema.Boolean),
   detail: Schema.optionalKey(Schema.String),
   tail: Schema.String,
