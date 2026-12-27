@@ -376,9 +376,12 @@ Send a changed page again and use the new link.
 Both files must be UTF-8 without NUL, at most 2 MiB for HTML and 256 KiB for Markdown.
 The words and card together must fit Lab's 1 MiB JSON line.
 
-A read card sets `wait` itself, ends `context` with `[Read this first](<link>)` on its own line and offers **Got it** and **Still lost**.
-If the asker passes its own options, the card still adds **Still lost**.
-Only Cullyn can answer it, and **Got it** approves nothing.
+A read card sets `wait` itself and ends `context` with `[Read this first](<link>)` on its own line.
+Only Cullyn can answer. He can type or dictate his reply directly in the composer.
+Leave out `multiple` and either omit `options` or offer one clear next step.
+An approval or live check needs exactly one option.
+In the TUI, click **Read this first** on the open card or the underlined header above your answer to open the page again.
+
 While it's open, `question/server.ts` refuses the asker's `publish`, `run`, `build/*` subagents, new or changed workflow plans, and edits outside `/tmp/opencode/` except to its own standing file.
 Shell commands, reads, scouts, reviews, mail and lanes already running go on.
 Any answer or dismissal ends the hold, and so does closing the session.
@@ -388,6 +391,7 @@ Gemini's own file tools skip `execute.before`, so the hold doesn't stop edits ma
 
 **Kept copies** live under `~/.local/share/cogikyo/lab/write-ups/` on costello, in `YYYY-MM-DD-header/` or `work/YYYY-MM-DD-header/` for either work folder or `work: true`.
 Only read cards get a copy.
+Pages linked beside a workflow without a read card still use temporary preview links.
 The plugin saves `page.html`, `words.md` and `card.json` when it opens the card.
 If the save fails, the card doesn't open.
 
@@ -1853,7 +1857,7 @@ Both pickers group open sessions by the first matching state:
 - **Stale:** seven days or older. PM reassesses or respawns these manually, except Owners and PMs may stay idle.
 
 Press `ctrl+e` to expand or collapse the decision counts.
-`tab` filters by each present kind in order: Done, Permission, Publish, Park, Question, then clears.
+`tab` filters by each present kind in order: Done, Permission, Publish, Workflow, Park, Write-up, Question, Safety stop, then clears.
 Each form and permission counts once. Search also matches decision words, group and details.
 Open prioritizes decisions in that order; Recent puts permissions first.
 

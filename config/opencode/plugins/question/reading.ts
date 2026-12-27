@@ -2,25 +2,24 @@ import path from "node:path";
 import { standing } from "../compact/live.ts";
 import { paths } from "../sessions/reach.ts";
 import type { Question } from "./ledger.ts";
-import { caps, type Ask } from "./rpc.ts";
+import { caps, readLabel, type Ask } from "./rpc.ts";
 
 const lost = "Still lost";
 const scratch = "/tmp/opencode/";
 
 export function reading(ask: Ask): Ask {
-  const { read, options = [{ label: "Got it" }] } = ask;
+  const { read, options = [] } = ask;
   if (!read) return ask;
-  const choices = options.some(({ label }) => label === lost) ? options : [...options, { label: lost }];
-  if (choices.length > caps.options)
+  if (ask.multiple || options.length > 1)
     throw new Error(
-      `questions: a \`read\` card adds “${lost}”, so pass at most ${caps.options - 1} options (on "${ask.header}")`,
+      `questions: omit \`multiple\` on a \`read\` card and offer at most one next step in \`options\` (on "${ask.header}")`,
     );
-  const mark = `[Read this first](${read.link})`;
+  const mark = `[${readLabel}](${read.link})`;
   const context = ask.context.endsWith(`\n${mark}`) || ask.context === mark ? ask.context : `${ask.context}\n\n${mark}`;
   const over = Array.from(context).length - caps.context;
   if (over > 0)
     throw new Error(`questions: cut ${over} characters from \`context\` to fit the page link (on "${ask.header}")`);
-  return { ...ask, options: choices, context };
+  return { ...ask, context };
 }
 
 export function starts(tool: string, input: unknown, directory: string, sessionID: string) {

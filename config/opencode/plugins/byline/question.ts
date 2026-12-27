@@ -12,7 +12,9 @@ import {
 } from "@opentui/core";
 import type { Plugin } from "@opencode/plugin/tui";
 import { Schema } from "effect";
-import { Ask as Card, caps, id as questionID } from "../question/rpc.ts";
+import { open } from "../artifact/link.ts";
+import { Ask as Current, caps, id as questionID } from "../question/rpc.ts";
+import { parchment, scroll } from "../question/sidebar.tsx";
 import { native, owned, type Ledger } from "./ledger.ts";
 import { padding } from "./lane.ts";
 import { clip } from "./notice.ts";
@@ -22,12 +24,12 @@ type Message = NonNullable<ReturnType<Context["data"]["session"]["message"]["get
 type Notice = Extract<Message, { type: "synthetic" }>;
 type Tool = Extract<Extract<Message, { type: "assistant" }>["content"][number], { type: "tool" }>;
 type Option = { label: string; name: string; star: boolean; description: string };
-type Ask = { header: string; question: string; options: readonly Option[] };
+type Ask = { header: string; question: string; options: readonly Option[]; link?: string };
 type Answer = { choices: readonly string[]; typed: readonly string[]; images?: string };
 type Form = { asks: readonly Ask[]; answers?: readonly Answer[]; note?: string };
 export type History = ReadonlyMap<string, readonly (Form | undefined)[]>;
 type Tones = { accent: RGBA; text: RGBA; muted: RGBA; rule: RGBA; agreed: RGBA; star: RGBA };
-type Paint = { renderer: CliRenderer; tones: Tones; column: number; room: number };
+type Paint = { renderer: CliRenderer; tones: Tones; column: number; room: number; visit: (link: string) => void };
 type Scan = { context: Context; sessionID: string; ledger: Ledger; receipts: ReadonlyMap<Renderable, Form> };
 
 const recommended = /\s*\(recommended\)\s*$/i;
@@ -50,12 +52,15 @@ export function question(row: Renderable, blocks: readonly Renderable[], scan: S
     return true;
   }
   const tones = palette(context);
+  if (form.asks[0].link) tones.accent = parchment;
   const column = Math.max(1, inset(block));
   const room = Math.max(0, Math.trunc(row.width) - column - 2);
   const key = JSON.stringify([form, Object.values(tones).map((tone) => tone.toInts()), column, room]);
   const known = shown.get(row);
   const fresh = known?.key === key && !known.node.isDestroyed;
-  const node = fresh ? known.node : build(form, { renderer: context.renderer, tones, column, room });
+  const node = fresh
+    ? known.node
+    : build(form, { renderer: context.renderer, tones, column, room, visit: (link) => open(context, link) });
   if (known && known.node !== node) unmount(known.node, ledger);
   shown.set(row, { key, node });
   ledger.hide(block);
@@ -121,6 +126,11 @@ export function receipts(rows: readonly Renderable[], entries: History) {
   return found;
 }
 
+const Card = Schema.Union([
+  Current,
+  Schema.Struct({ ...Current.fields, read: Current.fields.read.schema.fields.link }),
+]);
+type Card = typeof Card.Type;
 const card = Schema.is(Card);
 
 function collect({ state }: Tool, cards: Map<string, Card>) {
@@ -165,15 +175,19 @@ function speaker(message: Notice, header: string) {
   return who.startsWith("session ") && who.endsWith(`(${by})`) ? who : undefined;
 }
 
-function picks(selected: string | undefined, { options = [], multiple }: Card) {
+function picks(selected: string | undefined, { options = [], multiple, read }: Card) {
   if (!selected) return [];
   const labels = options.map(({ label }) => label);
   if (multiple && selected.includes("; ") && labels.some((label) => label.includes("; "))) return;
   const choices = multiple ? selected.split("; ") : [selected];
-  return choices.every((value) => labels.includes(value)) ? choices : undefined;
+  return typeof read === "string" || choices.every((value) => labels.includes(value)) ? choices : undefined;
 }
 
+const readingNote =
+  /\n(?:Act on his reply\. Send another page only if he says he's still lost\. His words alone approve nothing|(?:He has read the page\. Go on |(?:If he's|He's) [^,\n]+, (?:so )?rewrite the part )[^\n]+(?:this approves nothing new|ask again before anything else))\.$/;
+
 function readAnswer(body: string, id: string, item: Card): Answer | undefined {
+  if (item.read) body = body.replace(readingNote, "");
   const images = /(?:^|\n)(\d+ images?) came with it; read with `questions \{read: "(qst_\w+)"\}`\.$/.exec(body);
   const attached = images?.[2] === id ? images : undefined;
   const data = attached ? body.slice(0, attached.index) : body;
@@ -201,8 +215,13 @@ function reply(message: Notice, id: string, item: Card): Form | undefined {
     description: description?.replace(/\s+/g, " ").trim() ?? "",
     star: !!star,
   }));
+  for (const label of given.choices) {
+    if (!options.some(({ label: existing }) => existing === label))
+      options.push({ label, name: label, description: "", star: false });
+  }
+  const link = typeof item.read === "string" ? item.read : item.read?.link;
   return {
-    asks: [{ header: `${item.header} · Answered by ${who}`, question: item.text, options }],
+    asks: [{ header: `${item.header} · Answered by ${who}`, question: item.text, options, link }],
     answers: [given],
   };
 }
@@ -306,7 +325,7 @@ function build({ asks, answers, note }: Form, paint: Paint) {
     borderStyle: "rounded",
     borderColor: answers ? tones.accent : tones.muted,
     titleColor: answers ? tones.accent : tones.muted,
-    title: ` ${asks.length} ${asks.length === 1 ? "question" : "questions"} `,
+    title: asks[0].link ? ` ${scroll} ` : ` ${asks.length} ${asks.length === 1 ? "question" : "questions"} `,
     paddingLeft: paint.column - 1,
     paddingRight: 1,
     flexShrink: 0,
@@ -320,10 +339,23 @@ function build({ asks, answers, note }: Form, paint: Paint) {
   return root;
 }
 
-function section({ header, question: text, options }: Ask, answer: Answer | undefined, paint: Paint) {
+function section({ header, question: text, options, link }: Ask, answer: Answer | undefined, paint: Paint) {
   const { renderer, tones } = paint;
   const nodes: Renderable[] = [];
-  if (header.trim()) nodes.push(line(renderer, header.trim(), tones.muted));
+  if (header.trim()) {
+    const title = line(renderer, header.trim(), link ? parchment : tones.muted);
+    if (link) {
+      title.alignSelf = "flex-start";
+      title.selectable = false;
+      title.attributes = TextAttributes.UNDERLINE;
+      title.onMouseUp = (event) => {
+        if (event.button !== 0 || event.isDragging || renderer.getSelection()?.getSelectedText()) return;
+        event.stopPropagation();
+        paint.visit(link);
+      };
+    }
+    nodes.push(title);
+  }
   nodes.push(new TextRenderable(renderer, { content: text, fg: tones.accent, attributes: TextAttributes.BOLD }));
   const width = Math.max(...options.map(span));
   for (const item of options) nodes.push(choice(item, answer?.choices.includes(item.label) ?? false, width, paint));

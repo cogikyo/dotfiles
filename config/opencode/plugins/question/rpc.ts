@@ -75,9 +75,14 @@ const Unpark = Schema.Struct({
 });
 
 const File = Schema.String.check(Schema.isPattern(/^\/[^\0]+$/u, { expected: "an absolute file path" }));
+const page = String.raw`https://lab\.cogikyo\.com/sessions/html/[0-9a-f]{64}`;
+export const readLabel = "Read this first";
+const mark = new RegExp(String.raw`(?:^|\n)\[${readLabel}\]\((${page})\)\s*$`, "u");
+export const readLink = (row: Row) => mark.exec(row.context)?.[1];
+
 const Read = Schema.Struct({
   link: Schema.String.check(
-    Schema.isPattern(/^https:\/\/lab\.cogikyo\.com\/sessions\/html\/[0-9a-f]{64}$/u, {
+    Schema.isPattern(new RegExp(`^${page}$`, "u"), {
       expected: "the page link `cogictl preview` printed",
     }),
   ),

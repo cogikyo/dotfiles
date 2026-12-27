@@ -2,10 +2,10 @@ import { Effect } from "effect";
 import { createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { offered } from "../publish/item.ts";
 import { headers } from "../publish/offer.ts";
-import { api as questionApi, type Row as QuestionRow } from "../question/rpc.ts";
+import { api as questionApi, readLink, type Row as QuestionRow } from "../question/rpc.ts";
 import type { Context } from "./source.ts";
 
-export const kinds = ["done", "permission", "publish", "workflow", "park", "question", "stop"] as const;
+export const kinds = ["done", "permission", "publish", "workflow", "park", "read", "question", "stop"] as const;
 export type Kind = (typeof kinds)[number];
 export type Attention = { readonly counts: Partial<Record<Kind, number>>; readonly variants: readonly string[] };
 type Channel = "form" | "permission";
@@ -37,9 +37,9 @@ export function variants(form: Ref) {
   return (offered(form) ?? []).map(({ kind }) => headers[kind]);
 }
 
-export function tally(current: Attention | undefined, kind: Kind, found: readonly string[] = [], count = 1): Attention {
+export function tally(current: Attention | undefined, kind: Kind, found: readonly string[] = []): Attention {
   return {
-    counts: { ...current?.counts, [kind]: (current?.counts[kind] ?? 0) + count },
+    counts: { ...current?.counts, [kind]: (current?.counts[kind] ?? 0) + 1 },
     variants: [...new Set([...(current?.variants ?? []), ...found])],
   };
 }
@@ -120,7 +120,7 @@ function settleScan(scan: Scan, sessionID: string) {
 }
 
 function watchLedger({ client, data }: Context, loading: Promise<void>) {
-  const [counts, setCounts] = createSignal(new Map<string, number>());
+  const [counts, setCounts] = createSignal(new Map<string, Attention>());
   let controller: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -139,11 +139,11 @@ function watchLedger({ client, data }: Context, loading: Promise<void>) {
         loading,
       ]);
       if (current.signal.aborted || !result) return;
-      const next = new Map<string, number>();
+      const next = new Map<string, Attention>();
       for (const row of result.questions) {
         if (!needsAttention(row)) continue;
         const root = row.root ?? data.session.root(row.asker);
-        next.set(root, (next.get(root) ?? 0) + 1);
+        next.set(root, tally(next.get(root), readLink(row) ? "read" : "question"));
       }
       setCounts(next);
     } finally {
@@ -170,17 +170,16 @@ function watchLedger({ client, data }: Context, loading: Promise<void>) {
 
 function combineRoots(
   known: Requests | null | undefined,
-  extra: ReadonlyMap<string, number>,
+  extra: ReadonlyMap<string, Attention>,
   rootOf: (sessionID: string) => string,
 ) {
   if (known === undefined) return undefined;
   if (known === null && !extra.size) return null;
-  const roots = new Map<string, Attention>();
+  const roots = new Map(extra);
   for (const owner of known?.values() ?? []) {
     const root = rootOf(owner.sessionID);
     roots.set(root, tally(roots.get(root), owner.kind, owner.variants));
   }
-  for (const [root, count] of extra) roots.set(root, tally(roots.get(root), "question", [], count));
   return roots;
 }
 

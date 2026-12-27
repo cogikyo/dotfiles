@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { open, tint } from "../artifact/link.ts";
-import type { Row } from "./rpc.ts";
-import { Action, type Context } from "./sidebar.tsx";
+import { readLabel, readLink, type Row } from "./rpc.ts";
+import { Action, parchment, scroll, type Context } from "./sidebar.tsx";
 
 const icon = { image: "\u{f02e9}", page: "\u{f059f}" };
 
@@ -17,6 +17,8 @@ const escaped = /\\([!-/:-@[-`{-~])/gu;
 function previews(row: Row) {
   if (row.terminal) return [];
   const found = new Map<string, string>();
+  const page = readLink(row);
+  if (page) found.set(page, readLabel);
   for (const text of [row.text, row.context, ...row.options.map((option) => option.description ?? "")]) {
     for (const { groups: { label = "", target, bare } = {} } of text.matchAll(mention)) {
       const url = target ?? bare;
@@ -26,7 +28,8 @@ function previews(row: Row) {
   }
   return [...found].map(([url, label], index) => ({
     url,
-    icon: url.includes("/html/") ? icon.page : icon.image,
+    icon: url === page ? scroll : url.includes("/html/") ? icon.page : icon.image,
+    tone: url === page ? parchment : undefined,
     label: label || (found.size > 1 ? `Preview ${index + 1}` : "Preview"),
   }));
 }
@@ -55,7 +58,7 @@ export function DockPreviews(props: { context: Context; row: Row; maxHeight: num
                   context={props.context}
                   prefix={`${link.icon} `}
                   label={link.label}
-                  tone={tint(props.context, over())}
+                  tone={link.tone && !over() ? link.tone : tint(props.context, over())}
                   run={() => open(props.context, link.url)}
                 />
               </box>

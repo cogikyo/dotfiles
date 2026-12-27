@@ -14,6 +14,7 @@ import {
   bold,
   ink,
   Pager,
+  paper,
   Rail,
   secondary,
   SidebarQuestions,
@@ -55,7 +56,7 @@ function DockBody(props: { context: Context; row: Row; details: boolean; maxHeig
       contentOptions={{ minHeight: 0 }}
       horizontalScrollbarOptions={{ visible: false }}
     >
-      <text fg={ink(theme())} attributes={bold}>
+      <text fg={paper(props.row)?.tone ?? ink(theme())} attributes={bold}>
         {props.row.text}
       </text>
       <Show when={props.row.terminal}>
@@ -303,13 +304,15 @@ function receiptSummary(context: Context, receipt: Receipt) {
 
 function ReceiptView(props: { context: Context; store: LiveStore; sessionID: string; receipt: Receipt }) {
   const theme = () => props.context.theme;
+  const page = createMemo(() => (props.receipt.kind !== "gone" ? paper(props.receipt.row) : undefined));
   const open = () => props.store.open(props.sessionID);
   const reopenable = () =>
     props.receipt.kind === "closed" && !props.receipt.row.terminal ? props.receipt.row : undefined;
 
   return (
     <box flexDirection="row" flexWrap="wrap" columnGap={2} paddingLeft={3} paddingRight={2}>
-      <text fg={reopenable() ? secondary(theme()) : theme().text.feedback.warning.base}>
+      <text fg={page()?.tone ?? (reopenable() ? secondary(theme()) : theme().text.feedback.warning.base)}>
+        {page()?.prefix}
         {receiptSummary(props.context, props.receipt)}
       </text>
       <Show when={reopenable()}>
@@ -341,10 +344,7 @@ function ComposerTop(props: { context: Context; store: LiveStore; sessionID: str
     const aside = props.store.open(props.sessionID).find(props.store.aside);
     if (!aside) return [];
     return [
-      {
-        label: `Show · ${aside.header}`,
-        run: () => props.store.select(props.sessionID, aside.id),
-      },
+      { ...paper(aside), label: `Show · ${aside.header}`, run: () => props.store.select(props.sessionID, aside.id) },
     ];
   });
   const reply = untrack(() => replies(props.context, props.store, props.sessionID));
@@ -363,7 +363,10 @@ function ComposerTop(props: { context: Context; store: LiveStore; sessionID: str
         <box marginBottom={target() ? 0 : 1} flexShrink={0}>
           <Show when={current().row} keyed>
             {(row) => (
-              <Rail borderColor={secondary(theme())} backgroundColor={theme().background.raised.base}>
+              <Rail
+                borderColor={paper(row)?.tone ?? secondary(theme())}
+                backgroundColor={theme().background.raised.base}
+              >
                 <Dock
                   context={props.context}
                   store={props.store}
@@ -402,6 +405,7 @@ function ComposerTop(props: { context: Context; store: LiveStore; sessionID: str
               <box paddingLeft={3}>
                 <Action
                   context={props.context}
+                  {...paper(row())}
                   label={`Reply before chat · ${row().header}`}
                   run={() => props.store.select(props.sessionID, row().id)}
                 />

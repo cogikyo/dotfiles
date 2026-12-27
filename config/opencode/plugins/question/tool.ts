@@ -12,7 +12,7 @@ export const Input = Schema.Struct({
     Schema.Array(Ask)
       .check(Schema.isMinLength(1), Schema.isMaxLength(caps.asks))
       .annotate({
-        description: `Open 1 to ${caps.asks} independent cards. Use a short sidebar header (≤${caps.header}). Lead text (≤${caps.text}) with one short, self-contained question in plain language about the desired outcome. Don't ask Cullyn to diagnose the cause. Text and labels alone must show the target, scope, consequences and material risk days later. In options (≤${caps.options}; required for approval and check), give each real outcome a short, distinct action label. For yes/no decisions, include a choice to decline or keep what's there. Hide leaves the card open. Dismiss closes it without answering or approving. Details shows context (≤${caps.context}) for a brief reason, evidence and where to review it, and description for trade-offs. Optional: multiple, wait (set true up front for a required answer), approval (set true for Cullyn alone to decide), check (ready or verdict for an attended live check; implies wait and approval), reraises (the qst_ ID this one asks again), unpark (the choice that restarts a parked session, and that session's ID), read (a Lab page he must read first).`,
+        description: `Open 1 to ${caps.asks} independent cards. Use a short sidebar header (≤${caps.header}). Lead text (≤${caps.text}) with one short, self-contained question in plain language about the desired outcome. Don't ask Cullyn to diagnose the cause. Text and labels alone must show the target, scope, consequences and material risk days later. In options (≤${caps.options}; required for approval and check), give each real outcome a short, distinct action label. For yes/no decisions without read, include a choice to decline or keep what's there. Hide leaves the card open. Dismiss closes it without answering or approving. Details shows context (≤${caps.context}) for a brief reason, evidence and where to review it, and description for trade-offs. Optional: multiple, wait (set true up front for a required answer), approval (set true for Cullyn alone to decide), check (ready or verdict for an attended live check; implies wait and approval), reraises (the qst_ ID this one asks again), unpark (the choice that restarts a parked session, and that session's ID), read (a write-up with at most one next step and no multiple).`,
       }),
   ),
   answer: Schema.optionalKey(
@@ -43,7 +43,7 @@ export const description = [
   "`ask` returns IDs at once. Continue independent work. A required wait permits idle immediately once blocked. Optional applies only during active work. All open cards show Blocking after 15 quiet seconds in the asker's subtree. Answers arrive as notices; do not poll.",
   "Set `approval: true` for Cullyn's approval or required review, including scope and permission decisions without a dedicated tool. Approvals and live checks need selectable `options`. Chat never grants card approval.",
   "To ask whether to restart a parked session outside your own tree, add `unpark: { choice, session }` to an approval card. Cullyn's pick of `choice` releases that park, so never clear it yourself.",
-  "For a write-up, `read: { link, page, words }` takes the link `cogictl preview` printed and the absolute paths of the HTML sent and its Markdown. Add `work: true` inside `read` for LeadPier or Trend outside their folders. Only Cullyn answers that card, with “Got it” or “Still lost”, and you can't start new work until he does.",
+  "For a write-up, `read: { link, page, words }` takes the link `cogictl preview` printed and the absolute paths of the HTML sent and its Markdown. Add `work: true` inside `read` for LeadPier or Trend outside their folders. Only Cullyn answers. Wait for his reply before starting new work. Omit `multiple` and offer at most one clear next step in `options` (required for approval or a live check).",
   "Parents see their children's asks and may answer ordinary ones. First answer wins. Never answer your own card or an approval. A session's answer approves nothing.",
   "Check chat first. Close your own or a descendant's card with a reason when a clear ordinary reply or other change makes it unnecessary. If still blocked, use the same open card. Respect refusals and deferrals.",
   "`list` shows open questions and those settled in the last day; `read` shows one in full with its answer images.",
@@ -99,7 +99,7 @@ function validateAsks(asks: NonNullable<Input["ask"]>) {
   if (!missingOptions.length) return;
   const headers = missingOptions.map((item) => `"${item.header}"`).join(", ");
   throw new Error(
-    `questions: approval and live-check questions require at least one selectable option in \`options\` (missing on ${headers}); neither desktop nor phone submits free-text chat as approval. Label each choice with what happens next and retry.`,
+    `questions: approval and live-check questions require at least one selectable option in \`options\` (exactly one with \`read\`; missing on ${headers}); neither desktop nor phone submits free-text chat as approval. Label each choice with what happens next and retry.`,
   );
 }
 
@@ -128,8 +128,9 @@ export function tool(core: Service) {
   const ask = async (asks: NonNullable<Input["ask"]>, call: Call) => {
     validateAsks(asks);
     validateUnparks(asks);
-    if (asks.filter(({ read }) => read).length > 1) throw new Error("questions: ask one `read` card at a time");
-    const earlier = asks.some(({ read }) => read) ? await core.unread(call.sessionID) : [];
+    const pages = asks.filter(({ read }) => read).length;
+    if (pages > 1) throw new Error("questions: ask one `read` card at a time");
+    const earlier = pages ? await core.unread(call.sessionID) : [];
     const made = await core.ask(asks.map(reading), call);
     const self = { by: call.sessionID, ancestor: false };
     await Promise.all(
@@ -138,7 +139,9 @@ export function tool(core: Service) {
     const parent = made[0]?.parent;
     return [
       `Asked ${made.map((question) => `${question.id} ("${question.header}")`).join(", ")}.`,
-      "Continue independent work. Stop when blocked. Answers arrive as notices.",
+      pages
+        ? "Wait for Cullyn's reply before starting new work. Answers arrive as notices."
+        : "Continue independent work. Stop when blocked. Answers arrive as notices.",
       ...(parent ? [`Your parent ${parent} sees them now.`] : []),
     ].join(" ");
   };

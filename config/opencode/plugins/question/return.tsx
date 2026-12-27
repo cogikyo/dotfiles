@@ -4,7 +4,7 @@ import { Action, type Context } from "./sidebar.tsx";
 
 export function ReturnActions(props: {
   context: Context;
-  items: { label: string; run: () => void }[];
+  items: Pick<Parameters<typeof Action>[0], "label" | "run" | "prefix" | "tone">[];
   priority?: number;
 }) {
   const { context, priority } = untrack(() => ({ context: props.context, priority: props.priority }));
@@ -16,7 +16,7 @@ export function ReturnActions(props: {
   return (
     <Show when={props.items.length}>
       <box paddingLeft={3} flexDirection="row" flexWrap="wrap" columnGap={3}>
-        <For each={props.items}>{(item) => <Action context={context} label={item.label} run={item.run} />}</For>
+        <For each={props.items}>{(item) => <Action context={context} {...item} />}</For>
       </box>
     </Show>
   );

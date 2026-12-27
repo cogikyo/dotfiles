@@ -8,6 +8,7 @@ import { live as liveMail } from "../mail/live.ts";
 import { type Level, mailable } from "../mail/mail.ts";
 import { api } from "../mail/rpc.ts";
 import { looks } from "../mail/tone.ts";
+import { parchment, scroll } from "../question/sidebar.tsx";
 import { colors, pressure, roles } from "../statusline/palette.ts";
 import { mix } from "../statusline/working.tsx";
 import { dither, looks as roleLooks } from "./dither.ts";
@@ -349,6 +350,7 @@ export const requestMarks: Record<RequestKind, MarkStyle> = {
   publish: { glyph: "\u{f011d}", name: "Publish", color: (theme) => theme.text.feedback.info.base },
   workflow: { glyph: "\uf52e", name: "Workflow", color: (theme) => theme.hue.accent[200] },
   park: { glyph: "\uf28b", name: "Park", color: fixed(colors.brightBlue) },
+  read: { glyph: scroll, name: "Write-up", color: fixed(parchment) },
   question: { glyph: "?", name: "Question", color: fixed(colors.magenta) },
   stop: { glyph: "\uf28d", name: "Safety stop", color: fixed(colors.red) },
 };

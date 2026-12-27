@@ -3,11 +3,14 @@ import { RGBA, TextAttributes, type BoxRenderable } from "@opentui/core";
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 import { mix } from "../statusline/working.tsx";
 import type { Group, LiveStore } from "./live.ts";
-import type { Row } from "./rpc.ts";
+import { readLink, type Row } from "./rpc.ts";
 
 export type Context = Plugin.Context;
 
 export const bold = TextAttributes.BOLD;
+export const parchment = RGBA.fromHex("#F1CE96");
+export const scroll = "\uef0d";
+export const paper = (row: Row) => (readLink(row) ? { prefix: `${scroll} `, tone: parchment } : undefined);
 const light = RGBA.fromHex("#e4e4e4");
 const dark = RGBA.fromHex("#202020");
 export const ink = (theme: Context["theme"]) => (theme.background.raised.base.g < 0.5 ? light : dark);
@@ -125,6 +128,7 @@ function SidebarRow(props: { context: Context; store: LiveStore; sessionID: stri
   const theme = () => props.context.theme;
   const selected = () => props.store.active(props.sessionID).row?.id === props.row.id;
   const cue = () => urgencyCue(props.row, theme());
+  const page = createMemo(() => paper(props.row));
   const mark = () => (props.store.open(props.sessionID).length === 1 ? "?" : selected() ? "›" : " ");
 
   return (
@@ -133,8 +137,8 @@ function SidebarRow(props: { context: Context; store: LiveStore; sessionID: stri
         <Action
           context={props.context}
           primary={selected()}
-          tone={selected() ? ink(theme()) : undefined}
-          prefix={`${mark()} `}
+          tone={page()?.tone ?? (selected() ? ink(theme()) : undefined)}
+          prefix={page()?.prefix ?? `${mark()} `}
           label={props.row.header}
           run={() => props.store.select(props.sessionID, props.row.id)}
         />
