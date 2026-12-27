@@ -29,9 +29,11 @@ Questions about scope or the product go to the Owner.
 
 - When work ahead stalls, look down the order for the first release that's reviewed, has no known problem and doesn't need the stalled work, and move it up.
   - Name what blocks each one you pass over.
-- Every other reason to wait still counts:
-  - a real dependency, or a landing that would disturb another session's checks
-  - a hold, a freeze, a reading pause, a missing approval, or an order the user asked for
+- Every other reason to hold a landing still counts:
+  - a real dependency, or another session's checks that it would disturb
+  - a hold, a freeze, a missing approval, or an order the user asked for
+  - a page the user is still reading
+  - an open card that the landing would cancel, until you end its slot and its owner withdraws it
 - Before it lands, put it on the current target branch and repeat the checks its repo requires there.
 - Start independent work from the current target branch, and never build an approved change on one the user hasn't decided.
 
