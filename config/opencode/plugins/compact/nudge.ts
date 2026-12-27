@@ -80,8 +80,9 @@ export const SUMMARY = [
 export const CHILD =
   "- This is a delegate child session. Keep its brief's objective, write scope, exclusions, rules, and acceptance checks, as updated by later prompts.";
 
+export const CARRY = "msg_carry_";
 export const WAKE =
-  "Compaction finished while the session was idle; follow the recovery line in the checkpoint summary.";
+  "Carry on after the compaction attempt. If it succeeded, follow the checkpoint's recovery line. Give newer input priority.";
 
 export const description = `Queue compaction after this turn. A follow-up resumes the session unless an assigned Owner, PM or Maintainer uses \`standby: true\` between assignments (${label(STANDBY)} minimum, no follow-up). Pass \`requested: true\` only when the user explicitly asked to compact; otherwise wait for the applicable threshold (this model's minimum for unrequested compaction, or ${label(STANDBY)} in Focus where that's lower, unless entering standby) and a clear finished-work point: a commit landed, the task is done or, in Focus, a round is finished, no running children, edits, or repairs are in flight, and no question is open, including an unanswered user question. Ask via \`questions\` only if that point is unclear and the tool is available. When a turn finishes the session's original ask and is closing via \`done\`, \`done\` replaces compaction. Before calling it, a root session entering standby or owing anything past this turn updates its standing file, \`${standing("<session ID>")}\`.`;
 

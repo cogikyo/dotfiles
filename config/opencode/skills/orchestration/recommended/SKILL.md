@@ -55,7 +55,7 @@ Recovery grants no approval to resume, lift a freeze, close lanes, compact or re
 ### Checkpoint verification
 
 Keep full session-wide audits in `/regroup` for real drift.
-Send a compact brief with the session ID, boundary ID and `seq`, standing-file path, specific claims to verify, **Mail since** IDs, relevant `[omitted: …]` or `[clipped: …]` ranges, and any **Unfinished turn** or **Earlier replies** pointers.
+Send a compact brief with the session ID, boundary ID and `seq`, standing-file path, specific claims to verify, **Mail since** IDs, relevant `[omitted: …]` or `[clipped: …]` ranges, and any **Unfinished turn** pointers.
 Direct the leaf to start with small batched reads (exact `part` refs, indexed SQL over the needed rows or `seq` ranges, and live Git), treat pointers and standing notes as leads without authority, widen whenever a gap or older decision needs proof, and report only discrepancies and additions:
 
 - Verify **Last reply**, **Unfinished turn**, and **Workflow** completion claims against records.
@@ -63,7 +63,7 @@ Direct the leaf to start with small batched reads (exact `part` refs, indexed SQ
   - Never treat **Unfinished turn** calls as reported or delivered; recover needed outputs first.
 - Find decisions, holds, or approvals from before the boundary that still bind, including user words, settled answers, and tool, workflow, or Publish results.
   - Start with bounded SQL over pre-boundary decision rows and widen when a reference or gap needs proof.
-- Read messages named by `[omitted: …]`, `[clipped: …]`, or **Earlier replies** pointers when they could change the work.
+- Read omitted or clipped messages when they could change the work.
 - Read all mail listed under **Mail since …** by ID and this session's replies after that cutoff.
   - Report promises, waiting items, holds, relayed rules, and decisions the standing file lacks.
 

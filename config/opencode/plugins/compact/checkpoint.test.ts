@@ -36,7 +36,7 @@ function build(
     automations: overrides.automations,
     mail: { received: [], sent: [], unreachable: [] },
     git: "Directory: `/tmp`",
-    history,
+    history: { entries: history },
     notes: overrides.notes ?? { state: "missing", file: "/tmp/ses_root.md" },
     hasImages: overrides.hasImages,
   });
@@ -68,8 +68,7 @@ describe("checkpoint Older user words cap", () => {
     expect(older).toContain("old-10");
     expect(older).not.toContain("old-1 ");
     expect(older).toContain("[omitted:");
-    expect(older).toContain("older user messages before the boundary");
-    expect(older).toContain("`msg_u1` through");
+    expect(older).toContain("older messages before the boundary");
   });
 
   test("clips a 7K newest older message so the section stays strictly <= 6K chars when recent is empty", () => {
@@ -87,7 +86,7 @@ describe("checkpoint Older user words cap", () => {
     expect(older).toContain("latest-before-end");
     expect(older).toContain("[clipped:");
     expect(older).not.toContain("earliest");
-    expect(older).toContain("[omitted: 1 older user messages before the boundary, `msg_u1` through `msg_u1`");
+    expect(older).toContain("[omitted: older messages before the boundary");
   });
 });
 
@@ -122,9 +121,16 @@ describe("checkpoint Standing and Automations budgets", () => {
   });
 });
 
-function spoke(seq: number, text: string, id = `msg_a${seq}`): Entry[] {
+function spoke(seq: number, text: string): Entry[] {
   return [
-    { kind: "assistant", id, seq, at: at + seq * 1000, finish: "stop", parts: [{ ord: 1, type: "text", text }] },
+    {
+      kind: "assistant",
+      id: `msg_a${seq}`,
+      seq,
+      at: at + seq * 1000,
+      finish: "stop",
+      parts: [{ ord: 1, type: "text", text }],
+    },
     { kind: "idle", id: `msg_i${seq}`, seq: seq + 1, at: at + (seq + 1) * 1000, outcome: "succeeded" },
   ];
 }
@@ -139,25 +145,6 @@ function toolCall(seq: number, name: string, input: unknown = {}, id = `msg_t${s
     parts: [{ ord: 1, type: "tool", name, status: "completed", input }],
   };
 }
-
-test("checkpoint keeps earlier substantial text pointer across status replies and repeated parks", () => {
-  const output = build([
-    user(4, "Investigate the missing data. Report the evidence and caveats."),
-    ...spoke(
-      3159,
-      `The wider sample supports six candidates. ${"Evidence and caveats. ".repeat(240)}`,
-      "msg_research_3159",
-    ),
-    ...spoke(3215, "Status 3215: short update."),
-    ...spoke(3826, "Status 3826: short update."),
-    { kind: "compaction", id: "msg_c3836", seq: 3836, at: at + 3836 * 1000 },
-    user(3846, "Park until noon."),
-    ...spoke(3886, "Parked. I'll wait for you."),
-  ]);
-  expect(section(output, "Earlier replies")).toContain("`msg_research_3159#1`");
-  expect(section(output, "Earlier replies")).toContain("seq 3159");
-  expect(section(output, "Unfinished turn")).toBe("");
-});
 
 test("checkpoint surfaces unreported tool work across workflow end and clears after a final reply", () => {
   const history: Entry[] = [
@@ -174,11 +161,7 @@ test("checkpoint surfaces unreported tool work across workflow end and clears af
   expect(section(interrupted, "Unfinished turn")).toContain("workflow end at seq 7599");
   expect(section(interrupted, "Last reply")).toContain("Stale relative to the unfinished turn below");
 
-  const completed = build([
-    ...history,
-    { kind: "compaction", id: "msg_c7657", seq: 7657, at: at + 7657 * 1000 },
-    ...spoke(7999, "The completed audit found 35 pauses. Here is the evidence."),
-  ]);
+  const completed = build([...history, ...spoke(7999, "The completed audit found 35 pauses. Here is the evidence.")]);
   expect(section(completed, "Unfinished turn")).toBe("");
   expect(section(completed, "Last reply")).not.toContain("Stale relative");
 });

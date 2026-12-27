@@ -93,7 +93,7 @@ function reply(entries: readonly Entry[], at: number) {
   const last = entries[index];
   if (last?.kind !== "assistant" || last.finish !== "stop") return;
   if (!last.parts.some((part) => part.type === "text" && part.text.trim())) return;
-  const after = entries.slice(index + 1).filter(({ kind }) => kind !== "compaction");
+  const after = entries.slice(index + 1);
   const ended = (entry: Entry) => entry.kind === "idle" && entry.outcome === "succeeded" && entry.at < at;
   if (after.length && after.every(ended)) return last;
 }

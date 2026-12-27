@@ -1,4 +1,5 @@
 import { type DateTime, Predicate, Schema } from "effect";
+import { CARRY } from "../compact/nudge.ts";
 import { requests } from "../mail/letter.ts";
 import { read, routine } from "../mail/mail.ts";
 import { awaiting as publishing } from "../publish/server.ts";
@@ -366,7 +367,13 @@ function current(info: Turn) {
   const period = messages.slice(start + 1);
   const wake = alarm(period, session);
   if (wake === "stale") return;
-  if (!wake && start < 0 && period.some((message) => message.type === "compaction") && !period.some(fromUser)) return;
+  if (
+    !wake &&
+    start < 0 &&
+    period.some((message) => message.type === "compaction") &&
+    !period.some((message) => fromUser(message) || (message.type === "synthetic" && message.id.startsWith(CARRY)))
+  )
+    return;
   const turn = period.slice(Math.max(0, period.findLastIndex(fromUser)));
   const response = turn.slice(turn.findLastIndex(input) + 1);
   const reply = response.findLast((message) => message.type === "assistant");

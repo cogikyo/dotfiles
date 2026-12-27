@@ -88,6 +88,9 @@ export function cleanupNote(file: string, { sessionID, messageID }: Tool.Context
   if (Schema.is(Followup)(note) && note.state === "cleanup") return { ...note, seq: row.seq };
 }
 
+const previousWake =
+  "Compaction finished while the session was idle; follow the recovery line in the checkpoint summary.";
+
 const inputs = `
   SELECT id, seq, type, data -> '$.metadata' AS metadata, data ->> '$.text' AS text,
     (${humanInput("data", "lab")}) AS human,
@@ -98,7 +101,8 @@ const inputs = `
     AND (type = 'user' OR (type = 'synthetic' AND data ->> '$.metadata.notice' IS NOT 'restart'
       AND coalesce(data ->> '$.metadata.source','') NOT IN ('subagent','shell','lanes','revive')
       AND NOT (data ->> '$.metadata.source' IS 'question' AND data ->> '$.metadata.state' IS 'check')
-      AND json_type(data, '$.metadata.instruction.paths') IS NOT 'array' AND data ->> '$.text' IS NOT ?3))
+      AND json_type(data, '$.metadata.instruction.paths') IS NOT 'array'
+      AND data ->> '$.text' IS NOT ?3 AND data ->> '$.text' IS NOT ?4))
   ORDER BY seq DESC`;
 
 type Source = {
@@ -125,7 +129,9 @@ const Followup = Schema.Struct({
 export function source(file: string, { sessionID, messageID }: Tool.Context) {
   return opened(file, (db) => {
     const letters: { id: string; message: string }[] = [];
-    for (const row of db.query<Source, [string, string, string]>(inputs).iterate(sessionID, messageID, WAKE)) {
+    for (const row of db
+      .query<Source, [string, string, string, string]>(inputs)
+      .iterate(sessionID, messageID, WAKE, previousWake)) {
       const meta = row.type === "synthetic" && row.metadata ? JSON.parse(row.metadata) : undefined;
       const human =
         !!row.human || (meta?.source === "question" && meta.state === "answered" && (meta.by ?? "user") === "user");

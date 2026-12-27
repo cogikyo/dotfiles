@@ -1,15 +1,13 @@
 import type { OpenCodeEvent } from "@opencode/client/promise";
 import { Plugin } from "@opencode/plugin";
 import type { SessionContext } from "@opencode/plugin/promise/session";
-import { Event } from "@opencode/schema/event";
 import { Goal } from "@opencode/schema/goal";
-import { SessionMessage } from "@opencode/schema/session-message";
 import { TokenUsage } from "@opencode/schema/token-usage";
 import { Effect, Fiber, Schema } from "effect";
 import { members } from "../done/state.ts";
 import { api as focus } from "../focus/rpc.ts";
 import { deciding } from "../mail/admission.ts";
-import { located } from "../mail/store.ts";
+import { located, opened } from "../mail/store.ts";
 import { review } from "../question/check.ts";
 import { api as question } from "../question/rpc.ts";
 import { frozen } from "../sessions/hold.ts";
@@ -22,6 +20,7 @@ import { due, ladder, STANDBY, type Ref } from "./limits.ts";
 import * as live from "./live.ts";
 import {
   applyNotes,
+  CARRY,
   CHILD,
   decodeRecord,
   description,
@@ -91,9 +90,6 @@ type ContextEvent<M extends HookMessage = HookMessage> = {
 };
 type Info = Awaited<ReturnType<Context["session"]["get"]>>;
 type Message = Awaited<ReturnType<Context["session"]["context"]>>[number];
-type Queued = { readonly id: string; halted: boolean };
-type Running = { readonly id: string; halted: boolean; steered: boolean };
-type Wake = { readonly id: string; halted: boolean; steered: boolean };
 type Attempt = { cancelled: boolean };
 type Guard = <T>(what: string, work: Promise<T>, fallback?: T) => Promise<T | undefined>;
 type Fail = (what: string, error: unknown) => void;
@@ -192,21 +188,11 @@ async function reconcile(state: State) {
   await sweep(state);
 }
 
-async function resume(state: State, sessionID: string, wake: Wake, since: number) {
-  const { ctx, primary, wakes } = state;
-  try {
-    if (wake.id.startsWith("msg_park_") || wake.id.startsWith(STANDBY_ID) || !(await primary(sessionID))) return;
-    await ctx.session.wait({ sessionID });
-    const session = await ctx.session.get({ sessionID });
-    if (wake.halted || parked(session.metadata) || session.outcome !== "succeeded" || (session.time.idle ?? 0) < since)
-      return;
-    const [marker, ...after] = await ctx.session.context({ sessionID });
-    const continued = after.some((message) => message.type === "user" || message.type === "assistant");
-    if (marker?.id !== wake.id || wake.steered || continued || wakes.get(sessionID) !== wake) return;
-    await ctx.session.synthetic({ sessionID, text: WAKE, delivery: "queue" });
-  } finally {
-    if (wakes.get(sessionID) === wake) wakes.delete(sessionID);
-  }
+async function carry({ ctx, file }: State, sessionID: string, id: string) {
+  const queued = opened(file, (db) =>
+    db.query("SELECT 1 FROM session_inbox WHERE session_id = ? AND id GLOB ? LIMIT 1").get(sessionID, `${CARRY}*`),
+  );
+  if (!queued) await ctx.session.synthetic({ sessionID, id: CARRY + id, text: WAKE, delivery: "steer", resume: false });
 }
 
 async function pendingQuestions(ctx: Context, sessionID: string) {
@@ -306,12 +292,6 @@ async function quiet(state: State, sessionID: string, messageID: string) {
   await state.ctx.session.compact({ sessionID, id, delivery: "queue" });
 }
 
-async function runningStandby(ctx: Context, sessionID: string) {
-  const messages = await ctx.session.context({ sessionID });
-  const running = messages.findLast((message) => message.type === "compaction" && message.status === "running");
-  return running?.id.startsWith(STANDBY_ID);
-}
-
 async function annotate<M extends HookMessage>(state: State, event: ContextEvent<M>) {
   const { sessionID, model } = event;
   if (!(await state.primary(sessionID))) return;
@@ -320,11 +300,7 @@ async function annotate<M extends HookMessage>(state: State, event: ContextEvent
   let stored = await state.record(sessionID, current);
   const tail = event.messages.at(-1);
   const anchorable =
-    !busy(state, sessionID) &&
-    !state.wakes.has(sessionID) &&
-    event.messages.length > 1 &&
-    tail?.role === "user" &&
-    typeof tail.id === "string";
+    !busy(state, sessionID) && event.messages.length > 1 && tail?.role === "user" && typeof tail.id === "string";
   if (anchorable && state.armed.delete(sessionID)) {
     const next = due(await state.size(sessionID), stored.highest, model);
     if (next) {
@@ -356,7 +332,6 @@ function resetLocation(state: State, sessionID: string) {
   cancelConcluding(state, sessionID);
   for (const cache of [
     state.queued,
-    state.wakes,
     state.compacting,
     state.tokens,
     state.epochs,
@@ -396,7 +371,7 @@ const watched = [
 type Watched = Extract<OpenCodeEvent, { type: (typeof watched)[number] }>;
 
 async function track(state: State, event: Watched) {
-  const { models, owned, armed, pendingCompact, queued, compacting, wakes, guard } = state;
+  const { models, owned, armed, pendingCompact, queued, guard } = state;
   switch (event.type) {
     case "session.deleted":
       return forget(state, event.data.sessionID);
@@ -416,22 +391,18 @@ async function track(state: State, event: Watched) {
     case "session.inbox.enqueued": {
       const { sessionID, inboxID, item } = event.data;
       cancelConcluding(state, sessionID);
-      if (item.type === "compaction" && queued.get(sessionID)?.id !== inboxID)
-        queued.set(sessionID, { id: inboxID, halted: false });
-      if (item.type === "user") {
-        const running = compacting.get(sessionID);
-        if (running) running.steered = true;
-        const wake = wakes.get(sessionID);
-        if (wake) {
-          wake.steered = true;
-          wakes.delete(sessionID);
-        }
-      }
+      if (item.type === "compaction") queued.set(sessionID, inboxID);
       return;
     }
     case "session.inbox.cancelled": {
       const { sessionID, inboxID } = event.data;
-      if (queued.get(sessionID)?.id === inboxID) queued.delete(sessionID);
+      if (queued.get(sessionID) === inboxID) queued.delete(sessionID);
+      return;
+    }
+    case "session.compaction.started":
+    case "session.compaction.failed": {
+      const { sessionID, inputID } = event.data;
+      if (queued.get(sessionID) === inputID) queued.delete(sessionID);
       return;
     }
     case "session.execution.succeeded": {
@@ -455,22 +426,13 @@ async function track(state: State, event: Watched) {
       if (event.type === "session.execution.interrupted" && event.data.reason === "shutdown") return;
       owned.delete(sessionID);
       armed.delete(sessionID);
-      const pending = queued.get(sessionID);
-      if (pending) pending.halted = true;
-      const running = compacting.get(sessionID);
-      if (running) running.halted = true;
-      const wake = wakes.get(sessionID);
-      if (wake) {
-        wake.halted = true;
-        wakes.delete(sessionID);
-      }
       return;
     }
   }
 }
 
-async function act(state: State, event: Watched) {
-  const { tokens, compacting, queued, wakes, owned, armed, pendingCompact, epochs, records, saved, guard } = state;
+function act(state: State, event: Watched) {
+  const { tokens, compacting, owned, armed, pendingCompact, epochs, records, saved } = state;
   if (event.type === "session.step.ended") {
     const { sessionID } = event.data;
     tokens.set(sessionID, TokenUsage.total(event.data.tokens));
@@ -480,19 +442,11 @@ async function act(state: State, event: Watched) {
   if (event.type === "session.compaction.started") {
     const { sessionID } = event.data;
     cancelConcluding(state, sessionID);
-    const id = event.data.inputID ?? SessionMessage.ID.fromEvent(Event.ID.make(event.id));
-    const pending = queued.get(sessionID);
-    if (pending?.id === id) queued.delete(sessionID);
-    compacting.set(sessionID, {
-      id,
-      halted: pending?.id === id ? pending.halted : false,
-      steered: false,
-    });
+    compacting.add(sessionID);
     pendingCompact.delete(sessionID);
   }
   if (event.type === "session.compaction.ended") {
     const { sessionID } = event.data;
-    const current = compacting.get(sessionID);
     tokens.delete(sessionID);
     compacting.delete(sessionID);
     epochs.delete(sessionID);
@@ -500,18 +454,8 @@ async function act(state: State, event: Watched) {
     saved.delete(sessionID);
     owned.delete(sessionID);
     armed.delete(sessionID);
-    if (current) {
-      const wake: Wake = { id: current.id, halted: current.halted, steered: current.steered };
-      wakes.set(sessionID, wake);
-      void guard("follow up after compaction", resume(state, sessionID, wake, event.created));
-    }
   }
-  if (event.type === "session.compaction.failed") {
-    const { sessionID } = event.data;
-    const id = event.data.inputID ?? compacting.get(sessionID)?.id;
-    if (id && queued.get(sessionID)?.id === id) queued.delete(sessionID);
-    compacting.delete(sessionID);
-  }
+  if (event.type === "session.compaction.failed") compacting.delete(event.data.sessionID);
 }
 
 function createState(ctx: Context, fail: Fail) {
@@ -564,7 +508,6 @@ function createState(ctx: Context, fail: Fail) {
   return {
     ctx,
     file: located(ctx.app.channel),
-    fail,
     guard,
     tokens,
     models,
@@ -573,9 +516,8 @@ function createState(ctx: Context, fail: Fail) {
     records,
     saved,
     concluding: new Map<string, Attempt>(),
-    queued: new Map<string, Queued>(),
-    compacting: new Map<string, Running>(),
-    wakes: new Map<string, Wake>(),
+    queued: new Map<string, string>(),
+    compacting: new Set<string>(),
     owned: new Set<string>(),
     armed: new Set<string>(),
     pendingCompact: new Map<string, ConcludeMode | { messageID: string }>(),
@@ -675,24 +617,34 @@ export default Plugin.define({
     });
 
     await ctx.session.hook("compaction", async (event) => {
-      const root = await state.guard("compaction session lookup", state.primary(event.sessionID));
-      if (root) {
-        const images = hasImages(event.messages);
-        const [session, isStandby] = await Promise.all([
-          state.guard("checkpoint hold", ctx.session.get({ sessionID: event.sessionID })),
-          state.guard("checkpoint standby", runningStandby(ctx, event.sessionID)),
-        ]);
-        const park = parked(session?.metadata);
-        const summary = await live
-          .build(ctx, event.sessionID, state.file, fail, images, park, isStandby)
-          .catch((error: unknown) => {
-            fail("checkpoint", error);
-            return `${recovery(event.sessionID, park, isStandby)}\n\nThe checkpoint could not be built: ${explain(error)}`;
-          });
-        event.result = { summary, metadata: { keepID: null } };
+      const { sessionID } = event;
+      const session = await state.guard("compaction session lookup", ctx.session.get({ sessionID }));
+      if (!session || session.parentID) {
+        event.system.push({ type: "text", text: session ? `${SUMMARY}\n${CHILD}` : SUMMARY });
         return;
       }
-      event.system.push({ type: "text", text: root === false ? `${SUMMARY}\n${CHILD}` : SUMMARY });
+      const park = parked(session.metadata);
+      const messages = await state.guard("running compaction", ctx.session.context({ sessionID }));
+      const running = messages?.findLast((message) => message.type === "compaction" && message.status === "running");
+      const isStandby = running?.id.startsWith(STANDBY_ID);
+      if (
+        running?.type === "compaction" &&
+        running.reason === "manual" &&
+        !isStandby &&
+        !park &&
+        !running.id.startsWith("msg_park_")
+      )
+        await state.guard(
+          `queue follow-up for ${sessionID} compaction ${running.id}`,
+          carry(state, sessionID, running.id),
+        );
+      const summary = await live
+        .build(ctx, sessionID, state.file, fail, hasImages(event.messages), park, isStandby)
+        .catch((error: unknown) => {
+          fail("checkpoint", error);
+          return `${recovery(sessionID, park, isStandby)}\n\nThe checkpoint could not be built: ${explain(error)}`;
+        });
+      event.result = { summary, metadata: { keepID: null } };
     });
 
     await ctx.tool.hook("execute.after", async (event) => {
@@ -705,17 +657,11 @@ export default Plugin.define({
     const controller = new AbortController();
     const watch = async () => {
       for await (const event of ctx.event.subscribe({ types: watched, signal: controller.signal })) {
-        // Inbox and execution events can lack a location; filtering them would bypass follow-up suppression.
         await track(state, event);
-        if (state.mine(event.location)) await act(state, event);
-        else if (event.type === "session.compaction.started") {
-          const { sessionID } = event.data;
-          const id = event.data.inputID ?? SessionMessage.ID.fromEvent(Event.ID.make(event.id));
-          if (state.queued.get(sessionID)?.id === id) state.queued.delete(sessionID);
-        } else if (event.type === "session.compaction.ended" || event.type === "session.compaction.failed") {
+        if (state.mine(event.location)) act(state, event);
+        else if (event.type === "session.compaction.ended" || event.type === "session.compaction.failed") {
           state.queued.delete(event.data.sessionID);
           state.compacting.delete(event.data.sessionID);
-          state.wakes.delete(event.data.sessionID);
         }
       }
     };

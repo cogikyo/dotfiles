@@ -963,17 +963,22 @@ Every root compaction stores a script-built checkpoint with no model call or kep
 This applies to `compact`, workflow end, deliberate [parking](#parking), the user's `/compact`, and native auto-compaction.
 Its first line names the session ID and directs Collab to the [`recommended` skill](../skills/orchestration/recommended/SKILL.md), which owns recovery, only after release if parked; standby skips it.
 Child sessions keep model summaries and delegate-scope instructions.
+Keep `compaction.background` off in `opencode.json`: our hook's `keepID: null` would drop messages sent while OpenCode writes a background summary.
+
+`compact/history.ts` starts from the newest usable checkpoint and reads only the messages after it.
+It skips model summaries, failed checkpoints and checkpoints with unavailable history.
+Without a usable checkpoint it reads from session start.
 
 The boundary is the last successfully ended workflow, else session start.
 Check **Boundary** and **Last reply** for unreported work.
 **Unfinished turn** points to later tool activity even across a workflow end, within 3,000 characters.
-**Earlier replies** has room for up to six pointers to substantial replies. A pointer doesn't prove a reply was final or delivered.
 Use the message ID, part index and sequence to recover [history](#session-history).
 
 The checkpoint includes workflow, lane, Git and worktree state, active and paused automations, and mail.
 It omits hidden reasoning, raw tool output, automation prompts, scripts and arguments.
 It quotes user words and answers newest first, including typed Workflow, Publish and Park feedback but not bare dismissals or card instructions.
-History is trimmed toward 64,000 characters, including at most 6,000 for older user words.
+Prompts from another session stay in order as `<session-prompt>` with the sender's ID. They grant no approval.
+**User words** gets 64,000 characters and **Older user words** gets another 6,000, regardless of the size of the other sections.
 Check omission and clip markers, `Unavailable` sections and the recovery command for pasted images: the checkpoint doesn't carry images.
 
 **Standing** quotes the session's own notes with their write time, clipped after 16,000 characters.
@@ -981,14 +986,16 @@ They approve nothing and yield to the user's words.
 **Open mail** covers up to 12 letters; **Mail since** starts at the last standing-file write, previous compaction or session start, in that order.
 It uses send time for outgoing letters and delivery time for incoming ones.
 Both lists omit bodies and `REFUSALS` peers. Closed peers can still appear in history.
-Look for dropped-row counts: mail gets 6,000 characters from the history budget, and automations have a 4,000-character cap.
+Look for dropped-row counts: mail gets 6,000 characters and automations get 4,000.
 Treat history as context, not open asks or approval, and carry promises, holds and decisions into the next handoff.
 
-For standby, the plugin skips the wake for any `msg_standby_` compaction, even after a plugin reload.
-The next activation reads the listed mail, then handles the new input from the saved handoff.
-After ordinary root compaction, the plugin waits for a successful idle session and queues a wake-up follow-up.
-The follow-up is suppressed by user input, including queued input, an assistant reply after compaction, a superseding compaction, or a failure or non-shutdown interruption between the compaction request and idle.
-It also skips parked roots and all dedicated `msg_park_` requests, even if the hold clears during compaction.
+As an ordinary manual root compaction starts, the plugin queues one follow-up in OpenCode's inbox before building the checkpoint.
+It survives a plugin reload or restart, even if compaction fails.
+New input can arrive with it and takes priority. After Stop the follow-up waits for the next turn.
+A park or standby request that arrives after the follow-up can cost one extra turn.
+
+Parked roots, `msg_park_` and `msg_standby_` requests get no follow-up. Automatic compaction continues its own turn.
+After standby, the next activation reads the listed mail, then handles the new input from the saved handoff.
 
 `compact/park.ts` requests a quiet checkpoint at successful idle for a deliberate park, including one set by PM.
 It bypasses size thresholds but skips a staged undo, open forms or permissions, pending inbox items, active descendants and background jobs.
