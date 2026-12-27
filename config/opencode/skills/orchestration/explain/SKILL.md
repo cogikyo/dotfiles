@@ -19,7 +19,9 @@ Write about his ideas, and mention an event only when it changed one of them.
   - If he's lost, wants catching up or a write-up, or used Explain or `/explain`, make the page even when the answer is short.
 - Start nothing except the page until he answers its card. Running lanes can finish.
 - Answer side questions in chat, such as why a step failed or what a card is for. They don't belong on the page.
-- When he sent this from a question card, that question is still undecided. Put it on the page and ask it again below.
+- Using Explain on a card leaves the question undecided.
+  - Before briefing the writer, check the facts each option depends on.
+  - Have the page say what changed, what's still uncertain and which options no longer apply.
 
 ## Find the question
 
@@ -77,7 +79,9 @@ The lane renders both sizes, looks at them, fixes what's off and returns the fil
 4. Ask one `questions` card with `read` set to that link.
    - Ask the page's question in `text`, and say about how many minutes it takes to read.
    - Leave `options` out when he only needs to understand. The card offers **Got it** and **Still lost**.
-   - For an undecided question, ask that in `text` instead, with its options, its `reraises` ID, and `multiple` or `approval` if it had them.
+   - If he still has the same decision to make, ask that in `text` instead, with only the options that still apply.
+     - Set `reraises` to the ID of the card he asked about and keep its `approval` and `multiple` settings.
+   - Otherwise, send the page for reading only. A different decision needs its own approval.
 5. End the turn with one line saying the page is ready, and put its link on the next line.
    - Lab shows the link as a card, so he can open the page again after he answers.
    - Don't repeat the page in chat.
