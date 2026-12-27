@@ -165,12 +165,13 @@ async function* cards(root: string) {
     yield* new Bun.Glob(`${prefix}????-??-??-*/card.json`).scan({ cwd: root, absolute: true });
 }
 
-async function* entries(root: string, fail?: (what: string, error: unknown) => void) {
+type Fail = (what: string, error: unknown) => void;
+
+async function* entries(root: string, fail: Fail = console.error) {
   for await (const file of cards(root)) {
     try {
       yield { dir: path.dirname(file), card: decode(await readFile(file, "utf8")) };
     } catch (error) {
-      if (!fail) throw error;
       fail("read write-up", error);
     }
   }
@@ -195,7 +196,7 @@ async function write(dir: string, card: Card, question: Question) {
 async function change({ dir, card }: Entry, question: Question, chat: readonly Chat[]) {
   const { answer, message_ids: _, ...rest } = card;
   const next = { ...rest, ...reply(question, chat) };
-  if (JSON.stringify(next.answer) === JSON.stringify(answer)) return;
+  if (!next.answer || JSON.stringify(next.answer) === JSON.stringify(answer)) return;
   check(next, await readFile(path.join(dir, "words.md"), "utf8"), (await stat(path.join(dir, "page.html"))).size);
   return next;
 }
@@ -213,7 +214,7 @@ type Save = {
   chat?: readonly Chat[];
 };
 
-export async function save(root: string, { question, session, read, chat = [] }: Save) {
+export async function save(root: string, { question, session, read, chat = [] }: Save, fail?: Fail) {
   const { page, words } = await sources(read, session.id);
   const { id, at, header, text, options } = question;
   const card: Card = {
@@ -226,7 +227,7 @@ export async function save(root: string, { question, session, read, chat = [] }:
   };
   check(card, words, page.length);
   if (await exists(removed(root, card.key))) throw new Error("questions: this write-up was removed");
-  for await (const entry of entries(root)) {
+  for await (const entry of entries(root, fail)) {
     if (entry.card.key !== card.key) continue;
     if (entry.card.question.id !== id)
       throw new Error("questions: this page is already on another card; send it again for a new link");
@@ -260,7 +261,7 @@ export async function save(root: string, { question, session, read, chat = [] }:
   }
 }
 
-export function archive(file: string, book: Ledger, fail: (what: string, error: unknown) => void) {
+export function archive(file: string, book: Ledger, fail: Fail) {
   const ask = (question: Question, read: Read) =>
     serial("write-ups", async () => {
       const { asker, root } = question;
@@ -278,7 +279,7 @@ export function archive(file: string, book: Ledger, fail: (what: string, error: 
         await sources(read, asker);
         return book.save(question);
       }
-      const entry = await save(library, { question, session, read });
+      const entry = await save(library, { question, session, read }, fail);
       try {
         await book.save(question);
       } catch (error) {
