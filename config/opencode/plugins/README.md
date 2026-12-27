@@ -160,6 +160,13 @@ Check the handoff and retry by ID. The hint routes nothing and excludes hidden, 
 
 `Received` and the mail ID confirm storage in the receipt database beside the host database (`.mail.db`).
 If a card holds the letter, the receipt names the kind of card and says whether urgent mail can pass it once it opens.
+`parked at send` reports the park when the server stored the letter, not a delivery failure.
+The [wake check](#wake-check) can still deliver it. Don't resend it or wake the recipient.
+
+If the recipient's last turn failed, the first Owner or PM to send `important` or `urgent` mail after the failure can get `delivery blocked by a failed turn`.
+That warning goes to one sender, not to earlier correspondents or every lead.
+Check the failure and coordinate the work before relying on a reply. Mail doesn't retry the turn or lift a hold.
+
 A server crash loses nothing, but a power cut can lose, repeat or leave uncertain a letter from the last seconds before it.
 Mail stays unread until the server can match it to a message in the recipient's transcript.
 The text must match exactly, except that `mail/transcript.ts` accepts the header line with or without its older second sentence.
@@ -213,6 +220,10 @@ A new turn also begins when a goal round, queued prompt or background result is 
 Compaction inside a step does not begin one.
 A turn that Cullyn's message starts in a parked session collects the pile too, because his message ends the park.
 Other releases that land during a turn, such as a Park completion or alarm, leave the pile for the next one.
+
+Before a session parks itself on a time, soak or blocker, it checks for pending letters it can read on its next step.
+If `session_park` says `not parked`, read those letters and reconsider the wait before trying again.
+An `update` counts only if it's a reply from the proposed blocker.
 
 `mail/timing.ts` decides when `standard` mail starts a turn in an idle, unparked session without passing the wake check:
 
