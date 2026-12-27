@@ -76,7 +76,7 @@ export function idleSince(file: string, askers: ReadonlySet<string>): ReadonlyMa
 
 const folder = () =>
   path.join(process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"), "opencode", "questions");
-const extensions: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
+export const extensions: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
 const types = Object.fromEntries(
   [...Object.entries(extensions), ["image/jpeg", "jpeg"]].map(([mime, ext]) => [ext, mime]),
 );
@@ -125,16 +125,15 @@ export async function uploaded(uris: readonly string[]): Promise<Upload[]> {
 
 const named = (id: string, index: number, mime: string) => path.join(folder(), id, `${index}.${extensions[mime]}`);
 
+export async function atomic(target: string, bytes: string | Uint8Array) {
+  await writeFile(`${target}.tmp`, bytes, { mode: 0o600 });
+  await rename(`${target}.tmp`, target);
+}
+
 export async function keep(id: string, files: readonly Upload[]) {
   if (!files.length) return;
   await mkdir(path.join(folder(), id), { recursive: true, mode: 0o700 });
-  await Promise.all(
-    files.map(async (image, index) => {
-      const target = named(id, index, image.mime);
-      await writeFile(`${target}.tmp`, image.bytes, { mode: 0o600 });
-      await rename(`${target}.tmp`, target);
-    }),
-  );
+  await Promise.all(files.map((image, index) => atomic(named(id, index, image.mime), image.bytes)));
 }
 
 export const images = (id: string, refs: readonly Image[]) =>

@@ -364,18 +364,45 @@ The saved card carries the pending release through a restart.
 A refusal, such as an undo staged since the ask, is final and skips the retries.
 The notice's `Unpark:` line gives the outcome and tells the asker not to clear the park.
 
-**Require a read**
+#### Require a read
 
-To have Cullyn read a write-up before work goes on, add `read` with the page link that `cogictl preview FILE.html` printed.
-A read card sets `wait` itself, adds the link to `context` when it isn't there, and offers **Got it** and **Still lost**.
+To have Cullyn read a write-up before work goes on, send the HTML with `cogictl preview FILE.html` from the session asking the question.
+Add `read: { link, page, words }` to that card.
+Use the link the command printed and the absolute paths of the HTML sent (`page`) and its Markdown (`words`).
+If the write-up is about LeadPier or Trend and the session is outside `~/LeadPier` and `~/trend`, add `work: true` inside `read`.
+
+The HTML must match a preview copy for that session byte for byte.
+Send a changed page again and use the new link.
+Both files must be UTF-8 without NUL, at most 2 MiB for HTML and 256 KiB for Markdown.
+The words and card together must fit Lab's 1 MiB JSON line.
+
+A read card sets `wait` itself, ends `context` with `[Read this first](<link>)` on its own line and offers **Got it** and **Still lost**.
 If the asker passes its own options, the card still adds **Still lost**.
 Only Cullyn can answer it, and **Got it** approves nothing.
 While it's open, `question/server.ts` refuses the asker's `publish`, `run`, `build/*` subagents, new or changed workflow plans, and edits outside `/tmp/opencode/` except to its own standing file.
 Shell commands, reads, scouts, reviews, mail and lanes already running go on.
-Any answer or dismissal ends the hold, even if the page has expired, and so does closing the session.
+Any answer or dismissal ends the hold, and so does closing the session.
 A session has one open read card at a time, so asking a new one closes the earlier one.
 The asker can close the card itself only after Cullyn has typed in that session since the card opened or reopened.
 Gemini's own file tools skip `execute.before`, so the hold doesn't stop edits made with them.
+
+**Kept copies** live under `~/.local/share/cogikyo/lab/write-ups/` on costello, in `YYYY-MM-DD-header/` or `work/YYYY-MM-DD-header/` for either work folder or `work: true`.
+Only read cards get a copy.
+The plugin saves `page.html`, `words.md` and `card.json` when it opens the card.
+If the save fails, the card doesn't open.
+
+- `card.json` holds the page ID (`key`), session, question and full answer.
+  When the asker closes the card after a chat reply, the copy includes the reply and its message IDs.
+- Answer images stay on costello as `answer-1.png`, `answer-2.jpg` and so on.
+  Lab gets their count.
+- If the answer save fails, the plugin retries every minute from the ledger, which keeps settled cards for seven days.
+  The copies don't expire.
+- A `REFUSALS` tree gets no copies.
+  Adding that flag later sends the tree's copies to the trash.
+
+**To remove one at Cullyn's request**, run `bun plugins/question/writeups.ts remove PAGE_ID` from `config/opencode`.
+It sends the folder to the trash and leaves just the page ID and date in `.removed/PAGE_ID.json`, so Lab knows to delete its copy.
+Deleting the folder by hand won't tell Lab.
 
 **Explain**, on every card but a run, sends a fixed sentence as his answer that asks for such a write-up.
 In the TUI it takes a second press, as **× Dismiss** does, and a draft reply stays in the composer.

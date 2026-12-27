@@ -101,7 +101,7 @@ export function create(
     ...(ask.reraises ? { reraises: ask.reraises } : {}),
     ...(run ? { terminal: run.terminal, digest: run.digest } : {}),
     ...(unpark ? { unpark } : {}),
-    ...(ask.read ? { read: ask.read } : {}),
+    ...(ask.read ? { read: ask.read.link } : {}),
     state: "open",
     notices: [],
   } satisfies Question;

@@ -15,7 +15,8 @@ export function reading(ask: Ask): Ask {
     throw new Error(
       `questions: a \`read\` card adds “${lost}”, so pass at most ${caps.options - 1} options (on "${ask.header}")`,
     );
-  const context = ask.context.includes(read) ? ask.context : `${ask.context}\n\n[Read this first](${read})`;
+  const mark = `[Read this first](${read.link})`;
+  const context = ask.context.endsWith(`\n${mark}`) || ask.context === mark ? ask.context : `${ask.context}\n\n${mark}`;
   const over = Array.from(context).length - caps.context;
   if (over > 0)
     throw new Error(`questions: cut ${over} characters from \`context\` to fit the page link (on "${ask.header}")`);

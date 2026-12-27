@@ -74,11 +74,20 @@ const Unpark = Schema.Struct({
   session: Schema.String.check(Schema.isPattern(/^ses_[A-Za-z0-9_]+$/u, { expected: "a session ID such as ses_…" })),
 });
 
-const Page = Schema.String.check(
-  Schema.isPattern(/^https:\/\/lab\.cogikyo\.com\/sessions\/html\/[0-9a-f]{64}$/u, {
-    expected: "the page link `cogictl preview` printed",
-  }),
-);
+const File = Schema.String.check(Schema.isPattern(/^\/[^\0]+$/u, { expected: "an absolute file path" }));
+const Read = Schema.Struct({
+  link: Schema.String.check(
+    Schema.isPattern(/^https:\/\/lab\.cogikyo\.com\/sessions\/html\/[0-9a-f]{64}$/u, {
+      expected: "the page link `cogictl preview` printed",
+    }),
+  ),
+  page: File,
+  words: File,
+  work: Schema.optionalKey(Schema.Literal(true)),
+}).annotate({
+  message: "`read` needs `link` from cogictl preview, `page` (absolute HTML path) and `words` (absolute Markdown path)",
+});
+export type Read = typeof Read.Type;
 
 export const Ask = Schema.Struct({
   header: Line(caps.header),
@@ -91,7 +100,7 @@ export const Ask = Schema.Struct({
   check: Schema.optionalKey(Check),
   reraises: Schema.optionalKey(QuestionID),
   unpark: Schema.optionalKey(Unpark),
-  read: Schema.optionalKey(Page),
+  read: Schema.optionalKey(Read),
 }).check(
   Schema.makeFilter(
     ({ options = [] }) => new Set(options.map(({ label }) => label)).size === options.length || "option labels repeat",

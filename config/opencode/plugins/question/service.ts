@@ -3,7 +3,7 @@ import { SessionMessage } from "@opencode/schema/session-message";
 import { DateTime, Schema } from "effect";
 import { flat, plain } from "../mail/mail.ts";
 import { opened } from "../mail/store.ts";
-import { frozen, halted, humanInput } from "../sessions/hold.ts";
+import { frozen, halted } from "../sessions/hold.ts";
 import { inventory } from "../sessions/inventory.ts";
 import { parked } from "../sessions/park.ts";
 import { runIt, withdraw, type Result } from "../run/runner.ts";
@@ -34,6 +34,7 @@ import {
 import * as notice from "./notice.ts";
 import { caps, type Ask, type Row, type Scope, type Terminal, type Via } from "./rpc.ts";
 import { drop, keep, ledger, orphans, serial, type Storage, type Upload } from "./store.ts";
+import { archive, spoke } from "./writeups.ts";
 
 export type Info = {
   readonly id: string;
@@ -124,8 +125,6 @@ const labeler =
     return `session "${found ? sessionLabel(found) : id}" (${id})`;
   };
 
-const typed = `SELECT 1 FROM session_message WHERE session_id = ?1 AND time_created > ?2 AND ${humanInput("data", "lab")} LIMIT 1`;
-
 const shortest = 16;
 
 function announce(text: string, choice: string, title: string, held: boolean) {
@@ -155,6 +154,7 @@ const fresh = (question: Question, since?: number) =>
 
 export function service(host: Host, file: string, emit: Emit, fail: Fail) {
   const book = ledger(host.storage);
+  const pages = archive(file, book, fail);
   const quiet = deadlines(file, book, emit, fail);
   const parents = new Map<string, string | undefined>();
 
@@ -243,9 +243,6 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     );
     return (await view(open)).map(({ question }) => question);
   };
-
-  const spoke = ({ asker, at, reopened = at }: Question) =>
-    opened(file, (db) => !!db.query(typed).get(asker, reopened));
 
   const plan = async (question: Question): Promise<Notice[]> => {
     const by = question.settled?.by ?? "user";
@@ -397,6 +394,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     const told = releasing(decided) ? [] : await plan(decided);
     const next = { ...decided, notices: [...decided.notices, ...told] };
     await book.save(next);
+    if (next.read) await pages.sync(next).catch((error: unknown) => fail("update write-up", error));
     after(next);
     return next;
   };
@@ -499,6 +497,10 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
       if ("refuse" in decision) return decision;
       if (!decision.changed) return { ...decision, row: found.row };
       const { next } = decision;
+      if (next.read && (next.state === "answered" || next.settled?.by === next.asker)) {
+        const problem = await pages.problem(next);
+        if (problem) return { refuse: { type: "bad_answer", message: problem } };
+      }
       const started = question.terminal && question.state === "open" ? await withdraw(id) : undefined;
       if (started) return settledAlready(await start(question, started.by === "phone" ? "phone" : "tui"));
       if (next.state === "answered") await keep(id, images);
@@ -584,7 +586,12 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     await serial(`cards:${asker.root}`, async () => {
       if (asker.parent && opened(file, (db) => halted(db, asker.root)))
         throw new Error("Cullyn stopped this session's workflow, so its agents can't ask him questions; stop here");
-      await Promise.all(all.map((question) => serial(question.id, () => book.save(question))));
+      const index = all.findIndex(({ read }) => read !== undefined);
+      const read = asks[index]?.read;
+      if (read) await serial(all[index].id, () => pages.ask(all[index], read));
+      await Promise.all(
+        all.filter((question) => !question.read).map((question) => serial(question.id, () => book.save(question))),
+      );
     });
     for (const question of all) after(question);
     return all;
@@ -635,6 +642,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
   };
 
   const touched = async (sessionID: string) => {
+    if (refusing(await get(sessionID))) await pages.sync().catch((error: unknown) => fail("hide write-ups", error));
     const all = await book.all();
     await Promise.all(
       all
@@ -654,6 +662,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
   };
 
   const sweep = async () => {
+    await pages.sync().catch((error: unknown) => fail("sweep write-ups", error));
     const all = await book.all();
     const live = new Set((await view(all)).map(({ question }) => question.id));
     const going = active();
@@ -688,7 +697,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     list,
     openFor,
     unread,
-    spoke,
+    spoke: (question: Question) => spoke(file, question).length > 0,
     settle,
     run,
     runs,

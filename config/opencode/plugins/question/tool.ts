@@ -43,7 +43,7 @@ export const description = [
   "`ask` returns IDs at once. Continue independent work. A required wait permits idle immediately once blocked. Optional applies only during active work. All open cards show Blocking after 15 quiet seconds in the asker's subtree. Answers arrive as notices; do not poll.",
   "Set `approval: true` for Cullyn's approval or required review, including scope and permission decisions without a dedicated tool. Approvals and live checks need selectable `options`. Chat never grants card approval.",
   "To ask whether to restart a parked session outside your own tree, add `unpark: { choice, session }` to an approval card. Cullyn's pick of `choice` releases that park, so never clear it yourself.",
-  "`read` takes the link `cogictl preview` printed for a write-up. Only Cullyn answers that card, with “Got it” or “Still lost”, and you can't start new work until he does.",
+  "For a write-up, `read: { link, page, words }` takes the link `cogictl preview` printed and the absolute paths of the HTML sent and its Markdown. Add `work: true` inside `read` for LeadPier or Trend outside their folders. Only Cullyn answers that card, with “Got it” or “Still lost”, and you can't start new work until he does.",
   "Parents see their children's asks and may answer ordinary ones. First answer wins. Never answer your own card or an approval. A session's answer approves nothing.",
   "Check chat first. Close your own or a descendant's card with a reason when a clear ordinary reply or other change makes it unnecessary. If still blocked, use the same open card. Respect refusals and deferrals.",
   "`list` shows open questions and those settled in the last day; `read` shows one in full with its answer images.",
@@ -315,7 +315,9 @@ export function rpcHandlers(core: Service): {
           return yield* Effect.fail(context.error("lost", refusals.lost, previewLost(result.refuse.data)));
         if (result.refuse.type === "stale")
           return yield* Effect.fail(context.error("stale", refusals.stale, { reason: refusals.stale }));
-        return yield* Effect.fail(context.error("bad_answer", refusals.bad_answer, { reason: refusals.bad_answer }));
+        return yield* Effect.fail(
+          context.error("bad_answer", result.refuse.message, { reason: result.refuse.message }),
+        );
       }),
     close: (input, context) =>
       Effect.gen(function* () {
