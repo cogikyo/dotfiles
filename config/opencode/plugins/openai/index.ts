@@ -6,6 +6,7 @@ import { Effect, Semaphore, Stream } from "effect";
 import { codexAccount, codexProvider } from "../usage/openai.ts";
 import { usageProviders } from "../usage/providers.ts";
 import { capacity, inspect, invalidate, leader, survey, track, type State } from "./pool.ts";
+import { cogikyoFirst } from "./preference.ts";
 import { failed, watch } from "./response.ts";
 import { api } from "./rpc.ts";
 
@@ -109,6 +110,12 @@ const placement = Effect.fnUntraced(function* (
 const order = Effect.fnUntraced(function* (ctx: Plugin.Context, event: SessionHttpRequest) {
   const accounts = yield* logins(ctx).pipe(Effect.orElseSucceed(() => []));
   if (!accounts.length) return;
+  if (cogikyoFirst()) {
+    const priority = (item: (typeof accounts)[number]) =>
+      Number(!!item.login && item.spec.id === usageProviders.openai.id);
+    const choices = accounts.toSorted((a, b) => priority(b) - priority(a));
+    return { own: choices[0], choices, remember: undefined };
+  }
   const placed = yield* placement(ctx, event, accounts).pipe(
     Effect.catchCause((cause) => Effect.logWarning("openai: account lookup failed", cause).pipe(Effect.as(undefined))),
   );
@@ -177,7 +184,10 @@ const route = Effect.fnUntraced(function* (
         });
         return await watch(state, result, {
           signal: flight.signal,
-          accept: () => remember(login.account, abort),
+          async accept() {
+            if (remember) return remember(login.account, abort);
+            if (!abort.aborted) log(Effect.logInfo("openai: cogikyo-first accepted", { label, kind }));
+          },
           finish(changes) {
             flight.finish();
             if (kind === "primary" && changes.length) log(Effect.logInfo("openai: usage changed", { label, changes }));

@@ -4,6 +4,7 @@ import { mains, ranked, reopens, staleAfter, survey } from "../anthropic/pool.ts
 import { Model } from "@opencode/schema/model";
 import { Schema } from "effect";
 import { survey as codex } from "../openai/pool.ts";
+import { cogikyoFirst, preferred } from "../openai/preference.ts";
 import { missing } from "../sessions/model.ts";
 import { picks, pool } from "../sessions/picks.ts";
 import { inspectProviderCache, type ProviderCacheView } from "../usage/cache.ts";
@@ -171,7 +172,7 @@ function cursor(ref: Ref) {
 
 async function openai(ref: Ref): Promise<Reading> {
   const list = await codex();
-  const best = list.find((account) => account.open);
+  const best = cogikyoFirst() ? preferred(list) : list.find((account) => account.open);
   if (!best) {
     const reset = earliest(list);
     return { ref, spent: `no OpenAI login is open${resetting(reset)}`, reset, notes: [] };

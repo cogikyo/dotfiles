@@ -5,6 +5,7 @@ import { Schema } from "effect";
 import { candidate, format, type Ref } from "../lanes/pick.ts";
 import { opened } from "../mail/store.ts";
 import { leader, survey } from "../openai/pool.ts";
+import { cogikyoFirst, preferred } from "../openai/preference.ts";
 import { usageProviders } from "../usage/providers.ts";
 import {
   busy,
@@ -102,7 +103,10 @@ async function account(ctx: Plugin.Context, choice: Default) {
   const { data } = await ctx.model.list({ types: ["chat"] });
   const open = await placed(data, choice);
   if (!open) return;
-  if (open.providerID === usageProviders.openai.id) return leader(await survey())?.id;
+  if (open.providerID === usageProviders.openai.id) {
+    const list = await survey();
+    return (cogikyoFirst() ? preferred(list) : leader(list))?.id;
+  }
   return claude.has(open.providerID) || open.providerID === usageProviders.agy.id ? open.providerID : undefined;
 }
 
