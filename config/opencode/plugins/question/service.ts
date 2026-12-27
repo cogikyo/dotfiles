@@ -1,5 +1,6 @@
 import { Session } from "@opencode/schema/session";
 import { SessionMessage } from "@opencode/schema/session-message";
+import type { Tool } from "@opencode/schema/tool";
 import { DateTime, Schema } from "effect";
 import { flat, plain } from "../mail/mail.ts";
 import { opened } from "../mail/store.ts";
@@ -72,7 +73,7 @@ export type Host = {
 
 type Fail = (what: string, error: unknown) => void;
 type Emit = (question: Question) => Promise<void>;
-export type Call = { readonly sessionID: string; readonly messageID: string; readonly id: string };
+export type Call = Pick<Tool.Context, "sessionID" | "messageID" | "id" | "agent" | "automation">;
 
 export const DAY = 24 * 60 * 60_000;
 const kept = 7 * DAY;
@@ -697,6 +698,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     list,
     openFor,
     unread,
+    keepPage: pages.keep,
     spoke: (question: Question) => spoke(file, question).length > 0,
     settle,
     run,

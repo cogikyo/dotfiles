@@ -13,6 +13,7 @@ import {
 import type { Plugin } from "@opencode/plugin/tui";
 import { Schema } from "effect";
 import { open } from "../artifact/link.ts";
+import { offer, plans, type Page } from "../question/plans.ts";
 import { Ask as Current, caps, id as questionID } from "../question/rpc.ts";
 import { parchment, scroll } from "../question/sidebar.tsx";
 import { native, owned, type Ledger } from "./ledger.ts";
@@ -27,10 +28,10 @@ type Option = { label: string; name: string; star: boolean; description: string 
 type Ask = { header: string; question: string; options: readonly Option[]; link?: string };
 type Answer = { choices: readonly string[]; typed: readonly string[]; images?: string };
 type Form = { asks: readonly Ask[]; answers?: readonly Answer[]; note?: string };
-export type History = ReadonlyMap<string, readonly (Form | undefined)[]>;
+export type History = { entries: ReadonlyMap<string, readonly (Form | undefined)[]>; pages?: ReturnType<typeof plans> };
 type Tones = { accent: RGBA; text: RGBA; muted: RGBA; rule: RGBA; agreed: RGBA; star: RGBA };
 type Paint = { renderer: CliRenderer; tones: Tones; column: number; room: number; visit: (link: string) => void };
-type Scan = { context: Context; sessionID: string; ledger: Ledger; receipts: ReadonlyMap<Renderable, Form> };
+type Scan = { context: Context; sessionID: string; ledger: Ledger; receipts: ReturnType<typeof receipts> };
 
 const recommended = /\s*\(recommended\)\s*$/i;
 const outcomes = /^(?:(Answered|Dismissed|Withdrew|Dropped) \d+ questions?$|Answered by )/;
@@ -44,6 +45,7 @@ const shown = new WeakMap<Renderable, { key: string; node: Renderable }>();
 
 export function question(row: Renderable, blocks: readonly Renderable[], scan: Scan) {
   const { context, ledger } = scan;
+  titles(row, scan.receipts.pages?.get(row), scan);
   const [block, ...extra] = blocks;
   const form = lookup(row, block, scan);
   if (form === undefined && !shown.has(row)) return false;
@@ -71,19 +73,23 @@ export function question(row: Renderable, blocks: readonly Renderable[], scan: S
   return true;
 }
 
-function lookup(row: Renderable, block: Renderable | undefined, { context, sessionID, receipts: forms }: Scan) {
+function lookup(row: Renderable, block: Renderable | undefined, { context, sessionID, receipts: { forms } }: Scan) {
   const part = find(row, block, context, sessionID);
   return part?.name === "question" ? (parse(part.state) ?? false) : forms.get(row);
 }
 
 export function history(context: Context, sessionID?: string): History {
   const entries = new Map<string, (Form | undefined)[]>();
-  if (!sessionID) return entries;
+  if (!sessionID) return { entries };
   const cards = new Map<string, Card>();
-  for (const message of context.data.session.message.list(sessionID)) {
+  const messages = context.data.session.message.list(sessionID);
+  let standalone = false;
+  for (const message of messages) {
     if (message.type === "assistant") {
       for (const part of message.content) {
-        if (part.type === "tool" && part.name === "questions") collect(part, cards);
+        if (part.type !== "tool" || part.name !== "questions") continue;
+        if (offer(part)) standalone = true;
+        else collect(part, cards);
       }
       continue;
     }
@@ -98,10 +104,14 @@ export function history(context: Context, sessionID?: string): History {
     );
     entries.set(caption, forms);
   }
-  return entries;
+  return { entries, pages: standalone ? plans(context, sessionID, messages) : undefined };
 }
 
-export function receipts(rows: readonly Renderable[], entries: History) {
+export function receipts(rows: readonly Renderable[], { entries, pages }: History) {
+  return { forms: match(rows, entries), pages: pages?.(rows) };
+}
+
+function match(rows: readonly Renderable[], entries: History["entries"]) {
   const found = new Map<Renderable, Form>();
   if (!entries.size) return found;
   const matches = new Map<string, Renderable[]>();
@@ -339,22 +349,45 @@ function build({ asks, answers, note }: Form, paint: Paint) {
   return root;
 }
 
+function clickable(renderer: CliRenderer, header: string, visit: () => void) {
+  const title = line(renderer, header, parchment);
+  title.alignSelf = "flex-start";
+  title.selectable = false;
+  title.attributes = TextAttributes.UNDERLINE;
+  title.onMouseUp = (event) => {
+    if (event.button !== 0 || event.isDragging || renderer.getSelection()?.getSelectedText()) return;
+    event.stopPropagation();
+    visit();
+  };
+  return title;
+}
+
+const links = new WeakMap<Renderable, { key: string; node: Renderable }>();
+
+function titles(row: Renderable, pages: Page[] | undefined, { context, ledger }: Scan) {
+  const known = links.get(row);
+  if (!pages && !known) return;
+  const key = JSON.stringify(pages);
+  if (known && known.key === key && !known.node.isDestroyed) return;
+  if (known) unmount(known.node, ledger);
+  links.delete(row);
+  if (!pages) return;
+  const node = new BoxRenderable(context.renderer, { paddingLeft: 3, marginTop: 1, flexShrink: 0 });
+  for (const { title, link } of pages)
+    node.add(clickable(context.renderer, `${scroll} ${title}`, () => open(context, link)));
+  owned.add(node);
+  links.set(row, { key, node });
+  row.add(node);
+  ledger.record(node, node, () => node.destroyRecursively());
+}
+
 function section({ header, question: text, options, link }: Ask, answer: Answer | undefined, paint: Paint) {
   const { renderer, tones } = paint;
   const nodes: Renderable[] = [];
   if (header.trim()) {
-    const title = line(renderer, header.trim(), link ? parchment : tones.muted);
-    if (link) {
-      title.alignSelf = "flex-start";
-      title.selectable = false;
-      title.attributes = TextAttributes.UNDERLINE;
-      title.onMouseUp = (event) => {
-        if (event.button !== 0 || event.isDragging || renderer.getSelection()?.getSelectedText()) return;
-        event.stopPropagation();
-        paint.visit(link);
-      };
-    }
-    nodes.push(title);
+    nodes.push(
+      link ? clickable(renderer, header.trim(), () => paint.visit(link)) : line(renderer, header.trim(), tones.muted),
+    );
   }
   nodes.push(new TextRenderable(renderer, { content: text, fg: tones.accent, attributes: TextAttributes.BOLD }));
   const width = Math.max(...options.map(span));

@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect";
 import { confirmed, type Claim } from "./confirm.ts";
 import { reading } from "./reading.ts";
 import { answer, close, order, previewLost, previewRow, reopen } from "./ledger.ts";
-import { api, Ask, caps, Choices, Prose, QuestionID, refusals, Row, State, Text } from "./rpc.ts";
+import { api, Ask, caps, Choices, Prose, QuestionID, Read, refusals, Row, State, Text } from "./rpc.ts";
 import { DAY, type Call, type Service, type Settled, type Viewed } from "./service.ts";
 import { BadImage, images, uploaded, type Upload } from "./store.ts";
 
@@ -34,6 +34,14 @@ export const Input = Schema.Struct({
     }),
   ),
   read: Schema.optionalKey(QuestionID.annotate({ description: "Show one question in full, with answer images." })),
+  keep: Schema.optionalKey(
+    Read.annotate({
+      message:
+        "`keep` needs `link` from cogictl preview, `page` (absolute HTML path) and `words` (absolute Markdown path)",
+      description:
+        "Top-level Collab only. Offer a write-up in chat without a card or approval. Use the same fields as a card's `read`. Call alone before the separate workflow proposal. Don't repeat the link. If the save fails, report it.",
+    }),
+  ),
 });
 type Input = typeof Input.Type;
 
@@ -172,11 +180,15 @@ export function tool(core: Service) {
 
   const run = async (input: Input, call: Call) => {
     const caller = call.sessionID;
-    const ops = (["ask", "answer", "close", "list", "read"] as const).filter((key) => input[key] !== undefined);
+    const ops = (["ask", "answer", "close", "list", "read", "keep"] as const).filter((key) => input[key] !== undefined);
     if (ops.length !== 1)
       throw new Error(
-        "questions: pass exactly one of ask, answer, close, list or read. Ask Cullyn with an `ask` card, or decide it yourself and say so in one line.",
+        "questions: pass exactly one of ask, answer, close, list, read or keep. Ask Cullyn with an `ask` card, or decide it yourself and say so in one line.",
       );
+    if (input.keep) {
+      await core.keepPage(input.keep, call);
+      return "Write-up saved on costello. No question or approval. Propose the plan separately without repeating the link.";
+    }
     if (input.ask) return ask(input.ask, call);
     if (input.answer) {
       const given = input.answer;

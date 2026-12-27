@@ -382,7 +382,18 @@ Leave out `multiple` and either omit `options` or offer one clear next step.
 An approval or live check needs exactly one option.
 In the TUI, click **Read this first** on the open card or the underlined header above your answer to open the page again.
 
-While it's open, `question/server.ts` refuses the asker's `publish`, `run`, `build/*` subagents, new or changed workflow plans, and edits outside `/tmp/opencode/` except to its own standing file.
+**A write-up beside a plan:** if the only decision is whether to start a workflow, top-level Collab calls `questions({ keep: { link, page, words } })` alone first.
+Use the same files and work rule as for `read`.
+The save offers the page in chat, without a question, a hold or an approval.
+Then propose the workflow in its own call without repeating the link.
+The page stays in chat even if the proposal fails or you dismiss it.
+
+`keep` refuses an open read hold and requires a preview copy from this session with the page ID in its filename and the exact HTML bytes.
+If the copy is missing or predates those filenames, run `cogictl preview` again and use its new link.
+Report a failed save.
+After an interruption, repeating `keep` with the same link, files and work folder preserves the original entry.
+
+**While a read card is open**, `question/server.ts` refuses the asker's `publish`, `run`, `build/*` subagents, new or changed workflow plans, and edits outside `/tmp/opencode/` except to its own standing file.
 Shell commands, reads, scouts, reviews, mail and lanes already running go on.
 Any answer or dismissal ends the hold, and so does closing the session.
 A session has one open read card at a time, so asking a new one closes the earlier one.
@@ -390,13 +401,15 @@ The asker can close the card itself only after Cullyn has typed in that session 
 Gemini's own file tools skip `execute.before`, so the hold doesn't stop edits made with them.
 
 **Kept copies** live under `~/.local/share/cogikyo/lab/write-ups/` on costello, in `YYYY-MM-DD-header/` or `work/YYYY-MM-DD-header/` for either work folder or `work: true`.
-Only read cards get a copy.
-Pages linked beside a workflow without a read card still use temporary preview links.
-The plugin saves `page.html`, `words.md` and `card.json` when it opens the card.
+Only `read` cards and explicit `keep` calls save `page.html`, `words.md` and `card.json`.
+Other preview links stay temporary.
 If the save fails, the card doesn't open.
 
 - `card.json` holds the page ID (`key`), session, question and full answer.
   When the asker closes the card after a chat reply, the copy includes the reply and its message IDs.
+- For `keep`, `question.id` identifies the assistant message (`msg_`) that offered the page.
+  The tool call ID stays in `call-id` on costello so the TUI can show the title once.
+  There is no answer.
 - Answer images stay on costello as `answer-1.png`, `answer-2.jpg` and so on.
   Lab gets their count.
 - If the answer save fails, the plugin retries every minute from the ledger, which keeps settled cards for seven days.

@@ -80,7 +80,7 @@ export const readLabel = "Read this first";
 const mark = new RegExp(String.raw`(?:^|\n)\[${readLabel}\]\((${page})\)\s*$`, "u");
 export const readLink = (row: Row) => mark.exec(row.context)?.[1];
 
-const Read = Schema.Struct({
+export const Read = Schema.Struct({
   link: Schema.String.check(
     Schema.isPattern(new RegExp(`^${page}$`, "u"), {
       expected: "the page link `cogictl preview` printed",
