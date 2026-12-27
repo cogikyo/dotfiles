@@ -45,7 +45,8 @@ Load `papercuts` and `epistemology` and use their relevant methods with this ski
 Classify failed shell calls and subagent errors over the window with papercuts, carrying its diagnoses forward.
 Scan user-role text for corrections and preferences with epistemology's candidate-reading method.
 Watch Collab reply shape as an open question: which replies needed `##` sections or a TL;DR, and which short ones were enough, judged by the user's re-asks, "adhd", or "too much".
-Compare the Explain pages in `~/.local/share/cogikyo-artifacts/write-ups/` with the ones he praised there, and name what the weaker ones lack.
+Compare the Explain pages in `~/.local/share/cogikyo/lab/write-ups/` with the ones he praised, going by the answer in each `card.json`, and name what the weaker ones lack.
+Skip its `work/` folder, and never copy text from a page or an answer into dotfiles, which is public.
 Do not write a full epistemology report; triage selects sessions and preserves their evidence and diagnosis.
 Pick the sessions with the densest useful signal within the leaf budget in Fan out, unless the user's instructions change it.
 When evidence is spread thin across many sessions, such as one small correction in each, send it straight to synthesis.

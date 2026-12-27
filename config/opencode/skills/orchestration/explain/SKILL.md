@@ -40,7 +40,7 @@ Give the lane the question, and where to find every message and card answer he w
 It reads them all itself, because your summary would carry your misunderstanding along.
 Add only the facts it can't find there, each marked as measured, reported or guessed.
 
-The lane writes the words as plain Markdown before it draws anything:
+The lane writes the words as plain Markdown, in a file under `/tmp/opencode/explain/`, before it draws anything:
 
 - **Its title is the question**, and it opens with the answer in a sentence or two, including what you had mixed up.
   - If the work has drifted from what he asked, it opens with that and what you'd do about it.
@@ -72,35 +72,42 @@ The lane renders both sizes, looks at them, fixes what's off and returns the fil
 
 1. Read the page yourself, at phone and desktop size, and check every claim against what you know.
    - Send wrong facts and unclear parts back to the lane.
-2. Copy the page and its Markdown words to `~/.local/share/cogikyo-artifacts/write-ups/`, both named `<date>-<subject>`.
-   - Give each new version its own name, so it never replaces an earlier one.
-   - Pages about LeadPier or Trend go in its `work/` folder.
-3. Run `cogictl preview` with the file's absolute path and take the page link it prints.
+2. Run `cogictl preview` with the file's absolute path and take the page link it prints.
    - Do this and the card from the top-level session, because Lab won't open a page a subagent sent.
-4. If he only needs to decide whether to start a workflow, put your recommendation in the plan.
-   - Propose it with `workflow` alone, skip the `read` card and go to step 6.
+3. If he only needs to decide whether to start a workflow, put your recommendation in the plan.
+   - Propose it with `workflow` alone, skip the `read` card and go to step 5.
    - The plan waits for him to start it. It can't replace a separate approval.
-5. Otherwise, ask one `questions` card with `read` set to that link.
+4. Otherwise, ask one `questions` card with `read: { link, page, words }`.
+   - `link` is the one you just got, and `page` and `words` are the absolute paths of the HTML you sent and its Markdown.
+   - If the page changes after that, send it again and use the new link.
+   - Add `work: true` inside `read` for a page about LeadPier or Trend from a session outside `~/LeadPier` and `~/trend`.
    - Ask the page's question in `text`, and say about how many minutes it takes to read.
-   - Leave `options` out when he only needs to understand. The card offers **Got it** and **Still lost**.
-   - If he still has the same decision to make, ask that in `text` instead, with only the options that still apply.
-     - Set `reraises` to the ID of the card he asked about and keep its `approval` and `multiple` settings.
-   - Otherwise, send the page for reading only. A different decision needs its own approval.
-6. End the turn with one line saying the page is ready, and put its link on the next line.
+   - Leave `options` out, because he reads the page and then replies in his own words.
+     - When there's a clear next step, offer that step as the only option.
+5. End the turn with one line saying the page is ready, and put its link on the next line.
    - Lab shows the link as a card, so he can open the page again after he answers.
    - Don't repeat the page in chat.
 
-Lab drops the page after a day.
+The read card saves the page, its words and his answer for good, so don't copy them anywhere yourself.
+
+**If he used Explain on a card**, ask the same question in `text` only if he still has that decision to make.
+Otherwise, send the page for reading only. A different decision needs its own approval.
+
+- For the same decision, set `reraises` to the original card's ID and keep its `approval` setting.
+- Compare only the choices that still apply and offer just the one you recommend.
+- For a different pick or multiple picks, follow up after his reply on a card without `read`.
+  - Keep the original `approval` and `multiple` settings and offer only choices that still apply.
+
 If he says it won't open, or uses Explain on a card that already has a page, close that card if it's still open.
 Then fix what has changed, send the page again and put the new link on a new card.
 
 ## After
 
-- **Got it**, or saying so in chat, means he has read it. It approves nothing new.
-  - Close the read card if it's still open, then propose the next workflow or carry on with approved work.
+- **A reply** on the card or in chat approves nothing new unless he tapped an approval.
+  - Unless he's still lost, close the read card if it's still open and answer what he said.
+  - Then propose the next workflow or carry on with approved work.
 - **If he declines a page**, close its read card if it's still open and carry on in chat.
-- **Still lost** means the explanation failed, so change it instead of adding to it.
+- **If he says he's still lost**, the explanation failed, so change it instead of adding to it.
   - First close the page's open read card or withdraw the plan offered with it if it's still waiting.
   - Send the same lane the part he's stuck on, to show again from a different concrete case and cut what got in the way.
 - **A question back** gets a short answer in chat. If the page was wrong, say so in that answer.
-- **When he says how a page landed**, good or bad, save his exact words beside its copy.
