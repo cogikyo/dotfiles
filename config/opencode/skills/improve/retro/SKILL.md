@@ -35,6 +35,9 @@ Use their relevant methods within this skill's session scope and confirmation ba
 
 - Classify failed shell calls and subagent errors with the papercuts verdicts, preserving any supplied triage diagnosis.
 - Read user corrections, stated preferences, redone work, and explanations Collab had to reconstruct.
+- In `~/.local/share/cogikyo/lab/write-ups/` on costello, select only cards whose `session.id` matches the target or its children.
+  - Skip `work/` in past mode or outside the work project. Never copy page or reply text into public files, including dotfiles.
+  - Search their `card.json` and `words.md` by subject. Read his full `answer` (`choices` and `text`) to see what to change next time.
 - Look for missing or awkward tools, permission holes, and slow routes.
 - For context growth or compactions, run [`context.js`](./context.js) in `execute` with `SESSION_ID` replaced.
   - It shows size over time, the largest jumps with the tool calls just before each, and every compaction or other drop.

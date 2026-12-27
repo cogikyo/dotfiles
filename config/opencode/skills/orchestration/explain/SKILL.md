@@ -31,6 +31,11 @@ Write down the one question the page answers, as he would ask it.
 - Take it from his words and what he was looking at. Don't ask him to diagnose his own confusion.
 - If he only says he's lost, the question is what this work is really for and whether it still makes sense.
 
+Before briefing the writer, search the dated folders in `~/.local/share/cogikyo/lab/write-ups/` on costello by subject.
+Skip `work/` except for this project's own work sessions. Never copy page or reply text into public files, including dotfiles.
+Match `words.md` and `card.json` to the question, then read his full `answer`, both `choices` and `text`.
+Give the writer the relevant paths to read for what helped and what to explain differently. His latest correction wins.
+
 ## Get the words right first
 
 Launch one `build/general` lane on `openai/gpt-6.3-astra#xhigh` with `fallback: []`.
