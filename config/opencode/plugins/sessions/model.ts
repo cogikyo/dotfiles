@@ -1,15 +1,20 @@
 import type { Plugin } from "@opencode/plugin";
 import type { RpcCallContext } from "@opencode/plugin/promise/rpc";
 import { Model } from "@opencode/schema/model";
+import { Schema } from "effect";
 import { all, mains, pick } from "../anthropic/pool.ts";
+import { preserve } from "../openai/preference.ts";
+import { usageProviders } from "../usage/providers.ts";
 import type { Alignment } from "./align.ts";
 import {
   busy,
   current,
+  type Default,
   hiddenRoot,
   identify,
   managed,
   observe,
+  OpenAIPin,
   remember,
   replace,
   resolved,
@@ -72,11 +77,16 @@ export async function available(ctx: Plugin.Context, tool: string, text: string)
 
 const unavailable = (list: readonly Named[], ref: Ref) => lacks(ref.providerID === pool ? pooled(list) : list, ref);
 
-async function checkDefault(ctx: Plugin.Context, ref: Ref) {
-  const { data } = await ctx.model.list({ types: ["chat"] });
-  return unavailable(
-    data.filter((info) => info.status !== "deprecated"),
-    ref,
+const alias = Schema.is(OpenAIPin);
+
+export function checkDefault(list: readonly (Named & { status: string })[], ref: Ref) {
+  const pin = alias(ref.providerID) ? ref.providerID : undefined;
+  const model = pin ? { ...ref, providerID: usageProviders.openai.id } : ref;
+  return (
+    unavailable(
+      list.filter((info) => info.status !== "deprecated"),
+      model,
+    ) ?? { model, pin }
   );
 }
 
@@ -89,13 +99,18 @@ function next({ model, revision: token }: { model: Ref; revision: string }) {
   };
 }
 
+const globalChoice = (choice: Default) => ({
+  ...next(choice),
+  providerID: choice.openai ?? choice.model.providerID,
+});
+
 export async function orchestratorDefault(alignment: Alignment, roots: readonly string[]) {
   await alignment.ready();
   if (!alignment.supported()) return null;
   let choice = saved();
-  let ids: string[] = [];
+  let sessions: Awaited<ReturnType<Alignment["managed"]>> = [];
   if (choice && roots.length) {
-    ids = await alignment.managed(roots);
+    sessions = await alignment.managed(roots);
     choice = saved();
   }
   if (choice === null) return null;
@@ -103,9 +118,9 @@ export async function orchestratorDefault(alignment: Alignment, roots: readonly 
   const account = await alignment.account(choice);
   return {
     active: true as const,
-    ...next(choice),
+    ...globalChoice(choice),
     ...(account && { account }),
-    next: Object.fromEntries(ids.map((id) => [id, next(resolved(choice, id))])),
+    next: Object.fromEntries(sessions.map(({ id, launch }) => [id, next(resolved(choice, id, launch))])),
   };
 }
 
@@ -121,15 +136,16 @@ export async function setOrchestratorDefault(
   if (!alignment.supported())
     return context.error("unsupported", "sessions: this host cannot switch a session's model", {});
   const ref = { providerID, id: modelID, ...(variant ? { variant } : {}) };
-  const why = await checkDefault(ctx, ref);
-  if (why) return context.error(why.reason, `sessions: ${why.text}`, {});
+  const selected = checkDefault((await ctx.model.list({ types: ["chat"] })).data, ref);
+  if ("reason" in selected) return context.error(selected.reason, `sessions: ${selected.text}`, {});
   return serial(write, async () => {
     const before = saved();
     if (before === null || expectedRevision !== (before?.revision ?? "") || generation === expectedRevision)
       return context.error("stale", "sessions: the root default changed", {});
-    const choice = replace(ref, generation);
+    if (before?.openai || selected.pin) preserve(ctx.app.channel, before);
+    const choice = replace(before, selected.model, generation, selected.pin);
     void alignment.sweep();
-    return { active: true as const, ...next(choice), next: {} };
+    return { active: true as const, ...globalChoice(choice), next: {} };
   });
 }
 

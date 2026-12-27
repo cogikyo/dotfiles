@@ -1,11 +1,11 @@
 import type { OpenCodeEvent } from "@opencode/client/promise";
 import type { Plugin } from "@opencode/plugin";
 import { Model } from "@opencode/schema/model";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { candidate, format, type Ref } from "../lanes/pick.ts";
 import { opened } from "../mail/store.ts";
 import { leader, survey } from "../openai/pool.ts";
-import { cogikyoFirst, preferred } from "../openai/preference.ts";
+import { card, preference, preferred } from "../openai/preference.ts";
 import { usageProviders } from "../usage/providers.ts";
 import {
   busy,
@@ -16,13 +16,15 @@ import {
   managed,
   observe,
   namesAccount,
+  OpenAIPin,
   resolved,
   roster,
   saved,
   settled,
 } from "./choices.ts";
 import { enter, leave, listening, load, loaded, place, stalled } from "./locations.ts";
-import { pool } from "./picks.ts";
+import { checkDefault } from "./model.ts";
+import { astra, pool } from "./picks.ts";
 import { cooling, terminal } from "./recovery.ts";
 import { claude } from "./roles.ts";
 import { serial } from "./writes.ts";
@@ -99,13 +101,33 @@ export async function starting(models: Models) {
   return open && Model.Ref.parse(format(open));
 }
 
-async function account(ctx: Plugin.Context, choice: Default) {
+type Log = (effect: Effect.Effect<void>) => void;
+let verified = false;
+
+async function account(ctx: Plugin.Context, choice: Default, log: Log) {
   const { data } = await ctx.model.list({ types: ["chat"] });
+  if (!verified) {
+    const { id, variant } =
+      choice.model.providerID === usageProviders.openai.id
+        ? choice.model
+        : { id: astra.modelID, variant: astra.variant };
+    verified = OpenAIPin.literals.every((providerID) => {
+      const result = checkDefault(data, { providerID, id, variant });
+      return "model" in result && result.model.providerID === usageProviders.openai.id && result.pin === providerID;
+    });
+    if (verified) log(Effect.logInfo("sessions: OpenAI defaults validated", { providers: OpenAIPin.literals }));
+  }
   const open = await placed(data, choice);
   if (!open) return;
   if (open.providerID === usageProviders.openai.id) {
     const list = await survey();
-    return (cogikyoFirst() ? preferred(list) : leader(list))?.id;
+    const first = preference(choice);
+    if (!first) return leader(list)?.id;
+    const id = card(first);
+    const login = list.find((item) => item.id === id);
+    if (login && !login.tightest && login.reset === undefined) return;
+    const predicted = preferred(list, id);
+    return predicted?.tightest && predicted.id;
   }
   return claude.has(open.providerID) || open.providerID === usageProviders.agy.id ? open.providerID : undefined;
 }
@@ -140,7 +162,7 @@ async function align(ctx: Plugin.Context, sessionID: string, ending = false) {
   else state.failed = true;
 }
 
-export function alignment(ctx: Plugin.Context, store: string, fail: (error: unknown) => void) {
+export function alignment(ctx: Plugin.Context, store: string, fail: (error: unknown) => void, log: Log) {
   const once = (name: string | symbol, work: () => Promise<unknown>) => {
     const waiting = state.queued.get(name);
     if (waiting) return waiting;
@@ -184,7 +206,7 @@ export function alignment(ctx: Plugin.Context, store: string, fail: (error: unkn
     ready: () => load(ctx, ctx.location),
     managed: (ids: readonly string[]) => candidates(ctx, store, ids, fail),
     account: (choice: Default) =>
-      Promise.race([account(ctx, choice), Bun.sleep(brief).then(() => undefined)]).catch(() => undefined),
+      Promise.race([account(ctx, choice, log), Bun.sleep(brief).then(() => undefined)]).catch(() => undefined),
     supported: () => {
       const unreadable = saved() === null;
       if (state.unreadable && !unreadable) void sweep();

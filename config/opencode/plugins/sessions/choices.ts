@@ -1,6 +1,7 @@
 import type { Plugin } from "@opencode/plugin";
 import { Model } from "@opencode/schema/model";
-import { Schema } from "effect";
+import type { Session as Native } from "@opencode/schema/session";
+import { DateTime, Schema } from "effect";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -8,6 +9,7 @@ import path from "node:path";
 import { isCollab } from "../collab/rules.ts";
 import type { Ref } from "../lanes/pick.ts";
 import { located, opened } from "../mail/store.ts";
+import { usageProviders } from "../usage/providers.ts";
 import { known, load, place, stalled } from "./locations.ts";
 import { pool } from "./picks.ts";
 import { ancestors, ancestry, conceal, flagged, type Link } from "./query.ts";
@@ -16,17 +18,25 @@ import { tag } from "./tags.ts";
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
 
-const Default = Schema.Struct({
-  revision: Schema.String.check(Schema.isUUID(4)),
+const Revision = Schema.String.check(Schema.isUUID(4));
+const Pick = Schema.Struct({
+  revision: Revision,
   model: Model.Ref,
   selectedAt: Schema.Finite,
 });
+export const OpenAIPin = Schema.Literals(["openai-cogikyo", usageProviders.openaiTrend.id]);
+const Default = Schema.Struct({
+  ...Pick.fields,
+  picks: Schema.optional(Revision),
+  openai: Schema.optional(Schema.NullOr(OpenAIPin)),
+});
 export type Default = typeof Default.Type;
-const Local = Schema.Struct({ seen: Schema.Int, pick: Schema.optional(Default) });
-type Local = typeof Local.Type;
+const Local = Schema.Struct({ seen: Schema.Int, pick: Schema.optional(Pick) });
+type Local = typeof Local.Encoded;
 
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Default));
 const local = Schema.decodeUnknownSync(Schema.fromJsonString(Local));
+const decodeModel = Schema.decodeUnknownSync(Schema.fromJsonString(Model.Ref));
 
 const file = (...names: string[]) =>
   path.join(
@@ -62,17 +72,50 @@ export function saved() {
 
 export const current = () => saved() ?? undefined;
 
-export function replace(model: Ref, revision: string) {
-  write(file("global.json"), Schema.decodeUnknownSync(Default)({ revision, model, selectedAt: Date.now() }));
+export function replace(before: Default | undefined, model: Ref, revision: string, pin?: typeof OpenAIPin.Type) {
+  const keep =
+    before &&
+    model.providerID === usageProviders.openai.id &&
+    same(model, before.model) &&
+    pin !== (before.openai ?? undefined);
+  const next = Schema.decodeUnknownSync(Default)({
+    revision,
+    model,
+    selectedAt: keep ? before.selectedAt : Date.now(),
+    picks: keep ? (before.picks ?? before.revision) : undefined,
+    openai: pin ?? (before?.openai !== undefined ? null : undefined),
+  });
+  write(file("global.json"), next);
   const choice = current();
   if (choice?.revision !== revision) throw new Error("sessions: the saved default did not read back");
   return choice;
 }
 
-const own = (choice: Default, id: string) => file(choice.revision, `${encodeURIComponent(id)}.json`);
-const stored = (choice: Default, id: string): Local => read(own(choice, id), local) ?? { seen: -1 };
+const own = (choice: Default, id: string) => file(choice.picks ?? choice.revision, `${encodeURIComponent(id)}.json`);
+type Launch = { model: Ref; created: number };
 
-export const resolved = (choice: Default, id: string) => stored(choice, id).pick ?? choice;
+export function explicit(session: Session | Native.Info): Launch | undefined {
+  if (session.fork || !session.model || !session.metadata?.origin || session.metadata.pinned !== true) return;
+  const at = session.time.created;
+  return { model: session.model, created: typeof at === "number" ? at : DateTime.toEpochMillis(at) };
+}
+
+function stored(choice: Default, id: string, launch?: Launch): Local {
+  const state = read(own(choice, id), local) ?? { seen: -1 };
+  if (
+    state.pick ||
+    !launch ||
+    launch.created <= choice.selectedAt ||
+    launch.model.providerID !== usageProviders.openai.id ||
+    !same(launch.model, choice.model)
+  )
+    return state;
+  const next = { seen: state.seen, pick: picked(launch.model) };
+  write(own(choice, id), next);
+  return next;
+}
+
+export const resolved = (choice: Default, id: string, launch?: Launch) => stored(choice, id, launch).pick ?? choice;
 
 const alike = (a: Ref, b: Ref) => a.id === b.id && provider(a.providerID) === provider(b.providerID);
 const same = (a: Ref, b: Ref) => alike(a, b) && (a.variant ?? "default") === (b.variant ?? "default");
@@ -126,7 +169,7 @@ async function created(ctx: Plugin.Context, choice: Default, session: Session, [
 }
 
 export async function observe(ctx: Plugin.Context, choice: Default, session: Session, assigned?: Ref) {
-  const { seen, pick } = stored(choice, session.id);
+  const { seen, pick } = stored(choice, session.id, explicit(session));
   const since = session.fork ? Math.max(choice.selectedAt, session.time.created) : choice.selectedAt;
   const rows = switched(ctx, session.id, seen).filter(({ at }) => at > since);
   const birth = seen < 0 && !pick ? await created(ctx, choice, session, rows) : undefined;
@@ -158,8 +201,12 @@ export async function assign(ctx: Plugin.Context, sessionID: string, model: Ref)
   await observe(ctx, choice, session, model);
 }
 
+export function included(channel: string, session: Parameters<typeof eligible>[0] & { fork?: unknown }) {
+  return open(session) && !(session.fork && hiddenRoot(located(channel), session.id));
+}
+
 export function managed(ctx: Plugin.Context, session: Session) {
-  if (!current() || !open(session) || (session.fork && hiddenRoot(located(ctx.app.channel), session.id))) return false;
+  if (!current() || !included(ctx.app.channel, session)) return false;
   const here = known(session.location);
   if (session.agent === undefined && !here)
     throw new Error(`sessions: ${session.location.directory} hasn't loaded, so ${session.id}'s agent isn't known`);
@@ -191,11 +238,15 @@ type Root = Link & {
   workspaceID: string | null;
   archived: number | null;
   closed: string | null;
+  created: number;
+  explicit: string | null;
 };
 
 const tree = `${ancestry}
   SELECT a.*, s.agent, s.directory, s.workspace_id AS workspaceID, s.time_archived AS archived,
-    json_type(s.metadata, '$.closed') AS closed
+    json_type(s.metadata, '$.closed') AS closed, s.time_created AS created,
+    CASE WHEN s.fork_session_id IS NULL AND json_type(s.metadata, '$.pinned') = 'true'
+      AND json_extract(s.metadata, '$.origin') IS NOT NULL THEN s.model END AS explicit
   FROM ancestors a JOIN session_v2 s ON a.id = s.id`;
 
 export async function roster(store: string, ids: readonly string[]) {
@@ -234,5 +285,10 @@ export async function candidates(
   const unknown = rows.filter((row) => row.agent === null && !known(row) && !stalled(row));
   const places = new Map(unknown.map((row) => [place(row), row]));
   await Promise.all([...places.values()].map((row) => load(ctx, row).catch(fail)));
-  return rows.filter((row) => isCollab(row.agent ?? known(row)?.agent)).map(({ id }) => id);
+  return rows
+    .filter((row) => isCollab(row.agent ?? known(row)?.agent))
+    .map(({ id, created: at, explicit: model }) => ({
+      id,
+      launch: model ? { created: at, model: decodeModel(model) } : undefined,
+    }));
 }

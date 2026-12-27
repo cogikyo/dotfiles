@@ -1221,12 +1221,25 @@ Another workspace member can lower the shared balance, so a drop alone never clo
 A drop in response headers prompts at most one extra check per login per polling interval.
 A full usage reading that shows a drop already counts as that check.
 
-On a new session's first primary request, the guard ranks connected logins by weekly pace using cached and live readings for the matching account IDs.
+On **Auto**, the guard ranks connected logins on a new session's first primary request by weekly pace using cached and live readings for the matching account IDs.
 Title tokens and an empty assistant message from a retry do not count as prior work.
 After an accepted primary request, the guard saves the account ID in plugin storage under `account/<sessionID>` without changing the active connection for pacing.
 For an event stream it waits for `response.completed` or `response.incomplete`, since a quota error can arrive after HTTP 200.
 Later requests use that login, primary failover updates the saved choice, and deleting the session removes it.
 Sessions with prior history and no saved choice keep using `ChatGPT-Account-Id`, or the active connection when the header is absent.
+
+An [OpenAI account pin](#default-model) puts that login first, even when the saved or active login is different.
+If the preferred login is unavailable or the guard blocks it, the guard tries the other login under the same checks.
+Neither path changes the active connection or the session's saved login while pinned.
+Releasing the pin restores Auto, including any saved login.
+If a preference lookup fails, the guard logs a warning and keeps any pin it already knows for this turn.
+Without a known preference it uses the saved login or request header without saving a new choice or activating another login.
+
+The emergency file `${XDG_STATE_HOME:-~/.local/state}/opencode/openai-cogikyo-first` puts Cogikyo first for all sessions, including lanes.
+Installing the plugin or applying a plain `openai` default leaves that switch in effect.
+The switch still works if the session lookup fails, and failover can activate the other login.
+The first successful OpenAI pin retires the switch without deleting the file.
+After that, neither Auto nor a different model brings it back.
 
 Before sending on a protected login, it rechecks missing, incomplete, mismatched, stale or reset usage with a GET to `wham/usage`.
 Requests on the same login share the read.
@@ -1242,7 +1255,8 @@ A usage endpoint 429 closes the protected login immediately and pauses guard rea
 An unprotected login sends without waiting for the usage check.
 An unprotected login runs until OpenAI stops it: a known full window or a usage-limit 429 routes requests elsewhere without interrupting its other streams.
 An ordinary 429 or 402 without a quota signal requires a new usage read instead.
-The guard activates a replacement only when leaving a closed login and sets both the bearer token and account header from the same login.
+On Auto the guard activates a replacement only when leaving a closed login.
+It always sets both the bearer token and account header from the same login.
 With no usable login, it returns a local quota error for [recovery](#quota-recovery).
 
 Server locations share each window's highest reading and its matching reset time.
@@ -2113,7 +2127,7 @@ Until the first Apply, nothing is saved and every session keeps its model.
 - **Busy sessions** finish the current reply and every queued one on the old model, then switch.
 - **New sessions and forks** start on the default.
   A new session keeps its own model if `session_create` was given one, or if it was created with a different model than Home shows by default.
-- **A model picked for one session** stays until the next Apply.
+- **A model picked for one session** stays until the next Apply, except when only the OpenAI login changes.
 - **Child, closed, archived, automation and `REFUSALS` sessions** are never switched.
 - **A session with a staged undo** switches after the undo is cleared or committed.
 
@@ -2124,6 +2138,19 @@ Claude and OpenAI caps are tracked live, but other providers' caps come from the
 So on those providers it also stays off the failed model until the reported reset, or for 10 minutes if none was given.
 A later Apply or pick of that model overrides the wait.
 Role defaults don't apply to these sessions while a default is saved.
+
+**An OpenAI default** can use Auto, Cogikyo or Trend.
+Changing only the login keeps individual picks and their revisions, even when the pick matches the default model and effort.
+Only sessions following the default take the new login preference, starting on their next turn.
+The [guard](#openai-guard) keeps the current turn's preference across tool calls and plugin reloads, but a host restart loses it.
+The first step of a queued turn can take the latest preference before the session goes idle.
+A steer extends the same turn, even between replies, until the session goes idle or the host marks a new first step.
+Changing the model or effort still follows the Apply rules above.
+
+Only `setOrchestratorDefault` and the global choice in `orchestratorDefault` use `openai-cogikyo` and `openai-trend` as aliases.
+Both use the models and efforts offered by `openai`.
+Session models, launches and each root's `next` stay on `openai`.
+The global revision changes on every Apply, and sessions following the default take that revision.
 
 **A Claude default** either uses the `claude` pool or names one account.
 On the pool, the main accounts count as one model, so a session never switches just to change account.
@@ -2148,6 +2175,12 @@ Two cases can still give one reply on the old model before the session switches:
 Picks come from the host's own history of model switches, so they survive a plugin reload or host restart.
 In a new session, the terminal can switch to Home's model by itself before the first prompt, so such a switch isn't read as a pick; pressing Esc on the first prompt can rarely hide a real pick of that model.
 
+**Before rolling back OpenAI pins**, release any active pin to Auto and confirm the default reads `openai`.
+Let pending model changes finish.
+Back up `reply-defaults/` and move the emergency file aside with permission, or the old guard will put Cogikyo first again.
+The old plugin can run the saved model but ignores `global.json`'s `openai` field and looks for picks under `revision` instead of `picks`.
+If `picks` names a different directory, copy its contents to the `revision` directory before loading the old plugin, or it can switch those sessions back to the default.
+
 > [!WARNING] Switch a top-level session's model with `assign`, and create one with `starting`
 >
 > A plugin that calls `ctx.session.switchModel` directly on one of these sessions is recorded as the user picking that model.
@@ -2161,7 +2194,10 @@ In a new session, the terminal can switch to Home's model by itself before the f
 `account` predicts the usage card for a **new** session and can change without a new revision.
 It's absent for unsupported providers, when nothing is open or when the read takes over 500 ms.
 OpenAI also needs a current weekly reading for an open login.
-Older OpenAI sessions without a saved login use the [active connection](#openai-guard) instead.
+If the preferred login is missing or capped, the forecast can name the other login.
+If the login's status or usage is unknown, the forecast stays blank because the guard can refresh usage before sending.
+Its usage cards are `openai` for Cogikyo and `openai-trend` for Trend.
+On Auto, older OpenAI sessions without a saved login use the [active connection](#openai-guard) instead.
 
 `orchestratorDefault` reports `null` when a required method is missing, a session it prompted or saw start went idle more than 5 seconds ago without an end event, or a switch reports success but the old model is still stored.
 The next end event or clean switch restores the saved default with the same revision.

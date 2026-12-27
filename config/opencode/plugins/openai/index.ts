@@ -6,7 +6,7 @@ import { Effect, Semaphore, Stream } from "effect";
 import { codexAccount, codexProvider } from "../usage/openai.ts";
 import { usageProviders } from "../usage/providers.ts";
 import { capacity, inspect, invalidate, leader, survey, track, type State } from "./pool.ts";
-import { cogikyoFirst } from "./preference.ts";
+import { card, forRequest, release, unavailable } from "./preference.ts";
 import { failed, watch } from "./response.ts";
 import { api } from "./rpc.ts";
 
@@ -94,13 +94,12 @@ const placement = Effect.fnUntraced(function* (
   ctx: Plugin.Context,
   { sessionID, kind }: SessionHttpRequest,
   accounts: Effect.Success<ReturnType<typeof logins>>,
+  session: Session.Info | undefined,
 ) {
   const key = accountKey(sessionID);
   const saved = yield* ctx.storage.get(key);
   if (typeof saved === "string") return { key, saved, account: saved };
-  if (kind !== "primary") return;
-  const session = yield* ctx.session.get({ sessionID });
-  if (session.fork || session.time.idle !== undefined) return;
+  if (kind !== "primary" || !session || session.fork || session.time.idle !== undefined) return;
   const history = yield* ctx.session.context({ sessionID });
   if (history.some(prior)) return;
   const candidates = accounts.flatMap(({ spec, login }) => (login ? [{ spec, account: login.account }] : []));
@@ -110,13 +109,20 @@ const placement = Effect.fnUntraced(function* (
 const order = Effect.fnUntraced(function* (ctx: Plugin.Context, event: SessionHttpRequest) {
   const accounts = yield* logins(ctx).pipe(Effect.orElseSucceed(() => []));
   if (!accounts.length) return;
-  if (cogikyoFirst()) {
-    const priority = (item: (typeof accounts)[number]) =>
-      Number(!!item.login && item.spec.id === usageProviders.openai.id);
+  const { first, session } = yield* ctx.session.get({ sessionID: event.sessionID }).pipe(
+    Effect.map((info) => ({ first: forRequest(ctx.app.channel, info, event.agent), session: info })),
+    Effect.catchCause(() =>
+      Effect.logWarning("openai: preference lookup failed").pipe(
+        Effect.as({ first: unavailable(event.sessionID), session: undefined }),
+      ),
+    ),
+  );
+  if (first) {
+    const priority = (item: (typeof accounts)[number]) => Number(!!item.login && item.spec.id === card(first));
     const choices = accounts.toSorted((a, b) => priority(b) - priority(a));
-    return { own: choices[0], choices, remember: undefined };
+    return { own: choices[0], choices, first, remember: undefined };
   }
-  const placed = yield* placement(ctx, event, accounts).pipe(
+  const placed = yield* placement(ctx, event, accounts, session).pipe(
     Effect.catchCause((cause) => Effect.logWarning("openai: account lookup failed", cause).pipe(Effect.as(undefined))),
   );
   const preferred = placed?.account ?? event.request.headers.get(target);
@@ -133,8 +139,10 @@ const order = Effect.fnUntraced(function* (ctx: Plugin.Context, event: SessionHt
       ),
     );
   };
-  return { own, choices, remember };
+  return { own, choices, first, remember: first === null ? undefined : remember };
 });
+
+const accepted = new Set<string>();
 
 const route = Effect.fnUntraced(function* (
   ctx: Plugin.Context,
@@ -149,7 +157,7 @@ const route = Effect.fnUntraced(function* (
     yield* Effect.logWarning("openai: guard blocked", usage("OpenAI [unknown]"));
     return limit();
   }
-  const { own, choices, remember } = selection;
+  const { own, choices, first, remember } = selection;
   const body = request.body ? yield* Effect.promise(() => request.arrayBuffer()) : undefined;
   for (const item of choices) {
     const { spec, login } = item;
@@ -160,7 +168,7 @@ const route = Effect.fnUntraced(function* (
     }
     const label = spec.label;
     if (item !== own) {
-      if (!item.active && !(yield* activate(ctx, item.id))) {
+      if ((first === undefined || first === "cogikyo-first") && !item.active && !(yield* activate(ctx, item.id))) {
         yield* Effect.logWarning("openai: guard blocked", usage(label, state));
         continue;
       }
@@ -185,8 +193,14 @@ const route = Effect.fnUntraced(function* (
         return await watch(state, result, {
           signal: flight.signal,
           async accept() {
-            if (remember) return remember(login.account, abort);
-            if (!abort.aborted) log(Effect.logInfo("openai: cogikyo-first accepted", { label, kind }));
+            if (abort.aborted) return;
+            const preference = first === null ? "unknown" : (first ?? "auto");
+            const key = `${preference}/${label}/${kind}`;
+            if (!accepted.has(key)) {
+              accepted.add(key);
+              log(Effect.logInfo("openai: guard accepted", { preference, label, kind }));
+            }
+            await remember?.(login.account, abort);
           },
           finish(changes) {
             flight.finish();
@@ -223,13 +237,29 @@ export default Plugin.define({
     });
 
     const log = Effect.runForkWith(yield* Effect.context());
-    yield* ctx.event.subscribe({ types: ["session.deleted"] }).pipe(
-      Stream.runForEach(({ data }) =>
-        ctx.storage.remove(accountKey(data.sessionID)).pipe(Effect.catchCause(Effect.logError)),
-      ),
-      Effect.tapCause(Effect.logError),
-      Effect.forkScoped({ startImmediately: true }),
+    yield* ctx.session.hook("experimental.step", ({ sessionID, first }) =>
+      Effect.sync(() => {
+        if (first) release(sessionID);
+      }),
     );
+    yield* ctx.event
+      .subscribe({
+        types: [
+          "session.deleted",
+          "session.execution.succeeded",
+          "session.execution.failed",
+          "session.execution.interrupted",
+        ],
+      })
+      .pipe(
+        Stream.runForEach(({ type, data, created }) => {
+          release(data.sessionID, created);
+          if (type !== "session.deleted") return Effect.void;
+          return ctx.storage.remove(accountKey(data.sessionID)).pipe(Effect.catchCause(Effect.logError));
+        }),
+        Effect.tapCause(Effect.logError),
+        Effect.forkScoped({ startImmediately: true }),
+      );
     yield* ctx.session.hook(
       "http.request",
       Effect.fnUntraced(function* (event: SessionHttpRequest & { response?: Response }) {

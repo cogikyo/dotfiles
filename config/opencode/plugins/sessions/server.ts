@@ -399,7 +399,7 @@ export default Plugin.define({
       );
     const parking = timers(ctx, store, fail);
     const asks = proposals(ctx, store, parking, fail);
-    const aligned = alignment(ctx, store, fail);
+    const aligned = alignment(ctx, store, fail, log);
     const unparks = releases(ctx, store, parking, fail);
     const posted = notices(ctx.storage, fail, parkNotice);
     const controller = new AbortController();
