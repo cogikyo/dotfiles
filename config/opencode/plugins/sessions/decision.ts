@@ -59,7 +59,7 @@ export function admitted(file: string, turn: Turn, target: string, wake: Park["w
   const timed = wake.kind === "time" || wake.kind === "soak";
   if (timed && !ahead(wake.at)) throw new Error("session_park: set a park time 1 minute to 366 days ahead.");
   if (picked(instruction(file, turn), wake)) return "direct";
-  if (timed || wake.kind === "blocked") return "self";
+  if (timed || wake.kind === "blocked") return { self: turn.messageID };
   throw new Error(refusal);
 }
 

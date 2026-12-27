@@ -168,6 +168,7 @@ function lifecycle({ emit, fail }: Services) {
     return task
       .catch((error: unknown) => {
         if (!signal.aborted) fail(stage, error);
+        return undefined;
       })
       .finally(() => tasks.delete(task));
   }
@@ -232,6 +233,7 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
     weigh();
   }
   box.received = received;
+  if (guards) box.feedback = (mail) => track("receipt", consumer.feedback(mail));
   const release = guards?.released((id) => {
     if (!signal.aborted && current(box.host) === box) reconsider(id);
   });
@@ -265,6 +267,7 @@ export function connect(ctx: Plugin.Context, box: Receipts, services: Services) 
   tick();
   const close = async () => {
     controller.abort();
+    box.feedback = undefined;
     clearInterval(timer);
     release?.();
     unregister();

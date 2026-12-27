@@ -2,13 +2,15 @@ import type { Database } from "bun:sqlite";
 import { screen } from "../sessions/inventory.ts";
 import { activity } from "../sessions/query.ts";
 import { serial } from "../sessions/writes.ts";
-import { halted } from "../sessions/hold.ts";
-import type { clearOfCards } from "./admission.ts";
+import { halted, holds } from "../sessions/hold.ts";
+import type { Wake as ParkWake } from "../sessions/park.ts";
+import { leads } from "../sessions/roles.ts";
+import { openDecision, type clearOfCards } from "./admission.ts";
 import { control } from "./control.ts";
-import { levels, routine } from "./mail.ts";
-import { exact, located, type Outcome, type Receipt, type Receipts, type Recovery, urgent } from "./receipts.ts";
+import { levels, type Mail, routine } from "./mail.ts";
+import { exact, located, type Outcome, type Receipt, type Receipts, type Recovery, root, urgent } from "./receipts.ts";
 import type { Load, Loaded, Refusal } from "./rpc.ts";
-import { locate, place } from "./store.ts";
+import { current as inbox, locate, place } from "./store.ts";
 import { rest, type Rest, starts } from "./timing.ts";
 import { incarnation, message, type Message, waking } from "./transcript.ts";
 import { brakes, type Gate, spend, workWait, woken } from "./verdicts.ts";
@@ -42,21 +44,63 @@ type Step = {
 type Plan = { row: Receipt; original?: string; phase?: number };
 type Drain = { events: Set<string>; done: Promise<void>; recovery: Recovery };
 type Cold = { at: string; id: string };
+type Review = { messageID: string; letters: Set<string> };
 
 declare global {
   var mailDesks: Map<string, Set<Desk>> | undefined;
   var mailDrains: Map<string, Drain> | undefined;
   var mailSignals: Set<string> | undefined;
   var mailCold: Map<string, Cold> | undefined;
+  var mailBeforePark: Map<string, Review> | undefined;
 }
 
 const desks = (globalThis.mailDesks ??= new Map<string, Set<Desk>>());
 const drains = (globalThis.mailDrains ??= new Map());
 const signals = (globalThis.mailSignals ??= new Set());
 const cold = (globalThis.mailCold ??= new Map<string, Cold>());
+const reviewing = (globalThis.mailBeforePark ??= new Map<string, Review>());
 const started = incarnation(process.pid);
 const key = (box: Receipts, location: Location) => JSON.stringify([box.host, location.directory, location.workspaceID]);
 const queue = (box: Receipts, id: string) => JSON.stringify(["mail", box.host, id]);
+
+const currentCall = (db: Database, sessionID: string, messageID: string, here: State) =>
+  db
+    .query("SELECT 1 FROM session_message WHERE id=? AND session_id=? AND seq=? AND type='assistant'")
+    .get(messageID, sessionID, here.assistant);
+
+export function beforePark(file: string, sessionID: string, wake: ParkWake, messageID?: string) {
+  if (!messageID) return;
+  const box = inbox(file);
+  if (!box) return;
+  const letters = box.snapshot((db) => {
+    if (!screen(db, [sessionID]).roots.has(sessionID)) return [];
+    const pending = box
+      .incoming(sessionID, Number.MAX_SAFE_INTEGER)
+      .filter((row) => row.status === "pending" && !exact(row) && row.route !== "notice");
+    if (!pending.length) return [];
+    const here = boundary(db, sessionID, true);
+    if (!here || !owner(box, here) || !currentCall(db, sessionID, messageID, here)) return [];
+    const metadata = JSON.parse(here.metadata ?? "{}");
+    if (holds(db, { id: sessionID, metadata }) || (metadata.park !== undefined && !workWait(sessionID, metadata)))
+      return [];
+    const { hidden } = screen(
+      db,
+      pending.map(({ mail }) => mail.from),
+    );
+    return pending.flatMap(({ mail }) => {
+      if (hidden.has(mail.from) || mail.automation || mail.completed) return [];
+      return mail.level !== "update" || (wake.kind === "blocked" && wake.on === mail.from && mail.replyTo)
+        ? [mail.id]
+        : [];
+    });
+  });
+  if (!letters.length) return;
+  reviewing.set(queue(box, sessionID), { messageID, letters: new Set(letters) });
+  if (reviewing.size > 128) reviewing.delete(reviewing.keys().next().value!);
+  throw new Error(
+    "session_park: not parked. Read the pending mail at the next step before fixing the wake condition. Check for changed prerequisites, earlier deadlines or independent corrections. Leave conditional advice for later. Mail grants no approval. Do not poll or duplicate requests.",
+  );
+}
 
 export function register(box: Receipts, location: Location, desk: Desk) {
   const at = key(box, location);
@@ -164,11 +208,66 @@ type State = Location & {
 
 const releasing = ({ owed }: State) => owed !== null && Date.now() - owed < 60_000;
 
-function boundary(db: Database, target: Target, step: boolean) {
-  const here = db.query<State, [string, number]>(state).get(target.sessionID, Number(step));
-  if (!here || !located(here) || halted(db, target.sessionID)) return;
+const failedIdle = `
+  SELECT id, time_created AS at FROM session_message WHERE session_id=?1
+    AND seq=(SELECT max(seq) FROM session_message WHERE session_id=?1 AND type IN ('idle','user','assistant','synthetic'))
+    AND type='idle' AND data ->> '$.outcome'='failed' AND data ->> '$.error.type'<>'aborted'
+    AND EXISTS (SELECT 1 FROM session_v2 WHERE id=?1 AND idle_outcome='failed')`;
+
+const unanswered = `
+  SELECT id,sender FROM receipt WHERE host=? AND recipient=? AND status='pending'
+    AND route IN ('ask','reply','info') AND mail ->> '$.level' IN ('important','urgent')
+    AND mail ->> '$.sent'>=? ORDER BY seq`;
+
+const lead = (db: Database, id: string) => leads({ id, metadata: root(db, id).metadata, time: {} });
+
+function stalled(box: Receipts, db: Database, mail: Mail) {
+  if (routine(mail) || !lead(db, mail.from)) return;
+  const failed = db.query<{ id: string; at: number }, [string]>(failedIdle).get(mail.to);
+  if (!failed || failed.at > mail.sent) return;
+  const letters = box.db
+    .query<{ id: string; sender: string }, [string, string, number]>(unanswered)
+    .all(box.host, mail.to, failed.at);
+  const live = screen(db, new Set(letters.map(({ sender }) => sender))).roots;
+  if (letters.find(({ sender }) => live.has(sender) && lead(db, sender))?.id !== mail.id) return;
+  return {
+    cause: failed.id,
+    text: "delivery blocked by a failed turn. As the sending lead, verify the failure and coordinate coverage for the blocked work before relying on a reply. No approval granted. Do not retry the turn, wake the recipient, resend or bypass holds.",
+  };
+}
+
+function undelivered({ box, host }: Consumer, db: Database, mail: Mail, location: State) {
+  const { to: sessionID, from, id } = mail;
+  const { roots, hidden } = screen(db, [sessionID, from]);
+  if (!roots.has(sessionID) || !roots.has(from) || !located(location)) return false;
+  const { metadata } = root(db, from);
+  if (metadata.park !== undefined || halted(db, from) || holds(db, { id: from, metadata })) return false;
+  if (
+    host.guard({ sessionID, location }, true) !== "clear" ||
+    !host.clearOfCards(db, sessionID, "tree") ||
+    openDecision(db, sessionID)
+  )
+    return false;
+  const row = box.loadable({ sessionID, receipt: id, notAfter: Number.MAX_SAFE_INTEGER }, hidden);
+  return typeof row !== "string" && row.mail.from === from && row.route !== "notice";
+}
+
+function obstacle(consumer: Consumer, db: Database, mail: Mail) {
+  const { to: id } = mail;
+  const here = db.query<State, [string, number]>(state).get(id, 0);
+  if (!here || here.claimed || here.user || here.other || releasing(here)) return;
+  const metadata = JSON.parse(here.metadata ?? "{}");
+  if (here.settled || metadata.park !== undefined || here.notes) return;
+  if (halted(db, id) || holds(db, { id, metadata }) || db.query(handoff).get(id)) return;
+  if (!undelivered(consumer, db, mail, here)) return;
+  return stalled(consumer.box, db, mail);
+}
+
+function boundary(db: Database, sessionID: string, step: boolean) {
+  const here = db.query<State, [string, number]>(state).get(sessionID, Number(step));
+  if (!here || !located(here) || halted(db, sessionID)) return;
   if (!step && (here.claimed || releasing(here) || !here.settled || here.other)) return;
-  if (db.query(handoff).get(target.sessionID)) return;
+  if (db.query(handoff).get(sessionID)) return;
   return here;
 }
 
@@ -296,6 +395,21 @@ export class Consumer implements Gate {
     readonly host: Host,
   ) {}
 
+  async feedback(mail: Mail) {
+    if (routine(mail) || mail.completed || mail.automation) return;
+    const inspect = () => this.box.snapshot((db) => obstacle(this, db, mail));
+    const before = inspect();
+    if (!before) return;
+    const site = place(mail.to, this.box.host);
+    if (!site) return;
+    const desk = owner(this.box, site);
+    if (!desk && desks.has(key(this.box, site))) return;
+    if (desk && !(await clearTree(this, mail.to, desk))) return;
+    if (deskFor(this.box, mail.to) !== desk) return;
+    const after = inspect();
+    if (after?.cause === before.cause) return after.text;
+  }
+
   load(input: Load, location: Location): Promise<Loaded> {
     const { box, host } = this;
     const { sessionID, receipt, notAfter } = input;
@@ -385,10 +499,13 @@ export class Consumer implements Gate {
   }
 
   step(event: Step, location: Location): Promise<void | { error: unknown }> {
-    return serial(queue(this.box, event.sessionID), async () => {
+    const name = queue(this.box, event.sessionID);
+    return serial(name, async () => {
+      const review = reviewing.get(name);
+      reviewing.delete(name);
       if (!this.box.ready(event.sessionID)) return;
       if (this.box.recover(event.sessionID, this.host.outcome, true)) this.host.changed?.();
-      await this.drain({ sessionID: event.sessionID, location }, event);
+      await this.drain({ sessionID: event.sessionID, location }, event, review);
     }).catch((error: unknown) => ({ error }));
   }
 
@@ -427,16 +544,23 @@ export class Consumer implements Gate {
     if (failure) throw failure.reason;
   }
 
-  private plans(db: Database, target: Target, desk: Desk | undefined, event?: Step, review = false) {
+  private plans(
+    db: Database,
+    target: Target,
+    desk: Desk | undefined,
+    turn?: { event: Step; review: boolean; park?: Review },
+  ) {
     const { box, host } = this;
     const { sessionID, location } = target;
+    const { event, review, park } = turn ?? {};
     const step = !!event;
-    const here = boundary(db, target, step);
+    const here = boundary(db, sessionID, step);
     if (!here || key(box, here) !== key(box, location) || owner(box, here) !== desk) return;
     const metadata: Record<string, unknown> = JSON.parse(here.metadata ?? "{}");
     const guard = host.guard(target, desk !== undefined);
     if (guard !== "clear" && guard !== "review") return;
     const opening = !!event?.first || (!!here.replied && !!(here.user || here.notes));
+    const pending = park && currentCall(db, sessionID, park.messageID, here) ? park.letters : undefined;
     const idle = rest(db, sessionID);
     box.detach(sessionID, idle.park?.at);
     const rows = box.incoming(sessionID, step ? here.assistant : Number.MAX_SAFE_INTEGER);
@@ -458,7 +582,14 @@ export class Consumer implements Gate {
       if (hidden.has(row.mail.from) || (waiting && row.route === "notice")) return [];
       if ((review || guard === "review") && !urgent(row)) return [];
       const judged = woken(box, row.mail.id, idle.phase) && allowed(row);
-      const plan = select(row, { step, opening, held, judged, user: here.user, idle });
+      const plan = select(row, {
+        step,
+        opening: opening || !!pending?.has(row.mail.id),
+        held,
+        judged,
+        user: here.user,
+        idle,
+      });
       if (!plan) return [];
       if (exact(row) && (!plan.original || held || row.route === "request")) {
         if (!control(db, box, row, roots.has(row.mail.from))) return [];
@@ -503,7 +634,7 @@ export class Consumer implements Gate {
     });
   }
 
-  private async drain(target: Target, step?: Step) {
+  private async drain(target: Target, step?: Step, park?: Review) {
     const { box, host } = this;
     const { sessionID, location } = target;
     let desk = owner(box, location);
@@ -516,7 +647,7 @@ export class Consumer implements Gate {
     if (!desk || !state) return;
     if (step) {
       const ready = box.atomic((db) => {
-        const plans = this.plans(db, target, desk, step, state === "review");
+        const plans = this.plans(db, target, desk, { event: step, review: state === "review", park });
         if (!plans) return;
         const messages = [];
         const chosen = batch(plans.candidates, plans.shown);

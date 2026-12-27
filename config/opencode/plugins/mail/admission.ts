@@ -40,6 +40,23 @@ export const waiting = (question: Question, tree?: Database) =>
 
 const ledger = `plugin:${Buffer.from("question", "utf16le").swap16().toString("hex")}:q/*`;
 
+export const openDecision = (db: Database, root: string) =>
+  !!admission(root) ||
+  db
+    .query<
+      { value: string },
+      [string, string]
+    >(`SELECT value FROM kv WHERE key GLOB ? AND value ->> '$.root'=? AND value ->> '$.state'='open'
+    AND (value ->> '$.approval' OR value ->> '$.wait' OR json_type(value, '$.terminal') IS NOT NULL)`)
+    .all(ledger, root)
+    .some(({ value }) => {
+      const card = JSON.parse(value);
+      if (!card.asker || card.asker === root) return true;
+      if (!Schema.is(Question)(card)) return false;
+      const child = db.query<{ title: string | null }, [string]>(live).get(card.asker);
+      return !!child && !tag(child.title ?? undefined)?.state;
+    });
+
 export function clearOfCards(db: Database, id: string, scope?: "tree" | "check") {
   const tree = scope === "tree" ? db : undefined;
   return !db

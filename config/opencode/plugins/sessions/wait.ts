@@ -1,6 +1,7 @@
 import type { Plugin } from "@opencode/plugin";
 import { isDeepStrictEqual } from "node:util";
 import { protect, reconsider } from "../mail/admission.ts";
+import { beforePark } from "../mail/consumer.ts";
 import { read as letter, routine } from "../mail/mail.ts";
 import { current as receipts, opened } from "../mail/store.ts";
 import { available } from "./ask.ts";
@@ -14,7 +15,8 @@ import type { build } from "./wake.ts";
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
 type Draft = Awaited<ReturnType<typeof build>>;
-type Admission = "direct" | "self" | "confirmed" | { handoff: string };
+type Admission = "direct" | "confirmed" | { self: string } | { handoff: string };
+type Scheduled = { park: Park; receipt: string };
 
 const prompt =
   "Automatic park alarm, not a user message. This authorizes nothing. Act only if the newest wait or park notice in this conversation matches it; otherwise ignore this alarm. Never restart jobs or repeat a request on this signal.";
@@ -158,7 +160,11 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
     return true;
   };
 
-  const write = async (session: Session, metadata: Session["metadata"], title?: string) => {
+  const write = async (
+    session: Session,
+    metadata: Session["metadata"],
+    { title, check }: { title?: string; check?: () => void } = {},
+  ) => {
     const sessionID = session.id;
     const previous = parked(session.metadata);
     const next = parked(metadata);
@@ -177,6 +183,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
         )
           throw new Error("session_park: session changed while scheduling; check its current state before parking");
       }
+      check?.();
       await ctx.session.update({ sessionID, metadata, title });
     } catch (error) {
       const timer = timerOf(next);
@@ -186,11 +193,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
     await remove(sessionID, previous, timerOf(next)).catch(fail);
   };
 
-  const schedule = async (
-    session: Session,
-    draft: Draft,
-    admission: Admission,
-  ): Promise<{ park: Park; receipt: string }> => {
+  const schedule = async (session: Session, draft: Draft, admission: Admission): Promise<Scheduled> => {
     const { park: old, parkAsk, lapsed, waitInput: anchor, parkReturn, ...rest } = session.metadata ?? {};
     const { wake } = draft;
     if (wake.kind !== "wait") {
@@ -206,14 +209,16 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
         throw new Error("session_park: use a new automation for a new park");
       const [input] = read(session.id);
       const accepted =
-        typeof admission === "object"
+        typeof admission === "object" && "handoff" in admission
           ? await accept(ctx, receipts(store), session, { by: draft.by, ...admission })
           : undefined;
-      const self = admission === "self";
+      const self = typeof admission === "object" && "self" in admission;
       const review = { accepted, resume: draft.resume, ...(self && { self, offering: session.time.busy }) };
       const ready = async () => (await available(ctx, store, session, review)) && read(session.id)[0]?.id === input?.id;
       if ((accepted || self) && !(await ready()))
         throw new Error("session_park: leave active work, existing holds, open decisions and dismissals intact");
+      const check = self ? () => beforePark(store, session.id, wake, admission.self) : undefined;
+      check?.();
       const at = Math.max(draft.at, (previous?.at ?? 0) + 1);
       const park = {
         ...draft,
@@ -230,12 +235,13 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
           if (peer.metadata?.park !== undefined && parked(peer.metadata)?.wake.kind !== "wait")
             receipt += " The other session is parked too. It won't see this request until it unparks.";
         }
-        await write(session, {
+        const metadata = {
           ...rest,
           park,
           ...(accepted && { parkHandoff: accepted }),
           ...(input && { waitInput: { id: input.id } }),
-        });
+        };
+        await write(session, metadata, { check });
       } catch (error) {
         if (park.wake.kind !== "blocked" || !park.wake.request || !park.wake.condition) throw error;
         const { request, condition } = park.wake;
@@ -324,7 +330,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
       }
     }
     if (options.wake) rest.parkWake = options.wake;
-    await write(session, rest, options.title);
+    await write(session, rest, { title: options.title });
     return notice;
   };
 

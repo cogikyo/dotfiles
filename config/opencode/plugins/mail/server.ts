@@ -52,14 +52,25 @@ async function attached<T>(file: string, call: { readonly signal: AbortSignal },
 
 type Fail = (stage: string, error: unknown) => void;
 
-function delivery(file: string, mail: ReturnType<Receipts["send"]>, fail: Fail, guards?: Guards) {
-  if (!guards) return "delivery held until decision guards are available.";
+async function delivery(
+  file: string,
+  { mail, fresh, park }: ReturnType<Receipts["post"]>,
+  fail: Fail,
+  feedback?: Receipts["feedback"],
+) {
+  if (!feedback) return "delivery held until decision guards are available.";
   try {
     const held = card(file, mail.to);
     if (held?.kind && !(held.urgent && mail.level === "urgent"))
       return `held until Cullyn answers the recipient's ${held.kind} card. ${
         held.urgent ? "Urgent mail gets past this kind of card." : "Urgent mail waits too."
       }`;
+    if (fresh && park && park.wake.kind !== "wait" && !mail.completed && !mail.automation) {
+      const { wake } = park;
+      const until = wake.kind === "time" || wake.kind === "soak" ? ` until ${new Date(wake.at).toISOString()}` : "";
+      return `parked at send (${wake.kind}${until}). Delivery may follow. No release or approval; don't resend or wake.`;
+    }
+    if (fresh && !park) return (await feedback(mail)) ?? "delivery unconfirmed.";
   } catch (error) {
     fail("receipt", error);
   }
@@ -106,11 +117,12 @@ export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards) 
         options: { codemode: false },
         execute: async (input, context) => {
           if ("automation" in context && context.automation) throw new Error("mail: use mail_notice in an automation");
-          return attached(file, context, (owner) => {
-            const mail = owner.send(context, input);
+          return attached(file, context, async (owner) => {
+            const sent = owner.post(context, input);
+            const { mail } = sent;
             owner.received?.(mail.to);
             return {
-              content: `Received ${mail.level} ${mail.kind} mail ${mail.id} for "${mail.recipient}" (${mail.to}); ${delivery(file, mail, fail, guards)}`,
+              content: `Received ${mail.level} ${mail.kind} mail ${mail.id} for "${mail.recipient}" (${mail.to}); ${await delivery(file, sent, fail, owner.feedback)}`,
               metadata: mail,
             };
           });

@@ -226,6 +226,7 @@ export class Receipts {
   readonly host: string;
   readonly db: Database;
   received?: (id: string, wake?: boolean) => void;
+  feedback?: (mail: Mail) => Promise<string | undefined>;
   private wal = false;
 
   constructor(host: string, file: string) {
@@ -292,6 +293,10 @@ export class Receipts {
   }
 
   send(call: Call, input: typeof Input.Type) {
+    return this.post(call, input).mail;
+  }
+
+  post(call: Call, input: typeof Input.Type) {
     if (!call.messageID || !call.id) throw new Error("mail: missing sender call");
     return this.save(call.sessionID, origin(call), decode(input));
   }
@@ -346,7 +351,7 @@ export class Receipts {
       JSON.stringify([request.sessionID, request.at]),
       decode({ to, subject, body, kind: "info" }),
       request,
-    );
+    ).mail;
   }
 
   issued(id: string, generation: number, condition: string) {
@@ -405,7 +410,7 @@ export class Receipts {
       if (existing) {
         const row = unpack(existing);
         if (screen(db, [row.mail.to]).hidden.has(row.mail.to)) throw new Error("mail: unavailable session");
-        return retry(row, input, request);
+        return { mail: retry(row, input, request), fresh: false };
       }
       if (!roots.has(from))
         throw new Error(`mail: this session, ${from}, ${unopened(db, from, hidden).why} and can't send; drop the note`);
@@ -437,7 +442,7 @@ export class Receipts {
         throw new Error("mail: request does not match this Park generation");
       this.capacity(db, to, route.route);
       this.insert({ key, address: input.to, directory: caller.directory }, mail, route);
-      return mail;
+      return { mail, fresh: true, park: parked(target.metadata) };
     });
     if (result instanceof Error) throw result;
     return result;
