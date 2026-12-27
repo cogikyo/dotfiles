@@ -1034,7 +1034,8 @@ Turning Focus on for a root pauses that root's active `/goal` in the background;
 Flips run one at a time across plugin copies.
 Closing a session leaves its setting alone, and deleting one removes it.
 
-Agents can turn Focus on but never off.
+Agents can turn Focus on but never off, and only when Cullyn asks for it or says he wants to make more of the decisions himself.
+The tool's reply prompts the agent to tell him Focus is on, who inherits it and that only he can turn it off.
 The root-only `focus` tool takes no input and turns on the root's own setting, even when the root already follows a session in Focus.
 [`session_role`](#sessions) can move a session under another one with `under`, but it refuses a move that would turn Focus off, now or once an off stored against the running plan is gone.
 

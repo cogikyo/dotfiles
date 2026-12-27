@@ -54,7 +54,9 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
 - **When on**, load `focus`. He settles approval boundaries, scope growth and spent repair limits himself.
   - No `verify/decide` packet stands in for him there, including one from before Focus came on.
   - Packets still settle disputed findings, timing, builds and QA.
-- Call `focus` when he asks to slow down or be more involved. Only he turns it off, so point him to `/focus`.
+- Call `focus` only when he asks for Focus or says he wants to make more of the decisions himself.
+  - "Too much" alone isn't that, so shorten the reply as under **Warnings and depth**.
+  - Only he turns it off, so point him to `/focus`.
 
 ## Interaction
 

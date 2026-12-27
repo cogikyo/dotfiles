@@ -208,7 +208,7 @@ export default Plugin.define({
       editor.add({
         name: "focus",
         description:
-          "Turn Focus on for this session when the user asks to slow down or be more involved. Only the root session may call it. Only the user turns it off, with /focus.",
+          "Turn Focus on for this session when the user asks for Focus or says they want to make more of the decisions themselves. Feeling overwhelmed isn't a reason. Only the root session may call it. Only the user turns it off, with /focus.",
         input: Schema.Struct({}),
         options: { codemode: false },
         execute: async (_input, context) => {
@@ -218,7 +218,10 @@ export default Plugin.define({
             const own = stored(facts);
             return own?.on ? own : { on: true, at: utc() };
           });
-          return { content: "Focus is on for this session. Load the focus skill and follow it." };
+          return {
+            content:
+              "Focus is on for this session. Load the focus skill and follow it. Tell Cullyn it's on here, that sessions following this one inherit it, and that only he can turn it off, with /focus.",
+          };
         },
       }),
     );
