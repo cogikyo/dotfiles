@@ -12,6 +12,7 @@ import { leads, recover, standsBy, stayOpen } from "../sessions/roles.ts";
 import { tool as runTool } from "../run/tool.ts";
 import { watcher } from "../run/watch.ts";
 import { api as sessions, refusal } from "../sessions/rpc.ts";
+import { preflight } from "../workflow/offer.ts";
 import { fact, type Lane } from "../workflow/progress.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import type { Flow } from "../workflow/state.ts";
@@ -47,7 +48,7 @@ const instructions = (hold: boolean, lead: boolean) =>
       : "- To wait on another session's result or a set time, load `park` and park this session yourself with `blocked`, `time` or `soak`. Any other hold, or a park of another session, needs `session_park` with `ask: true`, even when Cullyn says park.",
     `- ${lead ? "" : "A peer-control hold needs `blocked` or `dependency`, not a wait alarm. "}Only an assigned Owner, PM or Maintainer may stand by between assignments for mail, PM work or its own watcher.`,
     "- If finished, run `done` under the Finishing rules. Do not reopen a settled decision or offer closure during a hold.",
-    "- To revise the running plan, pass it whole in a lone `workflow({ change })` call and keep working. For a new one, pass the whole plan as the `propose` string of a lone `workflow` call (add `ready: true` when relevant checks show it is ready; omit when uncertain) and end the turn. Only Cullyn starts it, in Focus or not. Never substitute `question`, `questions` or `verify/decide`. After Delay, reassess on a later useful turn without repeating immediately or setting a timer.",
+    `- To revise the running plan, pass it whole in a lone \`workflow({ change })\` call and keep working. For a new one: ${preflight} Pass the whole plan as the \`propose\` string of a lone \`workflow\` call and end the turn. Only Cullyn starts it, in Focus or not. Never substitute \`question\`, \`questions\` or \`verify/decide\`. After Delay, reassess on a later useful turn without repeating immediately or setting a timer.`,
     "- For every purchase and any push, deploy or post that still needs the user's yes, call `publish` alone with the exact target and content and end the turn. Never use `question` or `questions` for that approval.",
     "- With Focus off, launch `verify/decide` for an approval boundary nobody has approved, work that grows past Cullyn's request or a spent repair limit, and decide the rest here unless COLLAB.md keeps it for him. With Focus on, or its line missing or unavailable, bring those three to him.",
     "- Use `run` for anything that needs root or Cullyn's input. A run he started counts as work until its result arrives.",

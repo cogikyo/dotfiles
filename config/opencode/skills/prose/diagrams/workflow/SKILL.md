@@ -20,7 +20,10 @@ Use a **Title Case** title of **2–4 words** and at most **20 display cells**; 
 The tool refuses colon-less headlines over 20 cells.
 Keep the workflow heading's context, its tagline, to at most **32 display cells**; the tool refuses a longer one.
 Keep checklist items under about 70 characters, with no trailing periods.
-Pass the whole plan as the **`propose` string** of a lone `workflow` call (add `ready: true` when relevant checks show it is ready; omit when uncertain so **Double-check** is highlighted first) and end the turn.
+Before offering a plan, check model availability, branch or worktree state, and active deploys or locks as relevant.
+Put checks that must wait in the first step, before the work that depends on them.
+Pass the whole plan as the **`propose` string** of a lone `workflow` call and end the turn.
+Add `ready: true` when the plan can start. Otherwise **Double-check** comes first.
 The string starts at the title line and needs no fence markers; the tool never reads a plan from reply text.
 Only the root session can propose.
 Only the user starts a plan, even for read-only work, with [a clear yes in chat](#a-yes-in-chat) or the card's one start button.

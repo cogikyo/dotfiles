@@ -2814,7 +2814,8 @@ A log taking over five seconds opens without jumping. Missing `kitty` or `lazygi
 
 `workflow({ propose: "<title line>\n<summary line>\n1 …" })` offers the plan in that string; the tool never reads one from reply text.
 A string wrapped in a `workflow` fence is unwrapped.
-Call it alone (optionally with `ready: true` when relevant checks show the plan is ready, or omit `ready` when uncertain to highlight **Double-check** first) and end the turn. See the [workflow skill](../skills/prose/diagrams/workflow/SKILL.md) for the plan format.
+Follow the [workflow skill](../skills/prose/diagrams/workflow/SKILL.md) for the checks and plan format.
+Call `workflow` alone and end the turn. Pass `ready: true` when the plan can start.
 Only the user starts a proposed workflow, even for read-only work, with the form's one start button or [a yes in chat](#a-yes-in-chat).
 Later edits to a running plan go through [`change`](#changing-a-running-plan).
 The tool refuses incomplete or clipped cards, more than 40 steps, cards over 32 KiB and unavailable agents or models.

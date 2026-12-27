@@ -284,7 +284,8 @@ Delegate execution, scouting, review, and pulls, and keep design, Git, integrati
 - **Only Cullyn starts a plan**, on its card or with a clear yes in chat, even for read-only steps.
   - A clear yes tells you to run the last plan you offered. Start it with `workflow({ yes })`, even if its card has closed.
     Praise, a question or "great, but…" isn't one. If it isn't clear, leave the plan unstarted.
-  - Before adding `ready: true`, run the relevant checks, such as model availability, branch or worktree state, and active deploys or locks.
+  - Before offering a plan, check model availability, branch or worktree state, and active deploys or locks as relevant.
+    Put checks that have to wait in the first step. Pass `ready: true` when the plan can start.
   - `question`, `questions`, mail and `verify/decide` cannot start one.
   - A running plan keeps going through `/regroup` and recovery.
   - Workflows have no pause. To freeze work, use a session hold under `park`: a park with `resume: false`.

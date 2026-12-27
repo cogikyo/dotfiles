@@ -93,8 +93,9 @@ Lead with one or two sentences stating the thesis and top recommendation (noting
 **Keep items short and scannable.**
 Write each item as one concise bullet, and nest reasons, evidence, alternatives, and checks in child bullets.
 
-When a workflow is **stored**, call `workflow` and restate from its status; write a new fence only when the plan changes.
-Without one, Focus work needs no plan; for other work, show pending work in a `workflow` fence at the end of the restatement, following the `workflow` skill.
+When a workflow is **stored**, call `workflow` and restate from its status.
+Use the `workflow` tool to change a running plan or propose a new one under **Workflows** in `COLLAB.md`.
+Don't ask whether to offer a plan.
 In a new or changed card, put open decisions that gate work in `you` steps, and use `if:` for work that depends on one answer.
 Omit a new card when nothing but the user's decisions is pending.
 “Write for a reader returning cold” governs prose; in the card, lane names appear as pills by design, and each headline says what its step does.

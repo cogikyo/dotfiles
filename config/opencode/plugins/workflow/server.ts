@@ -26,7 +26,7 @@ import { located, opened } from "../mail/store.ts";
 import { api as question } from "../question/rpc.ts";
 import { agents, barred, halt, halted } from "../sessions/hold.ts";
 import { serial as exclusive, writes as queue } from "../sessions/writes.ts";
-import { offer, vet } from "./offer.ts";
+import { offer, preflight, vet } from "./offer.ts";
 import { children, type Child } from "./progress.ts";
 import { flowKey, involvedAt, reviews, reviewStatus, unsettled } from "./review.ts";
 import { api, caps, Roots, type State } from "./rpc.ts";
@@ -59,7 +59,7 @@ const Input = Schema.Struct({
   }),
   ready: Schema.optionalKey(Schema.Boolean).annotate({
     description:
-      "With `propose`: set true when relevant checks show the plan is ready to run; omit or set false when uncertain so Double-check is highlighted first.",
+      "With `propose`: set true after checking that the plan can start. Otherwise Double-check is highlighted first.",
   }),
   yes: Schema.optionalKey(Schema.String).annotate({
     description:
@@ -101,7 +101,8 @@ type Input = typeof Input.Type;
 const description = [
   "Read or update this session tree's stored workflow, which keeps step state across compaction.",
   "Call with {} to show status.",
-  'For every new workflow, even read-only, pass the whole plan as a string in a lone workflow({propose:"…"}) call (add ready:true when relevant checks show it is ready; omit when uncertain) and end the turn. Only the user starts it, on its card or in chat. Never substitute `question`, `questions` or `verify/decide`.',
+  preflight,
+  'For every new workflow, even read-only, pass the whole plan as a string in a lone workflow({propose:"…"}) call and end the turn. Only the user starts it, on its card or in chat. Never substitute `question`, `questions` or `verify/decide`.',
   'When the user clearly says yes in chat to the last plan you offered, start it with workflow({yes:"<their exact words>"}). If they also ask for a change, propose the changed plan instead. Only if they say to run it anyway, start it, then make the change in the same turn with `change` and that message\'s ID as `said`.',
   'To revise the running plan as the work or the user steers it, pass the whole plan in a lone workflow({change:"…"}) call and keep working.',
   "List what the plan will push, deploy or post on the step that does it, so the user can approve it when they start: `push: go <repo path> <remote> <branch>`, `deploy: go <action> <repo path> <environment>`, or `post: <the exact publish post as one line of JSON>`. `ask` instead of `go` asks again later, and posts, work repos and force pushes always start that way. Publish still runs them.",
@@ -111,7 +112,7 @@ const description = [
 ].join(" ");
 
 const NONE =
-  "No workflow is stored. Pass the whole plan as the `propose` string of a lone workflow call (with ready: true when ready) and end the turn for the user to start it.";
+  "No workflow is stored. Check readiness, then pass the full plan as `propose` in a lone workflow call with `ready: true` if it can start. End the turn for the user to start it.";
 
 const PAUSE =
   "`pause` was removed: workflows don't pause, and /regroup leaves the approved revision running. To hold work, park the session with `session_park`; a resume:false park brings the next step back to Cullyn. Nothing changed.";

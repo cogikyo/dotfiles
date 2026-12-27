@@ -402,12 +402,15 @@ export function withdrawnNote(message?: string): Note {
   };
 }
 
+export const preflight =
+  "Before offering a plan, check model availability, branch or worktree state, and active deploys or locks as relevant. Put checks that must wait in step one. Pass `ready: true` when the plan can start.";
+
 export function choiceNote(choice: Exclude<Decision, { readonly kind: "run" }>): Note {
   if (choice.kind === "recheck")
     return {
       state: "recheck",
       description: "Double-check workflow",
-      text: "The user asked to double-check before running this workflow. Nothing started and this grants no approval. Recheck what could make this plan stale or blocked—such as branch or worktree state, active deploys or locks when relevant, and model availability for pinned seats—then pass the full plan as the propose string of a lone workflow call (with ready: true if ready; omit it if still uncertain) and end the turn for the user to start it.",
+      text: `The user asked to double-check before running this workflow. Nothing started and this grants no approval. ${preflight} Then pass the full plan as the propose string of a lone workflow call and end the turn for the user to start it.`,
     };
   if (choice.kind === "delay")
     return {
@@ -426,7 +429,7 @@ export function choiceNote(choice: Exclude<Decision, { readonly kind: "run" }>):
   return {
     state: "revise",
     description: "Workflow changes requested",
-    text: `The user requested changes, not execution.${choice.edits.length || choice.context === undefined ? "" : " If their words are a clear yes to the plan as offered, start it with `yes` instead."} Explain any unavailable choice to the user. Apply the requested changes, pass the full revised plan as the propose string of a lone workflow call (with ready: true when ready) and end the turn for the user to start it. Request: ${JSON.stringify(request)}`,
+    text: `The user requested changes, not execution.${choice.edits.length || choice.context === undefined ? "" : " If their words are a clear yes to the plan as offered, start it with `yes` instead."} Explain any unavailable choice to the user. Apply the requested changes. ${preflight} Pass the full revised plan as the propose string of a lone workflow call and end the turn for the user to start it. Request: ${JSON.stringify(request)}`,
   };
 }
 

@@ -20,6 +20,8 @@ If they wanted it fixed, use the diagnosis to start the repair.
 
 - **Already approved:** make routine decisions yourself and start the next step or hand it off now.
 - **Limited to planning:** propose the workflow that would deliver the fix.
+- **Choice in a workflow:** put your recommendation in the plan and propose it.
+  - Ask first only if you need his decision to know which plan to offer.
 - **Needs user review:** put the result and the decision on a review card.
   - When several items need the same decision, ask once for all of them.
 
