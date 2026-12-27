@@ -18,7 +18,7 @@ If the user wanted to understand the problem, a clear answer can finish the task
 If they wanted it fixed, use the diagnosis to start the repair.
 “Just an overview” or “planning only” limits what you may change, and they still expect you to set up the next step.
 
-- **Already approved:** take the next step or send it to the lane that owns the fix.
+- **Already approved:** make routine decisions yourself and start the next step or hand it off now.
 - **Limited to planning:** propose the workflow that would deliver the fix.
 - **Needs user review:** put the result and the decision on a review card.
   - When several items need the same decision, ask once for all of them.
@@ -31,8 +31,8 @@ If they wanted it fixed, use the diagnosis to start the repair.
 > If there's none, take the next approved step or arrange the handoff first.
 > Standby and explicit holds are exceptions.
 
-A hold on one decision can leave other work free to run.
-Continue anything independent of that decision.
+When you need the user's decision, pause only the work that depends on it.
+Continue independent approved work.
 A plain “stop” covers everything.
 
 If a restart lost a required card, check for an answer, dismissal or hold before offering it once more.
