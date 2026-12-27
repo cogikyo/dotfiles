@@ -370,7 +370,7 @@ To have Cullyn read a write-up before work goes on, add `read` with the page lin
 A read card sets `wait` itself, adds the link to `context` when it isn't there, and offers **Got it** and **Still lost**.
 If the asker passes its own options, the card still adds **Still lost**.
 Only Cullyn can answer it, and **Got it** approves nothing.
-While it's open, `question/server.ts` refuses the asker's `publish`, `run`, `build/*` subagents, new or changed workflow plans, and edits outside `/tmp/opencode/`.
+While it's open, `question/server.ts` refuses the asker's `publish`, `run`, `build/*` subagents, new or changed workflow plans, and edits outside `/tmp/opencode/` except to its own standing file.
 Shell commands, reads, scouts, reviews, mail and lanes already running go on.
 Any answer or dismissal ends the hold, even if the page has expired, and so does closing the session.
 A session has one open read card at a time, so asking a new one closes the earlier one.

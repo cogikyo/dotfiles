@@ -1,6 +1,6 @@
 ---
 name: explain
-description: Use when Cullyn says he's lost or confused, asks to be filled in or caught up, asks what's going on or what this session is doing, wants a write-up or deep dive to read, or invokes /explain.
+description: Use only when Cullyn says he's lost or confused, asks for a write-up or deep dive, taps Explain on a card or uses /explain.
 ---
 
 # Explain
@@ -15,9 +15,10 @@ Write about his ideas, and mention an event only when it changed one of them.
 
 ## Stop
 
-- If he only asks about one detail, answer in chat and stop here.
-  - If he's lost, wants catching up or a write-up, or used Explain or `/explain`, make the page even when the answer is short.
-- Start nothing except the page until he answers its card. Running lanes can finish.
+- Make the page only when he says he's lost or confused, asks for a write-up or deep dive, taps Explain or uses `/explain`.
+  - Answer questions about status, next steps or one detail in chat.
+  - Take corrections and complaints about a page as feedback, not requests for another page.
+- Start no new work until he answers the read card or starts the plan below. Running lanes can finish.
 - Answer side questions in chat, such as why a step failed or what a card is for. They don't belong on the page.
 - Using Explain on a card leaves the question undecided.
   - Before briefing the writer, check the facts each option depends on.
@@ -76,13 +77,16 @@ The lane renders both sizes, looks at them, fixes what's off and returns the fil
    - Pages about LeadPier or Trend go in its `work/` folder.
 3. Run `cogictl preview` with the file's absolute path and take the page link it prints.
    - Do this and the card from the top-level session, because Lab won't open a page a subagent sent.
-4. Ask one `questions` card with `read` set to that link.
+4. If he only needs to decide whether to start a workflow, put your recommendation in the plan.
+   - Propose it with `workflow` alone, skip the `read` card and go to step 6.
+   - The plan waits for him to start it. It can't replace a separate approval.
+5. Otherwise, ask one `questions` card with `read` set to that link.
    - Ask the page's question in `text`, and say about how many minutes it takes to read.
    - Leave `options` out when he only needs to understand. The card offers **Got it** and **Still lost**.
    - If he still has the same decision to make, ask that in `text` instead, with only the options that still apply.
      - Set `reraises` to the ID of the card he asked about and keep its `approval` and `multiple` settings.
    - Otherwise, send the page for reading only. A different decision needs its own approval.
-5. End the turn with one line saying the page is ready, and put its link on the next line.
+6. End the turn with one line saying the page is ready, and put its link on the next line.
    - Lab shows the link as a card, so he can open the page again after he answers.
    - Don't repeat the page in chat.
 
@@ -92,11 +96,11 @@ Then fix what has changed, send the page again and put the new link on a new car
 
 ## After
 
-- **Got it**, or saying so in chat, means he has read it. Close the card if it's still open, then carry on with approved work.
-  - It approves nothing new.
+- **Got it**, or saying so in chat, means he has read it. It approves nothing new.
+  - Close the read card if it's still open, then propose the next workflow or carry on with approved work.
+- **If he declines a page**, close its read card if it's still open and carry on in chat.
 - **Still lost** means the explanation failed, so change it instead of adding to it.
-  - Close the card first if it's still open, because its pause also stops the lane.
+  - First close the page's open read card or withdraw the plan offered with it if it's still waiting.
   - Send the same lane the part he's stuck on, to show again from a different concrete case and cut what got in the way.
-- **A question back** gets a short answer in chat, unless it shows the page misled him.
-  - Then close the card, fix the page and send it on a new one.
+- **A question back** gets a short answer in chat. If the page was wrong, say so in that answer.
 - **When he says how a page landed**, good or bad, save his exact words beside its copy.

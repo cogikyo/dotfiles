@@ -472,7 +472,7 @@ export default Plugin.define({
       yield* ctx.tool.hook("execute.before", (event) =>
         Effect.gen(function* () {
           if (event.tool === "question") asked.add(event.id);
-          if (!starts(event.tool, event.input, ctx.location.directory)) return;
+          if (!starts(event.tool, event.input, ctx.location.directory, event.sessionID)) return;
           const unread = yield* Effect.promise(() =>
             core.unread(event.sessionID).catch((error: unknown) => void fail("read hold", error)),
           );
