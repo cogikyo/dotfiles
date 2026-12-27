@@ -1,5 +1,6 @@
 # official
 boost
+gvfs-smb
 qemu-user-static
 qemu-user-static-binfmt
 restic
