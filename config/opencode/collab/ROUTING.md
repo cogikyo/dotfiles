@@ -24,7 +24,8 @@ Each model's first line sets its default effort; Effort and Agents say when to l
      - Use `medium--high` for well-specified patches or docs that reconcile multiple sources.
    - Especially good at design and at problems other models struggle to solve.
    - It's excellent at identifying the proper solution, or what's wrong, but somehow fails to implement it properly.
-   - It orchestrates badly, so keep Owners and PMs on Opus.
+   - It orchestrates badly, so keep PMs on Opus.
+     - Keep Owners on Opus too unless Usage says otherwise.
      - Maintainers already on Astra can stay there.
    - It digests video best, so give `verify/general` the path to any recording the user shares, and let it handle the rest.
 
@@ -424,7 +425,8 @@ A cap is a fact to weigh against the task's stakes and the reset time.
 > - Unused allowance is lost, so **go hard on Astra**.
 > - Pick it **first for builds, deep reads and design drafts**, ahead of this page's other defaults.
 > - Give it **big jobs with a check it must pass**, and skip busywork.
-> - Owners and PMs stay on Opus, and Astra never reviews its own build.
+> - Owners and Contributors may run on Astra. PMs stay on Opus.
+> - Astra never reviews its own build.
 > - Send security reviews to Neon or Opus, never Astra.
 > - Approvals and private-repo rules don't change.
 
@@ -478,15 +480,20 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
 
 ### Session models
 
-A top-level session with a role runs on that role's default model, which its role entry names.
-That default takes precedence over the model preferences above.
+An explicit top-level session pick overrides the saved Dashboard default until the next Apply.
+The Dashboard default overrides role defaults, which in turn override the model preferences above.
 After a cap moves the session, the plugin restores the default once that provider has usage again, unless the user picked the model.
 Child lanes keep their resume rules under Lanes.
+
+For a new PM, set `model` in `session_create` to `<account>/claude-opus-5-6#xhigh` so the first turn runs on Opus.
+Use an account from `tools.opencode.models`, not the `claude/` lane alias.
+When an existing session becomes a PM, use `session_model` to set Opus.
 
 - **Effort:** leave it alone when the user picked it.
   - Lower unpinned effort only for a sustained mail-only stretch.
   - Restore it when substantive work arrives, and mention either change.
   - Suggest lower effort when usage is tight, without describing the quota.
 - **Models:** suggest another model through `questions` when you keep missing or the user is frustrated.
-  - Astra goes to Opus, and Opus goes to Neon, or to Astra if the session isn't an Owner or PM.
+  - Keep PMs on Opus. Otherwise suggest Opus for Astra, and Neon or Astra for Opus.
+  - Suggest Astra for Owners only when Usage allows it.
   - Never switch away from your default on your own.
