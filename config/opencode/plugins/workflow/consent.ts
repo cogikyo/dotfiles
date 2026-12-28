@@ -747,12 +747,10 @@ const rest = (entry: Entry) => entry.ready.await.pipe(Effect.timeoutOption("1 se
 const onRun = Effect.fn("workflow.run")(function* (run: Run, entry: Entry, reply: Omit<Reply, "prepared">) {
   const { sessionID } = entry.context;
   if (entry.workflow.editable) {
-    yield* run.ctx.agent.list().pipe(
-      Effect.repeat({
-        while: ({ data }) => !data.some((agent) => agent.id === entry.context.agent),
-        times: 50,
-        schedule: Schedule.spaced("100 millis"),
-      }),
+    yield* Effect.try(() => (reply.edits ? effective(entry, reply.edits) : entry)).pipe(
+      Effect.flatMap(({ workflow }) => check(run.ctx, workflow).pipe(Effect.retry(Schedule.spaced("100 millis")))),
+      Effect.timeoutOption("5 seconds"),
+      Effect.ignore,
     );
   }
   while (true) {
