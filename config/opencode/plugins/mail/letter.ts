@@ -40,7 +40,8 @@ export const Input = Schema.Struct({
   ),
   completed: Schema.optional(
     Schema.Literal(true).annotate({
-      description: "Only for verified Park completion: use info, replyTo the request ID, and put proof in body.",
+      description:
+        "Only for verified Park or Project Snooze completion: use info, replyTo the exact request ID, and put proof in body.",
     }),
   ),
   level: Schema.optional(
@@ -57,10 +58,11 @@ export const Input = Schema.Struct({
   ),
 );
 
-export type Route = "info" | "ask" | "reply" | "request" | "completion" | "notice";
+type Control = "request" | "completion" | "snooze" | "result";
+export type Route = "info" | "ask" | "reply" | Control | "notice";
 export type Routing =
-  | { route: "request" | "completion"; at: number; condition: string }
-  | { route: Exclude<Route, "request" | "completion">; at?: never; condition?: never };
+  | { route: Control; at: number; condition: string }
+  | { route: Exclude<Route, Control>; at?: never; condition?: never };
 
 export function matchesInput(mail: Mail, address: string, input: unknown) {
   const { id, sent, sender, recipient, from, source, level, ...fields } = mail;
@@ -115,7 +117,7 @@ const expects: Record<Mail["kind"], string> = {
   ask: "Kind: ask. Reply with the `mail` tool (to: {from}, replyTo: {id}), even when the answer is that you can't or are waiting on the user.",
 };
 
-export function text(mail: Mail, directory: string) {
+export function text(mail: Mail, directory: string, route?: Route) {
   if (mail.automation)
     return [
       `Automation ${mail.automation.work ? "work request" : "notice"} from ${mail.automation.name}, run ${mail.automation.run}.`,
@@ -132,7 +134,9 @@ export function text(mail: Mail, directory: string) {
     ...(mail.level === "urgent" ? ["The sender marked it urgent: handle it before resuming other work."] : []),
     mail.level === "update"
       ? "Kind: info, for your information only. It needs no action or reply."
-      : expects[mail.kind].replace("{from}", mail.from).replace("{id}", mail.id),
+      : route === "snooze"
+        ? "Kind: info. Reply only when the exact project result is verified."
+        : expects[mail.kind].replace("{from}", mail.from).replace("{id}", mail.id),
     ...(mail.completed ? ["Reported complete. Verify the evidence before acting."] : []),
     "",
     `Subject: ${mail.subject}`,

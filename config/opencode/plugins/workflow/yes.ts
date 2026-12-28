@@ -8,7 +8,7 @@ import type { Review } from "./review.ts";
 import { selected } from "./seats.ts";
 import { shorten } from "./summary.ts";
 
-export type Words = { readonly id: string; readonly text: string };
+export type Words = { readonly id: string; readonly text: string; readonly at: number };
 
 export const FRESH = "Pass the whole plan as `propose` for a new card.";
 const spent: Partial<Record<Review["state"], string>> = {
@@ -38,7 +38,7 @@ const waiting = `
   LIMIT 1`;
 
 const newest = `
-  SELECT id, type, time_created AS at, data -> '$.metadata.seen_at' AS seen, data -> '$.metadata.plan' AS plan,
+  SELECT id, type, time_created AS delivered, data -> '$.metadata.seen_at' AS seen, data -> '$.metadata.plan' AS plan,
     CASE WHEN json_type(data, '$.metadata.post') IS NULL THEN coalesce(data ->> '$.text', '') END AS text
   FROM session_message
   WHERE session_id = ?1 AND seq > ?2
@@ -55,9 +55,9 @@ function quoted(words: string, text: string) {
 }
 
 type Last = {
-  readonly at: number;
   readonly id: string;
   readonly type: string;
+  readonly delivered: number;
   readonly text: string | null;
   readonly seen: string | null;
   readonly plan: string | null;
@@ -73,7 +73,7 @@ export function heard(
   file: string,
   { sessionID, sequence, formID, feedbackAt }: Review,
   words: string,
-  at?: number,
+  openedAt?: number,
 ): Words {
   const { unread, last } = opened(file, (db) => ({
     unread: db.query(waiting).get(sessionID),
@@ -85,17 +85,18 @@ export function heard(
     throw new Error(
       "Not started. Something newer from the user is waiting. Read it before you take anything as a yes.",
     );
-  if (feedbackAt !== undefined) {
-    const seen = last?.seen == null ? last?.at : JSON.parse(last.seen);
-    if (!last || last.at <= feedbackAt || !Number.isSafeInteger(seen) || seen <= feedbackAt)
-      throw new Error("Not started. Feedback requests changes. Wait for a newer yes in chat or propose the changes.");
-  }
+  const seen = last?.seen == null ? last?.delivered : JSON.parse(last.seen);
+  if (
+    feedbackAt !== undefined &&
+    (!last || last.delivered <= feedbackAt || !Number.isSafeInteger(seen) || seen <= feedbackAt)
+  )
+    throw new Error("Not started. Feedback requests changes. Wait for a newer yes in chat or propose the changes.");
   if (!last)
     throw new Error("Not started. The user has typed nothing since you offered this plan, so wait for their answer.");
   if (last.plan !== null) {
     if (last.type !== "user" || JSON.parse(last.plan) !== formID)
       throw new Error(`Not started. The plan card from Lab doesn't match this plan. ${FRESH}`);
-  } else if (last.seen !== null) checkOpening(at, JSON.parse(last.seen));
+  } else if (last.seen !== null) checkOpening(openedAt, seen);
   const text = last.type === "user" ? last.text : written(last.text ?? "");
   if (text === null || text === undefined)
     throw new Error(
@@ -106,5 +107,11 @@ export function heard(
     throw new Error(
       `Not started. \`yes\` must be the user's own words from the newest thing they typed since the plan, ${last.id}: "${shorten(flat(text) || "(no text)", 240)}". Start it only if that is a clear yes to the plan.`,
     );
-  return { id: last.id, text: quote };
+  const at =
+    last.type !== "user"
+      ? (openedAt ?? 0)
+      : Number.isSafeInteger(seen)
+        ? Math.min(seen, last.delivered)
+        : last.delivered;
+  return { id: last.id, text: quote, at };
 }

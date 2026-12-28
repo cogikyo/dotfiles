@@ -1,6 +1,7 @@
 import { constants, Database, type SQLQueryBindings } from "bun:sqlite";
 import { writeFileSync } from "node:fs";
 import type { Query } from "./server.ts";
+import { stored as snooze } from "./snooze/ledger.ts";
 import { retag, tag, title } from "./tags.ts";
 
 const excerpt = 800;
@@ -395,6 +396,7 @@ function visibility(db: Database, table: string, hidden: Set<string>) {
     const id = "substr(key, 8, instr(substr(key, 8), ':') - 1)";
     conditions.push(
       `key GLOB 'plugin:*:*' AND length(${id}) > 0 AND length(${id}) % 4 = 0 AND ${id} NOT GLOB '*[^0-9a-f]*'`,
+      `key <> '${snooze}'`,
     );
   }
   if (hidden.size) {

@@ -4,6 +4,7 @@ import { RootID } from "../focus/rpc.ts";
 import { alnum, MAX_CHARS, MAX_WORDS, tokens } from "../retitle/case.ts";
 import { fits } from "./park.ts";
 import { Assignment } from "./roles.ts";
+import { methods } from "./snooze/terms.ts";
 import { split } from "./tags.ts";
 
 export const limits = [
@@ -259,6 +260,7 @@ export type Page = typeof Page.Type;
 export const api = Rpc.define({
   id: "sessions",
   methods: {
+    ...methods,
     setRole: {
       input: Schema.toStandardSchemaV1(Change),
       output: Schema.toStandardSchemaV1(Saved),
@@ -362,5 +364,5 @@ export const api = Rpc.define({
       errors: { stale: refused, child_session: refused, refusals: refused, invalid: refused },
     },
   },
-  events: {},
+  events: { snoozesChanged: { schema: Schema.toStandardSchemaV1(Schema.Struct({})) } },
 });

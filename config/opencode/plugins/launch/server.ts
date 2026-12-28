@@ -8,6 +8,7 @@ import { trimmed } from "../mail/letter.ts";
 import { located } from "../mail/store.ts";
 import { available } from "../sessions/model.ts";
 import { automated, Birth, grants, kind, leads, naming, proposal, roles } from "../sessions/roles.ts";
+import { dispatch } from "../sessions/snooze/ledger.ts";
 import { tag } from "../sessions/tags.ts";
 import { ran } from "../workflow/review.ts";
 
@@ -99,6 +100,8 @@ export default Plugin.define({
             throw new Error(
               "session_create: only primary sessions can create sessions; child sessions never spawn work",
             );
+          const file = located(ctx.app.channel);
+          const generation = dispatch(file, caller.id);
           if (!input.requested) {
             if (!leads(caller))
               throw new Error(
@@ -106,7 +109,7 @@ export default Plugin.define({
               );
             if (!input.prompt)
               throw new Error("session_create: pass a `prompt`; only the user can ask for a session that starts idle");
-            if (caller.metadata?.unasked && !ran(located(ctx.app.channel), caller.id))
+            if (caller.metadata?.unasked && !ran(file, caller.id))
               throw new Error(
                 "session_create: the user didn't ask for this session and hasn't run its plan, so it can't open others yet; propose your plan, or pass `requested: true` if they asked for the new one",
               );
@@ -120,6 +123,8 @@ export default Plugin.define({
           const model = input.model ? await available(ctx, "session_create", input.model) : caller.model;
           const born = input.role && birth(input.role, input.title, caller, context);
           const title = born?.title ?? input.title;
+          if (generation !== dispatch(file, caller.id))
+            throw new Error("Project hold changed. Recheck before opening a session.");
           const session = await ctx.session.create({
             ...(born && { id: born.id }),
             title,

@@ -12,6 +12,7 @@ import { cardOnly, decide, form } from "./offer.ts";
 import { current, type Entry, invalidate, offers, release, type Run, withdrawn } from "./pending.ts";
 import { lasts } from "./saved.ts";
 import { approved, kinds } from "./set.ts";
+import { status } from "../sessions/snooze/ledger.ts";
 import { tell } from "./tell.ts";
 
 const causes = {
@@ -108,6 +109,7 @@ const settle = Effect.fn("publish.settle")(function* (run: Run, entry: Entry, in
       decisions,
     );
     const drive = ships.drive(sessionID);
+    if (status(run.file, sessionID).held) return invalidate(entry, "session");
     yield* ships.save(ship).pipe(
       Effect.andThen(() => {
         entry.delivered = true;

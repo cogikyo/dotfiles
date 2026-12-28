@@ -6,6 +6,7 @@ import { Cause, Deferred, Effect, Option, Schedule } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { ineligible } from "../done/state.ts";
 import { candidates } from "../guard/release.ts";
+import { status } from "../sessions/snooze/ledger.ts";
 import { sequence } from "../mail/admission.ts";
 import { stopped } from "../sessions/hold.ts";
 import { unchanged } from "./check.ts";
@@ -244,6 +245,7 @@ const direct = Effect.fn("publish.direct")(function* (run: Run, { sessionID, cal
   );
   if (same === undefined) return "its commits couldn't be checked in time";
   if (!same) return yield* end("its commits or destinations changed");
+  if (status(run.file, sessionID).held) return "this project is snoozing";
   if (entry.local) candidates.set(sessionID, entry.local);
   const ship = run.ships.create(
     { root: sessionID, callID, since: at, said: messageID },

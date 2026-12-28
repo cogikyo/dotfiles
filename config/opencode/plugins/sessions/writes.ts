@@ -33,7 +33,7 @@ export async function admit<T>(messageID: string, work: () => Promise<T>) {
 
 export const admitting = (messageID: string) => admits.has(messageID);
 
-const graph = Symbol.for("opencode.park.graph");
+export const graph = Symbol.for("opencode.park.graph");
 
 export function parkWrite<T>(sessionID: string, wake: { kind: string } | undefined, work: () => Promise<T>) {
   return serial(sessionID, () => (wake?.kind === "blocked" ? serial(graph, work) : work()));

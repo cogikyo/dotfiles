@@ -22,6 +22,22 @@ An assigned Owner or PM can't be parked, except by its own work wait or an earli
 With nothing to do, it stays idle, in Focus or not, and offers to close once its whole job is done.
 To follow a date or an outside event, it sets an automation or asks the other session to mail it.
 
+## Project Snooze
+
+An active Owner can use `tools.opencode.snooze_propose` once for its own project.
+Give the exact `members` root IDs including yourself, a one-line `why` and a `wake`.
+Choose `manual`, `qa` with `qa_on: "desk"`, `time` with `until` in UTC, or `blocked` with `blocked_on` and the exact `condition`.
+Only Cullyn’s pick applies the hold. Do not repeat a dismissed proposal.
+
+Owners and PMs can read `tools.opencode.snoozed`.
+Keep coordinating, adjusting priorities and handling mail, but start no new work.
+Keep standing notes, promises and approved next steps current.
+Reply to a project result request only with verified evidence, using `info`, its own `replyTo` and `completed: true`.
+If a PM’s request replaces the Owner’s, verify the result again and reply to the PM’s request ID.
+Do not repeat the work or forward the old reply.
+Never substitute a Park reply, wake the group yourself or infer release from chat.
+On release check remaining holds and approvals. Unused Go choices ask again.
+
 ## Work wait
 
 Between assignments, an Owner, PM or Maintainer assigned to this root may stand by without parking.
@@ -246,7 +262,7 @@ Otherwise bring `next` to Cullyn under **Asking** in `COLLAB.md`, respecting dis
 
 While any park other than `wait` applies, no workflow step dispatches, even with `resume: true` or after a mail wake.
 After an actual clear, `resume: true` continues its already-approved, unchanged `next`, and a `wait` holds nothing.
-A park with `resume: false` is a session hold, the only way to freeze a workflow.
+A park with `resume: false` is a session hold, separate from Project Snooze.
 An Owner or PM can't use one, so it stops a plan under **Workflows** in `COLLAB.md`.
 Mail arrives normally after the clear, but the workflow stays frozen until Cullyn's own next input or until he starts a plan.
 His input includes a message, an answered card and a real Publish approval or change.
@@ -301,4 +317,4 @@ For matching focus holds and confirmed dependencies without a script, clear only
 Leave the rest parked and raise each shared hold with Cullyn once, as a group.
 Once you raise a hold, leave it for his answer. A prompt he dismissed stays dismissed.
 
-PM re-evaluates or respawns Stale sessions (unparked and idle over 7 days) by hand, except Owners and PMs, which may stay idle.
+PM re-evaluates or respawns Stale sessions (idle over 7 days without Park or Project Snooze) by hand, except Owners and PMs, which may stay idle.

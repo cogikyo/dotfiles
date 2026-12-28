@@ -13,6 +13,8 @@ import { halts } from "./hold.ts";
 import { inventory } from "./inventory.ts";
 import { handoff, proofName, type Park, type Wake } from "./park.ts";
 import { active, eligible, standsBy } from "./roles.ts";
+import { read as snoozes } from "./snooze/ledger.ts";
+import { cycles } from "./snooze/roster.ts";
 
 type Dependency = Extract<Wake, { kind: "dependency" }>;
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
@@ -72,14 +74,10 @@ export class StoppedBlocker extends Error {}
 
 export async function blocker(ctx: Plugin.Context, file: string, id: string, on: string) {
   if (!on.startsWith("ses_") || on === id) throw new Error("session_park: blocked.on must be another session ID");
-  const { roots, hidden } = inventory(file);
+  const { roots } = inventory(file);
   if (!roots.has(id) || !roots.has(on)) throw new Error("session_park: blocked requires two visible open roots");
-  const seen = new Set([id]);
-  for (let next: string | undefined = on; next; next = roots.get(next)?.on) {
-    if (hidden.has(next)) throw new Error("session_park: cannot verify the chain of blockers");
-    if (seen.has(next)) throw new Error("session_park: this link would create or join a cycle");
-    seen.add(next);
-  }
+  if (opened(file, (db) => cycles(db, snoozes(db), [id], on)))
+    throw new Error("session_park: this link would create or join an unverifiable chain or cycle");
   const peer = await ctx.session.get({ sessionID: on });
   if (!reachable(peer)) throw new Error("session_park: blocked needs an open peer without a staged undo");
   if (opened(file, (db) => halts(db, peer)))

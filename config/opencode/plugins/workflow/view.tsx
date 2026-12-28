@@ -17,6 +17,7 @@ import { activeForm, type Native } from "../question/native.ts";
 import { goable } from "../publish/item.ts";
 import { NativeActions } from "../question/return.tsx";
 import { Action } from "../question/sidebar.tsx";
+import { warning } from "../sessions/snooze/terms.ts";
 import { framed } from "../statusline/prompt.ts";
 import { card, closed, proposal } from "./card.ts";
 import { Exact } from "../publish/exact.tsx";
@@ -97,7 +98,7 @@ export function view(context: Context, live: Live, forms: Native) {
                 >
                   <Card context={context} live={live} sessionID={input.sessionID} proposal={next} />
                 </Show>
-                <Switches context={context} sessionID={input.sessionID} />
+                <Switches context={context} sessionID={input.sessionID} snoozing={live.snoozing(input.sessionID)} />
               </>
             )}
           </Show>
@@ -114,7 +115,7 @@ export function view(context: Context, live: Live, forms: Native) {
   };
 }
 
-function Switches(props: { context: Context; sessionID: string }) {
+function Switches(props: { context: Context; sessionID: string; snoozing: boolean }) {
   const { context, sessionID } = untrack(() => ({ ...props }));
   const form = createMemo(() => activeForm(context.data.session.form, sessionID));
   const items = () => {
@@ -151,7 +152,7 @@ function Switches(props: { context: Context; sessionID: string }) {
     ],
   }));
   return (
-    <Show when={items().length ? form() : undefined} keyed>
+    <Show when={items().length || props.snoozing ? form() : undefined} keyed>
       {(shown) => (
         <box
           id={ships}
@@ -187,6 +188,11 @@ function Switches(props: { context: Context; sessionID: string }) {
           </scrollbox>
           <Show when={able().length}>
             <text fg={context.theme.text.muted}>g switches all</text>
+          </Show>
+          <Show when={props.snoozing}>
+            <text fg={context.theme.text.feedback.warning.base} wrapMode="word">
+              Project snoozing. {warning}
+            </text>
           </Show>
         </box>
       )}

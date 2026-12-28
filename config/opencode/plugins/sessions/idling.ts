@@ -7,6 +7,7 @@ import { mailbox, opened } from "../mail/store.ts";
 import { screen } from "./inventory.ts";
 import { located } from "./path.ts";
 import { kind, recover, roles } from "./roles.ts";
+import { read as snoozes } from "./snooze/ledger.ts";
 
 const minute = 60_000;
 const week = 7 * 24 * 60 * minute;
@@ -61,6 +62,8 @@ const labels = [...standing.map((role) => `${roles[role].label}s`), "Everyone el
 function receivers(db: Database, letters: Letter[]) {
   const ids = [...new Set(letters.flatMap(({ sender, recipient }) => [sender, recipient]))];
   const { hidden, roots } = screen(db, ids);
+  const { groups, returns } = snoozes(db);
+  const intervals = [...returns, ...groups.filter((group) => group.phase === "active")];
   const names = new Map<string, string>();
   const closed = new Map<string, number>();
   for (const { metadata, changed, ...session } of db.query<Session, [string]>(known).all(JSON.stringify(ids))) {
@@ -73,7 +76,13 @@ function receivers(db: Database, letters: Letter[]) {
     .filter(({ sender, recipient }) => !hidden.has(sender) && !hidden.has(recipient))
     .map((letter) => ({
       letter,
-      who: names.get(letter.recipient)!,
+      who: intervals.some(
+        (row) =>
+          (!("at" in row) || row.at > letter.sent) &&
+          row.members.some(({ id, joined }) => id === letter.recipient && (joined ?? row.since) <= letter.sent),
+      )
+        ? "Snoozing"
+        : names.get(letter.recipient)!,
       closed: closed.get(letter.recipient) ?? Infinity,
     }));
 }
@@ -204,7 +213,7 @@ const of = <T extends { who: string }>(facts: T[], name: string) => facts.filter
 
 export function report({ letters, wakes, tried }: Facts, { since, until }: Period) {
   const table = [heads.split("|"), row("All", { letters, wakes, tried })];
-  const each = labels.map((name) =>
+  const each = ["Snoozing", ...labels].map((name) =>
     row(name, { letters: of(letters, name), wakes: of(wakes, name), tried: of(tried, name) }),
   );
   table.splice(1, 0, ...each);

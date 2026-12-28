@@ -4,6 +4,7 @@ import { createEffect, createMemo, createResource, createSignal, For, onCleanup,
 import { configured } from "../compact/limits.ts";
 import { hover, Section, spinner } from "../context/section.tsx";
 import { colors, roles } from "../statusline/palette.ts";
+import { api as workflow } from "../workflow/rpc.ts";
 import { dismiss, readRuns, show, watchRuns, type Run } from "./grok.ts";
 import { strain, usage, type Usage } from "./label.ts";
 import { api } from "./rpc.ts";
@@ -89,6 +90,14 @@ async function act(context: Context, session: Session) {
       ? "Continue."
       : await context.ui.dialog.prompt({ title: `Steer ${name}`, placeholder: "Message" });
   if (!text?.trim()) return;
+  if (
+    session.parentID &&
+    context.data.session.status(session.id) !== "running" &&
+    (await context.client.rpc(workflow).state({ sessionID: session.parentID })).snoozing
+  ) {
+    context.ui.toast.show({ message: "Project snoozing. Only running lanes can be steered.", variant: "warning" });
+    return;
+  }
   await context.client.session.prompt({ sessionID: session.id, text, delivery: "steer" });
   context.ui.toast.show({ message: action === "continue" ? `Continued ${name}` : `Steered ${name}`, variant: "info" });
 }

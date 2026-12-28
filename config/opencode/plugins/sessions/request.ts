@@ -104,7 +104,7 @@ function reply(entries: readonly Entry[], at: number) {
   if (after.length && after.every(ended)) return last;
 }
 
-async function carry(store: string, session: Session, at: number) {
+export async function carry(store: string, session: Session, at: number) {
   const { busy = 0, idle = 0 } = session.time;
   if (session.outcome !== "succeeded" || Math.max(busy, idle) >= at) return;
   const last = reply(readTail(session.id, store), at);

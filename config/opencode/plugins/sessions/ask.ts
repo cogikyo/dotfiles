@@ -176,7 +176,7 @@ async function asking(
   return pending.some(Boolean);
 }
 
-async function quiet(ctx: Plugin.Context, file: string, session: Session, { offering, own }: Review) {
+export async function quiet(ctx: Plugin.Context, file: string, session: Session, { offering, own }: Review) {
   const tree = members(file, session.id, offering);
   if (tree.some(occupied) || (await asking(ctx, file, session, { tree, own }))) return false;
   return offering === undefined || !askedQuestion(await ctx.session.context({ sessionID: session.id }));

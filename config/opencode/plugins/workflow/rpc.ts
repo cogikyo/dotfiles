@@ -9,6 +9,7 @@ import { stakes } from "./stake.ts";
 import { Flow } from "./state.ts";
 
 export const State = Schema.Struct({
+  snoozing: Schema.optionalKey(Schema.Literal(true)),
   flow: Schema.optionalKey(Flow),
   goes: Schema.optionalKey(Schema.Array(Schema.Struct({ step: Schema.Int, at: Schema.Int, spent: Schema.Boolean }))),
 });

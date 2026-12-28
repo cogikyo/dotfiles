@@ -16,6 +16,8 @@ import { role } from "./role.tsx";
 import { roleOf } from "./roles.ts";
 import { requestMarks, stopped, type Kind, type Picker } from "./rows.tsx";
 import { source, type Context } from "./source.ts";
+import { projects, ProjectBar } from "./snooze/live.tsx";
+import { open as snooze } from "./snooze/picker.tsx";
 import { retag, tag, title, type State, type Tag } from "./tags.ts";
 import { active, styler } from "./title.ts";
 
@@ -224,8 +226,11 @@ export default Plugin.define({
     let generation = 0;
     const route = () => JSON.stringify(context.ui.router.current());
     const list = source(context);
-    const [waiting, dispose] = createRoot((dispose) => [pending(context, list.load()), dispose] as const);
+    const [waiting, holds, dispose] = createRoot(
+      (dispose) => [pending(context, list.load()), projects(context), dispose] as const,
+    );
     const picker: Picker = {
+      projects: holds,
       context,
       source: list,
       pending: waiting,
@@ -256,6 +261,10 @@ export default Plugin.define({
     context.ui.slot({
       append: "session.composer.top",
       render: (input) => notice(context, () => input.sessionID),
+    });
+    context.ui.slot({
+      append: "session.composer.top",
+      render: (input) => <ProjectBar context={context} projects={holds} id={input.sessionID} />,
     });
     context.ui.slot({
       prepend: "session.composer.top",
@@ -298,6 +307,17 @@ export default Plugin.define({
           },
         },
         role(context),
+        {
+          id: "sessions.snooze",
+          title: "Project Snooze…",
+          group: "Session",
+          palette: true,
+          slash: { name: "snooze" },
+          run: () => {
+            const route = context.ui.router.current();
+            void snooze(context, route.type === "session" ? route.sessionID : undefined);
+          },
+        },
         park(context),
         unpark(context),
         ...tagging(context),

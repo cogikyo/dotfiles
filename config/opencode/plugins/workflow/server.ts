@@ -27,6 +27,8 @@ import { reconsider } from "../mail/admission.ts";
 import { located, opened } from "../mail/store.ts";
 import { api as question } from "../question/rpc.ts";
 import { agents, barred, halt, halted } from "../sessions/hold.ts";
+import { dispatch, status as project } from "../sessions/snooze/ledger.ts";
+import { warning } from "../sessions/snooze/terms.ts";
 import { serial as exclusive } from "../sessions/writes.ts";
 import { offer, preflight, vet } from "./offer.ts";
 import { children, type Child } from "./progress.ts";
@@ -232,7 +234,7 @@ export default Plugin.define({
           ? promise(ctx.storage.set(flowKey(top), Schema.encodeSync(Flow)(flow)))
           : promise(ctx.storage.remove(flowKey(top)));
 
-      const ships = vault(ctx, promise);
+      const ships = vault(ctx, promise, file);
 
       const load = (top: string) => serial(top, () => verifiedFlow(top));
 
@@ -280,13 +282,20 @@ export default Plugin.define({
 
       const show = async (top: string, flow: Flow) => {
         const goes = await ships.go(top, flow);
-        return [status(flow, await lanes(flow)), goes.length && `Go: ${goes.join("; ")}`].filter(Boolean).join("\n");
+        return [
+          status(flow, await lanes(flow)),
+          project(file, top).held && `Project snoozing. ${warning}`,
+          goes.length && `Go: ${goes.join("; ")}`,
+        ]
+          .filter(Boolean)
+          .join("\n");
       };
 
       const state = async (sessionID: string): Promise<State> => {
         const top = await root(sessionID);
         const flow = await load(top);
-        return flow ? { flow, goes: await ships.goes(top, flow) } : {};
+        const held = project(file, top).held;
+        return { ...(held && { snoozing: true as const }), ...(flow && { flow, goes: await ships.goes(top, flow) }) };
       };
 
       const prepare = async (top: string, before: Flow | undefined, after: Flow) =>
@@ -542,6 +551,7 @@ export default Plugin.define({
                 if (flow.rev !== rev || flow.approval !== approval) throw new Error("Workflow changed before launch.");
                 const verdict = admit({ flow }, step, flow.links[sessionID] === step, barred(file, await session(top)));
                 if ("error" in verdict) throw new Error(verdict.error);
+                dispatch(file, top);
                 return flow.links[sessionID] === step ? flow : link(flow, sessionID, step);
               });
               return state(sessionID);

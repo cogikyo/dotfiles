@@ -70,7 +70,7 @@ export const spend = ({ db, host }: Receipts, id: string, at: number) =>
 const waiting = `
   SELECT id, recipient, sender, route, mail FROM receipt INDEXED BY unread
   WHERE host=? AND status NOT IN ('delivered','abandoned') AND status='pending'
-    AND route NOT IN ('request','completion','notice')
+    AND route NOT IN ('request','completion','notice','snooze','result')
   ORDER BY seq`;
 
 const running = ({ db, host }: Receipts, now: number) =>

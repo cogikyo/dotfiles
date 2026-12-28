@@ -17,7 +17,7 @@ export const late = { event: 1, sweep: 2 } as const;
 
 export function message(receipt: Receipt, attempt: string, original?: string) {
   const { mail, directory } = receipt;
-  const body = render(mail, directory);
+  const body = render(mail, directory, receipt.route);
   const description = `${glyphs[mail.kind]} ${mail.sender}: ${mail.subject}`;
   if (!original) return { text: body, description, metadata: { ...mail, intake: attempt } };
   return {

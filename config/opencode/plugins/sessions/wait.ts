@@ -99,7 +99,12 @@ function resolve(park: Park, fresh: Input[]) {
   return { waitInput: { id: latest.id, notice }, ...(!result && { lapsed: lapses + 1 }) };
 }
 
-export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown) => void) {
+export function timers(
+  ctx: Plugin.Context,
+  store: string,
+  fail: (error: unknown) => void,
+  handBack?: (id: string, park: Park) => Promise<void>,
+) {
   const read = (id: string, since: string | null = null) =>
     opened(store, (db) =>
       db
@@ -368,6 +373,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
       if (source === settling) return settling;
       if (!source) return [latest.timer && stale, reminder(park)].filter(Boolean).join("\n");
       const notice = returned(park, source);
+      if (!human.length && park.resume) await handBack?.(session.id, park);
       const handoff = cutoff(store, session);
       const seq = human.length ? Math.min(...human) - 1 : handoff.seq;
       await write(session, {
@@ -389,6 +395,7 @@ export function timers(ctx: Plugin.Context, store: string, fail: (error: unknown
     }
     const change = resolve(park, fresh);
     if (!change) return `${stale}\n${reminder(park)}`;
+    if (change.lapsed) await handBack?.(session.id, park);
     await write(session, { ...rest, ...change });
     return change.waitInput.notice;
   };

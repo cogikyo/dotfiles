@@ -5,6 +5,7 @@ import { ineligible } from "../done/state.ts";
 import { candidates } from "../guard/release.ts";
 import { atCall, follows } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
+import { dispatch } from "../sessions/snooze/ledger.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { check } from "./check.ts";
 import { dropped } from "./history.ts";
@@ -131,6 +132,13 @@ const watch = (run: Run) =>
 
 const pending = () => new Tool.Error({ message: "Publish review, approved work or session input is already pending." });
 
+const generation = (file: string, id: string) =>
+  Effect.try({
+    try: () => dispatch(file, id),
+    catch: (error) =>
+      new Tool.Error({ message: error instanceof Error ? error.message : "Cannot check Project Snooze." }),
+  });
+
 const register = Effect.fn("publish.register")(function* (run: Run, offer: Omit<Entry, "sequence">) {
   const entry = { ...offer, sequence: atCall(run.file, offer.context).sequence };
   const {
@@ -182,6 +190,7 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
       message:
         "Cullyn still has a Publish card to answer. It is open, or opens when this turn ends. If the work is wrong or has changed, call publish({ withdraw: true }) first.",
     });
+  const reviewed = yield* generation(run.file, sessionID);
   if (yield* run.ships.busy(sessionID))
     return yield* new Tool.Error({
       message: "The last approved set is still running. Report its deploy or buy, or wait for its result.",
@@ -194,12 +203,15 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
       (free) => Effect.sync(() => free?.()),
     );
     if (!release || run.closed || (yield* run.ships.busy(sessionID))) return yield* pending();
+    if ((yield* generation(run.file, sessionID)) !== reviewed)
+      return yield* new Tool.Error({ message: "Project hold changed. Offer the set again for Cullyn to approve." });
     if (local) candidates.set(sessionID, local);
     yield* run.saves.remove(sessionID);
     yield* run.ships.save(run.ships.create({ root: sessionID, callID, since: Date.now() }, allowed));
     yield* run.ships.drive(sessionID).pipe(Effect.forkIn(run.scope));
     return { content: "The running plan already approved this set, so it has started. Its result will follow." };
   }
+  yield* generation(run.file, sessionID);
   return yield* register(run, {
     context,
     input,

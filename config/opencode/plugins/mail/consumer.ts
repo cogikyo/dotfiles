@@ -1,10 +1,11 @@
 import type { Database } from "bun:sqlite";
 import { screen } from "../sessions/inventory.ts";
 import { activity } from "../sessions/query.ts";
-import { serial } from "../sessions/writes.ts";
+import { graph, serial } from "../sessions/writes.ts";
 import { halted, holds } from "../sessions/hold.ts";
 import type { Wake as ParkWake } from "../sessions/park.ts";
 import { leads } from "../sessions/roles.ts";
+import { passiveResult } from "../sessions/snooze/proof.ts";
 import { openDecision, type clearOfCards } from "./admission.ts";
 import { control } from "./control.ts";
 import { levels, type Mail, routine } from "./mail.ts";
@@ -165,7 +166,7 @@ export const passive = `type='synthetic' AND delivery='steer' AND wake_on_restar
     WHEN 'done' THEN payload ->> '$.metadata.state' IN ('withdrawn','closed','research','archived')
     WHEN 'park' THEN payload ->> '$.metadata.state' IN ('confirmed','declined','dismissed','blocked')
     WHEN 'question' THEN payload ->> '$.metadata.state' IN ('dismissed','closed','reopened')
-    WHEN 'workflow' THEN payload ->> '$.metadata.state' IN ('dismissed','delayed','withdrawn','interrupted','recheck','revise')
+    WHEN 'workflow' THEN payload ->> '$.metadata.state' IN ('approved','dismissed','delayed','withdrawn','interrupted','recheck','revise')
     WHEN 'publish' THEN payload ->> '$.metadata.state' IN ('rejected','withdrawn')
       OR (payload ->> '$.metadata.state'='answered' AND json_array_length(payload,'$.metadata.decisions')>0
         AND NOT EXISTS (SELECT 1 FROM json_each(payload,'$.metadata.decisions') WHERE value IS NOT 'hold'))
@@ -333,7 +334,8 @@ function select(row: Receipt, { step, opening, held, judged, user, idle }: Stanc
     return { row, original: row.hostID! };
   }
   if (row.status !== "pending") return;
-  if (step) return row.route !== "completion" && (opening || urgent(row)) ? { row } : undefined;
+  if (step)
+    return row.route !== "completion" && row.route !== "result" && (opening || urgent(row)) ? { row } : undefined;
   if (exact(row)) return { row };
   if (user) return;
   if (!held && starts(row.mail, idle)) return { row };
@@ -581,6 +583,17 @@ export class Consumer implements Gate {
     const candidates = rows.flatMap((row): Plan[] => {
       if (hidden.has(row.mail.from) || (waiting && row.route === "notice")) return [];
       if ((review || guard === "review") && !urgent(row)) return [];
+      if (
+        step &&
+        opening &&
+        row.route === "result" &&
+        row.status === "pending" &&
+        !held &&
+        !waiting &&
+        roots.has(row.mail.from) &&
+        passiveResult(db, row)
+      )
+        return [{ row }];
       const judged = woken(box, row.mail.id, idle.phase) && allowed(row);
       const plan = select(row, {
         step,
@@ -591,7 +604,7 @@ export class Consumer implements Gate {
         idle,
       });
       if (!plan) return [];
-      if (exact(row) && (!plan.original || held || row.route === "request")) {
+      if (exact(row) && (!plan.original || held || row.route === "request" || row.route === "snooze")) {
         if (!control(db, box, row, roots.has(row.mail.from))) return [];
         if (step && !this.admit(db, target, row)) return [];
       }
@@ -646,21 +659,27 @@ export class Consumer implements Gate {
     const state = desk && (await clear(desk, sessionID));
     if (!desk || !state) return;
     if (step) {
-      const ready = box.atomic((db) => {
-        const plans = this.plans(db, target, desk, { event: step, review: state === "review", park });
-        if (!plans) return;
-        const messages = [];
-        const chosen = batch(plans.candidates, plans.shown);
-        box.reconcile(
-          db,
-          chosen.filter((plan) => !plan.original).map((plan) => plan.row),
-        );
-        for (const plan of chosen) {
-          if (plan.row.status === (plan.original ? "delivered" : "pending"))
-            messages.push(claim(box, plan, plans.here.floor));
-        }
-        return { messages, through: Math.max(plans.here.through, plans.here.floor) };
-      });
+      const take = () =>
+        box.atomic((db) => {
+          const plans = this.plans(db, target, desk, { event: step, review: state === "review", park });
+          if (!plans) return;
+          const messages = [];
+          const chosen = batch(plans.candidates, plans.shown);
+          box.reconcile(
+            db,
+            chosen.filter((plan) => !plan.original).map((plan) => plan.row),
+          );
+          for (const plan of chosen) {
+            if (plan.row.status === (plan.original ? "delivered" : "pending"))
+              messages.push(claim(box, plan, plans.here.floor));
+          }
+          return { messages, through: Math.max(plans.here.through, plans.here.floor) };
+        });
+      const project = box.db
+        .query(`SELECT 1 FROM receipt WHERE host=? AND recipient=? AND route='snooze'
+          AND (status='pending' OR unseen=1) LIMIT 1`)
+        .get(box.host, sessionID);
+      const ready = project ? await serial(graph, async () => take()) : take();
       if (ready?.messages.length) {
         host.publishing?.(sessionID, ready.through, ready.messages);
         step.messages.push(...ready.messages);
@@ -668,7 +687,9 @@ export class Consumer implements Gate {
       return;
     }
     const input = this.choose(target, desk);
-    if (input) await this.wake(input, desk);
+    if (!input) return;
+    if (input.route === "snooze" || input.route === "result") await serial(graph, () => this.wake(input, desk));
+    else await this.wake(input, desk);
   }
 
   private async wake(input: Admission, desk: Desk) {

@@ -14,6 +14,8 @@ import { atCall, follows, protect } from "../mail/admission.ts";
 import { opened } from "../mail/store.ts";
 import { barred, frozen, humanInput, humanUser } from "../sessions/hold.ts";
 import { content } from "../sessions/query.ts";
+import { status as project } from "../sessions/snooze/ledger.ts";
+import { warning } from "../sessions/snooze/terms.ts";
 import { tag } from "../sessions/tags.ts";
 import {
   blockedNote,
@@ -91,7 +93,7 @@ type Run = Store & {
   notice: Started;
 };
 type Signal =
-  | { readonly kind: "reply"; readonly answer: Form.Answer; readonly at: number }
+  | { readonly kind: "reply"; readonly answer: Form.Answer; readonly at: number; readonly pickedAt: number }
   | { readonly kind: "cancelled" }
   | { readonly kind: "withdrawn"; readonly reason: Withdraw };
 type Entry = Offer & {
@@ -453,8 +455,8 @@ function onForm(entry: Entry, event: { readonly type: string; readonly created: 
   answered(entry, structuredClone(event.data.answer), event.created);
 }
 
-function answered(entry: Entry, answer: Form.Answer, at: number) {
-  Deferred.doneUnsafe(entry.signal, Effect.succeed({ kind: "reply", answer, at }));
+function answered(entry: Entry, answer: Form.Answer, at: number, pickedAt = at) {
+  Deferred.doneUnsafe(entry.signal, Effect.succeed({ kind: "reply", answer, at, pickedAt }));
 }
 
 function sameLocation(ctx: Plugin.Context, loc: { readonly directory: string; readonly workspaceID?: string }) {
@@ -679,8 +681,9 @@ async function start(
   const starting: Starting = { ...draft, state: "starting" };
   await run.records.save(starting);
   let checked = await verify();
+  let pick: Ship["pick"];
   if (checked === "ready") {
-    if (entry.items.length) await run.ships.start(sessionID, draft.formID, goes, edits && flow.source);
+    if (entry.items.length) pick = await run.ships.start(sessionID, draft.formID, goes, edits ? flow.source : words);
     await run.save(sessionID, flow);
     checked = await verify();
   }
@@ -693,16 +696,23 @@ async function start(
   try {
     if (checked !== "ready") return;
     drop(entry, "settled");
+    const { held: snoozing, expired } = project(run.file, sessionID, draft.formID, pick);
+    const shipping = snoozing
+      ? `\nProject snoozing. ${warning}`
+      : expired && goes.length
+        ? "\nGo choices recorded. Project Snooze ended, so Publish must ask again."
+        : approvals(entry, goes);
     await run.records.send(draft, {
       state: "approved",
       description: `Approved workflow rev ${flow.rev}${words ? ` · "${shorten(words.text, 60)}"` : ""}`,
       text:
         run.notice.format(flow, prepared) +
-        approvals(entry, goes) +
+        shipping +
         (words ? quoted(words) : "") +
         (edits
           ? `\nThe user pinned ${selected(draft.edits!)}. Keep those picks unless they direct a change. Run this exact plan:\n${flow.source}`
           : ""),
+      ...(snoozing && { resume: false }),
       ...(words && { said: words.id }),
     });
   } finally {
@@ -809,7 +819,7 @@ async function remember(run: Run, entry: Entry, pick: Decision, reply: Extract<S
       ? { choice, answeredAt: reply.at, ...(pick.edits && { edits: JSON.stringify(pick.edits) }) }
       : undefined;
   if (pick.kind === "run" && items.length) {
-    await run.ships.choose(draft.sessionID, draft.formID, pick.goes, selection);
+    await run.ships.choose(draft.sessionID, draft.formID, pick.goes, reply.pickedAt, selection);
     entry.chosen = pick.goes;
   }
   const saved = {
@@ -1257,9 +1267,9 @@ async function adopt(run: Run, entry: Entry) {
   const state = shown && (await lookup(run, entry));
   const answer = state?.status === "answered" ? state.answer : restored(entry);
   const starts = !!answer && choose(entry, answer)?.kind === "run";
-  if (state?.status === "cancelled" || (answer && !starts)) return false;
+  if (state?.status === "cancelled" || (answer && (!shown || !starts))) return false;
   entry.open = !!state || starts;
-  if (answer) answered(entry, answer, await run.promise(Clock.currentTimeMillis));
+  if (answer && shown) answered(entry, answer, await run.promise(Clock.currentTimeMillis), shown.at);
   return !run.closed && !!snapshot(run.file, entry);
 }
 
@@ -1489,8 +1499,11 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
       const { rev, words } = yield* Effect.promise(() =>
         run.serial(sessionID, () => agree(run, sessionID, busy, input)),
       ).pipe(Effect.uninterruptible);
+      const next = project(run.file, sessionID).held
+        ? `Project snoozing. ${warning}`
+        : "Carry on from the approval notice.";
       return {
-        content: `Started rev ${rev}. In your next message, tell the user you took "${words.text}" (${words.id}) as their yes, then carry on from the approval notice.`,
+        content: `Started rev ${rev}. In your next message, tell the user you took "${words.text}" (${words.id}) as their yes. ${next}`,
       };
     }).pipe(explained);
   const withdraw = (sessionID: string) =>

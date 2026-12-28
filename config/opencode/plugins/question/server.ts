@@ -9,6 +9,7 @@ import * as store from "../mail/store.ts";
 import { handoff } from "../sessions/handoff.ts";
 import { frozen } from "../sessions/hold.ts";
 import { leads, recover, standsBy, stayOpen } from "../sessions/roles.ts";
+import { status as project } from "../sessions/snooze/ledger.ts";
 import { tool as runTool } from "../run/tool.ts";
 import { watcher } from "../run/watch.ts";
 import { api as sessions, refusal } from "../sessions/rpc.ts";
@@ -288,7 +289,10 @@ const check = (
     const lanes = yield* progress(ctx, state?.flow);
     const standby =
       standsBy(recover(session)) && state !== undefined && !state.flow && (!goal || goal.status === "complete");
-    const hold = frozen(file, session) || (yield* Effect.tryPromise(() => core.unread(sessionID))).length > 0;
+    const hold =
+      frozen(file, session) ||
+      project(file, sessionID).held ||
+      (yield* Effect.tryPromise(() => core.unread(sessionID))).length > 0;
     const verdict = review({
       sessionID,
       session,

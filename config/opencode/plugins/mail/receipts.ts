@@ -4,6 +4,7 @@ import { SessionMessage } from "@opencode/schema/session-message";
 import { Schema } from "effect";
 import { screen } from "../sessions/inventory.ts";
 import { parked, proofName, waitName } from "../sessions/park.ts";
+import { matches, projectResult } from "../sessions/snooze/proof.ts";
 import { retag, tag } from "../sessions/tags.ts";
 import { classify, Input, matchesInput, Notice, type Route, type Routing } from "./letter.ts";
 import { flat, type Ledger, type Letter, leveled, type Mail, plain, read, source, Status } from "./mail.ts";
@@ -62,7 +63,7 @@ const capacity = caps.unread;
 const control = 8;
 const page = 32;
 type Call = { sessionID: string; messageID: string; id: string };
-export type Request = { sessionID: string; at: number; condition: string };
+export type Request = { sessionID: string; at: number; condition: string; project?: string };
 type Run = { sessionID: string; messageID: string; automation?: { id: string } };
 export type Row = {
   seq: number;
@@ -94,7 +95,10 @@ export type Recovery = { inspect: boolean; sweep: boolean };
 
 const unpack = (row: Row): Receipt => ({ ...row, mail: leveled<Mail>(JSON.parse(row.mail)) });
 export const origin = (call: Call) => JSON.stringify([call.sessionID, call.messageID, call.id]);
-export const exact = (row: Receipt) => row.route === "request" || row.route === "completion";
+export const requestOrigin = (sender: string, generation: string | number) => JSON.stringify([sender, generation]);
+export const requested = (row: Receipt) => row.route === "request" || row.route === "snooze";
+export const completion = (row: Receipt) => row.route === "completion" || row.route === "result";
+export const exact = (row: Receipt) => requested(row) || completion(row);
 export const urgent = (row: Receipt) => row.mail.level === "urgent" && !exact(row);
 export const located = (location: { directory: string; workspaceID?: string | null }) =>
   location.workspaceID != null || statSync(location.directory, { throwIfNoEntry: false })?.isDirectory();
@@ -209,6 +213,7 @@ function letter(row: Receipt): Letter | undefined {
 }
 
 export function saved(db: Database, row: Receipt) {
+  if (row.route === "snooze") return !!matches(db, row);
   const owner = db.query<{ metadata: string | null }, [string]>(endpoint).get(row.mail.from);
   if (!owner?.metadata) return false;
   const park = parked(JSON.parse(owner.metadata));
@@ -348,7 +353,7 @@ export class Receipts {
     const { to, subject, body } = input;
     return this.save(
       request.sessionID,
-      JSON.stringify([request.sessionID, request.at]),
+      requestOrigin(request.sessionID, request.project ?? request.at),
       decode({ to, subject, body, kind: "info" }),
       request,
     ).mail;
@@ -396,7 +401,7 @@ export class Receipts {
       >(`SELECT count(*) AS count FROM session_inbox WHERE session_id=? AND type='synthetic'
       AND payload ->> '$.metadata.source'='mail' AND json_type(payload,'$.metadata.intake') IS NULL`)
       .get(to)!;
-    const reserved = route === "request" || route === "completion";
+    const reserved = route === "request" || route === "completion" || route === "snooze" || route === "result";
     if (count + old.count >= capacity - (reserved ? 0 : control)) throw new Error("mail: inbox full; not received");
   }
 
@@ -429,14 +434,22 @@ export class Receipts {
         recipient: target.name,
         sent: Date.now(),
       };
+      const history = input.replyTo ? this.correspondence(db, from, to, input.replyTo) : undefined;
+      const reply = input.completed && input.replyTo && this.find(input.replyTo, db);
       const route: Routing | Error = request
-        ? { route: "request", at: request.at, condition: request.condition }
-        : classify(
-            input.replyTo ? this.correspondence(db, from, to, input.replyTo) : undefined,
-            draft,
-            target.metadata,
-          );
+        ? { route: request.project ? "snooze" : "request", at: request.at, condition: request.condition }
+        : reply && reply.route === "snooze"
+          ? projectResult(db, reply, draft, history)
+          : classify(history, draft, target.metadata);
       if (route instanceof Error) return route;
+      if (
+        route.route === "result" &&
+        this.db
+          .query(`SELECT 1 FROM receipt WHERE host=? AND sender=? AND recipient=?
+        AND route='result' AND status<>'abandoned' AND mail ->> '$.replyTo'=? LIMIT 1`)
+          .get(this.host, from, to, input.replyTo!)
+      )
+        throw new Error("mail: this project request already has a result");
       const mail: Mail = { ...draft, level: input.level ?? (route.route === "info" ? "standard" : "important") };
       if (route.route === "completion" && !this.issued(mail.replyTo!, route.at, route.condition))
         throw new Error("mail: request does not match this Park generation");
@@ -559,7 +572,7 @@ export class Receipts {
     const idle = rest(db, id);
     const resting = brakes(this);
     return rows.some((row) => {
-      if (row.route === "completion" || (!resting(id, row.mail) && woken(this, row.mail.id, idle.phase))) return true;
+      if (completion(row) || (!resting(id, row.mail) && woken(this, row.mail.id, idle.phase))) return true;
       return !idle.held && (exact(row) ? saved(db, row) : starts(row.mail, idle));
     });
   }
@@ -671,9 +684,7 @@ export class Receipts {
       undefined,
       mode,
     );
-    return rows.flatMap((row) =>
-      row.route === "request" && row.status === "pending" && !saved(db, row) ? [] : [letter(row)!],
-    );
+    return rows.flatMap((row) => (requested(row) && row.status === "pending" && !saved(db, row) ? [] : [letter(row)!]));
   }
 
   reconcile(db: Database, rows: Receipt[], outcome?: Outcome, mode: "persist" | "snapshot" | "preview" = "persist") {
@@ -783,8 +794,7 @@ export class Receipts {
     for (const row of rows) {
       const { mail } = row;
       if (hidden.has(mail.from) || hidden.has(mail.to)) continue;
-      if (row.status === "abandoned" || (row.route === "request" && row.status === "pending" && !saved(db, row)))
-        continue;
+      if (row.status === "abandoned" || (requested(row) && row.status === "pending" && !saved(db, row))) continue;
       (mail.to === id ? received : sent).push(letter(row)!);
     }
     const peers = new Set([...received.map(({ mail }) => mail.from), ...sent.map(({ mail }) => mail.to)]);

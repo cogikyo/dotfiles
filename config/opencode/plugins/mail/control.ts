@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { screen } from "../sessions/inventory.ts";
 import { parked, type Park } from "../sessions/park.ts";
+import { matches } from "../sessions/snooze/proof.ts";
 import { tag } from "../sessions/tags.ts";
 import { deliveredRequest } from "./letter.ts";
 import { confirms, type Mail } from "./mail.ts";
@@ -27,6 +28,7 @@ function peer(db: Database, id: string, open: boolean, completion: boolean) {
 export function control(db: Database, box: Receipts, row: Receipt, open: boolean) {
   const { mail, generation, condition } = row;
   if (mail.automation || !peer(db, mail.from, open, row.route === "completion")) return false;
+  if (row.route === "snooze" || row.route === "result") return !!matches(db, row);
   if (row.route === "request") return saved(db, row);
   const park = parked(root(db, mail.to).metadata);
   return (

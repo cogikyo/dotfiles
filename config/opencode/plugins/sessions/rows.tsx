@@ -18,11 +18,13 @@ import { formKind, lead, tally, variants, type Attention, type pending, type Kin
 import { roleOf, roles as kinds, type Role } from "./roles.ts";
 import { api as sessions, limit, type Limit, type Stop } from "./rpc.ts";
 import type { Context, Session, Source } from "./source.ts";
+import type { Projects } from "./snooze/live.tsx";
 import { tag, title, type State } from "./tags.ts";
 
 export type Kind = "open" | "recent";
 
 export type Picker = {
+  readonly projects: Projects;
   readonly context: Context;
   readonly source: Source;
   readonly pending: ReturnType<typeof pending>;

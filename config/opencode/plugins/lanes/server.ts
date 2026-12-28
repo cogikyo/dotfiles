@@ -10,6 +10,7 @@ import { reserve } from "../mail/admission.ts";
 import { held, located, opened } from "../mail/store.ts";
 import { barred } from "../sessions/hold.ts";
 import { claude } from "../sessions/roles.ts";
+import { dispatch } from "../sessions/snooze/ledger.ts";
 import { checkRouting } from "../usage/guidance.ts";
 import type { Child } from "../workflow/progress.ts";
 import { parse } from "../workflow/parse.ts";
@@ -715,6 +716,7 @@ export default Plugin.define({
         parentID: string,
         { agent, step: n, lane }: Input,
         existing: Session.Info | undefined,
+        running: boolean,
       ) {
         const build = agent.startsWith("build/");
         if (n === undefined && !build && !existing && !lane) return {};
@@ -753,8 +755,14 @@ export default Plugin.define({
           return yield* new Tool.Error({
             message: `Use step ${step}'s own agent and lane, or change the plan first.`,
           });
-        const target = { step, rev: flow.rev, ...(flow.approval && { approval: flow.approval }) };
-        return { brief: linked === step ? undefined : checklist(verdict.step), target, card, step, approvedLane: name };
+        return {
+          brief: linked === step ? undefined : checklist(verdict.step),
+          target: { step, rev: flow.rev, ...(flow.approval && { approval: flow.approval }) },
+          steering: running && linked === step,
+          card,
+          step,
+          approvedLane: name,
+        };
       });
 
       const capture = <A>(effect: Effect.Effect<A, unknown>, timeoutMS = 3000): Effect.Effect<Field<A>> =>
@@ -854,7 +862,20 @@ export default Plugin.define({
             return yield* new Tool.Error({
               message: "lanes: steer a running lane without changing its agent or fallback.",
             });
-          const { brief, target, nudge, card, step, approvedLane } = yield* gate(context.sessionID, raw, existing);
+          const { brief, target, steering, nudge, card, step, approvedLane } = yield* gate(
+            context.sessionID,
+            raw,
+            existing,
+            running,
+          );
+          const starts = (target && !steering) || (existing ? !executing(existing) : raw.agent.startsWith("build/"));
+          const needsAdmission = () => starts || (existing && !executing(existing));
+          const admitProject = () =>
+            Effect.try({
+              try: () => dispatch(file, context.sessionID),
+              catch: (error) => new Tool.Error({ message: explain(error) }),
+            });
+          const generation = starts ? yield* admitProject() : undefined;
           if (!existing && !card) {
             const { reconsider } = yield* Effect.promise(() => checkRouting(context.sessionID, { agent: input.agent }));
             if (reconsider) return yield* new Tool.Error({ message: reconsider });
@@ -922,10 +943,10 @@ export default Plugin.define({
                     if (running && !isDeepStrictEqual(child.metadata?.workflowAccount, pin))
                       return yield* Effect.die(new Error("Cannot pin an account on a running lane."));
                   }
-                  const { flow } = yield* ctx
-                    .rpc(workflow)
-                    .link({ sessionID: child.id, ...target })
-                    .pipe(Effect.orDie);
+                  const rpc = ctx.rpc(workflow);
+                  const { flow } = yield* (
+                    steering ? rpc.state({ sessionID: child.id }) : rpc.link({ sessionID: child.id, ...target })
+                  ).pipe(Effect.orDie);
                   if (
                     !flow ||
                     flow.approval !== target.approval ||
@@ -946,12 +967,16 @@ export default Plugin.define({
                       .pipe(Effect.orDie);
                 }
               }
+              if (needsAdmission() && generation !== (yield* admitProject().pipe(Effect.orDie)))
+                return yield* Effect.die(new Error("Project hold changed before launch. Recheck the work."));
               yield* context.progress(update);
             });
 
+          if (needsAdmission() && generation !== (yield* admitProject()))
+            return yield* new Tool.Error({ message: "Project hold changed before launch. Recheck the work." });
           const result = yield* execute(call, { ...context, progress }).pipe(
             Effect.catchDefect((error) =>
-              target
+              target || starts
                 ? Effect.fail(new Tool.Error({ message: `Workflow launch stopped: ${explain(error)}` }))
                 : Effect.die(error),
             ),

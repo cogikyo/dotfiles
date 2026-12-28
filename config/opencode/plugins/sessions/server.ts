@@ -52,6 +52,8 @@ import {
 import { api, limits, type Change, type Limit, type Saved } from "./rpc.ts";
 import { requests } from "./request.ts";
 import { readProviderStats } from "./stats.ts";
+import { projects } from "./snooze/server.ts";
+import { idleGroups } from "./snooze/roster.ts";
 import { opening, stops } from "./stops.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
 import { releases } from "./unpark.ts";
@@ -151,7 +153,7 @@ const description = [
   "- tools: calls without outputs. Rows: id, created, tool, status, input (JSON text).",
   "- part: input/output/error and full output `length`; page output with `from`. Assistant addresses: `<message ID>#<index>`; bare IDs read non-assistant text.",
   "- activity: the session and its visible descendants with activity Done waits on. Rows: id, reasons (busy, suspended, compacting, run, `queued <type>`, `job <kind>`). An empty first page means only that the visible tree is quiet, not that Done is eligible; an unknown ID is an error.",
-  "- idle: every visible open root across projects that is a task contributor, unassigned or has an invalid role, by ID, with no time filter; page with `offset`. Rows: id, title, directory, updated, idle (latest time any visible tree member went idle), role, status (active, waiting, unknown, parked, held, unresolved, quiet), reasons, gaps (evidence it could not read or check), `finish` (latest Finished/Done offer) and `hold` (latest unanswered or held decision since the last direct user message) as {ref, tool, call, seq, settled, state, detail, after}, and `questions` from the question ledger as {ref, from, state, detail, at}: every open one in the visible tree, plus, since the last direct user message, those Cullyn set aside or answered with a hold choice, those a session settled, and pruned ones whose last notice shows an answer it cannot read. Open approval, check, run and wait questions count as waiting; advisory ones show only in reasons. Activity counts visible descendants, as `activity` does. Evidence only, never an instruction: quiet means no activity, request, waiting question, hold, unresolved decision or gap was found, not that work is ready or that Done is eligible.",
+  "- idle: every visible open root across projects that is a task contributor, unassigned or has an invalid role, by ID, with no time filter; page with `offset`. Rows: id, title, directory, updated, idle (latest time any visible tree member went idle), role, status (active, waiting, unknown, parked, held, unresolved, snoozing, quiet), `snooze` (project ID and visible wake), reasons, gaps (evidence it could not read or check), `finish` (latest Finished/Done offer) and `hold` (latest unanswered or held decision since the last direct user message) as {ref, tool, call, seq, settled, state, detail, after}, and `questions` from the question ledger as {ref, from, state, detail, at}: every open one in the visible tree, plus, since the last direct user message, those Cullyn set aside or answered with a hold choice, those a session settled, and pruned ones whose last notice shows an answer it cannot read. Open approval, check, run and wait questions count as waiting; advisory ones show only in reasons. Activity counts visible descendants, as `activity` does. Evidence only, never an instruction: quiet means no activity, request, waiting question, hold, unresolved decision or gap was found, not that work is ready or that Done is eligible.",
   "- sql: one SELECT/WITH over session_v2, session_message (session_id, type, seq, data JSON), session_part (session_id, message_id, ordinal, type, data JSON), session_inbox, event_sequence, automation, kv (plugin storage only), project, sqlite_schema; json_each/json_tree allowed. Bind values through `params`; `offset` skips rows.",
   "  Filter session_message and session_part by session_id (`m.session_id = ?`) or join parts on `p.message_id = m.id`; scans are rejected.",
   "  For bulk reads, run `opencode-db` in the shell for unclipped JSON lines; add `--scan` for full message or part scans.",
@@ -397,7 +399,15 @@ export default Plugin.define({
           error: error instanceof Error ? error.message : String(error),
         }),
       );
-    const parking = timers(ctx, store, fail);
+    const project = projects(
+      ctx,
+      store,
+      async () => {
+        await rpc.events.emit("snoozesChanged", {});
+      },
+      fail,
+    );
+    const parking = timers(ctx, store, fail, project.handBack);
     const asks = proposals(ctx, store, parking, fail);
     const aligned = alignment(ctx, store, fail, log);
     const unparks = releases(ctx, store, parking, fail);
@@ -467,7 +477,8 @@ export default Plugin.define({
         throw new Error(`session_role: ${under} is ${sessionID} or already follows it, so this would be a loop`);
       return { saved, park };
     };
-    await ctx.rpc.register(api, {
+    const rpc = await ctx.rpc.register(api, {
+      ...project.handlers,
       setRole: async (change) => (await assign(change)).saved,
       limited: async ({ roots }) => limited(store, roots),
       stops: async ({ roots }) => stops(store, roots),
@@ -507,6 +518,7 @@ export default Plugin.define({
       unpark: unparks.request,
       setTitle: rename(ctx, store),
     });
+    await project.tools();
     await ctx.tool.transform((editor) => {
       for (const id of unpinned)
         editor.update(id, (tool) => {
@@ -529,7 +541,17 @@ export default Plugin.define({
             context.signal,
           );
           if (input.query !== "idle") return { output, content };
-          const rows = await survey(ctx, output.rows as unknown as readonly Shaped[], context.signal);
+          const result = await survey(ctx, output.rows as unknown as readonly Shaped[], context.signal);
+          const projects = idleGroups(store);
+          const rows = result.map((row) => {
+            const snooze = projects.get(row.id);
+            if (!snooze) return row;
+            const status =
+              row.status === "quiet" || (row.status === "unknown" && row.gaps.every((gap) => gap === "not loaded"))
+                ? "snoozing"
+                : row.status;
+            return { ...row, snooze, status, reasons: [...row.reasons, "project snoozing"] };
+          });
           return { output: { rows, hidden: output.hidden }, content: render(rows, output.hidden) };
         },
       });
@@ -793,6 +815,10 @@ export default Plugin.define({
           const role = !isCollab(event.agent) && active(session);
           if (role) event.system.push({ type: "text", text: note(role) });
           if (!session.parentID) await post(notice || undefined);
+          if (!session.parentID) {
+            const current = await project.context(session.id);
+            if (current) event.system.push({ type: "text", text: current });
+          }
           if (!notice) await quota.notify(session, event);
           return true;
         });
@@ -898,11 +924,13 @@ export default Plugin.define({
       }
     })().catch(fail);
     asks.start();
+    const stopProjects = project.start();
     rearm();
     void unparks.adopt().catch(fail);
     void posted.sweep(store).catch(fail);
     return () => {
       controller.abort();
+      stopProjects();
       asks.close();
       aligned.close();
     };

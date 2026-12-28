@@ -2029,6 +2029,7 @@ Both pickers group open sessions by the first matching state:
   Work waits and set times show as **Scheduled**. Search matches the kind, reason and recheck time.
 - **Idle:** updated less than seven days ago. An unfinished workflow shows progress.
 - **Stale:** seven days or older. PM reassesses or respawns these manually, except Owners and PMs may stay idle.
+- **Snoozing:** quiet members of a [Project Snooze](#project-snooze), even after coordination mail.
 
 Press `ctrl+e` to expand or collapse the decision counts.
 `tab` filters by each present kind in order: Done, Permission, Publish, Workflow, Park, Write-up, Question, Safety stop, then clears.
@@ -2469,6 +2470,32 @@ Sessions that are parked, stopped, closed, archived or run by an automation stay
 So do sessions with other input or a [question card](#question-cards) notice waiting, an open form or permission prompt, a staged undo, an active or paused goal, or a ready `you` step.
 Their notices wait for the next turn, as do any from before the current server started.
 
+### Project Snooze
+
+Use `/snooze` on an Owner to choose a project, or open its proposal in Waiting.
+Enter toggles a branch or one member. Check the names, exclusions and wake, then press Ctrl+Y.
+An active goal, a live or unsettled Publish or a staged undo excludes that root.
+Use **Project…** on any member to release it or the group.
+Replacing a group gives dropped members no turn.
+
+If you release just the Owner while waiting for a peer, an already delivered result still counts.
+Otherwise the server retires the Owner’s request and renews it once if exactly one eligible PM remains in the group.
+Only a fresh reply delivered to that PM can now release the group automatically.
+The server never forwards the Owner’s mail.
+If it cannot safely renew the request, use **Project…** to review the hold.
+
+Mail, schedules and running work can still start turns.
+New builds, step launches, idle resumes, sessions and Publish wait for release.
+Plan approval still records the choice, but unused Go choices ask again after release.
+Chat and Unpark leave the project hold intact.
+The server spaces quiet checkpoints at least 30 seconds apart and coordinator wakes at least 20 seconds apart.
+**Check wake peer** means the expected result is unverified. **Check handoff** means a wake needs attention.
+
+The Sessions plugin stores all groups and command receipts in `snooze` in its KV.
+`$XDG_STATE_HOME/opencode/snooze-control.json` selects `mode` (`full` or `release`) and a fresh `generation` for each change.
+Switch to `release` first, then release active groups and dismiss outstanding proposals.
+Remove the file only after pending commands and wakes drain. Removing it disables release too, but keeps enforcement and delivery.
+
 ### Parking
 
 A parked session is set aside with a reason and a wake condition; the [park skill](../skills/orchestration/park/SKILL.md) says when agents park.
@@ -2723,7 +2750,7 @@ Gemini also gets it in system text because `agy` can trim history; the message r
 
 While any park other than `wait` applies, no workflow step dispatches, even with `resume: true` or after a mail wake.
 After an actual clear, `resume: true` continues the already-approved, unchanged `next`, and a `wait` holds nothing.
-A park with `resume: false` is a **session hold**, the only way to freeze a workflow.
+A park with `resume: false` is a **session hold**, separate from [Project Snooze](#project-snooze).
 While a hold applies, `subagent` admission and step links refuse `step` launches, and automatic revive stays off.
 The [Ask check](#idle-check) drops only its ready and `you` step nudges; workflow status still shows progress, and real requests still count.
 One-shot children still launch.
@@ -3337,7 +3364,7 @@ After compaction, recovery reads `workflow` status; the store remains the source
 
 The link checks the revision and approval ID again before the host prompts the child.
 
-Workflows have no pause; to stop step dispatch and keep the plan, park the session as a [session hold](#parking).
+Outside [Project Snooze](#project-snooze), to stop step dispatch and keep the plan, park the session as a [session hold](#parking).
 An Owner or PM can't be parked, so it ends the workflow and proposes it again later, passing `said` where [Changing a running plan](#changing-a-running-plan) requires it.
 A record stored as `paused` by an older build reads as active, and the Lab Bridge still receives `active`.
 The [regroup skill](../skills/orchestration/regroup/SKILL.md) owns `/regroup`: it reviews lanes, compacts and audits while the approved revision keeps running, and proposes a new revision only when the plan changes.

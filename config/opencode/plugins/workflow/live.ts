@@ -1,6 +1,7 @@
 import type { Plugin } from "@opencode/plugin/tui";
 import { createEffect, createSignal, onCleanup } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
+import { api as sessions } from "../sessions/rpc.ts";
 import { parse, type Workflow } from "./parse.ts";
 import { occupant, phases, type Lane, type Phase, type Progress } from "./progress.ts";
 import { api, type ReviewMarker, type State } from "./rpc.ts";
@@ -97,11 +98,18 @@ export function live(context: Context) {
   };
 
   void follow();
+  const stopProjects = context.client.rpc(sessions).events.on("snoozesChanged", () => {
+    for (const root of asked) void load(root);
+  });
 
   return {
     shown,
+    snoozing: (sessionID: string) => state(sessionID)?.snoozing === true,
     review: (sessionID: () => string, overlayOpen: () => boolean) => notice(context, listeners, sessionID, overlayOpen),
-    dispose: () => stop.abort(),
+    dispose: () => {
+      stopProjects();
+      stop.abort();
+    },
   };
 }
 

@@ -4,6 +4,7 @@ import type { Form } from "@opencode/schema/form";
 import type { Session } from "@opencode/schema/session";
 import type { Tool } from "@opencode/schema/tool";
 import { Deferred, Effect, type Scope } from "effect";
+import { status } from "../sessions/snooze/ledger.ts";
 import type { Offered } from "./check.ts";
 import type { ledger } from "./ledger.ts";
 import type { candidate, Input } from "./offer.ts";
@@ -96,7 +97,7 @@ export function tryReserveAdmission(sessionID: string, urgent = false) {
 
 export function registerOffer(entry: Entry) {
   const { sessionID } = entry.context;
-  if (publishPending(sessionID) || admissions.has(sessionID)) return false;
+  if (publishPending(sessionID) || admissions.has(sessionID) || status(entry.file, sessionID).held) return false;
   offers.set(sessionID, entry);
   entry.owner.owned.add(entry);
   return true;

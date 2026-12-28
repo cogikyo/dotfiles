@@ -125,7 +125,7 @@ const local = ({ effect }: Row) => candidate({ effects: [effect] });
 const replayBase = ({ item, push: prepared }: Row) =>
   prepared?.base && pushBrief(item.target, item.body)?.steps.includes(replayStep) ? prepared.base : undefined;
 const handed = (row: Row) => row.item.kind === "buy" || (row.item.kind === "deploy" && !local(row));
-const settled = ({ ended, notices }: Ship) => !!ended && notices.every(({ delivered }) => delivered);
+export const settled = ({ ended, notices }: Ship) => !!ended && notices.every(({ delivered }) => delivered);
 export const approved = ({ rows }: Ship) => rows.some(({ state }) => state !== "held");
 export const kinds = ({ rows, request }: Ship): Decision["kind"][] =>
   rows.map(({ state }) => (state !== "held" ? "approved" : request ? "changes" : "hold"));

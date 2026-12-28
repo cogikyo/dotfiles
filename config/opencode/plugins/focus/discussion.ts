@@ -2,6 +2,7 @@ import type { Plugin } from "@opencode/plugin";
 import { opened } from "../mail/store.ts";
 import { barred, halts, humanInput } from "../sessions/hold.ts";
 import { active } from "../sessions/roles.ts";
+import { status } from "../sessions/snooze/ledger.ts";
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
 type Discussion = { turn: string; at: string };
@@ -37,6 +38,7 @@ export function userTurn(file: string, session: Session) {
   if (active(session)?.role !== "owner" || session.metadata?.automation || session.revert) return;
   const { busy, idle } = session.time;
   if (busy === undefined || busy <= (idle ?? -1) || barred(file, session)) return;
+  if (status(file, session.id).held) return;
   return opened(file, (db) => {
     if (halts(db, session)) return;
     return db.query<{ id: string }, [string]>(first).get(session.id)?.id;

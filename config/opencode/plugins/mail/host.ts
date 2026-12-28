@@ -2,6 +2,7 @@ import type { OpenCodeEvent } from "@opencode/client/promise";
 import type { Plugin } from "@opencode/plugin";
 import { offers } from "../publish/pending.ts";
 import { parked } from "../sessions/park.ts";
+import { permitted } from "../sessions/snooze/proof.ts";
 import { clearOfCards, deciding, follows, released, reserve, yields } from "./admission.ts";
 import { helium } from "./judge.ts";
 import { sweep } from "./backstop.ts";
@@ -93,6 +94,7 @@ export function decisions(ctx: Plugin.Context): Guards {
     reserve: ({ sessionID, urgent }) => reserve(file, sessionID, urgent),
     clearOfCards,
     authorize: (input, db, row) => {
+      if (row.route === "snooze" || row.route === "result") return permitted(db, row);
       const owner = input.route === "request" ? row.mail.from : input.sessionID;
       const park = parked(endpoint(db, owner).metadata);
       return (

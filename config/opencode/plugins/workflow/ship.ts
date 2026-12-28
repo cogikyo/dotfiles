@@ -5,8 +5,10 @@ import { goable, Item, most, oversized } from "../publish/item.ts";
 import { destination } from "../publish/offer.ts";
 import { misshapen, Post, prepare } from "../publish/post.ts";
 import { sensitive } from "../publish/sensitive.ts";
+import { status } from "../sessions/snooze/ledger.ts";
 import { ancestors, conditional, parse, shipped, ships, topic, type Line, type Step } from "./parse.ts";
 import { checks, ready, wording, type Flow } from "./state.ts";
+import type { Words } from "./yes.ts";
 
 const Entry = Schema.Struct({
   ...Item.fields,
@@ -25,6 +27,7 @@ const Ship = Schema.Struct({
   selection: Schema.optionalKey(
     Schema.Struct({ choice: Schema.NonEmptyString, answeredAt: Schema.Int, edits: Schema.optionalKey(Schema.String) }),
   ),
+  pick: Schema.optionalKey(Schema.Struct({ at: Schema.Int, message: Schema.optionalKey(Schema.String) })),
   items: Schema.Array(Entry),
 });
 export type Ship = typeof Ship.Type;
@@ -157,7 +160,7 @@ const picked = ({ items, chosen = [], ...ship }: Ship): Ship => ({
   items: items.filter((item) => chosen.includes(item.id) && goable(item)),
 });
 
-export function vault({ storage }: Pick<Plugin.Context, "storage">, promise: typeof Effect.runPromise) {
+export function vault({ storage }: Pick<Plugin.Context, "storage">, promise: typeof Effect.runPromise, file: string) {
   const read = async (root: string) => Option.getOrUndefined(decode(await promise(storage.get(key(root)))));
   const save = (root: string, ship: Ship) =>
     ship.items.length ? promise(storage.set(key(root), structuredClone(ship))) : promise(storage.remove(key(root)));
@@ -172,26 +175,46 @@ export function vault({ storage }: Pick<Plugin.Context, "storage">, promise: typ
     const ship = await read(root);
     return flow && ship?.started && ship.form === flow.approval ? keep(picked(ship), flow) : undefined;
   };
+  const available = async (root: string, flow: Flow | undefined) => {
+    const ship = await live(root, flow);
+    if (!ship) return;
+    const { expired, held } = status(file, root, ship.form, ship.pick);
+    return expired || held ? { ...ship, items: ship.items.filter((row) => row.spent) } : ship;
+  };
 
   return {
     read,
     remove: (root: string) => promise(storage.remove(key(root))),
     offer: (root: string, form: string, items: readonly Entry[]) => save(root, { form, started: false, items }),
-    choose: async (root: string, form: string, chosen: readonly string[], selection?: Ship["selection"]) =>
-      save(root, { ...(await pending(root, form)), chosen, ...(selection && { selection }) }),
-    start: async (root: string, form: string, chosen: readonly string[], source?: string) => {
+    choose: async (
+      root: string,
+      form: string,
+      chosen: readonly string[],
+      at: number,
+      selection?: Ship["selection"],
+    ) => {
       const ship = await pending(root, form);
-      if (!source) return save(root, { ...ship, started: true, chosen });
-      const { steps } = parse(source);
-      const limited = histories(steps, true);
-      const unlimited = histories(steps, false);
-      const items = ship.items.map((item) => {
-        if (!chosen.includes(item.id)) return item;
-        const before = (item.kind === "push" ? unlimited : limited).get(item.step);
-        if (!before) throw new Error(`Step ${item.step} no longer holds its Go item.`);
-        return { ...item, before };
-      });
-      return save(root, { ...ship, started: true, chosen, items });
+      const dated = !ship.pick && chosen.length && status(file, root).generation;
+      await save(root, { ...ship, chosen, ...(selection && { selection }), ...(dated && { pick: { at } }) });
+    },
+    start: async (root: string, form: string, chosen: readonly string[], source?: string | Words) => {
+      const ship = await pending(root, form);
+      let { items, pick } = ship;
+      if (typeof source === "string") {
+        const { steps } = parse(source);
+        const limited = histories(steps, true);
+        const unlimited = histories(steps, false);
+        items = items.map((item) => {
+          if (!chosen.includes(item.id)) return item;
+          const before = (item.kind === "push" ? unlimited : limited).get(item.step);
+          if (!before) throw new Error(`Step ${item.step} no longer holds its Go item.`);
+          return { ...item, before };
+        });
+      } else if (source && chosen.length && status(file, root).generation) {
+        pick = { at: source.at, message: source.id };
+      }
+      await save(root, { ...ship, started: true, chosen, items, ...(pick && { pick }) });
+      return pick;
     },
     rewind: async (root: string, form: string) => {
       const ship = await read(root);
@@ -203,13 +226,13 @@ export function vault({ storage }: Pick<Plugin.Context, "storage">, promise: typ
       await save(root, (await live(root, flow)) ?? { ...ship, items: [] });
     },
     goes: async (root: string, flow: Flow | undefined) =>
-      (await live(root, flow))?.items.map(({ step, at, spent }) => ({ step, at, spent: !!spent })) ?? [],
+      (await available(root, flow))?.items.map(({ step, at, spent }) => ({ step, at, spent: !!spent })) ?? [],
     go: async (root: string, flow: Flow) =>
-      (await live(root, flow))?.items.flatMap(({ step, kind, target, spent }) =>
+      (await available(root, flow))?.items.flatMap(({ step, kind, target, spent }) =>
         spent ? [] : [`step ${step} ${kind} ${target}`],
       ) ?? [],
     match: async (root: string, flow: Flow | undefined, wanted: readonly Item[]) => {
-      const ship = await live(root, flow);
+      const ship = await available(root, flow);
       const used = new Set<string>();
       const found = wanted.flatMap((want) => {
         const item = ship?.items.find((item) => !item.spent && !used.has(item.id) && usable(flow!, item, want));

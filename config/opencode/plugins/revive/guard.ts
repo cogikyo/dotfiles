@@ -119,13 +119,14 @@ export function inspect(
 const stored = "SELECT metadata FROM session_v2 WHERE id = ?";
 
 export async function free(ctx: Plugin.Context, file: string, sessionID: string) {
-  const [pending, permissions, { flow }, goal] = await Promise.all([
+  const [pending, permissions, { flow, snoozing }, goal] = await Promise.all([
     ctx.session.form.list({ sessionID }),
     ctx.permission.list({ sessionID }),
     ctx.rpc(workflow).state({ sessionID }),
     ctx.rpc(Goal.Definition).get({ sessionID }),
   ]);
   if (pending.length || permissions.length || goal?.status === "paused" || goal?.status === "active") return false;
+  if (snoozing) return false;
   const row = opened(file, (db) => db.query<{ metadata: string | null }, [string]>(stored).get(sessionID));
   if (frozen(file, { id: sessionID, metadata: row?.metadata ? JSON.parse(row.metadata) : undefined })) return false;
   if (!flow) return true;

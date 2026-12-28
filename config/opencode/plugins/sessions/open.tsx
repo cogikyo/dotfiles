@@ -40,7 +40,7 @@ import { tag, title } from "./tags.ts";
 const WEEK = 7 * 1440 * 60_000;
 const PAGE = 50;
 const review = { tag: { text: glyphs("review").role!, color: roles.review! }, notice: "Workflow review interrupted" };
-const groups = ["Waiting", "Running", "Idle", "Parked", "Stale"] as const;
+const groups = ["Waiting", "Running", "Idle", "Parked", "Stale", "Snoozing"] as const;
 type Group = (typeof groups)[number];
 
 let last: Desks | undefined;
@@ -317,7 +317,8 @@ export async function open(picker: Picker, kind: Kind) {
       const note: Footer = here ? local(context, session, age) : place(context, session, count(session.id), age);
       const found = decisions(session);
       const { first, label, badge, details } = summary(found, filter(), opened().has(session.id));
-      const caption = [label, badge, more.notice].filter(Boolean).join(" ");
+      const project = picker.projects(session.id);
+      const caption = [label, badge, more.notice, project?.caption].filter(Boolean).join(" ");
       const compact = more.detail || caption;
       const { prefix = [] } = note;
       return {
@@ -334,6 +335,7 @@ export async function open(picker: Picker, kind: Kind) {
           tag: more.tag,
           searchText: [
             category,
+            project?.detail,
             more.notice,
             more.detail?.search,
             ...(compact ? [...prefix, note.footer] : []),
@@ -368,10 +370,19 @@ export async function open(picker: Picker, kind: Kind) {
       const by = rank();
       const reviewing = new Set<string>();
       const sort = (session: Session): Group => {
-        if (needs(session.id) || halted(session)) return "Waiting";
+        const project = picker.projects(session.id);
+        if (needs(session.id) || halted(session) || project?.root.recovery || project?.group?.phase === "proposed")
+          return "Waiting";
         if (running(context, session.id)) return "Running";
         const wake = parked(session.metadata)?.wake;
         if (wake) return kind === "open" && wake.kind === "qa" && wake.on === "desk" ? "Waiting" : "Parked";
+        if (project?.group?.phase === "active") {
+          if (interrupted(session.id)) {
+            reviewing.add(session.id);
+            return "Waiting";
+          }
+          return project.root.out ? "Idle" : "Snoozing";
+        }
         if (now - session.time.updated >= WEEK) return "Stale";
         if (!interrupted(session.id)) return "Idle";
         reviewing.add(session.id);

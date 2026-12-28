@@ -13,6 +13,7 @@ import { api as question } from "../question/rpc.ts";
 import { frozen } from "../sessions/hold.ts";
 import { parked } from "../sessions/park.ts";
 import { active, standsBy } from "../sessions/roles.ts";
+import { notice as snoozeNotice } from "../sessions/snooze/recovery.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { Ends, recovery } from "./checkpoint.ts";
 import { checkCompact, checkStandby, shouldConclude, type ConcludeMode } from "./guard.ts";
@@ -627,10 +628,12 @@ export default Plugin.define({
       const messages = await state.guard("running compaction", ctx.session.context({ sessionID }));
       const running = messages?.findLast((message) => message.type === "compaction" && message.status === "running");
       const isStandby = running?.id.startsWith(STANDBY_ID);
+      const isSnooze = running?.id.startsWith("msg_snooze_checkpoint_");
       if (
         running?.type === "compaction" &&
         running.reason === "manual" &&
         !isStandby &&
+        !isSnooze &&
         !park &&
         !running.id.startsWith("msg_park_")
       )
@@ -644,7 +647,18 @@ export default Plugin.define({
           fail("checkpoint", error);
           return `${recovery(sessionID, park, isStandby)}\n\nThe checkpoint could not be built: ${explain(error)}`;
         });
-      event.result = { summary, metadata: { keepID: null } };
+      const project =
+        isSnooze &&
+        (await state.guard(
+          "project hold",
+          Promise.resolve().then(() => snoozeNotice(state.file, sessionID)),
+        ));
+      event.result = {
+        summary: isSnooze
+          ? `Project checkpoint for ${sessionID}. Not a wake. Recheck current holds before recovery.\n${project || ""}\n${summary.slice(summary.indexOf("\n") + 1)}`
+          : summary,
+        metadata: { keepID: null },
+      };
     });
 
     await ctx.tool.hook("execute.after", async (event) => {
