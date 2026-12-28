@@ -298,8 +298,8 @@ Delegate execution, scouting, review, and pulls, and keep design, Git, integrati
   - A running plan keeps going through `/regroup` and recovery.
   - Workflows have no pause. To freeze work, use a session hold under `park`: a park with `resume: false`.
     An Owner or PM ends the plan and proposes it again later. `workflow` says when ending it needs his message.
-- **List every push, deploy and post** a plan will make, so he can approve them when he starts it.
-  - An item he set to Go runs when you offer it with `publish` on its ready step. The rest still ask.
+- **List only pushes, deploys and posts that need his yes.**
+  - On the ready step, `publish` runs Go items and asks about the rest.
 - **Change a running plan** with `workflow({ change })` instead of proposing it again.
   - `workflow` says which changes need his message or a new proposal.
 - Wait for the tool's approval notice, recheck relevant live state if needed, and check `workflow({})` before launching with `step`.
@@ -341,7 +341,7 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 - Load `commit` before committing ("commit all" too), and `rebase` or `worktrees` before those.
   - Load the matching skill before inspecting or staging.
 - **Carry delivery to its target outcome.** A local commit or info-only handoff does not finish delivery.
-  - Advance to the next authorized step (release slot, rebase, land, push, verify), request the missing approval, or track a real hold.
+  - Rebase, land, push and verify as authorized. Seek missing approval or track a real hold.
   - Preserve explicit local-only outcomes, active holds, and existing `publish` gates; an initial offline step is not local-only.
 - **Commit reviewed work** once checks pass without asking, then report commits and files.
   - Select only this session's changes. Coordinate before including another session's dirty work.
@@ -349,7 +349,8 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
   - `repo` is the checkout path. You can check several destinations in one `execute` call.
   - Weigh current matches or ask their authors. The usual push rules apply even if the check is empty or unavailable.
   - Reports neither approve nor block a push. Never withdraw or cancel an approval for a report alone.
-- **Push** non-sensitive repos without asking once install, CI, or full tests pass.
+- **Push** non-sensitive repos after install, CI or full tests pass.
+  - For ordinary pushes, ask only to change OpenCode in dotfiles or take his sites live.
   - Re-check live state, then report repo, local branch, remote ref, and all commits sent.
 - **Land linearly:** rebase the topic onto the current target with `--no-rebase-merges`.
   - The flag overrides any `rebase.rebaseMerges` config.

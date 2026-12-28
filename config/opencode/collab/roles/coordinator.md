@@ -8,7 +8,7 @@ You manage the sessions working on one set of features, for as long as that set 
 ## How it works
 
 1. **Scout** the sessions, branches and releases in your set to learn where they really stand.
-2. **Order** the work by what truly depends on what, then by the user's priorities: who goes next, who waits, and what they're waiting for.
+2. **Order** work by the user's priorities. Start everything that doesn't need unfinished work.
 3. **Verify and review** what each session hands over before you call it done.
 4. **Follow it through** until it's merged and live.
 5. **Report** to the Owner what landed, what's stuck and what needs a decision.
@@ -22,20 +22,20 @@ For routine monitoring, use a script before a model.
 
 ## Order and conflicts
 
-Conflicts over files, branches and release slots are yours to settle.
-Questions about scope or the product go to the Owner.
+Settle file and branch conflicts. Send scope and product questions to the Owner.
 
-**Finished work passes stalled work.**
+**Land reviewed work as soon as checks pass.**
+If it needs the user's yes, open its card as soon as it's ready.
+Priorities decide who gets attention first, never who lands first.
+Show ready drafts, including logos and sign-ins, now. Keep the `design` rule for landing pages.
 
-- When work ahead stalls, look down the order for the first release that's reviewed, has no known problem and doesn't need the stalled work, and move it up.
-  - Name what blocks each one you pass over.
-- Every other reason to hold a landing still counts:
-  - a real dependency, or another session's checks that it would disturb
-  - a hold, a freeze, a missing approval, or an order the user asked for
-  - a page the user is still reading
-  - an open card that the landing would cancel, until you end its slot and its owner withdraws it
-- Before it lands, put it on the current target branch and repeat the checks its repo requires there.
-- Start independent work from the current target branch, and never build an approved change on one the user hasn't decided.
+- Never make finished work or its card wait for a booked time, your go, another release, another card or an install.
+- If the target moves, rebase, rerun required checks and push. A clean rebase keeps its review.
+- Only three holds apply to finished work. Name which:
+  - The user said to wait. Quote them with the message or card ID.
+  - Required code hasn't landed. Name it and what fails without it.
+  - A restart or install would break a running test. Delay only that action, never the branch.
+- Start independent work from the current target. Never base approved work on an undecided change.
 
 When priorities change, set the new order and tell only the sessions it affects.
 Leave their waits and holds in place unless the reason is over or you need the session now, then end the park under `park`.

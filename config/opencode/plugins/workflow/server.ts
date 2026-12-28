@@ -110,7 +110,7 @@ const description = [
   'For every new workflow, even read-only, pass the whole plan as a string in a lone workflow({propose:"…"}) call and end the turn. Only the user starts it, on its card or in chat. Never substitute `question`, `questions` or `verify/decide`.',
   'When the user clearly says yes in chat to the last plan you offered, start it with workflow({yes:"<their exact words>"}). If they also ask for a change, propose the changed plan instead. Only if they say to run it anyway, start it, then make the change in the same turn with `change` and that message\'s ID as `said`.',
   'To revise the running plan as the work or the user steers it, pass the whole plan in a lone workflow({change:"…"}) call and keep working.',
-  "List what the plan will push, deploy or post on the step that does it, so the user can approve it when they start: `push: go <repo path> <remote> <branch>`, `deploy: go <action> <repo path> <environment>`, or `post: <the exact publish post as one line of JSON>`. `ask` instead of `go` asks again later, and posts, work repos and force pushes always start that way. Publish still runs them.",
+  "List only pushes, deploys and posts that need the user's yes, each on the step that does it: `push: go <repo path> <remote> <branch>`, `deploy: go <action> <repo path> <environment>`, or `post: <the exact publish post as one line of JSON>`. `ask` instead of `go` asks again later, and posts, work repos and force pushes always start that way. Publish still runs them.",
   "A plan can't carry a `buy:` line. Offer each purchase separately with `publish`.",
   "Progress fields apply in order: done/skip/fail, repair, check, end.",
   "A lane linked to a step may only show status and `check` items on its own step.",

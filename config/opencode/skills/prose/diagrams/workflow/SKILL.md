@@ -60,7 +60,7 @@ After the approval notice, recheck relevant live state if needed and check `work
   - Give a step an `if:` when you may need to skip it.
   - Use `repair: 1 max 2` on a gate for bounded repair, or `repair: 1 2 max 2` for parallel lanes that each resume only when they have findings.
   - Repair targets must be **upstream** of their gate.
-- **Ships:** under the step that makes it, give each push, deploy and post its own line, at most eight in a plan.
+- **Ships:** list only pushes, deploys and posts needing his yes, one per line under their step (eight per plan max).
   - `push: [go|ask] <repo path> <remote> <branch>[ force]`
   - `deploy: [go|ask] <action> <repo path> <environment>`, or `~/dotfiles master (OpenCode plugins)` as the whole target.
   - `post: <one line of JSON>` with the fields a `publish` post takes, or a few plain words when the text isn't written yet.
@@ -125,7 +125,7 @@ Assign covered checks, locks, sequencing, routine delivery or deployment, and ve
 Put a `verify/decide` step before an approval boundary nothing covers yet, or a `you` step in Focus.
 Keep each distinct approval separate through its dedicated gate under **Asking** in `COLLAB.md`, using `questions` only when none applies.
 Honor prohibitions, deferrals, and holds by omitting the barred action or stopping before it instead of creating a `you` step or re-ask.
-State plainly in the proposal what runs and what still needs Cullyn, with a ship line for each push, deploy and post.
+Say what runs on its own. Giving it a ship line turns it into a card.
 
 At each phase boundary, including after a commit and before ending the workflow, check for ready `you` steps and other open decisions.
 Follow **Asking** in `COLLAB.md` for each outstanding decision, including confirmation that Cullyn reviewed finished work.
