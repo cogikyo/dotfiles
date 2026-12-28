@@ -1,5 +1,5 @@
 ---
-description: Write a detailed page explaining what this session is doing, and hold new work until it's read.
+description: Explain this session on a page. Pause only if you're lost or need to choose a direction.
 ---
 
 Load the `explain` skill and follow it.
