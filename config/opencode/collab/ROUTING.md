@@ -393,8 +393,7 @@ One seat is the default: it can cover several concerns with one read and one rep
   - Keep material dissent, and pass the seats to the decider as picks on a critical call.
 - **Free and OpenCode Go models:** add one beside the usual seat on scouts and reviews, for a different view.
   - **Scouts:** `opencode/deepseek-v4.1-flash-free#high`, or `opencode-go/deepseek-v4.1-flash#high` from our Go plan when it's limited.
-  - **Second opinions on reviews:** `opencode-go/subq-savant-1.5#high`, which uses our Go plan.
-    - Skip it until it works: on Dec 23 OpenCode listed it but refused every request.
+  - **Reviews or an alternative to DeepSeek for scouts:** `opencode-go/subq-savant-1.5#high`, which uses our Go plan.
     - OpenCode keeps requests for 30 days and says it doesn't train on them.
   - Use them only for non-sensitive work in non-sensitive repos, never for builds or verification.
   - Ask for a short report, since every extra one fills the main session.
