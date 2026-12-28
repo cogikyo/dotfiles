@@ -124,12 +124,15 @@ Leave it in place if the creator is held, the work is still in use or the instru
 After the creator closes, only its named recipient can register merged work.
 
 **To hand off an older checkout**, the creator's root sends `info` mail to the receiving root after the last change.
-Use the exact subject `Checkout release` and one of these whole lines, with the absolute checkout path, full tip commit ID and local branch name:
+Send notes or a `Look into:` line in an earlier assistant message.
+If a condition still applies, wait to release the checkout.
+Use the exact subject `Checkout release` and one of these lines as the **entire body**, with the absolute checkout path, full tip commit ID and local branch name:
 
 - `I release PATH at FULLTIP, keep branch BRANCH.`
 - `I release PATH at FULLTIP and branch BRANCH.`
 
 Only the recipient can then register the copy.
+To withdraw or discuss a release, mail that recipient under another subject.
 Check the creator's other mail in the same assistant message and all later mail before registering or removing.
 Any other mail to the recipient blocks the release unless it is another exact release for a different checkout and unrelated branch.
 Mail to someone else blocks the release if its subject or body names the checkout folder or branch, even inside a path.

@@ -1,3 +1,4 @@
+import { Schema } from "effect";
 import { lstatSync } from "node:fs";
 import { type Launch, literalLaunches, literalPath, options } from "../guard/shell.ts";
 import { read } from "../mail/mail.ts";
@@ -111,6 +112,33 @@ function created(call: Call, target: Target, start: string, base: string) {
 
 type Letter = { message: string; ran: number; completed: number; metadata: string };
 
+const Draft = Schema.Struct({ kind: Schema.String, subject: Schema.String, body: Schema.String });
+const releaseSubject = "Checkout release";
+const releasePattern =
+  /^I release ((?:\/[\w.-]+)+\/\.worktrees\/([\w-][\w.-]*)) at ([a-f0-9]{40})(, keep| and) branch ([a-zA-Z0-9][\w./-]*)\.$/u;
+
+function releaseLine(mail: typeof Draft.Type) {
+  if (mail.kind !== "info" || mail.subject !== releaseSubject) return;
+  const match = releasePattern.exec(mail.body);
+  if (!match) return;
+  const [, checkout, folder, tip, scope, branch] = match;
+  return { checkout, folder, tip, branch, both: scope === " and" };
+}
+
+export function releaseError(input: unknown) {
+  if (!Schema.is(Draft)(input) || input.subject.trim() !== releaseSubject || releaseLine(input)) return;
+  return [
+    "Nothing sent. To withdraw or discuss a release, mail the recipient under another subject.",
+    "Checkout release requires unconditional info mail. Use one line as the entire body, without extra whitespace:",
+    "I release PATH at FULLTIP, keep branch BRANCH.",
+    "I release PATH at FULLTIP and branch BRANCH.",
+    "Use the absolute checkout path, full 40-character commit ID and local branch name.",
+    "Send notes or Look into: in an earlier assistant message.",
+    "In the same assistant message or later, other mail to this recipient cancels the release unless it releases an unrelated checkout and branch.",
+    "Mail to anyone else naming the folder or branch also cancels it.",
+  ].join("\n");
+}
+
 function outbound(file: string, creator: string, since: string | number) {
   const bound =
     typeof since === "string"
@@ -130,7 +158,7 @@ function outbound(file: string, creator: string, since: string | number) {
   ).map((row) => {
     const mail = read(JSON.parse(row.metadata));
     check(mail && mail.from === creator, "Cannot verify creator mail.");
-    return Object.assign(row, { mail });
+    return Object.assign(row, { mail, release: releaseLine(mail) });
   });
 }
 
@@ -142,41 +170,38 @@ function handed(
 ) {
   const { checkout, branch } = target;
   const letters = outbound(file, creator, handoff ?? since);
-  const subject = "Checkout release";
   if (!handoff) {
     check(
-      !letters.some(({ mail }) => mail.subject === subject && mail.body.startsWith(`I release ${checkout} at `)),
+      !letters.some(({ mail }) => mail.subject === releaseSubject && mail.body.startsWith(`I release ${checkout} at `)),
       "The creator already handed off this checkout.",
     );
     return;
   }
-  const start = `I release ${checkout} at ${tip}`;
-  const both = `${start} and branch ${branch}.`;
-  const folder = `${start}, keep branch ${branch}.`;
   const grant = letters.find(
-    ({ message, mail }) =>
+    ({ message, mail, release }) =>
       message === handoff &&
       mail.to === owner &&
-      mail.kind === "info" &&
-      mail.subject === subject &&
-      (mail.body === both || mail.body === folder),
+      release?.tip === tip &&
+      release.checkout === checkout &&
+      release.branch === branch,
   );
   check(
-    grant && Number.isSafeInteger(grant.ran) && grant.mail.sent >= grant.ran && grant.mail.sent <= grant.completed,
+    grant?.release &&
+      Number.isSafeInteger(grant.ran) &&
+      grant.mail.sent >= grant.ran &&
+      grant.mail.sent <= grant.completed,
     "Need the creator’s exact Checkout release to this root.",
   );
   const { mail } = grant;
   const basename = checkout!.split("/").pop()!;
   const names = new RegExp(`(?<![\\w.-])(?:${RegExp.escape(basename)}|${RegExp.escape(branch)})(?![\\w-]|\\.\\w)`, "u");
-  const release =
-    /^I release (?:\/[\w.-]+)+\/\.worktrees\/([\w-][\w.-]*) at [a-f0-9]{40}(?:, keep| and) branch ([a-zA-Z0-9][\w./-]*)\.$/u;
   check(
     letters.every((row) => {
       if (row === grant) return true;
       const next = row.mail;
       if (next.to !== owner) return !names.test(next.subject) && !names.test(next.body);
-      const other = next.kind === "info" && next.subject === subject && release.exec(next.body);
-      return !!other && !names.test(other[1]) && !names.test(other[2]);
+      const other = row.release;
+      return !!other && !names.test(other.folder) && !names.test(other.branch);
     }),
     "Other creator mail supersedes this handoff.",
   );
@@ -185,7 +210,7 @@ function handed(
     id: mail.id,
     line: mail.body,
     at: mail.sent,
-    both: mail.body === both,
+    both: grant.release.both,
     call: digest(grant.metadata),
   };
 }

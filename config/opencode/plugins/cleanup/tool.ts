@@ -9,7 +9,7 @@ import { frozen } from "../sessions/hold.ts";
 import { active, maintainer } from "../sessions/roles.ts";
 import { key, vault } from "./archive.ts";
 import { check, exists, git, identity, oid, ref, repository, type Target } from "./git.ts";
-import { register, releaseRegistered } from "./legacy.ts";
+import { register, releaseError, releaseRegistered } from "./legacy.ts";
 import {
   available,
   closed,
@@ -362,6 +362,12 @@ function work(job: Job, signal: AbortSignal, selected: Call["selected"]) {
     void worker.terminate();
   });
 }
+
+export const guardReleases = (ctx: Plugin.Context) =>
+  ctx.tool.hook("execute.before", (event) => {
+    const message = event.tool === "mail" && releaseError(event.input);
+    return message ? new Tool.Error({ message }) : Effect.void;
+  });
 
 export function tool(
   ctx: Plugin.Context,
