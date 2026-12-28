@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -215,7 +214,7 @@ func (b *BG) resolveDisplay() (string, error) {
 		return display, nil
 	}
 
-	data, err := exec.Command("hyprctl", "-j", "monitors").Output()
+	data, err := coverRun("hyprctl", "-j", "monitors")
 	if err != nil {
 		return "", fmt.Errorf("query hyprland monitors: %w", err)
 	}
@@ -244,17 +243,17 @@ func (b *BG) resolveDisplay() (string, error) {
 
 // killAll escalates to SIGKILL because a wedged mpvpaper ignores SIGTERM.
 func (b *BG) killAll() {
-	exec.Command("pkill", "-x", "mpvpaper").Run()
+	coverRun("pkill", "-x", "mpvpaper")
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		if exec.Command("pgrep", "-x", "-r", "R,S,D,T", "mpvpaper").Run() != nil {
+		if _, err := coverRun("pgrep", "-x", "-r", "R,S,D,T", "mpvpaper"); err != nil {
 			// settle so a following spawn does not race socket teardown
 			time.Sleep(100 * time.Millisecond)
 			return
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	exec.Command("pkill", "-KILL", "-x", "mpvpaper").Run()
+	coverRun("pkill", "-KILL", "-x", "mpvpaper")
 	time.Sleep(100 * time.Millisecond)
 }
 

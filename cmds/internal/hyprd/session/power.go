@@ -87,7 +87,8 @@ func SyncGLava(s *state.State, locked bool) {
 	defer glavaMu.Unlock()
 	for _, rc := range glavaRCs {
 		match := "^glava -e " + regexp.QuoteMeta(rc) + "( |$)"
-		running := exec.Command("pgrep", "-f", match).Run() == nil
+		_, err := coverRun("pgrep", "-f", match)
+		running := err == nil
 		switch {
 		case want && !running && !locked:
 			cmd := exec.Command("glava", "-e", rc)
@@ -99,13 +100,13 @@ func SyncGLava(s *state.State, locked bool) {
 				fmt.Fprintf(os.Stderr, "hyprd glava: start %q: %v\n", strings.Join(cmd.Args, " "), err)
 			}
 		case !want && running:
-			exec.Command("pkill", "-f", match).Run()
+			coverRun("pkill", "-f", match)
 		}
 	}
 }
 
 func hasGLavaFeed() bool {
-	out, err := exec.Command("pactl", "list", "short", "sources").Output()
+	out, err := coverRun("pactl", "list", "short", "sources")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "hyprd glava: sources: %v\n", err)
 		return false

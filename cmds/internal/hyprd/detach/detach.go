@@ -15,7 +15,9 @@ func Start(cmd *exec.Cmd) error {
 	if cmd.Err != nil {
 		return cmd.Err
 	}
-	setsid := exec.Command("setsid", append([]string{"-f"}, cmd.Args...)...)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	setsid := exec.CommandContext(ctx, "setsid", append([]string{"-f"}, cmd.Args...)...)
 	setsid.Env, setsid.Dir, setsid.Stderr = cmd.Env, cmd.Dir, os.Stderr
 	return setsid.Run()
 }

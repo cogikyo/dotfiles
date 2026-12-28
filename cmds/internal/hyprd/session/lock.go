@@ -696,7 +696,13 @@ func (l *Lock) setBlackout(on bool) {
 func coverRun(name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), coverTimeout)
 	defer cancel()
-	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = 100 * time.Millisecond
+	out, err := cmd.Output()
+	if exit, ok := err.(*exec.ExitError); ok {
+		out = append(out, exit.Stderr...)
+	}
+	return out, err
 }
 
 func closeEwwWidgets() {
@@ -742,7 +748,7 @@ func restoreEwwWidgets(reload bool) {
 	}
 
 	if !waitEwwdReady(0) {
-		if err := exec.Command("systemctl", "--user", "--no-block", "start", "ewwd.service").Run(); err != nil {
+		if _, err := coverRun("systemctl", "--user", "--no-block", "start", "ewwd.service"); err != nil {
 			fmt.Fprintf(os.Stderr, "hyprd lock: start ewwd.service: %v\n", err)
 		}
 		if !waitEwwdReady(time.Second) {
@@ -756,7 +762,7 @@ func restoreEwwWidgets(reload bool) {
 func waitEwwdReady(timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for {
-		if exec.Command("ewwd", "status").Run() == nil {
+		if _, err := coverRun("ewwd", "status"); err == nil {
 			return true
 		}
 		if !time.Now().Before(deadline) {
