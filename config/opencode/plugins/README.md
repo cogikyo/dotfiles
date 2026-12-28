@@ -599,6 +599,25 @@ Set local Git `cleanup.protect` to a branch name or `*` to exclude it.
 Missing proof, an unrecognized repository layout or a competing writer can stop removal.
 Leave the copy in place and report the reason.
 
+**Older checkouts** need a separate `register` call before `inspect` and `release`.
+Registration records one clean checkout without moving it or deleting a branch.
+Only the creator's root or the root that received its release can register.
+The tool checks that `git worktree add -b` itself succeeded, even when other commands ran in the same shell.
+It compares the call to the branch and HEAD reflogs and the birth times of the checkout, its `.git` file, Git's worktree directory and its `gitdir` file.
+It refuses a switched HEAD or incomplete history.
+An old path, a visit or a closed session proves no ownership.
+
+Use the [worktree instructions](../skills/git/worktrees/SKILL.md#register-an-older-checkout) to choose the scope.
+For a handoff, the creator sends `info` mail with subject `Checkout release` after the last change.
+Use the absolute path and full commit ID in exactly one line: `I release PATH at FULLTIP, keep branch BRANCH.` or `I release PATH at FULLTIP and branch BRANCH.`
+Only the recipient can register that copy.
+Other mail from the creator in the same assistant message or later can block the handoff.
+Any mail to the recipient blocks it except another exact release for a different checkout and unrelated branch.
+Mail to anyone else blocks it if the subject or body names the checkout folder or branch, including inside a path.
+The tool checks at registration and again before removal.
+The recipient accepts by registering. The receipt quotes the whole handoff line.
+Only merged work qualifies after the creator closes.
+
 **Recovery and review** use the private archive beside the host database.
 Run these commands from `config/opencode` with the same database as the server:
 
@@ -606,6 +625,7 @@ Run these commands from `config/opencode` with the same database as the server:
 bun plugins/cleanup/cli.ts daily
 bun plugins/cleanup/cli.ts review [REPO [BRANCH]]
 bun plugins/cleanup/cli.ts inspect REPO BRANCH CHECKOUT
+bun plugins/cleanup/cli.ts inspect REPO BRANCH FOLDER OWNER CREATION SCOPE [HANDOFF]
 bun plugins/cleanup/cli.ts reconcile ARCHIVE
 bun plugins/cleanup/cli.ts restore ARCHIVE DEST
 ```
@@ -617,6 +637,13 @@ These are **unverified candidates**. Age and pressure never prove a duplicate.
 Unique archives stay separate. No command prunes completed archives.
 Use `review` to find an archive ID by absolute repository path and branch.
 For a branch without a checkout, pass `-` for `CHECKOUT` in `inspect`.
+
+The longer `inspect` checks whether an older copy qualifies **without registering or removing it**.
+Use the folder name under `REPO/.worktrees`, the proposed owner's root session ID and the assistant message ID of the creation command.
+For `SCOPE`, choose `checkout` to keep the branch, or `both` to check a merged branch too.
+For a handoff, append the assistant message ID of the creator's outgoing mail, not the delivered letter ID.
+Check `eligible`, `keep` and the returned proof against the intended release.
+A failed check leaves the copy in place.
 
 **Restore** takes a new absolute `DEST` outside existing repositories.
 It creates a detached checkout with the saved history, index and disk files, including untracked files.
@@ -633,12 +660,6 @@ While Git holds the refs, the tool moves the entire original checkout and regist
 For an interruption, use the archive ID from `daily` with `reconcile`.
 It can finish a receipt or put the original back at vacant paths. It never removes the branch.
 If a path is occupied, leave both copies alone and restore to a fresh directory for comparison.
-
-**Rollout pilot only:** append `OWNER MESSAGE` to `inspect` for an unrecorded, clean merged checkout.
-Use the releasing root and the assistant message containing its outgoing mail naming the checkout, branch and tip.
-Check the whole release in the returned `context`.
-Use the exact `text` and `context` on an approval card with **Archive and remove** and **Keep**.
-Only after the user chooses **Archive and remove**, run `bun plugins/cleanup/cli.ts pilot REPO BRANCH CHECKOUT OWNER MESSAGE QUESTION` with that card's ID.
 
 ## Publish
 
@@ -1678,7 +1699,7 @@ It does not inspect saved scripts or resolve runtime-built paths.
 
 Every agent runs the same unified shell `inspect()` checks in `guard/policy.ts`.
 In covered personal repos, use [Local cleanup](#local-cleanup) instead of deleting a branch or removing a worktree through Git or the native tool.
-Compound worktree creation commands still run, but they supply no ownership proof.
+For older copies, [registration](#local-cleanup) needs proof that the creation command itself succeeded, not just that its shell exited successfully.
 `rm`, `find -delete`, and `find -exec rm` require paths inside `/tmp/opencode/`, written literally or through variables assigned earlier in the command, absolute or relative to a known `workdir` or `cd <dir> &&` target.
 `rm` is checked behind any command (`noglob`, `busybox`, and others) except subcommand-style `rm` under `docker`, `podman`, `nerdctl`, `kubectl`, `npm`, `pnpm`, `yarn`, `bun`, `cargo`, and `brew`; any `rm` inside a `find -exec` segment is handled by the `find` check (allowing `{}`).
 For `rm`, this includes quoted, unchanged variables from `mktemp -d` under `/tmp/opencode` earlier in the same command; templates must not contain whitespace.

@@ -114,5 +114,37 @@ In covered repos, use `cleanup` actions by copy `id`, not direct removal command
   Put `preview` on its own line in `done.summary`, unchanged, without a bullet or indent.
   Only `apply` in the confirmed Cleanup turn can remove it.
 
-Leave unrecorded or blocked copies in place. Report the result and verify the remaining branches, worktrees and status.
+Leave blocked copies in place. Report the result and verify the remaining branches, worktrees and status.
 For recovery, see [Local cleanup](../../../plugins/README.md#local-cleanup).
+
+### Register an older checkout
+
+Only register an unrecorded, clean checkout that your root created or the creator's root released to you.
+Leave it in place if the creator is held, the work is still in use or the instructions conflict.
+After the creator closes, only its named recipient can register merged work.
+
+**To hand off an older checkout**, the creator's root sends `info` mail to the receiving root after the last change.
+Use the exact subject `Checkout release` and one of these whole lines, with the absolute checkout path, full tip commit ID and local branch name:
+
+- `I release PATH at FULLTIP, keep branch BRANCH.`
+- `I release PATH at FULLTIP and branch BRANCH.`
+
+Only the recipient can then register the copy.
+Check the creator's other mail in the same assistant message and all later mail before registering or removing.
+Any other mail to the recipient blocks the release unless it is another exact release for a different checkout and unrelated branch.
+Mail to someone else blocks the release if its subject or body names the checkout folder or branch, even inside a path.
+
+1. Check eligibility with the [read-only CLI](../../../plugins/README.md#local-cleanup).
+2. Choose `what: "checkout"` to keep the branch permanently.
+   Choose `what: "both"` only for a merged branch the creator also gave up by name.
+3. Call `cleanup` with `action: "register"`, `what`, absolute `repo` and `checkout`, and the local `branch`.
+   Pass the assistant message ID of the successful `git worktree add -b` in `creation`.
+   For a handoff, pass the assistant message ID of the creator's outgoing mail in `handoff`.
+   Verify that the full line releases this checkout at its current tip after the last change.
+   Registration accepts the handoff and removes nothing.
+4. `inspect` by the returned `id`, then **`release` removes the registered copy immediately**.
+   Pass `id` and `snapshot`. For `both`, pass the exact `branch` again.
+   A clean checkout can go without a Cleanup tap even if its retained branch is unmerged.
+
+You can narrow the scope with `keep`, but cannot transfer or defer a registered copy.
+If proof fails or work changed, stop. Never use a draft decision to replace missing ownership proof.

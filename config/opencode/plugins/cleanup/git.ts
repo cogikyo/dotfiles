@@ -169,8 +169,8 @@ export async function repository(target: Target) {
 }
 
 function log(file: string) {
-  if (!exists(file)) return { changes: [], hash: digest([]), at: 0 };
-  stamp(file);
+  if (!exists(file)) return { changes: [], hash: digest([]), at: 0, id: undefined, first: undefined };
+  const id = stamp(file);
   const data = text(file);
   const lines = data ? data.trimEnd().split("\n") : [];
   const changes = lines.map((line) => {
@@ -178,10 +178,11 @@ function log(file: string) {
     check(match, "Unrecognized reflog entry.");
     return { from: match[1], to: match[2], at: Number(match[3]) * 1000, action: match[4] ?? "" };
   });
-  return { changes, hash: digest(changes), at: lstatSync(file).mtimeMs };
+  return { changes, hash: digest(changes), at: lstatSync(file).mtimeMs, id, first: lines[0] };
 }
 
 export const branchLog = ({ repo, branch }: Target) => log(`${repo}/.git/logs/${ref(branch)}`);
+export const headLog = (admin: string) => log(`${admin}/logs/HEAD`);
 
 function privateObjects(admin: string) {
   return ["AUTO_MERGE", "REBASE_HEAD", "ORIG_HEAD"].flatMap((name) => {
@@ -194,7 +195,7 @@ function privateObjects(admin: string) {
   });
 }
 
-export function seal(checkout: string, admin: string, history = log(`${admin}/logs/HEAD`).hash) {
+export function seal(checkout: string, admin: string, history = headLog(admin).hash) {
   const files = [".git", "HEAD", "gitdir", "commondir"].map((name) => {
     const file = path.join(name === ".git" ? checkout : admin, name);
     return [stamp(file), hash(readFileSync(file))];
@@ -251,7 +252,7 @@ function registration({ repo, branch, checkout }: Target, tip: string, admin?: s
         text(`${admin}/commondir`) === "../..\n",
       "Checkout registration changed.",
     );
-    const head = log(`${admin}/logs/HEAD`);
+    const head = headLog(admin);
     since = Math.max(since, head.at);
     check(text(`${admin}/HEAD`) === `ref: ${ref(branch)}\n`, "Checkout HEAD changed.");
     generation.push(...[checkout, pointer, admin, `${admin}/gitdir`].map(stamp));

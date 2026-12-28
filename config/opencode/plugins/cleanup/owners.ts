@@ -1,19 +1,18 @@
 import { Database } from "bun:sqlite";
-import { Schema } from "effect";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { closeSync, constants, lstatSync, openSync } from "node:fs";
+import { closeSync, constants, openSync } from "node:fs";
 import path from "node:path";
 import { located, within } from "../guard/paths.ts";
 import { opened } from "../mail/store.ts";
-import { Question } from "../question/ledger.ts";
 import { halted, halts, holds } from "../sessions/hold.ts";
 import { activity, content } from "../sessions/query.ts";
 import { tag } from "../sessions/tags.ts";
 import { prepare, privateDir, vault } from "./archive.ts";
-import { check, digest, exists, type identity, type Target } from "./git.ts";
+import { branchLog, check, digest, exists, type identity, type Target } from "./git.ts";
+import type { Legacy } from "./legacy.ts";
 import { edited, type Snapshot } from "./snapshot.ts";
-import type { Job } from "./tool.ts";
+import type { Input, Job } from "./tool.ts";
 
 export type Release = {
   snapshot: string;
@@ -39,6 +38,7 @@ export type Copy = {
   release?: Release;
   receipt?: string;
   retired?: number;
+  legacy?: Legacy;
   pilot?: true;
 };
 
@@ -49,6 +49,13 @@ export const version = ({ release: _, receipt: __, ...copy }: Copy, snap: Snapsh
 export const pending = (copy: Copy) => copy.transfers.find((entry) => !entry.accepted && !entry.cancelled);
 export const live = (item: Copy) => !item.receipt && !item.retired;
 export const marker = (id: string) => `cleanup: ${id}`;
+export const conflicts = (items: Copy[], { repo, branch, checkout }: Target) =>
+  items.filter(
+    (item) =>
+      live(item) &&
+      item.target.repo === repo &&
+      (item.target.branch === branch || (checkout !== undefined && item.target.checkout === checkout)),
+  );
 
 export function recorded(item: Copy, snap: Awaited<ReturnType<typeof identity>>) {
   const { checkout } = item.target;
@@ -56,7 +63,19 @@ export function recorded(item: Copy, snap: Awaited<ReturnType<typeof identity>>)
     item.generation === (checkout ? snap.generation : snap.branchID) && item.main === snap.main,
     "This is not the recorded creation.",
   );
-  if (item.pilot || (checkout && item.keep.includes("branch"))) return;
+  check(!item.pilot, "Old pilot records are for recovery only.");
+  if (item.legacy) {
+    const log = branchLog(item.target);
+    check(
+      log.first === item.legacy.line &&
+        log.id === item.legacy.log &&
+        log.hash === snap.history &&
+        snap.looseID === item.looseID,
+      "Original branch creation no longer matches.",
+    );
+    return;
+  }
+  if (checkout && item.keep.includes("branch")) return;
   if (snap.creation)
     check(snap.creation.action === marker(item.id) && snap.creation.to === item.base, "Branch was recreated.");
   else
@@ -77,6 +96,22 @@ export function copies(file: string) {
   if (!exists(dir) || !exists(`${dir}/owners.db`)) return [];
   privateDir(dir);
   return opened(`${dir}/owners.db`, records);
+}
+
+export function matches(items: Copy[], input: Input, owner: string) {
+  const item = items.find(({ id }) => id === input.id);
+  check(item && !item.pilot, "No creation record. Leave this copy for review.");
+  check(
+    !item.legacy || ["inspect", "keep", "release"].includes(input.action),
+    "Registered copies cannot be reassigned or deferred.",
+  );
+  check(item.legacy || input.branch === undefined, "Pass branch on release only for a registered checkout.");
+  const assigned =
+    input.action === "resolve" ? item.release?.to : input.action === "accept" ? pending(item)?.to : item.owner;
+  check(assigned === owner, "Not assigned to this root.");
+  check(!item.receipt, `Already archived: ${item.receipt}`);
+  check(!item.retired, "The original copy no longer exists.");
+  return item;
 }
 
 export type Save = (item: Copy) => void;
@@ -188,10 +223,8 @@ export function available(file: string, item: Copy, afterClose = false) {
   const current = roster(file);
   const { sessions, roots } = current;
   const root = roots.get(item.owner);
-  check(
-    root && !root.held && (item.pilot || closed(root) === afterClose),
-    "Owner missing, held or not in the required state.",
-  );
+  check(root && !root.held && closed(root) === afterClose, "Owner missing, held or not in the required state.");
+  if (item.legacy) checkCreator(roots.get(item.creator), item.legacy);
   check(!pending(item), "Wait for acceptance of the handoff.");
   const dir = item.target.checkout;
   for (const row of sessions) {
@@ -204,6 +237,17 @@ export function available(file: string, item: Copy, afterClose = false) {
   if (dir) exclusive(item, dir, current);
 }
 
+function checkCreator(creator: Session | undefined, proof: Legacy) {
+  check(creator && !creator.held, "Creator missing or held.");
+  check(!closed(creator) || (proof.handoff && proof.merged), "Closed creators must have released merged work.");
+}
+
+function transferred(item: Copy, root: string, at: number | null) {
+  if (item.legacy?.handoff && root === item.creator)
+    check(at && at <= item.legacy.handoff.at, "Creator use does not predate the handoff.");
+  return item.transfers.some((entry) => entry.by === root && entry.accepted && entry.accepted >= (at ?? 0));
+}
+
 function exclusive(item: Copy, dir: string, { sessions, roots, used }: ReturnType<typeof roster>) {
   const active = new Set(sessions.filter((row) => row.active).map((row) => row.id));
   for (const use of used) {
@@ -212,9 +256,8 @@ function exclusive(item: Copy, dir: string, { sessions, roots, used }: ReturnTyp
     const busy = use.session && active.has(use.session);
     check(!busy || use.status !== "running", "Another open or parked session has a call in this checkout.");
     if (use.root === item.owner && (!busy || use.session === item.owner)) continue;
+    if (transferred(item, use.root, use.at)) continue;
     if (!busy && closed(from)) continue;
-    if (item.transfers.some((entry) => entry.by === use.root && entry.accepted && entry.accepted >= (use.at ?? 0)))
-      continue;
     throw new Error("Another open or parked session used this checkout. Coordinate before cleanup.");
   }
 }
@@ -225,7 +268,6 @@ function identified(item: Copy, snap: Snapshot, body: string) {
   const here = checkout && new RegExp(`(?<![\\w./-])${RegExp.escape(checkout)}(?![\\w/-]|\\.\\w)`, "u").test(body);
   const ids = /\b[\da-f]{7,40}\b/gu;
   const tip = [...body.matchAll(ids)].some(([id]) => snap.tip.startsWith(id));
-  if (item.pilot) return here && names && tip;
   if (!here && !(names && tip)) return false;
   const line = checkout ? body.replaceAll(checkout, "") : body;
   return /\p{L}/u.test(line.replaceAll(branch, "").replaceAll(ids, ""));
@@ -235,23 +277,21 @@ export function evidence(
   file: string,
   item: Copy,
   snap: Snapshot,
-  { decision, reason, message }: { decision: string; reason?: string; message?: string },
+  { decision, reason, message }: { decision: string; reason: string; message: string },
 ) {
   const row = opened(file, (db) =>
     db
-      .query<{ at: number; body: string; settled: number }, [string, string, string | null]>(`
+      .query<{ at: number; body: string }, [string, string, string]>(`
       SELECT m.time_created AS at,
-        CASE WHEN m.type = 'user' AND ?3 IS NOT NULL THEN m.data ->> '$.text'
+        CASE WHEN m.type = 'user' THEN m.data ->> '$.text'
           ELSE (SELECT group_concat(CASE
-            WHEN p.value ->> '$.type' = 'text' AND ?3 IS NOT NULL THEN p.value ->> '$.text'
+            WHEN p.value ->> '$.type' = 'text' THEN p.value ->> '$.text'
             WHEN p.value ->> '$.type' = 'tool' AND p.value ->> '$.name' = 'mail'
               AND p.value ->> '$.state.status' = 'completed' AND p.value ->> '$.state.metadata.from' = ?1
-              THEN p.value ->> '$.state.metadata.body' END, char(10)) FROM json_each(${content("m")}) p) END AS body,
-        EXISTS (SELECT 1 FROM session_message i WHERE i.session_id=?1 AND i.seq>m.seq
-          AND i.type='idle' AND i.data ->> '$.outcome' = 'succeeded') AS settled
+              THEN p.value ->> '$.state.metadata.body' END, char(10)) FROM json_each(${content("m")}) p) END AS body
       FROM session_message m WHERE m.session_id=?1 AND m.id=?2 AND m.type IN ('assistant','user')
-        AND (?3 IS NULL OR m.seq < (SELECT seq FROM session_message WHERE session_id=?1 AND id=?3))`)
-      .get(item.owner, decision, message ?? null),
+        AND m.seq < (SELECT seq FROM session_message WHERE session_id=?1 AND id=?3)`)
+      .get(item.owner, decision, message),
   );
   check(row?.body, "Cite an earlier record in the owner's history.");
   const prior = item.release;
@@ -260,27 +300,20 @@ export function evidence(
     ? item.at
     : Math.max(item.at, snap.since, snap.copy && edited(snap.copy) ? snap.copy.latest : 0);
   check(row.at >= Math.floor(when), "The decision predates this version.");
-  if (reason) {
-    check(
-      reason === reason.trim() && row.body.split(/\r?\n/u).includes(reason),
-      "Quote the full earlier decision line exactly.",
-    );
-    check(
-      identified(item, snap, reason),
-      "Explain why and name this checkout or the branch and tip on the decision line.",
-    );
-    check(
-      !/(?<![\w./-])(?:keep|retain|preserve|hold|(?:not(?: to)?|never|don['’]t)\s+(?:remove|archive|discard|delete|drop|clean up))\b/iu.test(
-        reason,
-      ),
-      "The decision may require keeping this copy. Leave it for review.",
-    );
-  } else
-    check(
-      row.settled && identified(item, snap, row.body),
-      "Need the owner's earlier outgoing mail naming checkout, branch and tip.",
-    );
-  return row.body;
+  check(
+    reason === reason.trim() && row.body.split(/\r?\n/u).includes(reason),
+    "Quote the full earlier decision line exactly.",
+  );
+  check(
+    identified(item, snap, reason),
+    "Explain why and name this checkout or the branch and tip on the decision line.",
+  );
+  check(
+    !/(?<![\w./-])(?:keep|retain|preserve|hold|(?:not(?: to)?|never|don['’]t)\s+(?:remove|archive|discard|delete|drop|clean up))\b/iu.test(
+      reason,
+    ),
+    "The decision may require keeping this copy. Leave it for review.",
+  );
 }
 
 export function released(file: string, item: Copy, offer?: string) {
@@ -306,41 +339,6 @@ export function released(file: string, item: Copy, offer?: string) {
       ),
   );
   check(before, "Need the owner's exact release before the Finished offer.");
-}
-export function approval(file: string, id: string, text: string, context: string) {
-  const row = opened(file, (db) =>
-    db.query<{ value: string }, [string]>("SELECT value FROM kv WHERE key=?").get(`${plugin("question")}q/${id}`),
-  );
-  const card: unknown = row && JSON.parse(row.value);
-  check(
-    Schema.is(Question)(card) &&
-      card.id === id &&
-      card.approval &&
-      !card.multiple &&
-      card.text === text &&
-      card.context === context &&
-      card.state === "answered" &&
-      card.asker === card.root,
-    "Need the matching pilot approval.",
-  );
-  check(approved(card.settled), "Pilot not approved or approval expired.");
-}
-
-function approved(answer: Question["settled"]) {
-  return (
-    answer?.by === "user" &&
-    answer.via &&
-    answer.choices?.length === 1 &&
-    answer.choices[0] === "Archive and remove" &&
-    !answer.text &&
-    !answer.images?.length &&
-    answer.at <= Date.now() &&
-    Date.now() - answer.at < 24 * 3600_000
-  );
-}
-
-export function birth(dir: string) {
-  return lstatSync(dir).birthtimeMs;
 }
 
 export function running({ file, owner, message, busy, cancelled, input }: Job) {

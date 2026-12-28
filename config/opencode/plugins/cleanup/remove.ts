@@ -20,7 +20,7 @@ import {
   stamp,
   text,
 } from "./git.ts";
-import { available, type Copy, recorded, type Save, version } from "./owners.ts";
+import { available, type Copy, fingerprint, recorded, type Save, version } from "./owners.ts";
 import { edited, snapshot, type Snapshot, unchanged } from "./snapshot.ts";
 
 function processPaths(pid: string, locations: string[]) {
@@ -54,6 +54,19 @@ function unused(checkout: string, admin: string) {
   }
 }
 
+function original(item: Copy, snap: Snapshot) {
+  const proof = item.legacy!;
+  check(
+    item.target.checkout && snap.copy && !edited(snap.copy) && (snap.merged || item.keep.includes("branch")),
+    "Older checkouts must be clean. Keep an unmerged branch.",
+  );
+  check(proof.version === fingerprint(snap) && proof.merged === snap.merged, "Registered checkout or branch changed.");
+  if (proof.handoff) {
+    check(proof.handoff.both || item.keep.includes("branch"), "No release for this scope.");
+    check(proof.handoff.at >= Math.max(snap.since, snap.copy.latest), "Handoff predates the latest change.");
+  }
+}
+
 export function eligible(item: Copy, snap: Snapshot) {
   const { checkout } = item.target;
   recorded(item, snap);
@@ -62,12 +75,12 @@ export function eligible(item: Copy, snap: Snapshot) {
     "Already released or checkout explicitly retained.",
   );
   check(checkout || !item.keep.includes("branch"), "Branch explicitly retained.");
-  if (snap.tip === item.base && !edited(snap.copy))
+  if (item.legacy) original(item, snap);
+  else if (snap.tip === item.base && !edited(snap.copy))
     check(
       snap.merged &&
         (item.keep.includes("branch") ||
-          (!item.pilot &&
-            item.creator === item.owner &&
+          (item.creator === item.owner &&
             !item.transfers.some((entry) => entry.accepted) &&
             !snap.copy?.generated.length &&
             [...snap.logbook, ...snap.extra].every((id) => id === item.base))),

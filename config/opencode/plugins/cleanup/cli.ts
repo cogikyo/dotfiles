@@ -2,22 +2,10 @@ import { readdirSync, statfsSync } from "node:fs";
 import path from "node:path";
 import { located } from "../sessions/path.ts";
 import { key, privateDir, restore, saved, vault } from "./archive.ts";
-import { check, exists, ref, text as read, type Target } from "./git.ts";
-import {
-  approval,
-  available,
-  birth,
-  closed,
-  copies,
-  type Copy,
-  evidence,
-  live,
-  locked,
-  pending,
-  roster,
-  version,
-} from "./owners.ts";
-import { eligible, reconcile, remove } from "./remove.ts";
+import { check, exists, text as read, type Target } from "./git.ts";
+import { register } from "./legacy.ts";
+import { closed, copies, live, locked, pending, roster } from "./owners.ts";
+import { reconcile } from "./remove.ts";
 import { snapshot } from "./snapshot.ts";
 
 function archives(file: string) {
@@ -105,36 +93,21 @@ function daily(file: string) {
   };
 }
 
-async function inspect(file: string, target: Target, owner?: string, message?: string) {
-  const snap = await snapshot(target);
-  if (!owner || !message)
-    return { target, snap, blocked: "Need an owner and a prior release message for a legacy pilot." };
-  const { repo, branch, checkout } = target;
-  check(checkout && snap.merged && !snap.copy?.generated.length, "Pilot requires one clean merged linked checkout.");
-  check(snap.creation, "Pilot needs the original branch creation record.");
-  const at = Math.max(birth(`${repo}/.git/logs/${ref(branch)}`), birth(`${checkout}/.git`));
-  const item: Copy = {
-    id: snap.generation.slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/u, "$1-$2-$3-$4-$5"),
-    pilot: true,
-    target,
-    creator: owner,
-    owner,
-    at,
-    main: snap.main,
-    base: snap.creation.to,
-    generation: snap.generation,
-    keep: [],
-    transfers: [],
-  };
-  eligible(item, snap);
-  available(file, item, true);
-  const mail = evidence(file, item, snap, { decision: message });
-  const snapshotID = version(item, snap);
-  const text = `Archive and remove ${path.basename(repo)} checkout ${path.basename(checkout)} and local branch ${branch}? Both are clean and merged into ${snap.main}.`;
-  const context = `One pilot. Confirm that the owner released both copies. The private archive keeps the history and files.\n${mail}\nOwner: ${owner}. Message: ${message}. Snapshot: ${snapshotID}.`;
-  check(text.length <= 500 && context.length <= 1500, "Release evidence exceeds pilot card bounds.");
-  item.release = { snapshot: snapshotID, message, line: text };
-  return { item, snap, text, context };
+async function inspect(file: string, args: string[]) {
+  const [repo, branch, dir, owner, creation, what, handoff] = args;
+  const target = { repo, branch, checkout: dir === "-" ? undefined : dir };
+  if (args.length === 3) return { target, snap: await snapshot(target) };
+  check(path.basename(dir) === dir && dir !== "-", "Pass the folder name under REPO/.worktrees.");
+  target.checkout = `${repo}/.worktrees/${dir}`;
+  check(what === "checkout" || what === "both", "Choose checkout or both.");
+  const { item, tip } = await register(file, owner, copies(file), {
+    action: "register",
+    ...target,
+    creation,
+    what,
+    handoff,
+  });
+  return { eligible: true, target, tip, owner, creator: item.creator, keep: item.keep, proof: item.legacy };
 }
 
 async function resume(file: string, id: string) {
@@ -149,27 +122,6 @@ async function resume(file: string, id: string) {
   });
 }
 
-async function pilot(file: string, args: string[]) {
-  const [repo, branch, dir, owner, message, question] = args;
-  const target = { repo, branch, checkout: dir === "-" ? undefined : dir };
-  const same = (other: Copy) =>
-    live(other) &&
-    (!other.pilot || exists(`${vault(file)}/${other.id}`)) &&
-    other.target.repo === repo &&
-    (other.target.branch === branch || (target.checkout && other.target.checkout === target.checkout));
-  if (!question) {
-    check(!owner || !copies(file).some(same), "Tracked copy: use the owner's cleanup tool.");
-    return inspect(file, target, owner, message);
-  }
-  return locked(file, repo, async (items, save) => {
-    check(!items.some(same), "This is not an untracked legacy copy.");
-    const { item, snap, text, context } = await inspect(file, target, owner, message);
-    check(item && text && context, "Need a verified release.");
-    const turn = () => approval(file, question, text, context);
-    return remove({ file, item, snap, proof: async () => turn(), turn, afterClose: true, save });
-  });
-}
-
 async function run(file: string, command: string, args: string[]) {
   if (command === "daily" && !args.length) return daily(file);
   if (command === "review" && args.length <= 2) {
@@ -179,10 +131,9 @@ async function run(file: string, command: string, args: string[]) {
   }
   if (command === "restore" && args.length === 2) return restore(file, args[0], args[1]);
   if (command === "reconcile" && args.length === 1) return resume(file, args[0]);
-  if ((command === "inspect" && [3, 5].includes(args.length)) || (command === "pilot" && args.length === 6))
-    return pilot(file, args);
+  if (command === "inspect" && [3, 6, 7].includes(args.length)) return inspect(file, args);
   throw new Error(
-    "Use daily | review [REPO [BRANCH]] | inspect REPO BRANCH CHECKOUT|- [OWNER MESSAGE] | pilot REPO BRANCH CHECKOUT OWNER MESSAGE QUESTION | reconcile ARCHIVE | restore ARCHIVE DEST.",
+    "Use daily | review [REPO [BRANCH]] | inspect REPO BRANCH CHECKOUT|- | inspect REPO BRANCH FOLDER OWNER CREATION checkout|both [HANDOFF] | reconcile ARCHIVE | restore ARCHIVE DEST.",
   );
 }
 

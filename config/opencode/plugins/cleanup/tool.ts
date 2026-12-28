@@ -9,9 +9,11 @@ import { frozen } from "../sessions/hold.ts";
 import { active, maintainer } from "../sessions/roles.ts";
 import { key, vault } from "./archive.ts";
 import { check, exists, git, identity, oid, ref, repository, type Target } from "./git.ts";
+import { register, releaseRegistered } from "./legacy.ts";
 import {
   available,
   closed,
+  conflicts,
   type Copy,
   copies,
   evidence,
@@ -19,6 +21,7 @@ import {
   live,
   locked,
   marker,
+  matches,
   pending,
   recorded,
   released,
@@ -33,12 +36,13 @@ const shape = {
   list: [],
   create: ["repo", "branch", "base", "checkout"],
   attach: ["repo", "branch", "base", "checkout"],
+  register: ["repo", "branch", "checkout", "creation", "handoff", "what"],
   inspect: ["id"],
   keep: ["id", "what"],
   handoff: ["id", "to"],
   cancel: ["id"],
   accept: ["id"],
-  release: ["id", "snapshot", "decision", "reason", "to"],
+  release: ["id", "snapshot", "decision", "reason", "to", "branch"],
   resolve: ["id"],
   apply: ["id"],
 };
@@ -50,6 +54,8 @@ const Input = Schema.Struct({
   branch: optional,
   base: Schema.optionalKey(Schema.String.check(Schema.isPattern(oid))),
   checkout: optional,
+  creation: optional,
+  handoff: optional,
   id: Schema.optionalKey(Schema.String.check(Schema.isPattern(key))),
   what: Schema.optionalKey(Schema.Literals(["branch", "checkout", "both"])),
   to: optional,
@@ -58,7 +64,7 @@ const Input = Schema.Struct({
   reason: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[^\p{Cc}]{8,360}$/u))),
 });
 export type Input = typeof Input.Type;
-type Call = {
+export type Call = {
   file: string;
   owner: string;
   message: string;
@@ -68,22 +74,16 @@ type Call = {
 
 async function prior(
   { file, owner }: Call,
-  { repo, branch, checkout, base, action }: Input,
+  { repo, base, action }: Input,
   { items, list, save }: { items: Copy[]; list: string[]; save: Save },
 ) {
-  const conflicts = items.filter(
-    (item) =>
-      live(item) &&
-      item.target.repo === repo &&
-      (item.target.branch === branch || (checkout !== undefined && item.target.checkout === checkout)),
-  );
-  if (!conflicts.length) return;
+  if (!items.length) return;
   const refs = new Set(
-    (
-      await git(repo!, "for-each-ref", "--format=%(refname)", ...conflicts.map(({ target }) => ref(target.branch)))
-    ).split("\n"),
+    (await git(repo!, "for-each-ref", "--format=%(refname)", ...items.map(({ target }) => ref(target.branch)))).split(
+      "\n",
+    ),
   );
-  for (const item of conflicts) {
+  for (const item of items) {
     check(!exists(`${vault(file)}/${item.id}`), `Reconcile interrupted archive ${item.id} first.`);
     const old = item.target;
     if (old.checkout && (exists(old.checkout) || list.some((row) => row.startsWith(`worktree ${old.checkout}\0`))))
@@ -92,7 +92,7 @@ async function prior(
     item.retired = Date.now();
     save(item);
   }
-  const existing = conflicts.find(live);
+  const existing = items.find(live);
   check(
     !existing ||
       (action === "attach" &&
@@ -132,7 +132,7 @@ async function create(call: Call, input: Input, items: Copy[], save: Save): Prom
   );
   const target: Target = { repo, branch, checkout };
   const { list } = await repository(target);
-  const existing = await prior(call, input, { items, list, save });
+  const existing = await prior(call, input, { items: conflicts(items, target), list, save });
   const attach = input.action === "attach";
   await destination(target, list, base, attach);
   turn();
@@ -161,17 +161,6 @@ async function create(call: Call, input: Input, items: Copy[], save: Save): Prom
   item.generation = current.generation;
   recorded(item, current);
   delete item.release;
-  return item;
-}
-
-function matches(items: Copy[], input: Input, owner: string) {
-  const item = items.find(({ id }) => id === input.id);
-  check(item && !item.pilot, "No creation record. Leave this copy for review.");
-  const assigned =
-    input.action === "resolve" ? item.release?.to : input.action === "accept" ? pending(item)?.to : item.owner;
-  check(assigned === owner, "Not assigned to this root.");
-  check(!item.receipt, `Already archived: ${item.receipt}`);
-  check(!item.retired, "The original copy no longer exists.");
   return item;
 }
 
@@ -256,6 +245,7 @@ async function approved(call: Call, item: Copy, snap: Snapshot) {
 }
 
 async function release(call: Call, item: Copy, input: Input, save: Save) {
+  if (item.legacy) return releaseRegistered(call, item, input, save);
   const snap = await snapshot(item.target);
   if (input.action === "release") {
     authorize(call, item, snap, input);
@@ -301,8 +291,12 @@ function keep(item: Copy, what: Input["what"]) {
 
 async function change(call: Call, input: Input, items: Copy[], save: Save) {
   call.turn();
-  if (input.action === "create" || input.action === "attach") {
-    const item = await create(call, input, items, save);
+  if (["create", "attach", "register"].includes(input.action)) {
+    const item =
+      input.action === "register"
+        ? (await register(call.file, call.owner, items, input)).item
+        : await create(call, input, items, save);
+    if (item.legacy) call.turn();
     save(item);
     return item;
   }
@@ -377,7 +371,7 @@ export function tool(
   return {
     name: "cleanup",
     description:
-      "Top-level Collab: load the worktrees skill first. create (repo, branch, full base, optional checkout) or attach (existing branch, include checkout). list; inspect by id; keep with what; handoff with to, then accept or cancel. release by id and snapshot removes merged copies now, or add to for a Maintainer to resolve after close. For unique work cite decision (earlier message ID) and reason (full decision line naming the checkout or branch and tip); put preview verbatim on its own line in done.summary. apply by id only in the verified Cleanup turn.",
+      "Top-level Collab: load the worktrees skill first. create (repo, branch, full base, optional checkout) or attach (existing branch, include checkout). register an older clean checkout with repo, branch, checkout, creation message ID, what (checkout or both) and any creator handoff message ID. list; inspect by id; keep with what; handoff with to, then accept or cancel. release by id and snapshot removes merged copies now, or add to for a Maintainer to resolve after close. Registered copies: direct release only, name branch again for both; checkout alone goes immediately even if its kept branch is unmerged. For unique work cite decision (earlier message ID) and reason (full decision line naming the checkout or branch and tip); put preview verbatim on its own line in done.summary. apply by id only in the verified Cleanup turn.",
     input: Input,
     options: { codemode: false as const, permission: "opencode_worktree_remove" },
     execute: Effect.fn("cleanup")(function* (input: Input, context: Tool.Context) {
