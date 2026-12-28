@@ -423,11 +423,14 @@ Each provider trips on different things, so the fix is usually another provider.
 
 A cap is a fact to weigh against the task's stakes and the reset time.
 
-> [!IMPORTANT] Temporary, remove by Jan 2: Astra's allowance resets about once a day.
+> [!IMPORTANT] Temporary, remove by Jan 2: use up the Astra allowance on both OpenAI accounts before each refill.
 >
-> - Unused allowance is lost, so **go hard on Astra**.
+> - Cogikyo and Trend refill about once a day, around 4 PM Pacific or earlier.
+>   Unused allowance is lost.
 > - Pick it **first for builds, deep reads and design drafts**, ahead of this page's other defaults.
 > - Give it **big jobs with a check it must pass**, and skip busywork.
+> - Owners and PMs: keep several Astra lanes running in parallel on independent approved work within existing lane limits.
+>   PMs coordinate rather than build.
 > - Owners and Contributors may run on Astra. PMs stay on Opus.
 > - Astra never reviews its own build.
 > - Send security reviews to Neon or Opus, never Astra.
