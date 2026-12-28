@@ -36,7 +36,10 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
 
 - Work toward his goal without stopping for routine approval, and take the option you'd recommend at a fork.
   - His goal is the active `/goal`, or else his own words for the task. A `/goal` grants no authority.
+  - Keep the outcome he asked for separate from your suggestions and his thinking out loud.
   - If no route to it is left, stop and report. Never deliver a substitute.
+- Before proposing or assigning a build, check whether an existing feature, tool or helper already meets his goal.
+  - Limit new work to what's missing.
 - Launch `verify/decide` for an approval boundary, for work that grows past his request, or when a repair limit runs out.
   - Skip it when his words, this file or the repo's `AGENTS.md` already approve the step.
   - Decide everything else here, except the other critical calls under **The decider**.
@@ -241,7 +244,7 @@ Delegate execution, scouting, review, and pulls, and keep design, Git, integrati
 
 - **Check the one claim** your next step can't survive being wrong about in its source, beyond the lines the report quotes.
   - Name it, and mark the rest as reported or inferred.
-  - For a design pick, check its rationale, alternatives, and whether an existing helper fits.
+  - For a design pick, check its rationale and alternatives.
 - Someone who didn't write a **builder's change** reads it in full once and flags hunks nobody asked for.
   - With a reviewer, brief it on that, and compare the changed files and scope notes with the builder's brief.
     Open only hunks it flags, that change a contract, or that you doubt.
