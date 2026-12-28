@@ -2,7 +2,7 @@ import { Plugin } from "@opencode/plugin/effect";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Deferred, Effect, Exit, Option, Schedule, Schema, Scope, Stream } from "effect";
 import { ineligible } from "../done/state.ts";
-import { based, candidates } from "../guard/release.ts";
+import { candidates } from "../guard/release.ts";
 import { atCall, follows } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
 import { api as workflow } from "../workflow/rpc.ts";
@@ -152,13 +152,8 @@ const register = Effect.fn("publish.register")(function* (run: Run, offer: Omit<
   return { content: message, metadata: { handoff: "publish" } };
 }, Effect.uninterruptible);
 
-const goes = Effect.fn("publish.goes")(function* (
-  run: Run,
-  sessionID: string,
-  { local, rows }: Pick<Entry, "local" | "rows">,
-) {
+const goes = Effect.fn("publish.goes")(function* (run: Run, sessionID: string, rows: Entry["rows"]) {
   if (rows.some(({ item, push }) => item.kind === "buy" || push?.old)) return;
-  if (local && !(yield* based(local))) return;
   const { goes } = yield* run.ctx
     .rpc(workflow)
     .match({ sessionID, items: rows.map(({ item }) => item) })
@@ -192,7 +187,7 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
       message: "The last approved set is still running. Report its deploy or buy, or wait for its result.",
     });
   const { local, rows } = yield* check(input, session.location.workspaceID);
-  const allowed = yield* goes(run, sessionID, { local, rows });
+  const allowed = yield* goes(run, sessionID, rows);
   if (allowed) {
     const release = yield* Effect.acquireRelease(
       Effect.sync(() => tryReserveAdmission(sessionID)),

@@ -65,12 +65,6 @@ export async function moved(signal: AbortSignal, { branch, tip }: Candidate) {
   return (await git(signal, "rev-parse", source, "--symbolic-full-name", source)) !== `${tip}\n${source}\n`;
 }
 
-export const based = ({ base }: Candidate) =>
-  Effect.tryPromise(master).pipe(
-    Effect.map((head) => head === base),
-    Effect.orElseSucceed(() => false),
-  );
-
 export const stale = (local: Candidate) =>
   Effect.tryPromise(async (signal) => {
     if (await moved(signal, local)) return `The ${local.branch} tip moved.`;

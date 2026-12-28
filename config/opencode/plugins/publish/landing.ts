@@ -3,12 +3,13 @@ import { execFile } from "node:child_process";
 import { realpath, symlink } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { home, within } from "../guard/paths.ts";
+import { within } from "../guard/paths.ts";
 import { type Candidate, contains, master, moved, root, uneven } from "../guard/release.ts";
 import type { Entry } from "./pending.ts";
 import {
   type Attempt,
   attempt,
+  clean,
   type Failure,
   files,
   git,
@@ -17,6 +18,7 @@ import {
   reason,
   replay,
   restarts,
+  retryTests,
   short,
 } from "./replay.ts";
 
@@ -25,15 +27,6 @@ const repo = { dir: root };
 const store = path.join(root, ".git/objects");
 const config = "config/opencode";
 
-const clean = {
-  HOME: home,
-  PATH: "/usr/bin",
-  LANG: "C.UTF-8",
-  NO_COLOR: "1",
-  GIT_CONFIG_COUNT: "1",
-  GIT_CONFIG_KEY_0: "commit.gpgsign",
-  GIT_CONFIG_VALUE_0: "false",
-};
 const typecheck = { args: ["node_modules/typescript/bin/tsc", "-p", "."], limit: 60 };
 const tests = { args: ["test", "--timeout=30000", "plugins"], limit: 240 };
 
@@ -100,22 +93,13 @@ async function check(signal: AbortSignal, dir: string) {
   await symlink(path.join(root, config, "node_modules"), path.join(cwd, "node_modules"));
   const wrong = await fault(signal, cwd, typecheck);
   if (wrong) throw new Error(`On today's master, the typecheck ${wrong}`);
-  const first = await fault(signal, cwd, tests);
-  if (!first) return;
-  const second = await fault(signal, cwd, tests);
-  if (!second) return `The first test run ${first}; the second passed.`;
-  const both = first === second ? `both test runs ${second}` : `the first test run ${first}; the second ${second}`;
-  throw new Error(`On today's master, ${both}`);
+  return retryTests(() => fault(signal, cwd, tests));
 }
 
-const prepare = Effect.fn("publish.prepare")(function* (local: Candidate, exact: boolean) {
+const prepare = Effect.fn("publish.prepare")(function* (local: Candidate) {
   const onto = yield* attempt(async (signal) => {
     const head = await master(signal);
     if (await moved(signal, local)) throw new Error(`The ${local.branch} tip moved.`);
-    if (head !== local.base && exact)
-      throw new Error(
-        "A plan's Go covers this only while master is at its base, and master moved. Offer it again for a card.",
-      );
     if (!(await contains(signal, head, local.base)))
       throw new Error(`master was rewritten and no longer has ${short(local.base)}.`);
     const odd = await uneven(signal, local);
@@ -162,12 +146,9 @@ async function forward(local: Candidate, onto: string, next: string): Promise<Ou
 }
 
 export const land = Effect.fn("publish.land")(
-  function* (
-    local: Candidate,
-    { exact, save }: { exact: boolean; save: (attempt: Attempt) => Effect.Effect<void, unknown> },
-  ) {
+  function* (local: Candidate, save: (attempt: Attempt) => Effect.Effect<void, unknown>) {
     for (let tries = 0; tries <= restarts; tries++) {
-      const { onto, next, remark } = yield* Effect.interruptible(prepare(local, exact));
+      const { onto, next, remark } = yield* Effect.interruptible(prepare(local));
       yield* save({ tip: next, ...(remark && { remark }) });
       const outcome = yield* attempt(() => forward(local, onto, next));
       if (outcome) return noted(outcome, remark);

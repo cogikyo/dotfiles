@@ -833,10 +833,7 @@ Nothing is pushed if the remote lacks that commit, if the server can't tell, or 
 When the server can tell which other commits the push would have sent, the note names up to five.
 No other push follows a dotfiles landing.
 
-A plan's Go covers a landing only while master is at its base.
-If master has already moved when the change is offered, a card opens instead.
-If it moves before the landing's turn, the Go is still spent, nothing lands, and the note asks the session to offer it again.
-That offer can't use the spent Go, so it opens a card whatever commit it names, unless the plan has another unused Go for the same target.
+A plan's Go covers the same replay as a tap, even if master moved forward before the offer.
 
 The temporary checkout has its own Git config, so hooks, filters and drivers set in the `~/dotfiles` repo don't run there.
 The last fast-forward runs in `~/dotfiles` with hooks off, but a filter set in that repo's config still runs.
@@ -1056,18 +1053,13 @@ The first Details line of a push names the exact push, and each effect holds one
 For a non-force push to `origin/master` in `~/cogikyo`, include this exact **Steps** bullet:
 
 ```text
-- If only docs, skills or site versions land first, the same change goes on top of them
+- If other work lands first, the same change goes on top of it
 ```
 
-If any approved commit touches `vagarios/` or `cmds/internal/kiln/`, use this instead:
-
-```text
-- If only docs or skills land first, the same change goes on top of them
-```
-
-Omit both for other pushes or if a later item deploys or names the commit.
+Include it even for a plan's Go or a push followed by an install.
+Omit it for other pushes or if a later item names the commit.
 The first seven or more hex digits count as a name.
-Also omit both unless the tip shares one base with the local `origin/master` and adds a straight line of one or more nonempty commits.
+Also omit it unless the tip shares one base with the local `origin/master` and adds a straight line of one or more nonempty commits.
 
 Use the single parser in `publish/offer.ts`. It validates new bodies before queuing and names the first bad section.
 Stored bodies that don't match the current format still display verbatim.
@@ -1093,31 +1085,29 @@ The server pushes only the named commit or its approved replay to that ref, with
 A force push uses `--force-with-lease` with the commit read when it was offered, so Git rejects it if the remote branch has moved.
 Force pushes always need a card.
 
-**Following `~/cogikyo` master.** The [step to follow master](#deploy-and-push-bodies) lets the server replay the approved commits.
+**Following `~/cogikyo` master.** With the [step to follow master](#deploy-and-push-bodies), a tap and a plan's Go both let the server replay the approved commits.
 The offer saves their common base with the local `origin/master`.
-A plan's Go and older offers without that step still send the exact commit.
+An older card or saved set without that exact step still sends the named commit.
 
 After approval, `publish/follow.ts` reads master from the remote.
 If it differs from the saved base, the server fetches it without moving a local ref.
 Master must still contain the saved base.
 If the approved tip already contains master, the server pushes it as is.
 Otherwise the common base must be the same.
-Each new commit on master must have one parent and change only files the approved commits leave alone.
 
-- A commit may add, change or delete regular files under `docs/` and `skills/`.
-- Where the step allows site versions, a commit may instead be a Kiln site pin.
-  - Kiln must write and commit it with a site pin subject.
-  - Each changed file must match Kiln's JSON format and have mode `100644` before and after.
-  - Only `rev`, `lastModified`, `narHash`, `revCount` and `ref` may change in `vagarios/flake.lock`.
-    They must already exist under `locked` on an input with `flake: false`.
-  - `vagarios/vendor-hashes.json` may update only those inputs' revisions and hashes, with matching revisions.
-
-A merge, a hand pin or a code change, even one later undone, needs a new offer.
-The server replays a straight line of nonempty commits in a temporary checkout.
+Any work can land first, even changes to the same files.
+The server replays the approved commits in a temporary checkout.
 It compares each message, author and diff as for a [local landing](#local-landings).
+Unless only `docs/`, `skills/` or Markdown files changed on master, it runs `go build` and `go test` on all packages in `cmds/`.
+Each run gets four minutes with `GOPROXY=off`.
+If the tests fail, the server runs them once more and the note names the first failing test.
+A conflict, a different change, a failed build or a second test failure stops the push.
+
 It saves the new tip before pushing and checks that only the approved commits will go out.
 If master moves during the push, the server starts over at most three times.
 After a restart it checks the remote against the saved tip without pushing again.
+The next install in the set gets the commit that landed in its instructions.
+The push updates `origin/master` without moving local branches or worktrees.
 If a local branch still has the old tip, rebase it onto `origin/master`.
 
 ## Compact

@@ -11,10 +11,19 @@ import { located, opened } from "../mail/store.ts";
 import { workWait } from "../mail/verdicts.ts";
 import { alert, arrived } from "../question/arrived.ts";
 import { halts, stopped } from "../sessions/hold.ts";
-import { due as followed, follow } from "./follow.ts";
+import { due as followed, follow, noted } from "./follow.ts";
 import { Item } from "./item.ts";
 import { land, settled as landed } from "./landing.ts";
-import { candidate, Effect as Action, headers, name, type Decision, type Report } from "./offer.ts";
+import {
+  candidate,
+  Effect as Action,
+  headers,
+  name,
+  pushBrief,
+  replayStep,
+  type Decision,
+  type Report,
+} from "./offer.ts";
 import { confirm, fresh, send as post } from "./post.ts";
 import { type Attempt, turn } from "./replay.ts";
 import { type Progress, Stage } from "./rpc.ts";
@@ -113,6 +122,8 @@ export const shipping = (root: string, callID?: string) =>
 
 const decode = Schema.decodeUnknownOption(Ship, { onExcessProperty: "error" });
 const local = ({ effect }: Row) => candidate({ effects: [effect] });
+const replayBase = ({ item, push: prepared }: Row) =>
+  prepared?.base && pushBrief(item.target, item.body)?.steps.includes(replayStep) ? prepared.base : undefined;
 const handed = (row: Row) => row.item.kind === "buy" || (row.item.kind === "deploy" && !local(row));
 const settled = ({ ended, notices }: Ship) => !!ended && notices.every(({ delivered }) => delivered);
 export const approved = ({ rows }: Ship) => rows.some(({ state }) => state !== "held");
@@ -340,7 +351,7 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
   });
 
   const perform = (ship: Ship, at: number): Effect.Effect<Result, unknown> => {
-    const { effect, item, push: prepared, account, go } = ship.rows[at];
+    const { effect, item, push: prepared, account } = ship.rows[at];
     if (effect.type === "post")
       return Effect.promise(async () => {
         const checked = await fresh(effect, item);
@@ -356,10 +367,11 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
     };
     const saved = (outcome: Result) => ({ ...outcome, ...kept });
     if (prepared) {
-      if (!prepared.base || go) return Effect.promise(() => push(due(ship, prepared)));
-      return follow({ ...prepared, base: prepared.base }, keep).pipe(Effect.map(saved));
+      const base = replayBase(ship.rows[at]);
+      if (!base) return Effect.promise(() => push(due(ship, prepared)));
+      return follow({ ...prepared, base }, keep).pipe(Effect.map(saved));
     }
-    return land(local(ship.rows[at])!, { exact: !!go, save: keep }).pipe(
+    return land(local(ship.rows[at])!, keep).pipe(
       Effect.map(saved),
       Effect.onInterrupt(() =>
         save(put(ship, at, { state: "waiting" })).pipe(
@@ -445,10 +457,11 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
   const check = Effect.fn("publish.recheck")(function* (ship: Ship, at: number) {
     const row = ship.rows[at];
     if (row.push) {
-      if (row.push.base && !row.go && !row.tip)
-        return { state: "failed" as const, note: "The server stopped before pushing." };
+      if (replayBase(row) && !row.tip) return { state: "failed" as const, note: "The server stopped before pushing." };
       const seen = yield* Effect.promise(() => pushed(due(ship, row.push!, row.tip)));
-      return seen ?? { state: "unknown" as const, note: "The server restarted while it was pushing." };
+      return seen
+        ? noted(seen, row.remark)
+        : { state: "unknown" as const, note: "The server restarted while it was pushing." };
     }
     if (row.effect.type === "post" && row.account) {
       const { effect, account, revision } = row;

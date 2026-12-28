@@ -47,27 +47,27 @@ async function offered(effect: Action, index: number, signal: AbortSignal, initi
 }
 
 function tied(later: Offered[], commit: string) {
-  return later.some(
-    ({ effect, item }) =>
-      effect.type === "deploy" ||
-      [item.target, item.body, ...Object.values(effect)].some(
-        (value) =>
-          typeof value === "string" &&
-          value.match(/\b[a-f0-9]{7,}\b/giu)?.some((word) => commit.startsWith(word.toLowerCase())),
-      ),
+  return later.some(({ effect, item }) =>
+    [item.target, item.body, ...Object.values(effect)].some(
+      (value) =>
+        typeof value === "string" &&
+        value.match(/\b[a-f0-9]{7,}\b/giu)?.some((word) => commit.startsWith(word.toLowerCase())),
+    ),
   );
 }
 
 async function following(signal: AbortSignal, rows: Offered[], previous?: readonly Offered[]) {
   for (const [index, { item, push }] of rows.entries()) {
     if (!push) continue;
-    const base = previous?.[index]?.push?.base;
-    if (previous && !base) continue;
+    const saved = previous?.[index]?.push?.base;
+    if (previous && !saved) continue;
     const eligible = push.target === cogikyo && !push.old && !tied(rows.slice(index + 1), push.commit);
-    const change = eligible ? await scope(signal, push, base) : undefined;
-    const problem = followStep(pushBrief(item.target, item.body)!.steps, change?.pins);
-    if (problem) throw new Error(`${item.id}: ${problem}`);
-    if (change) rows[index] = { ...rows[index], push: { ...push, base: change.base } };
+    const base = eligible ? await scope(signal, push, saved) : undefined;
+    if (!previous) {
+      const problem = followStep(pushBrief(item.target, item.body)!.steps, !!base);
+      if (problem) throw new Error(`${item.id}: ${problem}`);
+    }
+    if (base) rows[index] = { ...rows[index], push: { ...push, base } };
   }
   return rows;
 }

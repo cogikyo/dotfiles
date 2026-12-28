@@ -16,6 +16,15 @@ const run = promisify(execFile);
 const rooms = path.join(home, ".cache/opencode-landing");
 export const restarts = 3;
 export const maxBuffer = 64 * 1024 * 1024;
+export const clean = {
+  HOME: home,
+  PATH: "/usr/bin",
+  LANG: "C.UTF-8",
+  NO_COLOR: "1",
+  GIT_CONFIG_COUNT: "1",
+  GIT_CONFIG_KEY_0: "commit.gpgsign",
+  GIT_CONFIG_VALUE_0: "false",
+};
 
 type Repo = { readonly dir: string; readonly store?: string };
 export type Attempt = { readonly tip: string; readonly remark?: string };
@@ -26,6 +35,15 @@ export const names = (files: readonly string[]) =>
   files.slice(0, 5).join(", ") + (files.length > 5 ? ` and ${files.length - 5} more` : "");
 export const reason = ({ stderr, message }: Pick<Failure, "stderr" | "message">) =>
   (stderr?.toString().trim() || message).slice(0, 600);
+
+export async function retryTests(test: () => Promise<string | undefined>) {
+  const first = await test();
+  if (!first) return;
+  const second = await test();
+  if (!second) return `The first test run ${first}; the second passed.`;
+  const both = first === second ? `both test runs ${second}` : `the first test run ${first}; the second ${second}`;
+  throw new Error(`On today's master, ${both}`);
+}
 
 export async function git(signal: AbortSignal, { dir, store }: Repo, args: readonly string[]) {
   const work = run("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", dir, ...args], {
@@ -148,7 +166,7 @@ export const replay = (
         const next = (await git(signal, repo, ["rev-parse", "HEAD"])).toString().trim();
         const nearby = await compare(signal, repo, `${base}..${tip}`, `${onto}..${next}`);
         const retried = await check?.(signal, dir);
-        return { next, remark: [nearby, retried].filter(Boolean).join(" ") };
+        return { next, remark: [retried, nearby].filter(Boolean).join(" ") };
       }),
     (dir) =>
       attempt(() => rm(dir, { recursive: true, force: true, maxRetries: 3 })).pipe(
