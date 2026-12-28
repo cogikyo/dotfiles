@@ -8,7 +8,9 @@ const usage = `Usage: opencode-db [--scan] [--timeout 2m] "<SELECT or WITH>" [va
 Use - for SQL on stdin. Values bind to ? in order. Output: one JSON object per row.
 Tables: ${readable} (kv: plugin storage only).
 --scan allows full message and part scans. Timeout: 2m by default, 10m max (ms, s, m).
-Example: opencode-db --scan 'SELECT session_id, data FROM session_message WHERE type = ?' user`;
+For message dates, bound both ends of session_message.time_created (Unix ms).
+Extracting the date from JSON skips the index. Join parts by message_id.
+Example: opencode-db "SELECT count(*) FROM session_message WHERE time_created BETWEEN (unixepoch('now') - 3600) * 1000 AND unixepoch('now') * 1000"`;
 
 function duration(value: string) {
   const match = /^(\d+)(ms|s|m)$/u.exec(value);
