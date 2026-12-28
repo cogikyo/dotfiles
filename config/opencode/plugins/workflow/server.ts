@@ -298,13 +298,8 @@ export default Plugin.define({
         return { ...(held && { snoozing: true as const }), ...(flow && { flow, goes: await ships.goes(top, flow) }) };
       };
 
-      const prepare = async (top: string, before: Flow | undefined, after: Flow) =>
-        [
-          after.diff && describe(after.diff, after.source),
-          relinked(before, after),
-          await show(top, after),
-          await room(after, top),
-        ]
+      const prepare = async (top: string, before: Flow | undefined, after: Flow, summary: string) =>
+        [after.diff && describe(after.diff, after.source), relinked(before, after), summary, await room(after, top)]
           .filter(Boolean)
           .join("\n");
 
@@ -410,9 +405,8 @@ export default Plugin.define({
         const record = notice(`Plan changed to rev ${after.rev}`, outline(before, after), quote);
         const missed = await post(top, after.rev, record);
         const unposted = await finished(top, after.rev, was);
-        return [`Plan changed to rev ${after.rev}.`, missed, unposted, await prepare(top, before, after)]
-          .filter(Boolean)
-          .join("\n");
+        const prepared = await prepare(top, before, after, await show(top, after));
+        return [`Plan changed to rev ${after.rev}.`, missed, unposted, prepared].filter(Boolean).join("\n");
       };
 
       const stop = async (top: string, form: string) => {
@@ -660,7 +654,7 @@ export default Plugin.define({
           },
         },
         {
-          prepare,
+          prepare: async (top, before, after) => prepare(top, before, after, status(after, await lanes(after))),
           format: (after, prepared) => [`Approved. Started rev ${after.rev}.`, prepared].filter(Boolean).join("\n"),
         },
       );

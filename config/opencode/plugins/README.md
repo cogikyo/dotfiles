@@ -2496,6 +2496,13 @@ The Sessions plugin stores all groups and command receipts in `snooze` in its KV
 Switch to `release` first, then release active groups and dismiss outstanding proposals.
 Remove the file only after pending commands and wakes drain. Removing it disables release too, but keeps enforcement and delivery.
 
+**Before a downgrade**, keep the Snooze-aware plugin even with zero groups.
+An older reader can revive a retired Go or lose newer choices.
+Check manually that all choices and Publish sets have settled and no `ship/<root>` row has a `pick` field.
+For each unused chosen Go, check that its `form` matches neither `approval` nor `chosen` in any Snooze return for that root.
+Include first-ever choices, rows without `pick` and plans that haven’t started, regardless of `ask`.
+Never clear the ledger, receipts, admitted work or spent records.
+
 ### Parking
 
 A parked session is set aside with a reason and a wake condition; the [park skill](../skills/orchestration/park/SKILL.md) says when agents park.
