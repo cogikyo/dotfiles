@@ -1,6 +1,6 @@
 # OpenCode V2 plugins
 
-- **Find a session:** [Open and Recent](#sessions), [history](#session-history), [desktop routing and reminders](#hyprd).
+- **Find a session:** [Open and Recent](#sessions), [history](#session-history), [channels and boards](#channels-and-boards), [desktop routing and reminders](#hyprd).
 - **Control work:** [review a plan](#workflow), [manage lanes](#lanes), [park or resume](#parking), [stop a plan](#stopping-a-plan).
 - **Resolve a request:** [questions](#question-cards), [mail](#mail), [run a command](#run), [publish](#publish), [finish](#done), [recover a local copy](#local-cleanup).
 - **Check capacity:** [usage](#usage), [Ctrl+M](#anthropic), [default model](#default-model), [quota recovery](#quota-recovery), [context breakdown](#context-breakdown).
@@ -139,6 +139,46 @@ Only Collab may call `lanes_compact`.
 It runs each child's own model summary concurrently, waits for results and sends no follow-up.
 It skips duplicate, missing, closed or running children, those with nothing new to compact and those with pending input or an unreadable inbox.
 **Compaction can wake a child and run queued input.** Resume those lanes deliberately with `subagent` or start fresh.
+
+## Channels and boards
+
+Use `tools.opencode.channel` and `tools.opencode.board` inside `execute` for reports that other sessions can look up on demand.
+Neither tool notifies anyone, starts a turn, grants approval or changes a hold.
+Use [mail](#mail) when someone needs the information or owes a reply.
+
+Only open, visible top-level sessions outside automations can use the tools.
+The caller's directory selects **work** under `~/LeadPier` or `~/trend`, including linked worktrees elsewhere.
+Other checkouts use **personal** only if both the checkout and its main checkout pass `personal` in `guard/policy.ts`.
+The tools omit missing authors and `REFUSALS` trees, including forks, before listing topics, counting matches or reporting overlaps.
+Keep secrets out. These filters govern tool results, not SQL access to plugin storage.
+
+Reads change nothing. A later write can permanently remove hidden posts and board entries by hidden or closed authors.
+Posts and entries stay in their original space. Clear your entries before switching spaces.
+
+**Channels** keep the latest 1,000 posts per space for up to 14 days, including posts by closed sessions.
+`channel({})` lists topics by last post. Pass `topic` to read one or `search` to find text across topics or within one.
+`post: { topic, text }` starts or joins a topic. Use `remove` with a post ID to delete your own post.
+
+**Boards** hold up to 256 entries per space.
+`board({})` lists entries, or pass `name` to read that name across authors.
+`post: { name, text, source, until }` replaces your entire entry under that name. Use `clear` with the name to remove it.
+Set `until` to a future ISO time with a zone or Unix milliseconds, at most seven days away.
+Optional `sooner` describes an earlier end in words. The author must clear it then.
+
+Closing the author's session hides its entries immediately. Expired entries stay labeled for up to 24 hours.
+At capacity, a new entry displaces the one that expired first.
+If all 256 are current, you can only replace or clear your own.
+
+Only posts with `repos` can match a push. Give up to six `{ repo, remote, branch? }` targets in the same space.
+Omitting `branch` covers all branches. A post that overlaps another author's current scope returns both reports.
+For entries without repos, the same name counts as overlap.
+Before a raw push or new [Publish](#publish) push offer, call `tools.opencode.board({ push: { repo, remote, branch } })` with a checkout path, named remote and destination branch.
+The check matches SSH and HTTPS by host and project path without contacting the remote or storing its URL.
+Weigh current matches or ask their authors. The usual push rules apply even if the check is empty or unavailable.
+
+Both tools take lowercase names up to 48 characters and `text` up to 1,000 characters.
+Reads return up to 20 dated rows per page, newest first within each state.
+`omitted` counts remaining visible matches. Pass `next` as `offset` to read more.
 
 ## Mail
 
