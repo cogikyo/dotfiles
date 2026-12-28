@@ -56,10 +56,13 @@ function project(forms: Forms, view: View) {
     const memo = getListener();
     if (!memo?.pure) return rows;
     if (id === "global" && ref) {
-      if (memo.value === undefined || Array.isArray(memo.value)) current();
-      if (Array.isArray(memo.value)) composers.add(memo);
+      if (memo.value === undefined || Array.isArray(memo.value)) {
+        current();
+        composers.add(memo);
+      }
     }
     if (ref || id === "global" || !composers.has(memo) || current() !== view) return rows;
+    if (!Array.isArray(memo.value)) return rows?.map(card);
     return rows?.flatMap((row) => {
       const item = view.hidden(row);
       if (!item) return composed(row);
