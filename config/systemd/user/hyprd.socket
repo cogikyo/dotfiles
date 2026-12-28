@@ -1,0 +1,16 @@
+[Unit]
+Description=Hyprland window management socket
+DefaultDependencies=no
+PartOf=hyprland-session.target
+Upholds=hyprd.service
+Requisite=hyprland-session.target
+After=hyprland-session.target
+Conflicts=shutdown.target
+Before=shutdown.target
+ConditionEnvironment=HYPRLAND_INSTANCE_SIGNATURE
+
+[Socket]
+ListenStream=/tmp/hyprd.sock
+SocketMode=0600
+RemoveOnStop=yes
+TriggerLimitIntervalSec=0

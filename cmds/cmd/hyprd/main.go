@@ -18,6 +18,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 var client = daemon.NewClient(SocketPath)
@@ -118,12 +120,16 @@ func main() {
 func runDaemon() {
 	reapExitedChildren()
 
-	if client.IsRunning() {
-		fmt.Fprintln(os.Stderr, "hyprd: daemon already running")
+	socket, err := activationSocket()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "hyprd: check socket: %v\n", err)
 		os.Exit(1)
 	}
+	if socket != nil {
+		defer socket.Close()
+	}
 
-	d, err := New()
+	d, err := New(socket)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "hyprd: %v\n", err)
 		os.Exit(1)
@@ -133,6 +139,52 @@ func runDaemon() {
 	if err := d.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "hyprd: %v\n", err)
 		os.Exit(1)
+	}
+}
+
+func activationSocket() (*os.File, error) {
+	activated := os.Getenv("LISTEN_PID") == strconv.Itoa(os.Getpid()) && os.Getenv("LISTEN_FDS") == "1"
+	os.Unsetenv("LISTEN_PID")
+	os.Unsetenv("LISTEN_PIDFDID")
+	os.Unsetenv("LISTEN_FDS")
+	os.Unsetenv("LISTEN_FDNAMES")
+	if activated {
+		unix.CloseOnExec(3)
+		listening, _ := unix.GetsockoptInt(3, unix.SOL_SOCKET, unix.SO_ACCEPTCONN)
+		activated = listening == 1
+	}
+
+	probe, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer unix.Close(probe)
+	switch err := unix.Connect(probe, &unix.SockaddrUnix{Name: SocketPath}); err {
+	case nil, unix.EAGAIN:
+		if !activated {
+			return nil, errors.New("daemon already running")
+		}
+		if err == nil {
+			owner, err := unix.GetsockoptUcred(3, unix.SOL_SOCKET, unix.SO_PEERCRED)
+			if err != nil {
+				return nil, err
+			}
+			peer, err := unix.GetsockoptUcred(probe, unix.SOL_SOCKET, unix.SO_PEERCRED)
+			if err != nil || *owner != *peer {
+				return nil, errors.New("another listener owns the socket")
+			}
+		}
+		return os.NewFile(3, SocketPath), nil
+	case unix.ENOENT, unix.ECONNREFUSED:
+		if activated {
+			unix.Close(3)
+		}
+		if err == unix.ECONNREFUSED {
+			return nil, os.Remove(SocketPath)
+		}
+		return nil, nil
+	default:
+		return nil, err
 	}
 }
 

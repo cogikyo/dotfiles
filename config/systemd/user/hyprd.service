@@ -1,8 +1,15 @@
 [Unit]
 Description=Hyprland window management daemon
+PartOf=hyprland-session.target
+Requisite=hyprland-session.target
+After=hyprland-session.target
+Requires=hyprd.socket
 ConditionEnvironment=HYPRLAND_INSTANCE_SIGNATURE
+StartLimitIntervalSec=0
 
 [Service]
 ExecStart=%h/.local/bin/hyprd
-Restart=on-failure
-RestartSec=2
+Restart=always
+RestartMode=direct
+RestartSec=100ms
+TimeoutStopSec=100ms

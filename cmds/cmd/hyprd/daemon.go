@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"golang.org/x/sys/unix"
 )
 
 // SocketPath is the daemon command socket used by the CLI front-end.
@@ -46,6 +47,7 @@ type Daemon struct {
 	hypr      *hypr.Client
 	state     *state.State
 	server    *daemon.Server
+	socket    *os.File
 	config    atomic.Pointer[config.HyprConfig]
 	lockCtl   *session.Lock
 	shareCtl  *session.Share
@@ -61,7 +63,7 @@ type Daemon struct {
 }
 
 // New connects to Hyprland's IPC socket and prepares the daemon.
-func New() (*Daemon, error) {
+func New(socket *os.File) (*Daemon, error) {
 	cfg := config.LoadHypr()
 
 	hyprClient, err := hypr.NewClient()
@@ -74,12 +76,17 @@ func New() (*Daemon, error) {
 	d := &Daemon{
 		hypr:      hyprClient,
 		state:     stateStore,
+		socket:    socket,
 		lockCtl:   lockCtl,
 		pickerCtl: session.NewPicker(hyprClient, stateStore, lockCtl),
 		accentCtl: NewAccent(hyprClient, stateStore),
 		restartCh: make(chan struct{}, 1),
 	}
 	d.config.Store(&cfg)
+	d.server = daemon.NewServer(SocketPath, d.handleCommand)
+	if err := d.server.Bind(socket); err != nil {
+		return nil, err
+	}
 	d.notices = notifypkg.New(hyprClient, stateStore, d.config.Load, lockCtl.Blackout)
 	d.notices.OnChange = d.publishNotices
 	d.notices.Run = d.runRoute
@@ -96,7 +103,6 @@ func New() (*Daemon, error) {
 		fmt.Fprintf(os.Stderr, "hyprd health: %v\n", err)
 	}
 
-	d.server = daemon.NewServer(SocketPath, d.handleCommand)
 	d.server.OnSubscribe = d.sendInitialState
 	d.view = NewView(d.views, d.server.Subs)
 
@@ -145,11 +151,10 @@ func (d *Daemon) Run() error {
 		d.server.Shutdown()
 		return nil
 	case <-d.restartCh:
-		time.Sleep(50 * time.Millisecond)
 		fmt.Println("hyprd: restarting...")
+		d.server.Drain(2 * time.Second)
 		stopHealth()
 		d.notices.Stop()
-		d.server.Shutdown()
 		return d.execSelf()
 	}
 }
@@ -636,7 +641,17 @@ func (d *Daemon) restoreState() {
 func (d *Daemon) execSelf() error {
 	home, _ := os.UserHomeDir()
 	bin := filepath.Join(home, ".local", "bin", "hyprd")
-	return syscall.Exec(bin, []string{"hyprd"}, os.Environ())
+	env := os.Environ()
+	if f := d.socket; f != nil {
+		env = append(env, "LISTEN_PID="+strconv.Itoa(os.Getpid()), "LISTEN_FDS=1")
+		syscall.ForkLock.RLock()
+		defer syscall.ForkLock.RUnlock()
+		if _, err := unix.FcntlInt(f.Fd(), unix.F_SETFD, 0); err != nil {
+			return fmt.Errorf("pass activation socket: %w", err)
+		}
+		defer syscall.CloseOnExec(int(f.Fd()))
+	}
+	return syscall.Exec(bin, []string{"hyprd"}, env)
 }
 
 func (d *Daemon) handleProject(arg string) string {

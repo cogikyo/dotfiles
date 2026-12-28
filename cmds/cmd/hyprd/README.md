@@ -8,7 +8,7 @@ CLI-only tools (dictation, voice, screenshot, and VPN) run directly without the 
 
 The entrypoint, daemon, and event dispatch live in `cmds/cmd/hyprd/`.
 Domain packages live in `cmds/internal/hyprd/`, with direct dictation, voice, screenshot, and VPN commands under `cli/`.
-The user unit is `config/systemd/user/hyprd.service` at the repo root.
+The user units are `hyprd.service` and `hyprd.socket` in `config/systemd/user/` at the repo root.
 In the table below, domain paths are relative to `cmds/internal/hyprd/`, entrypoint files to `cmds/cmd/hyprd/`, and config paths to `cmds/`.
 
 ## Where to find things
@@ -35,6 +35,11 @@ In the table below, domain paths are relative to `cmds/internal/hyprd/`, entrypo
 ## Startup flow
 
 `hyprd init` imports the Wayland environment into systemd and D-Bus, starts the session target and user services, waits for the daemon socket, and sends `init`.
+During the Hyprland session, `hyprd.socket` keeps `/tmp/hyprd.sock` open and brings `hyprd.service` back even after a manual stop.
+Logout stops both units.
+After a crash, systemd waits 100 ms before each restart, with no start limit.
+If systemd supplies no listener or an older binary has removed its socket, hyprd listens on the same path itself.
+
 The daemon applies the saved wallpaper mode and optionally waits for the network.
 It waits for unlock before it restores eww widgets and the initial browser layouts, opens configured sessions, and selects the initial workspace.
 It also starts Spotify and, if the display profile allows it, GLava.
@@ -59,6 +64,7 @@ hyprd rebuild            # rebuild binary and hot-restart (preserves state)
 ### Rebuild
 
 `hyprd rebuild` builds from `~/dotfiles/cmds` or `$DOTFILES/cmds`, installs `~/.local/bin/hyprd`, saves runtime state, and restarts in place.
+The daemon passes systemd's listener through the restart so new requests queue until the new binary accepts them.
 It uses `internal/gobuild` settings shared with `dctl update cmd` and ISO builds: `-trimpath -buildvcs=false`, `CGO_ENABLED=0`, empty `GOFLAGS`, and `GOWORK=off`.
 It refuses during a full lock, an active OpenCode refresh job, or a session open.
 Use a scratch build for build-only checks; `hyprd rebuild` changes the running daemon.

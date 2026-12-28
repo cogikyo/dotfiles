@@ -32,6 +32,7 @@ type Server struct {
 	OnSubscribe  SubscribeHandler
 	done         chan struct{}
 	listener     net.Listener
+	pending      sync.WaitGroup
 	shutdownOnce sync.Once
 }
 
@@ -44,38 +45,63 @@ func NewServer(socketPath string, handler CommandHandler) *Server {
 	}
 }
 
-// Start removes any stale socket, listens on SocketPath (chmod 0600), and spawns the accept loop.
 func (s *Server) Start() error {
-	if err := os.Remove(s.SocketPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove stale socket: %w", err)
+	if s.listener == nil {
+		if err := os.Remove(s.SocketPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove stale socket: %w", err)
+		}
+		if err := s.Bind(nil); err != nil {
+			return err
+		}
+	}
+	s.pending.Go(s.acceptLoop)
+	return nil
+}
+
+func (s *Server) Bind(inherited *os.File) error {
+	if inherited != nil {
+		listener, err := net.FileListener(inherited)
+		if err != nil {
+			return fmt.Errorf("inherit listener: %w", err)
+		}
+		s.listener = listener
+		return nil
 	}
 
 	listener, err := net.Listen("unix", s.SocketPath)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", s.SocketPath, err)
 	}
-	s.listener = listener
-
 	if err := os.Chmod(s.SocketPath, 0o600); err != nil {
 		listener.Close()
 		return fmt.Errorf("chmod socket: %w", err)
 	}
-
-	go s.acceptLoop()
+	s.listener = listener
 	return nil
 }
 
-// Shutdown closes the listener, removes the socket file, and signals Done. Safe to call multiple times.
+// Shutdown closes the listener and removes only a socket we created.
 func (s *Server) Shutdown() {
 	s.shutdownOnce.Do(func() {
 		close(s.done)
 		if s.listener != nil {
 			_ = s.listener.Close()
 		}
-		if err := os.Remove(s.SocketPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			fmt.Fprintf(os.Stderr, "remove socket %s: %v\n", s.SocketPath, err)
-		}
 	})
+}
+
+func (s *Server) Drain(timeout time.Duration) {
+	s.Shutdown()
+	done := make(chan struct{})
+	go func() {
+		s.pending.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		fmt.Fprintln(os.Stderr, "timed out draining daemon commands")
+	}
 }
 
 // Done returns a channel that closes when Shutdown is called.
@@ -106,6 +132,7 @@ func (s *Server) acceptLoop() {
 				continue
 			}
 		}
+		s.pending.Add(1)
 		go s.handleClient(conn)
 	}
 }
@@ -117,10 +144,12 @@ func (s *Server) handleClient(conn net.Conn) {
 			fmt.Fprintf(conn, "error: command over %d bytes never ended", openLimit)
 		}
 		conn.Close()
+		s.pending.Done()
 		return
 	}
 
 	if strings.HasPrefix(command, "subscribe") {
+		s.pending.Done()
 		topics := ParseSubscribeCommand(command)
 		s.Subs.Subscribe(conn, topics, func(sub *Subscriber) {
 			if s.OnSubscribe != nil {
@@ -137,6 +166,7 @@ func (s *Server) handleClient(conn net.Conn) {
 	response := s.Handler(command)
 	conn.Write([]byte(response))
 	conn.Close()
+	s.pending.Done()
 }
 
 // readCommand returns a command of up to openLimit bytes at once.
