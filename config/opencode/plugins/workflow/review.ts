@@ -25,18 +25,23 @@ const identity = {
   workspaceID: Schema.optionalKey(Schema.NonEmptyString),
 };
 
+export const ProposalInput = Schema.Struct({
+  propose: Schema.Union([Schema.Literal(true), Schema.String]),
+  ready: Schema.optionalKey(Schema.Boolean),
+  recommend: Schema.optionalKey(Schema.Literal("focus")),
+});
+
 const Draft = Schema.Struct({
   ...identity,
   state: Schema.Literal("pending"),
   source: Schema.NonEmptyString,
   before: Schema.optionalKey(StoredFlow),
   busy: Schema.Int,
-  input: Schema.Struct({
-    propose: Schema.Union([Schema.Literal(true), Schema.String]),
-    ready: Schema.optionalKey(Schema.Boolean),
-  }),
+  starts: Schema.optionalKey(Schema.Literal(2)),
+  input: ProposalInput,
   opened: Schema.optionalKey(Schema.Struct({ idle: SessionMessage.ID, at: Schema.Int })),
   choice: Schema.optionalKey(Schema.NonEmptyString),
+  answeredAt: Schema.optionalKey(Schema.Int),
 });
 export type Draft = typeof Draft.Type;
 
@@ -168,7 +173,10 @@ export function focusPlans(file: string, roots: readonly string[]) {
       if (errors.length || !steps.length || (flow.approval !== undefined && !Schema.is(FormID)(flow.approval)))
         throw new Error("Invalid workflow plan.");
       if (steps.every(({ n }) => settled(flow, n))) continue;
-      found.set(root, { formID: flow.approval, at: stake === "focus" ? involvedAt(file, root, flow) : undefined });
+      found.set(root, {
+        formID: flow.approval,
+        at: flow.focus ?? (stake === "focus" ? involvedAt(file, root, flow) : undefined),
+      });
     } catch (cause) {
       found.set(root, new Error(`the stored plan of ${root} can't be read`, { cause }));
     }

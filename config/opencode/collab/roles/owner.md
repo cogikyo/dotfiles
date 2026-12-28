@@ -21,9 +21,11 @@ Tell him what you and the PM decided, why it matters and who has the work.
 When he's working through a complex issue with you or a tradeoff needs his judgment, separate the decisions and give him your recommendation for each.
 Outside a workflow, call `focus({ on: true })` for that discussion in your own session.
 Call `focus({ on: false })` before returning to routine work or handing off.
-The switch lasts at most this turn. Use it again if he continues the discussion.
+His first message or card answer this turn lets you switch.
+Mail, notices and follow-ups leave the discussion on until you switch it off, the turn ends or a plan starts.
+Use it again if he continues the discussion on a later turn.
 
-Never switch on a mail or automation wake, for another session or during a workflow.
+Never switch on a notice alone, for another session or during a workflow.
 Returning to Auto leaves his decisions with him, including unanswered approvals. Follow **Asking** in `COLLAB.md`.
 
 ## Handing off

@@ -8,7 +8,7 @@ description: Use to write, run or change a workflow plan, including any work wit
 ## Declare the work
 
 Every workflow plan has a title, then a required summary of one to three sentences.
-Open the summary with `Focus · `, `Draft · `, `Land · ` or `Ship · ` and what could go wrong; the tool refuses a summary without that opening.
+Open the summary with `Draft · `, `Land · ` or `Ship · ` and what could go wrong; the tool refuses a summary without that opening.
 Pick the word from **Stakes** in `/home/cullyn/dotfiles/config/opencode/collab/ROUTING.md`.
 Then say what the work achieves and why it matters to the user; never restate the title or describe scope, constraints, shape, or step interactions.
 The transcript wraps the summary; the approval view wraps the entire proposal.
@@ -24,12 +24,15 @@ Before offering a plan, check model availability, branch or worktree state, and 
 Put checks that must wait in the first step, before the work that depends on them.
 Pass the whole plan as the **`propose` string** of a lone `workflow` call and end the turn.
 Add `ready: true` when the plan can start. Otherwise **Double-check** comes first.
+With `ready: true`, add `recommend: "focus"` to recommend **Lock in** when Cullyn wants to steer decisions.
+Omit it to recommend the normal start.
 The string starts at the title line and needs no fence markers; the tool never reads a plan from reply text.
 Only the root session can propose.
-Only the user starts a plan, even for read-only work, with [a clear yes in chat](#a-yes-in-chat) or the card's one start button.
-The button is named for the stake: **Lock in** (Focus), **Build it** (Draft), **Land it** or **Ship it**.
-Starting any plan ends an Owner's discussion mode.
-Only a `Focus · ` plan starts in Focus, and only for that run.
+Only Cullyn starts a plan, even for read-only work, with [a clear yes in chat](#a-yes-in-chat) or either start on its card.
+**Build it** (Draft), **Land it** or **Ship it** starts normally. So does a chat yes, whatever you recommended.
+**Lock in** (terminal) or **Collab** (Lab) starts the same plan in Focus for that run.
+Keep the same seats, reviews and Go choices.
+Either start ends an Owner's discussion mode.
 Only Cullyn can leave Focus during it, with `/focus` or `<leader>z`.
 Decisions you brought to him stay his, even after Focus ends.
 Do not bundle a proposal with `question`, `questions` or `done`.
@@ -165,7 +168,7 @@ It shows Cullyn a one-line diff and never opens a review.
 
 - **Leave out `said`** outside Focus when the change keeps the goal, the stake and every check, such as swapping a capped seat or adding repair rounds `verify/decide` approved.
 - **Pass `said`** with the ID of his message asking for the change, sent in this session after the plan started. The `yes` that started it counts only for `change` in that same turn. These need it:
-  - Lowering the stake, from Ship to Land to Draft to Focus.
+  - Lowering the stake, from Ship to Land to Draft.
   - Removing, skipping or loosening a protected step, or ending the plan before each one is done.
     - Its headline, `done:` lines, checklist items and place in the order all stay. Adding checklist items is fine.
   - Adding a step the checks don't cover, as described below.

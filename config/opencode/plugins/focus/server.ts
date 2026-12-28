@@ -166,7 +166,7 @@ export default Plugin.define({
       editor.add({
         name: "focus",
         description:
-          "Assigned Owner only, outside workflows. Turn Focus on for this turn to discuss a difficult choice with Cullyn. Turn it off before routine work or handoff. Returning to Auto never approves anything or moves a decision away from him.",
+          "Assigned Owner only, outside workflows. After Cullyn's message or card answer this turn, turn Focus on to discuss a difficult choice. It stays on through mail and follow-ups. Turn it off before routine work or handoff. Returning to Auto never approves anything or takes a decision away from him.",
         input: Schema.Struct({ on: Schema.Boolean }),
         options: { codemode: false },
         execute: async ({ on }, context) => {
@@ -241,6 +241,7 @@ export default Plugin.define({
         "session.archived",
         "session.renamed",
         "session.inbox.delivered",
+        "session.compaction.started",
         "session.execution.succeeded",
         "session.execution.failed",
         "session.execution.interrupted",

@@ -93,7 +93,7 @@ With a running Ship plan, still launch `recommended`'s two scouts and pass its *
    - On a resumed `phase: apply`, first check recent sessions with `sessions` and reuse any spin-off this regroup already created.
 2. Close lanes with a **close** verdict through `lanes_close`.
 3. When the answers change the plan, follow **Change a running plan** in the `workflow` skill.
-   - With no workflow stored, propose one for the remaining work, unless it's Focus work, which needs none.
+   - With no workflow stored, propose one for the remaining work, unless it's a single round Cullyn steers.
    - When the plan is unchanged, continue its approved steps.
    - When nothing remains and a workflow is stored, call `workflow({ end: true })`; with none stored, make no workflow call.
 4. Once a new plan is approved, or right away when none was proposed, remove the marker from the standing file.

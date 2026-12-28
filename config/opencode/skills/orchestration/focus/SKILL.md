@@ -12,16 +12,16 @@ It applies to this root alone.
   - Give each one its options, with pros and cons and your pick.
   - Timing, builds and how to run a check are still yours, so don't turn them into questions.
 - Explain more than usual, and ask before changing a running plan yourself.
-- **In a Focus workflow**, work in small rounds: make a change, show it, take the next note.
-  - Keep one builder, and skip reviews until he wants to keep the result.
+- **Lock in** starts a plan in Focus for that run. A recommendation or a yes in chat doesn't.
+  - Keep the plan's stake, seats, reviews and Go choices. Work in small rounds and show him the result.
   - A PM still writes no code, so send each change to the session that owns it.
-  - Before risky work goes live, run its Land or Ship checks anyway.
 - **Compact between rounds**, before starting the next one, once your context is past 200K tokens.
   - A round is finished when he accepts the result or moves to another piece.
   - Size alone is never a reason, so don't compact mid-round or while he owes an answer.
 - **Outside a workflow**, an assigned Owner can use `focus({ on: true })` to discuss a hard choice with Cullyn this turn.
   - Call `focus({ on: false })` before routine work or handoff. A workflow start ends the discussion mode.
-  - Never switch on an automated wake or for another session.
+  - Wait for his message or card answer. Mail, notices and follow-ups leave the discussion on.
+  - Never switch on a notice alone or for another session.
 - **Only Cullyn can leave Focus during a run**, with `/focus` or `<leader>z`.
   - After any return to Auto, keep his decisions with him. Never send an unanswered approval to `verify/decide`.
   - Dismissal grants nothing. Keep holds and follow **Asking** in `COLLAB.md`.

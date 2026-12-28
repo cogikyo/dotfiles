@@ -58,17 +58,17 @@ export function utc(at = new Date()) {
   return at.toISOString();
 }
 
-export function completed(flow: Flow) {
-  const list = steps(flow);
+export function completed(flow: Flow, list: readonly Step[] = steps(flow)) {
   return list.length > 0 && list.every(({ n }) => settled(flow, n));
 }
 
 export function involved(flow: Flow) {
-  return parse(flow.source).stake === "focus";
+  return flow.focus !== undefined || parse(flow.source).stake === "focus";
 }
 
 export function since(flow: Flow, at: string): Flow {
-  return involved(flow) ? { ...flow, focus: at } : flow;
+  const { stake, steps: list } = parse(flow.source);
+  return stake !== "focus" && completed(flow, list) ? flow : { ...flow, focus: at };
 }
 
 export type Change = {
@@ -158,7 +158,7 @@ function running(prior: Flow, title: string) {
 }
 
 export function update(flow: Flow, change: Change): Flow {
-  const list = steps(flow);
+  const { steps: list, stake } = parse(flow.source);
   const known = new Map(list.map((step) => [step.n, step]));
   const { done = [], skip = [], fail = [], repair = [], check } = change;
   const named = [...done, ...skip, ...fail, ...repair, ...(check ? [check.step] : [])];
@@ -193,7 +193,9 @@ export function update(flow: Flow, change: Change): Flow {
     delete ticks[n];
   }
   if (check) ticks[check.step] = tick(known.get(check.step)!, ticks[check.step] ?? [], check.items);
-  return { ...flow, marks, ticks, rounds };
+  const next = { ...flow, marks, ticks, rounds };
+  if (flow.focus && stake !== "focus" && (completed(flow, list) || completed(next, list))) delete next.focus;
+  return next;
 }
 
 export function link(flow: Flow, child: string, step: number): Flow {

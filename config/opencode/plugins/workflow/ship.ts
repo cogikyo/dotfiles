@@ -22,6 +22,7 @@ const Ship = Schema.Struct({
   form: Schema.String,
   started: Schema.Boolean,
   chosen: Schema.optionalKey(Schema.Array(Schema.String)),
+  selection: Schema.optionalKey(Schema.Struct({ choice: Schema.NonEmptyString, answeredAt: Schema.Int })),
   items: Schema.Array(Entry),
 });
 export type Ship = typeof Ship.Type;
@@ -159,6 +160,12 @@ export function vault({ storage }: Pick<Plugin.Context, "storage">, promise: typ
   const save = (root: string, ship: Ship) =>
     ship.items.length ? promise(storage.set(key(root), structuredClone(ship))) : promise(storage.remove(key(root)));
 
+  const pending = async (root: string, form: string) => {
+    const ship = await read(root);
+    if (ship?.form !== form || ship.started || !ship.items.length) throw new Error("Workflow ship offer changed.");
+    return ship;
+  };
+
   const live = async (root: string, flow: Flow | undefined) => {
     const ship = await read(root);
     return flow && ship?.started && ship.form === flow.approval ? keep(picked(ship), flow) : undefined;
@@ -168,14 +175,10 @@ export function vault({ storage }: Pick<Plugin.Context, "storage">, promise: typ
     read,
     remove: (root: string) => promise(storage.remove(key(root))),
     offer: (root: string, form: string, items: readonly Entry[]) => save(root, { form, started: false, items }),
-    choose: async (root: string, form: string, chosen: readonly string[]) => {
-      const ship = await read(root);
-      if (ship?.form === form) await save(root, { ...ship, chosen });
-    },
-    start: async (root: string, form: string, chosen: readonly string[]) => {
-      const ship = await read(root);
-      if (ship?.form === form) await save(root, { ...ship, started: true, chosen });
-    },
+    choose: async (root: string, form: string, chosen: readonly string[], selection?: Ship["selection"]) =>
+      save(root, { ...(await pending(root, form)), chosen, ...(selection && { selection }) }),
+    start: async (root: string, form: string, chosen: readonly string[]) =>
+      save(root, { ...(await pending(root, form)), started: true, chosen }),
     rewind: async (root: string, form: string) => {
       const ship = await read(root);
       if (ship?.form === form) await save(root, { ...ship, started: false });

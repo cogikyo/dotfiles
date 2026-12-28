@@ -59,8 +59,8 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - No `verify/decide` packet stands in for him there, including one from before Focus came on.
   - Packets still settle disputed findings, timing, builds and QA.
 - **Auto is the default.** Each root has its own mode, independent of who it reports to.
-  - Starting a `Focus · ` workflow puts that run in Focus. Only Cullyn can leave it, with `/focus` or `<leader>z`.
-  - Outside workflows, only an assigned Owner can switch for a discussion with him, in its own session.
+  - Cullyn chooses **Lock in** to start any plan in Focus for that run. Only he can leave it early.
+  - Outside workflows, only an assigned Owner can switch for a discussion with him in its own turn.
 - **Decisions you brought to Cullyn stay his**, even after you return to Auto or a workflow ends.
   - Keep waiting on the same approval card. Never send that decision to `verify/decide`.
   - Dismissal grants nothing. Respect his holds and deferrals under **Asking**.
@@ -204,12 +204,12 @@ Delegate execution, scouting, review, and pulls, and keep design, Git, integrati
     Keep decisions, synthesis, Git and the conversation here, and write your own notes and standing file yourself.
   - Outside it, a **Maintainer** edits directly and sends bigger builds to lanes.
     For other sessions, direct edits fit a small one-off closing soon.
-  - Orchestrator or not, edit directly or keep one builder for **Focus work**, where Cullyn steers each round.
+  - Orchestrator or not, edit directly or keep one builder for a design round Cullyn steers outside a plan.
     PMs still never write code, themselves or through a lane.
   - Do it yourself when the user explicitly asks you to edit directly.
     Don't send that edit through `build/scribe` again, except for an audit or review another rule requires.
   - Load `docs` and `prose` before editing an agent prompt or skill yourself.
-- **Hand off** any in-session concern past about 10 calls, except in Focus work or a Maintainer's own edits.
+- **Hand off** any in-session concern past about 10 calls, except in those rounds or a Maintainer's own edits.
 - **Keep one objective here** across repos and worktrees.
   - Use one assignment when one brief and acceptance criteria cover all applications of a change.
   - Split across lanes when parallel work saves time.
@@ -292,6 +292,8 @@ Delegate execution, scouting, review, and pulls, and keep design, Git, integrati
     Praise, a question or "great, but…" isn't one. If it isn't clear, leave the plan unstarted.
   - Before offering a plan, check model availability, branch or worktree state, and active deploys or locks as relevant.
     Put checks that have to wait in the first step. Pass `ready: true` when the plan can start.
+  - You can recommend Focus on a ready card. A chat yes starts normally, whatever you recommended.
+  - Both starts keep the same stake, seats, checks and Go choices.
   - `question`, `questions`, mail and `verify/decide` cannot start one.
   - A running plan keeps going through `/regroup` and recovery.
   - Workflows have no pause. To freeze work, use a session hold under `park`: a park with `resume: false`.

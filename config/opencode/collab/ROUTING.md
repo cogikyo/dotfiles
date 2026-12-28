@@ -93,9 +93,10 @@ Usage a lower effort saves goes to other threads, so always try to fit each laun
 
 ## Stakes
 
-Pick Focus, Draft, Land, or Ship before picking agents, since it sets how much process the work gets.
+Pick Draft, Land or Ship before picking agents, since the stake sets the checks the work needs.
 
-- Open every workflow summary with `Focus · `, `Draft · `, `Land · ` or `Ship · `, and say what could go wrong.
+- Open every workflow summary with `Draft · `, `Land · ` or `Ship · `, and say what could go wrong.
+- Cullyn can choose **Lock in** for Focus at any stake. Keep the same seats and checks either way.
 - Check the stakes again before the work reaches anyone new or starts having real effects.
 
 In workflows, put effort into the build and its checks before adding optional reviews.
@@ -108,26 +109,13 @@ If you edited any of it yourself, your own model is a builder too.
 If no independent model is left, hold the review instead of skipping it or giving it to a builder.
 Pass `fallback: []` for a builder standing in for review, since its role permits routine switches.
 
-### Focus: with the user
-
-The user steers each round, often on an experiment.
-
-- Make the change, show it, and take the next note.
-- Edit directly or keep one builder, and skip reviews and the decider until he wants to keep it.
-- Run only the check that shows it works.
-- A round needs no workflow. Use a `Focus · ` plan when its steps are worth tracking.
-  - Starting it puts that run in Focus. Only Cullyn can leave Focus before the run finishes.
-  - An Owner's discussion switch applies outside workflows and never sets a plan's stake.
-- It sets only the **pace**.
-  - Before risky work goes live, run its Land or Ship checks, even with the user watching.
-  - Keep every review a Draft, Land or Ship plan requires.
-
 ### Draft: make it work
 
 It has to work, but it doesn't have to be perfect, and it will likely be simplified later.
 Nobody depends on it yet: UI drafts, preview pages, design rounds, and read-only tools.
 
 - **One builder** runs the smallest check and renders visual work before handoff.
+  - A round the user steers needs no plan. Make the change, show it and take the next note.
 - No review or design decider runs before the **user has seen it**.
 - The user's feedback goes back to the **lane that built it**.
 - Once the user wants to keep it, run **one review seat**, mostly to simplify it.
@@ -296,7 +284,7 @@ Omitting `fallback` on a new reviewer also locks its seat.
 ### ㊏Verify
 
 Verifiers check a stated claim, or run the real thing.
-At the Focus and Draft stakes, the user judges the interaction after the builder's own checks.
+At the Draft stake, the user judges the interaction after the builder's own checks.
 His verdict never replaces required QA.
 For Land and Ship work, add a separate QA seat when a failure is hard to reproduce, a call needs independent evidence, or the stakes call for it.
 Use one before implementation when an open external claim decides the design.

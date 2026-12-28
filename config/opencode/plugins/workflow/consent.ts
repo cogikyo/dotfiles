@@ -9,7 +9,7 @@ import { Cause, Clock, DateTime, Deferred, Effect, Latch, Option, Schedule, Sche
 import { isDeepStrictEqual } from "node:util";
 import { ineligible } from "../done/state.ts";
 import { unavailable } from "../lanes/pick.ts";
-import { goable, type Item } from "../publish/item.ts";
+import { digest, goable, yes as grant, type Item } from "../publish/item.ts";
 import { atCall, follows, protect } from "../mail/admission.ts";
 import { opened } from "../mail/store.ts";
 import { barred, frozen, humanInput, humanUser } from "../sessions/hold.ts";
@@ -25,8 +25,10 @@ import {
   late,
   lateNote,
   latest,
+  matches,
   repeated,
   offer,
+  startToken,
   submitted,
   submittedPlan,
   trace,
@@ -39,9 +41,11 @@ import {
   type Offer,
   type Propose,
 } from "./offer.ts";
+import { parse, shipped } from "./parse.ts";
 import {
   delivery,
   openingKey,
+  ProposalInput,
   ref,
   reviewing,
   reviewKey,
@@ -54,8 +58,8 @@ import {
 } from "./review.ts";
 import { routePlan } from "./routing.ts";
 import { ReviewMarker, type Proposal } from "./rpc.ts";
-import { plain, resolve, type Vault } from "./ship.ts";
-import { since, utc, type Flow } from "./state.ts";
+import { plain, resolve, type Ship, type Vault } from "./ship.ts";
+import { involved, since, utc, type Flow } from "./state.ts";
 import { shorten } from "./summary.ts";
 import { FRESH, heard, spentBy, type Words } from "./yes.ts";
 
@@ -268,15 +272,23 @@ function proposed(message: Message, row?: Review) {
 }
 
 const offering = `SELECT ${transcript} FROM session_message m WHERE m.session_id = ? AND m.id = ?`;
+const proposedInput = Schema.decodeUnknownOption(ProposalInput, { onExcessProperty: "error" });
 
 function original(file: string, row: Review) {
   const found = opened(file, (db) =>
     db.query<{ message: string }, [string, string]>(offering).get(row.sessionID, row.messageID),
   );
   const call: Message | undefined = found && JSON.parse(found.message);
-  const meta = call?.content?.find(({ id }) => id === row.callID)?.state?.metadata;
-  const source = call && proposed(call, row) && submittedPlan(call, row.callID);
-  if (source && handoff(meta)) return { source, base: meta.workflow.base, summary: meta.workflow.card?.summary };
+  if (!call || !proposed(call, row)) return;
+  const parts = call.content?.filter((part) => part.type === "tool" && part.id === row.callID);
+  if (parts?.length !== 1) return;
+  const [part] = parts;
+  const input = Option.getOrUndefined(proposedInput(part.state?.input));
+  if (!input || (input.recommend && !input.ready)) return;
+  const source = submittedPlan(call, row.callID);
+  const meta = part.state?.metadata;
+  if (source && handoff(meta))
+    return { source, base: meta.workflow.base, summary: meta.workflow.card?.summary, input, part };
 }
 
 const newerInput = `SELECT 1 FROM session_message WHERE session_id = ? AND seq > ? AND ${humanInput("data", "lab")} LIMIT 1`;
@@ -514,7 +526,7 @@ const formState = (api: Forms, target: { sessionID: string; formID: Form.ID }) =
   );
 
 function native(entry: Entry) {
-  return form(entry.context, entry.workflow, entry.input.ready === true, entry.items);
+  return form(entry.context, entry.workflow, entry.draft, entry.items);
 }
 
 function recognized(entry: Entry, stored: unknown) {
@@ -528,7 +540,7 @@ async function lookup(run: Run, entry: Entry, signalled = false) {
   );
   if (Option.isNone(detail)) return;
   const { state, ...stored } = detail.value;
-  if (recognized(entry, stored)) return state;
+  return recognized(entry, stored) ? state : { status: "cancelled" as const };
 }
 
 async function allowed(run: Run, entry: Entry | Review) {
@@ -589,7 +601,7 @@ async function confirmNotice(run: Run, row: Result) {
   if (result === "unknown") throw new Error("Workflow notice delivery remains uncertain.");
 }
 
-type Reply = { at: number; goes: readonly string[]; prepared: string; words?: Words };
+type Reply = { at: number; focus: boolean; goes: readonly string[]; prepared: string; words?: Words };
 type Verify = () => Promise<"ready" | "mail" | undefined>;
 
 const approvals = ({ items }: Entry, goes: readonly string[]) => {
@@ -618,15 +630,15 @@ async function press(run: Run, entry: Entry, reply: Reply, idle: string) {
   return initial === "ready" ? start(run, entry, reply, verify) : initial;
 }
 
-async function start(run: Run, entry: Entry, { at, goes, prepared, words }: Reply, verify: Verify) {
+async function start(run: Run, entry: Entry, { at, focus, goes, prepared, words }: Reply, verify: Verify) {
   const { draft, before: base } = entry;
   const { sessionID } = draft;
-  const flow = since(entry.after, utc(new Date(at)));
+  const flow = focus || involved(entry.after) ? since(entry.after, utc(new Date(at))) : entry.after;
   const starting: Starting = { ...draft, state: "starting" };
   await run.records.save(starting);
   let checked = await verify();
   if (checked === "ready") {
-    await run.ships.start(sessionID, draft.formID, goes);
+    if (entry.items.length) await run.ships.start(sessionID, draft.formID, goes);
     await run.save(sessionID, flow);
     checked = await verify();
   }
@@ -720,33 +732,51 @@ function release(entry: Entry, reason: Withdraw = "settled") {
   entry.release?.();
 }
 
-const noted = ({ workflow }: Entry, { q0, start: begun }: Form.Answer) =>
-  begun === undefined ? q0 : `run:${workflow.id}`;
+const noted = ({ draft }: Entry, { q0, start: begun }: Form.Answer) =>
+  begun === undefined ? q0 : draft.starts ? begun : `run:${draft.formID}`;
 
-function choose({ workflow, items, chosen, context, draft }: Entry, answer: Form.Answer) {
-  const recalled = !!draft.choice && isDeepStrictEqual(answer, { q0: draft.choice });
-  if (!recalled) return decision(workflow, answer, { root: context.sessionID, items });
-  const choice = decision(workflow, answer, { root: context.sessionID, items: [] });
-  return choice?.kind === "run" ? { ...choice, goes: chosen } : choice;
+function restored({ draft, items, chosen }: Entry): Form.Answer | undefined {
+  const { sessionID, formID, choice, starts } = draft;
+  if (!choice) return;
+  if (!items.length) return { q0: choice };
+  const mark = digest({ form: formID, root: sessionID, items });
+  const token = !starts && choice === `run:${formID}` ? `start:${mark}` : choice;
+  if (token !== `start:${mark}` && token !== `focus:${mark}`) return { q0: choice };
+  return { start: token, go: chosen.length ? chosen.map((id) => grant(mark, id)) : ["hold"] };
 }
 
-async function remember(run: Run, { draft }: Entry, choice: Decision, q0: string) {
-  const { sessionID, formID } = draft;
-  if (choice.kind === "run") await run.ships.choose(sessionID, formID, choice.goes);
-  const saved = { ...draft, choice: q0 };
+function choose(entry: Entry, answer: Form.Answer) {
+  const { workflow, items, chosen, draft } = entry;
+  const choice = decision(workflow, answer, { root: draft.sessionID, items, starts: draft.starts });
+  if (draft.choice && draft.choice !== noted(entry, answer)) return;
+  if (draft.choice && choice?.kind === "run" && !isDeepStrictEqual(choice.goes, chosen)) return;
+  return choice;
+}
+
+async function remember(run: Run, entry: Entry, pick: Decision, reply: Extract<Signal, { kind: "reply" }>) {
+  const { draft, items } = entry;
+  if (draft.choice) return draft;
+  const choice = noted(entry, reply.answer);
+  if (typeof choice !== "string") throw new Error("Workflow answer is missing.");
+  const selection = draft.starts && pick.kind === "run" ? { choice, answeredAt: reply.at } : undefined;
+  if (pick.kind === "run" && items.length) {
+    await run.ships.choose(draft.sessionID, draft.formID, pick.goes, selection);
+    entry.chosen = pick.goes;
+  }
+  const saved = { ...draft, choice, ...selection };
   await run.records.save(saved);
   return saved;
 }
 
 function recoveredChoice(entry: Entry, state: Form.State | undefined, signal: Signal | undefined) {
-  const given = signal?.kind === "reply" && !state ? signal.answer : undefined;
-  const answer = state?.status === "answered" ? state.answer : given;
-  const q0 = entry.draft.choice;
-  if (signal?.kind === "cancelled") return;
-  if (signal?.kind === "reply" && (!timely(entry, signal.at) || (state && !isDeepStrictEqual(signal.answer, answer))))
-    return;
-  if (q0 && state && (!answer || noted(entry, answer) !== q0)) return;
-  return choose(entry, answer ?? { q0: q0 ?? "" });
+  if (state?.status === "cancelled" || signal?.kind === "cancelled") return;
+  if (signal?.kind === "reply") {
+    if (!timely(entry, signal.at) || (state?.status === "answered" && !isDeepStrictEqual(signal.answer, state.answer)))
+      return;
+    return choose(entry, signal.answer);
+  }
+  const answer = state?.status === "answered" ? state.answer : !state ? restored(entry) : undefined;
+  return answer && choose(entry, answer);
 }
 
 function recovered(entry: Entry, state: Form.State | undefined, signal: Signal | undefined): Note | undefined {
@@ -822,13 +852,14 @@ type Settlement = {
   state: Form.State | undefined;
 };
 
-async function resumable(run: Run, entry: Entry, { position, signal }: Settlement) {
-  if (position !== "current" || !snapshot(run.file, entry)) return false;
+async function resumable(run: Run, entry: Entry, { position, signal, state }: Settlement) {
+  if (position !== "current") return false;
+  if (state?.status === "pending" && signal?.kind === "reply") state = await lookup(run, entry, true);
+  if (!snapshot(run.file, entry)) return false;
   if (!signal) return true;
-  const choice = recoveredChoice(entry, undefined, signal);
+  const choice = recoveredChoice(entry, state, signal);
   if (signal.kind !== "reply" || choice?.kind !== "run") return false;
-  const q0 = noted(entry, signal.answer);
-  if (!entry.draft.choice && typeof q0 === "string") await remember(run, entry, choice, q0);
+  await remember(run, entry, choice, signal);
   return true;
 }
 
@@ -927,14 +958,8 @@ async function open(run: Run, entry: Entry) {
 }
 
 function verifiedReply(entry: Entry, state: Form.State | undefined, signal: Extract<Signal, { kind: "reply" }>) {
-  const q0 = noted(entry, signal.answer);
-  const recorded =
-    entry.draft.choice === q0 ||
-    !state ||
-    (state.status === "answered" && isDeepStrictEqual(state.answer, signal.answer));
-  if (!timely(entry, signal.at) || !recorded || !awaitingReply(entry)) return;
-  const choice = choose(entry, signal.answer);
-  if (choice && typeof q0 === "string") return { choice, q0 };
+  if (!awaitingReply(entry) || (state?.status === "pending" && !entry.draft.choice)) return;
+  return recoveredChoice(entry, state, signal);
 }
 
 const review = Effect.fn("workflow.review")(function* (run: Run, entry: Entry) {
@@ -953,9 +978,8 @@ const review = Effect.fn("workflow.review")(function* (run: Run, entry: Entry) {
     return state?.status === "cancelled" && state.message !== undefined
       ? withdrawnNote(state.message)
       : interruptedNote();
-  const reply = verifiedReply(entry, state, signal);
-  if (!reply) return interruptedNote();
-  const { choice, q0 } = reply;
+  const choice = verifiedReply(entry, state, signal);
+  if (!choice) return interruptedNote();
   const saved = yield* Effect.promise(() =>
     run.serial(sessionID, async () => {
       if (
@@ -965,12 +989,12 @@ const review = Effect.fn("workflow.review")(function* (run: Run, entry: Entry) {
         !isDeepStrictEqual(entry.draft, await run.records.read(sessionID))
       )
         return false;
-      entry.draft = await remember(run, entry, choice, q0);
+      entry.draft = await remember(run, entry, choice, signal);
       return true;
     }),
   ).pipe(Effect.uninterruptible);
   if (!saved) return;
-  if (choice.kind === "run") return yield* onRun(run, entry, { at: signal.at, goes: choice.goes });
+  if (choice.kind === "run") return yield* onRun(run, entry, { at: entry.draft.answeredAt ?? signal.at, ...choice });
   yield* run.ctx.session.wait({ sessionID });
   return choiceNote(choice);
 });
@@ -1089,16 +1113,17 @@ async function agree(run: Run, sessionID: Session.ID, busy: number, { yes, ship 
     notice: SessionMessage.ID.create(),
     source: plan.source,
     busy,
-    input: { propose: plan.source },
+    input: plan.input,
     ...(before && { before }),
   };
   const entry = make(run, draft, plain(listed), { summary: plan.summary });
+  if (!matches(entry, plan.part)) throw new Error(`Not started. The original plan doesn't match. ${FRESH}`);
   await run.promise(check(run.ctx, entry.workflow));
   const prepared = await run.notice.prepare(sessionID, before, entry.after).catch(() => "");
   const goes = ship ? entry.items.filter((item) => !item.ask && goable(item)).map(({ id }) => id) : [];
   const at = await run.promise(Clock.currentTimeMillis);
   await run.ships.offer(sessionID, draft.formID, listed);
-  await start(run, entry, { at, goes, prepared, words }, () =>
+  await start(run, entry, { at, focus: false, goes, prepared, words }, () =>
     vouch().then(
       ({ id }) => (id === words.id ? "ready" : undefined),
       () => undefined,
@@ -1139,13 +1164,13 @@ function checkReplacement(file: string, previous: Review | undefined, messageID:
 }
 
 async function adopt(run: Run, entry: Entry) {
-  const { sessionID, opened: shown, choice: q0 } = entry.draft;
+  const { sessionID, opened: shown } = entry.draft;
   entry.open = !!shown;
   if (!(await allowed(run, entry)) || !isDeepStrictEqual(entry.before, await run.readFlow(sessionID))) return false;
   const list = await run.promise(run.api.list({ sessionID }));
   if (list.some((item) => item.metadata?.kind === "workflow" && !recognized(entry, item))) return false;
   const state = shown && (await lookup(run, entry));
-  const answer = state?.status === "answered" ? state.answer : q0 ? { q0 } : undefined;
+  const answer = state?.status === "answered" ? state.answer : restored(entry);
   const starts = !!answer && choose(entry, answer)?.kind === "run";
   if (state?.status === "cancelled" || (answer && !starts)) return false;
   entry.open = !!state || starts;
@@ -1190,6 +1215,29 @@ async function reconcile(run: Run, root: string, row: Review | undefined) {
   return recoverDraft(run, row);
 }
 
+function verifyOffer(row: Draft, ship: Ship | undefined) {
+  const { steps, stake } = parse(row.source);
+  const count = steps.reduce((n, step) => n + step.details.filter(shipped).length, 0);
+  if (count !== (ship?.items.length ?? 0)) throw new Error("Workflow ship offer is missing or incomplete.");
+  if (row.starts && (!stake || stake === "focus")) throw new Error("Invalid workflow stake.");
+  if (row.input.recommend && (!row.starts || !row.input.ready)) throw new Error("Invalid workflow recommendation.");
+}
+
+function recoverChoice(row: Draft, ship: Ship): Draft {
+  if (!ship.chosen) {
+    if (ship.selection || (row.choice && startToken.test(row.choice.trim())))
+      throw new Error("Missing workflow Go choices.");
+    return row;
+  }
+  if (!row.starts && !ship.selection) return row.choice ? row : { ...row, choice: `run:${row.formID}` };
+  const selection = ship.selection;
+  if (!row.starts || !selection) throw new Error("Missing workflow start choice.");
+  if (!row.choice) return { ...row, ...selection };
+  if (row.choice !== selection.choice || row.answeredAt !== selection.answeredAt)
+    throw new Error("Workflow start choice doesn't match.");
+  return row;
+}
+
 async function recoverDraft(run: Run, saved: Draft) {
   if (!sameLocation(run.ctx, saved)) {
     await run.records.save({ ...ref(saved), state: "superseded", delivery: "silent" });
@@ -1200,10 +1248,9 @@ async function recoverDraft(run: Run, saved: Draft) {
   try {
     const found = await run.ships.read(row.sessionID);
     const ship = found?.form === row.formID ? found : undefined;
-    if (ship?.chosen && !row.choice) {
-      row = { ...row, choice: `run:${row.formID}` };
-      await run.records.save(row);
-    }
+    verifyOffer(saved, ship);
+    if (ship) row = recoverChoice(saved, ship);
+    if (row !== saved) await run.records.save(row);
     entry = make(run, row, plain(ship?.items ?? []), {
       summary: original(run.file, row)?.summary,
       chosen: ship?.chosen,
@@ -1312,6 +1359,7 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
           const { directory, workspaceID } = session.location;
           const draft: Draft = {
             state: "pending",
+            starts: 2,
             sessionID,
             messageID: context.messageID,
             callID: context.id,
@@ -1330,7 +1378,7 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
         }),
       ).pipe(Effect.uninterruptible);
       return {
-        content: `Queued Workflow review with ${ready ? "starting it" : "Double-check"} recommended. End the turn now. Nothing runs until the user starts it. If they clearly say yes in chat instead, start it with \`yes\`. Do not ask a separate question or repeat the plan.${starts(listed)}`,
+        content: `Queued Workflow review with ${input.recommend ? "Lock in (Focus)" : ready ? "the normal start" : "Double-check"} recommended. End the turn now. Nothing runs until the user starts it. A clear yes in chat starts it normally with \`yes\`. Do not ask a separate question or repeat the plan.${starts(listed)}`,
         metadata: { handoff: "workflow", workflow: structuredClone(entry.workflow) },
       };
     }).pipe(explained);

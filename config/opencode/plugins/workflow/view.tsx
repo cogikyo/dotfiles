@@ -1,5 +1,11 @@
 import type { Plugin } from "@opencode/plugin/tui";
-import type { BoxRenderable, Renderable, ScrollBoxRenderable, TextRenderable } from "@opentui/core";
+import {
+  MouseEvent,
+  type BoxRenderable,
+  type Renderable,
+  type ScrollBoxRenderable,
+  type TextRenderable,
+} from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/solid";
 import { Schema } from "effect";
 import { createEffect, createMemo, createRenderEffect, createSignal, For, onCleanup, Show, untrack } from "solid-js";
@@ -18,6 +24,7 @@ import { flip, going, listed } from "./go.ts";
 import { INTERRUPTED_NOTICE } from "./offer.ts";
 import { Proposal } from "./rpc.ts";
 import type { Live } from "./live.ts";
+import { looks } from "./stake.ts";
 import { palette, styled } from "./style.ts";
 
 type Context = Plugin.Context;
@@ -226,6 +233,76 @@ function hosted(node: Renderable, title?: string) {
   });
 }
 
+type Pair = { width: number; left: Renderable; right: Renderable };
+const arranged = new WeakMap<Renderable, Pair>();
+
+function buttons(rows: Renderable[]) {
+  if (rows.length !== 6) return;
+  const [one, two, three] = rows.slice(0, 3).map((row) => {
+    const node = row.getChildren()[0]?.getChildren()[1]?.getChildren().find(textual);
+    return node && leaves(node.textNode)[0];
+  });
+  if (!one || !two || !three || !(one[2].startsWith("★ ") || one[2].endsWith(" (Recommended)"))) return;
+  const lock = [one, two, three].findIndex(([, , label]) => label.includes(looks.focus.glyph));
+  if (lock < 0) return;
+  return { first: lock === 2 ? 1 : 0, recommended: one, second: two[2], right: lock === 2 ? three[2] : two[2] };
+}
+
+function pair(frame: Renderable) {
+  const field = frame
+    .getChildren()[0]
+    ?.getChildren()
+    .findLast((node) => node.getChildren().length);
+  const list = field?.getChildren().at(-1);
+  if (!list || !list.width) return;
+  const previous = arranged.get(list);
+  if (previous?.width === list.width) return previous;
+  const rows = list.getChildren();
+  const found = buttons(rows);
+  if (!found) return;
+  const {
+    first,
+    recommended: [node, at, text],
+    second,
+    right,
+  } = found;
+  const space = list.width - Bun.stringWidth(right) - 4;
+  const label = text.replace(/^★ | \(Recommended\)$/g, "");
+  const full = `${label} (Recommended)`;
+  const shown = Bun.stringWidth(full) + 4 <= (first ? list.width : space) ? full : `★ ${label}`;
+  if (text !== shown) node.replace(shown, at);
+  const minimum = Bun.stringWidth(first ? second : shown) + 4;
+  const left = Math.min(minimum + 2, space);
+  list.flexDirection = "row";
+  list.flexWrap = "wrap";
+  const result = { width: list.width, left: rows[first], right: rows[first + 1] };
+  for (const row of rows) row.width = "100%";
+  if (space >= minimum) {
+    result.left.width = left;
+    result.right.width = list.width - left;
+  }
+  arranged.set(list, result);
+  return result;
+}
+
+function move(context: Context, starts: Pair | undefined, side: "left" | "right") {
+  if (!starts || context.renderer.currentFocusedEditor || starts.left.isDestroyed || starts.right.isDestroyed)
+    return false;
+  const from = side === "left" ? starts.right : starts.left;
+  const to = starts[side];
+  const number = from.getChildren()[0]?.getChildren()[0]?.getChildren().find(textual);
+  if (from.y !== to.y || !number?.fg.equals(context.theme.text.formfield.focused)) return;
+  const event = new MouseEvent(to, {
+    type: "move",
+    button: 0,
+    x: to.x,
+    y: to.y,
+    modifiers: { shift: false, alt: false, ctrl: false },
+  });
+  event.stopPropagation();
+  to.processMouseEvent(event);
+}
+
 function follow(context: Context, node: Renderable, title: () => string | undefined) {
   node.onLifecyclePass = () => {
     node.visible = !!hosted(node, title());
@@ -252,8 +329,18 @@ function Card(props: {
   let restore: (() => void) | undefined;
   onCleanup(() => restore?.());
   let scroll: ScrollBoxRenderable | undefined;
-  if (props.proposal)
-    props.context.keymap.layer(() => ({
+  let starts: Pair | undefined;
+  const context = untrack(() => props.context);
+  if (untrack(() => props.proposal)) {
+    context.keymap.layer(() => ({
+      mode: "form",
+      priority: 1,
+      commands: [
+        { bind: "left", run: () => move(context, starts, "left") },
+        { bind: "right", run: () => move(context, starts, "right") },
+      ],
+    }));
+    context.keymap.layer(() => ({
       mode: "form",
       enabled: () => !props.inline || (clipped() && height() > 1),
       commands: [
@@ -261,6 +348,7 @@ function Card(props: {
         { bind: "pagedown", run: () => scroll?.scrollBy(Math.max(1, scroll.height - 1)) },
       ],
     }));
+  }
   const shown = createMemo(() => (props.proposal ? undefined : props.live.shown(props.sessionID)));
   const tones = createMemo(() => palette(props.context.theme, props.context.themeMode));
   const fit = (width: number) => Math.trunc(width) - (props.inline ? 2 * indent : 0);
@@ -298,8 +386,9 @@ function Card(props: {
         const below = this.parent;
         if (!below) return;
         if (room() <= 0 && this.width > 0) setRoom(fit(this.width));
-        if (props.inline) return void setHeight(Math.min(lines(), limit(this, below)));
         const form = props.proposal && hosted(this, title());
+        starts = form && pair(form);
+        if (props.inline) return void setHeight(Math.min(lines(), limit(this, below)));
         const foot = (form && below.getChildren().find((node) => node.id === ships && node.visible)) ?? form;
         setBottom(foot ? below.y + below.height - foot.y : "100%");
         setHeight(Math.max(0, (foot ?? below).y - top(below)));

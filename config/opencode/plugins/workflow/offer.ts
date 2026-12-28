@@ -30,10 +30,7 @@ export type Message = {
   readonly content?: readonly Part[];
 };
 
-export type Propose = {
-  readonly propose: string;
-  readonly ready?: boolean;
-};
+export type Propose = Draft["input"] & { readonly propose: string };
 
 export type Offer = ReturnType<typeof offer> & {
   context: Pick<Tool.Context, "sessionID" | "messageID" | "id" | "agent">;
@@ -43,7 +40,7 @@ export type Offer = ReturnType<typeof offer> & {
 };
 
 export type Decision =
-  | { readonly kind: "run"; readonly goes: readonly string[] }
+  | { readonly kind: "run"; readonly focus: boolean; readonly goes: readonly string[] }
   | { readonly kind: "recheck" }
   | { readonly kind: "delay"; readonly reason?: string }
   | { readonly kind: "dismiss" }
@@ -69,13 +66,13 @@ export function latest(plan: string, open?: string) {
   return text;
 }
 
-export function vet(plan: string) {
+export function vet(plan: string, changing?: Flow) {
   const { text, partial } = unwrap(plan);
   if (partial || !text.trim()) throw new Error("The plan is empty or cut off. Pass the whole plan as one string.");
   const parsed = parse(text);
-  if (!parsed.stake)
+  if (!parsed.stake || (parsed.stake === "focus" && (!changing || parse(changing.source).stake !== "focus")))
     throw new Error(
-      "The workflow summary line (right after the title) must open with `Focus · `, `Draft · `, `Land · `, or `Ship · ` followed by what could go wrong and what the work achieves (for example, `Land · A bad rule would reach every session, but one revert undoes it.`). Call workflow again with the full corrected plan.",
+      "The workflow summary line (right after the title) must open with `Draft · `, `Land · ` or `Ship · ` followed by what could go wrong and what the work achieves. Focus is a choice on the card. Call workflow again with the full corrected plan.",
     );
   const tag = tagline(parsed.title);
   const size = Bun.stringWidth(tag);
@@ -156,7 +153,7 @@ export function submittedPlan({ content }: Message, callID: string) {
   if (proposes(input)) return unwrap(input.propose).text;
 }
 
-function matches(entry: Offer, part: Part) {
+export function matches(entry: Offer, part: Part) {
   const metadata = { handoff: "workflow", workflow: entry.workflow };
   return (
     part.name === "workflow" &&
@@ -251,24 +248,29 @@ export function offer(before: Flow | undefined, source: string, id = Form.ID.cre
   return { before, after: { ...next, approval: id }, workflow };
 }
 
+const option = (value: string, label: string, first: boolean) => ({
+  value,
+  label: first ? `${label} (Recommended)` : label,
+});
+
 export function form(
   { sessionID, messageID, id }: Offer["context"],
   workflow: Proposal,
-  ready = false,
+  { starts, input: { ready, recommend } }: Pick<Draft, "starts" | "input">,
   items: readonly Item[] = [],
 ): Form.Info {
   const title = "Workflow";
   const { stake } = workflow.card;
   const go = stake ? looks[stake].action : "Run this";
   const bound = { form: workflow.id, root: sessionID, items };
-  const run = {
-    value: items.length ? `start:${digest(bound)}` : `run:${workflow.id}`,
-    label: ready ? `${go} (Recommended)` : go,
-  };
-  const recheck = { value: `recheck:${workflow.id}`, label: ready ? "Double-check" : "Double-check (Recommended)" };
+  const token = items.length ? digest(bound) : workflow.id;
+  const run = option(`${items.length ? "start" : "run"}:${token}`, go, !!ready && !recommend);
+  const lock = option(`focus:${token}`, looks.focus.action, recommend === "focus");
+  const recheck = option(`recheck:${workflow.id}`, "Double-check", !ready);
   const delay = { value: `delay:${workflow.id}`, label: "Delay" };
   const dismiss = { value: `dismiss:${workflow.id}`, label: "Dismiss" };
-  const first = ready ? [run, recheck] : [recheck, run];
+  const buttons = starts === 2 ? [run, lock] : [run];
+  const first = recommend ? [lock, run, recheck] : ready ? [...buttons, recheck] : [recheck, ...buttons];
   const review = {
     key: "q0",
     type: "string" as const,
@@ -284,7 +286,7 @@ export function form(
     metadata: { kind: "workflow", tool: { messageID, id }, workflow, ...(items.length && { offer: 2, items }) },
     fields: items.length
       ? [
-          { key: "start", type: "string", title, custom: false, options: [run] },
+          { key: "start", type: "string", title, custom: false, options: buttons },
           {
             key: "go",
             type: "multiselect",
@@ -310,36 +312,34 @@ const Delayed = Schema.Struct({
 });
 const decodeDelay = Schema.decodeUnknownOption(Schema.fromJsonString(Delayed), { onExcessProperty: "error" });
 
-const reserved = /^(?:(?:run|recheck|delay|dismiss):frm_[A-Za-z0-9_-]+|start:[a-f0-9]{64})$/;
+export const startToken = /^(?:run|focus|start):\S*$/;
+const reserved = /^(?:drive|recheck|delay|dismiss|ok):\S*$/;
 
-type Shipping = { readonly root: string; readonly items: readonly Item[] };
+type Shipping = { readonly root: string; readonly items: readonly Item[]; readonly starts?: 2 };
 
 export function decision(
   workflow: Pick<Proposal, "id" | "seats">,
   { q0: text, start: begun, go, ...rest }: Form.Answer,
-  { root, items }: Shipping,
+  { root, items, starts }: Shipping,
 ): Decision | undefined {
   if (Object.keys(rest).length) return;
   if (begun !== undefined || go !== undefined) {
     const bound = { form: workflow.id, root, items };
-    if (!items.length || text !== undefined || begun !== `start:${digest(bound)}`) return;
+    if (!items.length || text !== undefined) return;
+    const mark = digest(bound);
+    const focus = starts === 2 && begun === `focus:${mark}`;
+    if (!focus && begun !== `start:${mark}`) return;
     const goes = go === undefined ? [] : picked(bound, go);
-    return goes && { kind: "run", goes };
+    if (!goes || items.some((item) => goes.includes(item.id) && !goable(item))) return;
+    return { kind: "run", focus, goes };
   }
   if (typeof text !== "string" || !text.trim()) return;
-  if (text === `run:${workflow.id}`) return items.length ? undefined : { kind: "run", goes: [] };
+  const focus = starts === 2 && text === `focus:${workflow.id}`;
+  if (!items.length && (focus || text === `run:${workflow.id}`)) return { kind: "run", focus, goes: [] };
   if (text === `recheck:${workflow.id}`) return { kind: "recheck" };
   if (text === `delay:${workflow.id}`) return { kind: "delay" };
   if (text === `dismiss:${workflow.id}`) return { kind: "dismiss" };
-  const trimmed = text.trim();
-  if (
-    trimmed === `run:${workflow.id}` ||
-    trimmed === `recheck:${workflow.id}` ||
-    trimmed === `delay:${workflow.id}` ||
-    trimmed === `dismiss:${workflow.id}` ||
-    reserved.test(trimmed)
-  )
-    return;
+  if (startToken.test(text.trim()) || reserved.test(text.trim())) return;
   if (!text.isWellFormed() || text.includes("\0") || Buffer.byteLength(text) > 32 * 1024) return;
   const deferred = delayed(workflow, text);
   if (deferred) return deferred;

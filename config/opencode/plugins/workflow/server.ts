@@ -47,7 +47,6 @@ import {
   status,
   unlink,
   update,
-  utc,
   type Change,
 } from "./state.ts";
 import { cards, detail, pack, summarize } from "./summary.ts";
@@ -57,15 +56,19 @@ const Steps = Schema.Array(Schema.Int);
 const Input = Schema.Struct({
   propose: Schema.optionalKey(Schema.String).annotate({
     description:
-      'The whole plan, starting with its title line and then its summary line: "<title line>\\n<summary line>\\n1 …". Text in your reply is not read. Call alone (optionally with `ready`) and end the turn. Only the user starts it, on its card or with a clear yes in chat (`yes`).',
+      'The whole plan: "<title line>\\n<Draft, Land or Ship> · <summary>\\n1 …". Text in your reply is not read. Call alone (optionally with `ready` and `recommend`) and end the turn. Only the user starts it, on its card or with a clear yes in chat (`yes`).',
   }),
   ready: Schema.optionalKey(Schema.Boolean).annotate({
     description:
       "With `propose`: set true after checking that the plan can start. Otherwise Double-check is highlighted first.",
   }),
+  recommend: Schema.optionalKey(Schema.Literal("focus")).annotate({
+    description:
+      "Only with `propose` and `ready: true`. Recommend Lock in when the user wants to steer decisions this run. Omit to recommend the normal start. Both keep the same checks and Go choices.",
+  }),
   yes: Schema.optionalKey(Schema.String).annotate({
     description:
-      "The user's exact words from their newest message, when they clearly say yes to the last plan you offered. Starts that plan as offered, even if its card has closed. Call alone (optionally with `ship`).",
+      "The user's exact words from their newest message, when they clearly say yes to the last plan you offered. Starts it normally, even if you recommended Focus or its card has closed. Call alone (optionally with `ship`).",
   }),
   ship: Schema.optionalKey(Schema.Literal(true)).annotate({
     description:
@@ -131,14 +134,19 @@ function parseInput(input: unknown): { readonly value: Input } | { readonly erro
     return {
       error: new Tool.Error({
         message:
-          "Invalid workflow input. Propose with {propose:string} (optional ready:boolean) or revise the running plan with {change:string} (optional said:string), each holding the whole plan.",
+          'Invalid workflow input. Use `propose` with the whole plan, optionally `ready: true` and `recommend: "focus"`, or `change` with the whole revision and optional `said`.',
       }),
     };
   const { value } = parsed;
   if (value.ready !== undefined && value.propose === undefined)
     return { error: new Tool.Error({ message: "`ready` only applies with `propose`." }) };
-  if (value.propose !== undefined && Object.keys(value).some((name) => name !== "propose" && name !== "ready"))
-    return { error: new Tool.Error({ message: "Propose with {propose:string} (optional ready:boolean) alone." }) };
+  if (value.recommend && !value.ready)
+    return { error: new Tool.Error({ message: "`recommend` needs `propose` and `ready: true`." }) };
+  if (
+    value.propose !== undefined &&
+    Object.keys(value).some((name) => !["propose", "ready", "recommend"].includes(name))
+  )
+    return { error: new Tool.Error({ message: "Call `propose` alone, optionally with `ready` and `recommend`." }) };
   if (value.ship && value.yes === undefined)
     return { error: new Tool.Error({ message: "`ship` only applies with `yes`." }) };
   if (value.yes !== undefined && Object.keys(value).some((name) => name !== "yes" && name !== "ship"))
@@ -363,7 +371,7 @@ export default Plugin.define({
           if (!flow) throw new Error(NONE);
           const stuck = stakeless(flow);
           if (stuck) throw new Error(`Not changed. ${stuck}`);
-          const source = vet(plan);
+          const source = vet(plan, flow);
           const why = unfit(flow, source);
           if (why) throw new Error(`Not changed. ${why}`);
           if (source === flow.source) throw new Error("Not changed. This is already the running plan.");
@@ -382,9 +390,9 @@ export default Plugin.define({
           await routePlan(top, source, flow.source);
           const links = relink(flow, next, await lanes(flow, { strict: true }));
           was = await finishing(top, flow, next);
-          const { approval: _, ...revised } = { ...next, links };
-          const at = involved(flow) ? involvedAt(file, top, flow) : utc();
-          return since({ ...revised, ...(flow.approval && { approval: flow.approval }) }, at);
+          const { approval: _, ...rest } = next;
+          const revised = { ...rest, links, ...(flow.approval && { approval: flow.approval }) };
+          return involved(flow) ? since(revised, involvedAt(file, top, flow)) : revised;
         });
         if (!before || !after) throw new Error(NONE);
         const record = notice(`Plan changed to rev ${after.rev}`, outline(before, after), quote);
@@ -675,11 +683,7 @@ export default Plugin.define({
             const checked = parseInput(input);
             if ("error" in checked) return checked.error;
             const { value } = checked;
-            if (value.propose !== undefined)
-              return propose(
-                context,
-                value.ready === undefined ? { propose: value.propose } : { propose: value.propose, ready: value.ready },
-              );
+            if (value.propose !== undefined) return propose(context, { ...value, propose: value.propose });
             if (value.yes !== undefined) return accept(context, { yes: value.yes, ...(value.ship && { ship: true }) });
             return Effect.tryPromise({
               try: async () => ({ content: await run(value, context.sessionID) }),

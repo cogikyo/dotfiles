@@ -1,6 +1,7 @@
 import type { Plugin } from "@opencode/plugin/tui";
 import { createStore } from "solid-js/store";
 import { digest, goable, offered, yes } from "../publish/item.ts";
+import { looks } from "./stake.ts";
 
 type Form = NonNullable<ReturnType<Plugin.Context["data"]["session"]["form"]["list"]>>[number];
 
@@ -22,26 +23,43 @@ export function flip(form: Form, id: string) {
 
 export const forget = (id: string) => setPicks(id, undefined!);
 
-const composed = new WeakMap<Form, { readonly shown: Form; readonly start: string }>();
+const composed = new WeakMap<Form, { readonly shown: Form; readonly starts: Map<string, string> }>();
 
 function compose(form: Form) {
   return composed.getOrInsertComputed(form, () => {
-    const [starting, , review] = form.fields;
-    if (starting.type !== "string" || review?.type !== "string") return { shown: form, start: "" };
-    const start = `start ${crypto.randomUUID()}`;
-    const run = { ...starting.options![0], value: start };
-    const [recheck, ...rest] = review.options!;
-    const options = run.label.endsWith("(Recommended)") ? [run, recheck, ...rest] : [recheck, run, ...rest];
-    return { shown: { ...form, fields: [{ ...review, options }] }, start };
+    const starts = new Map<string, string>();
+    const review = form.fields.at(-1);
+    if (review?.type !== "string" || review.key !== "q0" || !review.options) return { shown: form, starts };
+    const start = form.fields[0];
+    const buttons = start.type === "string" && start.key === "start" && listed(form).length ? start.options : undefined;
+    const options = [...(buttons ?? []), ...review.options];
+    const lock = options.find((option) => option.value.startsWith("focus:"));
+    if (!buttons && !lock) return { shown: form, starts };
+    const recommended = options.findIndex((option) => option.label.endsWith(" (Recommended)"));
+    if (recommended > 0) options.unshift(...options.splice(recommended, 1));
+    const field = {
+      ...review,
+      ...(lock && { description: "Lock in starts Focus" }),
+      options: options.map((option) => {
+        const label = option === lock ? `${looks.focus.glyph} ${option.label}` : option.label;
+        if (!buttons?.includes(option)) return { value: option.value, label };
+        const value = `start ${crypto.randomUUID()}`;
+        starts.set(value, option.value);
+        return { value, label };
+      }),
+    };
+    return { shown: { ...form, fields: [field] }, starts };
   });
 }
 
-export const card = (form: Form) => (listed(form).length ? compose(form).shown : form);
+export const card = (form: Form) => (form.metadata?.kind === "workflow" ? compose(form).shown : form);
 
 export function begin(form: Form, value: string) {
   const items = listed(form);
-  if (!items.length || value !== compose(form).start) return;
+  if (!items.length) return;
+  const start = compose(form).starts.get(value);
+  if (!start) return;
   const mark = digest({ form: form.id, root: form.sessionID, items });
   const go = items.flatMap(({ id }) => (going(form, id) ? [yes(mark, id)] : []));
-  return { start: `start:${mark}`, go: go.length ? go : ["hold"] };
+  return { start, go: go.length ? go : ["hold"] };
 }

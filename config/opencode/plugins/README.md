@@ -1236,18 +1236,20 @@ Work waits and automatic quota recovery do not request checkpoints.
 
 ## Focus
 
-**Auto is the default.** Starting a `Focus · ` workflow puts that run in Focus.
+**Auto is the default.** Choose **Lock in** on a [workflow card](#workflow) to make the decisions in Focus for that run.
 To leave Focus for the rest of the run, use `<leader>z`, `/focus` or **Exit Focus** in the palette.
 The plan keeps its stake and checks.
 Sessions never inherit Focus from the sessions they report to.
 
 **Outside workflows**, an assigned Owner can use `focus({ on: true })` for a difficult discussion with Cullyn.
 The Owner calls `focus({ on: false })` before routine work or handoff.
-`focus/discussion.ts` ties this to the current user message or question answer in that root's active turn, in server memory only.
-Idle, interruption, loss of the role, mail or automation input, and starting any workflow end it.
+`focus/discussion.ts` ties this to Cullyn's first message or question answer in that root's active turn, in server memory only.
+Follow-ups, mail and notices leave it on. Notices alone can't start it.
+Idle, interruption, compaction, a move, a hold, loss of the role or a workflow start ends it.
+Finishing a plan never restores the discussion.
 Neither mode changes `/goal`, releases a hold or transfers an outstanding decision to an agent.
 
-A Focus plan counts from when Cullyn started it, or from the [change](#changing-a-running-plan) that made it a Focus plan, until it ends or every step is settled.
+Focus lasts from **Lock in** until Cullyn leaves it, the plan stops or ends, or every step is settled.
 When its last step turns Focus off, Workflow adds a line to the thread.
 `workflow/review.ts` reads plans straight from Workflow's store, without its queue, because Workflow checks Focus while handling a change.
 Exits and Owner switches use the same per-root queue as workflow writes.
@@ -3019,20 +3021,25 @@ A log taking over five seconds opens without jumping. Missing `kitty` or `lazygi
 A string wrapped in a `workflow` fence is unwrapped.
 Follow the [workflow skill](../skills/prose/diagrams/workflow/SKILL.md) for the checks and plan format.
 Call `workflow` alone and end the turn. Pass `ready: true` when the plan can start.
-Only the user starts a proposed workflow, even for read-only work, with the form's one start button or [a yes in chat](#a-yes-in-chat).
+Only the user starts a proposed workflow, even for read-only work, with either start on the card or [a yes in chat](#a-yes-in-chat).
 Later edits to a running plan go through [`change`](#changing-a-running-plan).
 The tool refuses incomplete or clipped cards, more than 40 steps, cards over 32 KiB and unavailable agents or models.
 It also refuses a new plan whose tagline, the heading's text after the first `: `, is over 32 display cells; stored plans keep longer ones.
-New proposals also require a summary line opening with `Focus · `, `Draft · `, `Land · `, or `Ship · ` followed by text; already-pending and stored workflows without a stake still open, run, and finish.
+New proposals require a summary line opening with `Draft · `, `Land · ` or `Ship · ` followed by text.
+Pending and stored plans with an old `Focus · ` stake or no stake still open, run and finish.
 
 At idle the card opens below chat. It has no **Not now** option.
 Use `<leader>w` to inspect the full plan, including dependencies and exact provider, model and effort.
 Scroll with PgUp/PgDn or the mouse. Press `<leader>w` again to return.
 The compact card can clip or disappear in a short pane.
 
-**Enter submits the highlighted choice.** A ready plan highlights the start button, so Enter approves that exact version.
-The first option is **Lock in**, **Build it**, **Land it** or **Ship it** by stake (**Run this** on older cards).
-Without `ready: true`, **Double-check** comes first instead.
+**Enter submits the highlighted choice.** Use ↑/↓ to select, ←/→ between adjacent starts, or click a choice.
+**Build it** (Draft), **Land it** or **Ship it** starts the plan in Auto.
+To start it in [Focus](#focus), choose **Lock in** at the terminal or **Collab** in Lab.
+Both starts keep the same stake, seats, checks and Go choices.
+`ready: true` recommends the normal start unless the proposal also has `recommend: "focus"`.
+Without `ready: true`, **Double-check** comes first and the tool refuses `recommend`.
+The recommendation comes first, marked ★ when space is tight.
 Plans with [ship lines](#ships-in-a-plan) also show per-item controls.
 
 No other action authorizes execution:
@@ -3050,6 +3057,7 @@ No other action authorizes execution:
 `workflow/consent.ts` saves the latest review in plugin KV `review/<root>` before exposing the form.
 The review is separate from approved progress. `workflow({})` shows its status even when no workflow is stored.
 After a restart, `/reload` or plugin update, an unanswered review comes back as the same card: same form ID, terms and base revision.
+New reviews store `starts: 2` separately from the recommendation so older reviews keep their original choices.
 The server keeps the form if the host still has it, and otherwise reopens it from the saved review once the session is idle.
 This starts no turn and needs nobody to open the session, but some folder must load first. That folder's plugin then loads the others with unsettled reviews.
 A review returns only in the same directory and workspace, with an eligible root, no newer input or plan, and the same tool call, plan and base workflow.
@@ -3065,7 +3073,7 @@ Without that receipt it rolls back the unconfirmed revision. If the receipt cann
 The host keeps form answers in memory only, so the server saves each answer to the review as it arrives.
 A reload or clean shutdown first saves any answer the plugin has received.
 A saved start reply that had not taken effect starts the plan once after a restart or reload, with the usual checks.
-The review does not save when he pressed it, so a Focus plan recovered this way counts from the recovery.
+New cards save the start he picked and when he pressed it. A recovered start on an old Focus card counts from recovery.
 If the server stops before an answer is saved, the card comes back and nothing starts.
 
 A review that cannot come back is **interrupted**, which does not wake the root.
@@ -3113,8 +3121,13 @@ Session closure, move, deletion, revert or a session hold invalidates the offer 
 ### What survives a revision
 
 `workflow/server.ts` stores one workflow per root session in plugin KV `flow/<root>`: plan source, revision, approval ID, step marks, checklist ticks, repair rounds, child links, and the revision diff.
-A Focus plan also stores `focus`, the time it began; a stored `drive` key from an older build is ignored and dropped at the next write.
-An older build refuses a record that has `focus`, so end running Focus plans before going back to one.
+**Lock in** saves `focus`, the time Focus began, separately from the stake.
+Settling the last step clears that time, so reopening a step keeps Focus off.
+A [change](#changing-a-running-plan) keeps that time and approval ID, so a prior exit still applies. A new approval starts a fresh run.
+Old Focus plans still count, and a stored `drive` key is ignored and dropped at the next write.
+Before reverting to a one-start build, stop new offers and settle all two-start reviews and unconfirmed starts.
+End new Focus runs and clear their Go records and any other new-format Go records by ending those plans.
+Otherwise the older build can lose a Go or silently switch a run to Auto.
 The first line of `workflow({})` shows the revision, title and stake.
 The approval notice and `workflow({})` show root context, headroom to the model's `ladder(model).target` compact scale, and unfinished steps × 18K as a rough cost.
 
@@ -3142,6 +3155,7 @@ To revise it, keep the short title; to switch tasks, end it in a separate call f
 ### A yes in chat
 
 `workflow({ yes: "<his exact words>", ship?: true })` starts the last plan offered in the session, read back from its original `propose` call, even if its card has closed.
+A yes starts a new plan in Auto, even if the card recommended Focus.
 The [workflow skill](../skills/prose/diagrams/workflow/SKILL.md#a-yes-in-chat) says what counts as a clear yes.
 The tool can't judge that, so it checks where the words came from and whether the plan can still start.
 
@@ -3170,7 +3184,8 @@ A `deploy: go` line starts as Ask me when its repo is sensitive or has no readab
 A plan with any of them is a versioned offer, with the same `offer: 2`, `items` and digest as [Publish](#the-offer-and-its-answer).
 An item with a blank body can never be Go: a force push, or a post without its text.
 
-Start with the digest-bound `start` choice and optional `go` selections, or send only `q0` for review actions.
+For a plan with no ship lines, send `run:<form>` or `focus:<form>` in `q0`.
+With ship lines, send `start:<digest>` or `focus:<digest>` in `start` with optional `go` selections, or send only `q0` for review actions.
 Omitting `go` or choosing `hold` alone keeps everything on Ask me.
 `run:<id>` isn't valid for these plans. Text in the form never starts one or grants a Go directly.
 
@@ -3178,7 +3193,9 @@ The desk shows the form as usual, with a switch for each item above it and each 
 Click a switch, or press `g` to switch them all.
 
 The choices live under plugin KV `ship/<root>`, apart from the plan, so an older build can still read `flow/<root>`.
-Saving them is what starts the plan: after a crash, the plan starts from them, with the same choices.
+The server saves the start and Go choices together before it records the answer on the review.
+After a crash it recovers both from that write, even when every item stayed on Ask me.
+With no ship lines the review alone holds the answer.
 For eligible sets, `publish` asks `workflow.match` whether an unused Go covers every item before opening a card.
 If one does, the set starts without a card. Otherwise the user reviews all of it.
 While a [session hold](#parking) applies, no Go counts.
