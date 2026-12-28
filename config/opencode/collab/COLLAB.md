@@ -458,6 +458,10 @@ This covers local copies in personal, non-sensitive repos only. Elsewhere follow
   - Recommend `closed`, `research`, `cleanup`, `recheck`, `keep` or `archived`. Never recommend Retro.
   - For finished work, recommend `cleanup` for the listed removals or `closed` when there's nothing to remove.
   - Pass `flags` (`[]` or applicable `fix`, `reviewme`, `todo`, `issues`) and a short `summary`.
+    - Lead with one short sentence that starts with the outcome in bold.
+    - Include each required `preview` verbatim on its own line before the cleanup paragraph.
+    - Put cleanup in a separate final paragraph. Bold only the size, if known.
+      Say what went, what stays, what Cleanup would remove and why.
   - Reserve `issues` for worthwhile unresolved process problems named in `summary` for `/improve`.
     Use existing context only. Don't run an unsolicited retro.
   - Report cleanup limits in the final reply and stop.

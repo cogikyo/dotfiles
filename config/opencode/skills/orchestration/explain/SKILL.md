@@ -89,10 +89,11 @@ The lane renders both sizes, looks at them, fixes what's off and returns the fil
    - If the page changes after that, send it again and use the new link.
    - Add `work: true` inside `read` for a page about LeadPier or Trend from a session outside `~/LeadPier` and `~/trend`.
    - Write `header` as `Subject · point` (40 characters max). State the thesis or choice in a few words.
-   - Ask one short, self-contained question in `text`. Keep the scope, consequences and material risks there.
+   - Start `text` with one short, self-contained question on its own line.
+     Keep the scope, consequences and material risks visible in short lines below it.
    - Put background in `context` or on the page. Leave out reading time.
-   - Leave `options` out, because he reads the page and then replies in his own words.
-     - When there's a clear next step, offer that step as the only option.
+   - If there's a clear next step, offer only that step in `options`. Otherwise omit `options`.
+     Name what the choice would do. Distinguish drafting a plan from running it.
 5. End the turn with one line saying the page is ready. Don't repeat the page in chat.
 
 The read card saves the page, its words and his answer for good, so don't copy them anywhere yourself.
