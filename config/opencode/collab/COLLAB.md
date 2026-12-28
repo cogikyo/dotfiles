@@ -277,6 +277,8 @@ Delegate execution, scouting, review, and pulls, and keep design, Git, integrati
   - Objective, exclusions, governing inputs, and each target's resolved repo, worktree, and branch.
   - Read-only (`/tmp/opencode/<task>/` only) or exact write scope, plus settled evidence.
   - Checks, acceptance, report shape, decisions back, extra Soul principles, and user overrides.
+- Warn builders about likely mistakes up front, including those you'd flag for review.
+  Label guesses as guesses.
 - Separate **checks to run** from **coverage to keep**, including in handoffs and repairs.
   - For retained coverage, name the exact case and cite its basis under Checks.
 - For **substantive visual work or review**, include the project's own guides and the baseline.

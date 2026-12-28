@@ -53,6 +53,7 @@ After the approval notice, recheck relevant live state if needed and check `work
   - Launch and resume with `step` and the exact agent and lane. The card pins the model and effort without fallback.
 - **Details:** indent each line by two spaces under its step.
   - Use `- text` for what the step does; builder checklists name the files or behavior they change.
+  - Warn builders about likely failures in their step. Mark guesses so they don't read as requirements.
   - Use `done: text` only for specific acceptance beside a checklist, never as the only detail line; omit generic verdicts.
   - Use `after: 1 2` for dependencies; omission defaults to the previous step.
   - Give **parallel steps explicit `after:`** dependencies, or `after: none` for independent roots.
