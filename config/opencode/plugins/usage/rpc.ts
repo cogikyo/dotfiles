@@ -164,14 +164,59 @@ export const StatusProvider = Schema.Struct({
 });
 export type StatusProvider = typeof StatusProvider.Type;
 
+const Slug = Schema.String.check(Schema.isPattern(/^[a-z0-9._-]{1,64}$/));
+const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+const Revision = Schema.String.check(Schema.isPattern(new RegExp(`^${uuid}$`)));
+const Effective = Schema.String.check(Schema.isPattern(new RegExp(`^(?:initial|(?:expired-)?${uuid})$`)));
+const Pick = Schema.Struct({
+  provider_id: Schema.Literals(["claude", "openai", "agy"]),
+  model_id: Slug,
+  variant: Schema.String.check(Schema.isPattern(/^[a-z0-9_-]{1,32}$/)),
+});
+const scope = Schema.Literals(["builds", "reviews", "workflows", "all"]);
+const until = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/),
+  Schema.makeFilter(
+    (text) => Number.isFinite(Date.parse(text)) && new Date(text).toISOString() === text.replace("Z", ".000Z"),
+  ),
+);
+const Note = Schema.Union([
+  Schema.Struct({ scope, until, pick: Pick }),
+  Schema.Struct({
+    scope,
+    until,
+    text: Schema.String.check(
+      Schema.makeFilter(
+        (text) =>
+          text.isWellFormed() &&
+          Buffer.byteLength(text) <= 512 &&
+          !/^[\p{White_Space}]*$|[\p{Cc}\u2028\u2029]/u.test(text),
+      ),
+    ),
+  }),
+]);
+export type Note = typeof Note.Type;
+export const SavedRouting = Schema.Struct({ revision: Revision, note: Schema.optionalKey(Note) });
+const Routing = Schema.Struct({ revision: Effective, note: Schema.optionalKey(Note) }).check(
+  Schema.makeFilter(({ revision, note }) => !note || Schema.is(Revision)(revision)),
+);
+export type Routing = typeof Routing.Type;
+export const UpdateRouting = Schema.Struct({
+  revision: Revision,
+  routing: Schema.Union([
+    Schema.Struct({ expected_revision: Effective, note: Note }),
+    Schema.Struct({ expected_revision: Revision, clear: Schema.Literal(true) }),
+  ]),
+});
+
 export const Status = Schema.Struct({
   observedAt: IsoTime,
   providers: Schema.Array(StatusProvider).check(Schema.isMinLength(1), Schema.isMaxLength(16)),
+  routing: Schema.optionalKey(Routing),
 });
 export type Status = typeof Status.Type;
 
 export const MAX_FREE_ROUTES = 32;
-const Slug = Schema.String.check(Schema.isPattern(/^[a-z0-9._-]{1,64}$/));
 const Short = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(16));
 
 export const FreeRoute = Schema.Struct({
@@ -198,8 +243,9 @@ export const UnsupportedTarget = Schema.Struct({
 export type UnsupportedTarget = typeof UnsupportedTarget.Type;
 
 const snapshot = Schema.toStandardSchemaV1(Snapshot);
-const status = Schema.toStandardSchemaV1(Status);
+const status = Schema.toStandardSchemaV1(Status, { parseOptions: { onExcessProperty: "error" } });
 const unsupportedTarget = Schema.toStandardSchemaV1(UnsupportedTarget);
+const refused = Schema.toStandardSchemaV1(Schema.Struct({}));
 
 export const Definition = Rpc.define({
   id: "usage",
@@ -221,6 +267,11 @@ export const Definition = Rpc.define({
       input: Schema.toStandardSchemaV1(Schema.Struct({ providerID: ProviderID, on: Schema.Boolean })),
       output: status,
       errors: { unsupported_target: unsupportedTarget },
+    },
+    setRouting: {
+      input: Schema.toStandardSchemaV1(Schema.Unknown),
+      output: Schema.toStandardSchemaV1(Schema.Struct({ revision: Revision })),
+      errors: { stale_revision: refused, expired: refused, invalid_routing: refused },
     },
     free: {
       input: Schema.toStandardSchemaV1(Schema.Struct({})),

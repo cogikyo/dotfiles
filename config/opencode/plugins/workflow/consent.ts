@@ -52,6 +52,7 @@ import {
   type Starting,
   type reviews,
 } from "./review.ts";
+import { routePlan } from "./routing.ts";
 import { ReviewMarker, type Proposal } from "./rpc.ts";
 import { plain, resolve, type Vault } from "./ship.ts";
 import { since, utc, type Flow } from "./state.ts";
@@ -143,7 +144,7 @@ export async function rebase(root: string, records: Store["records"], flow: Flow
     );
   const draft = { ...row, before: flow };
   const entry = pending.get(root);
-  if (entry) Object.assign(entry, offer(flow, draft.source, draft.formID), { draft });
+  if (entry) Object.assign(entry, offer(flow, draft.source, draft.formID, entry.workflow.card.summary), { draft });
   await records.save(draft);
 }
 
@@ -246,7 +247,14 @@ function snapshot(file: string, entry: Entry): { idle: string | undefined } | un
 }
 
 const handoff = Schema.is(
-  Schema.Struct({ handoff: Schema.Literal("workflow"), workflow: Schema.Struct({ id: Form.ID, base: Schema.Int }) }),
+  Schema.Struct({
+    handoff: Schema.Literal("workflow"),
+    workflow: Schema.Struct({
+      id: Form.ID,
+      base: Schema.Int,
+      card: Schema.optionalKey(Schema.Struct({ summary: Schema.optionalKey(Schema.String) })),
+    }),
+  }),
 );
 
 function proposed(message: Message, row?: Review) {
@@ -268,7 +276,7 @@ function original(file: string, row: Review) {
   const call: Message | undefined = found && JSON.parse(found.message);
   const meta = call?.content?.find(({ id }) => id === row.callID)?.state?.metadata;
   const source = call && proposed(call, row) && submittedPlan(call, row.callID);
-  if (source && handoff(meta)) return { source, base: meta.workflow.base };
+  if (source && handoff(meta)) return { source, base: meta.workflow.base, summary: meta.workflow.card?.summary };
 }
 
 const newerInput = `SELECT 1 FROM session_message WHERE session_id = ? AND seq > ? AND ${humanInput("data", "lab")} LIMIT 1`;
@@ -991,10 +999,15 @@ const startWorker = (run: Run, entry: Entry) => {
   );
 };
 
-function make(run: Run, draft: Draft, items: readonly Item[], chosen: readonly string[] = []): Entry {
+function make(
+  run: Run,
+  draft: Draft,
+  items: readonly Item[],
+  { summary, chosen = [] }: { summary?: string; chosen?: readonly string[] } = {},
+): Entry {
   const { sessionID, messageID, callID: id, formID, input, busy, fenceID } = draft;
   return {
-    ...offer(draft.before, draft.source, formID),
+    ...offer(draft.before, draft.source, formID, summary),
     items,
     chosen,
     draft,
@@ -1079,7 +1092,7 @@ async function agree(run: Run, sessionID: Session.ID, busy: number, { yes, ship 
     input: { propose: plan.source },
     ...(before && { before }),
   };
-  const entry = make(run, draft, plain(listed));
+  const entry = make(run, draft, plain(listed), { summary: plan.summary });
   await run.promise(check(run.ctx, entry.workflow));
   const prepared = await run.notice.prepare(sessionID, before, entry.after).catch(() => "");
   const goes = ship ? entry.items.filter((item) => !item.ask && goable(item)).map(({ id }) => id) : [];
@@ -1191,7 +1204,10 @@ async function recoverDraft(run: Run, saved: Draft) {
       row = { ...row, choice: `run:${row.formID}` };
       await run.records.save(row);
     }
-    entry = make(run, row, plain(ship?.items ?? []), ship?.chosen);
+    entry = make(run, row, plain(ship?.items ?? []), {
+      summary: original(run.file, row)?.summary,
+      chosen: ship?.chosen,
+    });
   } catch (error) {
     await run.promise(Effect.logError("workflow: could not verify stored plan", error));
     if (row.opened) await cancel(run, row);
@@ -1292,6 +1308,7 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
           checkReplacement(run.file, previous, context.messageID, busy);
           const open = previous?.state === "pending" && !edited(run.file, previous) ? previous.source : undefined;
           const source = latest(input.propose, open);
+          const summary = await routePlan(sessionID, source);
           const { directory, workspaceID } = session.location;
           const draft: Draft = {
             state: "pending",
@@ -1309,7 +1326,7 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
             ...(before && { before }),
             sequence: atCall(run.file, context).sequence,
           };
-          return stage(run, make(run, draft, plain(listed)), listed, previous);
+          return stage(run, make(run, draft, plain(listed), { summary }), listed, previous);
         }),
       ).pipe(Effect.uninterruptible);
       return {

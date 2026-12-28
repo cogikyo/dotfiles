@@ -9,6 +9,7 @@ import { Cause, DateTime, Effect, Option, Schema, Stream } from "effect";
 import { reserve } from "../mail/admission.ts";
 import { held, located, opened } from "../mail/store.ts";
 import { barred } from "../sessions/hold.ts";
+import { checkRouting } from "../usage/guidance.ts";
 import type { Child } from "../workflow/progress.ts";
 import { parse } from "../workflow/parse.ts";
 import { api as workflow } from "../workflow/rpc.ts";
@@ -853,6 +854,10 @@ export default Plugin.define({
               message: "lanes: steer a running lane without changing its agent or fallback.",
             });
           const { brief, target, nudge, card, step, approvedLane } = yield* gate(context.sessionID, raw, existing);
+          if (!existing && !card) {
+            const { reconsider } = yield* Effect.promise(() => checkRouting(context.sessionID, { agent: input.agent }));
+            if (reconsider) return yield* new Tool.Error({ message: reconsider });
+          }
           const {
             model,
             note: picked,

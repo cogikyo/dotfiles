@@ -222,7 +222,7 @@ export function trace(entry: Offer, messages: readonly Message[], busy: number) 
   return rest;
 }
 
-export function offer(before: Flow | undefined, source: string, id = Form.ID.create()) {
+export function offer(before: Flow | undefined, source: string, id = Form.ID.create(), summary?: string) {
   const next = start(before, source);
   const parsed = parse(source);
   const { title, stake, steps } = parsed;
@@ -231,7 +231,7 @@ export function offer(before: Flow | undefined, source: string, id = Form.ID.cre
     if (topic(headline) === headline && Bun.stringWidth(headline) > titled)
       throw new Error(`Give "${headline}" a short title of at most ${titled} cells before ": ".`);
   }
-  const card = proposal(parsed);
+  const card = proposal(summary === undefined ? parsed : { ...parsed, summary });
   const seats = steps
     .flatMap(({ n, owner }) => {
       if (owner.kind !== "lane") return [];
