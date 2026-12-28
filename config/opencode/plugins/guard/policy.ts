@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { constants } from "node:os";
 import path from "node:path";
 import { profile as agy } from "../agy/cli.ts";
 import { posting } from "./forge.ts";
-import { absent, brain, expand, firefox, home, located, temp, tilde, within } from "./paths.ts";
+import { absent, brain, expand, firefox, home, located, screen, temp, tilde, within } from "./paths.ts";
 import {
   argv,
   type Command,
@@ -737,6 +737,59 @@ function scratch(dir: string) {
 
 type Invocation = { args: string[]; cwd: string | undefined; local: boolean };
 
+export const sensitive = (rules: string) =>
+  /\bsensitive repo/iu.test(rules.replace(/\bnot an? sensitive repo|\b(?:non|case|startup)-sensitive repo/giu, ""));
+
+export function personal(dir: string) {
+  const hidden = screen();
+  if (attended.some((root) => within(dir, located(root))) || hidden(dir)) return false;
+  const file = path.join(dir, "AGENTS.md");
+  const info = lstatSync(file, { throwIfNoEntry: false });
+  if (!info) return true;
+  if (!info.isFile() || hidden(file)) return false;
+  const rules = text(file);
+  return rules !== undefined && !sensitive(rules);
+}
+
+export function usesCleanup(place: string) {
+  const real = located(place);
+  if (!personal(real) || scratch(real)) return false;
+  const dir = repository(real);
+  if (!dir) return true;
+  const common = shared(dir);
+  return (
+    personal(path.dirname(common)) && (dir === common || personal(path.dirname(text(`${dir}/gitdir`)?.trim() ?? real)))
+  );
+}
+
+export function readsGit(args: string[]) {
+  const { at } = locate(args, undefined);
+  const read = Object.hasOwn(reads, args[at]) ? reads[args[at]] : undefined;
+  return read === true || !!read?.(args.slice(at + 1));
+}
+
+function removesCopy({ args, cwd, head, remote: elsewhere }: Reading) {
+  if (!head || elsewhere) return false;
+  const { at, places } = locate(args, cwd);
+  const [sub, ...rest] = args.slice(at);
+  let remove = sub === "worktree" && rest[0] === "remove";
+  if (sub === "branch") {
+    const { switches } = parts(rest, [...filters, "-u", "--set-upstream-to"]);
+    if (switches.some((flag) => flag === "-r" || flag === "--remotes")) return false;
+    if (switches.includes("--delete-merged") && switches.at(-1) === "--dry-run") return false;
+    remove = switches.some(
+      (flag) => flag === "-d" || flag === "-D" || abbreviates(flag, ["--delete", "--delete-merged"]),
+    );
+  }
+  if (sub === "update-ref") {
+    const { switches, operands } = parts(rest, ["-m"]);
+    remove = operands[0]?.startsWith("refs/heads/") && (switches.includes("-d") || /^0{40}$/u.test(operands[1]));
+  }
+  if (!remove) return false;
+  const target = places.at(-1) ?? cwd;
+  return target === undefined || usesCleanup(target);
+}
+
 function locate(args: string[], cwd: string | undefined) {
   let dir = cwd;
   const dirs: (string | undefined)[] = [];
@@ -791,7 +844,7 @@ function git({ args, cwd, local }: Invocation) {
     all.every((place) => place !== undefined && scratch(place));
   if (trusted) return undefined;
   const read: Read | undefined = Object.hasOwn(reads, sub) ? reads[sub] : undefined;
-  if (read === true || read?.(rest)) return undefined;
+  if (readsGit(args)) return undefined;
   const label = read ? [sub, ...rest.slice(0, 1)].join(" ") : sub;
   return `children may not run \`git ${label}\` in a real repo; return the step to Collab`;
 }
@@ -1378,6 +1431,10 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   if (args.some((arg) => profile.test(arg))) found.add(profileReason);
   if (args.some(agyArg)) found.add(agyReason);
   for (const problem of calls.map(program)) if (problem) found.add(problem);
+  if (calls.some(removesCopy))
+    found.add(
+      "Use `cleanup` as top-level Collab to remove local branches or linked checkouts after a verified restore.",
+    );
   if (commands.includes(opaque)) found.add(unchecked);
   const blind = commands.includes(unseen) || /\bTRAP[A-Z]+\s*\(\s*\)|\bfunction\s+TRAP[A-Z]/u.test(source);
   if (blind && !owner) {

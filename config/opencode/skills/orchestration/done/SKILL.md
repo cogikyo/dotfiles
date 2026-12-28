@@ -15,11 +15,10 @@ Send any outstanding knowledge-base facts under `cogikyo`.
 Active jobs, running lanes, compaction or pending input block the offer. Explain the blocker even on an explicit request.
 Done doesn't check delivery, so settle or name unlanded work yourself first.
 
-Skip resource checks when none are known.
-For worktrees, follow `worktrees`' finished-task, ownership and removal rules before offering.
-Report unique paths or refusals and any unpushed commits.
-A closing choice leaves worktrees, branches and scratch in place.
-It detaches an unchanged artifact binding without deleting the artifact.
+Follow **Local cleanup** in `COLLAB.md`.
+In `summary`, distinguish what went, what **Cleanup** would remove and what stays.
+Name any unpushed commits.
+Closing detaches an unchanged artifact binding without deleting the artifact.
 
 ## After a selection
 
@@ -32,9 +31,9 @@ If new input or a reload withdraws the offer, wait for a new request.
 - **Retro:** the server starts a fresh Collab in `~/dotfiles` after closing this session.
   - If `REFUSALS` hides this session, it stays open and no review starts.
   - The new Collab follows `retro`, asks its own questions and offers its own Done.
-- **Cleanup:** remove only this session's verified leftovers under **Scratch** and `worktrees`.
-  - Include only eligible processes, worktrees and local branches. Preserve unrelated work.
-  - Ask instead of closing if approval is missing, a sensitive push needs consent or dirty or unlanded work is at risk.
+- **Cleanup:** follow `worktrees` and **Scratch** below for the approved list only.
+  Leave changed or blocked items intact and report them under **Local cleanup**. Those items don't block closing.
+  Missing delivery approvals still block closing.
 
 If Cleanup finishes without blockers, call `done` with `recommend: "closed"` before ending that same uninterrupted turn.
 Use `todo` for remaining task follow-up. Report what you removed and what you safely left.
@@ -44,22 +43,21 @@ Tell the user if the tool queues another form instead. Never close via `session_
 
 ## Scratch
 
-Report known leftovers. An offer, recommendation, dismissal or immediate close grants no scratch permissions.
-The user's **Cleanup** selection authorizes only verified, exclusive session scratch and its processes.
-Otherwise require separate authorization before these steps:
+Before listing scratch in the preview, check it against **Local cleanup**:
 
 1. Check sharing with [cleanup.sql](cleanup.sql) unchanged, from this skill's folder in the shell. It can take a minute.
    `opencode-db - <root ID> "$(date -d '3 days ago' +%s%3N)" < cleanup.sql`
 2. Keep shared, missing or uncertain matches. `REFUSALS` hides sessions from the check.
    Keep `/tmp/opencode` and any directory containing paths cited in `/home/cullyn/cogikyo/docs/` (check with `grep -r`).
-3. Record count and size. Stop only authorized processes whose working directory or arguments point into selected paths.
-4. Use `rm -rf -- /tmp/opencode/<name>` with one literal owned path per command, no trailing slash, array or loop.
-   Report removals and what remains.
+3. Record count and size. Check which of your processes still use the selected paths.
+
+After **Cleanup**, repeat the sharing check and stop only the listed processes still using those paths.
+Use `rm -rf -- /tmp/opencode/<name>` with one literal owned path per command, no trailing slash, array or loop.
+Report removals and what remains.
 
 ## Tags
 
-Recommend Cleanup when finished work leaves scratch that nobody else needs, which is the usual case.
-Recommend Done when there's no scratch or another session may still need it, and say in `summary` what stays and for whom.
+Choose Cleanup or Done under **Finishing** in `COLLAB.md`.
 Recommend Research for findings, Archive for shelved work or Double-check for uncertainty about completion.
 For **Continue working** (`keep`), follow **Done requests** under **Finishing**.
 Pass `flags: []` or add applicable flags once:

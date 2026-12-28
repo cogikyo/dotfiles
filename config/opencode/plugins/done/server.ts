@@ -5,6 +5,7 @@ import { Session } from "@opencode/schema/session";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Deferred, Effect, Exit, Option, Scope, Stream } from "effect";
 import { isDeepStrictEqual } from "node:util";
+import { tool as cleanupTool } from "../cleanup/tool.ts";
 import { atCall, follows, protect } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
 import { active as assignment, leads, maintainer } from "../sessions/roles.ts";
@@ -352,7 +353,8 @@ export default Plugin.define({
       yield* watch(run);
       yield* track(ctx);
       yield* register(ctx);
-      yield* ctx.tool.transform((editor) =>
+      yield* ctx.tool.transform((editor) => {
+        editor.add(cleanupTool(ctx, file, (context) => consent(run.api, file, context)));
         editor.add({
           name: "done",
           description:
@@ -360,8 +362,8 @@ export default Plugin.define({
           input: Input,
           options: { codemode: false, permission: "question" },
           execute: queue(run),
-        }),
-      );
+        });
+      });
       yield* ctx.session.hook("experimental.idle", ({ sessionID, background }) =>
         Effect.sync(() => {
           const entry = pending.get(sessionID);

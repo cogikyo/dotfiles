@@ -41,7 +41,7 @@ Name those in your handoff, and leave new ideas to the Owner or a new session.
 Before you offer to close:
 
 1. **Settle** what you owe: replies, handoffs, and any decision still open with the user.
-2. **Clean up** what you started: close your lanes, stop your jobs and timers, and remove your landed worktree and branch under `worktrees`.
+2. **Clean up** under **Local cleanup** in `COLLAB.md`. Close your lanes and stop your jobs and timers.
 3. **Offer Done** with the `done` tool, following **Finishing** in `COLLAB.md`.
 
 Keep the last reply short: what shipped, and anything you haven't seen working.

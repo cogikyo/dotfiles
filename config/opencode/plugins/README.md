@@ -2,7 +2,7 @@
 
 - **Find a session:** [Open and Recent](#sessions), [history](#session-history), [desktop routing and reminders](#hyprd).
 - **Control work:** [review a plan](#workflow), [manage lanes](#lanes), [park or resume](#parking), [stop a plan](#stopping-a-plan).
-- **Resolve a request:** [questions](#question-cards), [mail](#mail), [run a command](#run), [publish](#publish), [finish](#done).
+- **Resolve a request:** [questions](#question-cards), [mail](#mail), [run a command](#run), [publish](#publish), [finish](#done), [recover a local copy](#local-cleanup).
 - **Check capacity:** [usage](#usage), [Ctrl+M](#anthropic), [default model](#default-model), [quota recovery](#quota-recovery), [context breakdown](#context-breakdown).
 - **Change a plugin:** [checks and reloads](#checks-and-reloads), [version changes](#before-switching-dotfiles-versions), [restart recovery](#jobs-cut-off-by-a-restart).
 
@@ -516,7 +516,7 @@ The bridge checks this order. Collab can recommend any choice except Retro:
 
 1. **Done** (`closed`) closes completed work.
 2. **Research** (`research`) closes with findings.
-3. **Cleanup** (`cleanup`) asks Collab to remove this session's leftovers and close.
+3. **Cleanup** (`cleanup`) asks Collab to remove only the listed leftovers and close.
 4. **Double-check** (`recheck`) asks Collab to scout for unfinished work and offer again if ready.
 5. **Retro** (`retro`) closes the session and requests a fresh review in `~/dotfiles`.
 6. **Continue working** (`keep`) returns to message input without starting a turn.
@@ -557,10 +557,89 @@ The source gets a close receipt with `state: "closed"` and `resume: false`.
 The new session reviews the closed ID and its children, asks its own questions and offers its own Done.
 If launch fails, the source stays closed. Check for a review session before starting another.
 
-`done/resources.ts` records the worktrees and `/tmp/opencode` folders that a root and its lanes used.
-The offer lists the ones that still exist, so Collab can report or remove them. A path alone never proves ownership.
+`done/resources.ts` records worktrees and scratch folders a root and its lanes used.
+It watches tool events for native Gemini edits and commands as well as OpenCode tool results.
+After a restart it checks the recorded message and call against the host's tool status.
+Failed calls and read-only visits don't establish a lasting claim.
+The tool result lists folders that still exist. A path alone never proves ownership.
 The plugin detaches an unchanged artifact binding without deleting the artifact.
-It leaves worktrees, scratch and their processes to Collab under the [Cleanup rules](../skills/orchestration/done/SKILL.md#scratch).
+Collab handles [scratch](../skills/orchestration/done/SKILL.md#scratch) and its processes separately.
+
+### Local cleanup
+
+Top-level Collab uses `cleanup` under [Local cleanup](../collab/COLLAB.md#local-cleanup).
+Use `create` for a new branch with or without a linked checkout, or `attach` for an existing branch.
+Attaching an unrecorded branch keeps the branch.
+`list` shows your copies, incoming handoffs and deferred releases.
+`handoff` freezes removal until the recipient accepts the same version or the sender uses `cancel`.
+If the copy changes, cancel and issue a new handoff.
+`keep` can preserve the branch, the checkout or both. A retained checkout still needs its branch.
+
+`inspect` compares the recorded copy to the primary branch and returns a snapshot ID.
+**`release` can remove a merged copy immediately.** Fetch first when there's a remote.
+Cleanup checks local ancestry and current files. It doesn't push or certify delivery.
+The creator can also release an unchanged, unused session copy once the work is finished.
+For a branch without a checkout, keep it for review if both the creation entry in the reflog and the original loose ref are gone.
+
+For unique work, pass the earlier message ID in `decision` and the full decision line verbatim in `reason`.
+That line must explain the decision and name the absolute checkout path or the branch and tip.
+It can come from earlier in the same turn.
+Include `preview` as a complete line in the Finished summary, unchanged.
+Only `apply` in the verified Cleanup turn can remove that unchanged version.
+Done alone never removes a Git copy.
+
+To leave a merged copy for the cleanup Maintainer, pass its root session ID in `to` on `release`.
+This records the owner's release without removing the copy. Use `cancel` to withdraw it.
+Only the named Maintainer can `resolve` the copy by ID after the owner closes.
+Without that release, leave missed copies in place.
+
+The tool checks for active use, locks, hidden index changes, sensitive paths and unknown files.
+It preserves recognized generated files in the archive and stops on other ignored data.
+Partial clones need review. Cleanup won't download missing objects.
+Set local Git `cleanup.protect` to a branch name or `*` to exclude it.
+Missing proof, an unrecognized repository layout or a competing writer can stop removal.
+Leave the copy in place and report the reason.
+
+**Recovery and review** use the private archive beside the host database.
+Run these commands from `config/opencode` with the same database as the server:
+
+```bash
+bun plugins/cleanup/cli.ts daily
+bun plugins/cleanup/cli.ts review [REPO [BRANCH]]
+bun plugins/cleanup/cli.ts inspect REPO BRANCH CHECKOUT
+bun plugins/cleanup/cli.ts reconcile ARCHIVE
+bun plugins/cleanup/cli.ts restore ARCHIVE DEST
+```
+
+`daily` joins creation and handoff records to session status, so missed copies reach review without making closure wait.
+It lists older paths without ownership proof separately.
+At 80% disk use it lists merged archives at least 30 days old for separate duplicate review.
+These are **unverified candidates**. Age and pressure never prove a duplicate.
+Unique archives stay separate. No command prunes completed archives.
+Use `review` to find an archive ID by absolute repository path and branch.
+For a branch without a checkout, pass `-` for `CHECKOUT` in `inspect`.
+
+**Restore** takes a new absolute `DEST` outside existing repositories.
+It creates a detached checkout with the saved history, index and disk files, including untracked files.
+Use `git log --all` there to see the saved commits, including earlier versions.
+It does not reopen a session, deliver changes or update a remote.
+
+Each project has one private Git object store. Each archive pins its own history and staged objects.
+Earlier commits from rebases and amendments are recoverable when the reflogs still name them at archive time.
+The archive stores disk changes separately and rebuilds unchanged files from Git.
+Before removal, the tool restores the copy in private and compares it with the original.
+While Git holds the refs, the tool moves the entire original checkout and registration into private quarantine alongside the archive on the same filesystem.
+**Removal does not free that disk space.** The original folder stays in quarantine after verification.
+
+For an interruption, use the archive ID from `daily` with `reconcile`.
+It can finish a receipt or put the original back at vacant paths. It never removes the branch.
+If a path is occupied, leave both copies alone and restore to a fresh directory for comparison.
+
+**Rollout pilot only:** append `OWNER MESSAGE` to `inspect` for an unrecorded, clean merged checkout.
+Use the releasing root and the assistant message containing its outgoing mail naming the checkout, branch and tip.
+Check the whole release in the returned `context`.
+Use the exact `text` and `context` on an approval card with **Archive and remove** and **Keep**.
+Only after the user chooses **Archive and remove**, run `bun plugins/cleanup/cli.ts pilot REPO BRANCH CHECKOUT OWNER MESSAGE QUESTION` with that card's ID.
 
 ## Publish
 
@@ -1602,6 +1681,8 @@ It does not inspect saved scripts or resolve runtime-built paths.
 ### Shell and deletion checks
 
 Every agent runs the same unified shell `inspect()` checks in `guard/policy.ts`.
+In covered personal repos, use [Local cleanup](#local-cleanup) instead of deleting a branch or removing a worktree through Git or the native tool.
+Compound worktree creation commands still run, but they supply no ownership proof.
 `rm`, `find -delete`, and `find -exec rm` require paths inside `/tmp/opencode/`, written literally or through variables assigned earlier in the command, absolute or relative to a known `workdir` or `cd <dir> &&` target.
 `rm` is checked behind any command (`noglob`, `busybox`, and others) except subcommand-style `rm` under `docker`, `podman`, `nerdctl`, `kubectl`, `npm`, `pnpm`, `yarn`, `bun`, `cargo`, and `brew`; any `rm` inside a `find -exec` segment is handled by the `find` check (allowing `{}`).
 For `rm`, this includes quoted, unchanged variables from `mktemp -d` under `/tmp/opencode` earlier in the same command; templates must not contain whitespace.

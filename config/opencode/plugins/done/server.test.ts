@@ -383,7 +383,7 @@ for (const answer of silent) {
 
 for (const [state, text] of Object.entries({
   cleanup:
-    "remove this session's own leftovers under the done skill, then call done with recommend closed before this turn ends; it closes without another offer.",
+    "remove only the leftovers listed in the Finished summary under the done skill, then call done with recommend closed before this turn ends; it closes without another offer.",
   recheck: "Double-check the original ask. Scout for unfinished work, then offer Done again if ready.",
 })) {
   test(`${state}: one resume, no action on a duplicate reply or idle without another done call`, async () => {

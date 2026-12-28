@@ -198,7 +198,7 @@ If safe continuation or abort is uncertain, stop and report the exact OIDs and c
 - Do not chain into another Git procedure.
 
 Completing an already-started merge is the only integration exception.
-Removing this session's landed worktree and branch under Finish is the only worktree, branch, and chaining exception.
+**Local cleanup** in `COLLAB.md` is the only worktree and branch exception.
 
 ## Finish
 
@@ -207,8 +207,7 @@ Check the final status.
 - After a commit, compare `git show --stat` with the approved paths and record its OID with `git rev-parse`.
 - After a handoff, report the staged paths, exact command, and that no OID exists yet.
 
-When the commit, a merge, or a fast-forward puts a worktree's branch on the main branch, remove that worktree and delete its branch under `worktrees` without asking.
-Scope this to the worktree whose work this session landed; never sweep other worktrees.
+When the work lands, follow **Local cleanup** in `COLLAB.md` for the copies you used.
 
 Summarize the message, affected paths, hooks or checks, preserved dirty state, and residual risk.
 Report the landed commit list with the story and files per commit.

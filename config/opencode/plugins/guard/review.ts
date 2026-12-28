@@ -9,6 +9,7 @@ import { confine, expand, home, located, screen, within } from "./paths.ts";
 import {
   childAgent,
   confinedReads,
+  usesCleanup,
   credential,
   inspect,
   type Landing,
@@ -82,8 +83,11 @@ export async function review(call: Call): Promise<Review> {
       if (problem) return { problem };
     }
   }
-  if (call.tool === "opencode_worktree_remove" && childAgent(call.agent)) {
-    return { problem: "child agents cannot remove worktrees; return worktree cleanup to Collab" };
+  if (call.tool === "opencode_worktree_remove") {
+    if (childAgent(call.agent))
+      return { problem: "child agents cannot remove worktrees; return worktree cleanup to Collab" };
+    if (usesCleanup(resolve(call.directory, text(call.input, "directory"))))
+      return { problem: "Use `cleanup` as top-level Collab for checked local worktree removal." };
   }
   if (call.tool === "shell" && shellDenied(call.agent)) {
     return { problem: `\`${call.agent}\` cannot run shell commands` };

@@ -49,22 +49,14 @@ When a task uses more than one linked checkout, track all of them so delivery ac
 1. Read the repository's placement and setup rules before choosing a destination.
 2. Confirm the existing branch, or the new branch name and explicit starting ref; do not assume the current HEAD is the intended base.
 3. Check that the branch is not already attached and the destination is unused, and verify the parent directory before creating any missing directories.
-4. Run only the approved creation form below, then verify the result in the new checkout.
+4. Use `cleanup` in repos covered by **Local cleanup** in `COLLAB.md`. Direct Git and the native worktree tool don't record ownership.
 
-Run these commands with the shell tool's working directory set to the resolved repository.
-The examples use an absolute `$path`, a local `$branch`, and an explicit approved `$base` OID for a new branch.
+Pass the absolute main `repo`, local `branch`, full `base` commit ID and absolute `checkout` path.
+Use `action: "create"` for a new branch, omitting `checkout` for a branch alone.
+Use `action: "attach"` with the existing tip as `base` for an existing branch.
 
-Attach an existing local branch:
-
-```bash
-git worktree add -- "$path" "$branch"
-```
-
-Create a new branch from the approved base:
-
-```bash
-git worktree add -b "$branch" -- "$path" "$base"
-```
+For excluded repos, run the approved Git form in the main checkout:
+`git worktree add -- "$path" "$branch"` to attach, `git worktree add -b "$branch" -- "$path" "$base"` to create, or `git branch -- "$branch" "$base"` for a branch alone.
 
 A remote-tracking ref or detached checkout needs an explicit branch/tracking or detached-HEAD choice; do not rely on Git guessing the intended form.
 Uncommitted changes stay in their original worktree; the new checkout starts from the selected committed ref.
@@ -89,48 +81,38 @@ For creation, include the starting ref; distinguish a Git checkout that exists f
 - After an interrupted creation, reconcile the destination and Git metadata before issuing another add command.
 - Do not clear index flags, stash, reset, clean, commit, or delete files to make an operation pass without approval for that action.
 
-## Verify landing and remove
+## Check delivery
 
-Apply landing checks only to still-present linked worktrees used for this task's changes (including drafts, release, and handed-off checkouts).
-Skip them for main-only work, read-only inspections, or when zero linked worktrees remain.
-For any checkout already verified and removed during integration, confirm its path is absent from `git worktree list --porcelain` and its branch is deleted unless explicitly retained.
+Check only linked worktrees still present where this task made changes.
+Include drafts, releases and handoffs. Fetch first when there's a remote.
 
-Fetch the remote first when the repository has one.
+From this skill directory, run `./landed.sh <worktree> [target-ref]` or `./check-landed.sh [--target <ref>] [--] <worktree>...`.
+Without a target, these check the main checkout's branch and its upstream, or `origin/<branch>` if it has no upstream.
+The comparison skips files excluded by Git's ignore rules.
 
-- For one still-present linked worktree, run `./landed.sh <worktree> [target-ref]` from this skill directory.
-- For one or more named linked worktrees (such as drafts plus a release checkout), run `./check-landed.sh [--target <ref>] [--] <worktree>...` from this skill directory.
-  - `check-landed.sh` reuses `landed.sh` on each named path without sweeping the repository and refuses an empty list or missing paths (exit `2`) so typos cannot pass silently.
-  - It prints `status: landed`, `unlanded`, or `refused` with every `unique:` path and refusal, then exits `0` only when all match, `1` when any is unlanded, and `2` when any is refused or fails unexpectedly.
-- When `[target-ref]` or `--target` is omitted, `landed.sh` defaults to the main checkout's branch and also passes when that branch's upstream contains the work, or `origin/<branch>` if it has no upstream.
-- Ignored files do not count toward unlanded diffs.
+`landed` compares content, not ownership or permission to remove.
+For `unlanded`, compare every `unique:` path to what shipped.
+Finish missing delivery, identify earlier decisions that explain replacements or rejections and keep separate work out of the release.
+On `refused`, preserve the checkout and pass on the printed reason.
 
-Never treat exit `0` or `status: landed` alone as permission to remove a worktree; a fresh, active, handed-off, or unrelated checkout can also pass trivially.
+## Local branches and worktrees
 
-- Remove a linked worktree without asking only when all of these hold:
-  - Work genuinely started in that checkout.
-  - This session landed that finished task's work (it need not have created the checkout), matching `commit` Finish.
-  - No active owner or open session uses it, it is not an unrelated checkout, and nothing changed in it since verification.
-  - The landing check reported `landed` (`landed.sh` exit `0`) against the current target or its upstream.
-- Account explicitly for handed-off checkouts; if ownership is unresolved, keep the checkout and coordinate instead of removing it or leaving it silently.
-- Never sweep unrelated worktrees, and keep explicit local-only checkouts intact and reported.
-- Before removing a worktree the current session lives in, move the session to the main checkout with `tools.opencode.session.move` inside `execute`.
-- Use `git worktree remove --force -- <path>` when dirty and `git worktree remove -- <path>` otherwise, then delete its branch under **Named branch lifecycle**.
-- Use Git's worktree operations rather than deleting a live worktree directory by hand.
-
-For any checkout with `status: unlanded` (exit `1`), keep it and inspect each `unique: <path>` against what landed.
-Do not merge leftover paths blindly into the release, discard them without approval, or leave stale drafts behind silently.
-
-- If the unique delta belongs to this task and still needs to ship, carry it through delivery before finishing.
-- If it is a superseded draft or rejected experiment from this task, ask the user via `questions` (`approval: true`, `wait: true`) to keep or discard that named worktree and branch, citing the checkout, branch, and unique paths; apply any approved discard only under existing discard and branch-reachability rules.
-- If it belongs to separate pending or unreleased work, keep it intact without stalling this task, name the owning feature or session (or ask whether to hand it off or discard it), and do not merge it into this release.
-
-For any checkout with `status: refused` (exit `2`), keep it, report the printed landing-check refusal, and resolve the condition or ask the user before removing anything.
-
-## Named branch lifecycle
-
-Create a branch only with its approved name and starting OID, using `git branch -- <name> <base-OID>`; this does not switch the current checkout.
-For deletion, verify the named branch's tip and confirm it is not attached to any worktree or owned by another task.
-After `landed.sh` passes and an authorized worktree removal completes above, delete its branch without asking with `git branch -d -- <name>`; use `git branch -D -- <name>` if `git branch -d` refuses.
-For other branch deletion, require approval and prove the tip is reachable from the approved retained ref; use `git branch -d -- <name>` and stop if Git refuses.
 Do not rename branches, switch existing checkouts, or prune or repair worktree metadata under this workflow.
-After each mutation, inspect branch refs, worktree list, and status and report what changed and what remains preserved.
+Follow **Local cleanup** in `COLLAB.md` for removals, including branches without a checkout.
+If you're in the worktree, move back to the main checkout first with `tools.opencode.session.move` inside `execute`.
+
+In covered repos, use `cleanup` actions by copy `id`, not direct removal commands:
+
+- `list` finds your copies. `keep` takes `what`: `branch`, `checkout` or `both`.
+- `handoff` takes the receiving root ID in `to`. The recipient must `accept` the unchanged copy.
+- `inspect` returns the `snapshot` for `release`. **Release removes merged copies immediately.**
+  To defer a merged copy, pass the Leftover Cleanup Maintainer's session ID in `to`.
+  Only that Maintainer can `resolve` it after you close. `cancel` withdraws a pending handoff or deferred release.
+- When replacing or rejecting a draft, say why after the last edit. Name its absolute checkout path or its branch and short commit ID on that line.
+  For unique work, pass that message ID in `decision` and the full decision line in `reason`. Find it with a `sessions` text query.
+  If the record is unclear or a later instruction changed it, leave the copy in place.
+  Put `preview` on its own line in `done.summary`, unchanged, without a bullet or indent.
+  Only `apply` in the confirmed Cleanup turn can remove it.
+
+Leave unrecorded or blocked copies in place. Report the result and verify the remaining branches, worktrees and status.
+For recovery, see [Local cleanup](../../../plugins/README.md#local-cleanup).

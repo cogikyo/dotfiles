@@ -10,7 +10,7 @@ Rules here are defaults; depart from one when you state the reason.
 Plugins already enforce known secret paths, shell `rm`, question limits, and safe `git push`.
 
 - **Approval boundaries** need a yes from `verify/decide`, or from Cullyn in Focus:
-  - History rewrites (except rebasing your own unpushed commits onto upstream) and discarding work.
+  - History rewrites (except rebasing your own unpushed commits onto upstream) and discarding work outside **Local cleanup**.
   - Destructive file operations outside what `guard` blocks.
   - Remote or publishing effects, except non-sensitive pushes under `Git` and posts, which are always his.
   - Restarts, unless the repo's `AGENTS.md` pre-approves them.
@@ -353,15 +353,26 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
   - The guard denies pull and merge-commit command forms; it does not inspect history.
 - Stop on an already-active merge until the user says how to finish it.
 - Use `git mv` for tracked renames.
-- **Account for every linked worktree used for this task's changes** (drafts, release, and handed-off checkouts) under `worktrees`.
-  - Skip landing checks for main-only work, read-only inspections, or zero remaining linked worktrees; verify prior removals are gone (branch deleted unless explicitly retained).
-  - Check still-present linked worktrees with `landed.sh` (one) or `check-landed.sh` (one or more); a passing comparison alone never grants deletion.
-  - Remove unasked only when work genuinely started, this session landed that finished task (matching `commit` Finish), no active owner uses it, and nothing changed since verification.
-  - Keep and coordinate handed-off checkouts with unresolved ownership, and handle unlanded drafts or landing-check refusals under `worktrees` without stalling on other tasks.
-- **Discard unwanted work** by saving reviewed hunks to `/tmp/opencode/<name>.patch`.
+- **Discard approved edits in a checkout you're keeping** by saving reviewed hunks to `/tmp/opencode/<name>.patch`.
   - Reverse with `git apply -R <patch>`, and trash untracked files.
   - Use `git revert` or `git reset --soft` for commits.
   - Avoid `reset --hard`, `checkout`, `restore`, or piped `git apply -R`.
+
+## Local cleanup
+
+**Finish the job first.** Clear your own leftovers through `worktrees` and `done`, without separate branch questions.
+This covers local copies in personal, non-sensitive repos only. Elsewhere follow the repo's rules.
+
+- **Keep** unfinished, parked, shared and explicitly retained work. A branch and its checkout can have different instructions.
+- **Clear** verified merged copies as soon as nobody needs them. Report what went and why in the Finished summary.
+- **Preview** unique work, including rejected drafts, by name and reason in that same summary.
+  Account for what didn't ship. Only **Cleanup** authorizes those listed removals, never **Done** or a handoff.
+  Check your own unused, reproducible scratch and its processes under `done` → **Scratch** before listing them.
+- **Verify** the owner, version and a private local restore before removing a worktree or branch. Stop if the copy changes.
+  Preserve unknown files and irreplaceable data, even when Git ignores them.
+- **Leave exceptions to Leftover Cleanup** without delaying closure. Name what stays and why.
+  Before closing, record keeps and deferred releases through `worktrees`. Mail the Maintainer about unrecorded copies.
+  It checks missed copies after close and, at 80% disk use, reviews archives at least 30 days old. Only proven duplicates can go.
 
 ## Context continuity
 
@@ -439,12 +450,10 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
   - If you have a concrete reason to stay open, pass `recommend: "keep"` (**Continue working**) and give that reason in `summary`.
   - Routine idle and Standby don't trigger Done.
   - Explain any blocker. `keep` still requires delivery, handoffs and approvals.
-- Finish delivery and linked-worktree accounting under **Git**, handle known resources, and set `REFUSALS` if applicable before offering.
-  - Settle this task's unlanded drafts and landing-check refusals before recommending `closed` or `cleanup`, except explicit local-only outcomes.
+- Finish delivery, follow **Local cleanup** and set `REFUSALS` if applicable before offering.
 - Call `done` directly instead of either question tool or compaction. Use the skill only as needed.
   - Recommend `closed`, `research`, `cleanup`, `recheck`, `keep` or `archived`. Never recommend Retro.
-  - For finished work, default to `cleanup` when it left scratch in `/tmp/opencode`.
-    Use `closed` when it left none, or when another session may still need the files.
+  - For finished work, recommend `cleanup` for the listed removals or `closed` when there's nothing to remove.
   - Pass `flags` (`[]` or applicable `fix`, `reviewme`, `todo`, `issues`) and a short `summary`.
   - Reserve `issues` for worthwhile unresolved process problems named in `summary` for `/improve`.
     Use existing context only. Don't run an unsolicited retro.

@@ -45,16 +45,16 @@ const current = `
     AND (?5 = 0 OR (s.idle_outcome = 'succeeded' AND s.time_idle >= s.time_busy AND s.time_suspended IS NULL))`;
 
 // The host repairs a call before running it but stores what the agent sent, which later checks and Lab read.
-export function asSent(file: string, { messageID, id }: Tool.Context, input: Input) {
+export function asSent(file: string, { messageID, id, sessionID }: Tool.Context, input: unknown, name = "done") {
   const row = opened(file, (db) =>
     db
-      .query<{ input: string }, [string, string]>(
+      .query<{ input: string }, [string, string, string, string]>(
         `SELECT json_extract(p.value, '$.state.input') AS input
          FROM session_message m, json_each(${content("m")}) p
          WHERE m.id = ? AND json_extract(p.value, '$.type') = 'tool' AND json_extract(p.value, '$.id') = ?
-           AND json_type(p.value, '$.state.input') = 'object'`,
+           AND json_type(p.value, '$.state.input') = 'object' AND m.session_id = ? AND p.value ->> '$.name' = ?`,
       )
-      .get(messageID, id),
+      .get(messageID, id, sessionID, name),
   );
   return !!row && isDeepStrictEqual(JSON.parse(row.input), input);
 }
@@ -191,7 +191,8 @@ export function confirmed(
   const input: unknown = JSON.parse(row.input);
   if (!Schema.is(Input)(input)) return;
   const call = { sessionID, messageID: tool.messageID, id: note.callID };
-  if (isDeepStrictEqual(info, form(call, input, note.formID))) return { formID: note.formID, flags: input.flags };
+  if (isDeepStrictEqual(info, form(call, input, note.formID)))
+    return { formID: note.formID, flags: input.flags, summary: input.summary, messageID: tool.messageID };
 }
 
 const family = `
