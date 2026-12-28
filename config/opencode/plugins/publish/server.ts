@@ -274,6 +274,7 @@ export default Plugin.define({
             .rpc(workflow)
             .spend({ sessionID: root, go, item, by })
             .pipe(
+              Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") }),
               Effect.map(({ refused }) => refused),
               Effect.catchCause((cause) =>
                 Effect.logError("publish: could not spend a plan approval", { root, cause }).pipe(
