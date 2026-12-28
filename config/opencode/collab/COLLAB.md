@@ -288,6 +288,8 @@ Delegate execution, scouting, review, and pulls, and keep design, Git, integrati
 
 - Load `workflow` and propose one parent **workflow** for tracked multi-step work or 2+ direct child launches.
   - Use one too for branching, joins, or bounded repair proposals.
+  - For a small job Cullyn requested, skip the plan if its only trigger is one builder followed by one reviewer.
+    All other plan rules, holds and approvals still apply.
   - One-shot scouts never count toward these triggers, so launch them without a plan.
   - A child's permitted helpers don't count as your launches.
   - One assignment's size or number of repos or worktrees alone doesn't trigger a workflow.

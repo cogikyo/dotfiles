@@ -1,6 +1,6 @@
 ---
 name: workflow
-description: Use to write, run or change a workflow plan, including any work with parallel lanes, conditions, joins, or bounded repair, and launches of two or more children other than scouts.
+description: Use to write, run or change a workflow plan, including any work with parallel lanes, conditions, joins, or bounded repair, and launches of two or more children other than scouts. One builder then one reviewer on a small job Cullyn requested doesn't trigger a plan on its own.
 ---
 
 # Workflow plan
