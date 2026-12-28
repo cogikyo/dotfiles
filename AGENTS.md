@@ -45,6 +45,7 @@ For OpenCode operations, see the [plugin guide](config/opencode/plugins/README.m
   - Wait only for a compaction in progress, or a push Cullyn just approved that hasn't run yet.
   - Never run `opencode service restart` from a session. It kills running commands and can leave the server down.
   - For anything else, claim a restart is needed only after a reload failed, and quote the log line.
-- Edit loaded plugins in a separate git worktree, then copy finished files into `config/opencode/plugins/` after checks pass, because saves go live in every running session.
+- Edit loaded plugins in a separate Git worktree. Saves in the main checkout go live in every running session.
+  - After review and checks, use Publish to fast-forward `master`. Don't copy files into the live checkout.
   - Unless you're changing dependencies, symlink the new worktree's `config/opencode/node_modules` to the main checkout's copy; never install through that link.
 - Commit `config/opencode/cli.json` setting toggles, such as thinking or verbosity, without asking; fold them into a nearby opencode commit or commit them alone.
