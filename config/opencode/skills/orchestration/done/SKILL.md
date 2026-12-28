@@ -9,7 +9,6 @@ Follow **Finishing** in `COLLAB.md`. Only the user can choose to close.
 
 ## Before the offer
 
-For code changes without a final comment pass, send `build/scribe` a comment-only audit of the changed hunks.
 Commit reviewed work and push under **Git**. Leave unrelated work alone.
 Send any outstanding knowledge-base facts under `cogikyo`.
 Active jobs, running lanes, compaction or pending input block the offer. Explain the blocker even on an explicit request.
