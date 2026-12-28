@@ -1099,13 +1099,14 @@ Any work can land first, even changes to the same files.
 The server replays the approved commits in a temporary checkout.
 It compares each message, author and diff as for a [local landing](#local-landings).
 Unless only `docs/`, `skills/` or Markdown files changed on master, it runs `go build` and `go test` on all packages in `cmds/`.
-Each run gets four minutes with `GOPROXY=off`.
+Each run gets two minutes with `GOPROXY=off` and the same resource limits as [shell commands](#shell-environment).
 If the tests fail, the server runs them once more and the note names the first failing test.
 A conflict, a different change, a failed build or a second test failure stops the push.
 
 It saves the new tip before pushing and checks that only the approved commits will go out.
 If master moves during the push, the server starts over at most three times.
-After a restart it checks the remote against the saved tip without pushing again.
+If a reload or restart interrupts preparation, Publish starts the replay and checks again on the same approval.
+Once it saves the tip, a restart checks the remote against that tip without pushing again.
 The next install in the set gets the commit that landed in its instructions.
 The push updates `origin/master` without moving local branches or worktrees.
 If a local branch still has the old tip, rebase it onto `origin/master`.

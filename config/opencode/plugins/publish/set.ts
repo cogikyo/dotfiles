@@ -361,26 +361,24 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
         return post(effect, checked.now);
       });
     let kept: Attempt | undefined;
-    const keep = (attempt: Attempt) => {
+    const keep = (attempt?: Attempt) => {
       kept = attempt;
       return save(put(ship, at, { state: "started", ...attempt }));
     };
     const saved = (outcome: Result) => ({ ...outcome, ...kept });
-    if (prepared) {
-      const base = replayBase(ship.rows[at]);
-      if (!base) return Effect.promise(() => push(due(ship, prepared)));
-      return follow({ ...prepared, base }, keep).pipe(Effect.map(saved));
-    }
-    return land(local(ship.rows[at])!, keep).pipe(
-      Effect.map(saved),
-      Effect.onInterrupt(() =>
-        save(put(ship, at, { state: "waiting" })).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logError("publish: stopped landing not put back", { root: ship.root, cause }),
-          ),
+    const again = Effect.onInterrupt(() =>
+      save(put(ship, at, { state: "waiting" })).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logError("publish: stopped change not put back", { root: ship.root, cause }),
         ),
       ),
     );
+    if (prepared) {
+      const base = replayBase(ship.rows[at]);
+      if (!base) return Effect.promise(() => push(due(ship, prepared)));
+      return follow({ ...prepared, base }, keep).pipe(Effect.map(saved), again);
+    }
+    return land(local(ship.rows[at])!, keep).pipe(Effect.map(saved), again);
   };
 
   const step = Effect.fn("publish.step")(function* (ship: Ship, at: number) {
@@ -457,7 +455,7 @@ export function ships(ctx: Plugin.Context, hooks: Hooks) {
   const check = Effect.fn("publish.recheck")(function* (ship: Ship, at: number) {
     const row = ship.rows[at];
     if (row.push) {
-      if (replayBase(row) && !row.tip) return { state: "failed" as const, note: "The server stopped before pushing." };
+      if (replayBase(row) && !row.tip) return { state: "waiting" as const };
       const seen = yield* Effect.promise(() => pushed(due(ship, row.push!, row.tip)));
       return seen
         ? noted(seen, row.remark)

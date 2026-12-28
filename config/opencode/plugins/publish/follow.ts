@@ -25,6 +25,7 @@ import {
 const common = path.join(home, "cogikyo/.git");
 export const cogikyo = aim(common, "origin", "master");
 const run = promisify(execFile);
+const bash = path.join(import.meta.dir, "../limit/bash");
 
 const text = async (signal: AbortSignal, push: Prepared, ...args: string[]) =>
   (await git(signal, push, args)).toString().replace(/\n$/u, "");
@@ -49,15 +50,15 @@ export async function scope(signal: AbortSignal, push: Prepared, saved?: string)
 async function check(signal: AbortSignal, dir: string) {
   const cwd = path.join(dir, "cmds");
   if (!(await lstat(cwd)).isDirectory()) throw new Error("cmds/ is not a directory in the checkout.");
-  const env = { ...clean, GOPROXY: "off" };
+  const env = { ...clean, GOPROXY: "off", XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR };
   const go = (step: string) => {
-    const args = ["--kill-after=5s", "240s", "go", step, "-trimpath", "-buildvcs=false", "./..."];
-    return run("timeout", args, { cwd, env, signal, maxBuffer }).then(
+    const args = ["-c", 'exec timeout --kill-after=5s 120s go "$1" -trimpath -buildvcs=false ./...', "bash", step];
+    return run(bash, args, { cwd, env, signal, maxBuffer }).then(
       () => undefined,
       (error: Failure) => {
         if (signal.aborted) throw error;
         const { code, stdout, stderr } = error;
-        if (code === 124 || code === 137) return "timed out after 240 seconds";
+        if (code === 124 || code === 137) return "timed out after 120 seconds";
         const output = [stderr, stdout]
           .join("\n")
           .replace(/^(?:ok  |\?   )\t.*\n?/gmu, "")
@@ -108,13 +109,16 @@ export const noted = (result: Result, remark?: string): Result =>
   remark ? { ...result, note: `${remark} ${result.note}` } : result;
 
 export const follow = Effect.fn("publish.follow")(
-  function* (push: Prepared & { base: string }, save: (attempt: Attempt) => Effect.Effect<void, unknown>) {
+  function* (push: Prepared & { base: string }, save: (attempt?: Attempt) => Effect.Effect<void, unknown>) {
     const approved = { base: push.base, tip: push.commit };
     for (let tries = 0; tries <= restarts; tries++) {
-      const { onto, exact, code } = yield* attempt((signal) => read(signal, push, approved));
+      if (tries) yield* save();
+      const { onto, exact, code } = yield* Effect.interruptible(attempt((signal) => read(signal, push, approved)));
       const { next, remark } = exact
         ? { next: approved.tip, remark: undefined }
-        : yield* turn(replay(approved, onto, path.join(common, "objects"), code ? check : undefined));
+        : yield* Effect.interruptible(
+            turn(replay(approved, onto, path.join(common, "objects"), code ? check : undefined)),
+          );
       yield* save({ tip: next, ...(remark && { remark }) });
       const result = yield* attempt(() => send(due(push, next), onto));
       if (result) return noted(result, remark);
