@@ -2,7 +2,7 @@ import { type Credential, Integration, Model, Plugin, Provider } from "@opencode
 import type { SessionHttpRequest } from "@opencode/plugin/effect/session";
 import { Session } from "@opencode/schema/session";
 import type { SessionMessage } from "@opencode/schema/session-message";
-import { Effect, Semaphore, Stream } from "effect";
+import { Effect, Predicate, Semaphore, Stream } from "effect";
 import { codexAccount, codexProvider } from "../usage/openai.ts";
 import { usageProviders } from "../usage/providers.ts";
 import { capacity, inspect, invalidate, leader, survey, track, type State } from "./pool.ts";
@@ -18,6 +18,44 @@ const target = "ChatGPT-Account-Id";
 const switching = Symbol.for("opencode.openai.switching");
 const host = globalThis as typeof globalThis & { [switching]?: Semaphore.Semaphore };
 const lock = (host[switching] ??= Semaphore.makeUnsafe(1));
+
+const unicodeProperty = /(?:^|[^\\])(?:\\\\)*\\[pP]\{[a-zA-Z]/u;
+const schemaMaps = new Set([
+  "properties",
+  "patternProperties",
+  "$defs",
+  "definitions",
+  "dependencies",
+  "dependentSchemas",
+]);
+const subschemas = new Set([
+  "items",
+  "prefixItems",
+  "additionalItems",
+  "unevaluatedItems",
+  "contains",
+  "propertyNames",
+  "additionalProperties",
+  "unevaluatedProperties",
+  "contentSchema",
+  "allOf",
+  "anyOf",
+  "oneOf",
+  "not",
+  "if",
+  "then",
+  "else",
+]);
+
+function omitUnicodePatterns(schema: unknown) {
+  if (Array.isArray(schema)) return schema.forEach(omitUnicodePatterns);
+  if (!Predicate.isObject(schema)) return;
+  if (typeof schema.pattern === "string" && unicodeProperty.test(schema.pattern)) delete schema.pattern;
+  for (const [key, value] of Object.entries(schema)) {
+    if (subschemas.has(key)) omitUnicodePatterns(value);
+    else if (schemaMaps.has(key) && Predicate.isObject(value)) Object.values(value).forEach(omitUnicodePatterns);
+  }
+}
 
 function limit() {
   return Response.json(
@@ -235,6 +273,17 @@ export default Plugin.define({
         });
       }
     });
+
+    for (const name of ["context", "compaction", "generate"] as const) {
+      yield* ctx.session.hook(
+        name,
+        ({ tools }) =>
+          Effect.sync(() => {
+            for (const tool of Object.values(tools)) omitUnicodePatterns(tool.input);
+          }),
+        { providerID },
+      );
+    }
 
     const log = Effect.runForkWith(yield* Effect.context());
     yield* ctx.session.hook("experimental.step", ({ sessionID, first }) =>
