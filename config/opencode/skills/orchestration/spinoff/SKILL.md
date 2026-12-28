@@ -19,9 +19,15 @@ A spin-off moves a concern into its own top-level session, which runs unattended
 >
 > Every other session asks first, in Focus or not.
 
-A direct request or approval in this conversation counts as his yes, including one given during `/regroup`.
-Pass `requested: true` when you have it, and never on your own judgment.
-A session opened without it only reads and plans until he starts its plan, and it can't open others.
+Pass `requested: true` only when Cullyn asked for or approved the session itself here, including during `/regroup`.
+Never infer his approval.
+
+The one exception is an Owner or PM handing off a small job he explicitly requested in any chat.
+Use the limit in **Boundaries** in `COLLAB.md`.
+Read the request and later messages to check it still stands.
+Quote it with its message or card ID in the brief and tell him which session took it.
+
+Without `requested: true`, the new session only reads and plans until he starts its plan, and it can't open others.
 
 ## Prepare
 
@@ -29,8 +35,9 @@ A session opened without it only reads and plans until he starts its plan, and i
   - When both sessions would edit the same checkout, propose a separate worktree or a read-only start.
 - **Title:** use a concise Title Case title, never all caps unless the user asked to pin it.
 - **Model:** omit `model` for the saved default, or this session's model if none is saved, unless the user asked for another.
-- **Turn:** pass `prompt` to start read-only: scout, load `recommended`, then propose a workflow.
-  - Grant execution only with `requested: true`, and only when the user pre-approved it for the spun-off task.
+- **Turn:** pass `prompt` to start read-only by default: scout, load `recommended`, then propose a workflow.
+  - Grant execution only with `requested: true`, for work Cullyn pre-approved or the small job above.
+    All plan rules, holds and approvals still apply.
   - Omit `prompt` only when the user asked to leave the session idle.
 
 ## Brief

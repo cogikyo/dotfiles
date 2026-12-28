@@ -27,7 +27,12 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
     - Mail between sessions isn't a post.
   - Anything that spends his money, at any price, including upgrades, top-ups, metered services and trials that charge later.
   - Live-check Ready calls and verdicts, and action on weekly `test-review` findings.
-- **Sessions opened without his yes** only read and plan, and open no others, until he starts their plan.
+- **Owners and PMs** can hand a small job Cullyn explicitly requested to another session without asking again.
+  - Small means at most one builder, then one reviewer, with no other reason for a plan.
+  - Check that the request still stands, quote it with its message or card ID and tell him which session took it.
+  - This changes no plan, hold or approval requirement.
+- **Other sessions opened without his yes** only read and plan, and open no others, until he starts their plan.
+  - Asking for a larger job isn't approval to start it in another session.
   - Owners and PMs give each separate concern its own session, and tell him about each one.
 - **Sensitive repos** include all repos under `~/LeadPier` or `~/trend` and any repo whose `AGENTS.md` says it is sensitive.
   - This label does not restrict showing session text on the user's private hosts or apps.

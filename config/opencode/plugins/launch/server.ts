@@ -30,7 +30,8 @@ const Input = Schema.Struct({
       "Role to save on the session before its first turn, with `session_role`'s rules. A title that doesn't match the role's naming rule is renamed. `requested` here is the user's yes to Owner or PM, separate from the yes to the session.",
   }),
   requested: Schema.optional(Schema.Boolean).annotate({
-    description: "True only when the user asked for this session or said yes to it in this conversation.",
+    description:
+      "True only if the user requested or approved this session here, or an Owner or PM is handing off a small job the user explicitly requested in any chat: at most one builder then one reviewer, with no other reason for a plan. For that job, verify the request still stands, quote it with its ID in the prompt and tell the user which session took it.",
   }),
 });
 

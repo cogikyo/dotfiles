@@ -2724,7 +2724,9 @@ It doesn't request permission through `ctx.permission.assert`.
 Every prompt it sends starts with `Assignment from another session, not a message from Cullyn.`, because OpenCode stores it like a message he typed.
 That line neither adds nor removes permission.
 
-Set `requested: true` only when Cullyn asked for or approved opening that session.
+Set `requested: true` only when Cullyn asked for or approved opening that session in this chat.
+The one exception is an Owner or PM handing off a small job he explicitly requested in any chat.
+Follow the [spinoff rules](../skills/orchestration/spinoff/SKILL.md#delegate-or-spin-off) to check the request and its limits.
 
 Without it, only an Owner or PM can open a session. They must supply a `prompt` and tell Cullyn.
 The new session then gets `unasked: true` in its metadata, and a note after its prompt says to only read and plan until the user runs its plan.
