@@ -80,7 +80,9 @@ The lane renders both sizes, looks at them, fixes what's off and returns the fil
 2. Run `cogictl preview` with the file's absolute path and take the page link it prints.
    - Do this and the card from the top-level session, because Lab won't open a page a subagent sent.
 3. If he only needs to decide whether to start a workflow, put your recommendation in the plan.
-   - Propose it with `workflow` alone, skip the `read` card and go to step 5.
+   - From top-level Collab, call `questions({ keep: { link, page, words } })` alone.
+   - Use the same files and `work` rule as for `read` below. If the save fails, report it and stop.
+   - On success, propose the plan with `workflow` alone, without a `read` card or a second link.
    - The plan waits for him to start it. It can't replace a separate approval.
 4. Otherwise, ask one `questions` card with `read: { link, page, words }`.
    - `link` is the one you just got, and `page` and `words` are the absolute paths of the HTML you sent and its Markdown.
@@ -92,7 +94,6 @@ The lane renders both sizes, looks at them, fixes what's off and returns the fil
    - Leave `options` out, because he reads the page and then replies in his own words.
      - When there's a clear next step, offer that step as the only option.
 5. End the turn with one line saying the page is ready. Don't repeat the page in chat.
-   - Put the link on the next line only if you proposed a workflow instead of sending a read card.
 
 The read card saves the page, its words and his answer for good, so don't copy them anywhere yourself.
 
