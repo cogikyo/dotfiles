@@ -146,10 +146,30 @@ export function loosened(before: Flow, after: Flow) {
   });
   const lowered = rank(next.stake) < rank(old.stake);
   return [
+    ...replacedPins(before, after),
     ...(lowered ? [`lowers the stake from ${label(old.stake)} to ${label(next.stake)}`] : []),
     ...found,
     ...coverage(before, after).loose.map((step) => `adds ${named(step)} outside the plan's checks`),
   ];
+}
+
+export function replacedPins(before: Flow, after: Flow) {
+  if (!before.pins?.length) return [];
+  const { old, next, heirs } = compare(before, after);
+  return old.steps
+    .filter(({ n }) => before.pins!.includes(n))
+    .flatMap((step) => {
+      const to = heirs.get(step);
+      const pin = lane(step);
+      if (!pin) throw new Error(`Invalid model pin on step ${step.n}.`);
+      const same = (other: Step) => {
+        const owner = lane(other);
+        return owner && seat(owner) === seat(pin);
+      };
+      if (to && same(to) && (!pin.lane || next.steps.every((other) => lane(other)?.lane !== pin.lane || same(other))))
+        return [];
+      return [`replaces the user's pick ${seat(pin)} for ${named(step)}`];
+    });
 }
 
 export function waived(flow: Flow, next: Flow, skip: readonly number[] = [], end = false) {
@@ -214,37 +234,73 @@ const builds = `
     UNION
     SELECT s.id, tree.child FROM session_v2 s JOIN tree ON s.parent_id = tree.id
   )
-  SELECT DISTINCT tree.child, m.data ->> '$.model.id' AS model
+  SELECT DISTINCT tree.id, tree.child, m.data ->> '$.model.id' AS model
   FROM tree CROSS JOIN session_message m ON m.session_id = tree.id
   WHERE m.type = 'assistant' AND m.time_created >= ?2 AND m.data ->> '$.agent' GLOB 'build/*'
     AND m.data ->> '$.model.id' IS NOT NULL`;
 
-type Built = { readonly child: string; readonly model: string };
+type Built = { readonly id: string; readonly child: string; readonly model: string };
 
-function biased({ steps }: Workflow, built: readonly Built[], stepOf: (child: string) => number | undefined) {
+function judgments({ steps }: Workflow, built: readonly Built[], stepOf: (child: string) => number | undefined) {
   const upstream = ancestors(steps);
-  return steps.filter((step) => {
-    if (!judges(step)) return false;
+  return steps.filter(judges).map((step) => {
     const before = upstream.get(step.n)!;
     const planned = steps.filter(({ n, owner }) => before.has(n) && owner.kind === "lane" && owner.role === "build");
     const ran = built.filter(({ child }) => {
       const n = stepOf(child);
       return n === undefined || before.has(n);
     });
-    return [...planned.map(brand), ...ran.map(({ model }) => maker(model))].includes(brand(step));
+    const family = brand(step);
+    const conflicts = new Set<number | string>();
+    for (const made of planned) if (brand(made) === family) conflicts.add(made.n);
+    for (const made of ran) if (maker(made.model) === family) conflicts.add(made.id);
+    return {
+      step,
+      family,
+      conflicts,
+      hidden: ran.some(({ child, model }) => !planned.some((s) => s.n === stepOf(child) && brand(s) === maker(model))),
+    };
   });
+}
+
+function builders(file: string, root: string, before: Flow) {
+  const start = pressed(file, root, before)?.at ?? 0;
+  return opened(file, (db) => db.query<Built, [string, number]>(builds).all(root, start));
+}
+
+export function checksFor(file: string, root: string, before: Flow | undefined, after: Flow) {
+  const built = before ? builders(file, root, before) : [];
+  const inspect = (flow: Flow) => {
+    if (!before) return judgments(parse(flow.source), built, () => undefined);
+    const { next, pairs } = compare(before, flow);
+    const links = new Map(pairs.map(({ from, to }) => [from.n, to.n]));
+    return judgments(next, built, (child) => links.get(before.links[child]));
+  };
+  const offered = inspect(after);
+  return {
+    hidden: offered.filter((row) => row.hidden).map(({ step }) => step.n),
+    clash: (chosen: Flow) =>
+      inspect(chosen).find(({ step, family, conflicts }) => {
+        if (!conflicts.size) return false;
+        const prior = offered.find((row) => row.step.n === step.n && row.family === family);
+        return !prior || !conflicts.isSubsetOf(prior.conflicts);
+      })?.step,
+  };
 }
 
 export function conflicted(file: string, root: string, before: Flow, after: Flow) {
   const { old, next, pairs, heirs } = compare(before, after);
-  const start = pressed(file, root, before)?.at ?? 0;
-  const built = opened(file, (db) => db.query<Built, [string, number]>(builds).all(root, start));
+  const built = builders(file, root, before);
   const linked = (child: string) => old.steps.find(({ n }) => n === before.links[child]);
-  const was = biased(old, built, (child) => linked(child)?.n);
-  const now = biased(next, built, (child) => {
+  const was = judgments(old, built, (child) => linked(child)?.n)
+    .filter((row) => row.conflicts.size)
+    .map(({ step }) => step);
+  const now = judgments(next, built, (child) => {
     const step = linked(child);
     return step && heirs.get(step)?.n;
-  });
+  })
+    .filter((row) => row.conflicts.size)
+    .map(({ step }) => step);
   return now.find((step) => {
     const from = pairs.find(({ to }) => to === step)?.from;
     return !from || !was.includes(from) || brand(from) !== brand(step);

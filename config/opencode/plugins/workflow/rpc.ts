@@ -157,12 +157,17 @@ export const Choice = Schema.Struct({
 });
 export type Choice = typeof Choice.Type;
 
+export const Editable = Schema.NonEmptyArray(Positive).check(
+  Schema.makeFilter((steps) => steps.every((n, i) => !i || n > steps[i - 1]) || "Editable steps must be in order"),
+);
+
 export const Proposal = Schema.Struct({
   id: Schema.NonEmptyString,
   base: Count,
   was: Stake,
   card: Card,
   seats: Schema.Array(Choice),
+  editable: Schema.optionalKey(Editable),
 }).check(Schema.makeFilter((offer) => bytes(offer) <= 64 * 1024 || "Workflow exceeds 64 KiB"));
 export type Proposal = typeof Proposal.Type;
 

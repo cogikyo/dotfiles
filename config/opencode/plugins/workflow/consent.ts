@@ -57,7 +57,8 @@ import {
   type reviews,
 } from "./review.ts";
 import { routePlan } from "./routing.ts";
-import { ReviewMarker, type Proposal } from "./rpc.ts";
+import { Editable, ReviewMarker, type Choice, type Proposal } from "./rpc.ts";
+import { editable, effective, keepPins, picks, selected, verifyPicks } from "./seats.ts";
 import { plain, resolve, type Ship, type Vault } from "./ship.ts";
 import { involved, since, utc, type Flow } from "./state.ts";
 import { shorten } from "./summary.ts";
@@ -148,7 +149,10 @@ export async function rebase(root: string, records: Store["records"], flow: Flow
     );
   const draft = { ...row, before: flow };
   const entry = pending.get(root);
-  if (entry) Object.assign(entry, offer(flow, draft.source, draft.formID, entry.workflow.card.summary), { draft });
+  if (entry)
+    Object.assign(entry, offer(flow, draft.source, draft.formID, entry.workflow.card.summary, draft.editable), {
+      draft,
+    });
   await records.save(draft);
 }
 
@@ -257,6 +261,7 @@ const handoff = Schema.is(
       id: Form.ID,
       base: Schema.Int,
       card: Schema.optionalKey(Schema.Struct({ summary: Schema.optionalKey(Schema.String) })),
+      editable: Schema.optionalKey(Editable),
     }),
   }),
 );
@@ -288,7 +293,14 @@ function original(file: string, row: Review) {
   const source = submittedPlan(call, row.callID);
   const meta = part.state?.metadata;
   if (source && handoff(meta))
-    return { source, base: meta.workflow.base, summary: meta.workflow.card?.summary, input, part };
+    return {
+      source,
+      base: meta.workflow.base,
+      summary: meta.workflow.card?.summary,
+      editable: meta.workflow.editable,
+      input,
+      part,
+    };
 }
 
 const newerInput = `SELECT 1 FROM session_message WHERE session_id = ? AND seq > ? AND ${humanInput("data", "lab")} LIMIT 1`;
@@ -560,6 +572,13 @@ const answerOf = (choice: Decision | undefined) =>
 
 async function tell(run: Run, entry: Entry | Draft, note: Note, interrupted = false) {
   const draft = "draft" in entry ? entry.draft : entry;
+  if (draft.edits !== undefined) {
+    const reason =
+      note.state === "blocked"
+        ? note.text
+        : "The edited start was interrupted. Do not start the original plan. Request a fresh review.";
+    note = { ...note, text: `${reason} The user picked ${selected(draft.edits)}.` };
+  }
   const outcome = { ...ref(draft), state: note.state, ...(interrupted && { interrupted: true as const }) };
   const row: Result = {
     ...outcome,
@@ -601,7 +620,14 @@ async function confirmNotice(run: Run, row: Result) {
   if (result === "unknown") throw new Error("Workflow notice delivery remains uncertain.");
 }
 
-type Reply = { at: number; focus: boolean; goes: readonly string[]; prepared: string; words?: Words };
+type Reply = {
+  at: number;
+  focus: boolean;
+  goes: readonly string[];
+  edits?: readonly Choice[];
+  prepared: string;
+  words?: Words;
+};
 type Verify = () => Promise<"ready" | "mail" | undefined>;
 
 const approvals = ({ items }: Entry, goes: readonly string[]) => {
@@ -613,7 +639,7 @@ const approvals = ({ items }: Entry, goes: readonly string[]) => {
 
 const quoted = ({ id, text }: Words) => `\nThe user said yes in chat, in ${id}: "${text}"`;
 
-async function press(run: Run, entry: Entry, reply: Reply, idle: string) {
+async function press(run: Run, entry: Entry, reply: Omit<Reply, "prepared">, idle: string) {
   const { sessionID } = entry.draft;
   if (
     !isDeepStrictEqual(entry.draft, await run.records.read(sessionID)) ||
@@ -627,18 +653,34 @@ async function press(run: Run, entry: Entry, reply: Reply, idle: string) {
     if (current) return current.idle === idle ? "ready" : "mail";
   };
   const initial = await verify();
-  return initial === "ready" ? start(run, entry, reply, verify) : initial;
+  if (initial !== "ready") return initial;
+  let plan;
+  try {
+    plan = reply.edits ? effective(entry, reply.edits) : entry;
+    const prepared = await run.notice.prepare(sessionID, entry.before, plan.after).catch(() => "");
+    await run.promise(check(run.ctx, plan.workflow));
+    if (reply.edits) verifyPicks(run.file, sessionID, entry, plan, reply.edits);
+    return start(run, entry, { ...reply, prepared }, verify, plan.after);
+  } catch (error) {
+    return blockedNote(error instanceof Error ? error.message : "Could not verify the approved agents and models.");
+  }
 }
 
-async function start(run: Run, entry: Entry, { at, focus, goes, prepared, words }: Reply, verify: Verify) {
+async function start(
+  run: Run,
+  entry: Entry,
+  { at, focus, goes, edits, prepared, words }: Reply,
+  verify: Verify,
+  after: Flow = entry.after,
+) {
   const { draft, before: base } = entry;
   const { sessionID } = draft;
-  const flow = focus || involved(entry.after) ? since(entry.after, utc(new Date(at))) : entry.after;
+  const flow = focus || involved(after) ? since(after, utc(new Date(at))) : after;
   const starting: Starting = { ...draft, state: "starting" };
   await run.records.save(starting);
   let checked = await verify();
   if (checked === "ready") {
-    if (entry.items.length) await run.ships.start(sessionID, draft.formID, goes);
+    if (entry.items.length) await run.ships.start(sessionID, draft.formID, goes, edits && flow.source);
     await run.save(sessionID, flow);
     checked = await verify();
   }
@@ -654,7 +696,13 @@ async function start(run: Run, entry: Entry, { at, focus, goes, prepared, words 
     await run.records.send(draft, {
       state: "approved",
       description: `Approved workflow rev ${flow.rev}${words ? ` · "${shorten(words.text, 60)}"` : ""}`,
-      text: run.notice.format(flow, prepared) + approvals(entry, goes) + (words ? quoted(words) : ""),
+      text:
+        run.notice.format(flow, prepared) +
+        approvals(entry, goes) +
+        (words ? quoted(words) : "") +
+        (edits
+          ? `\nThe user pinned ${selected(draft.edits!)}. Keep those picks unless they direct a change. Run this exact plan:\n${flow.source}`
+          : ""),
       ...(words && { said: words.id }),
     });
   } finally {
@@ -679,7 +727,14 @@ async function rollback(run: Run, row: Starting) {
   const entry = make(run, draft, []);
   const flow = await run.readFlow(row.sessionID);
   if (flow?.approval === row.formID) {
-    if (flow.rev !== entry.after.rev || flow.source !== entry.after.source)
+    const edits = row.edits === undefined ? undefined : picks(row.edits, entry.workflow);
+    const after = edits ? effective(entry, edits).after : entry.after;
+    if (
+      (row.edits !== undefined && !edits) ||
+      flow.rev !== after.rev ||
+      flow.source !== after.source ||
+      !isDeepStrictEqual(flow.pins, after.pins)
+    )
       throw new Error("Unconfirmed workflow changed before rollback.");
     await run.save(row.sessionID, row.before);
   }
@@ -691,6 +746,15 @@ const rest = (entry: Entry) => entry.ready.await.pipe(Effect.timeoutOption("1 se
 
 const onRun = Effect.fn("workflow.run")(function* (run: Run, entry: Entry, reply: Omit<Reply, "prepared">) {
   const { sessionID } = entry.context;
+  if (entry.workflow.editable) {
+    yield* run.ctx.agent.list().pipe(
+      Effect.repeat({
+        while: ({ data }) => !data.some((agent) => agent.id === entry.context.agent),
+        times: 50,
+        schedule: Schedule.spaced("100 millis"),
+      }),
+    );
+  }
   while (true) {
     entry.ready.closeUnsafe();
     yield* run.ctx.session.wait({ sessionID });
@@ -700,29 +764,12 @@ const onRun = Effect.fn("workflow.run")(function* (run: Run, entry: Entry, reply
       yield* rest(entry);
       continue;
     }
-    const failure = yield* check(run.ctx, entry.workflow).pipe(
-      Effect.as(undefined),
-      Effect.catch((error) =>
-        Effect.succeed(
-          error instanceof Tool.Error ? error.message : "Could not verify the approved agents and models.",
-        ),
-      ),
-    );
-    if (failure) {
-      const now = snapshot(run.file, entry);
-      if (!now || run.closed) return interruptedNote();
-      if (now.idle !== current.idle) continue;
-      return blockedNote(failure);
-    }
-    const prepared = yield* Effect.tryPromise(() => run.notice.prepare(sessionID, entry.before, entry.after)).pipe(
-      Effect.orElseSucceed(() => ""),
-    );
     const { idle } = current;
-    const result = yield* Effect.promise(() =>
-      run.serial(sessionID, () => press(run, entry, { ...reply, prepared }, idle)),
-    ).pipe(Effect.uninterruptible);
+    const result = yield* Effect.promise(() => run.serial(sessionID, () => press(run, entry, reply, idle))).pipe(
+      Effect.uninterruptible,
+    );
     if (result === "mail") continue;
-    return;
+    return result;
   }
 });
 
@@ -738,17 +785,18 @@ const noted = ({ draft }: Entry, { q0, start: begun }: Form.Answer) =>
 function restored({ draft, items, chosen }: Entry): Form.Answer | undefined {
   const { sessionID, formID, choice, starts } = draft;
   if (!choice) return;
-  if (!items.length) return { q0: choice };
+  const edits: Form.Answer = draft.edits === undefined ? {} : { edits: draft.edits };
+  if (!items.length) return { q0: choice, ...edits };
   const mark = digest({ form: formID, root: sessionID, items });
   const token = !starts && choice === `run:${formID}` ? `start:${mark}` : choice;
-  if (token !== `start:${mark}` && token !== `focus:${mark}`) return { q0: choice };
-  return { start: token, go: chosen.length ? chosen.map((id) => grant(mark, id)) : ["hold"] };
+  if (token !== `start:${mark}` && token !== `focus:${mark}`) return { q0: choice, ...edits };
+  return { start: token, go: chosen.length ? chosen.map((id) => grant(mark, id)) : ["hold"], ...edits };
 }
 
 function choose(entry: Entry, answer: Form.Answer) {
   const { workflow, items, chosen, draft } = entry;
   const choice = decision(workflow, answer, { root: draft.sessionID, items, starts: draft.starts });
-  if (draft.choice && draft.choice !== noted(entry, answer)) return;
+  if (draft.choice && (draft.choice !== noted(entry, answer) || draft.edits !== answer.edits)) return;
   if (draft.choice && choice?.kind === "run" && !isDeepStrictEqual(choice.goes, chosen)) return;
   return choice;
 }
@@ -758,12 +806,20 @@ async function remember(run: Run, entry: Entry, pick: Decision, reply: Extract<S
   if (draft.choice) return draft;
   const choice = noted(entry, reply.answer);
   if (typeof choice !== "string") throw new Error("Workflow answer is missing.");
-  const selection = draft.starts && pick.kind === "run" ? { choice, answeredAt: reply.at } : undefined;
+  const selection =
+    draft.starts && pick.kind === "run"
+      ? { choice, answeredAt: reply.at, ...(pick.edits && { edits: JSON.stringify(pick.edits) }) }
+      : undefined;
   if (pick.kind === "run" && items.length) {
     await run.ships.choose(draft.sessionID, draft.formID, pick.goes, selection);
     entry.chosen = pick.goes;
   }
-  const saved = { ...draft, choice, ...selection };
+  const saved = {
+    ...draft,
+    choice,
+    ...selection,
+    ...(draft.editable && pick.kind === "revise" && { feedbackAt: reply.at }),
+  };
   await run.records.save(saved);
   return saved;
 }
@@ -782,7 +838,7 @@ function recoveredChoice(entry: Entry, state: Form.State | undefined, signal: Si
 function recovered(entry: Entry, state: Form.State | undefined, signal: Signal | undefined): Note | undefined {
   const choice = recoveredChoice(entry, state, signal);
   if (!choice || choice.kind === "run") return;
-  const note = choiceNote(choice);
+  const note = choiceNote(choice, !!entry.draft.editable);
   if (note.resume === false) return note;
   return {
     state: note.state,
@@ -806,25 +862,49 @@ async function superseded(run: Run, entry: Entry) {
   if ((await lookup(run, entry))?.status === "answered") await run.records.send(entry.draft, lateNote());
 }
 
-async function supersede(run: Run, row: Draft, answer: Form.Answer = { q0: row.choice ?? "" }) {
-  const { sessionID, formID } = row;
-  invalidate(sessionID, "user");
-  const choice = decision({ id: formID, seats: [] }, answer, { root: sessionID, items: [] });
-  await run.records.save(lapsed(row, "superseded", answerOf(choice)));
+function evidence(row: Draft, choice?: Decision, signal?: Signal): Draft {
+  if (!row.editable) return row;
+  if (choice?.kind === "run" && choice.edits) return { ...row, edits: JSON.stringify(choice.edits) };
+  if (choice?.kind === "revise" && row.feedbackAt === undefined)
+    return { ...row, feedbackAt: signal?.kind === "reply" ? signal.at : Date.now() };
+  return row;
 }
 
-async function recall(run: Run, row: Draft) {
-  const { sessionID, formID } = row;
+async function recorded(run: Run, row: Draft) {
+  const found = await run.ships.read(row.sessionID);
+  const ship = found?.form === row.formID ? found : undefined;
+  const draft = ship ? recoverChoice(row, ship) : row;
+  return make(run, draft, plain(ship?.items ?? []), {
+    summary: original(run.file, draft)?.summary,
+    chosen: ship?.chosen,
+  });
+}
+
+async function recall(run: Run, row: Draft, discard = false) {
+  const entry = await recorded(run, row);
+  const live: Entry | undefined = pending.get(row.sessionID);
+  const signal: Signal | undefined =
+    live?.draft.formID === row.formID && Deferred.isDoneUnsafe(live.signal)
+      ? await run.promise(Deferred.await(live.signal))
+      : undefined;
   await cancel(run, row);
-  const form = await run.promise(run.api.get({ sessionID, formID }).pipe(Effect.option));
-  const state = Option.isSome(form) ? form.value.state : undefined;
-  if (state?.status !== "answered") return;
-  if (!edited(run.file, row)) throw new Error(ANSWERED);
-  return state.answer;
+  const state = row.opened && (await lookup(run, entry));
+  if (
+    !discard &&
+    (entry.draft.choice || state?.status === "answered" || signal?.kind === "reply") &&
+    !edited(run.file, row)
+  )
+    throw new Error(ANSWERED);
+  const choice =
+    recoveredChoice(entry, state, signal) ?? (entry.draft.choice ? choose(entry, restored(entry)!) : undefined);
+  return lapsed(evidence(entry.draft, choice, signal), "superseded", answerOf(choice));
 }
 
-async function retire(run: Run, row: Draft) {
-  await supersede(run, row, await recall(run, row));
+async function retire(run: Run, row: Draft, discard = false) {
+  const result = await recall(run, row, discard);
+  invalidate(row.sessionID, "user");
+  await run.records.save(result);
+  return result;
 }
 
 async function outstanding(run: Run, entry: Entry) {
@@ -888,10 +968,12 @@ async function settle(run: Run, entry: Entry, settlement: Settlement, note?: Not
   }
   drop(entry, "settled");
   await superseded(run, entry);
-  const answer = answerOf(recoveredChoice(entry, state, signal));
+  const choice = recoveredChoice(entry, state, signal);
+  entry.draft = evidence(draft, choice, signal);
+  const answer = answerOf(choice);
   if (position === "superseded" || entry.withdrawn === "user" || entry.withdrawn === "replaced")
-    return run.records.save(lapsed(draft, "superseded", answer));
-  if (!valid || entry.withdrawn === "gone") return run.records.save(lapsed(draft, "interrupted", answer));
+    return run.records.save(lapsed(entry.draft, "superseded", answer));
+  if (!valid || entry.withdrawn === "gone") return run.records.save(lapsed(entry.draft, "interrupted", answer));
   if (position !== "current") return tell(run, entry, interruptedNote());
   return recordChoice(run, entry, recovered(entry, state, signal), note);
 }
@@ -996,7 +1078,7 @@ const review = Effect.fn("workflow.review")(function* (run: Run, entry: Entry) {
   if (!saved) return;
   if (choice.kind === "run") return yield* onRun(run, entry, { at: entry.draft.answeredAt ?? signal.at, ...choice });
   yield* run.ctx.session.wait({ sessionID });
-  return choiceNote(choice);
+  return choiceNote(choice, !!entry.draft.editable);
 });
 
 function awaitingReply(entry: Entry) {
@@ -1031,7 +1113,7 @@ function make(
 ): Entry {
   const { sessionID, messageID, callID: id, formID, input, busy, fenceID } = draft;
   return {
-    ...offer(draft.before, draft.source, formID, summary),
+    ...offer(draft.before, draft.source, formID, summary, draft.editable),
     items,
     chosen,
     draft,
@@ -1060,11 +1142,13 @@ type Listed = Awaited<ReturnType<typeof resolve>>;
 
 async function stage(run: Run, entry: Entry, listed: Listed, previous: Review | undefined) {
   const { sessionID, formID } = entry.draft;
+  keepPins(entry);
   await run.promise(check(run.ctx, entry.workflow));
   const now = await run.promise(run.ctx.session.get({ sessionID }));
   if (running(run, now, sessionID) !== entry.busy) throw new Error("Workflow proposal is no longer current.");
-  if (previous?.state === "pending" && !pending.has(sessionID)) await retire(run, previous);
   checkReplacement(run.file, previous, entry.context.messageID, entry.busy);
+  if (previous?.state === "pending" && (!pending.has(sessionID) || edited(run.file, previous)))
+    previous = await retire(run, previous);
   register(run, entry);
   try {
     await run.ships.offer(sessionID, formID, listed);
@@ -1114,14 +1198,17 @@ async function agree(run: Run, sessionID: Session.ID, busy: number, { yes, ship 
     source: plan.source,
     busy,
     input: plan.input,
+    ...(plan.editable && { editable: plan.editable, starts: 2 }),
     ...(before && { before }),
   };
   const entry = make(run, draft, plain(listed), { summary: plan.summary });
   if (!matches(entry, plan.part)) throw new Error(`Not started. The original plan doesn't match. ${FRESH}`);
+  keepPins(entry);
   await run.promise(check(run.ctx, entry.workflow));
   const prepared = await run.notice.prepare(sessionID, before, entry.after).catch(() => "");
   const goes = ship ? entry.items.filter((item) => !item.ask && goable(item)).map(({ id }) => id) : [];
   const at = await run.promise(Clock.currentTimeMillis);
+  if ((await vouch()).id !== words.id) throw new Error(`Not started. The newest message changed. ${FRESH}`);
   await run.ships.offer(sessionID, draft.formID, listed);
   await start(run, entry, { at, focus: false, goes, prepared, words }, () =>
     vouch().then(
@@ -1193,7 +1280,10 @@ async function reconcile(run: Run, root: string, row: Review | undefined) {
   if (!row || run.closed) return;
   const session = await run.promise(run.ctx.session.get({ sessionID: row.sessionID }).pipe(Effect.option));
   if (Option.isNone(session) || session.value.id !== root || !sameLocation(run.ctx, session.value.location)) return;
-  if (row.state === "pending" && edited(run.file, row)) return retire(run, row);
+  if (row.state === "pending" && edited(run.file, row)) {
+    await retire(run, row);
+    return;
+  }
   const owner = pending.get(root);
   if (owner) {
     if (owner.owner.has(owner) && (!owner.draft || sameLocation(run.ctx, owner.draft))) return;
@@ -1221,6 +1311,11 @@ function verifyOffer(row: Draft, ship: Ship | undefined) {
   if (count !== (ship?.items.length ?? 0)) throw new Error("Workflow ship offer is missing or incomplete.");
   if (row.starts && (!stake || stake === "focus")) throw new Error("Invalid workflow stake.");
   if (row.input.recommend && (!row.starts || !row.input.ready)) throw new Error("Invalid workflow recommendation.");
+  if (
+    (row.editable && !row.starts) ||
+    (row.edits !== undefined && (!row.editable || !row.choice || row.answeredAt === undefined))
+  )
+    throw new Error("Invalid edited start.");
 }
 
 function recoverChoice(row: Draft, ship: Ship): Draft {
@@ -1233,32 +1328,35 @@ function recoverChoice(row: Draft, ship: Ship): Draft {
   const selection = ship.selection;
   if (!row.starts || !selection) throw new Error("Missing workflow start choice.");
   if (!row.choice) return { ...row, ...selection };
-  if (row.choice !== selection.choice || row.answeredAt !== selection.answeredAt)
+  if (row.choice !== selection.choice || row.answeredAt !== selection.answeredAt || row.edits !== selection.edits)
     throw new Error("Workflow start choice doesn't match.");
   return row;
 }
 
 async function recoverDraft(run: Run, saved: Draft) {
-  if (!sameLocation(run.ctx, saved)) {
-    await run.records.save({ ...ref(saved), state: "superseded", delivery: "silent" });
-    return;
-  }
   let row = saved;
   let entry: Entry;
   try {
     const found = await run.ships.read(row.sessionID);
     const ship = found?.form === row.formID ? found : undefined;
-    verifyOffer(saved, ship);
+    if (ship?.selection?.edits !== undefined) row = { ...row, edits: ship.selection.edits };
     if (ship) row = recoverChoice(saved, ship);
-    if (row !== saved) await run.records.save(row);
+    verifyOffer(row, ship);
     entry = make(run, row, plain(ship?.items ?? []), {
       summary: original(run.file, row)?.summary,
       chosen: ship?.chosen,
     });
+    if (row.edits !== undefined && choose(entry, restored(entry)!)?.kind !== "run")
+      throw new Error("Invalid stored edits.");
+    if (row !== saved) await run.records.save(row);
   } catch (error) {
     await run.promise(Effect.logError("workflow: could not verify stored plan", error));
     if (row.opened) await cancel(run, row);
     await tell(run, row, interruptedNote());
+    return;
+  }
+  if (!sameLocation(run.ctx, saved)) {
+    await run.records.save(lapsed(row, "superseded"));
     return;
   }
   register(run, entry);
@@ -1374,7 +1472,10 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
             ...(before && { before }),
             sequence: atCall(run.file, context).sequence,
           };
-          return stage(run, make(run, draft, plain(listed), { summary }), listed, previous);
+          const plan = offer(before, source, draft.formID, summary);
+          const seats = plan.workflow.seats.length ? editable(run.file, sessionID, plan) : [];
+          const capable = seats.length ? { ...draft, editable: Schema.decodeUnknownSync(Editable)(seats) } : draft;
+          return stage(run, make(run, capable, plain(listed), { summary }), listed, previous);
         }),
       ).pipe(Effect.uninterruptible);
       return {
@@ -1408,8 +1509,7 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
   const discard = async (sessionID: string) => {
     const row = await run.records.read(sessionID);
     if (row?.state !== "pending") return;
-    await cancel(run, row);
-    await supersede(run, row);
+    await retire(run, row, true);
   };
   return { activate, propose, accept, withdraw, discard, verifiedFlow: (root: string) => verifiedFlow(run, root) };
 });

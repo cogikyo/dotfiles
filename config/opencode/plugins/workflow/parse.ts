@@ -135,9 +135,23 @@ function indented(reader: Reader, body: string, line: number, fail: Fail) {
   else if (!reader.dropped) fail("detail line before any step");
 }
 
+const heading = /^(\d+) (.+?):(?: (.*)|$)/;
+
+export function reseat(source: string, seats: ReadonlyMap<number, string>) {
+  const lines = source.split("\n");
+  for (const { n, line } of parse(source).steps) {
+    const token = seats.get(n);
+    if (!token) continue;
+    const text = lines[line - 1];
+    const [, number, owner] = heading.exec(text.trimEnd())!;
+    lines[line - 1] = `${number} ${owner.replace(/\S+(?=\s*$)/, token)}${text.slice(number.length + owner.length + 1)}`;
+  }
+  return lines.join("\n");
+}
+
 function unindented(reader: Reader, text: string, line: number, fail: Fail) {
   const { flow, drafts } = reader;
-  const match = /^(\d+) (.+?):(?: (.*)|$)/.exec(text);
+  const match = heading.exec(text);
   if (!match && flow.summary === undefined && !drafts.length) {
     Object.assign(flow, opening(text));
     return;

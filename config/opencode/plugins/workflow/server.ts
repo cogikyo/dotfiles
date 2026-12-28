@@ -12,6 +12,7 @@ import {
   opening,
   outline,
   rewire,
+  replacedPins,
   stakeless,
   unfit,
   unsaid,
@@ -379,7 +380,9 @@ export default Plugin.define({
           const { after: next, workflow } = offer(flow, source);
           const focused = said === undefined ? await involvement(top) : undefined;
           const needs = { focus: focused, reasons: loosened(flow, next), fixes: rewire(flow, next) };
-          quote = (said && opening(file, top, flow, said)) || permit(top, flow, needs, said);
+          quote =
+            (said && !replacedPins(flow, next).length && opening(file, top, flow, said)) ||
+            permit(top, flow, needs, said);
           const step = conflicted(file, top, flow, next);
           if (step)
             throw new Error(

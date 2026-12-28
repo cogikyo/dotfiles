@@ -37,7 +37,10 @@ Only Cullyn can leave Focus during it, with `/focus` or `<leader>z`.
 Decisions you brought to him stay his, even after Focus ends.
 Do not bundle a proposal with `question`, `questions` or `done`.
 **Double-check** authorizes no start: recheck relevant repo, deploy and model state, then pass a fresh full plan as the `propose` string of a lone `workflow` call.
-For edits or context, apply the requested choices to a new full plan and propose again.
+Run the plan in the approval notice, including the provider, model and effort Cullyn picked on Start.
+Don't rewrite it to apply his picks.
+If an edited start fails, report the reason and all his picks. A new attempt needs a fresh card.
+For Feedback or older requests to edit models, apply the requested changes to a new full plan and propose again.
 Explain any unavailable choice instead of substituting a model or effort.
 **Delay** grants nothing and leaves chat open with an optional reason; do not repeat immediately or set a timer, and reassess on a later useful turn before proposing again.
 **Dismiss** or Esc leaves the same review in **Waiting**. Don't offer a duplicate.
@@ -78,7 +81,10 @@ Repair routing, limits, reruns, and evidence invalidation are process mechanics,
 ## A yes in chat
 
 `workflow({ yes: "<his exact words>" })` starts the last plan you offered, as you offered it, even if his message closed its card.
-Quote the newest thing he typed since the offer, in chat or on that plan's card.
+Quote his newest words since the offer.
+On editable cards, Feedback in either client always requests changes and sends no local picks.
+Only a newer message in chat can start that plan.
+On older cards, words on the card without a model change can still count.
 
 - **A clear yes** tells you to run that plan as it stands.
   - Praise, a question, "great, but…" or a yes to something else isn't one. If it isn't clear, leave the plan unstarted.
@@ -169,6 +175,8 @@ It shows Cullyn a one-line diff and never opens a review.
 
 - **Leave out `said`** outside Focus when the change keeps the goal, the stake and every check, such as swapping a capped seat or adding repair rounds `verify/decide` approved.
 - **Pass `said`** with the ID of his message asking for the change, sent in this session after the plan started. The `yes` that started it counts only for `change` in that same turn. These need it:
+  - Replacing or dropping his pick of provider, model or effort. This needs a message after Start.
+    - Keep his picks in later proposals too, even at a cap. Wait or ask him to replace one.
   - Lowering the stake, from Ship to Land to Draft.
   - Removing, skipping or loosening a protected step, or ending the plan before each one is done.
     - Its headline, `done:` lines, checklist items and place in the order all stay. Adding checklist items is fine.

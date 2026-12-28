@@ -47,11 +47,15 @@ export function admit(state: { flow?: Flow } | undefined, n: number, linked: boo
   return { step };
 }
 
-export type Card = { step: number; token: string };
+export type Card = { step: number; token: string; pinned?: boolean };
 
-export function cardOf({ n, owner }: Step): Card | undefined {
+export function cardOf({ n, owner }: Step, flow?: Flow): Card | undefined {
   if (owner.kind !== "lane" || !owner.model) return undefined;
-  return { step: n, token: owner.variant ? `${owner.model}#${owner.variant}` : owner.model };
+  return {
+    step: n,
+    token: owner.variant ? `${owner.model}#${owner.variant}` : owner.model,
+    ...(flow?.pins?.includes(n) && { pinned: true }),
+  };
 }
 
 export function checklist(step: Step) {

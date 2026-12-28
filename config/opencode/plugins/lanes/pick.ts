@@ -306,6 +306,7 @@ async function choose(
   ref: Ref,
   models: readonly Listed[],
   fallback: Policy,
+  fixed = false,
 ): Promise<Pick<Resolved, "model" | "note"> | { error: string }> {
   if (free(ref)) {
     const block = freeBlock(await readFree(), route(ref));
@@ -317,7 +318,7 @@ async function choose(
   if (!first) return { model: format(ref) };
   if (!first.spent) return chosen(first);
   let why = first.spent;
-  if (accounts.has(ref.providerID)) {
+  if (accounts.has(ref.providerID) && !fixed) {
     const other = await claude({ ...ref, providerID: pool }, models);
     if (!other.spent) return chosen(other, [`lanes: ${why}; using ${format(other.ref)}.`]);
     why = other.spent;
@@ -327,16 +328,23 @@ async function choose(
   return { model: format(next), note: `lanes: ${why}; using ${format(next)}.` };
 }
 
-const rename = ({ step }: Card) => ` Give step ${step} a new lane name with workflow({ change }).`;
+const keep = ({ step, token }: Card) =>
+  ` The user pinned step ${step} to ${token}. Wait for that pick or ask them to replace it.`;
+const rename = (card: Card) =>
+  card.pinned ? keep(card) : ` Give step ${card.step} a new lane name with workflow({ change }).`;
 const reseat = ({ card, resume }: Launch) =>
-  card ? ` Give step ${card.step} another seat${resume ? " and a new lane name" : ""} with workflow({ change }).` : "";
+  card?.pinned
+    ? keep(card)
+    : card
+      ? ` Give step ${card.step} another seat${resume ? " and a new lane name" : ""} with workflow({ change }).`
+      : "";
 
 function resumed({ resume, card }: Launch, asked: Ref | undefined, fallback: Policy) {
   if (!resume) return asked;
   const current = resume.current ?? (resume.stored?.providerID === pool ? undefined : resume.stored);
   if (!current) return { error: `lanes: cannot resume a lane with an unknown model.${card ? rename(card) : ""}` };
   const ref =
-    asked && pooled(asked.providerID) === pooled(current.providerID)
+    asked && (!card?.pinned || asked.providerID === pool) && pooled(asked.providerID) === pooled(current.providerID)
       ? { ...asked, providerID: current.providerID }
       : (asked ?? current);
   if (
@@ -350,7 +358,7 @@ function resumed({ resume, card }: Launch, asked: Ref | undefined, fallback: Pol
 }
 
 function preference({ model, card, resume }: Launch, models: readonly Listed[]): Ref | { error: string } | undefined {
-  const asked = model ?? (resume ? undefined : card?.token);
+  const asked = card?.pinned ? card.token : (model ?? (resume ? undefined : card?.token));
   if (!asked) return;
   const source = model ? "lanes: `model`" : `Step ${card!.step}'s card model`;
   let ref: Ref;
@@ -362,7 +370,7 @@ function preference({ model, card, resume }: Launch, models: readonly Listed[]):
   const why = unavailable(models, ref);
   if (why)
     return {
-      error: `${source} \`${asked}\` is unusable: ${why}. ${model ? `${pointer}.` : "Change the seat with workflow({ change })."}`,
+      error: `${source} \`${asked}\` is unusable: ${why}.${card?.pinned ? keep(card) : model ? ` ${pointer}.` : " Change the seat with workflow({ change })."}`,
     };
   return ref;
 }
@@ -371,7 +379,10 @@ function request(launch: Launch, listed: readonly Listed[]) {
   const anchor = preference(launch, listed);
   if (anchor && "error" in anchor) return anchor;
   const { resume } = launch;
-  const fallback = pinned(anchor) || pinned(resume?.stored) || free(resume?.current) ? [] : (launch.fallback ?? ids);
+  const fallback =
+    launch.card?.pinned || pinned(anchor) || pinned(resume?.stored) || free(resume?.current)
+      ? []
+      : (launch.fallback ?? ids);
   const effective = resume?.pinned ? [] : fallback;
   const ref = resumed(launch, anchor, effective);
   if (!ref) return { error: `lanes: pass \`model\` as \`provider/model#variant\`; ${pointer}.` };
@@ -392,9 +403,10 @@ export async function pick(launch: Launch, models: readonly Listed[]): Promise<R
     const why = unavailable(listed, ref);
     if (why) return { error: `lanes: cannot resume ${format(ref)}: ${why}.${reseat(launch)}` };
   }
-  const picked = await choose(ref, listed, effective);
+  const picked = await choose(ref, listed, effective, launch.card?.pinned && anchor?.providerID !== pool);
   if (!("error" in picked)) return { ...picked, fallback, ...(!resume && { anchor }) };
-  if (resume || launch.fallback || pinned(anchor)) return { error: `${picked.error}${reseat(launch)}` };
+  if (resume || launch.card?.pinned || launch.fallback || pinned(anchor))
+    return { error: `${picked.error}${reseat(launch)}` };
   const spare = backup(ref, listed);
   const open = await options(listed, spare ? [ref, spare] : [ref]);
   return {

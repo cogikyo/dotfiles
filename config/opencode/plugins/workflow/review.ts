@@ -8,7 +8,8 @@ import { opened } from "../mail/store.ts";
 import { writes } from "../sessions/writes.ts";
 import type { Note } from "./offer.ts";
 import { parse } from "./parse.ts";
-import { FormID, type ReviewMarker } from "./rpc.ts";
+import { Editable, FormID, type ReviewMarker } from "./rpc.ts";
+import { selected } from "./seats.ts";
 import { readFlow, settled, StoredFlow, utc, type Flow } from "./state.ts";
 
 export const serial = writes("opencode.workflow.queues");
@@ -23,6 +24,8 @@ const identity = {
   notice: SessionMessage.ID,
   directory: Schema.NonEmptyString,
   workspaceID: Schema.optionalKey(Schema.NonEmptyString),
+  edits: Schema.optionalKey(Schema.String),
+  feedbackAt: Schema.optionalKey(Schema.Int),
 };
 
 export const ProposalInput = Schema.Struct({
@@ -38,6 +41,7 @@ const Draft = Schema.Struct({
   before: Schema.optionalKey(StoredFlow),
   busy: Schema.Int,
   starts: Schema.optionalKey(Schema.Literal(2)),
+  editable: Schema.optionalKey(Editable),
   input: ProposalInput,
   opened: Schema.optionalKey(Schema.Struct({ idle: SessionMessage.ID, at: Schema.Int })),
   choice: Schema.optionalKey(Schema.NonEmptyString),
@@ -246,6 +250,10 @@ export function reviews(
 }
 
 function instruction(row: Result, marker: ReviewMarker | undefined) {
+  if (row.edits !== undefined)
+    return `These picks need a fresh proposal: ${selected(row.edits)}. Never start the original instead.`;
+  if (row.feedbackAt !== undefined)
+    return "Feedback requests changes. Only a newer yes in chat can start the original plan.";
   if (row.state === "delayed") return "Do not repeat immediately. Reassess on a later useful turn.";
   if (row.state === "dismissed")
     return "Do not offer the same plan again on your own. If the user says what they want instead, revise it and propose that if a plan is still needed.";

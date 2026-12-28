@@ -5,6 +5,7 @@ import { halts, humanInput, stopped } from "../sessions/hold.ts";
 import { typed } from "./change.ts";
 import { written } from "./offer.ts";
 import type { Review } from "./review.ts";
+import { selected } from "./seats.ts";
 import { shorten } from "./summary.ts";
 
 export type Words = { readonly id: string; readonly text: string };
@@ -21,7 +22,12 @@ export function spentBy(file: string, row: Review, session: Session.Info) {
   const stop = stopped(session);
   if ((stop && stop.seq > row.sequence) || opened(file, (db) => halts(db, session)))
     return `The user pressed Stop after that plan. ${FRESH}`;
-  return spent[row.state];
+  return (
+    spent[row.state] ??
+    (row.edits !== undefined
+      ? `The user picked ${selected(row.edits)}. The original plan cannot start. ${FRESH}`
+      : undefined)
+  );
 }
 
 const waiting = `
@@ -32,12 +38,12 @@ const waiting = `
   LIMIT 1`;
 
 const newest = `
-  SELECT id, type, data -> '$.metadata.seen_at' AS seen, data -> '$.metadata.plan' AS plan,
+  SELECT id, type, time_created AS at, data -> '$.metadata.seen_at' AS seen, data -> '$.metadata.plan' AS plan,
     CASE WHEN json_type(data, '$.metadata.post') IS NULL THEN coalesce(data ->> '$.text', '') END AS text
   FROM session_message
   WHERE session_id = ?1 AND seq > ?2
     AND (json_type(data, '$.metadata.seen_at') IS NOT NULL OR substr(id, 5, 12) > substr(?3, 5, 12))
-    AND (${typed} OR (type = 'synthetic' AND data ->> '$.metadata.source' = 'workflow'
+    AND (${typed} OR (?4 IS NULL AND type = 'synthetic' AND data ->> '$.metadata.source' = 'workflow'
       AND data ->> '$.metadata.state' = 'revise' AND data ->> '$.metadata.formID' = ?3))
   ORDER BY seq DESC LIMIT 1`;
 
@@ -49,6 +55,7 @@ function quoted(words: string, text: string) {
 }
 
 type Last = {
+  readonly at: number;
   readonly id: string;
   readonly type: string;
   readonly text: string | null;
@@ -62,15 +69,27 @@ function checkOpening(at: number | undefined, seen: unknown) {
     throw new Error(`Not started. The phone's view was too old for this plan. ${FRESH}`);
 }
 
-export function heard(file: string, { sessionID, sequence, formID }: Review, words: string, at?: number): Words {
+export function heard(
+  file: string,
+  { sessionID, sequence, formID, feedbackAt }: Review,
+  words: string,
+  at?: number,
+): Words {
   const { unread, last } = opened(file, (db) => ({
     unread: db.query(waiting).get(sessionID),
-    last: db.query<Last, [string, number, string]>(newest).get(sessionID, sequence, formID),
+    last: db
+      .query<Last, [string, number, string, number | null]>(newest)
+      .get(sessionID, sequence, formID, feedbackAt ?? null),
   }));
   if (unread)
     throw new Error(
       "Not started. Something newer from the user is waiting. Read it before you take anything as a yes.",
     );
+  if (feedbackAt !== undefined) {
+    const seen = last?.seen == null ? last?.at : JSON.parse(last.seen);
+    if (!last || last.at <= feedbackAt || !Number.isSafeInteger(seen) || seen <= feedbackAt)
+      throw new Error("Not started. Feedback requests changes. Wait for a newer yes in chat or propose the changes.");
+  }
   if (!last)
     throw new Error("Not started. The user has typed nothing since you offered this plan, so wait for their answer.");
   if (last.plan !== null) {

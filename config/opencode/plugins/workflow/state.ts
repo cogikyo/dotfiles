@@ -38,6 +38,7 @@ export const Flow = Schema.Struct({
   ticks: Schema.Record(Schema.String, Numbers),
   rounds: Schema.Record(Schema.String, Schema.Int),
   links: Schema.Record(Schema.String, Schema.Int),
+  pins: Schema.optionalKey(Numbers),
   diff: Schema.optionalKey(Diff),
   focus: Schema.optionalKey(At),
 });
@@ -118,6 +119,18 @@ export function start(prior: Flow | undefined, source: string): Flow {
     .filter(({ stale }) => !stale)
     .map(({ from, to }) => [to.n, carry(from, to, prior.ticks[from.n] ?? [])] as const);
   const linked = new Map(going.filter(({ from, to }) => extended(from, to)).map(({ from, to }) => [from.n, to.n]));
+  const pins = pairs.flatMap(({ from, to }) =>
+    prior.pins?.includes(from.n) && to.owner.kind === "lane" ? [to.n] : [],
+  );
+  const names = new Set(
+    next
+      .filter(({ n }) => pins.includes(n))
+      .map(lane)
+      .filter(Boolean),
+  );
+  for (const step of next) {
+    if (names.has(lane(step)) && !pins.includes(step.n)) pins.push(step.n);
+  }
   const diff: Diff = {
     from: prior.rev,
     added: next.filter((step) => !pairs.some((pair) => pair.to === step)).map(({ n }) => n),
@@ -131,6 +144,7 @@ export function start(prior: Flow | undefined, source: string): Flow {
   };
   return {
     ...fresh,
+    ...(pins.length && { pins: pins.sort((a, b) => a - b) }),
     marks,
     ticks: Object.fromEntries(ticks.filter(([, held]) => held.length)),
     rounds: Object.fromEntries(

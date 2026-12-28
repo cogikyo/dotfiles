@@ -3040,6 +3040,11 @@ The compact card can clip or disappear in a short pane.
 **Build it** (Draft), **Land it** or **Ship it** starts the plan in Auto.
 To start it in [Focus](#focus), choose **Lock in** at the terminal or **Collab** in Lab.
 Both starts keep the same stake, seats, checks and Go choices.
+On an editable Lab card, tap a step’s model to pick a provider, model and effort.
+The pick applies to every step with that lane name.
+It stays in this tab until you hold either start. Use the undo arrow for one pick or **Reset picks** for all of them.
+If a pick disappears or a model would check its own work, correct it or reset before starting.
+While you have picks here, holding the list row and saying yes from this view can't start the original plan.
 `ready: true` recommends the normal start unless the proposal also has `recommend: "focus"`.
 Without `ready: true`, **Double-check** comes first and the tool refuses `recommend`.
 The recommendation comes first, marked ★ when space is tight.
@@ -3052,8 +3057,8 @@ No other action authorizes execution:
   In the TUI enter an optional reason, press Enter empty to skip it, or Esc to return to the form.
 - **Dismiss** or Esc leaves review pending in **Waiting**.
   An older client can end review without waking via `dismiss:<id>`. Host cancellation doesn't count.
-- Typed feedback and Lab seat edits request a fresh proposal.
-  A clear yes with no model change can instead start the offered plan through [chat](#a-yes-in-chat).
+- **Feedback** requests a fresh proposal. It sends no local picks.
+  On older cards without the picker, **Edit models** still requests changes and a clear yes without model changes can count as [chat](#a-yes-in-chat).
 
 ### Recovering a review
 
@@ -3061,6 +3066,7 @@ No other action authorizes execution:
 The review is separate from approved progress. `workflow({})` shows its status even when no workflow is stored.
 After a restart, `/reload` or plugin update, an unanswered review comes back as the same card: same form ID, terms and base revision.
 New reviews store `starts: 2` separately from the recommendation so older reviews keep their original choices.
+They also save the exact `editable` step numbers when any lanes can change.
 The server keeps the form if the host still has it, and otherwise reopens it from the saved review once the session is idle.
 This starts no turn and needs nobody to open the session, but some folder must load first. That folder's plugin then loads the others with unsettled reviews.
 A review returns only in the same directory and workspace, with an eligible root, no newer input or plan, and the same tool call, plan and base workflow.
@@ -3069,7 +3075,10 @@ Recovery never rebuilds a review from chat history.
 
 The tool and form carry the same `workflow` object: form ID, base revision (0 if absent), proposal card and exact delegated seats.
 On the card, only the user's start reply to that exact card starts the plan.
-The server saves the reply, rechecks subagents and models, then applies the captured source under the root edit lock.
+The server saves the reply and rechecks subagents and models under the root edit lock.
+It checks the original proposal against the tool call, then replaces only the picked model and effort tokens.
+The approval notice shows the plan as started.
+If the seats no longer fit, the notice lists the picks and what failed.
 If delivery stops mid-start, recovery checks the original approval notice in the inbox or history and never sends the start again.
 Without that receipt it rolls back the unconfirmed revision. If the receipt cannot be checked, the server withholds the revision.
 
@@ -3080,7 +3089,8 @@ New cards save the start he picked and when he pressed it. A recovered start on 
 If the server stops before an answer is saved, the card comes back and nothing starts.
 
 A review that cannot come back is **interrupted**, which does not wake the root.
-To start it, say yes in chat or ask for a fresh review.
+After a verified edited start, only those exact choices can recover. If they can't, ask for a fresh review.
+For an unanswered card, say yes in chat or ask for a fresh review.
 Recovery records verified non-start choices without resuming the session, so ask to continue after an interrupted Double-check or change request.
 If a turn is running or input is queued, recovery saves the outcome without adding a notice to the inbox.
 
@@ -3128,9 +3138,8 @@ Session closure, move, deletion, revert or a session hold invalidates the offer 
 Settling the last step clears that time, so reopening a step keeps Focus off.
 A [change](#changing-a-running-plan) keeps that time and approval ID, so a prior exit still applies. A new approval starts a fresh run.
 Old Focus plans still count, and a stored `drive` key is ignored and dropped at the next write.
-Before reverting to a one-start build, stop new offers and settle all two-start reviews and unconfirmed starts.
-End new Focus runs and clear their Go records and any other new-format Go records by ending those plans.
-Otherwise the older build can lose a Go or silently switch a run to Auto.
+A one-start build can lose a Go or silently switch a two-start run to Auto.
+Before reverting, freeze writes and prove with the read-only checks in **Undoing picker support** below that the older build can handle every root.
 The first line of `workflow({})` shows the revision, title and stake.
 The approval notice and `workflow({})` show root context, headroom to the model's `ladder(model).target` compact scale, and unfinished steps × 18K as a rough cost.
 
@@ -3162,7 +3171,10 @@ A yes starts a new plan in Auto, even if the card recommended Focus.
 The [workflow skill](../skills/prose/diagrams/workflow/SKILL.md#a-yes-in-chat) says what counts as a clear yes.
 The tool can't judge that, so it checks where the words came from and whether the plan can still start.
 
-- **The words** must appear, as whole words, in the newest thing Cullyn typed since the offer, here, on Lab or on that plan's card without a model change.
+- **The words** must appear, as whole words, in the newest thing Cullyn typed since the offer, here or on Lab.
+  - On editable cards, Feedback in either client asks for changes, even if it says yes.
+    Only a later chat message can count, even if the feedback notice never arrived.
+  - On older cards, feedback without a model change can still count.
   - Case and spacing don't matter. Answers to other cards don't count, nor does a "just send it" that names a Publish card.
   - A message or card answer from him still in the inbox refuses the start, so the session reads it first.
 - **From Lab**, the form ID in `metadata.plan` must match the latest plan's card, regardless of the snapshot time.
@@ -3189,19 +3201,26 @@ An item with a blank body can never be Go: a force push, or a post without its t
 
 For a plan with no ship lines, send `run:<form>` or `focus:<form>` in `q0`.
 With ship lines, send `start:<digest>` or `focus:<digest>` in `start` with optional `go` selections, or send only `q0` for review actions.
+An editable form has an optional `edits` string just before `q0`, hidden in the terminal.
+Only a start can include it. It lists just the changed seats in step order.
 Omitting `go` or choosing `hold` alone keeps everything on Ask me.
 `run:<id>` isn't valid for these plans. Text in the form never starts one or grants a Go directly.
 
 The desk shows the form as usual, with a switch for each item above it and each post's full text under its switch.
 Click a switch, or press `g` to switch them all.
 
-The choices live under plugin KV `ship/<root>`, apart from the plan, so an older build can still read `flow/<root>`.
-The server saves the start and Go choices together before it records the answer on the review.
+The Go choices live under plugin KV `ship/<root>`.
+User pins stay with the plan in `flow/<root>` so they change together.
+The server saves the start, picks and Go choices together before it records the answer on the review.
+Each Go covers the steps as started, including the picks.
 After a crash it recovers both from that write, even when every item stayed on Ask me.
 With no ship lines the review alone holds the answer.
 For eligible sets, `publish` asks `workflow.match` whether an unused Go covers every item before opening a card.
 If one does, the set starts without a card. Otherwise the user reviews all of it.
-While a [session hold](#parking) applies, no Go counts.
+An ordinary [park](#parking) pauses Go without using it up.
+With `resume: true`, clearing the park releases the pause.
+A freeze blocks matching and spending even after clear until qualifying input arrives.
+A work wait doesn't pause Go.
 A Go needs its step ready, and the same kind and target. A post also needs the same preview and text, and a force push never matches.
 `workflow.spend` checks it again and uses it up right before its effect starts.
 A used Go names the set item or the card that used it, so repeating that step after a crash can't use up a second one.
@@ -3214,6 +3233,14 @@ Go items only ever go away:
 - Skipping a step before it turns it back to Ask me, unless that step has an `if:` and isn't a check.
 - Proposing again, ending or stopping the plan cancels them all.
 - A reload or restart keeps unused ones and never restores a used one.
+
+**Undoing picker support:** fix forward by default.
+Before a downgrade, freeze writes and prove with read-only checks that the target handles every root, including settled and held ones.
+Check `flow` pins, `review` records (including `before`, `editable`, `edits` and `feedbackAt`), `ship` selections and replies queued or in recovery.
+Check live and cached forms, starts whose mode differs from the plan's stake, and `workflowAccount` pins on resumable children.
+An older build can reject a record, silently lose Go or switch accounts.
+Undo in reverse release order only if every check passes. If anything is unknown, don't downgrade.
+Never strip stored state.
 
 ### Changing a running plan
 
@@ -3230,6 +3257,7 @@ A new short title means a different task, so the running plan has to end before 
 These need `said`:
 
 - Any change while Focus is on or its state is unavailable.
+- Replacing or dropping a user pick. Keep it in new proposals too.
 - A lower stake.
 - Loosening a protected step: a `review/`, `verify/`, `gate` or `you` step with no `if:`.
   - That covers dropping it, adding an `if:`, or moving it to another role or scope.

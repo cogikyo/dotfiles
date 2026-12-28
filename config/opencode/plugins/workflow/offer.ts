@@ -8,6 +8,7 @@ import { ballot } from "../publish/offer.ts";
 import { fences, parse, tagged, tagline, titled, topic } from "./parse.ts";
 import type { Draft, Result } from "./review.ts";
 import { Choice, Proposal } from "./rpc.ts";
+import { picks } from "./seats.ts";
 import { looks } from "./stake.ts";
 import { start, type Flow } from "./state.ts";
 import { proposal } from "./summary.ts";
@@ -40,7 +41,12 @@ export type Offer = ReturnType<typeof offer> & {
 };
 
 export type Decision =
-  | { readonly kind: "run"; readonly focus: boolean; readonly goes: readonly string[] }
+  | {
+      readonly kind: "run";
+      readonly focus: boolean;
+      readonly goes: readonly string[];
+      readonly edits?: readonly Choice[];
+    }
   | { readonly kind: "recheck" }
   | { readonly kind: "delay"; readonly reason?: string }
   | { readonly kind: "dismiss" }
@@ -219,7 +225,13 @@ export function trace(entry: Offer, messages: readonly Message[], busy: number) 
   return rest;
 }
 
-export function offer(before: Flow | undefined, source: string, id = Form.ID.create(), summary?: string) {
+export function offer(
+  before: Flow | undefined,
+  source: string,
+  id: string = Form.ID.create(),
+  summary?: string,
+  editable?: Proposal["editable"],
+) {
   const next = start(before, source);
   const parsed = parse(source);
   const { title, stake, steps } = parsed;
@@ -243,6 +255,7 @@ export function offer(before: Flow | undefined, source: string, id = Form.ID.cre
     ...(stake && prior && prior !== stake && { was: prior }),
     card,
     seats,
+    ...(editable && { editable }),
   });
   if (!Number.isSafeInteger(next.rev) || (before && before.rev < 1)) throw new Error("Invalid base revision.");
   return { before, after: { ...next, approval: id }, workflow };
@@ -279,6 +292,7 @@ export function form(
     description: "Review this workflow before running it.",
     options: [...(items.length ? [recheck] : first), delay, dismiss],
   };
+  const tail: Form.Fields = workflow.editable ? [{ key: "edits", type: "string", title: "Edits" }, review] : [review];
   return {
     id: Form.ID.make(workflow.id),
     sessionID,
@@ -294,9 +308,9 @@ export function form(
             custom: false,
             options: ballot(bound, items.filter(goable), "Ask me"),
           },
-          review,
+          ...tail,
         ]
-      : [review],
+      : tail,
   };
 }
 
@@ -318,11 +332,13 @@ const reserved = /^(?:drive|recheck|delay|dismiss|ok):\S*$/;
 type Shipping = { readonly root: string; readonly items: readonly Item[]; readonly starts?: 2 };
 
 export function decision(
-  workflow: Pick<Proposal, "id" | "seats">,
-  { q0: text, start: begun, go, ...rest }: Form.Answer,
+  workflow: Proposal,
+  { q0: text, start: begun, go, edits: raw, ...rest }: Form.Answer,
   { root, items, starts }: Shipping,
 ): Decision | undefined {
   if (Object.keys(rest).length) return;
+  const edits = raw === undefined ? undefined : picks(raw, workflow);
+  if (raw !== undefined && (!edits || starts !== 2)) return;
   if (begun !== undefined || go !== undefined) {
     const bound = { form: workflow.id, root, items };
     if (!items.length || text !== undefined) return;
@@ -331,11 +347,13 @@ export function decision(
     if (!focus && begun !== `start:${mark}`) return;
     const goes = go === undefined ? [] : picked(bound, go);
     if (!goes || items.some((item) => goes.includes(item.id) && !goable(item))) return;
-    return { kind: "run", focus, goes };
+    return { kind: "run", focus, goes, ...(edits && { edits }) };
   }
   if (typeof text !== "string" || !text.trim()) return;
   const focus = starts === 2 && text === `focus:${workflow.id}`;
-  if (!items.length && (focus || text === `run:${workflow.id}`)) return { kind: "run", focus, goes: [] };
+  if (!items.length && (focus || text === `run:${workflow.id}`))
+    return { kind: "run", focus, goes: [], ...(edits && { edits }) };
+  if (edits) return;
   if (text === `recheck:${workflow.id}`) return { kind: "recheck" };
   if (text === `delay:${workflow.id}`) return { kind: "delay" };
   if (text === `dismiss:${workflow.id}`) return { kind: "dismiss" };
@@ -405,7 +423,7 @@ export function withdrawnNote(message?: string): Note {
 export const preflight =
   "Before offering a plan, check model availability, branch or worktree state, and active deploys or locks as relevant. Put checks that must wait in step one. Pass `ready: true` when the plan can start.";
 
-export function choiceNote(choice: Exclude<Decision, { readonly kind: "run" }>): Note {
+export function choiceNote(choice: Exclude<Decision, { readonly kind: "run" }>, editable = false): Note {
   if (choice.kind === "recheck")
     return {
       state: "recheck",
@@ -429,7 +447,7 @@ export function choiceNote(choice: Exclude<Decision, { readonly kind: "run" }>):
   return {
     state: "revise",
     description: "Workflow changes requested",
-    text: `The user requested changes, not execution.${choice.edits.length || choice.context === undefined ? "" : " If their words are a clear yes to the plan as offered, start it with `yes` instead."} Explain any unavailable choice to the user. Apply the requested changes. ${preflight} Pass the full revised plan as the propose string of a lone workflow call and end the turn for the user to start it. Request: ${JSON.stringify(request)}`,
+    text: `The user requested changes, not execution.${editable ? " Feedback cannot start this plan." : choice.edits.length || choice.context === undefined ? "" : " If their words are a clear yes to the plan as offered, start it with `yes` instead."} Explain any unavailable choice to the user. Apply the requested changes. ${preflight} Pass the full revised plan as the propose string of a lone workflow call and end the turn for the user to start it. Request: ${JSON.stringify(request)}`,
   };
 }
 

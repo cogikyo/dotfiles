@@ -648,7 +648,7 @@ export default Plugin.define({
             (running && !isDeepStrictEqual(existing?.metadata?.laneFallback, []))
           )
             return yield* new Tool.Error({
-              message: `Step ${card.step} requires ${card.token} without fallback. Change seats with workflow({ change }).`,
+              message: `Step ${card.step} requires ${card.token} without fallback. ${card.pinned ? "Only the user can replace this pick." : "Change seats with workflow({ change })."}`,
             });
           const pinned = yield* Effect.promise(() =>
             pick({ card, model: resume && card.token, resume, fallback: [] }, data),
@@ -740,7 +740,7 @@ export default Plugin.define({
         const verdict = admit(state, step, linked === step, barred(file, root));
         if ("error" in verdict) return yield* new Tool.Error({ message: verdict.error });
         const { owner } = verdict.step;
-        const card = cardOf(verdict.step);
+        const card = cardOf(verdict.step, flow);
         if (
           !flow ||
           !card ||

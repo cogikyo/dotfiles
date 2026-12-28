@@ -22,7 +22,9 @@ const Ship = Schema.Struct({
   form: Schema.String,
   started: Schema.Boolean,
   chosen: Schema.optionalKey(Schema.Array(Schema.String)),
-  selection: Schema.optionalKey(Schema.Struct({ choice: Schema.NonEmptyString, answeredAt: Schema.Int })),
+  selection: Schema.optionalKey(
+    Schema.Struct({ choice: Schema.NonEmptyString, answeredAt: Schema.Int, edits: Schema.optionalKey(Schema.String) }),
+  ),
   items: Schema.Array(Entry),
 });
 export type Ship = typeof Ship.Type;
@@ -177,8 +179,20 @@ export function vault({ storage }: Pick<Plugin.Context, "storage">, promise: typ
     offer: (root: string, form: string, items: readonly Entry[]) => save(root, { form, started: false, items }),
     choose: async (root: string, form: string, chosen: readonly string[], selection?: Ship["selection"]) =>
       save(root, { ...(await pending(root, form)), chosen, ...(selection && { selection }) }),
-    start: async (root: string, form: string, chosen: readonly string[]) =>
-      save(root, { ...(await pending(root, form)), started: true, chosen }),
+    start: async (root: string, form: string, chosen: readonly string[], source?: string) => {
+      const ship = await pending(root, form);
+      if (!source) return save(root, { ...ship, started: true, chosen });
+      const { steps } = parse(source);
+      const limited = histories(steps, true);
+      const unlimited = histories(steps, false);
+      const items = ship.items.map((item) => {
+        if (!chosen.includes(item.id)) return item;
+        const before = (item.kind === "push" ? unlimited : limited).get(item.step);
+        if (!before) throw new Error(`Step ${item.step} no longer holds its Go item.`);
+        return { ...item, before };
+      });
+      return save(root, { ...ship, started: true, chosen, items });
+    },
     rewind: async (root: string, form: string) => {
       const ship = await read(root);
       if (ship?.form === form) await save(root, { ...ship, started: false });
