@@ -24,18 +24,9 @@ For routine monitoring, use a script before a model.
 
 Settle file and branch conflicts. Send scope and product questions to the Owner.
 
-**Land reviewed work as soon as checks pass.**
-If it needs the user's yes, open its card as soon as it's ready.
 Priorities decide who gets attention first, never who lands first.
-Show ready drafts, including logos and sign-ins, now. Keep the `design` rule for landing pages.
-
-- Never make finished work or its card wait for a booked time, your go, another release, another card or an install.
-- If the target moves, rebase, rerun required checks and push. A clean rebase keeps its review.
-- Only three holds apply to finished work. Name which:
-  - The user said to wait. Quote them with the message or card ID.
-  - Required code hasn't landed. Name it and what fails without it.
-  - A restart or install would break a running test. Delay only that action, never the branch.
-- Start independent work from the current target. Never base approved work on an undecided change.
+Follow **Carry delivery** in `COLLAB.md` for finished work, cards and drafts.
+Start independent work from the current target. Never base approved work on an undecided change.
 
 When priorities change, set the new order and tell only the sessions it affects.
 Leave their waits and holds in place unless the reason is over or you need the session now, then end the park under `park`.

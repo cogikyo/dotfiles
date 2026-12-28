@@ -16,7 +16,7 @@ It shows desk QA under Waiting without clearing the park.
 > Park yourself without review only under **Self-park**.
 > For every other hold, even when Cullyn says park or SESSION PM suggests one, use `session_park` with `ask: true`.
 > Never park to make a session look done.
-> Never park finished work or work you can start behind another release, a card or a booked time.
+> Never park finished work, or work you can start, behind a booked time, another session's card or another release, unless you need that release's code.
 
 An assigned Owner or PM can't be parked, except by its own work wait or an earlier park that stayed when it took the role.
 With nothing to do, it stays idle, in Focus or not, and offers to close once its whole job is done.

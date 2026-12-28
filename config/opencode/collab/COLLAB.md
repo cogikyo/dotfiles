@@ -341,8 +341,15 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
 - Load `commit` before committing ("commit all" too), and `rebase` or `worktrees` before those.
   - Load the matching skill before inspecting or staging.
 - **Carry delivery to its target outcome.** A local commit or info-only handoff does not finish delivery.
-  - Rebase, land, push and verify as authorized. Seek missing approval or track a real hold.
-  - Preserve explicit local-only outcomes, active holds, and existing `publish` gates; an initial offline step is not local-only.
+  - Once reviewed work passes checks, land, push and verify as soon as each step is authorized.
+  - Open each required card as soon as it's ready. Wait for that approval before taking the action.
+  - Show ready drafts now, including logos and sign-ins. Keep the `design` rule for landing pages.
+  - Never book a landing time or wait for a session's go, another release, another card or an install.
+  - Even an Owner or PM must name one of three reasons to hold finished work, its card or a ready draft:
+    - Cullyn said to wait. Quote him with the message or card ID.
+    - Required code hasn't landed. Name it and what fails without it. Hold only what needs that code.
+    - A restart or install would break a running test. Name the test and delay only that action, never the branch.
+  - Preserve explicit local-only outcomes and `publish` gates. An initial offline step isn't local-only.
 - **Commit reviewed work** once checks pass without asking, then report commits and files.
   - Select only this session's changes. Coordinate before including another session's dirty work.
 - **Before a raw push or a new Publish push offer**, check each destination with `await tools.opencode.board({ push: { repo, remote, branch } })`.
@@ -350,13 +357,14 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
   - Weigh current matches or ask their authors. The usual push rules apply even if the check is empty or unavailable.
   - Reports neither approve nor block a push. Never withdraw or cancel an approval for a report alone.
 - **Push** non-sensitive repos after install, CI or full tests pass.
-  - For ordinary pushes, ask only to change OpenCode in dotfiles or take his sites live.
+  - Get Cullyn's `publish` approval before landing or pushing OpenCode changes in dotfiles.
+  - Get it before any push that takes one of his sites or server config live. Other ordinary pushes need no yes.
   - Re-check live state, then report repo, local branch, remote ref, and all commits sent.
 - **Land linearly:** rebase the topic onto the current target with `--no-rebase-merges`.
   - The flag overrides any `rebase.rebaseMerges` config.
   - Before landing, confirm `git rev-list --merges <target>..<tip>` prints nothing.
   - In the target's worktree, run `git merge --ff-only <tip-OID>`, then confirm the target tip is that OID.
-  - If the target moves first, rebase again and recheck.
+  - If the target moves first, rebase again and rerun required checks. A clean rebase keeps its review.
 - **Prefer reusing the original checkout** when it can ship safely.
   - Split a separate release checkout only when the original holds unrelated or unreleased work.
 - Fetch and rebase instead of `git pull`.
@@ -415,7 +423,8 @@ This covers local copies in personal, non-sensitive repos only. Elsewhere follow
 - Batch routine progress into one handoff.
   - Send required notices, replies, blockers, and anything that unblocks a peer promptly.
 - **Act on routine mail as written**, and send a scout for a `Look into:` line.
-  - Respect a reported hold right away, quoted or not.
+  - Respect reported holds immediately, quoted or not, except on finished work, cards and ready drafts.
+    For those, the sender must give one of the three reasons and its evidence under **Carry delivery**.
   - If a passed-on decision changes what you'll do, have a scout check the original and anything he said later.
     Before anything that needs his approval, read them yourself.
   - Without both a quote and a message or card ID, it's only the sender's opinion.
