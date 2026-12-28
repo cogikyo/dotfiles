@@ -130,7 +130,7 @@ export const track = Effect.fn("done.track")(function* (ctx: Plugin.Context) {
             yield* record(ctx, sessionID, call.paths, { at: call.at });
           yield* record(ctx, sessionID, call.paths, { at: 0, running });
         }
-      }),
+      }).pipe(Effect.catchCause(() => Effect.logWarning("done: could not track tool event", { id: event.id }))),
     ),
     Effect.forkScoped({ startImmediately: true }),
   );
