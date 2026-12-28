@@ -5,9 +5,13 @@ import { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
 import { Effect, Schema, Struct } from "effect";
 import { opened } from "../mail/store.ts";
+import { writes } from "../sessions/writes.ts";
 import type { Note } from "./offer.ts";
-import type { ReviewMarker } from "./rpc.ts";
-import { completed, involved, readFlow, StoredFlow, utc, type Flow } from "./state.ts";
+import { parse } from "./parse.ts";
+import { FormID, type ReviewMarker } from "./rpc.ts";
+import { readFlow, settled, StoredFlow, utc, type Flow } from "./state.ts";
+
+export const serial = writes("opencode.workflow.queues");
 
 const identity = {
   sessionID: Session.ID,
@@ -144,6 +148,8 @@ export function involvedAt(file: string, root: string, flow: Flow) {
   return utc(new Date(start.at));
 }
 
+export type Plan = { readonly formID?: string; readonly at?: string };
+
 export function focusPlans(file: string, roots: readonly string[]) {
   const prefix = namespace + flowKey("");
   const rows = opened(file, (db) =>
@@ -153,12 +159,16 @@ export function focusPlans(file: string, roots: readonly string[]) {
       )
       .all(JSON.stringify(roots.map((root) => prefix + root))),
   );
-  const found = new Map<string, { readonly at: string } | Error>();
+  const found = new Map<string, Plan | Error>();
   for (const { key, value } of rows) {
     const root = key.slice(prefix.length);
     try {
       const flow = readFlow(JSON.parse(value));
-      if (involved(flow) && !completed(flow)) found.set(root, { at: involvedAt(file, root, flow) });
+      const { stake, steps, errors } = parse(flow.source);
+      if (errors.length || !steps.length || (flow.approval !== undefined && !Schema.is(FormID)(flow.approval)))
+        throw new Error("Invalid workflow plan.");
+      if (steps.every(({ n }) => settled(flow, n))) continue;
+      found.set(root, { formID: flow.approval, at: stake === "focus" ? involvedAt(file, root, flow) : undefined });
     } catch (cause) {
       found.set(root, new Error(`the stored plan of ${root} can't be read`, { cause }));
     }

@@ -44,7 +44,7 @@ export const RoleInput = Schema.Struct({
   role: Schema.NullOr(Named).annotate({ description: "Role to assign, or null to clear the role." }),
   ...fields,
   under: Schema.optional(RootID).annotate({
-    description: "Top-level session this one works under, such as its PM; it follows that session's Focus.",
+    description: "Top-level session this one works under, such as its PM.",
   }),
 });
 

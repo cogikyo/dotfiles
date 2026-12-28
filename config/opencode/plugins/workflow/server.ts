@@ -18,6 +18,7 @@ import {
   waived,
 } from "./change.ts";
 import { check as seated, consent, invalidate, marker, rebase, taken } from "./consent.ts";
+import { discussions } from "../focus/discussion.ts";
 import { api as focus } from "../focus/rpc.ts";
 import { measured } from "../lanes/label.ts";
 import { admit } from "../lanes/step.ts";
@@ -25,10 +26,10 @@ import { reconsider } from "../mail/admission.ts";
 import { located, opened } from "../mail/store.ts";
 import { api as question } from "../question/rpc.ts";
 import { agents, barred, halt, halted } from "../sessions/hold.ts";
-import { serial as exclusive, writes as queue } from "../sessions/writes.ts";
+import { serial as exclusive } from "../sessions/writes.ts";
 import { offer, preflight, vet } from "./offer.ts";
 import { children, type Child } from "./progress.ts";
-import { flowKey, involvedAt, reviews, reviewStatus, unsettled } from "./review.ts";
+import { flowKey, involvedAt, reviews, reviewStatus, serial, unsettled } from "./review.ts";
 import { api, caps, Roots, type State } from "./rpc.ts";
 import { resolve, vault } from "./ship.ts";
 import {
@@ -149,8 +150,6 @@ function parseInput(input: unknown): { readonly value: Input } | { readonly erro
     return { error: new Tool.Error({ message: "`said` only applies with `change`, `skip` or `end`." }) };
   return { value };
 }
-
-const serial = queue("opencode.workflow.queues");
 
 function relink(before: Flow, after: Flow, lanes: Readonly<Record<string, Child>>) {
   const changed = new Set(after.diff?.changed.map(({ n }) => n));
@@ -351,19 +350,12 @@ export default Plugin.define({
         involved(before) && !completed(before) && completed(after) ? (await focusOf(top))?.status : undefined;
 
       const finished = async (top: string, rev: number, was: string | undefined) => {
-        if (was !== "on" && was !== "off") return undefined;
-        const now = await focusOf(top);
-        if (!now || now.status === "unavailable" || (was === "off" && now.status === "off")) return undefined;
-        const why = now.from ? "the session it follows is in Focus" : "it was turned on apart from the plan";
-        const line =
-          now.status === "off"
-            ? "Focus is off, because its plan finished"
-            : `The Focus plan finished, and Focus is ${was === "on" ? "still" : "back"} on: ${why}`;
+        if (was !== "on" || (await focusOf(top))?.status !== "off") return undefined;
+        const line = "Focus is off, because its plan finished";
         return post(top, rev, { line, body: line });
       };
 
       const revise = async (top: string, plan: string, said: string | undefined) => {
-        const focused = said === undefined ? await involvement(top) : undefined;
         let quote: ReturnType<typeof permit>;
         let was: string | undefined;
         const { before, after } = await edit(top, async (flow) => {
@@ -376,6 +368,7 @@ export default Plugin.define({
           if (source === flow.source) throw new Error("Not changed. This is already the running plan.");
           await resolve(source);
           const { after: next, workflow } = offer(flow, source);
+          const focused = said === undefined ? await involvement(top) : undefined;
           const needs = { focus: focused, reasons: loosened(flow, next), fixes: rewire(flow, next) };
           quote = (said && opening(file, top, flow, said)) || permit(top, flow, needs, said);
           const step = conflicted(file, top, flow, next);
@@ -629,7 +622,20 @@ export default Plugin.define({
       };
       const { activate, propose, accept, withdraw, discard, verifiedFlow } = yield* consent(
         ctx,
-        { file, records, ships, serial, readFlow, save, scan, promise, started: changed },
+        {
+          file,
+          records,
+          ships,
+          serial,
+          readFlow,
+          save,
+          scan,
+          promise,
+          started: (top) => {
+            discussions.delete(top);
+            return changed(top);
+          },
+        },
         {
           prepare,
           format: (after, prepared) => [`Approved. Started rev ${after.rev}.`, prepared].filter(Boolean).join("\n"),

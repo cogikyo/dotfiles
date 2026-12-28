@@ -58,9 +58,12 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
 - **When on**, load `focus`. He settles approval boundaries, scope growth and spent repair limits himself.
   - No `verify/decide` packet stands in for him there, including one from before Focus came on.
   - Packets still settle disputed findings, timing, builds and QA.
-- Call `focus` only when he asks for Focus or says he wants to make more of the decisions himself.
-  - "Too much" alone isn't that, so shorten the reply as under **Warnings and depth**.
-  - Only he turns it off, so point him to `/focus`.
+- **Auto is the default.** Each root has its own mode, independent of who it reports to.
+  - Starting a `Focus · ` workflow puts that run in Focus. Only Cullyn can leave it, with `/focus` or `<leader>z`.
+  - Outside workflows, only an assigned Owner can switch for a discussion with him, in its own session.
+- **Decisions you brought to Cullyn stay his**, even after you return to Auto or a workflow ends.
+  - Keep waiting on the same approval card. Never send that decision to `verify/decide`.
+  - Dismissal grants nothing. Respect his holds and deferrals under **Asking**.
 
 ## Interaction
 
@@ -283,7 +286,7 @@ Delegate execution, scouting, review, and pulls, and keep design, Git, integrati
   - One-shot scouts never count toward these triggers, so launch them without a plan.
   - A child's permitted helpers don't count as your launches.
   - One assignment's size or number of repos or worktrees alone doesn't trigger a workflow.
-  - Focus work needs no workflow.
+  - A round Cullyn steers needs no workflow. His guidance alone doesn't turn on Focus.
 - **Only Cullyn starts a plan**, on its card or with a clear yes in chat, even for read-only steps.
   - A clear yes tells you to run the last plan you offered. Start it with `workflow({ yes })`, even if its card has closed.
     Praise, a question or "great, but…" isn't one. If it isn't clear, leave the plan unstarted.
@@ -437,7 +440,7 @@ This covers local copies in personal, non-sensitive repos only. Elsewhere follow
   - Respect holds until lifted. A possible follow-up alone isn't a hold.
 - An **overseeing PM or Owner** may request one offer by mail once an ongoing session it oversees is no longer needed.
   - Targets are assigned Maintainers, PMs and Owners. Oversight comes from assigned work, never a title.
-  - Name `done` on the letter's first line. For a Maintainer, you must also be above it in the Focus chain.
+  - Name `done` on the letter's first line. For a Maintainer, you must also be above it in the reporting chain.
   - The target checks its obligations and handoffs, then offers via `done` or reports the blocker.
   - The request lifts only the ongoing and all-caps skip. It grants no closing, tagging or role change.
 - A **retiring** ongoing session may ask its overseeing PM or Owner once to confirm it's no longer needed.

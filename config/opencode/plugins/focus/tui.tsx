@@ -2,14 +2,14 @@ import { Plugin } from "@opencode/plugin/tui";
 import { createEffect } from "solid-js";
 import { Schema } from "effect";
 import { createStore, reconcile } from "solid-js/store";
-import { split } from "../sessions/tags.ts";
 import { Pace } from "../statusline/pace.tsx";
 import { mark } from "./mark.ts";
-import { api, HIDDEN, type FocusState } from "./rpc.ts";
+import { api, type FocusState } from "./rpc.ts";
 
 type Context = Plugin.Context;
 
 const loading = Schema.is(Schema.Struct({ type: Schema.Literal("rpc.unavailable") }));
+const stale = Schema.is(Schema.Struct({ type: Schema.Literal("stale") }));
 const worded = Schema.is(Schema.Struct({ message: Schema.String }));
 const retry = 2000;
 
@@ -32,30 +32,30 @@ export default Plugin.define({
             context={context}
             on={state()?.status === "on"}
             hue={undefined}
-            open={(prompt) => mark(context, prompt, focus.source(state()))}
+            open={(prompt) => mark(context, prompt)}
             fail={(reason) => focus.fail(new Error(`mark off, ${reason}`))}
           />
         );
       },
     });
 
-    const toggle = () => focus.toggle().catch(focus.fail);
+    const exit = () => focus.exit().catch(focus.fail);
     context.keymap.layer(() => ({
       mode: "global",
       commands: [
         {
-          id: "focus.toggle",
-          title: "Toggle focus",
-          description: "Turn Focus on or off for this session and the sessions that follow it",
+          id: "focus.exit",
+          title: "Exit Focus",
+          description: "Leave Focus for this run",
           group: "Session",
           palette: true,
           slash: { name: "focus" },
-          run: toggle,
+          run: exit,
         },
       ],
     }));
     context.keymap.layer(() => ({
-      commands: [{ bind: "<leader>z", title: "Toggle focus", group: "Session", run: toggle }],
+      commands: [{ bind: "<leader>z", title: "Exit Focus", group: "Session", run: exit }],
     }));
 
     return focus.close;
@@ -82,7 +82,7 @@ function connect(context: Context) {
   const sync = async (root: string) => {
     const ticket = (latest.get(root) ?? 0) + 1;
     latest.set(root, ticket);
-    const { states: found } = await rpc.states({ rootIDs: [root] }, options(root));
+    const { states: found } = await rpc.states({ rootIDs: [root], includeFormID: true }, options(root));
     const state = found.find((entry) => entry.root === root);
     if (!state || state.status === "unavailable") throw new Error("couldn’t read its state");
     if (latest.get(root) === ticket) setStates(root, reconcile(state));
@@ -100,35 +100,32 @@ function connect(context: Context) {
     }
   };
 
-  const source = (state: FocusState | undefined) => {
-    if (!state?.from) return undefined;
-    if (state.from === HIDDEN) return "another session";
-    const session = context.data.session.get(state.from);
-    if (!session) void context.data.session.sync(state.from).catch(() => undefined);
-    return session?.title ? split(session.title).plain : "another session";
-  };
-
-  const toggle = async () => {
+  const exit = async () => {
     const route = context.ui.router.current();
     const root = route.type === "session" ? context.data.session.root(route.sessionID) : undefined;
-    if (!root) return say("Open a session to toggle Focus");
+    if (!root) return say("Open a session with a running Focus workflow");
+    const shown = states[root];
+    const formID = shown?.formID;
+    if (!formID) {
+      void load(root);
+      if (!shown) return say("Focus is still loading here, so try again in a moment");
+      if (shown.discussion) return say("Owner discussion Focus ends after this turn");
+      if (shown.status === "on") return say("Couldn’t identify this Focus run");
+      return say("No active Focus run to exit");
+    }
     try {
-      await flip(root);
+      await rpc.set({ sessionID: root, formID, on: false }, options(root));
+      const next = await sync(root);
+      say(next.status === "off" ? "Focus off" : "The workflow changed. Focus is on.");
     } catch (error) {
+      if (stale(error)) {
+        void load(root);
+        return say("Different workflow. Focus left unchanged.");
+      }
       if (!loading(error)) throw error;
       void load(root);
       say("Focus is still loading here, so try again in a moment");
     }
-  };
-
-  const flip = async (root: string) => {
-    const shown = states[root]?.status === "on";
-    const now = await sync(root);
-    if ((now.status === "on") !== shown) return say(`Focus is already ${now.status}`);
-    await rpc.set({ sessionID: root, on: !shown }, options(root));
-    const next = await sync(root);
-    if (next.status === "off") return say(now.from ? "Focus off here" : "Focus off");
-    say(next.from ? `Focus on, from ${source(next)}` : "Focus on");
   };
 
   const changed = rpc.events.on("changed", ({ data }) => {
@@ -143,5 +140,5 @@ function connect(context: Context) {
     connected();
   };
 
-  return { states, load, source, toggle, fail, close };
+  return { states, load, exit, fail, close };
 }

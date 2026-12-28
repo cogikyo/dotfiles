@@ -99,6 +99,16 @@ export default Plugin.define({
     await ctx.session.hook("context", async (event) => {
       event.messages = event.messages.filter(({ metadata }) => !(metadata && resume in metadata));
       const { sessionID, agent, model, system, messages, tools, options } = event;
+      const session = await ctx.session.get({ sessionID });
+      if (session.metadata?.evalFocus === true) {
+        const since = new Date(session.time.created).toISOString();
+        const text = `Focus is on since ${since}.${agent === "verify/decide" ? "" : " Load the focus skill and follow it."}`;
+        const line = system.findIndex(
+          (part) => part.text.startsWith("Focus is ") || part.text.startsWith("Focus state is unavailable"),
+        );
+        if (line < 0) system.push({ type: "text", text });
+        else system[line] = { ...system[line], text };
+      }
       const inventory = await (listed ??= list());
       await post("context", { sessionID, seen: { agent, model, system, messages, tools, options, inventory } });
     });

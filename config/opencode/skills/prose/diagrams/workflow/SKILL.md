@@ -28,6 +28,10 @@ The string starts at the title line and needs no fence markers; the tool never r
 Only the root session can propose.
 Only the user starts a plan, even for read-only work, with [a clear yes in chat](#a-yes-in-chat) or the card's one start button.
 The button is named for the stake: **Lock in** (Focus), **Build it** (Draft), **Land it** or **Ship it**.
+Starting any plan ends an Owner's discussion mode.
+Only a `Focus · ` plan starts in Focus, and only for that run.
+Only Cullyn can leave Focus during it, with `/focus` or `<leader>z`.
+Decisions you brought to him stay his, even after Focus ends.
 Do not bundle a proposal with `question`, `questions` or `done`.
 **Double-check** authorizes no start: recheck relevant repo, deploy and model state, then pass a fresh full plan as the `propose` string of a lone `workflow` call.
 For edits or context, apply the requested choices to a new full plan and propose again.

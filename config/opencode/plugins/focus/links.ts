@@ -20,18 +20,11 @@ const ancestry = `
   )
   SELECT s.id, s.title, ${origin} AS origin FROM up JOIN session_v2 s ON s.id = up.id`;
 
-const roots = `
-  SELECT s.id, s.title, ${origin} AS origin,
-    s.time_archived IS NULL AND iif(json_valid(s.metadata), json_type(s.metadata, '$.closed') IS NULL, 1) AS open
-  FROM session_v2 s WHERE s.parent_id IS NULL`;
-
-const index = <T extends Link>(rows: readonly T[]) => new Map(rows.map((row) => [row.id, row]));
-
 export const above = (file: string, ids: readonly string[]): Map<string, Link> =>
   opened(file, (db) => {
     db.run("BEGIN");
     const rows = db.query<Link, [string]>(ancestry).all(JSON.stringify(ids));
-    const links = index(rows);
+    const links = new Map(rows.map((row) => [row.id, row]));
     const origins = rows.flatMap((row) => (row.origin ? [row.origin] : []));
     if (!origins.length) return links;
     const family = ancestors(db, origins);
@@ -56,13 +49,24 @@ export function chain(id: string, links: Links) {
   return [...seen].slice(1);
 }
 
-const all = (file: string) => opened(file, (db) => index(db.query<Link & { open: number }, []>(roots).all()));
-const listed = (links: ReadonlyMap<string, Link & { open: number }>) =>
-  [...links.values()].filter((row) => row.open && !tag(row.title ?? undefined)?.state).map((row) => row.id);
+export const roots = (file: string, ids: readonly string[]) =>
+  opened(file, (db) =>
+    db
+      .query<{ id: string }, [string]>(
+        "SELECT id FROM session_v2 WHERE parent_id IS NULL AND id IN (SELECT value FROM json_each(?))",
+      )
+      .all(JSON.stringify(ids))
+      .map(({ id }) => id),
+  );
 
-export const open = (file: string) => listed(all(file));
-
-export function below(file: string, id: string) {
-  const links = all(file);
-  return listed(links).filter((root) => root !== id && chain(root, links).includes(id));
-}
+export const open = (file: string) =>
+  opened(file, (db) =>
+    db
+      .query<Pick<Link, "id" | "title">, []>(
+        `SELECT id, title FROM session_v2 WHERE parent_id IS NULL AND time_archived IS NULL
+          AND iif(json_valid(metadata), json_type(metadata, '$.closed') IS NULL, 1)`,
+      )
+      .all()
+      .filter(({ title }) => !tag(title ?? undefined)?.state)
+      .map(({ id }) => id),
+  );

@@ -99,7 +99,12 @@ _One parser review ran eight lanes, each round finding new malformed-input cases
 His words: "verify/decide should try to take as much as it can, but use TASTE to understand when I should truly step in."
 Settle what is yours and put it under Answered for you; send only the rest to Needs you.
 
-- **Outside Focus**, settle approval boundaries, work that grows past his request, and spent repair limits.
+- **Check the same action and scope in the parent first.** Read his messages, holds and card outcomes.
+  - Use `tools.opencode.question_list` with the parent root and `since: 0` for open and settled questions.
+  - A decision already brought to Cullyn stays his, even after a return to Auto or when he's away.
+  - In Next, point to the same open card or honor the hold. Never supply the missing approval.
+  - Dismissal approves nothing. Don't ask again unless he raises it.
+- **Outside Focus**, settle the remaining approval boundaries, work that grows past his request, and spent repair limits.
   - Reach the goal without him, and own deploys and decisions.
   - The goal is the active `/goal` from `<decide-context>`, or else his own words for the task; never approve a substitute for it.
   - What Boundaries lists as **Always his** goes to Needs you, and no packet can supply it or let a new session start building.
@@ -115,7 +120,7 @@ Settle what is yours and put it under Answered for you; send only the rest to Ne
 - When you are **unsure** whether a call is his, judge from the turn starters in `<decide-context>` whether he is there.
   - A message he typed this turn means he is there, even under an active `/goal`, so put the call under Needs you with the reason.
   - A turn started by mail, a child's return, or the goal's own continuation means he is away.
-    Outside Focus, settle what can be undone then, and say how under Answered for you.
+    Outside Focus, settle reversible calls that are still yours and say how under Answered for you.
 
 ## Mail drafts
 

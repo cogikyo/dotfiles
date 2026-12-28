@@ -1,28 +1,21 @@
 import { Plugin } from "@opencode/plugin";
-import { Goal } from "@opencode/schema/goal";
 import { Effect, Fiber, Schema } from "effect";
 import { reconcileFocus } from "../agy/turn.ts";
 import { located } from "../mail/store.ts";
-import { serial } from "../sessions/writes.ts";
+import { active, automated } from "../sessions/roles.ts";
+import { serial as exclusive } from "../sessions/writes.ts";
+import { focusPlans, serial, type Plan } from "../workflow/review.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { utc } from "../workflow/state.ts";
-import { above, below, chain, open, type Links } from "./links.ts";
-import { running } from "./plan.ts";
-import { api, HIDDEN, type Followed, type FocusState } from "./rpc.ts";
-import { flip, frees, line, resolve, Setting, standing, stored, unavailable, type Facts } from "./state.ts";
+import { discussions, userTurn } from "./discussion.ts";
+import { above, chain, open, roots } from "./links.ts";
+import { api, RootID, type Followed, type FocusState } from "./rpc.ts";
+import { applies, line, resolve, Setting, unavailable, type Facts } from "./state.ts";
 
 const PREFIX = "root/";
 const DECIDER = "verify/decide";
 const graph = Symbol.for("opencode.focus.graph");
-const decode = Schema.decodeUnknownSync(Setting);
-
-function known(facts: Facts | undefined) {
-  try {
-    return facts && resolve(facts);
-  } catch {
-    return undefined;
-  }
-}
+const decode = Schema.decodeUnknownSync(Setting, { onExcessProperty: "error" });
 
 function setting(key: string, value: unknown) {
   try {
@@ -46,44 +39,29 @@ function reader(ctx: Plugin.Context, file: string) {
     return page.next ? [...found, ...(await settings(page.next))] : found;
   };
 
-  const gather = async (ids: readonly string[], links: Links) => {
+  const load = async (ids: readonly string[]) => {
+    const found = roots(file, ids);
     const held = new Map(await settings());
-    const pinned = [...links.keys()].filter((id) => {
-      const own = held.get(id);
-      return own && "plan" in own;
-    });
-    const plans = await running(ctx, [...new Set([...ids, ...pinned])]);
-    const own = (id: string) => (links.has(id) ? standing(held.get(id), plans.get(id)) : undefined);
-    return new Map(
-      ids
-        .filter((id) => links.has(id))
-        .map((id): [string, Facts] => [
-          id,
-          {
-            own: own(id),
-            plan: plans.get(id),
-            chain: chain(id, links).map((root) => ({
-              from: links.get(root)?.hidden ? HIDDEN : root,
-              title: links.get(root)?.title ?? null,
-              setting: own(root),
-            })),
-          },
-        ]),
-    );
+    const plans = focusPlans(file, found);
+    const read = async (id: string): Promise<[string, Facts]> => {
+      const plan = plans.get(id);
+      const discussion = !plan && discussions.get(id);
+      try {
+        const current = discussion && userTurn(file, await ctx.session.get({ sessionID: id })) === discussion.turn;
+        return [id, { own: held.get(id), plan, discussion: current ? discussion.at : undefined }];
+      } catch (cause) {
+        return [id, { own: new Error(`can't read the discussion in ${id}`, { cause }) }];
+      }
+    };
+    return new Map(await Promise.all(found.map(read)));
   };
 
-  const load = (ids: readonly string[]) => gather(ids, above(file, ids));
   const one = async (id: string) => {
     const facts = (await load([id])).get(id);
     if (!facts) throw new Error(`no session ${id}`);
     return facts;
   };
-  return { gather, load, one };
-}
-
-async function pause(ctx: Plugin.Context, sessionID: string) {
-  const goal = await ctx.rpc(Goal.Definition).get({ sessionID });
-  if (goal?.status === "active") await ctx.session.command({ sessionID, name: "goal", text: "pause" });
+  return { load, one, settings };
 }
 
 export default Plugin.define({
@@ -95,73 +73,37 @@ export default Plugin.define({
     const fail = (what: string, error: unknown) =>
       log(Effect.logError(`focus: ${what} failed`, { error: explain(error) }));
     const file = located(ctx.app.channel);
-    const { gather, load, one } = reader(ctx, file);
+    const { load, one, settings } = reader(ctx, file);
 
-    const root = async (sessionID: string): Promise<string> => {
-      const session = await ctx.session.get({ sessionID });
-      return session.parentID ? root(session.parentID) : session.id;
-    };
+    const announce = (id: string, on: boolean) =>
+      rpc.events.emit("changed", { root: id, on }).catch((error: unknown) => fail(`change event for ${id}`, error));
 
-    const audience = async (sessionID: string, agent: string) => {
-      const session = await ctx.session.get({ sessionID });
-      if (!session.parentID) return { root: session.id, decider: agent === DECIDER };
-      if (agent !== DECIDER) return;
-      const parent = await ctx.session.get({ sessionID: session.parentID });
-      return parent.parentID ? undefined : { root: parent.id, decider: true };
-    };
-
-    const announce = async (facts: ReadonlyMap<string, Facts>) => {
-      for (const [id, found] of facts) {
-        const now = known(found);
-        if (now)
-          await rpc.events
-            .emit("changed", { root: id, on: now.on })
-            .catch((error: unknown) => fail(`change event for ${id}`, error));
-      }
-    };
-
-    const change = async (id: string, write: () => Promise<unknown>) => {
-      const ids = [id, ...below(file, id)];
-      const before = await load(ids);
-      await write();
-      const after = await load(ids);
-      await announce(
-        new Map([...after].filter(([key, facts]) => !Bun.deepEquals(known(before.get(key)), known(facts)))),
-      );
-      return after.get(id);
-    };
-
-    const turn = (id: string, on: boolean, choose: (facts: Facts) => Setting | undefined) =>
-      serial(graph, async () => {
-        const facts = await one(id);
-        const next = choose(facts);
-        if (next === facts.own) return facts;
-        const after = await change(id, () =>
-          next ? ctx.storage.set(PREFIX + id, next) : ctx.storage.remove(PREFIX + id),
-        );
-        if (on) pause(ctx, id).catch((error: unknown) => fail("goal pause", error));
-        return after ?? facts;
+    const exit = (id: string, formID: string) =>
+      serial(id, async () => {
+        const facts = (await load([id])).get(id);
+        if (!facts) return false;
+        const { on } = resolve(facts);
+        const { plan } = facts;
+        if (!plan || plan instanceof Error || !plan.at || !formID || plan.formID !== formID) return false;
+        if (on) {
+          await ctx.storage.set(PREFIX + id, { on: false, at: utc(), plan: plan.at, formID });
+          await announce(id, false);
+        }
+        return true;
       });
 
     const follow = (sessionID: string, under: string, role: Parameters<typeof ctx.session.update>[0]) =>
-      serial(graph, async (): Promise<Followed> => {
+      exclusive(graph, async (): Promise<Followed> => {
         const links = above(file, [sessionID, under]);
         const link = links.get(sessionID);
         if (!link || !links.has(under)) throw new Error(`no session ${link ? under : sessionID}`);
         if (under === sessionID || chain(under, links).includes(sessionID)) return "cycle";
-        if (link.origin !== under) {
-          const now = (await gather([sessionID], links)).get(sessionID);
-          links.set(sessionID, { ...link, origin: under });
-          const then = (await gather([sessionID], links)).get(sessionID);
-          if (!now || !then) throw new Error(`no session ${sessionID}`);
-          if (frees(now, then)) return "off";
-        }
-        await change(sessionID, () => ctx.session.update({ ...role, metadata: { ...role.metadata, origin: under } }));
+        await ctx.session.update({ ...role, metadata: { ...role.metadata, origin: under } });
         return "followed";
       });
 
     const rpc = await ctx.rpc.register(api, {
-      states: async ({ rootIDs }) => {
+      states: async ({ rootIDs, includeFormID }) => {
         const ids = [...new Set(rootIDs)];
         const found = await load(ids).catch((error: unknown) => {
           fail("states", error);
@@ -172,8 +114,14 @@ export default Plugin.define({
             const facts = found.get(id);
             if (!facts) return { root: id, status: "unavailable" };
             try {
-              const { on, at, from } = resolve(facts);
-              return { root: id, status: on ? "on" : "off", ...(at && { at }), ...(from && { from }) };
+              const { on, at, formID } = resolve(facts);
+              return {
+                root: id,
+                status: on ? "on" : "off",
+                ...(at && { at }),
+                ...(includeFormID && formID && { formID }),
+                ...(includeFormID && facts.discussion && { discussion: true }),
+              };
             } catch (error) {
               fail(`state of ${id}`, error);
               return { root: id, status: "unavailable" };
@@ -181,10 +129,10 @@ export default Plugin.define({
           }),
         };
       },
-      set: async ({ sessionID, on }) => {
-        const id = await root(sessionID);
-        const now = resolve(await turn(id, on, (facts) => flip(facts, on, utc())));
-        return { root: id, on: now.on, ...(now.from && { from: now.from }) };
+      set: async ({ sessionID, formID }, context) => {
+        if (!(await exit(sessionID, formID)))
+          return context.error("stale", "That Focus workflow is no longer running.", { sessionID });
+        return { root: sessionID, on: false };
       },
       follow: ({ sessionID, under, title, metadata }) =>
         follow(sessionID, under, { sessionID, ...(title !== undefined && { title }), metadata }),
@@ -193,10 +141,20 @@ export default Plugin.define({
     await ctx.session.hook("context", async (event) => {
       let text: string;
       try {
-        const target = await audience(event.sessionID, event.agent);
-        if (!target) return;
-        text = line(await one(target.root), target.decider);
+        const session = await ctx.session.get({ sessionID: event.sessionID });
+        const decider = event.agent === DECIDER;
+        if (
+          event.tools.focus &&
+          (event.agent !== "collab" || active(session)?.role !== "owner" || session.metadata?.automation)
+        )
+          delete event.tools.focus;
+        if (session.parentID && !decider) return;
+        const root = session.parentID ? await ctx.session.get({ sessionID: session.parentID }) : session;
+        if (root.parentID) return;
+        const facts = await one(root.id);
+        text = line(facts, decider);
       } catch (error) {
+        delete event.tools.focus;
         fail("context", error);
         text = unavailable;
       }
@@ -208,58 +166,99 @@ export default Plugin.define({
       editor.add({
         name: "focus",
         description:
-          "Turn Focus on for this session when the user asks for Focus or says they want to make more of the decisions themselves. Feeling overwhelmed isn't a reason. Only the root session may call it. Only the user turns it off, with /focus.",
-        input: Schema.Struct({}),
+          "Assigned Owner only, outside workflows. Turn Focus on for this turn to discuss a difficult choice with Cullyn. Turn it off before routine work or handoff. Returning to Auto never approves anything or moves a decision away from him.",
+        input: Schema.Struct({ on: Schema.Boolean }),
         options: { codemode: false },
-        execute: async (_input, context) => {
-          const session = await ctx.session.get({ sessionID: context.sessionID });
-          if (session.parentID) throw new Error("focus: only the root session can turn Focus on");
-          await turn(session.id, true, (facts) => {
-            const own = stored(facts);
-            return own?.on ? own : { on: true, at: utc() };
-          });
-          return {
-            content:
-              "Focus is on for this session. Load the focus skill and follow it. Tell Cullyn it's on here, that sessions following this one inherit it, and that only he can turn it off, with /focus.",
-          };
+        execute: async ({ on }, context) => {
+          const id = context.sessionID;
+          return exclusive(id, () =>
+            serial(id, async () => {
+              const facts = await one(id);
+              const now = resolve(facts);
+              if (facts.plan) throw new Error("focus: only Cullyn controls Focus during a workflow");
+              const session = await ctx.session.get({ sessionID: id });
+              const turn = userTurn(file, session);
+              if (!turn || context.agent !== "collab" || automated(session, context))
+                throw new Error("focus: only an assigned Owner discussing this turn with Cullyn can switch modes");
+              if (on !== now.on) {
+                if (on) discussions.set(id, { turn, at: utc() });
+                else discussions.delete(id);
+                await announce(id, on);
+              }
+              return {
+                content: on
+                  ? "Focus is on for this discussion turn. Load the focus skill. Return to Auto before handing off."
+                  : "Back in Auto. Decisions already brought to Cullyn still need his answer.",
+              };
+            }),
+          );
         },
       }),
     );
 
     const controller = new AbortController();
-    const plans = new Map<string, string>();
-    const note = (ids: readonly string[]) =>
-      serial(graph, async () => {
-        for (const [id, plan] of await running(ctx, ids)) if (!(plan instanceof Error)) plans.set(id, plan.at);
-      });
-    await note(open(file)).catch((error: unknown) => fail("read running Focus plans", error));
+    const plans = new Map<string, Plan>();
+    const retire = async ([id, saved]: [string, Setting | Error]) => {
+      if (!Schema.is(RootID)(id) || saved instanceof Error || "plan" in saved) return;
+      await serial(id, async () => {
+        const value = await ctx.storage.get(PREFIX + id);
+        if (value === undefined || "plan" in decode(value)) return;
+        await ctx.storage.remove(PREFIX + id);
+        const plan = focusPlans(file, [id]).get(id);
+        if (!(plan instanceof Error)) await announce(id, !!plan?.at);
+      }).catch((error: unknown) => fail(`clear old setting of ${id}`, error));
+    };
+    const activate = async () => {
+      await Promise.all((await settings()).map(retire));
+      for (const [id, plan] of focusPlans(file, open(file))) if (!(plan instanceof Error)) plans.set(id, plan);
+    };
+    await activate().catch((error: unknown) => fail("activate", error));
     const replan = (id: string) =>
-      serial(graph, async () => {
-        const plan = (await running(ctx, [id])).get(id);
+      serial(id, async () => {
+        const plan = focusPlans(file, [id]).get(id);
         if (plan instanceof Error) throw plan;
         const value = await ctx.storage.get(PREFIX + id);
-        const setting = value === undefined ? undefined : decode(value);
-        const spent = setting !== standing(setting, plan);
-        if (!spent && plans.get(id) === plan?.at) return;
+        const own = value === undefined ? undefined : decode(value);
+        const spent = own && "plan" in own && !applies(own, plan);
+        if (!spent && Bun.deepEquals(plans.get(id), plan)) return;
         if (spent) await ctx.storage.remove(PREFIX + id);
-        if (plan) plans.set(id, plan.at);
+        if (plan) plans.set(id, plan);
         else plans.delete(id);
-        await announce(await load(spent ? [id, ...below(file, id)] : [id]));
+        await announce(id, resolve(await one(id)).on);
       });
     const forget = (id: string) =>
-      serial(graph, async () => {
+      serial(id, async () => {
         plans.delete(id);
+        discussions.delete(id);
         await ctx.storage.remove(PREFIX + id);
-        await announce(await load(below(file, id)));
       });
 
     const watchSessions = async () => {
-      const types = ["session.deleted", "session.moved"] as const;
+      const types = [
+        "session.deleted",
+        "session.moved",
+        "session.metadata.updated",
+        "session.archived",
+        "session.renamed",
+        "session.inbox.delivered",
+        "session.execution.succeeded",
+        "session.execution.failed",
+        "session.execution.interrupted",
+      ] as const;
       for await (const { type, data } of ctx.event.subscribe({ types: [...types], signal: controller.signal })) {
         const { sessionID } = data;
-        if (type === "session.deleted")
-          await forget(sessionID).catch((error: unknown) => fail(`forget ${sessionID}`, error));
-        else await note([sessionID]).catch((error: unknown) => fail(`read the plan of ${sessionID}`, error));
+        try {
+          if (type === "session.deleted") await forget(sessionID);
+          else if (type === "session.moved") await replan(sessionID);
+          if (discussions.has(sessionID))
+            await serial(sessionID, async () => {
+              if (!discussions.has(sessionID)) return;
+              const facts = await one(sessionID);
+              if (!facts.discussion && discussions.delete(sessionID)) await announce(sessionID, resolve(facts).on);
+            });
+        } catch (error) {
+          fail(`refresh ${sessionID}`, error);
+        }
       }
     };
     const watchPlans = async () => {

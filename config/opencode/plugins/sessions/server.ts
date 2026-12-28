@@ -247,7 +247,7 @@ const roleDescription = [
   'Use `contributor` with `term: "task"` for a Contributor delivering one result or `term: "ongoing"` for a Maintainer keeping one goal going until retired.',
   "Other roles reject `term`; `scope` is required unless clearing.",
   "A title that doesn't match the role's naming rule is renamed (Owner `ONEWORD`, PM `NAME PM`, Contributor and Maintainer `Title Case`); clearing keeps the title, and so does `under` with the same role and scope.",
-  "`under` makes the session follow another top-level session's Focus. It refuses a loop, and any move that would turn Focus off.",
+  "`under` sets which top-level session this one reports to. It refuses a loop.",
   "Making a parked session an Owner or PM also ends its park and wakes it once. If Cullyn stopped it or it has a staged undo, the role is saved and the park stays. `park` in the result says which.",
   "It checks the title and role again right before saving and fails as stale if either changed; read it again before retrying.",
   "Only top-level sessions can call it; refuses closed, archived, research, and other REFUSALS sessions.",
@@ -412,7 +412,7 @@ export default Plugin.define({
       if (sessionID !== caller && hiddenRoot(store, sessionID))
         throw new Error(`session_role: ${sessionID} is hidden from agents by the refusals flag`);
     };
-    const save = async (change: Change, under?: string): Promise<Saved | "cycle" | "off"> => {
+    const save = async (change: Change, under?: string): Promise<Saved | "cycle"> => {
       const { sessionID, current, next } = change;
       const session = await ctx.session.get({ sessionID });
       if (!eligible(session) || !unchanged(session, change)) return "stale";
@@ -465,10 +465,6 @@ export default Plugin.define({
       if (by) reachable(sessionID, by.id);
       if (saved === "cycle")
         throw new Error(`session_role: ${under} is ${sessionID} or already follows it, so this would be a loop`);
-      if (saved === "off")
-        throw new Error(
-          `session_role: following ${under} would turn Focus off for ${sessionID}; only the user can do that, with /focus`,
-        );
       return { saved, park };
     };
     await ctx.rpc.register(api, {

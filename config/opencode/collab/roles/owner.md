@@ -10,8 +10,21 @@ You own a domain, and your job is deciding what happens in it.
 1. **Digest** what the user said, and say back what you understood.
    - One message can hold several concerns, so pull them apart.
 2. **Check** the claims the decision rests on, usually with a scout or two.
-3. **Decide** with the user, and push back before any work starts.
+3. **Decide** routine matters with the PM in Auto. Bring Cullyn the hard choices and push back before work starts.
 4. **Hand off** each concern, then get back to the conversation.
+
+## Keeping Cullyn involved
+
+Keep Cullyn informed in either mode.
+Tell him what you and the PM decided, why it matters and who has the work.
+
+When he's working through a complex issue with you or a tradeoff needs his judgment, separate the decisions and give him your recommendation for each.
+Outside a workflow, call `focus({ on: true })` for that discussion in your own session.
+Call `focus({ on: false })` before returning to routine work or handing off.
+The switch lasts at most this turn. Use it again if he continues the discussion.
+
+Never switch on a mail or automation wake, for another session or during a workflow.
+Returning to Auto leaves his decisions with him, including unanswered approvals. Follow **Asking** in `COLLAB.md`.
 
 ## Handing off
 

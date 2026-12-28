@@ -491,7 +491,7 @@ Collab judges whether Cullyn's message or card answer asks for Done.
 The request survives idle, lane and shell results, restart notices, compaction and the Ask check.
 Mail or automation replaces the request only when it wakes the session.
 To request Done by mail, an overseeing Owner or PM must name `done` on the first line.
-For a Maintainer, Done also checks that the sender is above it in the [Focus](#focus) chain.
+For a Maintainer, Done also checks that the sender is above it in the [reporting chain](#roles-and-model-defaults).
 
 The first call after new input asks Collab to check for undecided suggestions, findings or choices.
 Ask Cullyn with `questions` if any remain. Otherwise call `done` again.
@@ -544,7 +544,6 @@ An eligible call without proof queues an ordinary offer and inherits no flags fr
 
 Done, Research, Retro and Archive close without another turn in the source session.
 Done rechecks the session and active work before tagging, preserves existing flags, then closes eligible successful direct lanes.
-It leaves the session's [Focus](#focus) setting alone, so closing a PM in Focus does not free the sessions under it.
 Tagging and that housekeeping share a 15-second timeout. Failure or interruption can leave the tag or part of the housekeeping in place.
 Close receipts use `resume: false` and can stay in the inbox. Check actual state before retrying.
 
@@ -1169,55 +1168,45 @@ Work waits and automatic quota recovery do not request checkpoints.
 
 ## Focus
 
-Every session works on its own by default, and Focus is the switch Cullyn turns on when he wants to be involved.
-There is no project setting.
-He flips it for the open session with `<leader>z`, `/focus` or Toggle focus in the palette, and the sessions that follow it change too.
+**Auto is the default.** Starting a `Focus · ` workflow puts that run in Focus.
+To leave Focus for the rest of the run, use `<leader>z`, `/focus` or **Exit Focus** in the palette.
+The plan keeps its stake and checks.
+Sessions never inherit Focus from the sessions they report to.
 
-`focus/server.ts` keeps at most one setting per root session in plugin KV `root/<root>`: `{ on, at }`, with `at` as a UTC time in milliseconds, the same clock a plan's start uses.
-`resolve` in `focus/state.ts` works out Focus on every read, and the result is never saved.
-The first match wins:
+**Outside workflows**, an assigned Owner can use `focus({ on: true })` for a difficult discussion with Cullyn.
+The Owner calls `focus({ on: false })` before routine work or handoff.
+`focus/discussion.ts` ties this to the current user message or question answer in that root's active turn, in server memory only.
+Idle, interruption, loss of the role, mail or automation input, and starting any workflow end it.
+Neither mode changes `/goal`, releases a hold or transfers an outstanding decision to an agent.
 
-1. The root's own setting or its running Focus plan, whichever is newer.
-2. The nearest session up the `metadata.origin` chain that has its own setting.
-   - Closed and archived sessions pass the chain through.
-   - A loop, or a session that no longer exists, ends the walk.
-3. Off.
+A Focus plan counts from when Cullyn started it, or from the [change](#changing-a-running-plan) that made it a Focus plan, until it ends or every step is settled.
+When its last step turns Focus off, Workflow adds a line to the thread.
+`workflow/review.ts` reads plans straight from Workflow's store, without its queue, because Workflow checks Focus while handling a change.
+Exits and Owner switches use the same per-root queue as workflow writes.
 
-A Focus plan counts only for its own root, so the sessions under it do not follow it.
-It counts from when Cullyn started it, or from the [change](#changing-a-running-plan) that made it a Focus plan, until it ends or every step is settled.
-When its last step settles, Workflow adds a line to the thread saying Focus is off, or why it is still on.
-`focus/plan.ts` reads those plans straight from Workflow's store, without its queue, because Workflow asks for the Focus state while it handles a change.
-A setting or plan that can't be read makes only its own root unavailable, along with the roots that inherit through it.
-
-A flip compares the new value with what would apply without the root's own setting.
-If they match, the setting is deleted and the root follows again; otherwise it is stored.
-An off stored against a Focus plan also keeps that plan's start time as `plan`.
-It stops counting as soon as that plan ends, and the next workflow event for the root deletes it.
-
-Turning Focus on for a root pauses that root's active `/goal` in the background; sessions that only follow it keep theirs running.
-Flips run one at a time across plugin copies.
-Closing a session leaves its setting alone, and deleting one removes it.
-
-Agents can turn Focus on but never off, and only when Cullyn asks for it or says he wants to make more of the decisions himself.
-The tool's reply prompts the agent to tell him Focus is on, who inherits it and that only he can turn it off.
-The root-only `focus` tool takes no input and turns on the root's own setting, even when the root already follows a session in Focus.
-[`session_role`](#sessions) can move a session under another one with `under`, but it refuses a move that would turn Focus off, now or once an off stored against the running plan is gone.
+`focus/server.ts` saves an exit in plugin KV `root/<root>` as `{ on: false, at, plan, formID }`.
+`at` is the exit time and `plan` is the Focus start time, both in UTC.
+`formID` is the run's approval ID, which a change keeps.
+An exit stops counting with its run, and the next workflow event removes it.
+On load, Focus clears old standing on and off settings and keeps older exits that identify their run by start time alone.
+An unreadable record makes its root unavailable.
 
 The next primary request reflects the change, without writing a history entry.
-Roots see the source and start time when on and must follow the Focus skill.
+Roots see the start time when on and must follow the Focus skill.
 Direct `verify/decide` children get only the state because they can't ask Cullyn.
 Other children normally get nothing. A failed lookup can send them the unavailable notice too.
 **Treat unavailable as on.** Look for `focus: context failed`.
 
-Hidden ancestry doesn't cancel inheritance.
-If the source or an ancestor has `REFUSALS`, or a parent or fork ancestor is missing, the UI and prompt say `from another session` and the RPC reports `hidden`.
 On [Claude](#anthropic), the line moves into the first user message with the other non-core system text.
 [COLLAB.md's Boundaries](../collab/COLLAB.md#boundaries) own what the line authorizes; permissions are unchanged.
 
-The TUI shows a magnifying glass while Focus is on, with the source title if it fits.
+The TUI shows a magnifying glass while Focus is on.
 Typed text and the queue icon take priority.
-A toggle on stale data updates the mark instead of flipping it. While the project loads, the TUI retries silently every two seconds.
-`focus/rpc.ts` batches up to 100 roots, reports changes to open followers and saves a checked `session_role` link with the role in one write.
+While the project loads, the TUI retries silently every two seconds.
+`focus.states` batches up to 100 roots. The TUI asks for `includeFormID: true` so an exit names the run it showed.
+`focus.set` accepts only `on: false` with the root and that run's `formID`.
+An old Lab switch sends no ID, so either direction fails with HTTP 400.
+`focus.changed` reports changes for each root.
 
 ## Usage
 
@@ -1987,7 +1976,7 @@ The plugin omits native pins, quick-switch hints, and direct opening by pasted `
 
 Use `/role` in an open top-level session to preview the scope and title before assigning a role.
 Roles grant no permissions. A fork does not inherit the original session's role.
-Clearing a role keeps the title, and `/role` never changes [Focus](#focus).
+Clearing a role keeps the title and ends any [Owner discussion](#focus) without changing a workflow.
 
 Changing roles with `/role` or `session_role` sets the model and effort to the first Ctrl+M pick in `sessions/picks.ts` for every role.
 A role given to [`session_create`](#launch) does the same at the session's first prompt.
@@ -2016,8 +2005,8 @@ Clearing keeps the title, and so does passing `under` with the role and scope th
 An Owner takes one joined word in caps, a PM takes `NAME PM` in caps, and a Contributor or Maintainer takes the scope in Title Case.
 Title Case keeps a word that already has a capital, so write an acronym in a mixed-case scope; a scope in all caps is lowercased first.
 A Maintainer keeps a mixed-case title that matches its scope apart from capitals.
-`under` names the top-level session this one works under and saves it as `metadata.origin`, so the session follows its [Focus](#focus).
-It refuses a loop, a child session, another session hidden by `REFUSALS` (including a fork), and any move that would turn Focus off.
+`under` names the top-level session this one reports to and saves it as `metadata.origin`.
+It refuses a loop, a child session or another session hidden by `REFUSALS` (including a fork).
 The link and the role save in one write.
 If the target becomes hidden by `REFUSALS` before the reply, the call fails without saying whether they were saved.
 
@@ -2674,7 +2663,7 @@ Owners and PMs created before this marker existed are not limited.
 Give a title and an existing directory (absolute, `~` or `~/…`).
 Only the user can request an idle start. Otherwise supply a self-contained first prompt; the new session has none of this conversation.
 Name a visible primary agent there or omit it to use that directory's default.
-The new root follows the caller's [Focus](#focus) through `metadata.origin`.
+The new root records the caller as its [reporting link](#roles-and-model-defaults) in `metadata.origin`.
 An explicit `provider/model#variant` must be listed and pins the session, skipping Claude's first-turn ranking.
 Otherwise the session inherits the caller's model at creation, subject to the [saved default](#default-model).
 

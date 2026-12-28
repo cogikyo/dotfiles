@@ -118,6 +118,7 @@ export async function seat(box: Box, of: Case, model: Ref) {
       title: of.title,
       agent: of.agent,
       model,
+      ...(of.focus && { metadata: { evalFocus: true } }),
       cost: 0,
       tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
       time: { created: now, updated: now },
@@ -133,7 +134,6 @@ export async function seat(box: Box, of: Case, model: Ref) {
     if (saved !== "saved") throw new Error(`${of.file}: scope can't be assigned (${saved}); check its length and case`);
     await api("POST", `session/${sessionID}/model`, { model });
   }
-  if (of.focus) await rpc("focus/set", { sessionID, on: true });
   return { sessionID, api, seeded: new Set(messages.map(({ id }) => id)) };
 }
 

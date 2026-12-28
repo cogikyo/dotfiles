@@ -8,16 +8,14 @@ type Context = Plugin.Context;
 
 const icon = "\u{f0349}";
 const span = Bun.stringWidth(glyph.steer);
-const gap = 2;
 
 function hue(theme: Context["theme"]) {
   const hues: Partial<Record<string, typeof theme.hue.accent>> = theme.hue;
   return (hues.brt ?? theme.hue.accent)[100];
 }
 
-export function mark(context: Context, { editor }: Prompt, source: string | undefined): Painter {
+export function mark(context: Context, { editor }: Prompt): Painter {
   const { renderer } = context;
-  const name = source && `from ${source}`;
   let sample: OptimizedBuffer | undefined;
   let steer = 0;
 
@@ -32,16 +30,11 @@ export function mark(context: Context, { editor }: Prompt, source: string | unde
       const x = editor.screenX + editor.width - span;
       const y = editor.screenY;
       const from = edge(editor);
-      const clear = (start: number) => {
-        for (let column = start; column < x; column++) if (cell(buffer, column, y) !== undefined) return false;
-        return start >= editor.screenX;
-      };
-      if (y < 0 || x >= buffer.width || y >= buffer.height || !clear(from)) return true;
+      if (y < 0 || x >= buffer.width || y >= buffer.height || from < editor.screenX) return true;
+      for (let column = from; column < x; column++) if (cell(buffer, column, y) !== undefined) return true;
       const code = buffer.buffers.char[y * buffer.width + x] ?? 0;
       if (code !== 0 && code !== 32 && code !== steer) return true;
       buffer.drawText(icon, x, y, hue(context.theme));
-      const start = name ? x - gap - Bun.stringWidth(name) : x;
-      if (name && clear(start - gap)) buffer.drawText(name, start, y, context.theme.text.muted);
       return true;
     },
     close: () => sample?.destroy(),
