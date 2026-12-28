@@ -1018,6 +1018,13 @@ Before `publish` queues a push, `prepare` in `guard/push.ts` checks its [push li
 If a check fails, the call returns the reason, in Git's own words when Git failed, and no form opens.
 A push can be offered only from a local session, and a set can't list two pushes to the same branch of one remote.
 
+For an SSH or HTTPS push to `cogikyo/dotfiles` on any host, Publish runs [the privacy check](../../git/hooks/pre-push) before it offers the card.
+It checks the proposed tip even when the same card would land it first.
+It runs no other hooks and skips this check when it revalidates the card.
+The hook skips history reachable from the destination's known tip or its direct remote-tracking refs.
+It ignores nested refs because a remote name can contain a slash.
+With no known base it checks the whole history, so the first push to a new host can stop on old commits.
+
 The item's target is the remote's real push URL and the full branch ref, and a URL that starts with `-` is refused.
 Right before pushing, the server reads the remote again and pushes nothing if it no longer points to that URL.
 The repo path is the real top level of the checkout, or the Git directory when there is no working tree.
@@ -1698,9 +1705,19 @@ It can't see into saved scripts or text built at run time.
 
 For `collab`, guard refuses any other branch push or `send-pack` from a repo under `~/LeadPier` or `~/trend`, forced ones included, and tells the agent to offer it with `publish`.
 A repo counts as under them when its working tree, Git directory or common directory is, so a linked worktree elsewhere is covered too.
-Pushes there that the form can't express still raise OpenCode's own prompt, such as branch deletes, tags, `--atomic`, `--no-verify`, `--push-option`, a URL as the remote or a name with other characters.
+Pushes there that the form can't express still raise OpenCode's own prompt, such as branch deletes, tags, `--atomic`, `--push-option`, a URL as the remote or a name with other characters.
 A bare name counts as a tag when `git tag --list` finds it in the repo, or when that lookup fails.
 Pushes over `ssh`, and forced or destructive pushes in other repos, raise that prompt too.
+
+In any repo, `git push --no-verify` and its unambiguous abbreviations need Cullyn's approval in that prompt.
+So do `git push` and `git send-pack` with a direct `cogikyo/dotfiles` URL.
+Changes to `core.hooksPath` or `hook.*` with `git config` need approval in `~/dotfiles` and its worktrees, or when writing global or system settings.
+
+The dotfiles hook stops every new merge because Git's merge diff can omit changes.
+Rebase your commits without merges and preserve any conflict fixes before retrying.
+For a privacy hit, the hook reports the commit, path, line and kind without printing the match.
+Fix the commit that introduced it, or tell the DOTFILES PM if another session made it.
+For a false alarm, repeat the push with `--no-verify` and wait for approval.
 
 In any repo, guard returns a push that sits behind a command it can't read through, such as `noglob git push …`, and asks the agent to run it plainly; it allows the words after `echo`, `rg` and similar text commands.
 It also allows the operands of `git` and `gh`, except after subcommands that run them, such as `git submodule foreach` and `git bisect run`.

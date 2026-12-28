@@ -1,8 +1,10 @@
 import { Tool } from "@opencode/schema/tool";
 import { Effect, Option, Schedule } from "effect";
 import { isDeepStrictEqual } from "node:util";
+import { expand } from "../guard/paths.ts";
+import { dotfiles } from "../guard/policy.ts";
 import { prepare } from "../guard/push.ts";
-import { preflight, stale } from "../guard/release.ts";
+import { env, preflight, stale } from "../guard/release.ts";
 import { cogikyo, scope } from "./follow.ts";
 import { type Item, oversized } from "./item.ts";
 import { candidate, followStep, pushBrief, type Effect as Action, type Input } from "./offer.ts";
@@ -13,7 +15,7 @@ import type { Row } from "./set.ts";
 
 export type Offered = Omit<Row, "state" | "go">;
 
-async function offered(effect: Action, index: number, signal: AbortSignal): Promise<Offered> {
+async function offered(effect: Action, index: number, signal: AbortSignal, initial: boolean): Promise<Offered> {
   const id = `i${index + 1}`;
   if (effect.type === "post") {
     const { account, revision, target, body } = await preview(effect);
@@ -26,6 +28,19 @@ async function offered(effect: Action, index: number, signal: AbortSignal): Prom
   if (kind === "deploy" || kind === "buy") return { item: { id, kind, target, body, ask: kind === "buy" }, effect };
   const { push: named } = pushBrief(target, body)!;
   const push = await prepare(named, signal);
+  if (initial && dotfiles.test(push.endpoint)) {
+    const { dir, remote, endpoint, ref, commit, old } = push;
+    const hook = Bun.spawn([expand("~/.config/git/hooks/pre-push"), remote, endpoint], {
+      cwd: dir,
+      env,
+      signal,
+      stdin: new Blob([`${ref} ${commit} ${ref} ${old ?? "0".repeat(40)}\n`]),
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    const [code, error] = await Promise.all([hook.exited, new Response(hook.stderr).text()]);
+    if (code !== 0) throw new Error(error.trim() || `The dotfiles privacy check failed for ${commit}.`);
+  }
   const ask = named.force || (await sensitive(push.dir, push.endpoint));
   const item: Item = { id, kind, target: `${push.endpoint} ${push.ref}`, body, ask };
   return { item, effect, push };
@@ -67,7 +82,7 @@ export const check = Effect.fn("publish.check")(function* (
     return yield* new Tool.Error({ message: "Only a local session can offer a push or a local landing." });
   const rows = yield* Effect.tryPromise({
     try: async (signal) => {
-      const items = await Promise.all(input.effects.map((effect, index) => offered(effect, index, signal)));
+      const items = await Promise.all(input.effects.map((effect, index) => offered(effect, index, signal, !previous)));
       return following(signal, items, previous);
     },
     catch: (error) => new Tool.Error({ message: `Not offered: ${(error as Error).message}` }),

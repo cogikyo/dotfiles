@@ -345,6 +345,7 @@ const expansion = /[$`]/u;
 const globbed = /[*?[{]|^~[^/]/u;
 const entries = 20_000;
 export const attended = [path.join(home, "LeadPier"), path.join(home, "trend")];
+export const dotfiles = /^(?:[^/]+:\/?|(?:ssh|https):\/\/[^/]+\/)cogikyo\/dotfiles(?:\.git)?\/?$/iu;
 export const plain = { path: /^\/[\w./@+-]*$/u, name: /^\w[\w./@+-]*$/u };
 const carried = new Set(
   [
@@ -1095,8 +1096,7 @@ function branched(refs: string[], repo: string | undefined) {
 
 type Work = { place: string; root: string; repo: string | undefined };
 
-function carded(sub: PushSub, rest: string[], { place, repo }: Work) {
-  const parsed = parsePush(sub, rest);
+function carded(parsed: ReturnType<typeof parsePush>, { place, repo }: Work) {
   if ("problem" in parsed) return false;
   const [dest = "", ...refs] = parsed.operands;
   return (
@@ -1109,13 +1109,13 @@ function carded(sub: PushSub, rest: string[], { place, repo }: Work) {
   );
 }
 
-function workplace({ args, cwd }: Reading): Work | undefined {
+function workplace({ args, cwd }: Reading, roots = attended): Work | undefined {
   for (const place of locate(args, cwd).places) {
     if (place === undefined) continue;
     const real = located(place);
     const repo = repository(real);
     const spots = repo === undefined ? [real] : [real, repo, shared(repo)];
-    const root = attended.find((dir) => spots.some((spot) => within(spot, located(dir))));
+    const root = roots.find((dir) => spots.some((spot) => within(spot, located(dir))));
     if (root) return { place, root, repo };
   }
   return undefined;
@@ -1140,18 +1140,38 @@ function headPush(call: Reading) {
 
 type Hold = { reason: string; card?: true };
 
+function hookWrite(call: Reading): Hold | undefined {
+  const { at } = locate(call.args, call.cwd);
+  if (!call.head || call.args[at] !== "config") return;
+  const rest = call.args.slice(at + 1);
+  if (inquiry(rest) || !rest.some((arg) => /^(?:core\.hooksPath$|hook\.)/iu.test(arg))) return;
+  const wide = rest.some((flag) => abbreviates(flag, ["--global", "--system"]));
+  if (wide || workplace(call, [path.join(home, "dotfiles")]))
+    return { reason: "Changing Git hooks here could disable the public dotfiles privacy check." };
+}
+
+function skippedHook(parsed: ReturnType<typeof parsePush>) {
+  if ("problem" in parsed) return;
+  if (parsed.switches.includes("no-verify"))
+    return "`git push --no-verify` skips the checks that run before a push. For dotfiles, that includes the privacy check.";
+  const dest = parsed.operands[0] ?? parsed.repo;
+  if (dotfiles.test(dest)) return "A direct push to the public dotfiles URL may skip the privacy check.";
+}
+
 function push(call: Reading): Hold | undefined {
   const target = pushing(call);
   if (!target) return undefined;
   const { sub, rest } = target;
   const forced = rewrite(sub, rest);
-  const held = forced ? { reason: forced } : undefined;
-  if (!call.head && !call.hidden) return held;
+  if (!call.head && !call.hidden) return forced ? { reason: forced } : undefined;
+  const parsed = parsePush(sub, rest);
+  const reason = [forced, skippedHook(parsed)].filter(Boolean).join(". ");
+  const held = reason ? { reason } : undefined;
   if (call.remote)
     return held ?? { reason: `\`git ${sub}\` runs on another host, where the guard cannot see the repo` };
   const work = workplace(call);
   if (!work) return held;
-  if (carded(sub, rest, work))
+  if (carded(parsed, work))
     return {
       card: true,
       reason: `\`git ${sub}\` from ${work.place} needs the user's approval on a card; offer each branch as a \`push\` effect with the \`publish\` tool, which runs it once Cullyn approves`,
@@ -1223,7 +1243,7 @@ function parseShort(sub: PushSub, arg: string) {
 function parsePush(sub: PushSub, rest: string[]) {
   const operands: string[] = [];
   const switches: string[] = [];
-  let repo = false;
+  let repo = "";
   let tags = false;
   for (let at = 0; at < rest.length; at++) {
     const arg = rest[at];
@@ -1240,8 +1260,8 @@ function parsePush(sub: PushSub, rest: string[]) {
       if ("problem" in long) return { problem: long.problem };
       if (long.consumesNext) at++;
       switches.push(long.name);
-      if (long.name === "repo") repo = Boolean(long.value);
-      else if (long.name === "no-repo") repo = false;
+      if (long.name === "repo") repo = long.value ?? "";
+      else if (long.name === "no-repo") repo = "";
       else if (long.name === "tags") tags = true;
       else if (long.name === "no-tags") tags = false;
       continue;
@@ -1476,7 +1496,7 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   const pushes = searches.flat();
   let ask: string | undefined;
   for (const call of pushes) {
-    const hold = push(call);
+    const hold = push(call) ?? hookWrite(call);
     ask ??= hold?.reason;
     const problem =
       (!owner && call.head && git(call)) || unclear(call) || ((owner ? hold?.card : !call.head) && hold?.reason);

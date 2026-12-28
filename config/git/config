@@ -31,6 +31,14 @@
 	path = ~/.config/git/config-work
 [includeIf "hasconfig:remote.*.url:https://git.tdcl.io/**"]
 	path = ~/.config/git/config-work
+[includeIf "hasconfig:remote.*.url:**/cogikyo/dotfiles"]
+	path = ~/.config/git/config-dotfiles
+[includeIf "hasconfig:remote.*.url:**/cogikyo/dotfiles.git"]
+	path = ~/.config/git/config-dotfiles
+[includeIf "hasconfig:remote.*.url:*:cogikyo/dotfiles"]
+	path = ~/.config/git/config-dotfiles
+[includeIf "hasconfig:remote.*.url:*:cogikyo/dotfiles.git"]
+	path = ~/.config/git/config-dotfiles
 [credential "https://github.com"]
 	helper = 
 	helper = !/usr/bin/gh auth git-credential

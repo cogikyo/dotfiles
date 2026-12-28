@@ -1,0 +1,90 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+
+$ENV{GIT_NO_LAZY_FETCH} = 1;
+my $octet = qr/(?:25[0-5]|2[0-4]\d|1?\d?\d)/;
+my $private = qr/(?:0|10|127|22[4-9]|2[3-5]\d)\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\./;
+my $resolver = qr/(?:1\.1\.1\.1|1\.0\.0\.1|8\.8\.8\.8|8\.8\.4\.4|9\.9\.9\.9|149\.112\.112\.112|\d+\.0\.0\.0)(?!\d)/;
+my $address = qr/(?<![\w.])(?!$private|$resolver)(?:$octet\.){3}$octet(?!\w|\.\d)/;
+my $ansi = qr{\e(?:\[[0-?]*[ -/]*[\x40-\x7e]|[()#][0-9A-Za-z])};
+my ($id, $path, $line, @hits, @merges);
+sub private_file {
+	return $_[0] =~ m{(?:(?:^"?|/)(?:session\.json|snapshot\.yaml|(?:cookies|places)\.sqlite(?:-(?:wal|shm))?|logins\.json|key4\.db)|\.(?:jsonlz4(?:-\d+)?|baklz4|jpe?g|heic))"?$}i;
+}
+sub hit { push @hits, "  $id $path:" . ($line // 1) . ": $_[0]\n" }
+sub scan {
+	$line++;
+	my $spaced;
+	if (/\e/) {
+		s/\e\]([^\a\e]*)(?:\a|\e\\)/ $1 /g;
+		$spaced = s/$ansi/ /gr;
+		s/$ansi//g;
+	}
+	hit("public IP") if !/[\x00-\x08\x0e-\x1f]/ && (/$address/ || $spaced && $spaced =~ /$address/);
+	hit("coordinates") if /(?:\b|_)(?:lat(?:itude)?|lon(?:gitude)?|lng)\b["' \t:=]+[+-]?\d{1,3}\.\d{4,}/i;
+	hit("meeting passcode") if /(?:\?|&(?:amp;)?)(?:pwd|passcode)=\w/i;
+	hit("private key") if /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|AGE-SECRET-KEY-1[0-9A-Z]{50}/i;
+}
+
+sub git (&@) {
+	my ($read, @args) = @_;
+	open my $out, "-|", "git", "--no-replace-objects", @args or die "Not pushed: cannot run Git: $!\n";
+	local $_;
+	while (<$out>) { $read->() }
+	close $out or die "Not pushed: git $args[0] failed.\n";
+}
+
+my @tracked;
+if ($ARGV[0] =~ /^[\w.-]+$/) {
+	git { push @tracked, $1 if /^:([a-f0-9]+)$/ }
+		"for-each-ref", "--format=%(symref):%(objectname)", "refs/remotes/$ARGV[0]/*";
+}
+while (<STDIN>) {
+	my (undef, $new, undef, $old) = split;
+	next if $new =~ /^0+$/ || $new eq $old;
+	my @base = @tracked;
+	git { chomp; push @base, $_ } qw(rev-list --no-walk --ignore-missing), "$old^{commit}", "--" unless $old =~ /^0+$/;
+	my $type;
+	git { chomp($type = $_) } "cat-file", "-t", $new;
+	if ($type eq "tag") {
+		($id, $path, $line) = (substr($new, 0, 8), "tag message", undef);
+		git { if (defined $line) { scan() } elsif (/^$/) { $line = 0 } } "cat-file", "tag", $new;
+	}
+	my ($from, $pending, $parents);
+	git {
+		if (/^commit ([a-f0-9]+)$/) { ($id, $path, $line, $parents) = (substr($1, 0, 8), "commit message", 0, 0) }
+		elsif (/^parent [a-f0-9]+$/) { push @merges, $id if ++$parents == 2 }
+		elsif (/^    /) { scan() }
+		elsif (/^diff --git /) {
+			($path) = /^diff --git (.+) \1$/;
+			($line, $from, $pending) = (undef, 0, defined $path && private_file($path));
+		}
+		elsif (/^rename from (.+)$/) { $from = private_file($1) }
+		elsif (/^rename to (.+)$/ || /^new file mode /) {
+			$path = $1 if defined $1;
+			$pending = private_file($path);
+			if (!$from && $pending) { hit("private file"); $pending = 0 }
+		}
+		elsif (/^@@ \S+ \+(\d+)/) { $line = $1 - 1 }
+		elsif (defined $line && /^\+/) {
+			scan();
+			if ($pending) { hit("private file"); $pending = 0 }
+		}
+	} qw(log --no-color --no-ext-diff --no-textconv --find-renames --no-diff-merges
+	     --no-show-signature --no-notes --no-prefix --root -a -p -U0 --inter-hunk-context=0),
+	     "--format=raw", "--no-abbrev-commit", "--no-decorate", "$new^{commit}", "--not", @base, "--";
+}
+if (@merges) {
+	print STDERR "Not pushed. The privacy check cannot verify new merges: ", join(", ", @merges), "\n",
+		"Rebase your commits onto the destination branch without merges, preserve conflict fixes, then retry.\n",
+		"For another session's merge, tell the DOTFILES PM instead of rewriting it.\n";
+	exit 1;
+}
+exit 0 unless @hits;
+print STDERR "Not pushed. Check these commits for private data:\n", splice(@hits, 0, 4);
+print STDERR "  and ", scalar(@hits), " more hits\n" if @hits;
+print STDERR "Fix each commit itself. A later commit won't clear it.\n",
+	"For another session's commit, tell the DOTFILES PM instead of rewriting it.\n",
+	"False alarm? Repeat the push with --no-verify to ask Cullyn and wait for his approval.\n";
+exit 1;
