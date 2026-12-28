@@ -17,8 +17,10 @@ A **confident wrong answer** is worse than none; everything built on it inherits
 
 When fixes keep failing, the premise they share is the suspect.
 
-- After **two failed fixes**, stop and write down the belief they all relied on.
-- Test that belief with something that would look different if it were false, then fix again.
+- Count failed fixes for the same fault across sessions.
+- After **two failed fixes**, stop and write down the belief both relied on.
+- Before trying again, test that belief with something that would look different if it were false.
+- If the failing check itself is wrong, offer to remove it. Don't assume permission.
 
 ### Falsify
 
