@@ -24,6 +24,10 @@ func NewClient(socketPath string) *Client {
 // Send writes command, closes the write side to mark its end, and returns the response.
 // It reads until the daemon closes the connection (15s read deadline); an empty response is an error.
 func (c *Client) Send(command string) (string, error) {
+	return c.SendTimeout(command, 15*time.Second)
+}
+
+func (c *Client) SendTimeout(command string, timeout time.Duration) (string, error) {
 	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: c.SocketPath, Net: "unix"})
 	if err != nil {
 		return "", err
@@ -37,8 +41,10 @@ func (c *Client) Send(command string) (string, error) {
 		return "", err
 	}
 
-	if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
-		return "", err
+	if timeout > 0 {
+		if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+			return "", err
+		}
 	}
 	resp, err := io.ReadAll(conn)
 	if err != nil {

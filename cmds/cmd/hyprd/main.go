@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -203,7 +204,10 @@ func sendCommand(cmd string) {
 		fmt.Fprintln(os.Stderr, "hyprd: daemon not running")
 		os.Exit(1)
 	}
-	resp, err := client.Send(cmd)
+	printReply(client.Send(cmd))
+}
+
+func printReply(resp string, err error) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
@@ -288,7 +292,36 @@ func cmdLock() {
 		fmt.Fprintf(os.Stderr, "hyprd lock client: %v\n", session.ExecLock())
 		os.Exit(1)
 	}
-	sendCommand("lock " + strings.Join(os.Args[2:], " "))
+	if len(os.Args) != 3 || os.Args[2] != "full" {
+		sendCommand("lock " + strings.Join(os.Args[2:], " "))
+		return
+	}
+	printReply(sendLock())
+}
+
+func sendLock() (string, error) {
+	request, receipt := session.LockRequest()
+	if receipt != nil {
+		defer receipt.Close()
+		defer os.Remove(receipt.Name())
+	}
+	command := request
+	for {
+		resp, err := client.SendTimeout(command, 0)
+		switch {
+		case command != "lock full" && resp == "error: usage: lock full":
+			command = "lock full"
+		case errors.Is(err, os.ErrNotExist), errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.EAGAIN),
+			errors.Is(err, io.EOF), errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE), errors.Is(err, syscall.ENOTCONN):
+			time.Sleep(50 * time.Millisecond)
+			if session.LockAccepted(receipt) {
+				return "lock: full", nil
+			}
+			command = request
+		default:
+			return resp, err
+		}
+	}
 }
 func cmdShare() { sendCommand("share " + strings.Join(os.Args[2:], " ")) }
 

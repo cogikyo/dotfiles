@@ -31,6 +31,7 @@ const (
 	lockEnv        = "LOCK_MODE=lock"
 	intentPending  = "pending"
 	intentAcquired = "acquired"
+	requestSuffix  = ".request-"
 	workspaceAttr  = "user.hyprd.workspace"
 	secureMarker   = "lock-secure: acquired"
 	abortMarker    = "Aborting lock."
@@ -99,10 +100,16 @@ func (l *Lock) SetNotices(n *notify.Notifier) {
 }
 
 func (l *Lock) Execute(arg string) (string, error) {
-	if strings.TrimSpace(arg) != "full" {
-		return "", errors.New("usage: lock full")
+	arg = strings.TrimSpace(arg)
+	if arg == "full" {
+		return l.Full()
 	}
-	return l.Full()
+	if id, ok := strings.CutPrefix(arg, "full:"); ok {
+		if _, err := strconv.ParseUint(id, 10, 32); err == nil {
+			return l.full(l.intent + requestSuffix + id)
+		}
+	}
+	return "", errors.New("usage: lock full")
 }
 
 // Blackout reports whether the lock cover is up, from cover until session restore finishes; notices hold their toasts meanwhile.
@@ -127,12 +134,16 @@ func (l *Lock) Wait() {
 // Full starts lock supervision asynchronously; returning does not mean the compositor is locked.
 // Once the compositor has unlocked, a request stops the closing client and locks again.
 func (l *Lock) Full() (string, error) {
+	return l.full("")
+}
+
+func (l *Lock) full(request string) (string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.inFull {
-		return l.relock(), nil
+		return l.relock(request), nil
 	}
-	l.record(intentPending)
+	l.accept(request, intentPending)
 	if l.restarting {
 		l.deferred = true
 		return "lock: deferred to the restarting daemon", nil
@@ -144,13 +155,14 @@ func (l *Lock) Full() (string, error) {
 
 // relock requires l.mu to be held.
 // If the compositor's state is unknown, it leaves the client running and locks again after it exits.
-func (l *Lock) relock() string {
+func (l *Lock) relock(request string) string {
 	locked, err := l.hypr.Locked()
 	if err == nil && locked {
+		l.accept(request, intentAcquired)
 		return "lock: already running"
 	}
 	l.again = true
-	l.record(intentPending)
+	l.accept(request, intentPending)
 	if l.stop == nil {
 		return "lock: already running"
 	}
@@ -505,6 +517,71 @@ func intentPath() string {
 		return ""
 	}
 	return filepath.Join(dir, "hyprd-lock-"+sig)
+}
+
+func LockRequest() (string, *os.File) {
+	if intent := intentPath(); intent != "" {
+		prefix := intent + requestSuffix
+		f, err := os.CreateTemp(filepath.Dir(prefix), filepath.Base(prefix))
+		if err == nil {
+			return "lock full:" + strings.TrimPrefix(f.Name(), prefix), f
+		}
+		fmt.Fprintf(os.Stderr, "hyprd lock: create receipt: %v\n", err)
+	}
+	return "lock full", nil
+}
+
+func LockAccepted(f *os.File) bool {
+	if f == nil {
+		return false
+	}
+	name, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", f.Fd()))
+	if err == nil && strings.TrimSuffix(name, " (deleted)") == intentPath() {
+		return true
+	}
+	var data [len(intentAcquired)]byte
+	_, err = f.ReadAt(data[:], 0)
+	return err == nil && string(data[:]) == intentAcquired
+}
+
+func (l *Lock) accept(request, intent string) {
+	if request != "" && l.intent != "" {
+		err := l.consume(request, intent)
+		if err == nil {
+			return
+		}
+		fmt.Fprintf(os.Stderr, "hyprd lock: record receipt: %v\n", err)
+	}
+	if intent == intentPending {
+		l.record(intentPending)
+	}
+}
+
+func (l *Lock) consume(request, intent string) error {
+	f, err := os.OpenFile(request, os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1 || info.Size() > int64(len(intentPending)) {
+		return errors.New("invalid lock receipt")
+	}
+	if _, err := f.WriteString(intent); err != nil {
+		return err
+	}
+	if intent == intentAcquired {
+		return os.Remove(request)
+	}
+	if l.saved != nil {
+		if err := syscall.Setxattr(request, workspaceAttr, []byte(strconv.Itoa(l.saved.workspace)), 0); err != nil {
+			return err
+		}
+	}
+	return os.Rename(request, l.intent)
 }
 
 func (l *Lock) record(intent string) {

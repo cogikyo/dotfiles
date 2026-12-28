@@ -204,6 +204,10 @@ hyprd lock client      # replace this process with the lock client (no daemon ne
 When the daemon starts, it adopts the client marked with `LOCK_MODE=lock` so unlock restores workspaces and widgets as usual.
 
 `hyprd lock full` starts supervision asynchronously for `qs -c lock` with `LOCK_MODE=lock`; returning does not confirm that the session is locked.
+The CLI waits without a timeout and keeps a private receipt open in `$XDG_RUNTIME_DIR` for each press.
+Hyprd renames that file to the lock intent when it accepts the request, or writes `acquired` to the receipt if the screen is already locked.
+If the connection breaks before the reply, the CLI retries only when its receipt shows neither result.
+With an older daemon or no usable receipt, the CLI can only retry a lost reply.
 A request while the session is locked or locking does nothing; one made after it unlocks, while the old client is still closing, stops that client and locks again.
 The UI lives in `config/quickshell/lock/` at the repo root, and Quickshell's stdout and stderr are forwarded to hyprd's stderr.
 Before each new launch, hyprd enters `lockbarrier` and keeps that submap until the launch emits `lock-secure: acquired`; a client that misses the 5-second deadline is stopped and retried.
