@@ -31,6 +31,7 @@ const (
 	lockEnv        = "LOCK_MODE=lock"
 	intentPending  = "pending"
 	intentAcquired = "acquired"
+	workspaceAttr  = "user.hyprd.workspace"
 	secureMarker   = "lock-secure: acquired"
 	abortMarker    = "Aborting lock."
 	logTail        = 4096
@@ -78,6 +79,11 @@ type Lock struct {
 
 type lockState struct {
 	workspace int
+}
+
+type adoption struct {
+	observed bool
+	recorded bool
 }
 
 func NewLock(h *hypr.Client, s *state.State) *Lock {
@@ -132,7 +138,7 @@ func (l *Lock) Full() (string, error) {
 		return "lock: deferred to the restarting daemon", nil
 	}
 	l.inFull = true
-	go l.hold(false)
+	go l.hold(adoption{})
 	return "lock: full", nil
 }
 
@@ -200,7 +206,7 @@ func (l *Lock) CancelRestart() {
 	if l.deferred {
 		l.deferred = false
 		l.inFull = true
-		go l.hold(false)
+		go l.hold(adoption{})
 	}
 }
 
@@ -208,6 +214,9 @@ func (l *Lock) CancelRestart() {
 // It returns an error only if no lock client or pending lock exists and the compositor's lock state cannot be read.
 func (l *Lock) Adopt() error {
 	intent := l.readIntent()
+	if intent != "" {
+		l.saved = l.readWorkspace()
+	}
 	foreign := l.running()
 	locked, err := l.hypr.Locked()
 	switch {
@@ -234,11 +243,17 @@ func (l *Lock) Adopt() error {
 	// The greeter's boot lock has no recorded intent.
 	l.boot = intent == ""
 	l.mu.Unlock()
-	go l.hold(intent == intentAcquired)
+	go l.hold(adoption{observed: foreign && locked, recorded: foreign && intent == intentAcquired})
 	return nil
 }
 
-func (l *Lock) superviseForeign(acquired bool) bool {
+func (l *Lock) superviseForeign(prior adoption) bool {
+	acquired := prior.observed
+	stop := make(chan struct{})
+	cancel := sync.OnceFunc(func() { close(stop) })
+	if acquired {
+		l.secured(cancel)
+	}
 	deadline := time.Now().Add(lockWait)
 	var unlockedAt time.Time
 	for l.running() {
@@ -248,9 +263,12 @@ func (l *Lock) superviseForeign(acquired bool) bool {
 		case locked:
 			if !acquired {
 				acquired = true
-				l.secured(l.stopForeign)
+				l.secured(cancel)
 			}
 			unlockedAt = time.Time{}
+		case acquired && l.relocking():
+			l.stopForeign()
+			return true
 		case acquired && unlockedAt.IsZero():
 			unlockedAt = time.Now()
 		case acquired && time.Since(unlockedAt) >= releaseGrace:
@@ -260,15 +278,20 @@ func (l *Lock) superviseForeign(acquired bool) bool {
 		case !acquired && !time.Now().Before(deadline):
 			fmt.Fprintf(os.Stderr, "hyprd lock: running lock client did not lock within %v; stopping it\n", lockWait)
 			l.stopForeign()
-			return false
+			return prior.recorded
 		}
-		if acquired {
-			time.Sleep(releasePoll)
-		} else {
+		if !acquired {
 			time.Sleep(lockPoll)
+			continue
+		}
+		select {
+		case <-stop:
+			l.stopForeign()
+			return true
+		case <-time.After(releasePoll):
 		}
 	}
-	if !acquired {
+	if !acquired && !prior.recorded {
 		fmt.Fprintln(os.Stderr, "hyprd lock: running lock client exited without locking; relaunching")
 		return false
 	}
@@ -280,7 +303,7 @@ func (l *Lock) superviseForeign(acquired bool) bool {
 	return true
 }
 
-func (l *Lock) hold(adopted bool) {
+func (l *Lock) hold(prior adoption) {
 	strikes := 0
 	alerted := false
 	for launch := 0; ; launch++ {
@@ -289,12 +312,12 @@ func (l *Lock) hold(adopted bool) {
 		}
 		if l.running() {
 			fmt.Fprintln(os.Stderr, "hyprd lock: another lock client is running; supervising it")
-			if l.superviseForeign(adopted) {
+			if l.superviseForeign(prior) {
 				l.release()
 				return
 			}
 		}
-		adopted = false
+		prior = adoption{}
 		l.submap(barrierSubmap)
 		l.launching()
 		if launch == 0 {
@@ -437,6 +460,11 @@ func (l *Lock) cover() {
 	}
 	if l.saved == nil {
 		l.saved = l.capture()
+		if l.intent != "" {
+			if err := syscall.Setxattr(l.intent, workspaceAttr, []byte(strconv.Itoa(l.saved.workspace)), 0); err != nil {
+				fmt.Fprintf(os.Stderr, "hyprd lock: save workspace: %v\n", err)
+			}
+		}
 	}
 	l.mu.Unlock()
 	videoUntil.Store(time.Now().Add(videoGrace).UnixNano())
@@ -511,13 +539,26 @@ func (l *Lock) readIntent() string {
 	return intentPending
 }
 
+func (l *Lock) readWorkspace() *lockState {
+	var data [10]byte
+	n, err := syscall.Getxattr(l.intent, workspaceAttr, data[:])
+	if err != nil {
+		return nil
+	}
+	ws, err := strconv.ParseUint(string(data[:n]), 10, 31)
+	if err != nil || ws == 0 {
+		return nil
+	}
+	return &lockState{workspace: int(ws)}
+}
+
 // release restores the session, or locks it again if a request came after the unlock.
 func (l *Lock) release() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.again {
 		l.stop, l.again, l.boot = nil, false, false
-		go l.hold(false)
+		go l.hold(adoption{})
 		return
 	}
 	saved := l.saved
@@ -527,11 +568,11 @@ func (l *Lock) release() {
 	l.saved = nil
 	l.stop = nil
 	l.inFull = false
-	l.record("")
 	l.submap("reset")
 	if err := l.exitBlackout(saved); err != nil {
 		fmt.Fprintf(os.Stderr, "hyprd lock: unlock: %v\n", err)
 	}
+	l.record("")
 	l.boot = false
 }
 
@@ -669,11 +710,9 @@ func terminateSession() error {
 
 // capture requires l.mu to be held.
 func (l *Lock) capture() *lockState {
-	ws := l.state.GetWorkspace()
-	if ws <= 0 {
-		if activeWS, err := l.hypr.ActiveWorkspace(); err == nil && activeWS > 0 {
-			ws = activeWS
-		}
+	ws, err := l.hypr.ActiveWorkspace()
+	if err != nil || ws <= 0 {
+		ws = l.state.GetWorkspace()
 	}
 	if ws <= 0 {
 		ws = 1
@@ -726,8 +765,9 @@ func (l *Lock) exitBlackout(saved *lockState) error {
 	cfg := l.state.GetConfig()
 	l.tagGLava("-" + glavaTag)
 	SyncGLava(l.state, false)
-	if err := l.hypr.FocusWorkspace(saved.workspace); err != nil {
-		return fmt.Errorf("lock: restore workspace %d: %w", saved.workspace, err)
+	err := l.hypr.FocusWorkspace(saved.workspace)
+	if err == nil {
+		l.state.SetWorkspace(saved.workspace)
 	}
 	if err := EnsureBG(&cfg.Background); err != nil {
 		fmt.Fprintf(os.Stderr, "hyprd lock: background: %v\n", err)
@@ -737,6 +777,9 @@ func (l *Lock) exitBlackout(saved *lockState) error {
 		connectBluetooth(bt.Device)
 	}
 	restoreEwwWidgets(false)
+	if err != nil {
+		return fmt.Errorf("lock: restore workspace %d: %w", saved.workspace, err)
+	}
 	return nil
 }
 

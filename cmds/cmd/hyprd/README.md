@@ -210,8 +210,10 @@ A watchdog checks for unlock every second and stops a client still alive 2 secon
 There is no manual unlock command.
 
 `$XDG_RUNTIME_DIR/hyprd-lock-$HYPRLAND_INSTANCE_SIGNATURE` preserves lock intent across daemon restarts; recording errors are logged.
+The file's `user.hyprd.workspace` attribute keeps the original workspace through relocks and restarts until release removes the file.
 Startup resumes pending requests and supervises surviving Quickshell clients marked with `LOCK_MODE=lock`, releasing only when a prior acquisition was recorded or observed and the compositor is unlocked.
-An adopted client is stopped if, after 5 seconds, the compositor confirms it is still unlocked without a prior acquisition; failures trigger a relaunch.
+Only a lock observed by the new daemon lets a relock request stop an adopted client immediately after unlock.
+Otherwise hyprd gives the client 5 seconds to lock before stopping it if the compositor is still unlocked.
 Startup also relaunches a lock when the compositor is locked without a client, and refuses to start if there is neither a client nor recorded intent and the lock state cannot be read.
 `hyprd rebuild` refuses while supervision is active; a lock requested during its restart handoff is deferred to the restarted daemon.
 
