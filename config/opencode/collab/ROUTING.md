@@ -429,8 +429,8 @@ A cap is a fact to weigh against the task's stakes and the reset time.
 >   Unused allowance is lost.
 > - Pick it **first for builds, deep reads and design drafts**, ahead of this page's other defaults.
 > - Give it **big jobs with a check it must pass**, and skip busywork.
-> - Owners and PMs: keep several Astra lanes running in parallel on independent approved work within existing lane limits.
->   PMs coordinate rather than build.
+> - Run independent approved work in parallel on Astra lanes, within existing lane limits.
+>   Owners and PMs keep enough of it under way across their sessions.
 > - Owners and Contributors may run on Astra. PMs stay on Opus.
 > - Astra never reviews its own build.
 > - Send security reviews to Neon or Opus, never Astra.
