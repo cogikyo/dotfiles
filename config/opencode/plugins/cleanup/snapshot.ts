@@ -1,3 +1,4 @@
+import { Option, Schema } from "effect";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -35,6 +36,15 @@ const sensitive =
 const publicName = /(?:^|\/)(?:credentials\.json|(?![^/]*(?:private|secret|key))[^/]+\.pem)$/iu;
 const secret =
   /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|(?:^|\n|[{,])\s*["']?[\w-]*(?:password|api[_-]?key|secret|token)["']?\s*[:=]\s*["']?[^\s"']{6}|(?:ghp_|github_pat_|sk-)[\w-]{24,}/iu;
+const pemData = /[a-z0-9+/]{64}|-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/iu;
+const keySource = Schema.decodeUnknownOption(
+  Schema.Struct({
+    kind: Schema.Literal("issued"),
+    prefix: Schema.Array(Schema.String.check(Schema.isPattern(/^-----BEGIN (?:EC |RSA )?PRIVATE KEY-----$/u))),
+    format: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[^\r\n]*$/u))),
+  }),
+  { onExcessProperty: "error" },
+);
 const unicode = (file: string) => decode(readlinkSync(file, { encoding: "buffer" }));
 const blob = (b: Buffer) => createHash("sha1").update(`blob ${b.length}\0`).update(b).digest("hex");
 const type = (stat: ReturnType<typeof lstatSync>) =>
@@ -42,6 +52,22 @@ const type = (stat: ReturnType<typeof lstatSync>) =>
 
 function content(file: string, kind: Item["kind"]) {
   return kind === "link" ? Buffer.from(unicode(file)) : readFileSync(file);
+}
+
+function safeManifest(raw: string) {
+  if (!secret.test(raw)) return true;
+  if (pemData.test(raw)) return false;
+  let manifest;
+  try {
+    manifest = JSON.parse(raw);
+  } catch {
+    return false;
+  }
+  if (manifest?.version !== 1 || !Array.isArray(manifest.credentials)) return false;
+  const space = raw.includes("\n") ? 2 : undefined;
+  if (JSON.stringify(manifest, null, space) !== raw) return false;
+  for (const item of manifest.credentials) if (Option.isSome(keySource(item?.source))) item.source.prefix = [];
+  return !secret.test(JSON.stringify(manifest, null, space));
 }
 
 type Tracked = { name: string; oid: string; stat: string };
@@ -251,7 +277,10 @@ async function working(target: Target, admin: string, tip: string) {
     return entry ? [entry.oid] : [];
   });
   const pins = [...new Set([...blobs, ...undoBlobs])];
-  const checked = [...pins, ...trusted.map(({ oid }) => oid)];
+  const manifest = trusted.find(({ name }) => name === "credentials.json");
+  if (manifest)
+    check(safeManifest(await git(dir, "cat-file", "blob", manifest.oid)), "Potential secret in tracked content.");
+  const checked = [...pins, ...trusted.filter((entry) => entry !== manifest).map(({ oid }) => oid)];
   if (checked.length) {
     const stagedBytes = await bytes(dir, ["cat-file", "--batch"], `${checked.join("\n")}\n`);
     check(!secret.test(stagedBytes.toString("utf8")), "Potential secret in tracked content.");
