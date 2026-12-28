@@ -82,7 +82,7 @@ export function stamp(file: string) {
 }
 
 export type Target = { repo: string; branch: string; checkout?: string };
-const primary = /^(?:main|master|trunk|dev|develop|development)$/iu;
+const primary = /^(?:main|master|trunk|dev|develop|development|preview)$/iu;
 const protectedName = /^(?:HEAD|HEADS|production|prod|staging|stable|release|gh-pages)(?:\/|$)/iu;
 const plain = /^[a-zA-Z0-9][\w./-]*$/u;
 const folder = /^\/[\w./-]+$/u;
