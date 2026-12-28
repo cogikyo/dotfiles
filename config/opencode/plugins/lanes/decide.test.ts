@@ -305,6 +305,8 @@ describe("turnStarters", () => {
 });
 
 describe("lanes/server verify/decide injection", () => {
+  const kv = "CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT)";
+
   type World = {
     parentDir: string;
     goal?: { ok: true; value: Goal.State | null } | { ok: false; error: string };
@@ -436,6 +438,7 @@ describe("lanes/server verify/decide injection", () => {
     process.env.XDG_CACHE_HOME = path.join(tempDir, scenario);
     const db = new Database(process.env.OPENCODE_DB);
     db.run(`
+      ${kv};
       CREATE TABLE session_v2(id TEXT, time_suspended INTEGER, time_busy INTEGER);
       CREATE TABLE session_message(id TEXT, session_id TEXT, type TEXT, seq INTEGER, data TEXT);
       CREATE TABLE session_part(message_id TEXT, ordinal INTEGER, data TEXT);
@@ -571,7 +574,14 @@ describe("lanes/server verify/decide injection", () => {
       goalCalls: 0,
       captured: [],
     };
-    const host = await mount(world);
+    using db = new Database(path.join(tempDir, "server-plain.db"));
+    db.run(kv);
+    const previous = process.env.OPENCODE_DB;
+    process.env.OPENCODE_DB = db.filename;
+    const host = await mount(world).finally(() => {
+      if (previous === undefined) delete process.env.OPENCODE_DB;
+      else process.env.OPENCODE_DB = previous;
+    });
     try {
       await host.call({
         agent: "build/general",
