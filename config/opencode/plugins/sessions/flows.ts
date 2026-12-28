@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup } from "solid-js";
+import { createEffect, onCleanup, untrack } from "solid-js";
 import { createStore } from "solid-js/store";
 import { parse } from "../workflow/parse.ts";
 import { api, caps } from "../workflow/rpc.ts";
@@ -71,27 +71,51 @@ export function reviews(context: Context, roots: () => string[]) {
 }
 
 export function flows(context: Context, roots: () => string[]) {
-  const [known, setKnown] = createSignal<ReadonlyMap<string, Marker>>(new Map());
-  let done = false;
-  onCleanup(() => {
-    done = true;
-  });
-  const asked = new Set<string>();
-  const ask = async (sessionID: string) => {
-    const { flow } = await context.client.rpc(api).state({ sessionID });
-    if (!flow || done) return;
+  const rpc = context.client.rpc(api);
+  const [known, setKnown] = createStore<Partial<Record<string, Marker>>>({});
+  const issued = new Map<string, AbortController>();
+  const load = async (sessionID: string) => {
+    issued.get(sessionID)?.abort();
+    const request = new AbortController();
+    issued.set(sessionID, request);
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5000)]);
+    const result = await rpc.state({ sessionID }, { signal }).catch(() => undefined);
+    if (request.signal.aborted) return;
+    if (!result || signal.aborted) issued.delete(sessionID);
+    const flow = result?.flow;
+    if (!flow || signal.aborted) {
+      setKnown(sessionID, undefined);
+      return;
+    }
     const { steps } = parse(flow.source);
     const finished = steps.filter(({ n }) => settled(flow, n)).length;
-    if (finished === steps.length) return;
-    const marker = { done: finished, total: steps.length };
-    setKnown((map) => new Map(map).set(sessionID, marker));
+    setKnown(sessionID, finished === steps.length ? undefined : { done: finished, total: steps.length });
+  };
+  const missing = (ids: Iterable<string>) => {
+    for (const id of ids) if (!issued.has(id)) void load(id);
   };
   createEffect(() => {
-    for (const sessionID of roots()) {
-      if (asked.has(sessionID)) continue;
-      asked.add(sessionID);
-      void ask(sessionID).catch(() => undefined);
+    const current = new Set(roots());
+    for (const [id, request] of issued) {
+      if (current.has(id)) continue;
+      request.abort();
+      issued.delete(id);
+      setKnown(id, undefined);
     }
+    missing(current);
   });
-  return (sessionID: string) => known().get(sessionID);
+  const offs = [
+    rpc.events.on("changed", ({ data }) => {
+      if (untrack(roots).includes(data.root)) void load(data.root);
+    }),
+    context.data.on("server.connected", () => {
+      for (const id of untrack(roots)) void load(id);
+    }),
+    context.data.on("plugin.updated", () => missing(untrack(roots))),
+  ];
+  onCleanup(() => {
+    for (const request of issued.values()) request.abort();
+    offs.forEach((off) => off());
+  });
+  return (sessionID: string) => known[sessionID];
 }
