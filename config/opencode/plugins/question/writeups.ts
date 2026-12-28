@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Option, Schema } from "effect";
 import { Parser } from "htmlparser2";
 import { opened } from "../mail/store.ts";
-import { humanInput } from "../sessions/hold.ts";
+import { reply as userReply } from "../sessions/hold.ts";
 import { screen } from "../sessions/inventory.ts";
 import { content } from "../sessions/query.ts";
 import { data, entries, exists, library, pageKey, removed, type Card, type Entry, type Fail } from "./kept.ts";
@@ -26,7 +26,7 @@ const lineCap = 1 << 20;
 type Chat = { id: string; at: number; text: string };
 
 const typed = `SELECT id, time_created AS at, data ->> '$.text' AS text FROM session_message
-  WHERE session_id = ?1 AND time_created > ?2 AND time_created <= ?3 AND ${humanInput("data", "lab")} ORDER BY seq`;
+  WHERE session_id = ?1 AND time_created > ?2 AND time_created <= ?3 AND ${userReply("lab")} ORDER BY seq`;
 
 export const spoke = (file: string, { asker, at, reopened = at, settled }: Question) =>
   opened(file, (db) => db.query<Chat, [string, number, number]>(typed).all(asker, reopened, settled?.at ?? Date.now()));

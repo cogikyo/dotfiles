@@ -723,15 +723,14 @@ export default Plugin.define({
                 throw new Error("session_park: only open roots may propose a park");
               return asks.offer(session, { ...draft, wake: draft.wake }, open);
             }
-            const { park, receipt } = await parking.set(
-              session,
-              draft,
+            const admission =
               input.handoff !== undefined
                 ? { handoff: input.handoff }
-                : draft.wake.kind === "wait"
-                  ? "direct"
-                  : admitted(store, context, sessionID, draft.wake),
-            );
+                : admitted(store, context, sessionID, draft.wake);
+            const { park, receipt } =
+              admission === "hold"
+                ? await parking.set(session, { ...draft, resume: false }, "direct")
+                : await parking.set(session, draft, admission);
             if (park.wake.kind === "wait") return { output: { sessionID, park, receipt }, content: receipt };
             if (sessionID !== caller.id) void checkpoint(ctx, store, sessionID, park).catch(fail);
             return { output: { sessionID, park, receipt }, content: `Parked session ${sessionID}. ${receipt}` };

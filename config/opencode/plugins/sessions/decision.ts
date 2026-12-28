@@ -1,41 +1,71 @@
 import { Form } from "@opencode/schema/form";
 import { Option, Schema } from "effect";
 import { opened } from "../mail/store.ts";
-import { humanInput } from "./hold.ts";
+import { halted, humanInput } from "./hold.ts";
 import { fits, Park, validReason, when } from "./park.ts";
 import { ahead } from "./terms.ts";
+import type { build } from "./wake.ts";
+
+const settled = (input: string, cards: string) => `(
+  type = 'synthetic' AND ${input} ->> '$.metadata.source' = 'question'
+  AND ${input} ->> '$.metadata.by' = 'user' AND ${input} ->> '$.metadata.state' IN ('closed','answered')
+  AND ${input} ->> '$.metadata.id' IN (SELECT value FROM json_each(${cards})))`;
 
 const prompt = `
   WITH latest AS (
-    SELECT seq, id, type, data, time_created FROM session_message
-    WHERE session_id = ?1 AND (type IN ('user','idle','location-switched','compaction')
-      OR (type = 'synthetic' AND (json_type(data, '$.metadata.source') IS NOT NULL
-        OR json_type(data, '$.metadata.instruction.paths') IS NOT 'array')))
+    SELECT seq, id, type, data, time_created, json_type(data, '$.metadata.parkMenu') = 'true' AS menu,
+      json_type(data, '$.metadata.parkResume') = 'false' AS held
+    FROM session_message WHERE session_id = ?1 AND type IN ('user','idle','location-switched','compaction')
     ORDER BY seq DESC LIMIT 1
   )
-  SELECT data ->> '$.text' AS text, json_type(data, '$.metadata.parkMenu') = 'true' AS menu
+  SELECT id, seq, data ->> '$.text' AS text, menu, held, data -> '$.metadata.parkQuestions' AS cards,
+    EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1) AS waiting
   FROM latest WHERE ${humanInput("data", "lab")}
     AND (SELECT id FROM session_message WHERE session_id = ?1 AND type = 'assistant'
       AND seq > latest.seq ORDER BY seq DESC LIMIT 1) = ?2
-    AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1)
+    AND NOT EXISTS (SELECT 1 FROM session_message WHERE session_id = ?1 AND seq > latest.seq
+      AND type = 'synthetic' AND (json_type(data, '$.metadata.source') IS NOT NULL
+        OR json_type(data, '$.metadata.instruction.paths') IS NOT 'array')
+      AND (latest.menu AND latest.held AND ${settled("data", "latest.data -> '$.metadata.parkQuestions'")}) IS NOT TRUE)
     AND EXISTS (SELECT 1 FROM session_v2 WHERE id = ?1 AND time_busy > coalesce(time_idle, -1) AND latest.time_created >= time_busy
       AND (coalesce(json_extract(metadata, '$.origin'), '') NOT GLOB 'ses_*' OR EXISTS (
         SELECT 1 FROM session_message WHERE session_id = ?1 AND type = 'idle')))`;
+
+const pending = `SELECT 1 FROM session_inbox WHERE session_id = ?1 AND ${settled("payload", "?2")} IS NOT TRUE LIMIT 1`;
 
 export const picker = "Load the `park` skill and follow it. Park this session using these choices:\n";
 const pick = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ kind: Schema.String })));
 type Root = { id: string; title?: string };
 type Turn = { sessionID: string; messageID: string };
+type Instruction = {
+  id: string;
+  seq: number;
+  text: string | null;
+  menu: number | null;
+  held: number | null;
+  cards: string | null;
+  waiting: number;
+};
 
 function instruction(file: string, { sessionID, messageID }: Turn) {
   if (!messageID) return;
-  return opened(file, (db) =>
-    db.query<{ text: string | null; menu: number | null }, [string, string]>(prompt).get(sessionID, messageID),
-  );
+  return opened(file, (db) => {
+    return db.transaction(() => {
+      const row = db.query<Instruction, [string, string]>(prompt).get(sessionID, messageID);
+      if (row?.menu && row.held) {
+        if (halted(db, sessionID, row))
+          throw new Error("session_park: the session was stopped before this pick could apply");
+        if (row.waiting && db.query(pending).get(sessionID, row.cards)) return;
+      } else if (row?.waiting) return;
+      return row;
+    })();
+  });
 }
 
 export function requestedClear(file: string, turn: Turn, target: Root) {
-  const text = instruction(file, turn)?.text?.trim();
+  const row = instruction(file, turn);
+  if (row?.menu) return false;
+  const text = row?.text?.trim();
   if (!text) return false;
   const name = /^(?:(?:can|could|would) you )?(?:please )?unpark\b\s*(.*?)[.!?]?$/iu.exec(text)?.[1];
   if (name === undefined) return false;
@@ -49,16 +79,23 @@ const refusal =
 function picked(row: ReturnType<typeof instruction>, wake: Park["wake"]) {
   const text = row?.text;
   if (!row?.menu || !text?.startsWith(picker)) return false;
-  const choice = Option.getOrUndefined(pick(text.slice(picker.length)))?.kind;
+  const body = text.slice(picker.length);
+  const choice = Option.getOrUndefined(pick(row.held ? body.split("\n", 1)[0] : body))?.kind;
   const kind = wake.kind === "qa" ? `qa-${wake.on}` : wake.kind;
   return choice === kind || choice === "custom" || (choice === "check" && wake.kind === "dependency");
 }
 
-export function admitted(file: string, turn: Turn, target: string, wake: Park["wake"]) {
+export function admitted(file: string, turn: Turn, target: string, wake: Awaited<ReturnType<typeof build>>["wake"]) {
   if (turn.sessionID !== target) throw new Error(refusal);
+  const row = instruction(file, turn);
+  if (wake.kind === "wait") {
+    if (row?.menu && row.held)
+      throw new Error("session_park: a work wait cannot preserve this hold. Use resume:false.");
+    return "direct";
+  }
   const timed = wake.kind === "time" || wake.kind === "soak";
   if (timed && !ahead(wake.at)) throw new Error("session_park: set a park time 1 minute to 366 days ahead.");
-  if (picked(instruction(file, turn), wake)) return "direct";
+  if (picked(row, wake)) return row?.held ? "hold" : "direct";
   if (timed || wake.kind === "blocked") return { self: turn.messageID };
   throw new Error(refusal);
 }

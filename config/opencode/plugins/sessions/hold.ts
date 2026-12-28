@@ -24,9 +24,12 @@ export function humanUser(id: string, metadata?: Record<string, unknown>) {
   return !id.startsWith(automation) && !origins.some((key) => Object.hasOwn(metadata ?? {}, key));
 }
 
+export const reply = (client?: "lab") =>
+  `(${humanInput("data", client)} AND json_type(data, '$.metadata.parkMenu') IS NOT 'true')`;
+
 const released = `
   SELECT 1 FROM session_message WHERE session_id = ?1 AND seq > ?2 AND (
-    (${humanInput("data")})
+    ${reply()}
     OR (type = 'synthetic' AND CASE data ->> '$.metadata.source'
       WHEN 'question' THEN data ->> '$.metadata.state' = 'answered'
         AND coalesce(data ->> '$.metadata.by', 'user') = 'user'
@@ -101,9 +104,13 @@ export function halts(db: Database, { id, metadata }: Root) {
   return db.query(freed).get(id, stop.seq, JSON.stringify(stop.queued), stop.at) ? undefined : stop;
 }
 
-export function halted(db: Database, sessionID: string) {
+export function halted(db: Database, sessionID: string, pick?: { id: string; seq: number }) {
   const root = db.query<{ id: string; metadata: string | null }, [string]>(top).get(sessionID);
-  return root?.metadata ? halts(db, { id: root.id, metadata: JSON.parse(root.metadata) }) : undefined;
+  if (!root?.metadata) return;
+  const session = { id: root.id, metadata: JSON.parse(root.metadata) };
+  const stop = pick && stopped(session);
+  if (stop && (stop.seq >= pick.seq || stop.queued.includes(pick.id))) return stop;
+  return halts(db, session);
 }
 
 const below = `

@@ -9,13 +9,13 @@ import { checkpoint } from "../compact/park.ts";
 import { members } from "../done/state.ts";
 import { follows, protect, sequence } from "../mail/admission.ts";
 import { opened, place } from "../mail/store.ts";
-import { api as question } from "../question/rpc.ts";
+import { api as question, type Row } from "../question/rpc.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { parse } from "../workflow/parse.ts";
 import type { Flow } from "../workflow/state.ts";
 import { Ask, followup, form } from "./decision.ts";
 import { loaded, waiting, type opener } from "./handoff.ts";
-import { frozen, humanInput } from "./hold.ts";
+import { frozen, reply } from "./hold.ts";
 import { Asked, parked, Park } from "./park.ts";
 import { blocker, type Handoff, StoppedBlocker } from "./proof.ts";
 import { eligible, leads } from "./roles.ts";
@@ -91,10 +91,10 @@ function lookup(ctx: Plugin.Context, sessionID: string, formID: string) {
 
 const holding = (data: string) => `CASE ${data} ->> '$.metadata.source'
       WHEN 'park' THEN ${data} ->> '$.metadata.state' IN ('declined','dismissed','continued')
-        OR (?2 IS NOT NULL AND ${data} ->> '$.metadata.state' IN ('change','recheck'))
+        OR (?2 IN ('self','handoff') AND ${data} ->> '$.metadata.state' IN ('change','recheck'))
       WHEN 'workflow' THEN ${data} ->> '$.metadata.state' IN ('dismissed','delayed')
       WHEN 'question' THEN ${data} ->> '$.metadata.state' IN ('declined','dismissed')
-        OR (${data} ->> '$.metadata.state' = 'closed' AND ${data} ->> '$.metadata.by' = 'user')
+        OR (?2 != 'menu' AND ${data} ->> '$.metadata.state' = 'closed' AND ${data} ->> '$.metadata.by' = 'user')
         OR (${data} ->> '$.metadata.state' = 'answered' AND EXISTS (
           SELECT 1 FROM json_tree(${data}, '$.metadata.answers')
           WHERE type = 'text' AND lower(trim(value)) IN ('keep open','keep open (recommended)')))
@@ -105,7 +105,7 @@ const holding = (data: string) => `CASE ${data} ->> '$.metadata.source'
 const hold = `
   SELECT seq, time_created AS at, type
   FROM session_message WHERE session_id = ?1 AND (
-    (${humanInput("data", "lab")})
+    ${reply("lab")}
     OR (type = 'synthetic' AND ${holding("data")}))
   ORDER BY seq DESC LIMIT 1`;
 
@@ -183,7 +183,7 @@ async function quiet(ctx: Plugin.Context, file: string, session: Session, { offe
 }
 
 export type Obstacle = "closed" | "decision" | "hold" | "work" | "busy";
-type Held = { blocker?: Obstacle; flow?: Flow };
+type Held = { blocker?: Obstacle; flow?: Flow; questions?: readonly Row[] };
 
 export async function obstacle(ctx: Plugin.Context, file: string, session: Session): Promise<Held> {
   if (!valid(session)) return { blocker: "closed" };
@@ -191,22 +191,25 @@ export async function obstacle(ctx: Plugin.Context, file: string, session: Sessi
   if (tree.some(({ id }) => host[publishOffers]?.has(id) || host[workflowOffers]?.has(id)))
     return { blocker: "decision" };
   if (await asking(ctx, file, session, { tree })) return { blocker: "decision" };
-  if (opened(file, (db) => db.query(undelivered).get(session.id, null))) return { blocker: "hold" };
-  const { blocker: veto, flow } = await held(ctx, file, session);
-  return { blocker: veto ?? (tree.some(({ active }) => active) ? "busy" : undefined), flow };
+  if (opened(file, (db) => db.query(undelivered).get(session.id, "menu"))) return { blocker: "hold" };
+  const result = await held(ctx, file, session, "menu");
+  if (!result.blocker && tree.some(({ active }) => active)) return { ...result, blocker: "busy" };
+  return result;
 }
 
 async function held(
   ctx: Plugin.Context,
   file: string,
   session: Session,
-  { accepted, self }: Review = {},
+  source: "menu" | "review" | "self" | Handoff,
 ): Promise<Held> {
+  const handoff = typeof source === "object";
+  const accepted = handoff ? source : undefined;
   const sessionID = session.id;
   const last = opened(file, (db) =>
     db
-      .query<{ type: string; seq: number; at: number }, [string, number | null]>(hold)
-      .get(sessionID, accepted?.seq ?? (self ? 0 : null)),
+      .query<{ type: string; seq: number; at: number }, [string, string]>(hold)
+      .get(sessionID, handoff ? "handoff" : source),
   );
   if (last && (last.type !== "user" || (accepted && (accepted.sent <= last.at || accepted.seq <= last.seq))))
     return { blocker: "hold" };
@@ -222,17 +225,22 @@ async function held(
     await Promise.race([site.activated, Bun.sleep(5000)]);
     return checks();
   });
-  if (omitted || questions.some(({ state }) => state === "open")) return { blocker: "decision", flow };
+  if (omitted) return { blocker: "decision", flow };
+  const pending = questions.filter(
+    ({ state, settled }) => state === "open" || (state === "closed" && settled?.by === "user"),
+  );
+  if (pending.length && (source !== "menu" || pending.some(({ terminal }) => terminal)))
+    return { blocker: "decision", flow };
   if (
     questions.some(
-      ({ state, settled }) =>
+      ({ settled }) =>
         settled?.by === "user" &&
         ((accepted && settled.at >= accepted.sent) ||
-          state === "closed" ||
           settled.choices?.some((choice) => /^keep open(?: \(recommended\))?$/iu.test(choice.trim()))),
     )
   )
     return { blocker: "hold", flow };
+  if (pending.length) return { questions: pending, flow };
   if (goal && goal.status !== "complete") return { blocker: "work", flow };
   if (flow) {
     const { steps, errors } = parse(flow.source);
@@ -252,7 +260,8 @@ export async function available(ctx: Plugin.Context, file: string, session: Sess
   if ((accepted || self) && deciding(session)) return false;
   if (resume && frozen(file, session)) return false;
   const sessionID = session.id;
-  if (!(await quiet(ctx, file, session, review)) || (await held(ctx, file, session, review)).blocker) return false;
+  if (!(await quiet(ctx, file, session, review))) return false;
+  if ((await held(ctx, file, session, accepted ?? (self ? "self" : "review"))).blocker) return false;
   if (accepted && opened(file, (db) => db.query(superseded).get(sessionID, accepted.seq, accepted.sent))) return false;
   const fresh = members(file, sessionID, offering);
   return (

@@ -6,9 +6,11 @@ import { readTail, type Entry } from "../compact/history.ts";
 import { notes } from "../compact/live.ts";
 import { open as outstanding } from "../mail/mail.ts";
 import { ledger, opened, place } from "../mail/store.ts";
+import type { Row } from "../question/rpc.ts";
 import { obstacle, type proposals } from "./ask.ts";
 import { picker } from "./decision.ts";
 import { opener } from "./handoff.ts";
+import { frozen, halts } from "./hold.ts";
 import { inventory } from "./inventory.ts";
 import type { Park } from "./park.ts";
 import { active, eligible, leads, maintainer, stayOpen } from "./roles.ts";
@@ -20,7 +22,9 @@ import { admit, serial } from "./writes.ts";
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
 type Context = RpcCallContext<(typeof api)["methods"]["park"]>;
 type Refusal = { refuse: "stale" | "child_session" | "refusals"; why: string };
-type Plan = { route: "queued" } | { route: "parked" | "proposed"; park: Park & Pick<Terms, "wake"> };
+type Plan =
+  | { route: "queued"; questions?: Pick<Row, "id" | "state" | "reopened">[] }
+  | { route: "parked" | "proposed"; park: Park & Pick<Terms, "wake"> };
 
 const budget = 20_000;
 const skew = 5 * 60_000;
@@ -30,6 +34,8 @@ export const missing = Schema.is(
   Schema.Struct({ _tag: Schema.Literals(["Session.NotFoundError", "SessionNotFoundError"]) }),
 );
 const main = { route: "queued" } as const;
+const hold =
+  "\nPark only, with `resume: false`. Leave open cards open and dismissed cards closed. Do not answer, hide or re-ask them. This grants no approval. Do not resume work.";
 
 const newer = `
   SELECT 1 FROM session_message WHERE session_id = ?1 AND type IN ('user', 'synthetic') AND time_created > ?2
@@ -119,9 +125,11 @@ async function assess(ctx: Plugin.Context, store: string, session: Session, inpu
   if (leads(session)) return { refuse: "stale", why: `is an Owner or PM. ${stayOpen}` };
   const issue = stale(ctx, store, session, input.at);
   if (issue) return { refuse: "stale", why: issue };
-  const { blocker, flow } = await obstacle(ctx, store, session);
+  const { blocker, flow, questions } = await obstacle(ctx, store, session);
   if (blocker === "closed" || blocker === "decision" || blocker === "hold")
     return { refuse: "stale", why: "has an open decision or hold that a prompt would cancel or supersede" };
+  if (questions)
+    return { route: "queued", questions: questions.map(({ id, state, reopened }) => ({ id, state, reopened })) };
   const found = terms(input.kind, input.detail, input.at);
   if (!found || blocker || flow || owes(store, session)) return main;
   const next = await carry(store, session, input.at);
@@ -185,18 +193,18 @@ export function requests(ctx: Plugin.Context, store: string, asks: ReturnType<ty
       if ("refuse" in verdict) return refuse(verdict.refuse, verdict.why);
       due();
       if (opened(store, (db) => db.query(newer).get(sessionID, input.at))) return refuse("stale", "has newer input");
-      if (verdict.route === "parked") {
-        await asks.direct(session, verdict.park);
-        return { route: "parked" } satisfies Routed;
+      if (verdict.route !== "queued") {
+        if (verdict.route === "parked") await asks.direct(session, verdict.park);
+        else await asks.offer(session, verdict.park, open, true);
+        return { route: verdict.route } satisfies Routed;
       }
-      if (verdict.route === "proposed") {
-        await asks.offer(session, verdict.park, open, true);
-        return { route: "proposed" } satisfies Routed;
-      }
-      const text = picker + JSON.stringify({ kind: input.kind, detail: input.detail, note: input.note });
-      await admit(id, () =>
-        ctx.session.prompt({ sessionID, id, text, delivery: "queue", metadata: { parkMenu: true } }),
-      );
+      if (opened(store, (db) => halts(db, session))) return refuse("stale", "is stopped");
+      const cards = verdict.questions?.map((card) => card.id);
+      const held = cards !== undefined || frozen(store, session);
+      const choice = JSON.stringify({ kind: input.kind, detail: input.detail, note: input.note });
+      const text = picker + choice + (held ? hold : "");
+      const metadata = { parkMenu: true, ...(held && { parkResume: false }), ...(cards && { parkQuestions: cards }) };
+      await admit(id, () => ctx.session.prompt({ sessionID, id, text, delivery: "queue", metadata }));
       return { route: "queued", messageID: id } satisfies Routed;
     });
   };

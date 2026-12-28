@@ -2562,6 +2562,15 @@ The session writer must reach the same decision twice:
 Exact timing means one duration or an existing local `YYYY-MM-DD HH:MM`.
 Word amounts need a space before the unit. Clock times alone, weekdays, combined durations and impossible dates queue.
 
+With an open or dismissed question card other than Run, the menu queues the pick with `metadata.parkResume: false`.
+Queued picks during a session hold carry the same restriction.
+The server saves these parks with `resume: false` even if the agent requests `true` or the wake type defaults to it.
+
+Open cards stay answerable and dismissed cards stay closed.
+If Cullyn answers or dismisses a card that was open when he picked Park, both decisions stand.
+The pick does not count as a chat reply, grant approval, release a session hold or reset a dismissal for an automatic park.
+Self-parks, proposals and handoffs still respect both open questions and dismissals.
+
 Maintainers need their own context before parking.
 Other sessions need it for an open lane, a root blocked on them, open mail, a stored workflow, an unfinished goal, running work, an undelivered unpark return or carried wait lapses, or carry-forward the checkpoint cannot vouch for.
 That carry-forward check needs the last assistant message to be a reply with text that finished with `stop`.
@@ -2576,7 +2585,8 @@ Standing files over 16,000 characters prompt a regroup recommendation only.
 The menu refuses children and hidden sessions, including forks of hidden sessions. Other blockers count as stale:
 
 - An Owner or PM, or a missing, closed, archived, parked, reverting or moved session.
-- A pending Park review, a pending Publish or workflow offer, or an open question.
+- A stopped session if the pick would queue a prompt.
+- A pending Park review, Publish or workflow offer, an open or dismissed Run card or an incomplete question list.
 - An open form or permission anywhere in the root's unclosed tree.
 - A hold that the prompt would supersede, such as a dismissed park, a delayed workflow or a question kept open.
   - Holds still waiting in the inbox count, since `resume: false` notices stay there until a turn delivers them.
