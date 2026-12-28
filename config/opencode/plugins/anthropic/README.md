@@ -65,6 +65,7 @@ Automatic root placement and root failover choose only Cogikyo or Cullyn, though
   A root following a named Claude default saves the replacement instead and returns when the named account reopens.
 - **Children** keep a replacement to preserve the prompt cache, even after the original cap lifts.
   HTTP failover can change accounts regardless of `fallback` without changing the child's selected provider.
+  If the user picked a specific account on the workflow card, the child stops at that account's cap and needs the user's direction to switch.
 
 Both children and Trend roots drop capped or unavailable replacements.
 The hook never saves a switch for titles, compactions, pinned sessions or mid-request model changes.

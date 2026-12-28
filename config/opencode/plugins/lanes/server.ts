@@ -9,6 +9,7 @@ import { Cause, DateTime, Effect, Option, Schema, Stream } from "effect";
 import { reserve } from "../mail/admission.ts";
 import { held, located, opened } from "../mail/store.ts";
 import { barred } from "../sessions/hold.ts";
+import { claude } from "../sessions/roles.ts";
 import { checkRouting } from "../usage/guidance.ts";
 import type { Child } from "../workflow/progress.ts";
 import { parse } from "../workflow/parse.ts";
@@ -900,6 +901,7 @@ export default Plugin.define({
                 }
                 if (!running) yield* tag(context.sessionID, update.sessionID, lane, fallback);
                 if (anchor) yield* ctx.storage.set(`anchor/${update.sessionID}`, format(anchor));
+                let pin: { sessionID: string; providerID: string } | undefined;
                 if (target) {
                   const child = yield* get(update.sessionID);
                   if (
@@ -915,6 +917,11 @@ export default Plugin.define({
                     return yield* Effect.die(
                       new Error("The approved workflow seat could not be verified before launch."),
                     );
+                  if (card?.pinned && card.token === model && claude.has(child.model.providerID)) {
+                    pin = { sessionID: child.id, providerID: child.model.providerID };
+                    if (running && !isDeepStrictEqual(child.metadata?.workflowAccount, pin))
+                      return yield* Effect.die(new Error("Cannot pin an account on a running lane."));
+                  }
                   const { flow } = yield* ctx
                     .rpc(workflow)
                     .link({ sessionID: child.id, ...target })
@@ -923,9 +930,20 @@ export default Plugin.define({
                     !flow ||
                     flow.approval !== target.approval ||
                     flow.rev !== target.rev ||
-                    flow.links[child.id] !== target.step
+                    flow.links[child.id] !== target.step ||
+                    (pin && !flow.pins?.includes(target.step))
                   )
                     return yield* Effect.die(new Error("The workflow changed before launch. Check workflow status."));
+                }
+                if (!running && (pin || existing?.metadata?.workflowAccount)) {
+                  const child = yield* get(update.sessionID);
+                  if (!child || (pin && (!child.model || format(modelOf(child)!) !== model)))
+                    return yield* Effect.die(new Error("Cannot verify the workflow account."));
+                  const { workflowAccount, ...metadata } = child.metadata ?? {};
+                  if (!isDeepStrictEqual(workflowAccount, pin))
+                    yield* ctx.session
+                      .update({ sessionID: child.id, metadata: { ...metadata, ...(pin && { workflowAccount: pin }) } })
+                      .pipe(Effect.orDie);
                 }
               }
               yield* context.progress(update);

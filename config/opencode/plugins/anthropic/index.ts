@@ -5,7 +5,7 @@ import type { Agent } from "@opencode/schema/agent";
 import type { Model } from "@opencode/schema/model";
 import type { Session } from "@opencode/schema/session";
 import { TokenUsage } from "@opencode/schema/token-usage";
-import { Effect, Fiber } from "effect";
+import { Effect, Fiber, Schema } from "effect";
 import { api as collab } from "../collab/rpc.ts";
 import { assign, configured, followsPin, identify, managed } from "../sessions/choices.ts";
 import { missing } from "../sessions/model.ts";
@@ -59,6 +59,16 @@ type Pending = Signed | { failure: Response };
 
 type Turn = { sessionID: Session.ID; model: Model.Ref; kind: string };
 type Info = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
+const workflowAccount = Schema.is(Schema.Struct({ sessionID: Schema.String, providerID: Schema.String }));
+const PINS = Symbol.for("opencode.anthropic.workflowAccounts");
+const host = globalThis as typeof globalThis & { [PINS]?: WeakMap<Request, string> };
+const pins = (host[PINS] ??= new WeakMap<Request, string>());
+
+async function pinned(ctx: Plugin.Context, sessionID: Session.ID) {
+  const child = await ctx.session.get({ sessionID });
+  const pin = child.metadata?.workflowAccount;
+  if (child.parentID && workflowAccount(pin) && pin.sessionID === sessionID) return pin.providerID;
+}
 
 function newRoot(session: Info) {
   if (session.parentID || session.fork || session.metadata?.pinned === true) return false;
@@ -70,6 +80,28 @@ function apiError(status: number, type: string, message: string, headers: Record
     status,
     headers: { "content-type": "application/json", ...headers },
   });
+}
+
+const stopped = (id: string) =>
+  apiError(
+    429,
+    "rate_limit_error",
+    `${id} is capped. The user pinned this step to that account. Ask them before switching.`,
+    { "x-should-retry": "false" },
+  );
+
+async function atCap(id: string, model: string) {
+  if (cappedUntil(id) !== undefined) return true;
+  return (await survey(model)).some((account) => account.id === id && account.capped.length > 0);
+}
+
+async function pinnedResponse(response: Response, id: string, model: string | undefined) {
+  if (model === undefined) return response;
+  const until = await capped(response, id, model);
+  if (until === undefined) return response;
+  cap(id, until);
+  await response.body?.cancel();
+  return stopped(id);
 }
 
 async function detectVersion() {
@@ -267,7 +299,7 @@ export default Plugin.define({
       return { account: next, found };
     };
 
-    const acquire = async (own: Account, turn: Turn, model: string) => {
+    const acquire = async (own: Account, turn: Turn, model: string, fixed: boolean) => {
       if (await moves(own, turn.sessionID)) {
         const closed = cappedUntil(own.id) !== undefined;
         const moved = closed ? await shift(own, turn, model) : undefined;
@@ -276,7 +308,7 @@ export default Plugin.define({
         if (found !== "transient" || closed) return { account: own, found };
         return (await shift(own, turn, model)) ?? { account: own, found };
       }
-      const account = await route(own, turn.sessionID, model);
+      const account = fixed ? own : await route(own, turn.sessionID, model);
       const found = await account.credentials.get();
       if (typeof found !== "string" || account === own) return { account, found };
       log(Effect.logWarning("anthropic: failover account unavailable", { providerID: account.id, failure: found }));
@@ -377,11 +409,25 @@ export default Plugin.define({
           const url = new URL(request.url);
           if (url.pathname === "/v1/messages" && !url.searchParams.has("beta")) url.searchParams.set("beta", "true");
           const text = request.body ? await request.clone().text() : undefined;
-          const cache = lifetimeFor(await root(event.sessionID), event.agent);
+          const top = await root(event.sessionID);
+          const pin = top ? undefined : await pinned(ctx, event.sessionID);
+          if (pin && pin !== own.id) {
+            event.response = apiError(
+              400,
+              "invalid_request_error",
+              `The user pinned this step to ${pin}. Ask them before switching.`,
+            );
+            return;
+          }
+          const cache = lifetimeFor(top, event.agent);
           const draft = text ? parse(text, cache) : undefined;
           const model = draft?.model ?? "unknown";
+          if (pin && (await atCap(own.id, model))) {
+            event.response = stopped(own.id);
+            return;
+          }
           const [{ account, found }, build] = await Promise.all([
-            acquire(own, event, model),
+            acquire(own, event, model, !!pin),
             composer(event, draft, cache),
           ]);
           if (typeof found === "string") {
@@ -406,6 +452,7 @@ export default Plugin.define({
             signal: request.signal,
           });
           pending.set(event.request, state);
+          if (pin) pins.set(event.request, model);
           state.started = Date.now();
         },
         { providerID: own.id },
@@ -415,7 +462,11 @@ export default Plugin.define({
         "http.response",
         async (event) => {
           const state = pending.get(event.request);
-          if (!state) return;
+          const pinnedModel = pins.get(event.request);
+          if (!state) {
+            event.response = await pinnedResponse(event.response, own.id, pinnedModel);
+            return;
+          }
           if ("failure" in state) {
             await event.response.body?.cancel();
             event.response = state.failure;
@@ -534,6 +585,7 @@ export default Plugin.define({
             return;
           }
 
+          if (pinnedModel !== undefined) return finish(await pinnedResponse(settled, own.id, pinnedModel));
           let response = settled;
           const until = await capped(response, state.account.id, state.model);
           if (until !== undefined) {
