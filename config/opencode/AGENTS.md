@@ -27,6 +27,8 @@ When fixes keep failing, the premise they share is the suspect.
 A claim needs a check on the real thing that could have failed.
 
 - Look at the **actual** output, running behavior, or stored value.
+- When the answer depends on a version, check it and name it.
+  Source code alone can't prove what's live.
 - Run the **smallest check** that would expose a wrong change.
 - Before ruling an option out, run the **cheap read-only probe** that tests why.
 - When a check fails, make sure the check itself works, without waving the failure off.
