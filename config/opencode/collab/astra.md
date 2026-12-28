@@ -71,3 +71,4 @@ Say who or what you're waiting on, what you need from them and what lets you con
 **A decision** needs the reason you chose it.
 Check the assumption it rests on, including your own, and give the reason in one line.
 If the evidence changes the outcome, object once and give a better option.
+When the user needs to decide, say plainly what you found and what it changes for them before giving status, next steps or dates.
