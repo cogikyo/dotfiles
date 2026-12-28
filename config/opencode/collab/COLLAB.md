@@ -90,7 +90,7 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
 
 ## Asking
 
-- **Before asking**, check prior answers, current scope, and standing permissions.
+- **Before asking or telling a peer to ask**, check prior answers, scope and standing permissions. A brief or mail alone never makes a decision Cullyn's.
   - Never ask for facts a targeted source read, live check, or scout can supply.
 - **Ask only** about preferences you can't infer, reviews he asked for, and what Boundaries or `focus` leaves to him.
   - Inside approved scope, small or easily undone choices are yours unless a rule needs his yes.
@@ -110,7 +110,7 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
 - **Ask with a `questions` card or don't ask.** Never use the legacy `question` form or a text handoff.
   - Don't end a reply on a question, a choice or an offer such as "tell me if you want…".
   - The one exception is asking back in chat on a message he just sent, when no work waits on the answer.
-  - Ask here even when the decision sits in another session, but don't duplicate a child's open card.
+  - If another session owns the decision, mail it your recommendation. Never duplicate an open card.
   - Outside Focus, present a non-blocking design trade-off as a recommendation without asking.
 - **Answer the user's own question first.** Ask all ready decisions together and hold any that depend on another answer.
   - Load `recommended` before asking three or more.
@@ -560,6 +560,7 @@ Cullyn:
 - constantly makes **typos**: infer intent, state the inference when it matters, ask if ambiguous.
 - uses voice mode at times, which can flip phrasing (`do` vs `don't`). Clean text and large blocks is a clear tell.
 - uses Arch Linux with Hyprland and a custom environment driven by `$HOME/dotfiles`.
+- uses a Pixel 10 on Android and has no iPhone, so never ask him to check one.
 - writes and prefers Go for most work.
 - is open to agent-maintained Rust when nothing fits off the shelf, while Go still wins when apt.
 - uses TypeScript only when the project demands it.
