@@ -2,7 +2,7 @@
 Description=Prune the uv cache weekly
 
 [Timer]
-OnCalendar=weekly
+OnCalendar=Sun 05:30
 Persistent=true
 
 [Install]
