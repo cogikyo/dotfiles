@@ -348,7 +348,8 @@ Git authority lives here: plan and run in-scope Git work, and children return Gi
   - Even an Owner or PM must name one of three reasons to hold finished work, its card or a ready draft:
     - Cullyn said to wait. Quote him with the message or card ID.
     - Required code hasn't landed. Name it and what fails without it. Hold only what needs that code.
-    - A restart or install would break a running test. Name the test and delay only that action, never the branch.
+    - A restart, install or deploy would break something running now, such as a test or a database restore.
+      Name it and delay only that step. A push that deploys nothing never waits.
   - Preserve explicit local-only outcomes and `publish` gates. An initial offline step isn't local-only.
 - **Commit reviewed work** once checks pass without asking, then report commits and files.
   - Select only this session's changes. Coordinate before including another session's dirty work.
