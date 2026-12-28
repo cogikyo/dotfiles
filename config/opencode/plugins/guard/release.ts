@@ -89,22 +89,14 @@ export function preflight(local: Candidate) {
       return "This is not a fast-forward from the stated base.";
     const odd = await uneven(signal, local);
     if (odd) return `${odd} Offer a straight line of commits that each change something.`;
-    const files = await git(
-      signal,
-      "diff",
-      "--no-ext-diff",
-      "--no-textconv",
-      "--no-renames",
-      "--name-only",
-      "-z",
-      base,
-      tip,
-      "--",
-      "config/opencode/plugins/",
-    );
-    if (!files.split("\0").some((file) => /(?<!\.test)\.(?:tsx?|js|sh)$/u.test(file)))
-      return "This revision does not change local OpenCode plugin code. Use the ordinary destination instead.";
-  }).pipe(Effect.orElseSucceed(() => "Cannot verify this local plugin fast-forward."));
+    const paths = ["--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z"];
+    const plugins = await git(signal, "diff", ...paths, base, tip, "--", "config/opencode/plugins/");
+    if (plugins.split("\0").some((file) => /(?<!\.test)\.(?:tsx?|js|sh)$/u.test(file))) return;
+    const log = ["--format=", "--no-notes", "--no-show-signature", "--ignore-submodules=none"];
+    const changes = await git(signal, "log", ...log, ...paths, `${base}..${tip}`);
+    if (!changes || changes.split("\0").some((file) => file && !/\.(?:md|markdown)$/iu.test(file)))
+      return "Local landings need OpenCode plugin code or Markdown-only commits. Use the ordinary destination instead.";
+  }).pipe(Effect.orElseSucceed(() => "Cannot verify this local dotfiles fast-forward."));
 }
 
 export const tracked = Effect.fn("guard.tracked")(function* (sessionID: string, merges: Landing[]) {

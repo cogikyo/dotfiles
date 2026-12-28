@@ -10,7 +10,7 @@ const refused = [
 ];
 
 export const landing =
-  "Publish lands a local plugin release itself once Cullyn approves it. Never run that merge yourself, with `run_command` or `mcp_opencode_shell`.";
+  "Publish runs the merge once Cullyn approves a local landing. Never run that merge yourself, with `run_command` or `mcp_opencode_shell`.";
 
 // agy runs these as its own commands anywhere in a prompt, even in a code block, unless they're in backticks.
 const commands = /(?<!\S)\/(boost|browser|goal|grill-me|learn|plan|schedule|teamwork)(?!\S)/g;

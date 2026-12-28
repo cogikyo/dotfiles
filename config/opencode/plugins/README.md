@@ -793,6 +793,10 @@ Notes for approved sets carry the states in `metadata.items`.
 
 ### Local landings
 
+When a change in `~/dotfiles` needs approval to land, the local deploy target is `~/dotfiles master (OpenCode plugins)`.
+It accepts changes to OpenCode plugin code and branches where every commit touches only `.md` or `.markdown` files.
+If you're pushing too, put the push after the landing in the same set.
+
 Landing cards from any number of sessions can be open at once, and he can answer them in any order.
 His yes covers the commits on the card: their order, messages, authors, and the lines they add and remove.
 It doesn't cover which master commit they sit on or the text around those lines, so a card stays open when master moves.
@@ -1020,11 +1024,11 @@ A push is always **Ship**, and a deploy uses one of these:
 
 - **Ship** is several changes going out together, even when they also reach production.
 - **Rocket** is one change reaching production.
-- **Package** is anything else, such as a preview, a tool, a library or a local plugin landing.
+- **Package** is anything else, such as a preview, a tool, a library or a local landing.
 
 The rest of the shape follows these rules:
 
-- A local plugin landing puts its `master <OID>` and `<topic> <OID>` lines directly before the type.
+- A local landing puts its `master <OID>` and `<topic> <OID>` lines directly before the type.
 - The **context** under the name is one line of at most 144 characters.
   - Names and context count Unicode code points, and context counts any outer spaces.
 - **Steps** needs at least one bullet, and an indented line continues the bullet above it.
@@ -1599,7 +1603,7 @@ Both native checks refuse `run_command` when guard recognizes a `git merge --ff-
 For unmarked merges, `--check` returns guard's merge targets to `agy/gate.ts` in the host process.
 The gate and OpenCode's `shell` check for the session's pending release revision, including refs that resolve to it in the merge directory.
 The gate refuses a match before asking for shell permission.
-Publish lands an approved local plugin release itself, so no Collab runs that merge.
+Publish runs the merge for an approved local landing, so no Collab runs it.
 
 Calls refused at approval (such as permission-rule denials or approval-time changes the hook cannot see) are answered `reject_once`, and after `agy` ends its turn, `agy/turn.ts` sends the refusal reasons back as a follow-up prompt.
 At most two follow-ups run per turn, and their output adds to the turn's total; after that, the turn ends with the last reasons shown.
