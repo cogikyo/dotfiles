@@ -8,7 +8,7 @@ description: Use only when Cullyn says he's lost or confused, asks for a write-u
 > [!INFO] The page restates the thinking behind the work, so he can check that you both mean the same thing.
 >
 > - He should finish it able to say what he's after, how the ideas fit together, and where you might have him wrong.
-> - New work waits until he has read it, because he can't steer what he doesn't follow.
+> - Only pause new work if he's lost or the page asks him to choose a direction.
 
 A log of what the session did explains nothing, however well it's drawn.
 Write about his ideas, and mention an event only when it changed one of them.
@@ -18,7 +18,8 @@ Write about his ideas, and mention an event only when it changed one of them.
 - Make the page only when he says he's lost or confused, asks for a write-up or deep dive, taps Explain or uses `/explain`.
   - Answer questions about status, next steps or one detail in chat.
   - Take corrections and complaints about a page as feedback, not requests for another page.
-- Start no new work until he answers the read card or starts the plan below. Running lanes can finish.
+- If he's lost or the page asks him to choose a direction, wait for his `read` reply. Running lanes can finish.
+- Otherwise, carry on with approved work while he reads.
 - Answer side questions in chat, such as why a step failed or what a card is for. They don't belong on the page.
 - Using Explain on a card leaves the question undecided.
   - Before briefing the writer, check the facts each option depends on.
@@ -78,28 +79,26 @@ The lane renders both sizes, looks at them, fixes what's off and returns the fil
 1. Read the page yourself, at phone and desktop size, and check every claim against what you know.
    - Send wrong facts and unclear parts back to the lane.
 2. Run `cogictl preview` with the file's absolute path and take the page link it prints.
-   - Do this and the card from the top-level session, because Lab won't open a page a subagent sent.
-3. If he only needs to decide whether to start a workflow, put your recommendation in the plan.
-   - From top-level Collab, call `questions({ keep: { link, page, words } })` alone.
-   - Use the same files and `work` rule as for `read` below. If the save fails, report it and stop.
-   - On success, propose the plan with `workflow` alone, without a `read` card or a second link.
-   - The plan waits for him to start it. It can't replace a separate approval.
-4. Otherwise, ask one `questions` card with `read: { link, page, words }`.
-   - `link` is the one you just got, and `page` and `words` are the absolute paths of the HTML you sent and its Markdown.
-   - If the page changes after that, send it again and use the new link.
-   - Add `work: true` inside `read` for a page about LeadPier or Trend from a session outside `~/LeadPier` and `~/trend`.
+   - Preview and send from top-level Collab. Lab won't open a page a subagent sent.
+   - Use that `link` and absolute paths for the HTML (`page`) and Markdown (`words`). Preview changes again for a new link.
+   - Add `work: true` inside `keep` or `read` for LeadPier or Trend outside `~/LeadPier` and `~/trend`.
+3. Unless **Stop** calls for a pause, share with `questions({ keep: { link, page, words } })` alone.
+   - Don't repeat the link. Report a failed save. Carry on with approved work.
+   - If he only needs to start a workflow, put your recommendation in the plan and propose it separately after saving.
+     The plan can't replace a separate approval.
+4. Only for a pause, ask one `questions` card with `read: { link, page, words }`.
    - Write `header` as `Subject · point` (40 characters max). State the thesis or choice in a few words.
    - Start `text` with one short, self-contained question on its own line.
      Keep the scope, consequences and material risks visible in short lines below it.
    - Put background in `context` or on the page. Leave out reading time.
    - If there's a clear next step, offer only that step in `options`. Otherwise omit `options`.
      Name what the choice would do. Distinguish drafting a plan from running it.
-5. End the turn with one line saying the page is ready. Don't repeat the page in chat.
+   - End the turn with one line saying the page is ready. Don't repeat the page in chat.
 
 The read card saves the page, its words and his answer for good, so don't copy them anywhere yourself.
 
 **If he used Explain on a card**, ask the same question in `text` only if he still has that decision to make.
-Otherwise, send the page for reading only. A different decision needs its own approval.
+Otherwise, follow **Stop** to choose `read` or `keep`. A different decision needs its own approval.
 
 - For the same decision, set `reraises` to the original card's ID and keep its `approval` setting.
 - Compare only the choices that still apply and offer just the one you recommend.
