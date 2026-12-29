@@ -9,7 +9,7 @@ import { halted, halts, holds } from "../sessions/hold.ts";
 import { activity, content } from "../sessions/query.ts";
 import { tag } from "../sessions/tags.ts";
 import { prepare, privateDir, vault } from "./archive.ts";
-import { branchLog, check, digest, exists, type identity, type Target } from "./git.ts";
+import { branchLog, check, digest, exists, hash, type identity, type Target } from "./git.ts";
 import type { Legacy } from "./legacy.ts";
 import { edited, type Snapshot } from "./snapshot.ts";
 import type { Input, Job } from "./tool.ts";
@@ -99,6 +99,12 @@ export function copies(file: string) {
 }
 
 export function matches(items: Copy[], input: Input, owner: string) {
+  if (input.action === "leave") {
+    check(input.checkout && path.isAbsolute(input.checkout), "Pass the absolute checkout path.");
+    const found = items.filter((item) => live(item) && item.target.checkout === input.checkout);
+    check(found.length === 1 && !found[0].pilot, "Need one recorded checkout.");
+    return found[0];
+  }
   const item = items.find(({ id }) => id === input.id);
   check(item && !item.pilot, "No creation record. Leave this copy for review.");
   check(
@@ -146,7 +152,18 @@ export async function locked<T>(file: string, repo: string, run: (items: Copy[],
 
 const plugin = (name: string) => `plugin:${Buffer.from(name, "utf16le").swap16().toString("hex")}:`;
 const tasks = `${plugin("done")}task/`;
+export type Left = { dir: string; at: number };
+export const signoff = (root: string, dir: string) => `left/${root}/${hash(dir)}`;
 const is = activity("s");
+type Use = {
+  root: string;
+  dir: string;
+  at: number | null;
+  updated: number;
+  session: string | null;
+  call: string | null;
+  status: string | null;
+};
 type Session = {
   id: string;
   root: string;
@@ -185,22 +202,29 @@ export function roster(file: string) {
       if (holds(db, root) || halts(db, root)) row.held = 1;
     }
     const used = db
-      .query<
-        { root: string; dir: string; at: number | null; session: string | null; status: string | null },
-        [string, string]
-      >(`
+      .query<Use, [string, string]>(`
       SELECT substr(key,length(?1)+1,instr(substr(key,length(?1)+1),'/')-1) AS root,
         coalesce(value ->> '$.dir',value ->> '$') AS dir, value ->> '$.at' AS at,
-        value ->> '$.session' AS session,
-        CASE WHEN value ->> '$.messageID' IS NOT NULL THEN (
-          SELECT p.value ->> '$.state.status' FROM session_message m, json_each(${content("m")}) p
+        time_updated AS updated, value ->> '$.session' AS session, value ->> '$.callID' AS call,
+        CASE WHEN value ->> '$.messageID' IS NOT NULL THEN coalesce((
+          SELECT iif(EXISTS (SELECT 1 FROM job WHERE session_id=m.session_id AND status='running'
+            AND id=p.value ->> '$.state.metadata.shellID'), 'running', coalesce(p.value ->> '$.state.status','running'))
+          FROM session_message m LEFT JOIN json_each(${content("m")}) p
+            ON p.value ->> '$.type' = 'tool' AND p.value ->> '$.id' = kv.value ->> '$.callID'
           WHERE m.id = kv.value ->> '$.messageID' AND m.session_id = kv.value ->> '$.session'
-            AND m.type = 'assistant' AND p.value ->> '$.type' = 'tool' AND p.value ->> '$.id' = kv.value ->> '$.callID'
-            AND (m.data ->> '$.time.completed' IS NULL OR p.value ->> '$.state.status' != 'running')
-        ) END AS status
-      FROM kv WHERE key GLOB ?2 AND instr(value,'/.worktrees/') > 0`)
+            AND m.type = 'assistant' AND (m.data ->> '$.time.completed' IS NULL OR p.value ->> '$.state.status' != 'running')
+        ),(SELECT 'running' FROM job WHERE session_id=kv.value ->> '$.session' AND status='running')) END AS status
+      FROM kv WHERE key GLOB ?2 AND instr(value,'/.worktrees/') > 0
+        AND (value ->> '$.read' IS NOT 1 OR status IS 'running')`)
       .all(tasks, `${tasks}*`);
-    return { sessions, roots, used };
+    const left = new Map<string, Left>();
+    for (const row of db
+      .query<Left & { id: string }, [string, string]>(`
+        SELECT substr(key,length(?1)+1) AS id, value ->> '$.dir' AS dir, value ->> '$.at' AS at
+        FROM kv WHERE key GLOB ?2 AND json_type(value,'$.at')='integer'`)
+      .all(plugin("done"), `${plugin("done")}left/*`))
+      left.set(row.id, row);
+    return { sessions, roots, used, left };
   });
 }
 
@@ -248,15 +272,53 @@ function transferred(item: Copy, root: string, at: number | null) {
   return item.transfers.some((entry) => entry.by === root && entry.accepted && entry.accepted >= (at ?? 0));
 }
 
-function exclusive(item: Copy, dir: string, { sessions, roots, used }: ReturnType<typeof roster>) {
+const applies = (item: Copy, dir: string, use: Use) =>
+  use.status !== "error" && (use.at ?? item.at) >= item.at && inside(dir, use.dir);
+
+function covers(item: Copy, use: Use, left?: Left) {
+  if (!left || left.dir !== item.target.checkout || item.at >= left.at || left.at > Date.now()) return false;
+  if (use.call && use.status !== "completed") return false;
+  return use.updated < left.at && (use.at ?? 0) <= left.at;
+}
+
+export function visitor(file: string, item: Copy, root: string, message: string) {
+  const dir = item.target.checkout!;
+  const { sessions, roots, used } = roster(file);
+  const from = roots.get(root);
+  check(from && !from.held && !closed(from), "Need an open, unheld visiting root.");
+  for (const row of sessions) {
+    if (row.root !== root) continue;
+    check(row.id === root || !row.active, "Wait for your lanes to finish.");
+    check(!inside(dir, row.directory) && !inside(dir, row.cwd), "Move your sessions out of the checkout first.");
+  }
+  const start = opened(file, (db) =>
+    db
+      .query<{ at: number }, [string, string]>(`
+      SELECT time_created AS at FROM session_message WHERE session_id=?1 AND id=?2 AND type='assistant'
+        AND NOT EXISTS (SELECT 1 FROM job WHERE session_id=?1 AND status='running')`)
+      .get(root, message),
+  );
+  check(start && start.at <= Date.now(), "Wait for your jobs to finish and leave in a new call.");
+  const left = { dir, at: start.at };
+  const visits = used.filter((use) => use.root === root && applies(item, dir, use));
+  check(visits.length, "No recorded use of this checkout by your root.");
+  for (const use of visits) {
+    transferred(item, root, use.at);
+    check(covers(item, use, left), "Wait for your checkout calls to finish and leave in a new message.");
+  }
+  return left;
+}
+
+function exclusive(item: Copy, dir: string, { sessions, roots, used, left }: ReturnType<typeof roster>) {
   const active = new Set(sessions.filter((row) => row.active).map((row) => row.id));
   for (const use of used) {
     const from = roots.get(use.root);
-    if (!from || use.status === "error" || (use.at ?? item.at) < item.at || !inside(dir, use.dir)) continue;
+    if (!from || !applies(item, dir, use)) continue;
     const busy = use.session && active.has(use.session);
     check(!busy || use.status !== "running", "Another open or parked session has a call in this checkout.");
     if (use.root === item.owner && (!busy || use.session === item.owner)) continue;
     if (transferred(item, use.root, use.at)) continue;
+    if ((!busy || use.session === use.root) && covers(item, use, left.get(signoff(use.root, dir)))) continue;
     if (!busy && closed(from)) continue;
     throw new Error("Another open or parked session used this checkout. Coordinate before cleanup.");
   }

@@ -101,6 +101,14 @@ Do not rename branches, switch existing checkouts, or prune or repair worktree m
 Follow **Local cleanup** in `COLLAB.md` for removals, including branches without a checkout.
 If you're in the worktree, move back to the main checkout first with `tools.opencode.session.move` inside `execute`.
 
+**As a visitor**, sign off only when your whole tree has finished with the recorded checkout.
+Tracked file and shell calls block cleanup while running. A completed read leaves no claim and cannot clear earlier use.
+After a build, write or uncertain command, move your sessions out and wait for your lanes, jobs and checkout processes to finish.
+In a new message, call `cleanup` with `action: "leave"` and the absolute `checkout` path.
+Only the visiting root can sign off, never a lane, owner or pending handoff recipient.
+If the owner deferred a release to you, you can still `leave` your own visit before `resolve`.
+This ends only that root's recorded use. It removes nothing and grants no release. Later use blocks again.
+
 In covered repos, use `cleanup` actions by copy `id`, not direct removal commands:
 
 - `list` finds your copies. `keep` takes `what`: `branch`, `checkout` or `both`.
@@ -114,7 +122,9 @@ In covered repos, use `cleanup` actions by copy `id`, not direct removal command
   Put `preview` on its own line in `done.summary`, unchanged, without a bullet or indent.
   Only `apply` in the confirmed Cleanup turn can remove it.
 
-Leave blocked copies in place. Report the result and verify the remaining branches, worktrees and status.
+Leave blocked copies in place. A visitor must sign off or close with nothing still active.
+Do not infer this from age, idleness, parking, role, mail or a clean merge.
+Report the result and verify the remaining branches, worktrees and status.
 For recovery, see [Local cleanup](../../../plugins/README.md#local-cleanup).
 
 ### Register an older checkout

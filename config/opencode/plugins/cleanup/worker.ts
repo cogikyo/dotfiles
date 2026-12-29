@@ -16,6 +16,11 @@ try {
         port.postMessage({ check: true });
         return (await reply)[0] ?? undefined;
       },
+      signoff: async (left) => {
+        const reply = once(port, "message");
+        port.postMessage({ left });
+        await reply;
+      },
     },
     job.input,
   );

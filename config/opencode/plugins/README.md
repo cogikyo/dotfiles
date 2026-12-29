@@ -603,7 +603,7 @@ If launch fails, the source stays closed. Check for a review session before star
 `done/resources.ts` records worktrees and scratch folders a root and its lanes used.
 It watches tool events for native Gemini edits and commands as well as OpenCode tool results.
 After a restart it checks the recorded message and call against the host's tool status.
-Failed calls and read-only visits don't establish a lasting claim.
+Failed calls don't establish a lasting claim.
 The tool result lists folders that still exist. A path alone never proves ownership.
 The plugin detaches an unchanged artifact binding without deleting the artifact.
 Collab handles [scratch](../skills/orchestration/done/SKILL.md#scratch) and its processes separately.
@@ -617,6 +617,18 @@ Attaching an unrecorded branch keeps the branch.
 `handoff` freezes removal until the recipient accepts the same version or the sender uses `cancel`.
 If the copy changes, cancel and issue a new handoff.
 `keep` can preserve the branch, the checkout or both. A retained checkout still needs its branch.
+
+**Visiting another root's checkout:** A tracked file or shell call blocks cleanup while it runs.
+When every part of a completed call is a known read, the call leaves no claim and clears no earlier use.
+Builds, writes, detached processes and uncertain commands still count as use.
+An open visitor's use blocks removal until that root signs off or closes with nothing still active.
+Idleness, parking, mail and another session's word don't end a visit.
+
+To sign off, move your sessions out of the checkout and wait for your lanes, jobs and checkout processes to finish.
+In a new message, call `cleanup` with `action: "leave"` and the absolute `checkout` path.
+Only the visiting root can end its own recorded use of that copy.
+Owners and pending handoff recipients cannot sign off as visitors.
+`leave` removes nothing and grants no release. Later use blocks cleanup again.
 
 `inspect` compares the recorded copy to the primary branch and returns a snapshot ID.
 **`release` can remove a merged copy immediately.** Fetch first when there's a remote.
@@ -633,6 +645,7 @@ Done alone never removes a Git copy.
 
 To leave a merged copy for the cleanup Maintainer, pass its root session ID in `to` on `release`.
 This records the owner's release without removing the copy. Use `cancel` to withdraw it.
+Deferring a release does not transfer ownership. The named Maintainer can `leave` its own visit.
 Only the named Maintainer can `resolve` the copy by ID after the owner closes.
 Without that release, leave missed copies in place.
 

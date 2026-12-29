@@ -1,15 +1,26 @@
 import type { Plugin } from "@opencode/plugin/effect";
 import type { Session } from "@opencode/schema/session";
+import type { Tool } from "@opencode/schema/tool";
 import { Effect, Schema, Stream } from "effect";
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import path from "node:path";
 import { readsGit } from "../guard/policy.ts";
-import { launches, literalLaunches, literalPath, redirection } from "../guard/shell.ts";
+import {
+  argv,
+  type Launch,
+  launches,
+  literalLaunches,
+  literalPath,
+  navigators,
+  redirection,
+  respaced,
+} from "../guard/shell.ts";
 import { paths as targets } from "../sessions/reach.ts";
 import type { members } from "./state.ts";
 
 const Shell = Schema.Struct({ command: Schema.String, workdir: Schema.optionalKey(Schema.String) });
+const Background = Schema.Struct({ status: Schema.Literal("running"), shellID: Schema.String });
 const Created = Schema.Struct({ directory: Schema.String });
 const Checkout = Schema.Struct({ action: Schema.Literals(["create", "attach"]), checkout: Schema.String });
 const Files = Schema.Array(Schema.Struct({ file: Schema.String }));
@@ -43,18 +54,19 @@ function record(
   ctx: Plugin.Context,
   sessionID: Session.ID,
   paths: string[],
-  { at = Date.now(), running }: { at?: number; running?: Call } = {},
+  { at = Date.now(), running, visits }: { at?: number; running?: Call; visits?: Set<string> } = {},
 ) {
-  if (!paths.some((value) => value.includes(".worktrees/") || value.includes("/tmp/opencode/"))) return Effect.void;
+  if (!visits?.size && !paths.some((value) => value.includes(".worktrees/") || value.includes("/tmp/opencode/")))
+    return Effect.void;
   return Effect.gen(function* () {
     const { root, base } = yield* owner(ctx, sessionID);
     const dirs = new Set(paths.map((value) => resource(path.resolve(base, value))));
-    for (const dir of dirs) {
+    for (const dir of visits ? dirs.union(visits) : dirs) {
       if (!dir) continue;
       const id = key(root, dir);
       if (running) {
         const active = `${id}/${hash(callKey(running))}`;
-        if (at) yield* ctx.storage.set(active, { dir, at, session: sessionID, ...running });
+        if (at) yield* ctx.storage.set(active, { dir, at, session: sessionID, ...running, read: !dirs.has(dir) });
         else yield* ctx.storage.remove(active);
         continue;
       }
@@ -66,74 +78,195 @@ function record(
 }
 
 const reads = new Set(
-  "cat less head tail wc grep rg ls pwd stat du diff cmp file readlink realpath cd pushd popd echo printf".split(" "),
+  "cat head tail wc grep ls pwd stat du diff cmp readlink realpath cd pushd popd echo printf".split(" "),
 );
+const gitWrites = new Set(["archive", "clone", "fetch", "format-patch", "merge-tree", "--output"]);
 
 function visit(name: string, args: string[]) {
-  if (!name) return true;
-  const cmd = path.basename(name);
-  if (cmd === "git") return readsGit(args);
-  return reads.has(cmd);
+  if (name === "git") return readsGit(args) && !args.some((arg) => gitWrites.has(arg) || arg.startsWith("--output="));
+  if (reads.has(name)) return true;
+  const words = argv(args);
+  switch (name) {
+    case "rg":
+      return !words.some((word) => /^--pre(?:=|$)/u.test(word));
+    case "less":
+      return words.every((word) => !/^[-+]/u.test(word) || /^-[FNRSiX]+$/u.test(word));
+    case "file":
+      return words.every((word) => !word.startsWith("-") || /^-[bEiLr]+$/u.test(word));
+    case "nl":
+      return words.every((word) => !word.startsWith("-") || /^-(?:b[ant]|[vw]\d+|n(?:ln|rn|rz)|s.*|-)$/u.test(word));
+    case "cut":
+      return words.every((word) => !word.startsWith("-") || /^-(?:[bcf][\d,-]*|d.?|s|z|-)$/u.test(word));
+    case "tr":
+      return words.length <= 4 && words.every((word) => !word.startsWith("-") || /^-(?:[cCdst]+|-)?$/u.test(word));
+    case "sha256sum":
+      return words.every((word) => !word.startsWith("-") || /^-(?:[bctz]+|-)?$/u.test(word));
+    case "date":
+      return words.every((word) => /^(?:\+.*|-u|-R|-I(?:s|seconds|date)?|--utc)$/u.test(word));
+    case "test":
+    case "[":
+    case "[[":
+      return words.length <= (name === "test" ? 3 : 4);
+    case "for":
+      return /^[a-zA-Z_]\w*$/u.test(words[0]) && (words.length === 1 || words[1] === "in");
+    case "done":
+    case "fi":
+    case "true":
+    case "false":
+      return !words.length;
+    case "sed":
+      return (
+        words[0] === "-n" &&
+        /^(?:\d+(?:,(?:\d+|\$))?|\$)p$/u.test(words[1]) &&
+        words.slice(2).every((word) => /^[\w./~]/u.test(word))
+      );
+    case "sort":
+      return words.every((word) => /^(?:[\w./~]|-[bdfghinruMVz]+$|-k\d+(?:,\d+)?$)/u.test(word));
+    default:
+      return false;
+  }
 }
 
-function mentioned(command: string, workdir: string) {
+function note(visits: Set<string>, value: string) {
+  const dir = resource(value);
+  if (dir?.includes("/.worktrees/")) visits.add(dir);
+}
+
+function checkouts(command: string, workdir: string, runs: Launch[], visits: Set<string>) {
+  const dirs = new Set([workdir]);
+  if (runs.some(({ command: [name] }) => navigators.has(name))) {
+    const literal = literalLaunches(command, workdir, true);
+    for (const dir of literal.find((run) => run.dirs)?.dirs ?? []) dirs.add(dir);
+  }
+  const names = new Set(command.match(/(?<![\w./~-])[\w./~-]*\.worktrees\/[\w.-]+/gu));
+  for (const run of runs) {
+    if (run.dir) dirs.add(run.dir);
+    for (const word of run.words ?? run.command) if (/(?:\.worktrees|\.\.)\//u.test(word)) names.add(word);
+  }
+  for (const dir of dirs) note(visits, dir);
+  for (const name of names) {
+    if (path.isAbsolute(name)) note(visits, name);
+    else for (const dir of dirs) note(visits, literalPath(name, dir) ?? path.resolve(dir, name));
+  }
+}
+
+function inspection({ command: [name, ...args], words, env }: Launch) {
+  if (!name) return !!env;
+  const executable = words?.find((word) => path.basename(word) === name);
+  if (executable && ![name, `/usr/bin/${name}`, `/bin/${name}`].includes(executable)) return false;
+  return visit(name, args);
+}
+
+function mentioned(command: string, workdir: string, visits: Set<string>) {
   const paths = workdir.startsWith("/tmp/opencode/") && !workdir.includes("/.worktrees/") ? [workdir] : [];
   if (!command.includes(".worktrees/") && !workdir.includes(".worktrees/")) return paths;
   const runs = launches(command, workdir);
-  if (runs.some(({ command: [name] }) => name === "cd")) runs.push(...literalLaunches(command, workdir, true));
-  for (const {
-    command: [name, ...args],
-    dir,
-    dirs,
-  } of runs) {
-    if (visit(name, args)) continue;
-    if (name === redirection && dirs) paths.push(...dirs);
-    else if (dir) paths.push(dir);
-    for (const word of args) {
-      if (!word.includes(".worktrees/")) continue;
-      paths.push(literalPath(word, dir) ?? word);
-    }
+  runs.push(...respaced(command, workdir));
+  checkouts(command, workdir, runs, visits);
+  let uncertain = /<>|>\||(?<![&<>|])&(?![&>])/u.test(command);
+  for (const run of runs) {
+    const [name, word] = run.command;
+    if (name === redirection) {
+      const target = literalPath(word, run.dir);
+      if (!target || !path.isAbsolute(word)) uncertain = true;
+      if (target?.includes("/.worktrees/")) paths.push(target);
+    } else if (!inspection(run)) uncertain = true;
   }
+  if (uncertain) paths.push(...visits);
   return paths;
 }
 
-function writes(input: Record<string, unknown>, directory: string) {
-  if (typeof input.CommandLine === "string") return mentioned(input.CommandLine, directory);
+function writes(input: Record<string, unknown>, directory: string, visits = new Set<string>()) {
+  if (typeof input.CommandLine === "string") {
+    const cwd = typeof input.Cwd === "string" ? path.resolve(directory, input.Cwd) : directory;
+    const paths = mentioned(input.CommandLine, cwd, visits);
+    return input.IsDaemon === true ? [...paths, ...visits] : paths;
+  }
+  if (Schema.is(Shell)(input)) return mentioned(input.command, path.resolve(directory, input.workdir ?? "."), visits);
+  const file = input.path ?? input.Path ?? input.filePath;
+  if (typeof file === "string") note(visits, path.resolve(directory, file));
+  return edits(input, directory);
+}
+
+function edits(input: Record<string, unknown>, directory: string) {
   if (typeof input.Path === "string" && ("Content" in input || "Replacement" in input || "Edits" in input))
-    return [input.Path];
-  if (Schema.is(Shell)(input)) return mentioned(input.command, input.workdir ?? directory);
+    return [path.resolve(directory, input.Path)];
   if (typeof input.patchText === "string")
     return [...targets({ name: "patch", input: JSON.stringify(input), directory })];
   if (typeof input.path === "string" && ("content" in input || "oldString" in input)) return [input.path];
   return [];
 }
 
+const native = (input: Record<string, unknown>) =>
+  "CommandLine" in input ? "command" : "Path" in input ? "file" : undefined;
+type Pending = { paths: string[]; visits: Set<string>; native: ReturnType<typeof native> };
+
+function finished(call: Pending, content: readonly Tool.Content[]) {
+  if (
+    call.native === "command" &&
+    content?.some(
+      (part) =>
+        part.type === "text" &&
+        /Tool is running as a background task|Still running when this step closed/u.test(part.text),
+    )
+  )
+    return [...call.paths, ...call.visits];
+  return call.paths;
+}
+
 export const track = Effect.fn("done.track")(function* (ctx: Plugin.Context) {
-  const pending = new Map<string, { paths: string[]; at: number; native: boolean }>();
-  yield* ctx.event.subscribe({ types: ["session.tool.called", "session.tool.success", "session.tool.failed"] }).pipe(
-    Stream.runForEach((event) =>
-      Effect.gen(function* () {
-        const { sessionID, assistantMessageID, id } = event.data;
-        const running = { messageID: assistantMessageID, callID: id };
-        const token = callKey(running);
-        if (event.type === "session.tool.called") {
-          const { input } = event.data;
-          const paths = writes(input, event.location?.directory ?? ctx.location.directory);
-          if (!paths.some((entry) => entry.includes(".worktrees/"))) return;
-          pending.set(token, { paths, at: event.created, native: "CommandLine" in input || "Path" in input });
-          yield* record(ctx, sessionID, paths, { at: event.created, running });
-        } else {
-          const call = pending.get(token);
-          if (!call) return;
-          pending.delete(token);
-          if (call.native && event.type === "session.tool.success")
-            yield* record(ctx, sessionID, call.paths, { at: call.at });
-          yield* record(ctx, sessionID, call.paths, { at: 0, running });
-        }
-      }).pipe(Effect.catchCause(() => Effect.logWarning("done: could not track tool event", { id: event.id }))),
-    ),
-    Effect.forkScoped({ startImmediately: true }),
-  );
+  const pending = new Map<string, Pending>();
+  const shells = new Map<string, Effect.Effect<void> | undefined>();
+  const settle = (metadata: unknown, clear: Effect.Effect<void>) => {
+    if (!Schema.is(Background)(metadata) || !shells.has(metadata.shellID)) return clear;
+    shells.set(metadata.shellID, clear);
+    return Effect.void;
+  };
+  yield* ctx.event
+    .subscribe({
+      types: ["session.tool.called", "session.tool.success", "session.tool.failed", "shell.created", "shell.exited"],
+    })
+    .pipe(
+      Stream.filter(
+        ({ location }) =>
+          !location ||
+          (location.directory === ctx.location.directory && location.workspaceID === ctx.location.workspaceID),
+      ),
+      Stream.runForEach((event) =>
+        Effect.gen(function* () {
+          if (event.type === "shell.created") {
+            shells.set(event.data.info.id, undefined);
+            return;
+          }
+          if (event.type === "shell.exited") {
+            const clear = shells.get(event.data.id);
+            shells.delete(event.data.id);
+            if (clear) yield* clear;
+            return;
+          }
+          const { sessionID, assistantMessageID, id } = event.data;
+          const running = { messageID: assistantMessageID, callID: id };
+          const token = callKey(running);
+          if (event.type === "session.tool.called") {
+            const { input } = event.data;
+            const visits = new Set<string>();
+            const paths = writes(input, event.location?.directory ?? ctx.location.directory, visits);
+            if (!visits.size && !paths.some((entry) => entry.includes(".worktrees/"))) return;
+            pending.set(token, { paths, visits, native: native(input) });
+            yield* record(ctx, sessionID, paths, { at: event.created, running, visits });
+          } else {
+            const call = pending.get(token);
+            if (!call) return;
+            pending.delete(token);
+            if (call.native && event.type === "session.tool.success")
+              yield* record(ctx, sessionID, finished(call, event.data.content));
+            const clear = record(ctx, sessionID, call.paths, { at: 0, running, visits: call.visits });
+            yield* settle(event.type === "session.tool.success" && event.data.metadata, clear);
+          }
+        }).pipe(Effect.catchCause(() => Effect.logWarning("done: could not track tool event", { id: event.id }))),
+      ),
+      Effect.forkScoped({ startImmediately: true }),
+    );
   yield* ctx.tool.hook("execute.after", (event) => {
     if (event.status !== "completed") return Effect.void;
     if (event.tool === "cleanup" && Schema.is(Checkout)(event.input))
@@ -142,7 +275,7 @@ export const track = Effect.fn("done.track")(function* (ctx: Plugin.Context) {
     if (tool === "opencode_worktree_create" && Schema.is(Created)(result.output))
       return record(ctx, sessionID, [result.output.directory]);
     if (tool === "shell" && Schema.is(Shell)(input))
-      return record(ctx, sessionID, mentioned(input.command, input.workdir ?? ctx.location.directory));
+      return record(ctx, sessionID, writes(input, ctx.location.directory));
     return record(ctx, sessionID, changed(tool, result.metadata?.files));
   });
 });

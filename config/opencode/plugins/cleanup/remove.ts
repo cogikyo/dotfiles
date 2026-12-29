@@ -11,6 +11,7 @@ import {
   exists,
   git,
   hash,
+  identity,
   paths,
   pinned,
   quiet,
@@ -20,8 +21,9 @@ import {
   stamp,
   text,
 } from "./git.ts";
-import { available, type Copy, fingerprint, recorded, type Save, version } from "./owners.ts";
+import { available, type Copy, fingerprint, pending, recorded, type Save, version, visitor } from "./owners.ts";
 import { edited, snapshot, type Snapshot, unchanged } from "./snapshot.ts";
+import type { Call } from "./tool.ts";
 
 function processPaths(pid: string, locations: string[]) {
   const dir = `/proc/${pid}`;
@@ -52,6 +54,21 @@ function unused(checkout: string, admin: string) {
         throw error;
     }
   }
+}
+
+export async function leave({ file, owner, message, turn, signoff }: Call, item: Copy) {
+  check(
+    item.owner !== owner && pending(item)?.to !== owner,
+    "Owners and pending handoff recipients cannot leave as visitors.",
+  );
+  check(!exists(`${vault(file)}/${item.id}`), "Reconcile the interrupted archive before leaving.");
+  const current = await identity(item.target);
+  recorded(item, current);
+  unused(item.target.checkout!, current.admin!);
+  const left = visitor(file, item, owner, message);
+  turn();
+  await signoff(left);
+  return { left: left.dir };
 }
 
 function original(item: Copy, snap: Snapshot) {

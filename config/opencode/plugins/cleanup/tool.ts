@@ -18,6 +18,7 @@ import {
   copies,
   evidence,
   fingerprint,
+  type Left,
   live,
   locked,
   marker,
@@ -27,9 +28,10 @@ import {
   released,
   roster,
   type Save,
+  signoff,
   version,
 } from "./owners.ts";
-import { eligible, reconcile, remove } from "./remove.ts";
+import { eligible, leave, reconcile, remove } from "./remove.ts";
 import { snapshot, type Snapshot } from "./snapshot.ts";
 
 const shape = {
@@ -37,6 +39,7 @@ const shape = {
   create: ["repo", "branch", "base", "checkout"],
   attach: ["repo", "branch", "base", "checkout"],
   register: ["repo", "branch", "checkout", "creation", "handoff", "what"],
+  leave: ["checkout"],
   inspect: ["id"],
   keep: ["id", "what"],
   handoff: ["id", "to"],
@@ -70,6 +73,7 @@ export type Call = {
   message: string;
   turn: () => void;
   selected: () => Promise<ReturnType<typeof confirmed>>;
+  signoff: (left: Left) => Promise<void>;
 };
 
 async function prior(
@@ -301,6 +305,7 @@ async function change(call: Call, input: Input, items: Copy[], save: Save) {
     return item;
   }
   const item = matches(items, input, call.owner);
+  if (input.action === "leave") return leave(call, item);
   const recovered = await reconcile(call.file, item, save);
   if (recovered) return recovered;
   if (input.action === "keep") keep(item, input.what);
@@ -340,18 +345,20 @@ export async function cleanup(call: Call, input: Input) {
 
 export type Job = Pick<Call, "file" | "owner" | "message"> & { busy: number; input: Input; cancelled: Int32Array };
 
-function work(job: Job, signal: AbortSignal, selected: Call["selected"]) {
+function work(job: Job, signal: AbortSignal, selected: Call["selected"], save: Call["signoff"]) {
   signal.throwIfAborted();
   const worker = new Worker(new URL("./worker.ts", import.meta.url), { workerData: job });
   const abort = () => Atomics.store(job.cancelled, 0, 1);
   signal.addEventListener("abort", abort, { once: true });
   return new Promise<unknown>((resolve, reject) => {
-    worker.on("message", (reply: { check?: boolean; error?: string; result?: unknown }) => {
+    worker.on("message", (reply: { check?: boolean; left?: Left; error?: string; result?: unknown }) => {
       if (reply.check) {
         void selected().then(
           (proof) => worker.postMessage(proof ?? null, []),
           () => worker.postMessage(null, []),
         );
+      } else if (reply.left) {
+        void save(reply.left).then(() => worker.postMessage(null, []), reject);
       } else if (reply.error) reject(new Error(reply.error));
       else resolve(reply.result);
     });
@@ -377,7 +384,7 @@ export function tool(
   return {
     name: "cleanup",
     description:
-      "Top-level Collab: load the worktrees skill first. create (repo, branch, full base, optional checkout) or attach (existing branch, include checkout). register an older clean checkout with repo, branch, checkout, creation message ID, what (checkout or both) and any creator handoff message ID. list; inspect by id; keep with what; handoff with to, then accept or cancel. release by id and snapshot removes merged copies now, or add to for a Maintainer to resolve after close. Registered copies: direct release only, name branch again for both; checkout alone goes immediately even if its kept branch is unmerged. For unique work cite decision (earlier message ID) and reason (full decision line naming the checkout or branch and tip); put preview verbatim on its own line in done.summary. apply by id only in the verified Cleanup turn.",
+      "Top-level Collab: load the worktrees skill first. create (repo, branch, full base, optional checkout) or attach (existing branch, include checkout). register an older clean checkout with repo, branch, checkout, creation message ID, what (checkout or both) and any creator handoff message ID. list; inspect by id; keep with what; handoff with to, then accept or cancel. Finished reads don't hold a checkout or clear earlier use. Visitors, including a Maintainer named on a deferred release, can leave with the absolute checkout after their tree finishes. Owners and pending handoff recipients cannot. This ends only your root's recorded use. It removes and releases nothing. Later use blocks again. release by id and snapshot removes merged copies now, or add to for a Maintainer to resolve after close. Registered copies: direct release only, name branch again for both; checkout alone goes immediately even if its kept branch is unmerged. For unique work cite decision (earlier message ID) and reason (full decision line naming the checkout or branch and tip); put preview verbatim on its own line in done.summary. apply by id only in the verified Cleanup turn.",
     input: Input,
     options: { codemode: false as const, permission: "opencode_worktree_remove" },
     execute: Effect.fn("cleanup")(function* (input: Input, context: Tool.Context) {
@@ -391,19 +398,15 @@ export function tool(
         return yield* new Tool.Error({ message: "Call cleanup directly with the exact inputs." });
       const busy = DateTime.toEpochMillis(session.time.busy);
       const run = Effect.runPromiseWith(yield* Effect.context());
+      const cancelled = new Int32Array(new SharedArrayBuffer(4));
+      const job = { file, owner: sessionID, message: messageID, busy, input, cancelled };
       const value = yield* Effect.tryPromise({
         try: (signal) =>
           work(
-            {
-              file,
-              owner: sessionID,
-              message: messageID,
-              busy,
-              input,
-              cancelled: new Int32Array(new SharedArrayBuffer(4)),
-            },
+            job,
             signal,
             () => run(consent(context)),
+            (left) => run(ctx.storage.set(signoff(sessionID, left.dir), left)),
           ),
         catch: (error) =>
           new Tool.Error({ message: error instanceof Error ? error.message : "Check the cleanup record." }),
