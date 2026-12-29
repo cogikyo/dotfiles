@@ -217,13 +217,7 @@
       "disabled": true
     },
     "markdown": {
-      "command": [
-        "sh",
-        "-c",
-        "out=$(\"$HOME/.local/share/nvim/mason/bin/prettierd\" \"$1\" < \"$1\") && printf '%s\\n' \"$out\" > \"$1\"",
-        "_",
-        "$FILE"
-      ],
+      "command": ["node", "{env:HOME}/.config/opencode/markdown.mjs", "$FILE"],
       "extensions": [".md"]
     }
   },
