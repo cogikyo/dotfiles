@@ -1,7 +1,7 @@
 # Derived from Anomaly's AUR blood-lang-bin, which lags releases; drop this copy once it keeps up.
 
 pkgname=blood-lang-bin
-pkgver=0.0.21
+pkgver=0.0.26
 pkgrel=1
 pkgdesc='Self-hosting systems language written in Blood'
 arch=('x86_64')
@@ -17,7 +17,7 @@ conflicts=('blood-lang')
 # Blood verifies the digests of its std-store, including the static libraries.
 options=('!strip' '!debug' 'staticlibs')
 source=("https://github.com/anomalyco/blood/releases/download/v${pkgver}/blood-${pkgver}-linux-x86_64.tar.gz")
-sha256sums=('d04da5052614a835d88a8b8f8e6a49d1a0351bdb8d20b0428f71d397247ab53c')
+sha256sums=('48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6')
 
 package() {
     install -Dm755 -t "${pkgdir}/usr/lib/blood" blood blood-dev
