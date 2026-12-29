@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin/tui";
-import { addDefaultParsers, getTreeSitterClient, infoStringToFiletype } from "@opentui/core";
+import { addDefaultParsers, getTreeSitterClient, infoStringToFiletype, NativeError, NativeStatus } from "@opentui/core";
 import { card } from "./card.ts";
 import { scan } from "./parsers.ts";
 import { load } from "./vagari.ts";
@@ -34,6 +34,13 @@ export default Plugin.define({
       for (const name of [language.name, ...language.aliases]) renderers.set(fence(name), render);
     }
     for (const [name, render] of renderers) context.markdown.registerCodeBlockRenderer(name, render);
-    return () => context.renderer.idle().then(() => vagari.destroy());
+    return async () => {
+      try {
+        await context.renderer.idle();
+      } catch (error) {
+        if (!(error instanceof NativeError && error.status === NativeStatus.OutputFailed)) throw error;
+      }
+      vagari.destroy();
+    };
   },
 });
