@@ -2,6 +2,8 @@ import type { OpenCodeEvent } from "@opencode/client/promise";
 import type { Plugin } from "@opencode/plugin";
 import { Model } from "@opencode/schema/model";
 import { Effect, Schema } from "effect";
+import { claudeAccounts } from "../anthropic/accounts.ts";
+import { ready } from "../anthropic/credentials.ts";
 import { candidate, format, type Ref } from "../lanes/pick.ts";
 import { opened } from "../mail/store.ts";
 import { leader, survey } from "../openai/pool.ts";
@@ -84,21 +86,24 @@ type Models = Parameters<typeof candidate>[0];
 type Wanted = { model: Ref; selectedAt: number };
 
 async function room(models: Models, { model, selectedAt }: Wanted, providerID = model.providerID) {
-  const { open } = await candidate(models, { providerID, modelID: model.id, variant: model.variant }, "root");
-  return open && !cooling(open, selectedAt) ? open : undefined;
+  const { open, serving } = await candidate(models, { providerID, modelID: model.id, variant: model.variant }, "root");
+  return open && !cooling(open, selectedAt) ? { ref: open, serving: serving ?? open.providerID } : undefined;
 }
 
 async function placed(models: Models, choice: Default, on?: Ref) {
   const open = await room(models, choice);
   if (open || !namesAccount(choice)) return open;
-  const kept = on && claude.has(on.providerID) ? await room(models, choice, on.providerID) : undefined;
+  const kept =
+    on && on.providerID !== claudeAccounts.trend.id && claude.has(on.providerID)
+      ? await room(models, choice, on.providerID)
+      : undefined;
   return kept ?? room(models, choice, pool);
 }
 
 export async function starting(models: Models) {
   const choice = current();
   const open = choice && (await placed(models, choice));
-  return open && Model.Ref.parse(format(open));
+  return open && Model.Ref.parse(format(open.ref));
 }
 
 type Log = (effect: Effect.Effect<void>) => void;
@@ -119,7 +124,7 @@ async function account(ctx: Plugin.Context, choice: Default, log: Log) {
   }
   const open = await placed(data, choice);
   if (!open) return;
-  if (open.providerID === usageProviders.openai.id) {
+  if (open.serving === usageProviders.openai.id) {
     const list = await survey();
     const first = preference(choice);
     if (!first) return leader(list)?.id;
@@ -129,16 +134,16 @@ async function account(ctx: Plugin.Context, choice: Default, log: Log) {
     const predicted = preferred(list, id);
     return predicted?.tightest && predicted.id;
   }
-  return claude.has(open.providerID) || open.providerID === usageProviders.agy.id ? open.providerID : undefined;
+  return claude.has(open.serving) || open.serving === usageProviders.agy.id ? open.serving : undefined;
 }
 
 async function align(ctx: Plugin.Context, sessionID: string, ending = false) {
   const choice = current();
   if (!choice) return;
-  const read = async () => {
+  const read = async (assigned?: Ref) => {
     const session = await ctx.session.get({ sessionID });
     if (!managed(ctx, session)) return;
-    const target = await observe(ctx, choice, session);
+    const target = await observe(ctx, choice, session, assigned);
     if (session.revert || (!ending && busy(session)) || current()?.revision !== choice.revision) return;
     return { ...session, target };
   };
@@ -151,14 +156,24 @@ async function align(ctx: Plugin.Context, sessionID: string, ending = false) {
   const exact = follows && namesAccount(choice);
   if (model && settled(model, target.model) && !placing && !exact) return;
   const { data } = await ctx.model.list({ types: ["chat"] });
-  const open = follows ? await placed(data, choice, placing ? undefined : model) : await room(data, target);
+  const returning =
+    !placing &&
+    model &&
+    claude.has(model.providerID) &&
+    model.id === target.model.id &&
+    (model.variant ?? "default") === (target.model.variant ?? "default") &&
+    (exact || target.model.providerID === pool);
+  const unavailable = returning ? [...claude].filter((id) => id !== model.providerID && !ready(id)) : [];
+  const listed = data.filter(({ providerID }) => !unavailable.includes(providerID));
+  const open = follows ? await placed(listed, choice, placing ? undefined : model) : await room(listed, target);
   if (!open) return;
+  if (returning && open.serving === claudeAccounts.trend.id && target.model.providerID !== open.serving) return;
   const now = await read();
-  if (now?.target.revision !== revision || (now.model && settled(now.model, open))) return;
-  await ctx.session.switchModel({ sessionID, model: open });
-  const after = await read();
+  if (now?.target.revision !== revision || (now.model && settled(now.model, open.ref))) return;
+  await ctx.session.switchModel({ sessionID, model: open.ref });
+  const after = await read(open.ref);
   if (after?.target.revision !== revision) return;
-  if (after.model && settled(after.model, exact ? open : target.model)) prove(Date.now());
+  if (after.model && settled(after.model, open.ref)) prove(Date.now());
   else state.failed = true;
 }
 

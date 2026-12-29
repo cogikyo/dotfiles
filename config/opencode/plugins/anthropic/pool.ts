@@ -112,8 +112,18 @@ function manual(a: Availability, b: Availability) {
   return Number(b.known) - Number(a.known) || a.weekly - b.weekly;
 }
 
-export function ranked(list: Availability[]) {
-  return list.filter((account) => !account.capped.length).toSorted(automatic);
+const main = (usage: Availability) => Number(mains.some(({ id }) => id === usage.id));
+const byReset = (a: Availability, b: Availability) => reopens(a) - reopens(b);
+
+export function anchor(list: Availability[], serving: Availability) {
+  if (main(serving)) return serving.id;
+  return list.filter(main).toSorted(byReset)[0]?.id ?? serving.id;
+}
+
+export function ranked(list: Availability[], target: "root" | "child" = "child", compare = automatic) {
+  return list
+    .filter((account) => !account.capped.length)
+    .toSorted((a, b) => (target === "root" && main(b) - main(a)) || compare(a, b));
 }
 
 export async function pick(
@@ -125,12 +135,10 @@ export async function pick(
   const byID = new Map<string, ClaudeAccount>(accounts.map((account) => [account.id, account]));
   const list = (await survey(modelID)).filter((usage) => byID.has(usage.id));
   const compare = mode === "launch" ? automatic : manual;
-  const available = list.filter((usage) => !usage.capped.length);
-  const open =
-    available.find((usage) => usage.id === previous) ??
-    available.toSorted((a, b) => Number(byID.get(b.id)!.main) - Number(byID.get(a.id)!.main) || compare(a, b))[0];
-  const usage = open ?? list.toSorted((a, b) => reopens(a) - reopens(b))[0];
-  return { account: byID.get(usage.id)!, capped: !open };
+  const available = ranked(list, "root", compare);
+  const open = available.find((usage) => usage.id === previous) ?? available[0];
+  const usage = open ?? list.toSorted(byReset)[0];
+  return { account: byID.get(usage.id)!, anchor: anchor(list, usage), capped: !open };
 }
 
 export async function capped(response: Response, id: string, modelID: string, now = Date.now()) {

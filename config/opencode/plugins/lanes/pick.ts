@@ -1,6 +1,6 @@
 import path from "node:path";
 import { claudeAccounts } from "../anthropic/accounts.ts";
-import { mains, ranked, reopens, staleAfter, survey } from "../anthropic/pool.ts";
+import { anchor as rootAccount, ranked, reopens, staleAfter, survey } from "../anthropic/pool.ts";
 import { Model } from "@opencode/schema/model";
 import { Schema } from "effect";
 import { survey as codex } from "../openai/pool.ts";
@@ -75,7 +75,7 @@ export async function restrict(
   return fallback.filter((id) => !built.some((row) => row.model === id));
 }
 
-const trendHourly = 90;
+const hourly = { [claudeAccounts.trend.id]: 90 };
 
 const own = /^(?:composer|grok)-|^(?:auto|default)$/u;
 
@@ -102,7 +102,7 @@ function doubt({ issue, ageMS, windows }: ProviderCacheView, staleAfterMS: numbe
 async function claude(ref: Ref, models?: readonly Listed[]): Promise<Reading> {
   const now = Date.now();
   const only = ref.providerID === pool ? undefined : ref.providerID;
-  const surveyed = await survey(ref.id, now, { [claudeAccounts.trend.id]: trendHourly });
+  const surveyed = await survey(ref.id, now, hourly);
   const list = surveyed.filter(
     ({ id }) => (!only || id === only) && (!models || !missing(models, { ...ref, providerID: id })),
   );
@@ -222,12 +222,13 @@ export async function candidate(models: readonly Listed[], choice: Candidate, ta
     const reading = await claude(ref, listed);
     return { open: reading.spent ? undefined : reading.ref };
   }
-  const eligible = (await survey(ref.id)).filter(
-    (account) => mains.some((main) => main.id === account.id) && !missing(listed, { ...ref, providerID: account.id }),
+  const eligible = (await survey(ref.id, Date.now(), hourly)).filter(
+    (account) => !missing(listed, { ...ref, providerID: account.id }),
   );
-  const [account] = ranked(eligible);
+  const [account] = ranked(eligible, "root");
   return {
-    open: account && { ...ref, providerID: account.id },
+    open: account && { ...ref, providerID: rootAccount(eligible, account) },
+    serving: account?.id,
     reset: earliest(eligible),
   };
 }

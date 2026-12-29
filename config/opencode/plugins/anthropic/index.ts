@@ -10,24 +10,23 @@ import { api as collab } from "../collab/rpc.ts";
 import { assign, configured, followsPin, identify, managed } from "../sessions/choices.ts";
 import { missing } from "../sessions/model.ts";
 import { admitting, serial } from "../sessions/writes.ts";
-import { claudeAccounts } from "./accounts.ts";
 import { isLongContextError, LONG_CONTEXT_BETAS } from "./claude-auth/betas.js";
 import { config } from "./claude-auth/model-config.js";
 import { SYSTEM_IDENTITY, transformBody, transformResponseStream } from "./claude-auth/transforms.js";
 import { clearing, type Policy } from "./clearing.ts";
-import { Credentials, type Failure } from "./credentials.ts";
+import { Credentials, type Failure, loginRequired, refreshLimited } from "./credentials.ts";
 import { fingerprinting, type Sections } from "./fingerprint.ts";
 import { type Draft, freezing } from "./freeze.ts";
 import { sign } from "./headers.ts";
 import { keeping } from "./held.ts";
-import { cap, capped, cappedUntil, ranked, recordLimit, survey } from "./pool.ts";
+import { all, type Availability, cap, capped, ranked, recordLimit, reopens, staleAfter, survey } from "./pool.ts";
 
 const lifetime = { "5m": 5 * 60_000, "1h": 60 * 60_000 };
 type Lifetime = keyof typeof lifetime;
 const builders = new Set(["build/general", "build/scribe", "build/owner"]);
 // Roots and builders idle 5-60 min often enough to earn back the 1h write premium; other children rarely pause.
 const lifetimeFor = (top: boolean, agent: string): Lifetime => (top || builders.has(agent) ? "1h" : "5m");
-const renewEvery = 5 * 60_000;
+const coordinators = new Map(all.map((account) => [account.configDir, new Credentials(account)]));
 
 type Account = {
   id: string;
@@ -52,10 +51,11 @@ type Signed = Built & {
   account: Account;
   token: string;
   started: number;
+  route: Route;
   build: (account: Account) => Built;
 };
 
-type Pending = Signed | { failure: Response };
+type Route = { top: boolean; fixed: boolean; tried: Set<Account>; login?: Account };
 
 type Turn = { sessionID: Session.ID; model: Model.Ref; kind: string };
 type Info = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
@@ -64,10 +64,9 @@ const PINS = Symbol.for("opencode.anthropic.workflowAccounts");
 const host = globalThis as typeof globalThis & { [PINS]?: WeakMap<Request, string> };
 const pins = (host[PINS] ??= new WeakMap<Request, string>());
 
-async function pinned(ctx: Plugin.Context, sessionID: Session.ID) {
-  const child = await ctx.session.get({ sessionID });
+function pinned(child: Info) {
   const pin = child.metadata?.workflowAccount;
-  if (child.parentID && workflowAccount(pin) && pin.sessionID === sessionID) return pin.providerID;
+  if (child.parentID && workflowAccount(pin) && pin.sessionID === child.id) return pin.providerID;
 }
 
 function newRoot(session: Info) {
@@ -89,11 +88,6 @@ const stopped = (id: string) =>
     `${id} is capped. The user pinned this step to that account. Ask them before switching.`,
     { "x-should-retry": "false" },
   );
-
-async function atCap(id: string, model: string) {
-  if (cappedUntil(id) !== undefined) return true;
-  return (await survey(model)).some((account) => account.id === id && account.capped.length > 0);
-}
 
 async function pinnedResponse(response: Response, id: string, model: string | undefined) {
   if (model === undefined) return response;
@@ -143,51 +137,23 @@ export default Plugin.define({
     const observe = (state: Signed, turn: Turn, response: Response) =>
       fingerprints.watch(state, turn, clear.watch(state, turn.sessionID, response));
     const registry = new Map<string, Account>(
-      Object.values(claudeAccounts).map(({ id, main, configDir, loginCommand }) => [
+      all.map(({ id, main, configDir, loginCommand }) => [
         id,
         {
           id,
           main,
           loginCommand,
-          credentials: new Credentials(configDir, log),
+          credentials: coordinators.get(configDir)!,
           excluded: new Map(),
           sticky: new Map(),
         },
       ]),
     );
-    const pending = new WeakMap<Request, Pending>();
-    const roots = new Map<string, Promise<boolean>>();
-
-    const root = (sessionID: Session.ID) => {
-      let known = roots.get(sessionID);
-      if (!known) {
-        known = ctx.session.get({ sessionID }).then(
-          (session) => !session.parentID,
-          (error: unknown) => {
-            roots.delete(sessionID);
-            log(Effect.logWarning("anthropic: session lookup failed", { sessionID, error: String(error) }));
-            return false;
-          },
-        );
-        roots.set(sessionID, known);
-      }
-      return known;
-    };
-
-    const timers = [...registry.values()].map(({ credentials }) => {
-      const renewEarly = () =>
-        credentials
-          .renewEarly()
-          .catch((error: unknown) =>
-            log(Effect.logWarning("anthropic: early renewal failed", { error: String(error) })),
-          );
-      void renewEarly();
-      return setInterval(() => void renewEarly(), renewEvery);
-    });
+    const pending = new WeakMap<Request, Signed>();
 
     const failure = (account: Account, kind: Failure) =>
       kind === "transient"
-        ? apiError(429, "rate_limit_error", "Claude token refresh is rate-limited; retry shortly.", {
+        ? apiError(429, "rate_limit_error", refreshLimited, {
             "retry-after": "5",
           })
         : apiError(
@@ -195,62 +161,28 @@ export default Plugin.define({
             "authentication_error",
             kind === "shell"
               ? `${account.id}: this OpenCode server was started from an agent's shell, where Claude credentials are never read. This says nothing about your login. Quit it and start OpenCode from a normal terminal.`
-              : `${account.id}: Claude credentials are unavailable or expired. Run ${account.loginCommand}.`,
+              : `${account.id}${loginRequired}${account.loginCommand}.`,
           );
 
-    const open = async (model: string, skip: Account | undefined, sessionID: Session.ID) => {
-      const top = await root(sessionID);
-      return ranked(await survey(model))
-        .filter((usage) => usage.id !== skip?.id)
-        .map((usage) => registry.get(usage.id)!)
-        .filter((account) => account.main || !top);
-    };
+    const open = (list: Availability[], top: boolean) =>
+      ranked(list, top ? "root" : "child").map(({ id }) => registry.get(id)!);
 
-    const route = async (own: Account, sessionID: Session.ID, model: string) => {
-      const top = await root(sessionID);
-      const kept = registry.get(own.sticky.get(sessionID) ?? "");
-      // A child keeps its failover account after own's cap lifts so its prompt cache stays warm.
-      if (!top && kept) {
-        const until = cappedUntil(kept.id);
-        if (until === undefined) return kept;
-        const [next] = await open(model, kept, sessionID);
-        if (!next) return kept;
-        if (next === own) own.sticky.delete(sessionID);
-        else own.sticky.set(sessionID, next.id);
-        log(
-          Effect.logInfo("anthropic: routed around capped account", {
-            from: kept.id,
-            to: next.id,
-            sessionID,
-            until: new Date(until).toISOString(),
-          }),
-        );
-        return next;
-      }
-      const until = cappedUntil(own.id);
-      if (until === undefined) {
-        if (top) own.sticky.delete(sessionID);
-        return own;
-      }
-      if (kept && cappedUntil(kept.id) === undefined) return kept;
-      const [next] = await open(model, own, sessionID);
-      if (!next) return own;
-      own.sticky.set(sessionID, next.id);
+    const unavailable = (route: Route, account: Account, kind: Failure) => {
+      if (kind === "login") route.login ??= account;
       log(
-        Effect.logInfo("anthropic: routed around capped account", {
-          from: own.id,
-          to: next.id,
-          sessionID,
-          until: new Date(until).toISOString(),
+        Effect.logWarning("anthropic: account unavailable", {
+          providerID: account.id,
+          failure: kind,
+          ...(kind === "login" && { loginCommand: account.loginCommand }),
         }),
       );
-      return next;
     };
 
-    const moves = async (own: Account, sessionID: Session.ID) => own.main && (await root(sessionID));
+    const exhausted = (route: Route, own: Account) =>
+      route.login ? failure(route.login, "login") : failure(own, "transient");
 
     const saves = async (own: Account, sessionID: Session.ID) =>
-      (await moves(own, sessionID)) ||
+      own.main ||
       followsPin(ctx, sessionID).catch((error: unknown) => {
         log(Effect.logWarning("anthropic: default lookup failed", { sessionID, error: String(error) }));
         return false;
@@ -285,35 +217,29 @@ export default Plugin.define({
       );
     };
 
-    const shift = async (own: Account, turn: Turn, model: string) => {
-      const [next] = await open(model, own, turn.sessionID);
-      if (!next) return undefined;
-      const found = await next.credentials.get();
-      if (typeof found === "string") {
-        log(Effect.logWarning("anthropic: failover account unavailable", { providerID: next.id, failure: found }));
-        return undefined;
+    const acquire = async (own: Account, turn: Turn & { request: Request }, model: string, route: Route) => {
+      const { sessionID } = turn;
+      const list = await survey(model);
+      const choices = open(list, route.top);
+      if (route.fixed && !choices.includes(own)) return stopped(own.id);
+      if (!choices.length) {
+        const reset = Math.min(...list.map(reopens));
+        if (turn.kind === "primary" && !turn.request.signal.aborted)
+          recordLimit(sessionID, Number.isFinite(reset) ? reset : Date.now() + staleAfter);
+        return apiError(429, "rate_limit_error", "Every Claude account is capped.");
       }
-      log(
-        Effect.logInfo("anthropic: trying failover account", { from: own.id, to: next.id, sessionID: turn.sessionID }),
-      );
-      return { account: next, found };
-    };
-
-    const acquire = async (own: Account, turn: Turn, model: string, fixed: boolean) => {
-      if (await moves(own, turn.sessionID)) {
-        const closed = cappedUntil(own.id) !== undefined;
-        const moved = closed ? await shift(own, turn, model) : undefined;
-        if (moved) return moved;
-        const found = await own.credentials.get();
-        if (found !== "transient" || closed) return { account: own, found };
-        return (await shift(own, turn, model)) ?? { account: own, found };
+      const kept = registry.get(own.sticky.get(sessionID) ?? "");
+      const preferred = route.top ? [own, kept?.main && kept] : [kept ?? own];
+      for (const account of [...preferred, ...choices]) {
+        if (!account || !choices.includes(account) || route.tried.has(account)) continue;
+        if (route.fixed && account !== own) continue;
+        route.tried.add(account);
+        const found = await account.credentials.get();
+        if (typeof found !== "string") return { account, token: found.accessToken };
+        if (found === "shell") return failure(account, found);
+        unavailable(route, account, found);
       }
-      const account = fixed ? own : await route(own, turn.sessionID, model);
-      const found = await account.credentials.get();
-      if (typeof found !== "string" || account === own) return { account, found };
-      log(Effect.logWarning("anthropic: failover account unavailable", { providerID: account.id, failure: found }));
-      own.sticky.delete(turn.sessionID);
-      return { account: own, found: await own.credentials.get() };
+      return exhausted(route, own);
     };
 
     const initialModel = async ({ agent, metadata, model }: Info) => {
@@ -333,8 +259,8 @@ export default Plugin.define({
       if (history.some((message) => message.type === "model-switched")) return;
       const { data } = await ctx.model.list({ types: ["chat"] });
       const listed = data.filter((model) => model.status !== "deprecated");
-      const next = (await open(base.id, undefined, sessionID)).find(
-        ({ id }) => !missing(listed, { ...base, providerID: id }),
+      const next = open(await survey(base.id), true).find(
+        ({ id, main }) => main && !missing(listed, { ...base, providerID: id }),
       );
       if (!next || next.id === base.providerID || typeof (await next.credentials.get()) === "string") return;
       if (managed(ctx, session)) return;
@@ -367,10 +293,14 @@ export default Plugin.define({
     const store = keeping(ctx.storage, log);
     const freeze = freezing(log, share, store);
 
-    const composer = async (turn: Turn & { agent: Agent.ID }, draft: Draft | undefined, cache: Lifetime) => {
+    const composer = async (
+      turn: Turn & { agent: Agent.ID },
+      draft: Draft | undefined,
+      cache: Lifetime,
+      top: boolean,
+    ) => {
       const { sessionID, kind, agent } = turn;
-      const [top, source] = await Promise.all([
-        root(sessionID),
+      const [source] = await Promise.all([
         draft && kind !== "title" ? prompt(agent) : undefined,
         store.load(sessionID),
       ]);
@@ -409,8 +339,9 @@ export default Plugin.define({
           const url = new URL(request.url);
           if (url.pathname === "/v1/messages" && !url.searchParams.has("beta")) url.searchParams.set("beta", "true");
           const text = request.body ? await request.clone().text() : undefined;
-          const top = await root(event.sessionID);
-          const pin = top ? undefined : await pinned(ctx, event.sessionID);
+          const session = await ctx.session.get({ sessionID: event.sessionID });
+          const top = !session.parentID;
+          const pin = pinned(session);
           if (pin && pin !== own.id) {
             event.response = apiError(
               400,
@@ -421,26 +352,24 @@ export default Plugin.define({
           }
           const cache = lifetimeFor(top, event.agent);
           const draft = text ? parse(text, cache) : undefined;
-          const model = draft?.model ?? "unknown";
-          if (pin && (await atCap(own.id, model))) {
-            event.response = stopped(own.id);
-            return;
-          }
-          const [{ account, found }, build] = await Promise.all([
-            acquire(own, event, model, !!pin),
-            composer(event, draft, cache),
+          const model = draft?.model ?? event.model.id;
+          const route: Route = { top, fixed: !!pin, tried: new Set() };
+          const [selected, build] = await Promise.all([
+            acquire(own, event, model, route),
+            composer(event, draft, cache, top),
           ]);
-          if (typeof found === "string") {
-            event.request = new Request(request, { headers: base });
-            pending.set(event.request, { failure: failure(own, found) });
+          if (selected instanceof Response) {
+            event.response = selected;
             return;
           }
+          const { account, token } = selected;
           const state: Signed = {
             url: url.href,
             base,
             model,
             account,
-            token: found.accessToken,
+            token,
+            route,
             build,
             ...build(account),
             started: 0,
@@ -467,11 +396,7 @@ export default Plugin.define({
             event.response = await pinnedResponse(event.response, own.id, pinnedModel);
             return;
           }
-          if ("failure" in state) {
-            await event.response.body?.cancel();
-            event.response = state.failure;
-            return;
-          }
+          const { route } = state;
           const { sessionID } = event;
           const watch = (account: Account, response: Response) => {
             if (response.status === 429)
@@ -513,6 +438,7 @@ export default Plugin.define({
             }
             if (response.status === 401) {
               await response.body?.cancel();
+              account.credentials.reject(token);
               return "login";
             }
             for (const beta of LONG_CONTEXT_BETAS) {
@@ -536,24 +462,17 @@ export default Plugin.define({
           };
 
           const move = async (from: Account) => {
-            for (const next of await open(state.model, from, sessionID)) {
+            for (const next of open(await survey(state.model), route.top)) {
+              if (route.tried.has(next)) continue;
+              route.tried.add(next);
               const tried = await attempt(next);
               if (typeof tried === "string") {
-                log(
-                  Effect.logWarning("anthropic: failover account unavailable", {
-                    providerID: next.id,
-                    failure: tried,
-                  }),
-                );
+                unavailable(route, next, tried);
                 continue;
               }
               const { trial, result } = tried;
               const until = await capped(result, next.id, state.model);
               if (until === undefined) {
-                if (!(await moves(own, sessionID))) {
-                  if (next === own) own.sticky.delete(sessionID);
-                  else own.sticky.set(sessionID, next.id);
-                }
                 Object.assign(state, trial);
                 log(Effect.logInfo("anthropic: failover", { from: from.id, to: next.id, sessionID }));
                 return result;
@@ -567,7 +486,15 @@ export default Plugin.define({
             if (response.ok) {
               state.commit(state.started);
               const { account } = state;
-              if (account !== own && event.kind === "primary" && (await saves(own, sessionID)))
+              if (account === own) own.sticky.delete(sessionID);
+              else own.sticky.set(sessionID, account.id);
+              if (
+                route.top &&
+                account.main &&
+                account !== own &&
+                event.kind === "primary" &&
+                (await saves(own, sessionID))
+              )
                 await serial(sessionID, async () => {
                   if ((await current(event, own)) && !event.request.signal.aborted)
                     await persist(sessionID, event.model, account.id);
@@ -578,10 +505,14 @@ export default Plugin.define({
 
           const settled = await settle(state, state.token, watch(state.account, event.response));
           if (typeof settled === "string") {
-            const moved =
-              settled === "transient" && (await moves(own, sessionID)) ? await move(state.account) : undefined;
+            if (settled === "shell") {
+              event.response = failure(state.account, settled);
+              return;
+            }
+            unavailable(route, state.account, settled);
+            const moved = route.fixed ? undefined : await move(state.account);
             if (moved) await finish(moved);
-            else event.response = failure(state.account, settled);
+            else event.response = exhausted(route, own);
             return;
           }
 
@@ -599,7 +530,7 @@ export default Plugin.define({
             if (!moved) {
               if (event.kind === "primary" && !event.request.signal.aborted) recordLimit(sessionID, until);
               log(
-                Effect.logWarning("anthropic: every Claude account is capped", {
+                Effect.logWarning("anthropic: no usable Claude account after cap", {
                   from: state.account.id,
                   sessionID,
                   until: new Date(until).toISOString(),
@@ -614,6 +545,7 @@ export default Plugin.define({
         { providerID: own.id },
       );
     }
-    return () => timers.forEach(clearInterval);
+    const release = [...coordinators.values()].map((credentials) => credentials.listen(log));
+    return () => release.forEach((close) => close());
   },
 });

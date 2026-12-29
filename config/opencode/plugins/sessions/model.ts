@@ -186,6 +186,7 @@ export async function select(
       if (busy(session) || session.revert) return { session, ref };
     }
     await ctx.session.switchModel({ sessionID: session.id, model: ref });
+    if (choice && intent.providerID === pool && !accounts.has(ref.providerID)) await observe(ctx, choice, session, ref);
     return { session, ref };
   });
 }
@@ -245,11 +246,10 @@ export async function setModel(
     sessionID,
     async (list) => {
       if (providerID !== pool) return { ref };
-      const refusal = lacks(pooled(list), ref);
-      if (refusal) return refusal;
       const eligible = all.filter((account) => !lacks(list, { ...ref, providerID: account.id }));
-      const { account } = await pick(modelID, eligible);
-      return { ref: { ...ref, providerID: account.id }, intent: account.main ? ref : undefined };
+      if (!eligible.length) return lacks(pooled(list), ref)!;
+      const { anchor } = await pick(modelID, eligible);
+      return { ref: { ...ref, providerID: anchor }, intent: ref };
     },
     { store, supported, expectedRevision },
   );

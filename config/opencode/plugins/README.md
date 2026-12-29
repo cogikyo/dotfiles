@@ -81,7 +81,8 @@ With none, the resume fails.
 `fallback` limits the shared queue by model ID without reordering it.
 Use `[]` for user picks and councils to forbid Cursor and other models; linked steps always use `[]`.
 Claude account failover still applies.
-A direct `anthropic*` pick sets the starting account and implies `[]`; it can move to another Claude account only on a cap.
+A direct `anthropic*` pick sets the starting account and implies `[]`.
+Unless the user pinned that account on the workflow card, HTTP failover can still move a request on a cap or login failure.
 Naming another account on resume doesn't move it.
 The [HTTP account hook](anthropic/README.md#usage-caps-and-failover) handles request failover separately.
 
@@ -1527,9 +1528,19 @@ The TUI steps through favorites, adding each step to recent models. An error nam
 - Both controls fall back to Trend when both main accounts are capped.
   If all three are capped, `ctrl+m` picks the first to reopen and warns.
 
-On a main session's first turn, automatic placement ranks only Cogikyo and Cullyn for the agent default, config default or unpinned model inherited through `session_create`.
+On a main session's first turn, automatic placement prefers Cogikyo and Cullyn for the agent default, config default or unpinned model inherited through `session_create`.
 It keeps the model and variant, requires both to be listed and skips sessions with a recorded switch before the first prompt.
 See [Default model](#default-model) for Dashboard overrides.
+
+The [account hook](anthropic/README.md#credential-refresh) shares one renewal timer per account across locations.
+It runs the Claude CLI 4½ minutes before expiry and checks failing logins on disk every minute.
+Terminal errors stop retries until the login changes.
+The log includes exit details and redacted excerpts.
+
+On a cap or credential failure, roots try the other main account before Trend.
+A main root can use Trend without saving it as the session model and returns to a usable main account on the next request.
+Even a root with `metadata.pinned: true` can use another account without changing its saved model.
+Children and explicit Trend roots can also [fail over](anthropic/README.md#usage-caps-and-failover) on credential errors.
 
 ### When prompt changes take effect
 
@@ -2106,7 +2117,8 @@ It holds a partial JSON object mapping role keys (`owner`, `coordinator`, `task`
 A missing, unreadable, malformed, or non-object file falls back to the first Ctrl+M pick, and unknown keys or invalid values are ignored per role without failing the session.
 
 Existing unsettled role sessions get their first check at the next prompt or idle inbox input, while settled sessions keep their current model even if role defaults change.
-Automatic role routing and quota recovery exclude Anthropic Trend, but manually selected Trend Opus `xhigh` still counts as using the Opus default.
+Automatic role routing and quota recovery use Trend only when neither main Claude account has room.
+Manually selected Trend Opus `xhigh` still counts as using the Opus default.
 The plugin skips pinned sessions (`metadata.pinned: true`) and waits for a capped default to reopen.
 Scope edits leave the model alone, and later model or effort changes from Ctrl+M, Lab, or `session_model` stick.
 
@@ -2400,13 +2412,15 @@ The global revision changes on every Apply, and sessions following the default t
 
 **A Claude default** either uses the `claude` pool or names one account.
 On the pool, the main accounts count as one model, so a session never switches just to change account.
-A default on the pool never puts a top-level session on Trend.
+If Trend is the only open account, pooled root placement and `setModel` save the main account due to reopen first.
+The HTTP hook uses Trend temporarily, even without a global default.
+The pool saves Trend only if neither main lists the chosen model and variant.
 A default that names `anthropic-cullyn`, `anthropic-personal` or `anthropic` (Trend) pins sessions to that account:
 
 - **Sessions on any other account** switch to it under the rules above, and new sessions and forks start on it.
-- **While it's out of room**, a session on a Claude account with room stays there, and any other session takes the pool's choice.
+- **While it's unavailable**, a session on a usable main account stays there and others follow the pool.
   - It doesn't follow the pool's ranking after that, since each move costs the session its prompt cache.
-  - It returns at its next prompt or idle after the account reopens, including when failover moved it mid-turn.
+  - It returns at its next prompt or idle after the named account has room and fresh credentials.
 - **Changing only the Claude account in one session** isn't a pick, so the session returns to the named account.
   - A Claude pick saved through `setModel` still means the pool, or Trend if the pick named Trend.
 
@@ -2467,7 +2481,7 @@ For a session the default doesn't cover, such as one running another agent, `set
 After [Claude account failover](anthropic/README.md#usage-caps-and-failover) or [OpenAI login selection](#openai-guard), `sessions/recovery.ts` handles confirmed rate and usage limits on primary Collab and child requests.
 Only children try the same Claude model on Cursor before the shared queue.
 Recovery retries the same step on the first available `xhigh` pick in `sessions/picks.ts`, skipping models that failed this turn.
-Root recovery excludes Anthropic Trend.
+For Claude, root recovery prefers Cogikyo and Cullyn, then Trend below 90% of its 5-hour limit.
 Children use [lane restrictions](#lanes) and stay in the same session and workflow step.
 It preserves pinned sessions and user changes to the model or variant.
 It stops the model switch if the failed step already produced text or called a tool.

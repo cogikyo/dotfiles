@@ -28,50 +28,60 @@ When updating, carry over these changes to `transforms.js`, the only exception:
 
 ## Credential refresh
 
-At startup and every five minutes, the plugin checks each account's `.credentials.json` locally.
-It refreshes within an hour of expiry, normally one exchange per token lifetime.
-Requests also renew expired or rejected tokens.
+Only the Claude CLI renews tokens and writes `.credentials.json`.
+All loaded locations share one timer and one renewal at a time per account.
+The first location checks the file at startup and the last one to unload clears the timer.
 
-`credentials.ts` re-reads the file under a per-account lock and adopts a fresh token from another process before trying an exchange.
-It writes by atomic rename only if the prior access token still matches, preserving other JSON fields and file mode.
+`credentials.ts` schedules renewal **4½ minutes before expiry**, inside the CLI's 5-minute window.
+If the account is already in that window, renewal starts immediately.
+Requests also renew rejected tokens and those with a minute or less left.
 
-A failed early exchange leaves the current token in place and logs the HTTP status and OAuth code when available.
-Transient failures back off before retrying.
-After a terminal failure, the `Credentials` instance remembers the rejected refresh token and skips further exchanges for it.
+Under a per-account lock, the plugin checks for a fresh token from another process before running tool-free `claude -p` with Haiku and the account's `CLAUDE_CONFIG_DIR`.
+It uses a new, fresh token even if the CLI then fails, since Haiku can hit a quota after renewal.
+If the CLI succeeds without rotating a still-usable token, renewal waits until the last minute or a 401.
 
-If renewal fails on a rejected token or one with at most a minute left, the plugin can run one tool-free `claude -p` Haiku call with the account's `CLAUDE_CONFIG_DIR`.
-It adopts only a different, fresh access token written to disk.
-Even failed CLI attempts count toward the limit of one per account every 15 minutes across processes.
+On failure, the server logs the CLI exit details and short, redacted output excerpts.
+Transient failures allow one early retry after two minutes while the token is still usable.
+Otherwise, processes share a 15-minute cooldown.
+A terminal login error stops further attempts with that refresh token.
+While credentials are missing, dead or failing, the plugin checks disk every minute so it can pick up a new login and notify [Revive](../README.md#revive).
 
 An isolated V2 data directory does **not** isolate refresh locks (`claude-auth-refresh-<digest>.lock`) or recovery markers (`claude-auth-recovery-<digest>`).
 Both live in `~/.local/share/opencode/` regardless of XDG overrides.
 
 ## Usage caps and failover
 
-Missing credentials or unrecovered terminal failures return a 401 with the login command and never trigger failover.
-Transient refresh failures return a 429 with a retry hint unless a Cogikyo or Cullyn root can fail over.
+Before sending, the hook skips accounts with a fresh cached cap or a live cap mark.
+A usage-cap 429 marks the account capped in server memory until reset.
+On a cap, missing login or transient refresh failure, the hook tries the remaining open accounts.
+Only a user's **workflow account pin** (`workflowAccount`) locks a child to one account.
+A root model pin (`metadata.pinned`) prevents saving a switch but still allows another account to serve the request.
 
-A usage-cap 429 triggers HTTP failover and marks the account capped in server memory until reset.
 `pool.ts` shares these marks and the weekly pace ranking with [lanes](../README.md#lanes).
 Cached usage counts toward caps only while fresh.
 Accounts without usable weekly readings rank last.
 HTTP failover treats Trend's 5-hour window as full at 100%, pooled lanes at 90%.
 
-Automatic root placement and root failover choose only Cogikyo or Cullyn, though a [default model](../README.md#default-model) can name Trend.
+Automatic root placement and failover prefer Cogikyo and Cullyn by weekly pace.
+Trend is the fallback when neither main account can serve the request.
+When both mains are capped, a pooled root saves the listed main that reopens first and sends through Trend.
+It saves Trend only if neither main lists the model and variant.
 
-- **Cogikyo and Cullyn roots** save the replacement after a successful primary response.
-  The account, model and variant survive restarts and cap resets.
-- **Trend roots** keep a replacement only while Trend's cap mark lasts.
+- **Cogikyo and Cullyn roots** save a switch to the other main account after a successful primary response.
+  A switch to Trend leaves the session model alone until a main account can serve it again.
+- **Explicit Trend roots** return to Trend when it has room and usable credentials.
   A root following a named Claude default saves the replacement instead and returns when the named account reopens.
-- **Children** keep a replacement to preserve the prompt cache, even after the original cap lifts.
+- **Children** rank all accounts together and keep a working replacement to preserve the prompt cache.
   HTTP failover can change accounts regardless of `fallback` without changing the child's selected provider.
-  If the user picked a specific account on the workflow card, the child stops at that account's cap and needs the user's direction to switch.
 
-Both children and Trend roots drop capped or unavailable replacements.
 The hook never saves a switch for titles, compactions, pinned sessions or mid-request model changes.
 Saving a switch costs two cache writes on the new account: the resend built for the old account, then the next request with a new `# Your Model` line and thinking blocks.
 
-If all alternatives are capped or lack usable credentials, the hook returns the original 429.
+If no open account has usable credentials, a missing or dead login returns a 401 with the login command.
+Transient failures alone return a 429 with a retry hint.
+Both can trigger [Revive](../README.md#revive).
+
+If all accounts are capped or a live usage-cap 429 leaves no usable alternative, the hook reports the cap.
 For a primary request that wasn't aborted, it records exhaustion until the session's next primary Claude request or cap expiry.
 [Quota recovery](../README.md#quota-recovery) handles model changes after account failover.
 
