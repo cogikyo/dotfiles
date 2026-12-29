@@ -89,6 +89,13 @@ const skip: Verdict = { action: "skip" };
 
 const handoff =
   /\bstill open\b[^.?!:]*:|\bwaiting on your?\b|\byour (?:yes|go|call|approval)\b|\brequires (?:separate )?approval\b|\btell me\b|\bsay (?:if|so)\b/iu;
+const incidental = [
+  /\b(?:(?:nothing|no decisions?) (?:is|are)|no longer|not(?: still)?) waiting on your?\b/giu,
+  /(?<!\byou)(?: will|['’]ll) tell me\b/giu,
+  /\b(?:approval cards?|what your approval (?:means|is for))\b/giu,
+  /^(?:i|we)(?:['’]ve| have) recorded your yes\b/giu,
+  /\bneeds your yes that (?:day|night)(?=$|[.,;!])/giu,
+];
 const approvalAsk = /\bapprov(?:al|e|ed|ing)\b/iu;
 const newApproval = /\b(?:requires\s+(?:separate\s+)?approval|separate\s+approval)\b/iu;
 const qid = /\bqst_[A-Za-z0-9]{8,60}\b/gu;
@@ -123,20 +130,24 @@ function sentences(text: string, keep?: ReadonlySet<string>): string[] {
 const cites = (sentence: string, ids: ReadonlySet<string>) =>
   [...sentence.matchAll(qid)].some(([found]) => ids.has(found));
 
-export function waiting(text: string, optional?: ReadonlySet<string>): boolean {
+function asks(sentence: string, standby: boolean, signal = handoff): boolean {
+  if (sentence.includes("?")) return true;
+  if (!standby) return signal.test(sentence);
+  let plain = sentence.replaceAll("**", "");
+  for (const phrase of incidental) plain = plain.replaceAll(phrase, "");
+  return signal.test(plain);
+}
+
+export function waiting(text: string, optional?: ReadonlySet<string>, standby = false): boolean {
   return sentences(text, optional).some(
     (sentence) =>
-      (sentence.includes("?") || handoff.test(sentence)) &&
-      (!optional?.size || !cites(sentence, optional) || approvalAsk.test(sentence)),
+      asks(sentence, standby) && (!optional?.size || !cites(sentence, optional) || approvalAsk.test(sentence)),
   );
 }
 
-function approving(text: string, hasOpenApproval: boolean): boolean {
-  return sentences(text).some((sentence) => {
-    if (!approvalAsk.test(sentence)) return false;
-    if (!hasOpenApproval) return sentence.includes("?") || handoff.test(sentence);
-    return sentence.includes("?") || newApproval.test(sentence);
-  });
+function approving(text: string, hasOpenApproval: boolean, standby = false): boolean {
+  const signal = hasOpenApproval ? newApproval : handoff;
+  return sentences(text).some((sentence) => approvalAsk.test(sentence) && asks(sentence, standby, signal));
 }
 
 function closing(message: Message): string {
@@ -409,8 +420,8 @@ export function review(info: Turn): Verdict {
   const steps = held ? [] : uncoveredDecisions(info.flow, decisions, approvals);
   const text = closing(reply);
   const ask = questionWait
-    ? approving(text, approvals.length > 0)
-    : waiting(text, jobs.length || running ? optionalIDs : undefined);
+    ? approving(text, approvals.length > 0, info.standby)
+    : waiting(text, jobs.length || running ? optionalIDs : undefined, info.standby);
   const decision = !held && !deciding && (steps.length > 0 || ask);
   if (!unstarted.length && !returned.length && !decision) {
     if (jobs.length || running || wait) return skip;
