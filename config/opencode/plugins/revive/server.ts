@@ -1,24 +1,32 @@
 import type { OpenCodeEvent, SessionExecutionFailed } from "@opencode/client/promise";
 import { Plugin } from "@opencode/plugin";
 import { Effect, Fiber, Schema } from "effect";
+import { onRecovery, ready as usable, refreshLimited } from "../anthropic/credentials.ts";
+import { survey } from "../anthropic/pool.ts";
 import { located } from "../mail/store.ts";
 import { api as openai } from "../openai/rpc.ts";
 import { Failure, free, inspect, started } from "./guard.ts";
 import { tell, type Unheard, waiting } from "./jobs.ts";
 
 const types = ["session.execution.failed", "credential.switched", "session.step.ended"] as const;
-type Event = Extract<OpenCodeEvent, { type: (typeof types)[number] }>;
+type Event = Extract<OpenCodeEvent, { type: (typeof types)[number] }> | { type: "claude.recovered"; created: number };
 const key = "incidents";
 const lifetime = 24 * 60 * 60 * 1000;
-const text = [
-  "OpenAI access returned after an authentication failure. Inspect the actual session, pending work and any effects first.",
-  "Continue only unfinished work that is still approved. Yield to newer instructions and stop if the state is unclear.",
-  "Do not repeat prompts, tools or effects, grant approvals, or automatically restart children. This notice authorizes nothing.",
-].join(" ");
+const text = (provider: string) =>
+  [
+    `${provider} access returned after an authentication failure. Inspect the actual session, pending work and any effects first.`,
+    "Continue only unfinished work that is still approved. Yield to newer instructions and stop if the state is unclear.",
+    "Do not repeat prompts, tools or effects, grant approvals, or automatically restart children. This notice authorizes nothing.",
+  ].join(" ");
 
 const Incident = Schema.Struct({ ...Failure.fields, model: Schema.String, claimed: Schema.Boolean, hints: Schema.Int });
 type Incident = typeof Incident.Type;
-const Ledger = Schema.Struct({ switched: Schema.Int, hint: Schema.Int, incidents: Schema.Array(Incident) });
+const Ledger = Schema.Struct({
+  switched: Schema.Int,
+  hint: Schema.Int,
+  claudeHint: Schema.optional(Schema.Int),
+  incidents: Schema.Array(Incident),
+});
 type Ledger = typeof Ledger.Type;
 type Listener = { ctx: Plugin.Context; signal: AbortSignal; ready?: boolean };
 type Target = { listener: Listener; entry: Incident; modelID: string };
@@ -39,6 +47,7 @@ const host = globalThis as typeof globalThis & { [shared]?: Map<string, Owner> }
 const owners = (host[shared] ??= new Map());
 
 function authentication({ type, status, message }: SessionExecutionFailed["data"]["error"]) {
+  if (type === "provider.rate-limit") return status === 429 && message === refreshLimited;
   if (status !== undefined && status !== 401) return false;
   if (type !== "provider.auth" && type !== "provider.unknown" && type !== "provider.invalid-request") return false;
   if (
@@ -118,27 +127,33 @@ async function verify(run: Run, group: Target[], switched: number, login: boolea
 
 type Claim = (entry: Incident, claimed: boolean) => Promise<void>;
 
-async function dispatch(run: Run, { listener, entry }: Target, switched: number, claim: Claim) {
-  const current = () => !listener.signal.aborted && run.owner.switched === switched && recent(entry.at);
+const claude = (entry: Incident) => JSON.parse(entry.model).providerID !== "openai";
+
+async function dispatch(run: Run, { listener, entry, modelID }: Target, switched: number, claim: Claim) {
+  const local = claude(entry);
+  const current = () => !listener.signal.aborted && (local || run.owner.switched === switched) && recent(entry.at);
   if (!current()) return;
   await claim(entry, true);
   try {
     if (!current()) return claim(entry, false);
     const available = await free(listener.ctx, run.file, entry.sessionID);
+    const accounts = local && available ? await survey(modelID) : undefined;
     if (!current()) return claim(entry, false);
     if (!available) return;
     if (inspect(run.file, entry)?.model !== entry.model) return;
+    if (accounts && !accounts.some(({ id, capped }) => !capped.length && usable(id))) return claim(entry, false);
   } catch {
     run.fail("final inspection");
     await claim(entry, false);
     return;
   }
+  const provider = local ? "Claude" : "OpenAI";
   await listener.ctx.session
     .synthetic({
       sessionID: entry.sessionID,
       id: `msg_revive_${entry.idle}`,
-      text,
-      description: "OpenAI access returned",
+      text: text(provider),
+      description: `${provider} access returned`,
       metadata: { source: "revive", failure: entry.idle },
       delivery: "queue",
     })
@@ -159,18 +174,24 @@ async function record(run: Run, event: SessionExecutionFailed, incidents: readon
 
 function candidates(
   file: string,
-  { switched, hint, incidents }: Ledger,
+  { switched, hint, claudeHint = 0, incidents }: Ledger,
   event: Exclude<Event, SessionExecutionFailed>,
 ) {
-  if (event.type === "credential.switched")
-    return incidents.filter((entry) => !entry.claimed && entry.at < event.created);
-  if (hint && event.created < hint + 10 * 60_000) return [];
-  const pending = incidents.filter(
-    (entry) => !entry.claimed && entry.sessionID !== event.data.sessionID && entry.hints < 3,
-  );
+  if (event.type !== "session.step.ended")
+    return incidents.filter(
+      (entry) => !entry.claimed && entry.at < event.created && claude(entry) === (event.type === "claude.recovered"),
+    );
+  const pending = incidents.filter((entry) => {
+    if (entry.claimed || entry.sessionID === event.data.sessionID || entry.hints >= 3) return false;
+    const last = claude(entry) ? claudeHint : hint;
+    return !last || event.created >= last + 10 * 60_000;
+  });
   if (!pending.length) return [];
-  const since = started(file, event);
-  return since && since > switched ? pending.filter((entry) => entry.at < since) : [];
+  const step = started(file, event);
+  if (!step) return [];
+  const local = step.providerID !== "openai";
+  if (!local && step.started <= switched) return [];
+  return pending.filter((entry) => claude(entry) === local && entry.at < step.started);
 }
 
 async function inspectTargets(run: Run, pending: Incident[]) {
@@ -222,18 +243,19 @@ async function handle(run: Run, event: Event) {
     if (!event.data.credentialID) return;
   }
   const { switched } = ledger;
-  if (switched !== owner.switched) return;
   const pending = candidates(file, ledger, event);
   if (!pending.length) return;
+  const local = claude(pending[0]);
+  if (!local && switched !== owner.switched) return;
   const { held, targets } = await inspectTargets(run, pending);
-  if (switched !== owner.switched) return;
-  const used = new Set(login ? [] : targets.map(({ entry }) => entry));
+  if (!local && switched !== owner.switched) return;
+  const used = new Set(event.type === "session.step.ended" ? targets.map(({ entry }) => entry) : []);
   const incidents = live.map((entry) => {
     if (held.has(entry)) return Object.assign({}, entry, { claimed: true });
     if (used.has(entry)) return Object.assign({}, entry, { hints: entry.hints + 1 });
     return entry;
   });
-  if (used.size) await save({ hint: event.created, incidents });
+  if (used.size) await save({ [local ? "claudeHint" : "hint"]: event.created, incidents });
   else if (held.size) await save({ incidents });
   const claim: Claim = (entry, claimed) =>
     save({
@@ -245,6 +267,7 @@ async function handle(run: Run, event: Event) {
   const groups = Map.groupBy(targets, (target) => target.modelID);
   await targets.reduce(async (previous, target) => {
     await previous;
+    if (local) return dispatch(run, target, switched, claim);
     const { modelID } = target;
     if (!access.has(modelID)) access.set(modelID, await verify(run, groups.get(modelID)!, switched, login));
     if (access.get(modelID)) await dispatch(run, target, switched, claim);
@@ -275,7 +298,11 @@ export function attach(ctx: Plugin.Context, file: string, fail: Fail) {
     owner.queue = owner.queue.then(() => handle(run, event)).catch(() => fail(event.type));
     return owner.queue;
   };
+  const unsubscribe = onRecovery(({ at }) => {
+    if (owner.listeners.values().next().value === listener) void receive({ type: "claude.recovered", created: at });
+  });
   const close = async () => {
+    unsubscribe();
     controller.abort();
     owner.listeners.delete(listener);
     await owner.queue;

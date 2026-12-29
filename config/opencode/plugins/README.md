@@ -2512,6 +2512,22 @@ If a child cannot switch safely, the host sends its usual error report to the pa
 The context hook asks the parent to check prior work before continuing.
 Recovery never parks or replaces a child.
 
+### Revive
+
+`revive` can wake a top-level Collab session that stopped on an OpenAI authentication error or a Claude login or refresh failure.
+Claude usage caps and agent-shell errors don't qualify.
+The plugin keeps observed failures for 24 hours and never scans old failed turns at startup.
+
+An OpenAI login change triggers the [guard's probe](#openai-guard) on the failed model.
+A new Claude token triggers a local check: at least one Claude account must have fresh credentials on disk and no cap.
+Any of the three accounts can qualify, even for a root with a pinned model.
+The check sends no Anthropic request.
+A successful step in another session on the same service can trigger the same check, at most once every 10 minutes and three times per incident.
+
+Before sending one continuation notice, the plugin checks the failed turn and the session again.
+It skips partial output, newer input, pending decisions, active or paused goals, holds, parks and closed or hidden sessions.
+The notice grants no approval and tells Collab to check what already happened before continuing.
+
 ### Jobs cut off by a restart
 
 If the server dies during a background job, the next server leaves the job's notice in the session's inbox without starting a turn.
