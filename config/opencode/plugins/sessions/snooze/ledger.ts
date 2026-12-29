@@ -9,6 +9,7 @@ import { RootID } from "../../focus/rpc.ts";
 import { opened } from "../../mail/store.ts";
 import type { Ship } from "../../workflow/ship.ts";
 import { graph, serial } from "../writes.ts";
+import { key, stored } from "./key.ts";
 import { Control, ID, Outcome, Wake, Why } from "./terms.ts";
 
 const Member = Schema.Struct({
@@ -84,9 +85,6 @@ const Ledger = Schema.Struct({
 export type Ledger = typeof Ledger.Type;
 const decode = Schema.decodeUnknownSync(Ledger, { onExcessProperty: "error" });
 const decodeMode = Schema.decodeUnknownSync(Control, { onExcessProperty: "error" });
-export const key = "snooze";
-export const namespace = (name: string) => `plugin:${Buffer.from(name, "utf16le").swap16().toString("hex")}:`;
-export const stored = namespace("sessions") + key;
 export const hash = (input: unknown) =>
   new Bun.CryptoHasher("sha256").update(JSON.stringify(input)).digest("base64url");
 export const fresh = () => crypto.randomUUID();

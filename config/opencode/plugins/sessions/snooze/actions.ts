@@ -5,6 +5,7 @@ import { located } from "../../mail/receipts.ts";
 import { tryReserveAdmission } from "../../publish/pending.ts";
 import { serial } from "../../workflow/review.ts";
 import { humanInput } from "../hold.ts";
+import { namespace } from "./key.ts";
 import {
   contains,
   delivered,
@@ -13,7 +14,6 @@ import {
   latest,
   load,
   mode,
-  namespace,
   type Group,
   type Ledger,
   type Member,

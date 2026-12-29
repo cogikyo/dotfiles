@@ -11,7 +11,8 @@ import { halts, holds } from "../hold.ts";
 import { screen } from "../inventory.ts";
 import { ancestors, below } from "../query.ts";
 import { recover } from "../roles.ts";
-import { active, hash, latest, mode, namespace, read, type Group, type Ledger } from "./ledger.ts";
+import { namespace } from "./key.ts";
+import { active, hash, latest, mode, read, type Group, type Ledger } from "./ledger.ts";
 import type { Control, Group as View, Root, Roster } from "./terms.ts";
 
 const prefix = namespace("publish");

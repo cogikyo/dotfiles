@@ -1,7 +1,7 @@
 import { constants, Database, type SQLQueryBindings } from "bun:sqlite";
 import { writeFileSync } from "node:fs";
 import type { Query } from "./server.ts";
-import { stored as snooze } from "./snooze/ledger.ts";
+import { stored as snooze } from "./snooze/key.ts";
 import { retag, tag, title } from "./tags.ts";
 
 const excerpt = 800;
