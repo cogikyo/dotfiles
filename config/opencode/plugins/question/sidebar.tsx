@@ -2,8 +2,8 @@ import type { Plugin } from "@opencode/plugin/tui";
 import { RGBA, TextAttributes, type BoxRenderable } from "@opentui/core";
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 import { tint } from "../artifact/link.ts";
-import { inline, type Span } from "../inline.ts";
 import { mix } from "../statusline/working.tsx";
+import { inline, type Span } from "./inline.ts";
 import type { Group, LiveStore } from "./live.ts";
 import { readLink, type Row } from "./rpc.ts";
 

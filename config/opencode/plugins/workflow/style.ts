@@ -1,7 +1,7 @@
 import { StyledText, TextAttributes, type RGBA, type TextChunk } from "@opentui/core";
 import type { Plugin } from "@opencode/plugin/tui";
-import { chunk, type Span } from "../inline.ts";
 import { glyphs } from "../lanes/label.ts";
+import { chunk, type Span } from "../question/inline.ts";
 import { colors, roles } from "../statusline/palette.ts";
 import type { Owner, Role } from "./parse.ts";
 import type { Phase } from "./progress.ts";

@@ -13,7 +13,7 @@ import {
 import type { Plugin } from "@opencode/plugin/tui";
 import { Schema } from "effect";
 import { open, tint } from "../artifact/link.ts";
-import { chunk, inline, type Span } from "../inline.ts";
+import { chunk, inline, type Span } from "../question/inline.ts";
 import { offer, plans, type Page } from "../question/plans.ts";
 import { Ask as Current, caps, id as questionID } from "../question/rpc.ts";
 import { parchment, scroll } from "../question/sidebar.tsx";

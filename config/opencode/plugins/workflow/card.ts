@@ -1,6 +1,6 @@
 import { clip } from "../byline/notice.ts";
-import { inline } from "../inline.ts";
 import { family } from "../lanes/label.ts";
+import { inline } from "../question/inline.ts";
 import { draw, type Graph } from "./graph.ts";
 import {
   plain,

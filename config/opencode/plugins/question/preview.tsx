@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { open, tint } from "../artifact/link.ts";
-import { inline } from "../inline.ts";
+import { inline } from "./inline.ts";
 import { readLabel, readLink, type Row } from "./rpc.ts";
 import { Action, parchment, scroll, type Context } from "./sidebar.tsx";
 

@@ -2,7 +2,7 @@ import type { Plugin } from "@opencode/plugin/tui";
 import type { Renderable, ScrollBoxRenderable, TextareaRenderable } from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
-import { inline } from "../inline.ts";
+import { inline } from "../question/inline.ts";
 import { chatEditor, restore } from "../question/quote.ts";
 import { Action, bold, ink, Prose, Rail, secondary } from "../question/sidebar.tsx";
 import { digest, type Item, offered, send, unseen, yes } from "./item.ts";

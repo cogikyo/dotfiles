@@ -1,9 +1,9 @@
 import { homedir } from "node:os";
 import { useTerminalDimensions } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
-import { inline } from "../inline.ts";
 import { runIt } from "../run/runner.ts";
 import { Runs } from "../run/strip.tsx";
+import { inline } from "./inline.ts";
 import { live, required, TAP_GUARD_MS, winnerLabel, type LiveStore, type Receipt } from "./live.ts";
 import { DockPreviews } from "./preview.tsx";
 import { replies, type Replies } from "./quote.ts";

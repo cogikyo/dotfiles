@@ -3,7 +3,7 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 import { clip } from "../byline/notice.ts";
 import { glyphs } from "../lanes/label.ts";
 import { hover, spinner } from "../context/section.tsx";
-import { inline } from "../inline.ts";
+import { inline } from "../question/inline.ts";
 import { Prose } from "../question/sidebar.tsx";
 import type { Live } from "./live.ts";
 import { roles, topic, type Step } from "./parse.ts";
