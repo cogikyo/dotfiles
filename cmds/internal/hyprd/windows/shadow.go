@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 
+	"dotfiles/cmds/internal/config"
 	"dotfiles/cmds/internal/hyprd/hypr"
 	"dotfiles/cmds/internal/hyprd/state"
 )
@@ -31,14 +32,31 @@ func Park(h *hypr.Client, w hypr.Window, wsID int) error {
 	return Fit(h, w.Address, wsID)
 }
 
+func CanAutoEnroll(tiled []hypr.Window) bool {
+	if len(tiled) != 3 {
+		return false
+	}
+	class := config.ThreeBody["browser"].Class
+	browsers := 0
+	for i := range tiled {
+		if MatchesTarget(&tiled[i], class, "") {
+			browsers++
+		}
+	}
+	return browsers < 2
+}
+
 func Adopt(h *hypr.Client, s *state.State, clients []hypr.Window, addr string, wsID int, shadow bool) error {
 	if wsID < 1 || wsID > 5 || s.Arranging(wsID) || s.GetMonocle(wsID) != nil || Parked(s.GetThreeBody(wsID), clients) != nil {
 		return nil
 	}
 	tiled := Tiled(clients, wsID)
+	if !CanAutoEnroll(tiled) {
+		return nil
+	}
 	slaves := GetSlaves(tiled)
 	j := SlaveIndex(slaves, addr)
-	if len(tiled) != 3 || len(slaves) != 2 || j < 0 {
+	if len(slaves) != 2 || j < 0 {
 		return nil
 	}
 	active, parked := slaves[j], slaves[1-j]

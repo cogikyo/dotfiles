@@ -115,7 +115,9 @@ hyprd shadow list            # list windows parked on shadow workspace
 
 Each workspace has a master, one visible slave, and at most one shadow parked on `special:shadow`.
 The shadow floats at its workspace's slave size, so a toggle or `hyprd swap` trades slots without resizing the app.
-A third tiled window opening on workspaces 1–5 becomes the visible slave and parks the previous slave as the shadow, without changing the focused workspace; further windows tile normally.
+On workspaces 1–5, a third tiled window becomes the visible slave and parks the previous slave as the shadow without changing the focused workspace.
+If at least two of the three windows are Firefox windows, all three stay tiled.
+Further windows tile normally.
 `special:shadow` is never shown.
 Outside monocle, focusing a parked window swaps it into its own workspace's slave slot instead, and an unowned one tiles on the target or active workspace.
 
@@ -294,7 +296,7 @@ Command meanings:
 - `show` prints the saved `snapshot.yaml`.
 - `restore` opens the snapshot as a new window, or moves its open window to the target workspace.
   - It never changes the focused workspace.
-  - As the workspace's third tiled window, it takes the slave or shadow role its session gives the browser.
+  - As the workspace's third tiled window, it takes the session's slave or shadow role unless another Firefox window is already tiled there.
   - `--force` resets the open window in place, and `--group <name>` replaces or adds one tab group in it.
   - `--ws <n>` overrides the target workspace, and `--dry-run` reports the action without taking it.
 

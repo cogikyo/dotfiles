@@ -281,7 +281,7 @@ func (tb *ThreeBody) focusWithEnroll(wsID int, bodyName, class, title, launchCmd
 		return "", err
 	}
 
-	if len(tiled) == 3 {
+	if windows.CanAutoEnroll(tiled) {
 		return tb.enroll(tiled, wsID, class, title)
 	}
 
