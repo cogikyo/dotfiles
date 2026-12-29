@@ -3,6 +3,8 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 import { clip } from "../byline/notice.ts";
 import { glyphs } from "../lanes/label.ts";
 import { hover, spinner } from "../context/section.tsx";
+import { inline } from "../inline.ts";
+import { Prose } from "../question/sidebar.tsx";
 import type { Live } from "./live.ts";
 import { roles, topic, type Step } from "./parse.ts";
 import { complete, symbols, type Phase } from "./progress.ts";
@@ -10,6 +12,11 @@ import { sigil } from "./stake.ts";
 import { icon, ink, palette, shades, type Row, type Segment, type Tone } from "./style.ts";
 
 type Context = Plugin.Context;
+
+function linked(text: string) {
+  const parts = inline(text, "literal");
+  return parts.some((part) => part.link) ? parts : undefined;
+}
 
 const quiet: Partial<Record<Phase, Tone>> = { done: "muted", skipped: "muted", failed: "error" };
 
@@ -45,7 +52,8 @@ function Sidebar(props: { context: Context; live: Live; sessionID: string; open:
           return name ? sigil(name) : "";
         };
         const hue = () => tones()[stake() ?? "text"];
-        const lines = () => fold(title(), room(), Bun.stringWidth(lead() + count()));
+        const heading = createMemo(() => linked(title()));
+        const lines = () => (heading() ? [] : fold(title(), room(), Bun.stringWidth(lead() + count())));
         return (
           <box flexDirection="column">
             <box flexDirection="row">
@@ -56,14 +64,20 @@ function Sidebar(props: { context: Context; live: Live; sessionID: string; open:
                 flexDirection="column"
                 flexGrow={1}
                 minWidth={0}
-                onMouseDown={() => props.open()}
+                onMouseDown={(event) => {
+                  if (!props.context.renderer.getLinkAt(event.x, event.y)) props.open();
+                }}
                 onSizeChange={function () {
                   setRoom(this.width);
                 }}
               >
-                <text fg={hue()} wrapMode="none">
+                <text fg={hue()} wrapMode={heading() ? "word" : "none"}>
                   {lead()}
-                  <b>{lines()[0]}</b>
+                  <b>
+                    <Show when={heading()} fallback={lines()[0]}>
+                      {(parts) => <Prose context={props.context} text={parts()} />}
+                    </Show>
+                  </b>
                   <span style={{ fg: theme().muted }}>{count()}</span>
                 </text>
                 <For each={lines().slice(1)}>
@@ -111,25 +125,39 @@ function Row(props: {
 }) {
   const [hovered, setHovered] = createSignal(false);
   const [room, setRoom] = createSignal(0);
+  const heading = createMemo(() => linked(topic(props.step.headline)));
   const tones = createMemo(() => palette(props.context.theme, props.context.themeMode));
   const cells = createMemo(() =>
-    line(props.step, props.phase, room() || 37, { digits: props.digits, frame: props.frame, agent: props.agent }),
+    line(props.step, props.phase, room() || 37, {
+      digits: props.digits,
+      frame: props.frame,
+      agent: props.agent,
+      name: heading()
+        ?.map((part) => part.text)
+        .join(""),
+    }),
   );
 
   return (
     <box
       flexDirection="row"
-      onMouseDown={() => props.open()}
+      onMouseDown={(event) => {
+        if (!props.context.renderer.getLinkAt(event.x, event.y)) props.open();
+      }}
       onMouseOver={() => setHovered(true)}
       onMouseOut={() => setHovered(false)}
       onSizeChange={function () {
         setRoom(this.width);
       }}
     >
-      <text wrapMode="none">
+      <text wrapMode={heading() ? "word" : "none"}>
         <For each={cells()}>
           {(cell, index) => (
-            <span style={{ fg: hovered() && index() === 1 ? hover : tones()[cell.tone] }}>{cell.text}</span>
+            <span style={{ fg: hovered() && index() === 1 ? hover : tones()[cell.tone] }}>
+              <Show when={index() === 1 && heading()} fallback={cell.text}>
+                {(parts) => <Prose context={props.context} text={parts()} />}
+              </Show>
+            </span>
           )}
         </For>
       </text>
@@ -180,7 +208,12 @@ function fold(text: string, width: number, reserve: number) {
   return [...lines, current];
 }
 
-function line(step: Step, phase: Phase, width: number, look: { digits: number; frame: string; agent?: string }): Row {
+function line(
+  step: Step,
+  phase: Phase,
+  width: number,
+  look: { digits: number; frame: string; agent?: string; name?: string },
+): Row {
   const running = phase === "running";
   const coming = phase === "ready" || phase === "waiting";
   const hue = (look.agent && role(look.agent)) || ink(step.owner).tone;
@@ -188,7 +221,7 @@ function line(step: Step, phase: Phase, width: number, look: { digits: number; f
   const lead = `${glyph} ${String(step.n).padStart(look.digits)} `;
   const tag = look.agent ? label(look.agent, running ? hue : undefined) : [];
   const used = Bun.stringWidth(lead) + tag.reduce((sum, { text }) => sum + Bun.stringWidth(text), 0);
-  const name = clip(topic(step.headline), Math.max(1, width - used - (tag.length ? 1 : 0)));
+  const name = look.name ?? clip(topic(step.headline), Math.max(1, width - used - (tag.length ? 1 : 0)));
   const gap = width - used - Bun.stringWidth(name);
   return [
     { text: lead, tone: running || coming ? hue : shades[phase] },

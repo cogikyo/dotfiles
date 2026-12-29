@@ -1,4 +1,5 @@
 import { clip } from "../byline/notice.ts";
+import { inline } from "../inline.ts";
 import { family } from "../lanes/label.ts";
 import { draw, type Graph } from "./graph.ts";
 import {
@@ -38,11 +39,20 @@ const seen: Segment = { text: "◉ ", tone: "success" };
 const gap = 2;
 const minTitle = 20;
 
+function prose(text: string, style: Omit<Segment, "text"> = { tone: "text" }): Row {
+  return inline(text, "literal").map((part) => Object.assign({}, style, part));
+}
+
+const linked = (row: Row) => row.some(({ link }) => link);
+
 export function closed(offer: Proposal, width: number): Row[] {
   if (width <= 0) return [];
   const tag = tagline(offer.card.title);
   const rev: Row = offer.base ? [{ text: `rev ${offer.base + 1}`, tone: "muted" }] : [];
-  return [...banner(offer, rev, width), ...(tag ? [fit([{ text: tag, tone: "text" }], width)] : [])];
+  const rows = banner(offer, rev, width);
+  if (!tag) return rows;
+  const line = prose(tag);
+  return rows.concat(linked(line) ? wrapRow(line, width) : [fit(line, width)]);
 }
 
 export function proposal(offer: Proposal, width: number): Row[] {
@@ -53,8 +63,7 @@ export function proposal(offer: Proposal, width: number): Row[] {
     { text: " · pending", tone: "yellow" },
   ];
   const head = banner(offer, rev, width);
-  for (const paragraph of [tagline(flow.title), flow.summary ?? ""])
-    for (const text of wrap(paragraph, width)) head.push([{ text, tone: "text" }]);
+  for (const paragraph of [tagline(flow.title), flow.summary ?? ""]) head.push(...wrapRow(prose(paragraph), width));
   const body = plan(flow.steps, width, undefined, true);
   return head.length && body.length ? [...head, [], ...body] : [...head, ...body];
 }
@@ -63,16 +72,16 @@ export function card(flow: Workflow, width: number, progress?: Progress): Row[] 
   const { stake } = flow;
   const head: Row[] = flow.errors.map(({ line, message }) => [{ text: `✗ line ${line}: ${message}`, tone: "error" }]);
   const title = stake
-    ? [...emblem(stake), { text: topic(flow.title), tone: stake, bold: true }]
+    ? [...emblem(stake), ...prose(topic(flow.title), { tone: stake, bold: true })]
     : headline(flow.title, { tone: "accent", bold: true });
-  if (flow.title) head.push(progress ? heading(title, flow.steps, progress, width) : title);
+  if (flow.title) head.push(...(progress ? heading(title, flow.steps, progress, width) : [title]));
   const tag = stake && tagline(flow.title);
-  if (tag) head.push([{ text: tag, tone: "text" }]);
-  for (const text of wrap(flow.summary ?? "", width)) head.push([{ text, tone: "text" }]);
+  if (tag) head.push(prose(tag));
+  head.push(...wrapRow(prose(flow.summary ?? ""), width));
   if (progress?.diff) head.push(...(head.length ? [[]] : []), ...revision(progress.diff));
   const body = plan(flow.steps, width, progress, false);
   const rows = head.length && body.length ? [...head, [], ...body] : [...head, ...body];
-  return rows.map((row) => fit(row, width));
+  return rows.flatMap((row) => (linked(row) && span(row) > width ? wrapRow(row, width) : [fit(row, width)]));
 }
 
 function banner({ card: { title, stake, errors = [] }, was }: Proposal, right: Row, width: number): Row[] {
@@ -82,7 +91,7 @@ function banner({ card: { title, stake, errors = [] }, was }: Proposal, right: R
   if (!title) return rows;
   const lead = stake ? emblem(stake, was) : [];
   const [first = [], ...rest] = wrapRow(
-    [{ text: topic(title), tone: stake ?? "accent", bold: true }],
+    prose(topic(title), { tone: stake ?? "accent", bold: true }),
     width - span(lead),
     width,
   );
@@ -126,18 +135,19 @@ function fromProposal({ card: draft, seats }: Proposal): Workflow {
   };
 }
 
-function heading(title: Row, steps: readonly Step[], progress: Progress, width: number): Row {
+function heading(title: Row, steps: readonly Step[], progress: Progress, width: number): Row[] {
   const { rev, phases: states } = progress;
   const right: Row = [{ text: `rev ${rev} · ${complete(states)}/${steps.length}`, tone: "muted" }];
-  if (span(right) + gap >= width) return title;
-  return opening({ lead: [], badge: [], title, right }, width);
+  if (span(right) + gap >= width) return [title];
+  if (linked(title) && span(title) + gap + span(right) > width) return [title, right];
+  return [opening({ lead: [], badge: [], title, right }, width)];
 }
 
 function revision(diff: Diff): Row[] {
-  const rows: Row[] = entries(diff).map(({ label, text }) => [
-    { text: `  ${label} `, tone: "muted" },
-    { text, tone: "text" },
-  ]);
+  const rows = entries(diff).map(({ label, text }) => {
+    const lead: Row = [{ text: `  ${label} `, tone: "muted" }];
+    return lead.concat(prose(text));
+  });
   return [
     [
       { text: "↻ ", tone: "orange" },
@@ -169,12 +179,7 @@ function plan(list: readonly Step[], width: number, progress: Progress | undefin
   const rows = graph ? [...center(graph.rows, width), []] : [];
   for (const [index, part] of sections.entries()) {
     if (index) rows.push([]);
-    if (exact) rows.push(...wrappedSection(part, wide, width));
-    else {
-      const { notes, ...parts } = part;
-      const indent: Row = [{ text: " ".repeat(span(parts.lead)), tone: "muted" }];
-      rows.push(opening(wide ? parts : { ...parts, right: [] }, width), ...notes.map((row) => indent.concat(row)));
-    }
+    rows.push(...sectionRows(part, wide, width, exact));
   }
   return rows;
 }
@@ -257,12 +262,18 @@ function spaces(size: number): Row {
   return size > 0 ? [{ text: " ".repeat(size), tone: "muted" }] : [];
 }
 
-function wrappedSection(part: Section, wide: boolean, width: number): Row[] {
+function sectionRows(part: Section, wide: boolean, width: number, exact: boolean): Row[] {
   const indentWidth = span(part.lead);
   const indent = spaces(indentWidth);
-  const rows = wrappedHead(part, wide ? part.right : [], indent, width);
-  if (!wide && part.right.length) rows.push(...wrappedSeat(part.right, indent, Math.max(1, width - indentWidth)));
-  for (const note of part.notes) rows.push(...wrappedNote(note, indentWidth, width));
+  const right = wide ? part.right : [];
+  const rows =
+    exact || linked(part.title) ? wrappedHead(part, right, indent, width) : [opening({ ...part, right }, width)];
+  if (exact && !wide && part.right.length)
+    rows.push(...wrappedSeat(part.right, indent, Math.max(1, width - indentWidth)));
+  for (const note of part.notes) {
+    if (exact || linked(note)) rows.push(...wrappedNote(note, indentWidth, width));
+    else rows.push(indent.concat(note));
+  }
   return rows;
 }
 
@@ -293,7 +304,14 @@ function wrappedNote(note: Row, indentWidth: number, width: number): Row[] {
 }
 
 function same(a: Segment, b: Segment) {
-  return a.tone === b.tone && a.bg === b.bg && a.bold === b.bold && a.italic === b.italic && a.dim === b.dim;
+  return (
+    a.tone === b.tone &&
+    a.bg === b.bg &&
+    a.bold === b.bold &&
+    a.italic === b.italic &&
+    a.dim === b.dim &&
+    a.link === b.link
+  );
 }
 
 function push(row: Row, segment: Segment) {
@@ -358,7 +376,8 @@ function wrapRow(row: Row, firstWidth: number, restWidth = firstWidth, deferFirs
     if (used + pad + size <= limit) {
       if (pad) {
         const prev = current[current.length - 1];
-        push(current, { text: " ", tone: prev.tone, bold: prev.bold, italic: prev.italic });
+        const link = prev.link === word[0].link ? prev.link : undefined;
+        push(current, { text: " ", tone: prev.tone, bold: prev.bold, italic: prev.italic, link });
       }
       word.forEach((segment) => push(current, segment));
       used += pad + size;
@@ -381,8 +400,8 @@ function wrapRow(row: Row, firstWidth: number, restWidth = firstWidth, deferFirs
 
 function headline(text: string, style: Omit<Segment, "text">): Row {
   const lead = topic(text);
-  const main: Segment = { text: lead, ...style };
-  return lead === text ? [main] : [main, { text: text.slice(lead.length), tone: "text" }];
+  const main = prose(lead, style);
+  return lead === text ? main : [...main, ...prose(text.slice(lead.length))];
 }
 
 function opening({ lead, badge, title, right }: Omit<Section, "notes">, width: number): Row {
@@ -439,27 +458,17 @@ function ship({ kind, text }: Line, go: { spent: boolean } | "ask" | undefined):
 function mark({ kind, text }: Exclude<Detail, Line>, bullet: Segment, tone: Segment["tone"] = "text"): Row {
   switch (kind) {
     case "item":
-      return [bullet, { text, tone }];
+      return [bullet, ...prose(text, { tone })];
     case "done":
-      return [
-        { text: "⚑ ", tone: "success" },
-        { text, tone: "text" },
-      ];
+      return [{ text: "⚑ ", tone: "success" }, ...prose(text)];
     case "if":
-      return [
-        { text: "⑂ only if ", tone: "muted" },
-        { text, tone: "text", italic: true },
-      ];
+      return [{ text: "⑂ only if ", tone: "muted" }, ...prose(text, { tone: "text", italic: true })];
   }
 }
 
 function center(graph: readonly Row[], width: number): Row[] {
   const pad: Row = [{ text: " ".repeat(Math.floor((width - Math.max(...graph.map(span))) / 2)), tone: "muted" }];
   return graph.map((row) => pad.concat(row));
-}
-
-function wrap(text: string, width: number) {
-  return wrapRow([{ text, tone: "text" }], width).map((line) => line.map((segment) => segment.text).join(""));
 }
 
 function fit(row: Row, width: number): Row {

@@ -2,9 +2,10 @@ import type { Plugin } from "@opencode/plugin/tui";
 import type { Renderable, ScrollBoxRenderable, TextareaRenderable } from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
+import { inline } from "../inline.ts";
 import { chatEditor, restore } from "../question/quote.ts";
-import { Action, bold, ink, Rail, secondary } from "../question/sidebar.tsx";
-import { digest, type Item, offered, send, yes } from "./item.ts";
+import { Action, bold, ink, Prose, Rail, secondary } from "../question/sidebar.tsx";
+import { digest, type Item, offered, send, unseen, yes } from "./item.ts";
 import { buyBrief, cardOnly, deployBrief, headers, pushBrief } from "./offer.ts";
 import { Exact } from "./exact.tsx";
 import { api, type Shipped, type Stage } from "./rpc.ts";
@@ -30,7 +31,8 @@ function brief({ kind, target, body }: Item) {
     const renewal = renews === "No" ? "Doesn't renew" : `Renews ${renews}`;
     return {
       title: `${name} · ${price}`,
-      text: `${target} · ${renewal} · ${pays}\n\n${lead}`,
+      text: `${target} · ${renewal} · ${pays}`,
+      prose: lead,
       details,
     };
   }
@@ -39,34 +41,50 @@ function brief({ kind, target, body }: Item) {
   const { name, lead, steps, risks, details, refs } = parsed;
   return {
     title: name,
-    text: `${target}\n\n${lead}\n\n${list("Steps", steps)}\n\n${list("Risks", risks)}`,
+    text: target,
+    prose: `${lead}\n\n${list("Steps", steps)}\n\n${list("Risks", risks)}`,
     details: [details, refs].filter(Boolean).join("\n\n"),
   };
 }
 
 function Entry(props: { context: Context; item: Item; held: boolean; alone: boolean; open: boolean; run: () => void }) {
   const theme = () => props.context.theme;
-  const view = () => brief(props.item);
+  const view = createMemo(() => brief(props.item));
   const label = () => `${headers[props.item.kind]}: ${view().title}`;
+  const title = createMemo(() => (view().prose && !unseen.test(label()) ? inline(label(), "literal") : undefined));
+  const fg = () => (props.held ? theme().text.muted : ink(theme()));
   return (
     <box flexDirection="column" flexShrink={0}>
       <Show
         when={!props.alone}
         fallback={
           <text fg={ink(theme())} attributes={bold}>
-            {label()}
+            <Show when={title()} fallback={label()}>
+              {(parts) => <Prose context={props.context} text={parts()} />}
+            </Show>
           </text>
         }
       >
         <Action
           context={props.context}
           prefix={props.held ? "[ ] " : "[✓] "}
-          label={label()}
+          label={title() ?? label()}
           primary={!props.held}
           run={props.run}
         />
       </Show>
-      <Exact context={props.context} text={view().text} fg={props.held ? theme().text.muted : ink(theme())} />
+      <Exact context={props.context} text={view().text} fg={fg()} />
+      <Show when={view().prose}>
+        {(text) => (
+          <box marginTop={1}>
+            <Show when={!unseen.test(text())} fallback={<Exact context={props.context} text={text()} fg={fg()} />}>
+              <text fg={fg()}>
+                <Prose context={props.context} text={inline(text(), "literal")} />
+              </text>
+            </Show>
+          </box>
+        )}
+      </Show>
       <Show when={props.open && view().details}>
         <Exact context={props.context} text={`\n${view().details}`} fg={secondary(theme())} />
       </Show>

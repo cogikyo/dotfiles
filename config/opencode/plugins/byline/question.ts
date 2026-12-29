@@ -12,7 +12,8 @@ import {
 } from "@opentui/core";
 import type { Plugin } from "@opencode/plugin/tui";
 import { Schema } from "effect";
-import { open } from "../artifact/link.ts";
+import { open, tint } from "../artifact/link.ts";
+import { chunk, inline, type Span } from "../inline.ts";
 import { offer, plans, type Page } from "../question/plans.ts";
 import { Ask as Current, caps, id as questionID } from "../question/rpc.ts";
 import { parchment, scroll } from "../question/sidebar.tsx";
@@ -29,7 +30,7 @@ type Ask = { header: string; question: string; options: readonly Option[]; link?
 type Answer = { choices: readonly string[]; typed: readonly string[]; images?: string };
 type Form = { asks: readonly Ask[]; answers?: readonly Answer[]; note?: string };
 export type History = { entries: ReadonlyMap<string, readonly (Form | undefined)[]>; pages?: ReturnType<typeof plans> };
-type Tones = { accent: RGBA; text: RGBA; muted: RGBA; rule: RGBA; agreed: RGBA; star: RGBA };
+type Tones = { accent: RGBA; text: RGBA; muted: RGBA; rule: RGBA; agreed: RGBA; star: RGBA; web: RGBA };
 type Paint = { renderer: CliRenderer; tones: Tones; column: number; room: number; visit: (link: string) => void };
 type Scan = { context: Context; sessionID: string; ledger: Ledger; receipts: ReturnType<typeof receipts> };
 
@@ -222,7 +223,7 @@ function reply(message: Notice, id: string, item: Card): Form | undefined {
   const options = (item.options ?? []).map(({ label, description, recommended: star }) => ({
     label,
     name: label,
-    description: description?.replace(/\s+/g, " ").trim() ?? "",
+    description: description ?? "",
     star: !!star,
   }));
   for (const label of given.choices) {
@@ -289,7 +290,7 @@ function ask(value: unknown): Ask | undefined {
 
 function option(value: unknown): Option | undefined {
   if (!record(value) || typeof value.label !== "string") return;
-  const description = typeof value.description === "string" ? value.description.replace(/\s+/g, " ").trim() : "";
+  const description = typeof value.description === "string" ? value.description : "";
   return {
     label: value.label,
     name: value.label.replace(recommended, ""),
@@ -325,6 +326,7 @@ function palette(context: Context): Tones {
     rule: theme.border.base,
     agreed: theme.text.feedback.success.base,
     star: theme.text.action.primary.selected,
+    web: tint(context, false),
   };
 }
 
@@ -386,12 +388,19 @@ function section({ header, question: text, options, link }: Ask, answer: Answer 
   const nodes: Renderable[] = [];
   if (header.trim()) {
     nodes.push(
-      link ? clickable(renderer, header.trim(), () => paint.visit(link)) : line(renderer, header.trim(), tones.muted),
+      link
+        ? clickable(renderer, header.trim(), () => paint.visit(link))
+        : line(renderer, words(header.trim(), tones.muted, tones.web), tones.muted),
     );
   }
-  nodes.push(new TextRenderable(renderer, { content: text, fg: tones.accent, attributes: TextAttributes.BOLD }));
-  const width = Math.max(...options.map(span));
-  for (const item of options) nodes.push(choice(item, answer?.choices.includes(item.label) ?? false, width, paint));
+  nodes.push(new TextRenderable(renderer, { content: words(text, tones.accent, tones.web, true) }));
+  const choices = options.map((item) => {
+    const name = inline(item.name, "literal");
+    const size = Bun.stringWidth(name.map((span) => span.text).join("")) + (item.star ? 2 : 0);
+    return { ...item, name, size };
+  });
+  const width = Math.max(...choices.map(({ size }) => size));
+  for (const item of choices) nodes.push(choice(item, answer?.choices.includes(item.label) ?? false, width, paint));
   for (const value of answer?.typed ?? []) nodes.push(typed(value, paint));
   if (answer?.images) nodes.push(line(renderer, `    ${answer.images}`, tones.muted));
   else if (answer && !answer.choices.length && !answer.typed.length)
@@ -399,31 +408,46 @@ function section({ header, question: text, options, link }: Ask, answer: Answer 
   return nodes;
 }
 
-function choice(item: Option, picked: boolean, width: number, { renderer, tones, room }: Paint) {
+type Choice = Omit<Option, "name"> & { name: Span[]; size: number };
+
+function choice(item: Choice, picked: boolean, width: number, { renderer, tones, room }: Paint) {
   const agreed = picked && item.star;
-  const chunks: TextChunk[] = [
-    fg(agreed ? tones.agreed : tones.accent)(picked ? "  ✓ " : "    "),
-    fg(agreed ? tones.agreed : picked ? tones.text : tones.muted)(item.name),
-  ];
+  const color = agreed ? tones.agreed : picked ? tones.text : tones.muted;
+  const prefix = fg(agreed ? tones.agreed : tones.accent)(picked ? "  ✓ " : "    ");
+  const chunks = item.name.map((span) => chunk(span, color, tones.web));
   if (item.star) chunks.push(fg(agreed ? tones.agreed : tones.star)(" ★"));
-  const gap = " ".repeat(width - span(item) + 2);
+  const gap = " ".repeat(width - item.size + 2);
   const left = room - 4 - width - 2;
-  if (item.description && left > 1) chunks.push(fg(tones.muted)(gap + clip(item.description, left)));
-  return new TextRenderable(renderer, { content: new StyledText(chunks), wrapMode: picked ? "word" : "none" });
+  const description = inline(item.description);
+  const rich = [...item.name, ...description].some(({ link, bold, italic }) => link || bold || italic);
+  if (rich && item.description)
+    chunks.push(
+      fg(tones.muted)(left > 1 ? gap : "  "),
+      ...description.map((span) => chunk(span, tones.muted, tones.web)),
+    );
+  else if (item.description && left > 1)
+    chunks.push(fg(tones.muted)(gap + clip(item.description.replace(/\s+/g, " ").trim(), left)));
+  return indented(renderer, prefix, new StyledText(chunks), picked || rich);
 }
 
 function typed(value: string, { renderer, tones }: Paint) {
+  return indented(renderer, fg(tones.accent)("  ✎ "), words(value, tones.text, tones.web), true);
+}
+
+function indented(renderer: CliRenderer, prefix: TextChunk, content: StyledText, wrap: boolean) {
   const box = new BoxRenderable(renderer, { flexDirection: "row", flexShrink: 0 });
-  box.add(new TextRenderable(renderer, { content: "  ✎ ", fg: tones.accent, flexShrink: 0 }));
-  box.add(new TextRenderable(renderer, { content: value, fg: tones.text, flexGrow: 1, flexShrink: 1 }));
+  box.add(new TextRenderable(renderer, { content: new StyledText([prefix]), flexShrink: 0 }));
+  box.add(new TextRenderable(renderer, { content, flexGrow: 1, flexShrink: 1, wrapMode: wrap ? "word" : "none" }));
   return box;
 }
 
-function span({ name, star }: Option) {
-  return Bun.stringWidth(name) + (star ? 2 : 0);
+function words(value: string, color: RGBA, web: RGBA, bold = false) {
+  const spans = inline(value);
+  const strong = bold && !spans.some((span) => span.bold);
+  return new StyledText(spans.map((span) => chunk({ bold: strong, ...span }, color, web)));
 }
 
-function line(renderer: CliRenderer, content: string, color: RGBA) {
+function line(renderer: CliRenderer, content: string | StyledText, color: RGBA) {
   return new TextRenderable(renderer, { content, fg: color, flexShrink: 0 });
 }
 

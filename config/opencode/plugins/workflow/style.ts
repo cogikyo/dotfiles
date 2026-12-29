@@ -1,5 +1,6 @@
 import { StyledText, TextAttributes, type RGBA, type TextChunk } from "@opentui/core";
 import type { Plugin } from "@opencode/plugin/tui";
+import { chunk, type Span } from "../inline.ts";
 import { glyphs } from "../lanes/label.ts";
 import { colors, roles } from "../statusline/palette.ts";
 import type { Owner, Role } from "./parse.ts";
@@ -10,6 +11,7 @@ export type Tone =
   | Role
   | Stake
   | "accent"
+  | "link"
   | "text"
   | "muted"
   | "error"
@@ -20,7 +22,7 @@ export type Tone =
   | "sky"
   | "card";
 
-export type Segment = { text: string; tone: Tone; bg?: Tone; bold?: boolean; italic?: boolean; dim?: boolean };
+export type Segment = Span & { tone: Tone; bg?: Tone; dim?: boolean };
 
 export type Row = Segment[];
 
@@ -70,6 +72,7 @@ export function palette(theme: Plugin.Context["theme"], mode: Plugin.Context["th
   };
   return {
     accent: (hues.purple ?? theme.hue.accent)[mode === "light" ? 300 : 200],
+    link: theme.hue.interactive[mode === "light" ? 300 : 200],
     text: theme.text.base,
     muted: theme.text.muted,
     error: theme.text.feedback.error.base,
@@ -94,14 +97,12 @@ export function styled(rows: readonly Row[], tones: Record<Tone, RGBA>) {
   return new StyledText(
     rows.flatMap((row, index): TextChunk[] => [
       ...(index ? [{ __isChunk: true as const, text: "\n" }] : []),
-      ...row.map(({ text, tone, bg, bold, italic, dim }) => ({
-        __isChunk: true as const,
-        text,
-        fg: tones[tone],
-        bg: bg && tones[bg],
-        attributes:
-          (bold ? TextAttributes.BOLD : 0) | (italic ? TextAttributes.ITALIC : 0) | (dim ? TextAttributes.DIM : 0),
-      })),
+      ...row.map((segment) => {
+        const part = chunk(segment, tones[segment.tone], tones.link);
+        if (segment.bg) part.bg = tones[segment.bg];
+        if (segment.dim) part.attributes = (part.attributes ?? 0) | TextAttributes.DIM;
+        return part;
+      }),
     ]),
   );
 }

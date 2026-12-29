@@ -1,18 +1,12 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { open, tint } from "../artifact/link.ts";
+import { inline } from "../inline.ts";
 import { readLabel, readLink, type Row } from "./rpc.ts";
 import { Action, parchment, scroll, type Context } from "./sidebar.tsx";
 
 const icon = { image: "\u{f02e9}", page: "\u{f059f}" };
 
-const address = String.raw`https://lab\.cogikyo\.com/sessions/(?:media/[0-9a-f]{32}|html/[0-9a-f]{64})`;
-const apart = '(?<![\\w/]|://[^\\s<>"`()[\\]|]*)';
-const ended = String.raw`(?![\w/#%&=~@+-]|[.,:;!?]+[\w/?#%&=~@+-])`;
-const mention = new RegExp(
-  String.raw`\[(?<label>(?:[^\\[\]\n]|\\.)+)\]\((?<target>${address})\)|${apart}(?<bare>${address})${ended}`,
-  "gu",
-);
-const escaped = /\\([!-/:-@[-`{-~])/gu;
+const address = /^https:\/\/lab\.cogikyo\.com\/sessions\/(?:media\/[0-9a-f]{32}|html\/[0-9a-f]{64})$/u;
 
 function previews(row: Row) {
   if (row.terminal) return [];
@@ -20,9 +14,10 @@ function previews(row: Row) {
   const page = readLink(row);
   if (page) found.set(page, readLabel);
   for (const text of [row.text, row.context, ...row.options.map((option) => option.description ?? "")]) {
-    for (const { groups: { label = "", target, bare } = {} } of text.matchAll(mention)) {
-      const url = target ?? bare;
-      const name = label.replaceAll(escaped, "$1").trim();
+    for (const { link } of inline(text)) {
+      if (!link || !address.test(link.url)) continue;
+      const { url } = link;
+      const name = link.label?.trim() ?? "";
       found.set(url, found.get(url) || (name.includes(url) ? "" : name));
     }
   }

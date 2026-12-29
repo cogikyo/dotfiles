@@ -1,6 +1,8 @@
 import type { Plugin } from "@opencode/plugin/tui";
 import { RGBA, TextAttributes, type BoxRenderable } from "@opentui/core";
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { tint } from "../artifact/link.ts";
+import { inline, type Span } from "../inline.ts";
 import { mix } from "../statusline/working.tsx";
 import type { Group, LiveStore } from "./live.ts";
 import { readLink, type Row } from "./rpc.ts";
@@ -51,9 +53,26 @@ export function Rail(props: { borderColor: RGBA; backgroundColor: RGBA; children
   );
 }
 
+export function Prose(props: { context: Context; text: string | Span[] }) {
+  const spans = createMemo(() => (typeof props.text === "string" ? inline(props.text) : props.text));
+  return (
+    <For each={spans()}>
+      {({ text, bold: strong, italic, link }) =>
+        link ? (
+          <a href={link.url} style={{ bold: strong, italic, underline: true, fg: tint(props.context, false) }}>
+            {text}
+          </a>
+        ) : (
+          <span style={{ bold: strong, italic }}>{text}</span>
+        )
+      }
+    </For>
+  );
+}
+
 export function Action(props: {
   context: Context;
-  label: string;
+  label: string | Span[];
   prefix?: string;
   run: () => void;
   primary?: boolean;
@@ -65,6 +84,12 @@ export function Action(props: {
   const [over, hover] = createSignal(false);
   let box: BoxRenderable;
   let down = false;
+  const label = createMemo(() => {
+    const value = props.label;
+    return typeof value === "string" ? { text: value } : { spans: value };
+  });
+  const linked = () => !!label().spans?.some(({ link }) => link);
+  const hit = (x: number, y: number) => linked() && props.context.renderer.getLinkAt(x, y);
   const theme = () => props.context.theme;
   const color = () => {
     if (props.disabled) return theme().text.muted;
@@ -97,14 +122,23 @@ export function Action(props: {
         down = false;
       }}
       onMouseDown={(e) => {
-        down = e.button === 0 && !props.disabled;
+        down = e.button === 0 && !props.disabled && !hit(e.x, e.y);
         e.stopPropagation();
       }}
-      onMouseUp={(e) => {
-        e.stopPropagation();
-        const run = down && e.button === 0 && !e.isDragging && !props.disabled && within(e.x, e.y);
+      onMouseDrag={() => {
         down = false;
-        if (run) props.run();
+      }}
+      onMouseUp={(e) => {
+        const pressed = down;
+        down = false;
+        if (hit(e.x, e.y)) return;
+        if (e.isDragging && linked()) {
+          const selection = props.context.renderer.getSelection();
+          if (!selection?.isStart || selection.behavior !== "cell") return;
+        }
+        e.stopPropagation();
+        if (pressed && e.button === 0 && (!e.isDragging || linked()) && !props.disabled && within(e.x, e.y))
+          props.run();
       }}
     >
       <Show when={props.prefix}>
@@ -117,8 +151,10 @@ export function Action(props: {
           {props.prefix}
         </text>
       </Show>
-      <text selectable={false} wrapMode="word" flexShrink={1} minWidth={0} fg={color()} attributes={attrs()}>
-        {props.label}
+      <text selectable={linked()} wrapMode="word" flexShrink={1} minWidth={0} fg={color()} attributes={attrs()}>
+        <Show when={label().spans} fallback={label().text}>
+          {(spans) => <Prose context={props.context} text={spans()} />}
+        </Show>
       </text>
     </box>
   );
@@ -139,7 +175,7 @@ function SidebarRow(props: { context: Context; store: LiveStore; sessionID: stri
           primary={selected()}
           tone={page()?.tone ?? (selected() ? ink(theme()) : undefined)}
           prefix={page()?.prefix ?? `${mark()} `}
-          label={props.row.header}
+          label={inline(props.row.header)}
           run={() => props.store.select(props.sessionID, props.row.id)}
         />
       </box>

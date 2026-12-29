@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { useTerminalDimensions } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
+import { inline } from "../inline.ts";
 import { runIt } from "../run/runner.ts";
 import { Runs } from "../run/strip.tsx";
 import { live, required, TAP_GUARD_MS, winnerLabel, type LiveStore, type Receipt } from "./live.ts";
@@ -15,6 +16,7 @@ import {
   ink,
   Pager,
   paper,
+  Prose,
   Rail,
   secondary,
   SidebarQuestions,
@@ -49,6 +51,7 @@ function DockMeta(props: { context: Context; sessionID: string; row: Row }) {
 
 function DockBody(props: { context: Context; row: Row; details: boolean; maxHeight: number }) {
   const theme = () => props.context.theme;
+  const lead = createMemo(() => inline(props.row.text));
   const described = createMemo(() => props.row.options.filter((item) => item.description?.trim()));
   return (
     <scrollbox
@@ -56,8 +59,8 @@ function DockBody(props: { context: Context; row: Row; details: boolean; maxHeig
       contentOptions={{ minHeight: 0 }}
       horizontalScrollbarOptions={{ visible: false }}
     >
-      <text fg={paper(props.row)?.tone ?? ink(theme())} attributes={bold}>
-        {props.row.text}
+      <text fg={paper(props.row)?.tone ?? ink(theme())} attributes={lead().some((part) => part.bold) ? 0 : bold}>
+        <Prose context={props.context} text={lead()} />
       </text>
       <Show when={props.row.terminal}>
         {(term) => (
@@ -69,12 +72,17 @@ function DockBody(props: { context: Context; row: Row; details: boolean; maxHeig
       </Show>
       <Show when={props.details}>
         <box flexDirection="column" marginTop={1}>
-          <text fg={secondary(theme())}>{props.row.context}</text>
+          <text fg={secondary(theme())}>
+            <Prose context={props.context} text={props.row.context} />
+          </text>
           <For each={described()}>
             {(opt) => (
               <text fg={secondary(theme())}>
-                <span style={{ fg: ink(theme()) }}>{opt.label}</span>
-                {` — ${opt.description ?? ""}`}
+                <span style={{ fg: ink(theme()) }}>
+                  <Prose context={props.context} text={inline(opt.label, "literal")} />
+                </span>
+                {" — "}
+                <Prose context={props.context} text={opt.description ?? ""} />
               </text>
             )}
           </For>
@@ -117,7 +125,7 @@ function DockChoices(props: {
                   context={props.context}
                   choice={roomy() ? "roomy" : "compact"}
                   prefix={prefix()}
-                  label={props.row.terminal && option.label === runIt ? "Open" : option.label}
+                  label={props.row.terminal && option.label === runIt ? "Open" : inline(option.label, "literal")}
                   primary={!props.row.multiple || chosen()}
                   disabled={busy()}
                   run={() =>
@@ -313,7 +321,7 @@ function ReceiptView(props: { context: Context; store: LiveStore; sessionID: str
     <box flexDirection="row" flexWrap="wrap" columnGap={2} paddingLeft={3} paddingRight={2}>
       <text fg={page()?.tone ?? (reopenable() ? secondary(theme()) : theme().text.feedback.warning.base)}>
         {page()?.prefix}
-        {receiptSummary(props.context, props.receipt)}
+        <Prose context={props.context} text={receiptSummary(props.context, props.receipt)} />
       </text>
       <Show when={reopenable()}>
         {(closedRow) => (
@@ -344,7 +352,11 @@ function ComposerTop(props: { context: Context; store: LiveStore; sessionID: str
     const aside = props.store.open(props.sessionID).find(props.store.aside);
     if (!aside) return [];
     return [
-      { ...paper(aside), label: `Show · ${aside.header}`, run: () => props.store.select(props.sessionID, aside.id) },
+      {
+        ...paper(aside),
+        label: inline(`Show · ${aside.header}`),
+        run: () => props.store.select(props.sessionID, aside.id),
+      },
     ];
   });
   const reply = untrack(() => replies(props.context, props.store, props.sessionID));
@@ -387,7 +399,7 @@ function ComposerTop(props: { context: Context; store: LiveStore; sessionID: str
               <box paddingLeft={3}>
                 <Action
                   context={props.context}
-                  label={`View unsent reply · ${draft().header}`}
+                  label={inline(`View unsent reply · ${draft().header}`)}
                   run={() => reply.recover(draft())}
                 />
               </box>
@@ -395,9 +407,11 @@ function ComposerTop(props: { context: Context; store: LiveStore; sessionID: str
           </Show>
           <Show when={reply.stale()}>
             {(stale) => (
-              <text
-                fg={theme().text.feedback.warning.base}
-              >{`   ${stale().header} closed. Copy or clear your unsent reply.`}</text>
+              <text fg={theme().text.feedback.warning.base}>
+                {"   "}
+                <Prose context={props.context} text={stale().header} />
+                {" closed. Copy or clear your unsent reply."}
+              </text>
             )}
           </Show>
           <Show when={!target() && !reply.stale() && reply.waiting()[0]}>
@@ -406,7 +420,7 @@ function ComposerTop(props: { context: Context; store: LiveStore; sessionID: str
                 <Action
                   context={props.context}
                   {...paper(row())}
-                  label={`Reply before chat · ${row().header}`}
+                  label={inline(`Reply before chat · ${row().header}`)}
                   run={() => props.store.select(props.sessionID, row().id)}
                 />
               </box>
