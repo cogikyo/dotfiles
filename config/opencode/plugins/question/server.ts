@@ -241,10 +241,11 @@ function hostFor(ctx: Plugin.Context, run: <A, E>(effect: Effect.Effect<A, E>) =
   };
 }
 
-const progress = (ctx: Plugin.Context, flow?: Flow) =>
+const progress = (ctx: Plugin.Context, background: Turn["background"], flow?: Flow) =>
   Effect.gen(function* () {
     const lanes: Record<string, Lane> = {};
     if (!flow) return lanes;
+    const delegating = new Set(background.filter((job) => job.kind === "subagent").map((job) => job.sessionID));
     for (const [sessionID, n] of Object.entries(flow.links)) {
       if (flow.marks[n]) continue;
       const child = yield* ctx.session.get({ sessionID: Session.ID.make(sessionID) }).pipe(Effect.option);
@@ -257,7 +258,7 @@ const progress = (ctx: Plugin.Context, flow?: Flow) =>
         },
         outcome,
       });
-      if (state) lanes[sessionID] = state.lane;
+      if (state) lanes[sessionID] = outcome === "succeeded" && delegating.has(sessionID) ? "running" : state.lane;
     }
     return lanes;
   });
@@ -287,7 +288,7 @@ const check = (
           : Effect.logError("question: workflow state failed", cause).pipe(Effect.as(undefined)),
       ),
     );
-    const lanes = yield* progress(ctx, state?.flow);
+    const lanes = yield* progress(ctx, background, state?.flow);
     const standby =
       standsBy(recover(session)) && state !== undefined && !state.flow && (!goal || goal.status === "complete");
     const hold =
