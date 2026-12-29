@@ -817,8 +817,13 @@ If master has moved forward, the server does this instead:
 3. It runs two checks in the checkout's `config/opencode`, in this order:
    - `bun node_modules/typescript/bin/tsc -p .` gets 1 minute.
    - `bun test --timeout=30000 plugins` gets 4 minutes, and one more try if it fails.
-4. It saves the new tip in the set, then runs `git merge --ff-only`.
-   - If master moved in the meantime, it starts over, at most three times.
+4. It saves the new tip in the set.
+
+For either fast-forward, Git locks master at the expected commit before changing the index or files.
+If another Git process holds the index or a ref, Publish releases its locks and waits briefly before retrying.
+If another commit got there first, Publish starts over, at most three times.
+While `git update-ref` holds the lock, `git merge --ff-only` updates the live index and files against a temporary detached `HEAD`.
+Only then does the transaction move master.
 
 Each test gets 30 seconds, because a busy machine can push one past Bun's default of 5.
 If only the second test run passes, the note names the test that failed in the first.

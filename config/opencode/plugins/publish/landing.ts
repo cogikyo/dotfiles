@@ -1,10 +1,12 @@
 import { Effect } from "effect";
 import { execFile } from "node:child_process";
-import { realpath, symlink } from "node:fs/promises";
+import { mkdtempDisposable, readdir, realpath, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { within } from "../guard/paths.ts";
-import { type Candidate, contains, master, moved, root, uneven } from "../guard/release.ts";
+import { temp, within } from "../guard/paths.ts";
+import { type Candidate, contains, env, master, moved, root, uneven } from "../guard/release.ts";
 import type { Entry } from "./pending.ts";
 import {
   type Attempt,
@@ -24,7 +26,10 @@ import {
 
 const run = promisify(execFile);
 const repo = { dir: root };
-const store = path.join(root, ".git/objects");
+const admin = path.join(root, ".git");
+const store = path.join(admin, "objects");
+const locks = ["index", "HEAD", "ORIG_HEAD", "refs/heads/master"].map((ref) => path.join(admin, `${ref}.lock`));
+const quiet = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
 const config = "config/opencode";
 
 const typecheck = { args: ["node_modules/typescript/bin/tsc", "-p", "."], limit: 60 };
@@ -126,23 +131,77 @@ export async function settled(local: Candidate, { tip, remark }: Partial<Attempt
   return noted(await read().catch(() => unread(tip)), remark);
 }
 
+async function merge(signal: AbortSignal, dir: string, onto: string, next: string) {
+  if ((await master(signal)) !== onto) throw new Error("master moved.");
+  const pending = (await readdir(admin)).find((name) => name === "MERGE_HEAD" || name === "CHERRY_PICK_HEAD");
+  if (pending) throw new Error(`Finish the operation in progress first (${pending}).`);
+  const flags = ["--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-stat", "--quiet"];
+  const work = run("git", [...quiet, "merge", ...flags, next], {
+    cwd: root,
+    env: {
+      ...env,
+      GIT_DIR: dir,
+      GIT_COMMON_DIR: admin,
+      GIT_WORK_TREE: root,
+      GIT_INDEX_FILE: path.join(admin, "index"),
+    },
+    signal,
+    timeout: 60_000,
+    maxBuffer,
+  });
+  work.child.stdin?.on("error", () => undefined).end();
+  await work;
+}
+
+async function advance(signal: AbortSignal, onto: string, next: string) {
+  await using dir = await mkdtempDisposable(path.join(temp, "landing-"));
+  await writeFile(path.join(dir.path, "HEAD"), `${onto}\n`);
+  const args = [...quiet, "update-ref", "--stdin", "-m", `merge ${next}: Fast-forward`];
+  const refs = run("git", args, { cwd: root, env, signal });
+  const { stdin, stdout } = refs.child;
+  const apply = async () => {
+    const lines = createInterface({ input: stdout! });
+    stdin!.on("error", () => undefined);
+    stdin!.write(`start\nupdate HEAD ${next} ${onto}\noption no-deref\nupdate ORIG_HEAD ${onto}\nprepare\n`);
+    for await (const line of lines) {
+      if (line !== "prepare: ok") continue;
+      try {
+        await merge(signal, dir.path, onto, next);
+      } catch (error) {
+        stdin!.end("abort\n");
+        throw error;
+      }
+      stdin!.end("commit\n");
+    }
+  };
+  const [transaction, checkout] = await Promise.allSettled([refs, apply()]);
+  if (checkout.status === "rejected") throw checkout.reason;
+  if (transaction.status === "rejected") throw transaction.reason;
+}
+
 async function forward(local: Candidate, onto: string, next: string): Promise<Outcome | undefined> {
   const signal = AbortSignal.timeout(90_000);
   const before = await dirty(signal, local);
-  if ((await master(signal)) !== onto) return;
-  const flags = ["--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-stat", "--quiet"];
-  const error = await git(signal, repo, ["merge", ...flags, next]).then(
-    () => undefined,
-    (cause: Failure) => cause,
-  );
-  try {
-    const head = await master(signal);
-    if (await contains(signal, head, next)) return landed(local, next);
-    if (!error || before !== (await dirty(signal, local))) return partial(next);
-    return head === onto ? failed(`Git refused the fast-forward: ${reason(error)}`) : undefined;
-  } catch {
-    return unread(next);
-  }
+  if (!(await contains(signal, next, onto))) return failed("Not a fast-forward.");
+  const tryLock = async (wait: number): Promise<Outcome | undefined> => {
+    const error = await advance(signal, onto, next).then(
+      () => undefined,
+      (cause: Failure) => cause,
+    );
+    try {
+      const head = await master(signal);
+      if (await contains(signal, head, next)) return landed(local, next);
+      if (!error || before !== (await dirty(signal, local))) return partial(next);
+      if (head !== onto) return;
+      if (wait > 800 || !locks.some((lock) => error.stderr?.includes(lock)))
+        return failed(`Git refused the fast-forward: ${reason(error)}`);
+      await delay(wait, undefined, { signal });
+      return tryLock(wait * 2);
+    } catch {
+      return unread(next);
+    }
+  };
+  return tryLock(50);
 }
 
 export const land = Effect.fn("publish.land")(
