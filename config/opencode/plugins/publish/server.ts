@@ -4,6 +4,7 @@ import { Cause, DateTime, Deferred, Effect, Exit, Option, Schedule, Schema, Scop
 import { ineligible } from "../done/state.ts";
 import { candidates } from "../guard/release.ts";
 import { atCall, follows } from "../mail/admission.ts";
+import { beforeOffer } from "../mail/consumer.ts";
 import { located } from "../mail/store.ts";
 import { dispatch } from "../sessions/snooze/ledger.ts";
 import { api as workflow } from "../workflow/rpc.ts";
@@ -211,6 +212,11 @@ const queue = Effect.fn("publish.queue")(function* (run: Run, input: Input, cont
     yield* run.ships.drive(sessionID).pipe(Effect.forkIn(run.scope));
     return { content: "The running plan already approved this set, so it has started. Its result will follow." };
   }
+  yield* Effect.tryPromise({
+    try: () => beforeOffer(run.file, context),
+    catch: (error) =>
+      new Tool.Error({ message: error instanceof Error ? error.message : "Cannot check waiting mail." }),
+  });
   yield* generation(run.file, sessionID);
   return yield* register(run, {
     context,

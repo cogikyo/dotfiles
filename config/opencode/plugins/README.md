@@ -261,6 +261,10 @@ Compaction inside a step does not begin one.
 A turn that Cullyn's message starts in a parked session collects the pile too, because his message ends the park.
 Other releases that land during a turn, such as a Park completion or alarm, leave the pile for the next one.
 
+Before queuing a new [Workflow](#workflow) or [Publish](#publish) card, the session checks for `important` or `urgent` peer mail it can read on its next step.
+If the tool says `No review queued`, read the mail, reconsider the offer and call the tool again only if the offer still fits.
+This check leaves existing cards and approved work alone.
+
 Before a session parks itself on a time, soak or blocker, it checks for pending letters it can read on its next step.
 If `session_park` says `not parked`, read those letters and reconsider the wait before trying again.
 An `update` counts only if it's a reply from the proposed blocker.

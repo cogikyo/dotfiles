@@ -11,6 +11,7 @@ import { ineligible } from "../done/state.ts";
 import { unavailable } from "../lanes/pick.ts";
 import { digest, goable, yes as grant, type Item } from "../publish/item.ts";
 import { atCall, follows, protect } from "../mail/admission.ts";
+import { beforeOffer } from "../mail/consumer.ts";
 import { opened } from "../mail/store.ts";
 import { barred, frozen, humanInput, humanUser } from "../sessions/hold.ts";
 import { content } from "../sessions/query.ts";
@@ -1160,6 +1161,7 @@ async function stage(run: Run, entry: Entry, listed: Listed, previous: Review | 
   await run.promise(check(run.ctx, entry.workflow));
   const now = await run.promise(run.ctx.session.get({ sessionID }));
   if (running(run, now, sessionID) !== entry.busy) throw new Error("Workflow proposal is no longer current.");
+  await beforeOffer(run.file, entry.context);
   checkReplacement(run.file, previous, entry.context.messageID, entry.busy);
   if (previous?.state === "pending" && (!pending.has(sessionID) || edited(run.file, previous)))
     previous = await retire(run, previous);

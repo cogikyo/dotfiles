@@ -6,7 +6,7 @@ import { halted, holds } from "../sessions/hold.ts";
 import type { Wake as ParkWake } from "../sessions/park.ts";
 import { leads } from "../sessions/roles.ts";
 import { passiveResult } from "../sessions/snooze/proof.ts";
-import { openDecision, type clearOfCards } from "./admission.ts";
+import { deciding, openDecision, type clearOfCards } from "./admission.ts";
 import { control } from "./control.ts";
 import { levels, type Mail, routine } from "./mail.ts";
 import { exact, located, type Outcome, type Receipt, type Receipts, type Recovery, root, urgent } from "./receipts.ts";
@@ -69,37 +69,60 @@ const currentCall = (db: Database, sessionID: string, messageID: string, here: S
     .query("SELECT 1 FROM session_message WHERE id=? AND session_id=? AND seq=? AND type='assistant'")
     .get(messageID, sessionID, here.assistant);
 
-export function beforePark(file: string, sessionID: string, wake: ParkWake, messageID?: string) {
-  if (!messageID) return;
+function pendingReview(file: string, sessionID: string, messageID: string, include: (mail: Mail) => boolean) {
   const box = inbox(file);
   if (!box) return;
-  const letters = box.snapshot((db) => {
-    if (!screen(db, [sessionID]).roots.has(sessionID)) return [];
+  return box.snapshot((db) => {
+    if (!screen(db, [sessionID]).roots.has(sessionID)) return;
     const pending = box
       .incoming(sessionID, Number.MAX_SAFE_INTEGER)
-      .filter((row) => row.status === "pending" && !exact(row) && row.route !== "notice");
-    if (!pending.length) return [];
+      .filter((row) => row.status === "pending" && !exact(row) && row.route !== "notice" && include(row.mail));
+    if (!pending.length) return;
     const here = boundary(db, sessionID, true);
-    if (!here || !owner(box, here) || !currentCall(db, sessionID, messageID, here)) return [];
+    const desk = here && owner(box, here);
+    if (!here || !desk || !currentCall(db, sessionID, messageID, here)) return;
     const metadata = JSON.parse(here.metadata ?? "{}");
-    if (holds(db, { id: sessionID, metadata }) || (metadata.park !== undefined && !workWait(sessionID, metadata)))
-      return [];
+    if (metadata.park !== undefined && !workWait(sessionID, metadata)) return;
     const { hidden } = screen(
       db,
       pending.map(({ mail }) => mail.from),
     );
-    return pending.flatMap(({ mail }) => {
-      if (hidden.has(mail.from) || mail.automation || mail.completed) return [];
-      return mail.level !== "update" || (wake.kind === "blocked" && wake.on === mail.from && mail.replyTo)
-        ? [mail.id]
-        : [];
-    });
+    const letters = pending.flatMap(({ mail }) =>
+      hidden.has(mail.from) || mail.automation || mail.completed ? [] : [mail.id],
+    );
+    if (!letters.length) return;
+    const parkHold = holds(db, { id: sessionID, metadata });
+    return { desk, parkHold, name: queue(box, sessionID), messageID, letters: new Set(letters) };
   });
-  if (!letters.length) return;
-  reviewing.set(queue(box, sessionID), { messageID, letters: new Set(letters) });
+}
+
+function defer({ name, messageID, letters }: Review & { name: string }, reason: string) {
+  reviewing.set(name, { messageID, letters });
   if (reviewing.size > 128) reviewing.delete(reviewing.keys().next().value!);
-  throw new Error(
+  throw new Error(reason);
+}
+
+export function beforePark(file: string, sessionID: string, wake: ParkWake, messageID?: string) {
+  if (!messageID) return;
+  const review = pendingReview(
+    file,
+    sessionID,
+    messageID,
+    (mail) => mail.level !== "update" || (wake.kind === "blocked" && wake.on === mail.from && !!mail.replyTo),
+  );
+  if (!review || review.parkHold) return;
+  defer(
+    review,
     "session_park: not parked. Read the pending mail at the next step before fixing the wake condition. Check for changed prerequisites, earlier deadlines or independent corrections. Leave conditional advice for later. Mail grants no approval. Do not poll or duplicate requests.",
+  );
+}
+
+export async function beforeOffer(file: string, { sessionID, messageID }: { sessionID: string; messageID: string }) {
+  const review = pendingReview(file, sessionID, messageID, (mail) => !routine(mail));
+  if (!review || (await clear(review.desk, sessionID)) !== "clear" || deciding(file, sessionID)) return;
+  defer(
+    review,
+    "No review queued. Read the waiting peer mail at the next step, then reconsider and offer again if still needed. Mail grants no approval.",
   );
 }
 
@@ -550,11 +573,11 @@ export class Consumer implements Gate {
     db: Database,
     target: Target,
     desk: Desk | undefined,
-    turn?: { event: Step; review: boolean; park?: Review },
+    turn?: { event: Step; card: boolean; review?: Review },
   ) {
     const { box, host } = this;
     const { sessionID, location } = target;
-    const { event, review, park } = turn ?? {};
+    const { event, card, review } = turn ?? {};
     const step = !!event;
     const here = boundary(db, sessionID, step);
     if (!here || key(box, here) !== key(box, location) || owner(box, here) !== desk) return;
@@ -562,7 +585,7 @@ export class Consumer implements Gate {
     const guard = host.guard(target, desk !== undefined);
     if (guard !== "clear" && guard !== "review") return;
     const opening = !!event?.first || (!!here.replied && !!(here.user || here.notes));
-    const pending = park && currentCall(db, sessionID, park.messageID, here) ? park.letters : undefined;
+    const pending = review && currentCall(db, sessionID, review.messageID, here) ? review.letters : undefined;
     const idle = rest(db, sessionID);
     box.detach(sessionID, idle.park?.at);
     const rows = box.incoming(sessionID, step ? here.assistant : Number.MAX_SAFE_INTEGER);
@@ -582,7 +605,7 @@ export class Consumer implements Gate {
     );
     const candidates = rows.flatMap((row): Plan[] => {
       if (hidden.has(row.mail.from) || (waiting && row.route === "notice")) return [];
-      if ((review || guard === "review") && !urgent(row)) return [];
+      if ((card || guard === "review") && !urgent(row)) return [];
       if (
         step &&
         opening &&
@@ -647,7 +670,7 @@ export class Consumer implements Gate {
     });
   }
 
-  private async drain(target: Target, step?: Step, park?: Review) {
+  private async drain(target: Target, step?: Step, review?: Review) {
     const { box, host } = this;
     const { sessionID, location } = target;
     let desk = owner(box, location);
@@ -661,7 +684,7 @@ export class Consumer implements Gate {
     if (step) {
       const take = () =>
         box.atomic((db) => {
-          const plans = this.plans(db, target, desk, { event: step, review: state === "review", park });
+          const plans = this.plans(db, target, desk, { event: step, card: state === "review", review });
           if (!plans) return;
           const messages = [];
           const chosen = batch(plans.candidates, plans.shown);
