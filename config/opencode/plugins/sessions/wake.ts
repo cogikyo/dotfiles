@@ -32,7 +32,7 @@ export function draft({ why, next, note, wake, resume }: Ask) {
     next: step,
     ...(note ? { note } : {}),
     wake: settled,
-    resume: settled.kind === "wait" || (resume ?? settled.kind === "usage"),
+    resume: resume ?? settled.kind === "usage",
   };
 }
 

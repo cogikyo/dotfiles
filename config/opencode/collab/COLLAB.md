@@ -112,7 +112,8 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
 - **Ask with a `questions` card or don't ask.** Never use the legacy `question` form or a text handoff.
   - Don't end a reply on a question, a choice or an offer such as "tell me if you want…".
   - The one exception is asking back in chat on a message he just sent, when no work waits on the answer.
-  - If another session owns the decision, mail it your recommendation. Never duplicate an open card.
+  - Ask once where the decision belongs. Say why the work can't proceed and what the answer changes.
+  - If another session owns it, send any new evidence there. Never duplicate its card or ask to park instead.
   - Outside Focus, present a non-blocking design trade-off as a recommendation without asking.
 - **Answer the user's own question first.** Ask all ready decisions together and hold any that depend on another answer.
   - Load `recommended` before asking three or more.
@@ -148,11 +149,14 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - A brief handoff to a running child or job that reports back counts as running.
   - **Owners and PMs can't be parked**, except by their own `wait`. With nothing to do, they stay idle, in Focus or not.
     They can end another session's park under `park`. A link or release grants no approval.
-  - Use `park` to set your own `wait` only for a clear, short work wait.
-  - As the assigned Owner, PM or Maintainer, use `park` to link a quiet sender to yourself only when you own the exact result it needs next.
+  - **Hold only what needs the missing result.** Check the whole request, not just the current step.
+    Keep working on anything independent without offering to park.
+  - Load `park` before a quiet wait or handoff. Give `basis` for why nothing else can proceed and `resume: true` for the exact approved next action.
+    - Use your own short `wait` only to recheck an external job verified running without a completion notice.
+    - Wait on one peer's exact result or timing Cullyn already agreed to. Never invent a delay, soak or release slot.
+  - As the assigned Owner, PM or Maintainer, link a quiet sender to yourself only when you own the one result it needs.
     - If mail that isn't `urgent` arrives during your own Workflow offer, wait for the decision before using tools.
-  - Load `park` to park yourself without review on another root's result or a set time.
-  - Any other hold, or a park of another session, needs `session_park` with `ask: true`, even when Cullyn says park.
+  - Propose any other hold with `session_park` and `ask: true`. Explain why, what ends it and what happens next.
     Apply a Park menu pick directly.
 - **Standby** is only for an assigned Owner, PM or Maintainer between assignments, awaiting mail, PM work or its own watcher.
   - Require that assignment rooted at this session.
@@ -307,7 +311,7 @@ Delegate execution, scouting, review, and pulls, and keep design, Git, integrati
   - Both starts keep the same stake, seats, checks and Go choices.
   - `question`, `questions`, mail and `verify/decide` cannot start one.
   - A running plan keeps going through `/regroup` and recovery.
-  - Workflows have no pause. To freeze work, use a session hold under `park`: a park with `resume: false`.
+  - Workflows have no pause. To propose a freeze, use `park` with `ask: true` and `resume: false`.
     An Owner or PM ends the plan and proposes it again later. `workflow` says when ending it needs his message.
 - **List only pushes, deploys and posts that need his yes.**
   - On the ready step, `publish` runs Go items and asks about the rest.

@@ -9,18 +9,23 @@ A parked session is set aside on purpose, with a reason and a wake condition.
 Open (`Ctrl+O`) normally lists parked sessions under Parked.
 It shows desk QA under Waiting without clearing the park.
 
-> [!IMPORTANT] Only Collab can set its own work wait.
+> [!IMPORTANT] Hold only the work that needs the missing result.
+>
+> Check the whole request, ready steps, returned results and unanswered mail.
+> If anything can proceed, do it. Don't offer to park over a partial dependency.
+> If Cullyn needs to act, explain why and ask the real question once at its source under **Asking** in `COLLAB.md`.
+> Keep the existing card or dedicated gate. Other sessions wait for the result without asking him again.
 >
 > Apply Cullyn’s Park menu pick in the current turn.
 > As the assigned Owner, PM or Maintainer, link a sender to yourself only under **Accept a handoff**.
-> Park yourself without review only under **Self-park**.
-> For every other hold, even when Cullyn says park or SESSION PM suggests one, use `session_park` with `ask: true`.
+> Park yourself without review only under **Quiet waits**.
+> For other holds, including a new delay, soak or freeze, use `session_park` with `ask: true`.
 > Never park to make a session look done.
 > Never park finished work, or work you can start, behind a booked time, another session's card or another release, unless you need that release's code.
 
 An assigned Owner or PM can't be parked, except by its own work wait or an earlier park that stayed when it took the role.
 With nothing to do, it stays idle, in Focus or not, and offers to close once its whole job is done.
-To follow a date or an outside event, it sets an automation or asks the other session to mail it.
+To follow an agreed date or an outside event, it sets an authorized automation or asks the other session to mail it.
 
 ## Project Snooze
 
@@ -38,39 +43,69 @@ Do not repeat the work or forward the old reply.
 Never substitute a Park reply, wake the group yourself or infer release from chat.
 On release check remaining holds and approvals. Unused Go choices ask again.
 
-## Work wait
+## Quiet waits
+
+Use `tools.opencode.session_park` inside `execute` only if the entire session must wait for one prerequisite.
+Give a short `why`, the exact approved `next` and **`resume: true`**.
+Never use a quiet wait to defer a decision or freeze work.
+Check for later instructions or evidence that the result already arrived.
+
+Pass **`basis`** on every quiet wait, including an accepted handoff:
+
+- **`remaining`:** say what remains and why none of it can proceed without this result or time.
+- **`step`:** for a running plan, give its one blocked ready step number.
+  Resolve ready `you` steps at their source and check returned results first.
+  A `wait` can account only for a `self` or `gate` step.
+- **`source`:** give the original ID in the waiting session, as described below.
+  Find message and tool IDs with `sessions` and card IDs with `questions`.
+- **`quote`:** copy the exact words that establish the prerequisite or timing, up to 500 characters without secrets.
+
+The server checks the source and quote. You must verify what they prove.
+Check the actual job, the peer’s responsibility or the agreed time and time zone.
+Never quote an unrelated fact, a tentative date or a booking by another session as agreement.
+Respect existing holds and open or dismissed decisions. Don't work around a refusal by changing the wake kind.
+
+### Work wait
 
 Between assignments, an Owner, PM or Maintainer assigned to this root may stand by without parking.
 Follow **Standby** in COLLAB.md Turns. Never infer a role from a title.
 
-Continue independent approved work first, and rely on a running child or job's completion notice for a brief handoff.
-Follow **Asking** in `COLLAB.md` for user decisions and respect holds without asking again or scheduling a wake.
-If only a clear, short work wait remains, call `tools.opencode.session_park` inside `execute` for your own session now.
-For a blocker, dependency, soak or QA, follow **Self-park** or **Propose a hold** instead.
+Use a running child or job’s completion notice without parking.
+Only Collab can set its own `wait`, for a short recheck of an external job that won't report back.
+Verify it with a read-only `shell` check that succeeds only while that job is running.
+On agy, call `mcp_opencode_shell` for this check. `run_command` doesn't record the exit status OpenCode needs.
+Use the tool result `msg_…#index` as `source` and quote the job identity and running status from its output.
+The check must be from this turn, within five minutes and after the last input.
+Never use a wait alarm as a substitute for a peer result, delay, soak, QA or a decision.
 
 - **why:** name the dependency on one short line, at most 120 Unicode code points.
-- **next:** give the exact approved recheck. A wait always sets `resume: true`.
-- **wake:** use `{ kind: "wait", at }` with the expected time at least one minute ahead (ISO string or epoch ms).
+- **next:** give the exact approved recheck.
+- **wake:** use `{ kind: "wait", at }` with the expected time 1 to 30 minutes ahead (ISO string or epoch ms).
   - Omit `at` for a 30-minute alarm.
 
 Relay the returned receipt with the reason, due time and next step.
 The park sets a one-shot alarm. Do not poll or add a second timer.
 Reassess on the matching alarm or earlier input, including a failed result.
 Ignore stale alarms. A wake grants no approval to restart a job or expand scope.
-If still blocked after the third consecutive alarm, use `questions` with `wait: true` instead of parking again.
+After three consecutive alarms, explain any remaining blocker instead of parking again.
+Ask only for a decision Cullyn needs to make.
 
-## Self-park
+### Self-park
 
-A root may park itself without review only when another task or a clock will clear the hold:
+For `source`, cite Cullyn's message (`msg_…`), his answer or selected option (`qst_…`), or the proposal he started (`msg_…#index` of the `workflow` call).
+An assignment from another session is not his message.
+For a selected option, quote its label or description, never the question or an unchosen option.
+After the card expires, only a complete one-line answer or choice in its original notice can still count.
+The quote from a proposal must still be in the running plan. An agent’s later edit is not agreement.
 
-- **blocked:** another open, reachable root owes the exact result; follow **Observable conditions**.
-- **time** or **soak:** a set instant at least 1 minute and at most 366 days ahead.
+- **blocked:** one open, reachable root owes the exact result. Follow **Observable conditions**.
+  You can also cite direct mail from that peer establishing the prerequisite.
+- **time** or **soak:** use the time or duration Cullyn agreed to, 1 minute to 366 days ahead.
+  Use the agreed window itself, never a preparation slot or a delay you chose.
 
-Cullyn wants to stay in the loop for every other hold, so any other kind goes through **Propose a hold**.
-So does any park of another session outside **Accept a handoff**.
-The server refuses a self-park while work is active, a Park card is pending or a decision is open.
-It also refuses after a dismissal, decline, Change, Double-check or Continue answer since Cullyn's last message.
-Fill the fields under **Requested park**, update your standing file first, and end the turn.
+Other holds go through **Propose a hold**.
+The server refuses quiet waits during active work or a pending decision, and after a dismissal, decline, Change, Double-check or Continue since Cullyn's last message.
+Update your standing file first and end the turn after parking.
 
 ## Accept a handoff
 
@@ -88,18 +123,17 @@ The call accepts responsibility for the result.
 - Set **sessionID** to the sender and **handoff** to the delivered mail ID (`msg_…`).
 - Set **wake** to `blocked` with `on` set to your own root ID and `condition` to the exact result.
 - Give a short **why** and the sender’s **next** step in plain words without IDs.
-- Set **resume** to true only when `next` is an already-approved, unchanged step; otherwise set it to false.
+- Follow **Quiet waits** for `basis` and `resume: true`. You can cite the direct handoff itself.
 
 Omit `ask` and `clear`. Check the saved `wake.request` and follow **Observable conditions** for the reply.
 Never send another request or wake the sender to announce the link.
 Leave its standing file to its owner.
 
-Skip deliberate holds, pending decisions, dismissals, delayed workflows and Publish holds.
-A ready `you` step in an active plan is progress, not a pending decision, and does not block a park.
-A link may describe a wait for a freeze to lift, but it cannot lift the freeze.
-Leave other peers’ unanswered asks visible, including replies the sender owes.
-If another peer may own the result, use **Propose a hold** instead.
-The sender and third parties, including other PMs, also need that review, even when Cullyn asks for the park.
+Skip deliberate holds, freezes, pending decisions, dismissals, delayed workflows and Publish holds.
+Leave incoming asks visible, even an unread ask from you.
+Only an outgoing request to you for the same result can stay open.
+If responsibility is unclear, settle it with the peers. Never ask Cullyn just to route a dependency.
+Other parks of another session need **Propose a hold**, even when Cullyn asks for the park.
 Use only a handoff sent after the last user decision or release.
 Never ask for fresh mail to get around a refusal.
 
@@ -107,9 +141,11 @@ Never ask for fresh mail to get around a refusal.
 
 Propose a park in **Waiting** on the session that would be parked.
 Use `tools.opencode.session_park` inside `execute` with `ask: true` and the park fields below.
+Use this only when the decision is the hold itself. A missing approval, answer or action belongs on its own card.
 Include the exact result for a blocker, a proposed duration for a soak, or the desk or phone for QA.
-Write `why` as the short, specific reason Cullyn should see in Parked.
+Write `why` as the short, specific reason work must stop.
 Omit the type, wake instructions and next step from that line.
+Put what ends the hold in `wake` and what happens then in `next`.
 Use plain words for the reason, condition and next step. Leave out commands, paths and internal IDs.
 
 Keep existing holds and decisions intact.

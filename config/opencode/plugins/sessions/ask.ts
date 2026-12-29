@@ -13,9 +13,10 @@ import { api as question, type Row } from "../question/rpc.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { parse } from "../workflow/parse.ts";
 import type { Flow } from "../workflow/state.ts";
+import { checkStep, substantiate, type Prerequisite } from "./basis.ts";
 import { Ask, followup, form } from "./decision.ts";
 import { loaded, waiting, type opener } from "./handoff.ts";
-import { frozen, reply } from "./hold.ts";
+import { frozen, halts, reply } from "./hold.ts";
 import { Asked, parked, Park } from "./park.ts";
 import { blocker, type Handoff, StoppedBlocker } from "./proof.ts";
 import { eligible, leads } from "./roles.ts";
@@ -135,10 +136,10 @@ const host = globalThis as typeof globalThis & {
 const occupied = ({ id, active }: ReturnType<typeof members>[number]) =>
   active || host[publishOffers]?.has(id) || host[workflowOffers]?.has(id);
 
-function valid(session: Session) {
+function valid(session: Session, check?: Prerequisite) {
   return (
     eligible(session) &&
-    !leads(session) &&
+    (check?.wake.kind === "wait" || !leads(session)) &&
     !session.id.startsWith("ses_aut_") &&
     !session.metadata?.automation &&
     !session.revert &&
@@ -147,7 +148,7 @@ function valid(session: Session) {
   );
 }
 
-type Review = { offering?: number; own?: Form.Info; accepted?: Handoff; resume?: boolean; self?: boolean };
+type Review = { offering?: number; own?: Form.Info; accepted?: Handoff; resume?: boolean; check?: Prerequisite };
 
 const locations = `
   SELECT id, directory, workspace_id AS workspaceID FROM session_v2
@@ -197,19 +198,12 @@ export async function obstacle(ctx: Plugin.Context, file: string, session: Sessi
   return result;
 }
 
-async function held(
-  ctx: Plugin.Context,
-  file: string,
-  session: Session,
-  source: "menu" | "review" | "self" | Handoff,
-): Promise<Held> {
-  const handoff = typeof source === "object";
-  const accepted = handoff ? source : undefined;
+async function held(ctx: Plugin.Context, file: string, session: Session, review: "menu" | Review): Promise<Held> {
+  const { accepted, check } = review === "menu" ? {} : review;
+  const source = review === "menu" ? "menu" : accepted ? "handoff" : check ? "self" : "review";
   const sessionID = session.id;
   const last = opened(file, (db) =>
-    db
-      .query<{ type: string; seq: number; at: number }, [string, string]>(hold)
-      .get(sessionID, handoff ? "handoff" : source),
+    db.query<{ type: string; seq: number; at: number }, [string, string]>(hold).get(sessionID, source),
   );
   if (last && (last.type !== "user" || (accepted && (accepted.sent <= last.at || accepted.seq <= last.seq))))
     return { blocker: "hold" };
@@ -219,12 +213,13 @@ async function held(
       ctx.rpc(Goal.Definition).get({ sessionID }),
       ctx.rpc(question).list({ root: sessionID, since: last?.at ?? 0 }),
     ]);
-  const [{ flow }, goal, { questions, omitted }] = await checks().catch(async (error: unknown) => {
+  const [{ flow, snoozing }, goal, { questions, omitted }] = await checks().catch(async (error: unknown) => {
     const site = sites.get(key(file, ctx.location));
     if (!site || !unavailable(error)) throw error;
     await Promise.race([site.activated, Bun.sleep(5000)]);
     return checks();
   });
+  if (check && snoozing) return { blocker: "hold", flow };
   if (omitted) return { blocker: "decision", flow };
   const pending = questions.filter(
     ({ state, settled }) => state === "open" || (state === "closed" && settled?.by === "user"),
@@ -245,23 +240,25 @@ async function held(
   if (flow) {
     const { steps, errors } = parse(flow.source);
     if (!steps.length || errors.length) return { blocker: "work", flow };
+    if (check) checkStep(flow, steps, check);
   }
+  if (check) substantiate(file, sessionID, check, flow);
   return { flow };
 }
 
-function deciding(session: Session) {
+function deciding(file: string, session: Session) {
   const { parkAsk, parkReturn } = session.metadata ?? {};
-  return parkAsk !== undefined || parkReturn !== undefined;
+  return parkAsk !== undefined || parkReturn !== undefined || opened(file, (db) => halts(db, session));
 }
 
 export async function available(ctx: Plugin.Context, file: string, session: Session, review: Review = {}) {
-  if (!valid(session)) return false;
-  const { offering, accepted, resume, self } = review;
-  if ((accepted || self) && deciding(session)) return false;
+  const { offering, accepted, resume, check } = review;
+  if (!valid(session, check)) return false;
+  if (check && deciding(file, session)) return false;
   if (resume && frozen(file, session)) return false;
   const sessionID = session.id;
   if (!(await quiet(ctx, file, session, review))) return false;
-  if ((await held(ctx, file, session, accepted ?? (self ? "self" : "review"))).blocker) return false;
+  if ((await held(ctx, file, session, review)).blocker) return false;
   if (accepted && opened(file, (db) => db.query(superseded).get(sessionID, accepted.seq, accepted.sent))) return false;
   const fresh = members(file, sessionID, offering);
   return (

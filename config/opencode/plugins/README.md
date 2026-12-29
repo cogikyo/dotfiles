@@ -2526,7 +2526,7 @@ With `resume: false`, a [session hold](#session-holds) can outlast the park.
 It rejects other `REFUSALS` sessions, and won't park another session with an open card or an approved Publish set running.
 Give the reason (`why`, one line up to 120 code points), exact `next` and `wake`.
 `note` can hold 32 KiB. Checkpoints and per-request notices show only the first 500 characters; the tool, `parked` and release notice keep it whole.
-`at` accepts ISO or epoch milliseconds. `resume` is always true for work waits and defaults to true only for usage parks.
+`at` accepts ISO or epoch milliseconds. `resume` defaults to true only for usage parks.
 
 Use `sessions/park.ts` for the stored `Park` and `Wake` shapes.
 Writers must preserve the rest of the metadata because an update replaces the entire map.
@@ -2540,9 +2540,29 @@ The role is saved but the park stays if Cullyn stopped the session, it has a sta
 `session_role` reports the outcome in `park`.
 Setting the same role again retries a release that failed.
 
-Without `ask`, any other root may park only itself, on `blocked` or on `time` or `soak` 1 minute to 366 days ahead.
-Cullyn wants to stay in the loop for any hold that another task or a clock will not clear.
-Every other kind, and any park of another session, needs `ask: true` or an accepted handoff, even when Cullyn types park.
+**Continue independent work first.** If Cullyn needs to act, ask once where the decision belongs.
+The other sessions can wait for the result without duplicating the card.
+A Park card asks only about the hold itself, including a new delay, soak or freeze.
+Use `ask: true` for those holds and to park another session outside an accepted handoff.
+
+**Quiet waits** require `resume: true` and `basis`, including for an accepted handoff.
+The tool call records `basis.remaining` (what remains and why none can proceed), `source`, an exact `quote` and, with a running plan, `step`.
+The server checks the source before sending a request or setting an alarm. It adds nothing to the stored park.
+The caller checks that the citation actually proves the prerequisite, that no later decision supersedes it and that `next` is still approved.
+
+- **One peer result:** use `blocked` with the exact condition. Cite the prerequisite in the waiting session’s scope or the direct mail between the two roots.
+- **Agreed time or soak:** use `time` or `soak` 1 minute to 366 days ahead.
+  Cite the actual agreement, never a slot chosen by a peer.
+- **Running external job:** only Collab can set its own [work wait](#work-waits).
+
+For scope or timing, `sessions/basis.ts` checks Cullyn's message, his card answer or the original workflow proposal.
+It excludes the opening prompt of a root started by another session.
+On a card, his answer and the label and description of each selected option count.
+After the ledger drops the card, the server can still match a full one-line answer or choice in its original two-line notice.
+It matches the proposal tool call to the current approval and checks the quote against both the proposal and the running plan.
+It does not interpret dates in prose.
+See [Quiet waits](../skills/orchestration/park/SKILL.md#quiet-waits) for the source IDs.
+
 `sessions/decision.ts` also admits a Park menu pick on the caller's own session.
 It checks that Cullyn's own latest message, just before the calling assistant message, carries the pick with a matching kind.
 Only a pick the TUI or Lab menu sent with `metadata.parkMenu` counts; pasted picker text does not.
@@ -2559,11 +2579,14 @@ Neither a role nor a mail delivery triggers a park.
 The handoff must follow the last consumed handoff, user input, decision, release and delivered completion.
 The target’s `metadata.parkHandoff` records the send time and assistant sequence.
 Clearing a deliberate park advances that cutoff so an earlier mail cannot restore it. Forks drop the cutoff.
-Another open Owner, PM or Maintainer addressed in the same or a later message, or an unanswered ask in either direction with another open peer, requires review.
-Proposals, self-parks and accepted links share the quiet-tree, decision and workflow checks.
-A self-park also fails after a dismissal, decline, Change, Double-check or Continue answer since Cullyn's last message.
-All three leave deliberate holds, dismissals, delayed workflows, Publish holds and unfinished goals alone.
-A ready `you` step in an active workflow is progress, not a pending decision, so it does not block a park.
+Another open Owner, PM or Maintainer addressed in the same or a later message, or an unanswered ask in either direction with another open peer, prevents a quiet handoff.
+An incoming ask from the blocker also prevents the link, even before delivery.
+The waiting session's own request to the blocker can stay open.
+Proposals and quiet waits share the quiet-tree, decision and workflow checks.
+Both leave deliberate holds, dismissals, delayed workflows, Publish holds and unfinished goals alone.
+Quiet waits also fail after a Park Change, Double-check or Continue answer since Cullyn's last message, during Project Snooze and while the workflow is frozen or stopped.
+In a running plan, `step` must be the only ready step and cannot be a `you` step.
+A linked lane's return needs attention unless the lane closed or the parent has since marked the step done, skipped it or sent it back for repair.
 A park leaves the workflow's state unchanged.
 
 #### Reviewing a park
@@ -2677,9 +2700,13 @@ Clearing an unparked session only retries an owed wake and returns no receipt.
 
 #### Work waits
 
-Only Collab can set a short work `wait` on its own session, and it cannot replace a deliberate park.
-Explicit peer holds keep their requested wake condition, such as `blocked` or `dependency`.
-`sessions/wait.ts` schedules one native alarm at the requested time (at least one minute ahead) or in 30 minutes by default.
+Jobs and children that report back need no park.
+For an external job without a notice, cite a `shell` status check from this turn that exits zero only while that job runs.
+On agy use `mcp_opencode_shell`. The native `run_command` lacks exit metadata.
+The server checks the exit, quote and freshness (within five minutes and after the last input). The caller verifies the job and the meaning of the output.
+`sessions/wait.ts` schedules one native alarm 1 to 30 minutes ahead, by default 30.
+A wait cannot replace a deliberate park. A refused replacement leaves the prior alarm intact.
+Automatic [quota recovery](#quota-recovery) checks its own evidence and uses the reset time instead.
 The `Waiting` receipt and notice give the reason, recheck time and next step.
 New results, including a failed job or a peer's reply, clear the wait for reassessment and take priority over a simultaneous alarm.
 Without a matching alarm, a `standard` or `update` letter that passes the [wake check](#wake-check) and starts a turn can clear the wait on its own.
@@ -2687,7 +2714,7 @@ If the alarm arrives with that letter, the deadline still counts.
 The letter does not reset the count of consecutive alarms afterward.
 Storing mail does not clear a wait, nor does `standard` or `update` mail that joins a turn something else started. Automation notices, even with `work: true`, wait until it ends.
 Collab ignores stale alarms. An internal `Ask check` does not reset the count.
-After three consecutive alarms the tool refuses another wait and directs Collab to `questions` with `wait: true` if still blocked.
+After three consecutive alarms the tool refuses another wait. Collab explains any remaining blocker and asks only for a decision Cullyn needs to make.
 
 #### Blocked links and proof
 

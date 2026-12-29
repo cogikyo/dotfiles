@@ -74,7 +74,7 @@ export function requestedClear(file: string, turn: Turn, target: Root) {
 }
 
 const refusal =
-  "session_park: only a self-park on another session's result or a set time skips review; use ask:true for this hold.";
+  "session_park: only an unavoidable peer result, agreed time or running job skips review. Use ask:true for a proposed hold.";
 
 function picked(row: ReturnType<typeof instruction>, wake: Park["wake"]) {
   const text = row?.text;
@@ -90,8 +90,8 @@ export function admitted(file: string, turn: Turn, target: string, wake: Awaited
   const row = instruction(file, turn);
   if (wake.kind === "wait") {
     if (row?.menu && row.held)
-      throw new Error("session_park: a work wait cannot preserve this hold. Use resume:false.");
-    return "direct";
+      throw new Error("session_park: apply the held menu pick with resume:false, not a work wait.");
+    return { self: turn.messageID };
   }
   const timed = wake.kind === "time" || wake.kind === "soak";
   if (timed && !ahead(wake.at)) throw new Error("session_park: set a park time 1 minute to 366 days ahead.");

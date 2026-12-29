@@ -11,6 +11,7 @@ import { located, opened } from "../mail/store.ts";
 import { shipping } from "../publish/set.ts";
 import { alignment } from "./align.ts";
 import { carded, events, proposals } from "./ask.ts";
+import { Basis } from "./basis.ts";
 import { type Shaped, survey } from "./backlog.ts";
 import { saveCalls, type Refresh } from "./calls.ts";
 import { hiddenRoot } from "./choices.ts";
@@ -270,8 +271,7 @@ const OrderOutput = Schema.Struct({ sessions: Schema.Array(Schema.String) });
 const ParkInput = Schema.Struct({
   ask: Schema.optional(
     Schema.Literal(true).annotate({
-      description:
-        "Propose a hold for Cullyn's review in the target's Waiting list. Required unless this root parks itself on `blocked`, `time` or `soak`.",
+      description: "Offer a hold for review in the target's Waiting list. Starts no alarm or peer request.",
     }),
   ),
   sessionID: Schema.optional(
@@ -282,6 +282,7 @@ const ParkInput = Schema.Struct({
   ),
   next: text("The exact next step when the session comes back."),
   note: text("Optional user note, at most 32 KiB."),
+  basis: Schema.optional(Basis.annotate({ description: "Required for a quiet wait, self-park or handoff only." })),
   handoff: Schema.optional(
     Schema.String.check(Schema.isPattern(/^msg_[A-Za-z0-9]+$/u)).annotate({
       description:
@@ -297,11 +298,11 @@ const ParkInput = Schema.Struct({
   wake: Schema.optional(
     Asked.annotate({
       description:
-        "When it comes back: wait (any result or optional `at` like time, at least one minute out, default 30 minutes), manual (ready work deferred), time or soak (`at` as ISO string or ms epoch), usage (`provider` usage ID), blocked (`on` session ID and `condition`; sends the completion request), qa (`on` desk or phone), check (authorized read-only `command`, optional `cwd`; PM verifies), dependency (`on` exact condition and `automation` ID or `human:true` for Cullyn's signal), review (`on` who or what is reviewing, when someone other than Cullyn checks the work; Cullyn, an Owner or a PM clears it), work, personal, or backburner.",
+        "When it comes back: wait (any result or optional `at` 1–30 minutes ahead, default 30), manual (ready work deferred), time or soak (`at` as ISO string or ms epoch), usage (`provider` usage ID), blocked (`on` session ID and `condition`; sends the completion request), qa (`on` desk or phone), check (authorized read-only `command`, optional `cwd`; PM verifies), dependency (`on` exact condition and `automation` ID or `human:true` for Cullyn's signal), review (`on` who or what is reviewing, when someone other than Cullyn checks the work; Cullyn, an Owner or a PM clears it), work, personal, or backburner.",
     }),
   ),
   resume: flag(
-    "true: `next` is already-approved work; false: bring `next` back to Cullyn. Always true for wait, defaults to true for usage, false otherwise.",
+    "Pass true for an unchanged, approved next step. Required for a quiet wait or handoff. False freezes work until Cullyn’s input. Defaults to true only for usage.",
   ),
   clear: Schema.optional(Schema.Literal(true).annotate({ description: "Remove the park instead of setting one." })),
 });
@@ -330,11 +331,11 @@ function validateHandoff(input: typeof ParkInput.Type, caller: string) {
 const parkDescription = [
   "Park a top-level session with a reason, the exact next step, and a wake condition, or unpark it with `clear: true`.",
   "Owners and PMs can't be parked, even with ask or a handoff. They stay idle, or offer to close when the work is done. Their own `wait` still works. Giving a parked session either role ends its park and wakes it once, unless Cullyn stopped it or it has a staged undo.",
-  "Collab may set its own `wait` for a result when no approved work can proceed. Set `wake.at` if known and relay the receipt. It schedules its own alarm; do not schedule another. After three deadlines, ask via `questions` with `wait: true` only if still blocked.",
-  "A wait cannot replace a deliberate park. For peer-control holds use `blocked` or `dependency`, not `wait`.",
-  "Load park. A root may park itself without review only on `blocked` (another open root's result; sends the completion request) or `time` or `soak` (1 minute to 366 days ahead), and only when no work, hold, open decision, dismissal or pending Park card stands in the way.",
-  "Every other hold, and any park of another session, needs ask:true, even when Cullyn says park; the Park menu, an accepted handoff, Collab's own work wait and a verified clear are the exceptions. Propose the blocker or dependency, soak duration or QA device in plain words without paths, IDs or commands. Never register a script for a proposal. A proposal neither parks nor arms a wake. Do not repeat a pending or dismissed offer.",
-  "As the assigned Owner, PM or Maintainer, read the direct handoff and the sender’s history before accepting the exact next result with handoff. Assignment and status mail alone never qualify. Leave freezes (resume:false parks) intact. A cleared freeze holds the session until Cullyn’s input or until he starts a workflow; use resume:false while it holds.",
+  "Load park. Do independent work first. If Cullyn needs to act, ask the real question once at its source, never a Park question instead. Respect holds, open decisions and dismissals.",
+  "Quiet waits and handoffs require resume:true and basis showing why all remaining work needs one prerequisite. A root may wait on one open peer's exact result (blocked), or a time or soak Cullyn agreed to (1 minute to 366 days ahead). A booking by a peer is not agreement.",
+  "A job that reports back needs no park. Only Collab can set its own wait to recheck an external job verified running now. Use 1–30 minutes, never a delay, soak or peer wait. Relay the receipt. Do not add another alarm.",
+  "As the assigned Owner, PM or Maintainer, read the direct handoff and sender’s history before accepting its one missing result with handoff. Assignment and status mail alone never qualify.",
+  "Apply a fresh Park menu pick directly. Other holds, including new dates, freezes and parks of other sessions outside handoff, need ask:true. Give the reason, exact trigger and next action in plain words without paths, IDs or commands. Never register a script for a proposal or repeat an offer.",
   "An active Owner or PM can end any other session's park with clear, expectedAt and evidence saying why, unless Cullyn stopped that session. That wakes the session once with the reason, so send no extra mail to wake it. For everyone else, live blocked links need matching completed info mail, a non-waking retraction by the blocker with expectedAt and evidence, or Cullyn’s explicit release. Clearing grants no approval. Clearing your own park returns its release notice; follow it now.",
   "Only top-level sessions can call it; refuses closed, archived, research, and other REFUSALS sessions.",
 ].join(" ");
@@ -749,10 +750,11 @@ export default Plugin.define({
               input.handoff !== undefined
                 ? { handoff: input.handoff }
                 : admitted(store, context, sessionID, draft.wake);
-            const { park, receipt } =
-              admission === "hold"
-                ? await parking.set(session, { ...draft, resume: false }, "direct")
-                : await parking.set(session, draft, admission);
+            const { park, receipt } = await parking.set(
+              session,
+              admission === "hold" ? { ...draft, resume: false } : draft,
+              typeof admission === "object" ? { ...admission, basis: input.basis } : "direct",
+            );
             if (park.wake.kind === "wait") return { output: { sessionID, park, receipt }, content: receipt };
             if (sessionID !== caller.id) void checkpoint(ctx, store, sessionID, park).catch(fail);
             return { output: { sessionID, park, receipt }, content: `Parked session ${sessionID}. ${receipt}` };

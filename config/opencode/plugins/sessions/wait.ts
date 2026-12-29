@@ -1,10 +1,12 @@
 import type { Plugin } from "@opencode/plugin";
 import { isDeepStrictEqual } from "node:util";
-import { protect, reconsider } from "../mail/admission.ts";
+import { deciding, protect, reconsider } from "../mail/admission.ts";
 import { beforePark } from "../mail/consumer.ts";
 import { read as letter, routine } from "../mail/mail.ts";
 import { current as receipts, opened } from "../mail/store.ts";
+import { shipping } from "../publish/set.ts";
 import { available } from "./ask.ts";
+import { jobProof, type Basis } from "./basis.ts";
 import { line, parked, proofName, reminder, timeName, waitInput, waitName, type Park, type Wake } from "./park.ts";
 import { hold, owns } from "./hold.ts";
 import { accept, activeProof, blocker, cutoff, register, returned, settling, verified } from "./proof.ts";
@@ -15,7 +17,7 @@ import type { build } from "./wake.ts";
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
 type Draft = Awaited<ReturnType<typeof build>>;
-type Admission = "direct" | "confirmed" | { self: string } | { handoff: string };
+type Admission = "direct" | "confirmed" | (({ self: string } | { handoff: string }) & { basis?: Basis });
 type Scheduled = { park: Park; receipt: string };
 
 const prompt =
@@ -94,7 +96,7 @@ function resolve(park: Park, fresh: Input[]) {
   const latest = fresh[0];
   const reason = result
     ? arrived(park)
-    : `Wait deadline reached (${lapses + 1}/3): ${park.why} · next: ${park.next}. Recheck only; no new approval.${lapses >= 2 ? " If still blocked, ask via `questions` with `wait: true` now." : ""}`;
+    : `Wait deadline reached (${lapses + 1}/3): ${park.why} · next: ${park.next}. Recheck only; no new approval.${lapses >= 2 ? " No more alarms. Explain any remaining blocker. Ask only for a decision Cullyn needs to make, once at its source." : ""}`;
   const notice = latest.timer && latest !== trigger ? `${stale}\n${reason}` : reason;
   return { waitInput: { id: latest.id, notice }, ...(!result && { lapsed: lapses + 1 }) };
 }
@@ -198,13 +200,49 @@ export function timers(
     await remove(sessionID, previous, timerOf(next)).catch(fail);
   };
 
+  const review = async (session: Session, { wake, resume, by }: Draft, admission: Admission) => {
+    if (typeof admission === "string") return { resume };
+    if (!resume)
+      throw new Error(
+        "session_park: quiet waits and handoffs require resume:true for an unchanged, approved next step. A freeze needs Park review.",
+      );
+    const { basis } = admission;
+    if (!basis)
+      throw new Error(
+        wake.kind === "wait"
+          ? jobProof
+          : "session_park: give basis showing why all remaining approved work needs this exact result or agreed time. Continue anything independent. Load park.",
+      );
+    if ("self" in admission) return { resume, offering: session.time.busy, check: { basis, wake } };
+    const { handoff } = admission;
+    const accepted = await accept(ctx, receipts(store), session, { by, handoff });
+    return { resume, accepted, check: { basis, wake, handoff } };
+  };
+
   const schedule = async (session: Session, draft: Draft, admission: Admission): Promise<Scheduled> => {
     const { park: old, parkAsk, lapsed, waitInput: anchor, parkReturn, ...rest } = session.metadata ?? {};
     const { wake } = draft;
+    const previous = parked(session.metadata);
+    const prior = previous?.wake;
+    const lapses = prior?.kind === "wait" ? prior.lapses : typeof lapsed === "number" ? lapsed : 0;
+    if (wake.kind === "wait") {
+      if (!allowed(session))
+        throw new Error("session_park: cannot schedule a wait on a closed session or a staged undo");
+      if (old !== undefined && prior?.kind !== "wait")
+        throw new Error("session_park: wait cannot replace a deliberate park");
+      if (lapses >= 3)
+        throw new Error(
+          "session_park: three wait deadlines passed. Explain any remaining blocker. Use `questions` or the dedicated gate only for a decision Cullyn needs to make, once at its source.",
+        );
+    }
+    const [latest] = read(session.id);
+    const rules = await review(session, draft, admission);
+    const ready = async () => (await available(ctx, store, session, rules)) && read(session.id)[0]?.id === latest?.id;
+    if (rules.check && !(await ready()))
+      throw new Error("session_park: leave active work, existing holds, open decisions and dismissals intact");
     if (wake.kind !== "wait") {
       if (!eligible(session)) throw new Error("session_park: cannot park a closed session");
       if (leads(session)) throw new Error(`session_park: ${stayOpen}`);
-      const previous = parked(session.metadata);
       if (
         wake.kind === "dependency" &&
         wake.automation &&
@@ -212,18 +250,12 @@ export function timers(
         previous.wake.automation === wake.automation
       )
         throw new Error("session_park: use a new automation for a new park");
-      const [input] = read(session.id);
-      const accepted =
-        typeof admission === "object" && "handoff" in admission
-          ? await accept(ctx, receipts(store), session, { by: draft.by, ...admission })
+      const check =
+        typeof admission === "object" && "self" in admission
+          ? () => beforePark(store, session.id, wake, admission.self)
           : undefined;
-      const self = typeof admission === "object" && "self" in admission;
-      const review = { accepted, resume: draft.resume, ...(self && { self, offering: session.time.busy }) };
-      const ready = async () => (await available(ctx, store, session, review)) && read(session.id)[0]?.id === input?.id;
-      if ((accepted || self) && !(await ready()))
-        throw new Error("session_park: leave active work, existing holds, open decisions and dismissals intact");
-      const check = self ? () => beforePark(store, session.id, wake, admission.self) : undefined;
       check?.();
+      const { accepted } = rules;
       const at = Math.max(draft.at, (previous?.at ?? 0) + 1);
       const park = {
         ...draft,
@@ -244,7 +276,7 @@ export function timers(
           ...rest,
           park,
           ...(accepted && { parkHandoff: accepted }),
-          ...(input && { waitInput: { id: input.id } }),
+          ...(latest && { waitInput: { id: latest.id } }),
         };
         await write(session, metadata, { check });
       } catch (error) {
@@ -260,24 +292,16 @@ export function timers(
       if (park.wake.kind === "blocked") reconsider(park.wake.on);
       return { park, receipt };
     }
-    if (!allowed(session)) throw new Error("session_park: cannot schedule a wait on a closed session or a staged undo");
-    const prior = parked(session.metadata)?.wake;
-    if (old !== undefined && prior?.kind !== "wait")
-      throw new Error("session_park: wait cannot replace a deliberate park");
-    const lapses = prior?.kind === "wait" ? prior.lapses : typeof lapsed === "number" ? lapsed : 0;
-    if (lapses >= 3)
-      throw new Error(
-        "session_park: three wait deadlines passed. If still blocked, ask Cullyn via `questions` with `wait: true` now.",
-      );
-    const [input] = read(session.id);
-    if (!input || (input.timer && !(waitInput(anchor) && anchor.id === input.id)))
+    if (!latest || (latest.timer && !(waitInput(anchor) && anchor.id === latest.id)))
       throw new Error("session_park: cannot start a wait without current input or from a stale alarm");
     const park = { ...draft, wake: { ...wake, timer: await alarm(session, waitName, wake.at), lapses } };
-    await write(session, { ...rest, park, waitInput: { id: input.id } });
+    await write(session, { ...rest, park, waitInput: { id: latest.id } });
     return { park, receipt: line(park) };
   };
 
   const set = async (session: Session, draft: Draft, admission: Admission) => {
+    if (typeof admission === "object" && (deciding(store, session.id) || shipping(session.id)))
+      throw new Error("session_park: leave pending decisions and approved Publish work intact");
     const release = protect(session.id);
     try {
       return await schedule(session, draft, admission);

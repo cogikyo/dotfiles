@@ -13,8 +13,14 @@ import plugin from "./server.ts";
 const root = "ses_root";
 const directory = "/project/checkout";
 const location = { directory, project: { id: "project" } };
-const wait = { why: "Colab evaluation", next: "Read the scores", wake: { kind: "wait" }, resume: false };
-const manual = { ...wait, wake: { kind: "manual" } } as const;
+const wait = {
+  why: "Colab evaluation",
+  next: "Read the scores",
+  wake: { kind: "wait" },
+  resume: true,
+  basis: { remaining: "Only the scores remain", source: "msg_status#0", quote: "evaluation running" },
+};
+const manual = { why: wait.why, next: wait.next, wake: { kind: "manual" }, resume: false } as const;
 const instructions = { instruction: { paths: ["/project/AGENTS.md"] } };
 
 type Request = {
@@ -40,20 +46,21 @@ function fixture() {
   db.run(
     "CREATE TABLE session_message (session_id TEXT, id TEXT PRIMARY KEY, seq INTEGER, type TEXT, data TEXT, time_created INTEGER)",
   );
-  db.run("CREATE TABLE session_inbox (session_id TEXT, id TEXT)");
+  db.run("CREATE TABLE session_inbox (session_id TEXT, id TEXT, type TEXT)");
+  db.run("CREATE TABLE session_part (message_id TEXT, ordinal INTEGER, data TEXT)");
+  db.run("CREATE TABLE job (session_id TEXT, status TEXT)");
+  db.run("CREATE TABLE kv (key TEXT, value TEXT)");
   db.run(
     "CREATE TABLE automation (id TEXT, session_id TEXT, name TEXT, status TEXT, next_due_at INTEGER, action TEXT)",
   );
   db.run(
-    "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, metadata TEXT, time_busy INTEGER, time_idle INTEGER, workspace_id TEXT)",
+    "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, metadata TEXT, time_busy INTEGER, time_idle INTEGER, workspace_id TEXT, idle_outcome TEXT, time_suspended INTEGER, time_compacting INTEGER, doorbell INTEGER)",
   );
   const add = (id: string, metadata: object, parentID?: string) =>
-    db.run("INSERT INTO session_v2 VALUES (?1, ?2, ?3, 'Release Work', ?4, NULL, NULL, NULL)", [
-      id,
-      parentID ?? null,
-      directory,
-      JSON.stringify(metadata),
-    ]);
+    db.run(
+      "INSERT INTO session_v2 (id, parent_id, directory, title, metadata) VALUES (?1, ?2, ?3, 'Release Work', ?4)",
+      [id, parentID ?? null, directory, JSON.stringify(metadata)],
+    );
   add(root, { unrelated: 42 });
   add("ses_child", {}, root);
   add("ses_peer", {});
@@ -155,6 +162,19 @@ function fixture() {
     automation,
     add,
     deliver,
+    status: () => {
+      const result = {
+        status: "completed",
+        metadata: { status: "completed", exit: 0 },
+        content: [{ type: "text", text: "evaluation running" }],
+      };
+      db.run("INSERT OR REPLACE INTO session_message VALUES (?, 'msg_status', ?, 'assistant', ?, ?)", [
+        root,
+        ++seq,
+        JSON.stringify({ content: [{ type: "tool", name: "shell", state: result }] }),
+        Date.now(),
+      ]);
+    },
     request: () => {
       db.run("UPDATE session_v2 SET time_busy = ? WHERE id = ?", [Date.now(), root]);
       deliver("user", { parkMenu: true }, "msg_request", `${picker}{"kind":"manual"}`);
@@ -177,11 +197,15 @@ async function load(world: ReturnType<typeof fixture>) {
   const ctx = {
     location,
     app: { channel: "dev" },
-    rpc: { register: async () => {} },
+    rpc: Object.assign(
+      () => ({ list: async () => ({ questions: [] }), state: async () => ({}), get: async () => undefined }),
+      { register: async () => {} },
+    ),
     experimental: { automation: world.automation },
     storage: world.storage,
     session: {
       ...world.session,
+      form: { list: async () => [] },
       hook: async (name: string, fn: typeof context & typeof prompt) => {
         if (name === "context") context = fn;
         if (name === "prompt") prompt = fn;
@@ -212,6 +236,7 @@ async function load(world: ReturnType<typeof fixture>) {
       close,
       run: async (input: object, options: object = {}, name = "session_park") => {
         const tool = tools.get(name)!;
+        if ("basis" in input) world.status();
         const result = await tool.execute(Schema.decodeUnknownSync(tool.input)(input), {
           sessionID: root,
           agent: "collab",
@@ -250,6 +275,12 @@ async function load(world: ReturnType<typeof fixture>) {
 
 async function harness() {
   const world = fixture();
+  const desk = JSON.stringify([directory, null]);
+  globalThis.parkDesks!.set(desk, {
+    waiting: async () => false,
+    requests: async () => ({ forms: [], permissions: 0 }),
+    create: () => Effect.die("Unexpected Park card"),
+  });
   const first = await load(world);
   const instances = [first];
   return {
@@ -262,6 +293,7 @@ async function harness() {
     },
     [Symbol.asyncDispose]: async () => {
       setSystemTime();
+      globalThis.parkDesks!.delete(desk);
       for (const instance of instances) await instance.close?.();
       world.db.close();
       rmSync(world.dir, { recursive: true, force: true });

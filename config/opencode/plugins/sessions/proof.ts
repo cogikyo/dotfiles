@@ -220,7 +220,7 @@ export async function accept(ctx: Plugin.Context, box: Receipts | undefined, tar
   const inspect = () => box.atomic((db) => direct(db, box, target, input));
   const proof = inspect();
   if (await competing(ctx, proof.history, input.by, proof.others))
-    throw new Error("session_park: another peer may own the next result. Use ask:true for confirmation.");
+    throw new Error("session_park: another peer may own the next result. Resolve that with the peers before parking.");
   if (!isDeepStrictEqual(proof, inspect()) || opened(file, (db) => db.query(automation).get(input.by)))
     throw new Error("session_park: handoff changed while checking it");
   return { seq: proof.seq, sent: proof.sent };
