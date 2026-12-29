@@ -393,7 +393,7 @@ func (m *Monocle) activate(wsID int) (string, error) {
 	}
 	offset := m.state.Profile().Monocle
 	if err := m.hypr.Zoom(active.Address, parked, monoWorkspace(wsID), [2]int{w, h}, [2]int{offset.OffsetX, offset.OffsetY}); err != nil {
-		return "", fmt.Errorf("monocle zoom: %w", err)
+		return "", errors.Join(fmt.Errorf("monocle zoom: %w", err), m.undoZoom(wsID, ordered))
 	}
 	windows.CenterCursor(m.hypr)
 
@@ -407,6 +407,34 @@ func (m *Monocle) activate(wsID int) (string, error) {
 		SavedThreeBody: saved,
 	})
 	return fmt.Sprintf("monocle: ws%d, %d windows hidden", wsID, len(parked)), nil
+}
+
+func (m *Monocle) undoZoom(wsID int, before []hypr.Window) error {
+	clients, err := m.hypr.Clients()
+	if err != nil {
+		return fmt.Errorf("monocle restore ws%d: %w", wsID, err)
+	}
+	mono := monoWorkspace(wsID)
+	var errs []error
+	for _, w := range before {
+		now := windows.Find(clients, w.Address)
+		if now == nil {
+			continue
+		}
+		floated := now.Workspace.ID == wsID && now.Floating && !w.Floating
+		if now.Workspace.Name != mono && !floated {
+			continue
+		}
+		if w.Workspace.Name == windows.ShadowWorkspace {
+			err = m.hypr.Park(w.Address, windows.ShadowWorkspace, w.At, w.Size)
+		} else {
+			err = windows.Unpark(m.hypr, w.Address, wsID)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("monocle restore %s: %w", w.Address, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // deactivate restores tiling and saved roles, leaving any shadow parked.
