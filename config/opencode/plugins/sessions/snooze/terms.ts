@@ -98,7 +98,9 @@ export const methods = {
   snoozeReceipt: { input: Schema.toStandardSchemaV1(Schema.Struct({ commandID }), strict), output: result },
   snoozeAttention: {
     input: Schema.toStandardSchemaV1(Schema.Struct({}), strict),
-    output: Schema.toStandardSchemaV1(Schema.Struct({ wake: Schema.Boolean })),
+    output: Schema.toStandardSchemaV1(
+      Schema.Struct({ wake: Schema.Boolean, idle: Schema.optionalKey(Schema.Literal(true)) }),
+    ),
   },
 };
 

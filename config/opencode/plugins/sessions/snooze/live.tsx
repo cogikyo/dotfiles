@@ -14,12 +14,15 @@ export function projects(context: Context) {
   let warned = false;
   let timer: ReturnType<typeof setTimeout>;
   const update = async (issued: number) => {
-    const fresh = await read(context).catch(() => undefined);
-    if (issued !== sequence) return;
-    set(fresh);
-    if (!fresh) return;
     const attention = await rpc.snoozeAttention({}).catch(() => undefined);
     if (issued !== sequence || !attention) return;
+    if (attention.idle) {
+      warned = false;
+      return;
+    }
+    const fresh = await read(context).catch(() => undefined);
+    if (issued !== sequence || !fresh) return;
+    set(fresh);
     if (attention.wake && !warned)
       context.ui.toast.show({
         variant: "warning",

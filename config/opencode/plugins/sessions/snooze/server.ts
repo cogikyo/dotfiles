@@ -6,7 +6,7 @@ import { commands } from "./actions.ts";
 import { checkpoint } from "./checkpoint.ts";
 import { key, writer } from "./ledger.ts";
 import { notice, recovery, remember } from "./recovery.ts";
-import { list, unlisted } from "./roster.ts";
+import { attention, list } from "./roster.ts";
 import { Proposal, Roster, type Command } from "./terms.ts";
 
 const instances = Symbol.for("opencode.snooze.workers");
@@ -32,7 +32,7 @@ export function projects(ctx: Plugin.Context, file: string, emit: () => Promise<
     snoozes: async ({ rootIDs }: { rootIDs: readonly string[] }) => list(file, rootIDs),
     snooze: (input: Command) => safe(() => pick(input)),
     snoozeReceipt: ({ commandID }: { commandID: string }) => safe(() => receipt(commandID)),
-    snoozeAttention: async () => ({ wake: unlisted(file) }),
+    snoozeAttention: async () => attention(file),
   };
   const start = () => {
     const sites = workers.getOrInsertComputed(file, () => new Set());

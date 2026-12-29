@@ -205,6 +205,7 @@ export function project(
 }
 
 export function list(file: string, ids?: readonly string[]) {
+  const control = mode();
   const at = Date.now();
   return snapshot(file, (db) => {
     const ledger = read(db);
@@ -219,23 +220,33 @@ export function list(file: string, ids?: readonly string[]) {
         ]),
       ]);
     const facts = roster(db, ledger, all);
-    return project(ledger, facts, mode(), ids ?? [...facts.keys()], at);
+    const current = mode();
+    if (current.generation !== control.generation || current.mode !== control.mode)
+      throw new Error("Project Snooze controls changed.");
+    return project(ledger, facts, control, ids ?? [...facts.keys()], at);
   });
 }
 
-export function unlisted(file: string) {
+export function attention(file: string) {
+  const idle = { wake: false, idle: true } as const;
+  try {
+    mode();
+  } catch {
+    return idle;
+  }
   return snapshot(file, (db) => {
     const ledger = read(db);
     const pending = [...ledger.groups.filter((group) => group.repair), ...ledger.returns.filter((end) => end.wake)];
-    if (!pending.length) return false;
+    if (!pending.length) return ledger.groups.length ? { wake: false } : idle;
     const facts = roster(
       db,
       ledger,
       pending.flatMap(({ members }) => members.map(({ id }) => id)),
     );
-    return pending.some(({ members }) =>
+    const wake = pending.some(({ members }) =>
       members.every((member) => ("superseded" in member && member.superseded) || !facts.has(member.id)),
     );
+    return { wake };
   });
 }
 
