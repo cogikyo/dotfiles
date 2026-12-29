@@ -9,9 +9,8 @@ import { frozen } from "../sessions/hold.ts";
 import { active, maintainer } from "../sessions/roles.ts";
 import { key, vault } from "./archive.ts";
 import { check, exists, git, identity, oid, ref, repository, type Target } from "./git.ts";
-import { register, releaseError, releaseRegistered } from "./legacy.ts";
+import { authorizeRegistered, register, releaseError, report, verifyRegistered } from "./legacy.ts";
 import {
-  available,
   closed,
   conflicts,
   type Copy,
@@ -23,15 +22,16 @@ import {
   locked,
   marker,
   matches,
+  occupants,
   pending,
   recorded,
-  released,
   roster,
   type Save,
   signoff,
   version,
+  visitors,
 } from "./owners.ts";
-import { eligible, leave, reconcile, remove } from "./remove.ts";
+import { approved, available, eligible, leave, reconcile, remove } from "./remove.ts";
 import { snapshot, type Snapshot } from "./snapshot.ts";
 
 const shape = {
@@ -211,7 +211,8 @@ function authorize(call: Call, item: Copy, snap: Snapshot, input: Input) {
   check(input.snapshot === observed, "Snapshot changed. Inspect before releasing.");
   const short = `${label(item)} at ${snap.tip.slice(0, 12)}`;
   let line = `${short}: merged into ${snap.main}.`;
-  if (!snap.merged) {
+  if (item.legacy) line = authorizeRegistered(call.file, item, snap, input);
+  else if (!snap.merged) {
     check(
       !to && decision && reason,
       "Unique work needs decision (earlier message ID) and reason (full decision line).",
@@ -232,38 +233,28 @@ function authorize(call: Call, item: Copy, snap: Snapshot, input: Input) {
   item.release = { snapshot: observed, line, decision, reason, to, message: call.message };
 }
 
-async function approved(call: Call, item: Copy, snap: Snapshot) {
-  if (snap.merged && !item.release?.to) return;
-  const record = item.release;
-  check(record, "Release this copy first.");
-  const proof = snap.merged ? undefined : await call.selected();
-  if (snap.merged) check(record.to === call.owner && !record.decision && !record.reason, "Missing deferred release.");
-  else
-    check(
-      !record.to && record.decision && record.reason && proof && proof.summary.split("\n").includes(record.line),
-      "Need a verified Cleanup tap on this exact preview.",
-    );
-  released(call.file, item, proof?.messageID);
-  if (record.reason && record.decision)
-    evidence(call.file, item, snap, { decision: record.decision, reason: record.reason, message: record.message });
-}
-
 async function release(call: Call, item: Copy, input: Input, save: Save) {
-  if (item.legacy) return releaseRegistered(call, item, input, save);
   const snap = await snapshot(item.target);
+  const unique = !snap.merged && !item.legacy;
   if (input.action === "release") {
     authorize(call, item, snap, input);
     if (input.to) {
-      const recipient = roster(call.file).roots.get(input.to);
+      const current = roster(call.file);
+      const recipient = current.roots.get(input.to);
       check(
         recipient && recipient.id !== item.owner && !closed(recipient) && !pending(item),
         "Name another open root.",
       );
       eligible(item, snap);
+      if (item.legacy) {
+        occupants(item, current);
+        verifyRegistered(call.file, item, snap);
+        call.turn();
+      }
       save(item);
       return { deferred: item.id, to: input.to, release: item.release!.line };
     }
-    if (!snap.merged) {
+    if (unique) {
       available(call.file, item);
       eligible(item, snap);
       save(item);
@@ -279,7 +270,11 @@ async function release(call: Call, item: Copy, input: Input, save: Save) {
     file: call.file,
     item,
     snap,
-    proof: () => approved(call, item, snap),
+    selected: unique ? call.selected : undefined,
+    proof: (current, consent) => {
+      if (item.legacy) verifyRegistered(call.file, item, current);
+      if (input.action !== "release") approved(call, item, current, consent);
+    },
     turn: call.turn,
     save,
     afterClose: input.action === "resolve",
@@ -295,12 +290,14 @@ function keep(item: Copy, what: Input["what"]) {
 
 async function change(call: Call, input: Input, items: Copy[], save: Save) {
   call.turn();
-  if (["create", "attach", "register"].includes(input.action)) {
-    const item =
-      input.action === "register"
-        ? (await register(call.file, call.owner, items, input)).item
-        : await create(call, input, items, save);
-    if (item.legacy) call.turn();
+  if (input.action === "register") {
+    const { item, visitors: users } = await register(call.file, call.owner, items, input);
+    call.turn();
+    save(item);
+    return { ...item, visitors: users };
+  }
+  if (input.action === "create" || input.action === "attach") {
+    const item = await create(call, input, items, save);
     save(item);
     return item;
   }
@@ -337,7 +334,8 @@ export async function cleanup(call: Call, input: Input) {
     check(!exists(`${vault(file)}/${item.id}`), `Interrupted archive ${item.id}. Reconcile before inspection.`);
     const snap = await snapshot(item.target);
     recorded(item, snap);
-    return { item, snapshot: version(item, snap), ...snap };
+    const users = item.legacy ? report(file, visitors(item, roster(file))) : undefined;
+    return { item, snapshot: version(item, snap), ...snap, visitors: users };
   }
   const repo = input.repo ?? matches(all, input, owner).target.repo;
   return locked(file, repo, (items, save) => change(call, input, items, save));
@@ -384,7 +382,7 @@ export function tool(
   return {
     name: "cleanup",
     description:
-      "Top-level Collab: load the worktrees skill first. create (repo, branch, full base, optional checkout) or attach (existing branch, include checkout). register an older clean checkout with repo, branch, checkout, creation message ID, what (checkout or both) and any creator handoff message ID. list; inspect by id; keep with what; handoff with to, then accept or cancel. Finished reads don't hold a checkout or clear earlier use. Visitors, including a Maintainer named on a deferred release, can leave with the absolute checkout after their tree finishes. Owners and pending handoff recipients cannot. This ends only your root's recorded use. It removes and releases nothing. Later use blocks again. release by id and snapshot removes merged copies now, or add to for a Maintainer to resolve after close. Registered copies: direct release only, name branch again for both; checkout alone goes immediately even if its kept branch is unmerged. For unique work cite decision (earlier message ID) and reason (full decision line naming the checkout or branch and tip); put preview verbatim on its own line in done.summary. apply by id only in the verified Cleanup turn.",
+      "Top-level Collab: load the worktrees skill first. create (repo, branch, full base, optional checkout) or attach (existing branch, include checkout). list; inspect by id; keep with what; handoff with to, then accept or cancel. After any planned merge, register an older clean checkout with repo, branch, checkout, creation message ID, what (checkout or both) and any creator handoff message ID. This removes nothing. Only registered older copies show pending visitors on register and inspect. Active calls or sessions in the checkout can block registration or removal without listing a visitor. Finished reads don't hold a checkout or clear earlier use. Visiting roots, including a named Maintainer, can leave with the absolute checkout after their tree finishes. Owners, registered creators and pending handoff recipients cannot. leave ends only your use, grants no release and removes nothing. Later use or active lanes block removal again. release by id and snapshot removes merged copies now, or add to for a Maintainer to resolve after you close. cancel withdraws a deferred release. Registered copies cannot transfer. Repeat branch on release for both, even when deferring. A checkout with a kept unmerged branch needs direct release. For unique work cite decision (earlier message ID) and reason (full decision line naming the checkout or branch and tip); put preview verbatim on its own line in done.summary. apply by id only in the verified Cleanup turn.",
     input: Input,
     options: { codemode: false as const, permission: "opencode_worktree_remove" },
     execute: Effect.fn("cleanup")(function* (input: Input, context: Tool.Context) {

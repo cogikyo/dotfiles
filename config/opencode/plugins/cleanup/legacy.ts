@@ -3,12 +3,13 @@ import { lstatSync } from "node:fs";
 import { type Launch, literalLaunches, literalPath, options } from "../guard/shell.ts";
 import { read } from "../mail/mail.ts";
 import { opened } from "../mail/store.ts";
-import { ancestors, content, flagged } from "../sessions/query.ts";
+import { ancestors, below, content, flagged } from "../sessions/query.ts";
+import { maintainer, recover } from "../sessions/roles.ts";
 import { branchLog, check, digest, headLog, oid, ref, type Target } from "./git.ts";
-import { available, conflicts, type Copy, fingerprint, type Save, version } from "./owners.ts";
-import { eligible, remove } from "./remove.ts";
+import { conflicts, type Copy, fingerprint, occupants, roster, type Visit } from "./owners.ts";
+import { eligible } from "./remove.ts";
 import { snapshot, type Snapshot } from "./snapshot.ts";
-import type { Call as Cleanup, Input } from "./tool.ts";
+import type { Input } from "./tool.ts";
 
 type Call = {
   session: string;
@@ -289,6 +290,23 @@ function verify(file: string, claim: Claim, snap: Snapshot) {
 
 export type Legacy = ReturnType<typeof verify>["legacy"];
 
+export function report(file: string, users: Visit[]) {
+  if (!users.length) return [];
+  const roots = users.map(({ root }) => root);
+  const links = opened(file, (db) => ancestors(db, roots));
+  const titles = new Map(links.map(({ id, title }) => [id, title]));
+  const privateRoots = links.filter(
+    (link) => flagged(link) || [link.parent, link.fork].some((id) => id !== null && !titles.has(id)),
+  );
+  const hidden = below(
+    links,
+    privateRoots.map(({ id }) => id),
+  );
+  return users.map((use) =>
+    titles.has(use.root) && !hidden.has(use.root) ? { ...use, title: titles.get(use.root) } : { hidden: true },
+  );
+}
+
 export async function register(file: string, owner: string, items: Copy[], input: Input) {
   const { repo, branch, checkout, creation, what, handoff } = input;
   check(repo && branch && checkout && creation, "Pass repo, branch, checkout and the creation message ID.");
@@ -315,28 +333,30 @@ export async function register(file: string, owner: string, items: Copy[], input
     const when = legacy.handoff.at;
     item.transfers.push({ by: creator, to: owner, at: when, accepted: when, version: legacy.version });
   }
-  available(file, item);
   eligible(item, snap);
-  return { item, tip: snap.tip };
+  return { item, tip: snap.tip, visitors: report(file, occupants(item, roster(file))) };
 }
 
-export async function releaseRegistered({ file, message, turn }: Cleanup, item: Copy, input: Input, save: Save) {
-  const { target, owner, legacy, creator } = item;
-  check(legacy && !input.to && !input.decision && !input.reason, "Older copies need a direct release.");
+export function authorizeRegistered(file: string, item: Copy, snap: Snapshot, input: Input) {
+  check(!input.decision && !input.reason, "Registered copies cannot use draft decisions.");
+  const { to } = input;
+  if (to) {
+    check(snap.merged, "Only merged copies can be deferred.");
+    const row = opened(file, (db) =>
+      db.query<{ metadata: string }, [string]>("SELECT metadata FROM session_v2 WHERE id=?").get(to),
+    );
+    check(row?.metadata && maintainer(recover({ id: to, metadata: JSON.parse(row.metadata) })), "Name a Maintainer.");
+  }
+  const { target, creator, legacy } = item;
+  const handoff = legacy!.handoff;
   const keep = item.keep.includes("branch");
-  check(
-    input.branch === (keep ? undefined : target.branch),
-    "Name the released branch exactly or omit it for a kept branch.",
-  );
-  const snap = await snapshot(target);
-  check(input.snapshot === version(item, snap), "Snapshot changed. Inspect before releasing.");
-  const { creation, handoff } = legacy;
   const source = handoff ? ` ${creator} (${handoff.message}): ${handoff.line}` : "";
-  const line = `Remove ${target.checkout} at ${snap.tip}; ${keep ? "keep" : "remove"} branch ${target.branch}.${source}`;
-  item.release = { snapshot: input.snapshot, line, message };
-  const proof = async () => {
-    const current = verify(file, { target, owner, creation, handoff: handoff?.message }, snap);
-    check(current.creator === creator && digest(current.legacy) === digest(legacy), "Creation or handoff changed.");
-  };
-  return remove({ file, item, snap, proof, turn, save });
+  return `Remove ${target.checkout} at ${snap.tip}; ${keep ? "keep" : "remove"} branch ${target.branch}.${source}`;
+}
+
+export function verifyRegistered(file: string, item: Copy, snap: Snapshot) {
+  const { target, owner, legacy, creator } = item;
+  const { creation, handoff } = legacy!;
+  const current = verify(file, { target, owner, creation, handoff: handoff?.message }, snap);
+  check(current.creator === creator && digest(current.legacy) === digest(legacy), "Creation or handoff changed.");
 }

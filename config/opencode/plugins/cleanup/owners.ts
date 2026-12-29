@@ -47,6 +47,8 @@ export const fingerprint = ({ tip, generation, history, registration, extra, cop
 export const version = ({ release: _, receipt: __, ...copy }: Copy, snap: Snapshot) =>
   digest([copy, fingerprint(snap), snap.unique, snap.committed]);
 export const pending = (copy: Copy) => copy.transfers.find((entry) => !entry.accepted && !entry.cancelled);
+export const releaseBranch = (item: Copy) =>
+  item.legacy && !item.keep.includes("branch") ? item.target.branch : undefined;
 export const live = (item: Copy) => !item.receipt && !item.retired;
 export const marker = (id: string) => `cleanup: ${id}`;
 export const conflicts = (items: Copy[], { repo, branch, checkout }: Target) =>
@@ -108,10 +110,11 @@ export function matches(items: Copy[], input: Input, owner: string) {
   const item = items.find(({ id }) => id === input.id);
   check(item && !item.pilot, "No creation record. Leave this copy for review.");
   check(
-    !item.legacy || ["inspect", "keep", "release"].includes(input.action),
-    "Registered copies cannot be reassigned or deferred.",
+    !item.legacy || ["inspect", "keep", "release", "cancel", "resolve"].includes(input.action),
+    "Registered copies cannot be reassigned or removed through apply.",
   );
-  check(item.legacy || input.branch === undefined, "Pass branch on release only for a registered checkout.");
+  if (input.action === "release")
+    check(input.branch === releaseBranch(item), "Repeat the exact branch only for a registered release of both.");
   const assigned =
     input.action === "resolve" ? item.release?.to : input.action === "accept" ? pending(item)?.to : item.owner;
   check(assigned === owner, "Not assigned to this root.");
@@ -160,7 +163,6 @@ type Use = {
   dir: string;
   at: number | null;
   updated: number;
-  session: string | null;
   call: string | null;
   status: string | null;
 };
@@ -193,7 +195,7 @@ export function roster(file: string) {
         CASE WHEN s.id = f.root AND (r.metadata -> '$.parkHold' IS NOT NULL OR r.metadata -> '$.workflowStop' IS NOT NULL)
           THEN json_object('parkHold',r.metadata -> '$.parkHold','workflowStop',r.metadata -> '$.workflowStop') END AS metadata
       FROM family f JOIN session_v2 s ON s.id=f.id JOIN session_v2 r ON r.id=f.root
-      WHERE s.metadata -> '$.closed' IS NULL OR s.id = f.root`)
+      WHERE s.metadata -> '$.closed' IS NULL OR s.id = f.root OR active`)
       .all();
     const roots = new Map(sessions.filter((row) => row.id === row.root).map((row) => [row.id, row]));
     for (const row of roots.values()) {
@@ -205,7 +207,7 @@ export function roster(file: string) {
       .query<Use, [string, string]>(`
       SELECT substr(key,length(?1)+1,instr(substr(key,length(?1)+1),'/')-1) AS root,
         coalesce(value ->> '$.dir',value ->> '$') AS dir, value ->> '$.at' AS at,
-        time_updated AS updated, value ->> '$.session' AS session, value ->> '$.callID' AS call,
+        time_updated AS updated, value ->> '$.callID' AS call,
         CASE WHEN value ->> '$.messageID' IS NOT NULL THEN coalesce((
           SELECT iif(EXISTS (SELECT 1 FROM job WHERE session_id=m.session_id AND status='running'
             AND id=p.value ->> '$.state.metadata.shellID'), 'running', coalesce(p.value ->> '$.state.status','running'))
@@ -243,12 +245,18 @@ function inside(checkout: string, value?: string | null) {
   }
 }
 
-export function available(file: string, item: Copy, afterClose = false) {
-  const current = roster(file);
+function checkCreator(item: Copy, creator: Session | undefined, afterClose: boolean) {
+  const proof = item.legacy!;
+  check(creator && !creator.held, "Creator missing or held.");
+  const deferred = afterClose && item.owner === item.creator && item.release?.to;
+  if (closed(creator)) check(proof.merged && (proof.handoff || deferred), "Closed creator without a merged release.");
+}
+
+export function occupants(item: Copy, current: ReturnType<typeof roster>, afterClose = false) {
   const { sessions, roots } = current;
   const root = roots.get(item.owner);
   check(root && !root.held && closed(root) === afterClose, "Owner missing, held or not in the required state.");
-  if (item.legacy) checkCreator(roots.get(item.creator), item.legacy);
+  if (item.legacy) checkCreator(item, roots.get(item.creator), afterClose);
   check(!pending(item), "Wait for acceptance of the handoff.");
   const dir = item.target.checkout;
   for (const row of sessions) {
@@ -258,12 +266,9 @@ export function available(file: string, item: Copy, afterClose = false) {
     if (dir && [row.directory, row.cwd].some((value) => inside(dir, value)))
       throw new Error("Move sessions out of the checkout first.");
   }
-  if (dir) exclusive(item, dir, current);
-}
-
-function checkCreator(creator: Session | undefined, proof: Legacy) {
-  check(creator && !creator.held, "Creator missing or held.");
-  check(!closed(creator) || (proof.handoff && proof.merged), "Closed creators must have released merged work.");
+  const users = visitors(item, current);
+  check(!users.some((use) => use.unfinished), "Another session has an unfinished call in this checkout.");
+  return users;
 }
 
 function transferred(item: Copy, root: string, at: number | null) {
@@ -275,10 +280,11 @@ function transferred(item: Copy, root: string, at: number | null) {
 const applies = (item: Copy, dir: string, use: Use) =>
   use.status !== "error" && (use.at ?? item.at) >= item.at && inside(dir, use.dir);
 
+const finished = (use: Use) => use.status !== "running" && (!use.call || use.status === "completed");
+
 function covers(item: Copy, use: Use, left?: Left) {
   if (!left || left.dir !== item.target.checkout || item.at >= left.at || left.at > Date.now()) return false;
-  if (use.call && use.status !== "completed") return false;
-  return use.updated < left.at && (use.at ?? 0) <= left.at;
+  return finished(use) && use.updated < left.at && (use.at ?? 0) <= left.at;
 }
 
 export function visitor(file: string, item: Copy, root: string, message: string) {
@@ -302,26 +308,38 @@ export function visitor(file: string, item: Copy, root: string, message: string)
   const left = { dir, at: start.at };
   const visits = used.filter((use) => use.root === root && applies(item, dir, use));
   check(visits.length, "No recorded use of this checkout by your root.");
-  for (const use of visits) {
-    transferred(item, root, use.at);
+  for (const use of visits)
     check(covers(item, use, left), "Wait for your checkout calls to finish and leave in a new message.");
-  }
   return left;
 }
 
-function exclusive(item: Copy, dir: string, { sessions, roots, used, left }: ReturnType<typeof roster>) {
-  const active = new Set(sessions.filter((row) => row.active).map((row) => row.id));
-  for (const use of used) {
-    const from = roots.get(use.root);
+export type Visit = { root: string; held: boolean; busy: boolean; unfinished: boolean };
+
+function cleared(item: Copy, use: Use, root: Session, left?: Left) {
+  if (use.status === "running" && (root.active || item.legacy)) return false;
+  if (use.root === item.owner || transferred(item, use.root, use.at)) return true;
+  return (!root.active && closed(root)) || covers(item, use, left);
+}
+
+export function visitors(item: Copy, current: ReturnType<typeof roster>) {
+  const dir = item.target.checkout;
+  if (!dir) return [];
+  const lanes = new Set(current.sessions.filter((row) => row.active && row.id !== row.root).map((row) => row.root));
+  const found = new Map<string, Visit>();
+  for (const use of current.used) {
+    const from = current.roots.get(use.root);
     if (!from || !applies(item, dir, use)) continue;
-    const busy = use.session && active.has(use.session);
-    check(!busy || use.status !== "running", "Another open or parked session has a call in this checkout.");
-    if (use.root === item.owner && (!busy || use.session === item.owner)) continue;
-    if (transferred(item, use.root, use.at)) continue;
-    if ((!busy || use.session === use.root) && covers(item, use, left.get(signoff(use.root, dir)))) continue;
-    if (!busy && closed(from)) continue;
-    throw new Error("Another open or parked session used this checkout. Coordinate before cleanup.");
+    const lane = lanes.has(use.root);
+    if (cleared(item, use, from, current.left.get(signoff(use.root, dir))) && !lane) continue;
+    check(use.root !== item.owner && !(item.legacy && use.root === item.creator), "Owner or creator still active.");
+    found.set(use.root, {
+      root: use.root,
+      held: !!from.held,
+      busy: lane || !!from.active,
+      unfinished: !finished(use) || !!found.get(use.root)?.unfinished,
+    });
   }
+  return [...found.values()];
 }
 
 function identified(item: Copy, snap: Snapshot, body: string) {
@@ -376,31 +394,6 @@ export function evidence(
     ),
     "The decision may require keeping this copy. Leave it for review.",
   );
-}
-
-export function released(file: string, item: Copy, offer?: string) {
-  const record = item.release!;
-  const before = opened(file, (db) =>
-    db
-      .query(`SELECT 1 FROM session_message m,json_each(${content("m")}) p
-      WHERE m.session_id=?1 AND m.id=?2 AND m.type='assistant' AND p.value ->> '$.name'='cleanup'
-        AND p.value ->> '$.state.status'='completed' AND p.value ->> '$.state.input.action'='release'
-        AND p.value ->> '$.state.input.id'=?3 AND p.value ->> '$.state.input.snapshot'=?4
-        AND p.value ->> '$.state.input.reason' IS ?5 AND p.value ->> '$.state.input.decision' IS ?6
-        AND p.value ->> '$.state.input.to' IS ?7
-        AND (?8 IS NULL OR m.seq < (SELECT seq FROM session_message WHERE session_id=?1 AND id=?8))`)
-      .get(
-        item.owner,
-        record.message,
-        item.id,
-        record.snapshot,
-        record.reason ?? null,
-        record.decision ?? null,
-        record.to ?? null,
-        offer ?? null,
-      ),
-  );
-  check(before, "Need the owner's exact release before the Finished offer.");
 }
 
 export function running({ file, owner, message, busy, cancelled, input }: Job) {

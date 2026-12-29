@@ -624,12 +624,13 @@ If the copy changes, cancel and issue a new handoff.
 When every part of a completed call is a known read, the call leaves no claim and clears no earlier use.
 Builds, writes, detached processes and uncertain commands still count as use.
 An open visitor's use blocks removal until that root signs off or closes with nothing still active.
+An active lane in a tree that used the checkout blocks removal even after sign-off, closure or handoff.
 Idleness, parking, mail and another session's word don't end a visit.
 
 To sign off, move your sessions out of the checkout and wait for your lanes, jobs and checkout processes to finish.
 In a new message, call `cleanup` with `action: "leave"` and the absolute `checkout` path.
 Only the visiting root can end its own recorded use of that copy.
-Owners and pending handoff recipients cannot sign off as visitors.
+Owners, creators of registered older copies and pending handoff recipients cannot sign off as visitors.
 `leave` removes nothing and grants no release. Later use blocks cleanup again.
 
 `inspect` compares the recorded copy to the primary branch and returns a snapshot ID.
@@ -658,16 +659,19 @@ Set local Git `cleanup.protect` to a branch name or `*` to exclude it.
 Missing proof, an unrecognized repository layout or a competing writer can stop removal.
 Leave the copy in place and report the reason.
 
-**Older checkouts** need a separate `register` call before `inspect` and `release`.
-Registration records one clean checkout without moving it or deleting a branch.
+**Older checkouts** need a separate `register` call before visitors can `leave` or the owner can `inspect` and `release`.
+Registration records one clean checkout without clearing visits, moving files or deleting a branch.
 Only the creator's root or the root that received its release can register.
+Wait until after any planned merge to register.
+If the branch's merge status changes after registration, the proof no longer matches and the copy stays for review, even if you kept the branch.
+
 The tool checks that `git worktree add -b` itself succeeded, even when other commands ran in the same shell.
 It compares the call to the branch and HEAD reflogs and the birth times of the checkout, its `.git` file, Git's worktree directory and its `gitdir` file.
 It refuses a switched HEAD or incomplete history.
 An old path, a visit or a closed session proves no ownership.
 
 Use the [worktree instructions](../skills/git/worktrees/SKILL.md#register-an-older-checkout) to choose the scope.
-For a handoff, the creator sends `info` mail with subject `Checkout release` after the last change.
+To hand off an unrecorded checkout, the creator sends `info` mail with subject `Checkout release` after the last change.
 Use the absolute path and full commit ID in exactly one line: `I release PATH at FULLTIP, keep branch BRANCH.` or `I release PATH at FULLTIP and branch BRANCH.`
 Only the recipient can register that copy.
 Other mail from the creator in the same assistant message or later can block the handoff.
@@ -675,7 +679,17 @@ Any mail to the recipient blocks it except another exact release for a different
 Mail to anyone else blocks it if the subject or body names the checkout folder or branch, including inside a path.
 The tool checks at registration and again before removal.
 The recipient accepts by registering. The receipt quotes the whole handoff line.
+Later use by the creator invalidates the handoff.
 Only merged work qualifies after the creator closes.
+
+For registered older checkouts, `register` and `inspect` list pending `visitors` by root and title with their hold and activity status.
+Active calls or sessions in the checkout can block registration or removal without appearing in the list.
+Ask each visiting root to `leave` when its work is done.
+A `hidden` visitor still blocks removal without revealing the session.
+
+If you need to close first, you can defer a **merged** copy with `release` and `to`.
+Mail cannot reassign a recorded copy.
+For both immediate and deferred `release`, repeat `branch` exactly if removing it and omit it if keeping it.
 
 **Recovery and review** use the private archive beside the host database.
 Run these commands from `config/opencode` with the same database as the server:
@@ -701,7 +715,10 @@ The longer `inspect` checks whether an older copy qualifies **without registerin
 Use the folder name under `REPO/.worktrees`, the proposed owner's root session ID and the assistant message ID of the creation command.
 For `SCOPE`, choose `checkout` to keep the branch, or `both` to check a merged branch too.
 For a handoff, append the assistant message ID of the creator's outgoing mail, not the delivered letter ID.
-Check `eligible`, `keep` and the returned proof against the intended release.
+Check `keep` and the returned proof against the intended release.
+`registrable: true` means the owner can record the copy.
+If `eligible` is false, the listed `visitors` still block removal.
+Removal checks the visits and proof again.
 A failed check leaves the copy in place.
 
 **Restore** takes a new absolute `DEST` outside existing repositories.

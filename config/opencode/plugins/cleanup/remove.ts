@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync, readdirSync, readlinkSync, renameSync } from "node:fs";
 import path from "node:path";
 import { within } from "../guard/paths.ts";
+import { opened } from "../mail/store.ts";
+import { content } from "../sessions/query.ts";
 import { archive, atomic, checkOriginal, discard, type Image, saved, sync, vault } from "./archive.ts";
 import {
   branchLog,
@@ -21,7 +23,19 @@ import {
   stamp,
   text,
 } from "./git.ts";
-import { available, type Copy, fingerprint, pending, recorded, type Save, version, visitor } from "./owners.ts";
+import {
+  type Copy,
+  evidence,
+  fingerprint,
+  occupants,
+  pending,
+  recorded,
+  releaseBranch,
+  roster,
+  type Save,
+  version,
+  visitor,
+} from "./owners.ts";
 import { edited, snapshot, type Snapshot, unchanged } from "./snapshot.ts";
 import type { Call } from "./tool.ts";
 
@@ -58,8 +72,8 @@ function unused(checkout: string, admin: string) {
 
 export async function leave({ file, owner, message, turn, signoff }: Call, item: Copy) {
   check(
-    item.owner !== owner && pending(item)?.to !== owner,
-    "Owners and pending handoff recipients cannot leave as visitors.",
+    item.owner !== owner && !(item.legacy && item.creator === owner) && pending(item)?.to !== owner,
+    "Owners, registered creators and pending handoff recipients cannot leave as visitors.",
   );
   check(!exists(`${vault(file)}/${item.id}`), "Reconcile the interrupted archive before leaving.");
   const current = await identity(item.target);
@@ -261,17 +275,67 @@ export async function reconcile(file: string, item: Copy, save: Save) {
   }
 }
 
+export function available(file: string, item: Copy, afterClose = false) {
+  const users = occupants(item, roster(file), afterClose);
+  check(!users.length, "Another open or parked session used this checkout. Coordinate before cleanup.");
+}
+
+function released(file: string, item: Copy, offer?: string) {
+  const record = item.release!;
+  const before = opened(file, (db) =>
+    db
+      .query(`SELECT 1 FROM session_message m,json_each(${content("m")}) p
+      WHERE m.session_id=?1 AND m.id=?2 AND m.type='assistant'
+        AND p.value ->> '$.type'='tool' AND p.value ->> '$.name'='cleanup'
+        AND p.value ->> '$.state.status'='completed' AND p.value ->> '$.state.input.action'='release'
+        AND p.value ->> '$.state.input.id'=?3 AND p.value ->> '$.state.input.snapshot'=?4
+        AND p.value ->> '$.state.input.reason' IS ?5 AND p.value ->> '$.state.input.decision' IS ?6
+        AND p.value ->> '$.state.input.to' IS ?7 AND p.value ->> '$.state.input.branch' IS ?8
+        AND (?9 IS NULL OR m.seq < (SELECT seq FROM session_message WHERE session_id=?1 AND id=?9))`)
+      .get(
+        item.owner,
+        record.message,
+        item.id,
+        record.snapshot,
+        record.reason ?? null,
+        record.decision ?? null,
+        record.to ?? null,
+        releaseBranch(item) ?? null,
+        offer ?? null,
+      ),
+  );
+  check(
+    before,
+    offer ? "Need the owner's exact release before the Finished offer." : "Need the owner's exact deferred release.",
+  );
+}
+
+export function approved(call: Call, item: Copy, snap: Snapshot, proof: Awaited<ReturnType<Call["selected"]>>) {
+  const record = item.release;
+  check(record, "Release this copy first.");
+  if (snap.merged) check(record.to === call.owner && !record.decision && !record.reason, "Missing deferred release.");
+  else
+    check(
+      !record.to && record.decision && record.reason && proof && proof.summary.split("\n").includes(record.line),
+      "Need a verified Cleanup tap on this exact preview.",
+    );
+  released(call.file, item, proof?.messageID);
+  if (record.reason && record.decision)
+    evidence(call.file, item, snap, { decision: record.decision, reason: record.reason, message: record.message });
+}
+
 export type Removal = {
   file: string;
   item: Copy;
   snap: Snapshot;
-  proof: () => Promise<void>;
+  selected?: Call["selected"];
+  proof: (snap: Snapshot, consent: Awaited<ReturnType<Call["selected"]>>) => void;
   turn: () => void;
   save: Save;
   afterClose?: boolean;
 };
 
-export async function remove({ file, item, snap, proof, turn, save, afterClose = false }: Removal) {
+export async function remove({ file, item, snap, selected, proof, turn, save, afterClose = false }: Removal) {
   const { target, release } = item;
   const { repo, branch, checkout } = target;
   check(release && release.snapshot === version(item, snap), "Changed release. Inspect again.");
@@ -283,7 +347,7 @@ export async function remove({ file, item, snap, proof, turn, save, afterClose =
   };
   eligible(item, snap);
   guard();
-  await proof();
+  proof(snap, await selected?.());
   save(item);
   const { id } = item;
   const keep = item.keep.includes("branch");
@@ -296,11 +360,12 @@ export async function remove({ file, item, snap, proof, turn, save, afterClose =
     check(version(item, snap) === release.snapshot, "Files or refs changed after archiving.");
     const input = `start\nverify ${ref(snap.main)} ${snap.retained}\n${keep ? "verify" : "delete"} ${ref(branch)} ${snap.tip}\nprepare\n`;
     turn();
-    await proof();
+    const consent = await selected?.();
     const result = await raw(repo, ["update-ref", "--no-deref", "--stdin"], input, () => {
       eligible(item, snap);
       pinned(item.target, snap);
       guard();
+      proof(snap, consent);
       moving = true;
       move(item, snap, dir, guard);
     });

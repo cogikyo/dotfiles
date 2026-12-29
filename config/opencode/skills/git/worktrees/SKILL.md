@@ -105,7 +105,7 @@ If you're in the worktree, move back to the main checkout first with `tools.open
 Tracked file and shell calls block cleanup while running. A completed read leaves no claim and cannot clear earlier use.
 After a build, write or uncertain command, move your sessions out and wait for your lanes, jobs and checkout processes to finish.
 In a new message, call `cleanup` with `action: "leave"` and the absolute `checkout` path.
-Only the visiting root can sign off, never a lane, owner or pending handoff recipient.
+Only the visiting root can sign off, never a lane, owner, creator of a registered older copy or pending handoff recipient.
 If the owner deferred a release to you, you can still `leave` your own visit before `resolve`.
 This ends only that root's recorded use. It removes nothing and grants no release. Later use blocks again.
 
@@ -123,6 +123,7 @@ In covered repos, use `cleanup` actions by copy `id`, not direct removal command
   Only `apply` in the confirmed Cleanup turn can remove it.
 
 Leave blocked copies in place. A visitor must sign off or close with nothing still active.
+Wait for active lanes in any tree that used the checkout, even after sign-off, closure or handoff.
 Do not infer this from age, idleness, parking, role, mail or a clean merge.
 Report the result and verify the remaining branches, worktrees and status.
 For recovery, see [Local cleanup](../../../plugins/README.md#local-cleanup).
@@ -130,10 +131,14 @@ For recovery, see [Local cleanup](../../../plugins/README.md#local-cleanup).
 ### Register an older checkout
 
 Only register an unrecorded, clean checkout that your root created or the creator's root released to you.
-Leave it in place if the creator is held, the work is still in use or the instructions conflict.
+Stop if the creator is held, the checkout has active work or the instructions conflict.
 After the creator closes, only its named recipient can register merged work.
 
-**To hand off an older checkout**, the creator's root sends `info` mail to the receiving root after the last change.
+**Wait until after any planned merge to register.**
+If the merge status changes after registration, the proof no longer matches.
+Leave the copy for review even if you chose to keep the branch.
+
+**To hand off an unrecorded checkout**, the creator's root sends `info` mail to the receiving root after the last change.
 Send notes or a `Look into:` line in an earlier assistant message.
 If a condition still applies, wait to release the checkout.
 Use the exact subject `Checkout release` and one of these lines as the **entire body**, with the absolute checkout path, full tip commit ID and local branch name:
@@ -147,7 +152,9 @@ Check the creator's other mail in the same assistant message and all later mail 
 Any other mail to the recipient blocks the release unless it is another exact release for a different checkout and unrelated branch.
 Mail to someone else blocks the release if its subject or body names the checkout folder or branch, even inside a path.
 
-1. Check eligibility with the [read-only CLI](../../../plugins/README.md#local-cleanup).
+1. Check `registrable` with the [read-only CLI](../../../plugins/README.md#local-cleanup).
+   Finished visits can make `eligible` false for removal without preventing registration.
+   Active calls or sessions in the checkout can block registration or removal without appearing in `visitors`.
 2. Choose `what: "checkout"` to keep the branch permanently.
    Choose `what: "both"` only for a merged branch the creator also gave up by name.
 3. Call `cleanup` with `action: "register"`, `what`, absolute `repo` and `checkout`, and the local `branch`.
@@ -155,9 +162,14 @@ Mail to someone else blocks the release if its subject or body names the checkou
    For a handoff, pass the assistant message ID of the creator's outgoing mail in `handoff`.
    Verify that the full line releases this checkout at its current tip after the last change.
    Registration accepts the handoff and removes nothing.
-4. `inspect` by the returned `id`, then **`release` removes the registered copy immediately**.
-   Pass `id` and `snapshot`. For `both`, pass the exact `branch` again.
+4. Ask each root in `visitors` to `leave` when finished. Check the current visits with `inspect` by `id`.
+   The creator cannot sign off on later use after a handoff. Stop if it used the checkout again.
+5. Pass `id` and `snapshot` to `release`. For `both`, repeat the exact `branch` even when deferring.
+   **Without `to`, release removes the copy immediately.** Wait for all visits to clear first.
    A clean checkout can go without a Cleanup tap even if its retained branch is unmerged.
+   To close before visits clear, defer only a merged copy to the Maintainer as above.
 
-You can narrow the scope with `keep`, but cannot transfer or defer a registered copy.
+Use `keep` to narrow the scope or `cancel` to withdraw a deferred release.
+You cannot transfer a registered copy by tool or mail.
+If the owner closes without deferring, leave the copy for review.
 If proof fails or work changed, stop. Never use a draft decision to replace missing ownership proof.

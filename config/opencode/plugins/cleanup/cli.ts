@@ -100,14 +100,24 @@ async function inspect(file: string, args: string[]) {
   check(path.basename(dir) === dir && dir !== "-", "Pass the folder name under REPO/.worktrees.");
   target.checkout = `${repo}/.worktrees/${dir}`;
   check(what === "checkout" || what === "both", "Choose checkout or both.");
-  const { item, tip } = await register(file, owner, copies(file), {
+  const { item, tip, visitors } = await register(file, owner, copies(file), {
     action: "register",
     ...target,
     creation,
     what,
     handoff,
   });
-  return { eligible: true, target, tip, owner, creator: item.creator, keep: item.keep, proof: item.legacy };
+  return {
+    registrable: true,
+    eligible: visitors.length === 0,
+    visitors,
+    target,
+    tip,
+    owner,
+    creator: item.creator,
+    keep: item.keep,
+    proof: item.legacy,
+  };
 }
 
 async function resume(file: string, id: string) {
