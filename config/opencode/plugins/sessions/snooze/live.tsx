@@ -1,28 +1,86 @@
-import { createMemo, createSignal, onCleanup, Show } from "solid-js";
+import { isDeepStrictEqual } from "node:util";
+import { createMemo, createSignal, onCleanup, Show, untrack } from "solid-js";
 import { Action } from "../../question/sidebar.tsx";
 import { colors } from "../../statusline/palette.ts";
 import { api } from "../rpc.ts";
 import type { Context } from "../source.ts";
-import { title } from "../tags.ts";
+import { tag, title } from "../tags.ts";
 import { moon, open, read } from "./picker.tsx";
 import { timing } from "./terms.ts";
 
+type View = Awaited<ReturnType<typeof read>>;
+
+function listen(context: Context, view: () => View | undefined, refresh: () => void, invalidate: () => void) {
+  const { data } = context;
+  const child = (id: string) => data.session.get(id)?.parentID;
+  const identity = (id: string) => {
+    const current = view();
+    const shown = current?.roster.groups.some(
+      (group) =>
+        group.members.includes(id) ||
+        ("owner_id" in group &&
+          (group.owner_id === id || (group.wake.kind === "blocked" && group.wake.blocked_on === id))),
+    );
+    if (shown || current?.rows.get(id)?.root.recovery) invalidate();
+    else refresh();
+  };
+  return [
+    data.on("server.connected", invalidate),
+    data.on("plugin.updated", invalidate),
+    data.on("session.deleted", invalidate),
+    data.on("session.forked", invalidate),
+    data.on("session.created", ({ data: event }) => {
+      if (!event.parentID) refresh();
+    }),
+    data.on("session.renamed", ({ data: event }) => {
+      if (tag(event.title)?.flags.includes("refusals")) return invalidate();
+      if (!child(event.sessionID)) identity(event.sessionID);
+    }),
+    data.on("session.metadata.updated", ({ data: { sessionID, metadata } }) => {
+      if (child(sessionID)) return;
+      const prior = view()?.rows.get(sessionID)?.session.metadata;
+      if (
+        metadata.closed !== undefined ||
+        metadata.automation ||
+        metadata.origin !== prior?.origin ||
+        !isDeepStrictEqual(metadata.sessionRole, prior?.sessionRole)
+      )
+        return identity(sessionID);
+      refresh();
+    }),
+    ...(["session.archived", "session.moved", "session.unarchived"] as const).map((type) =>
+      data.on(type, ({ data: { sessionID } }) => {
+        if (!child(sessionID)) invalidate();
+      }),
+    ),
+    ...(["session.revert.staged", "session.revert.cleared", "session.revert.committed"] as const).map((type) =>
+      data.on(type, ({ data: { sessionID } }) => {
+        if (!child(sessionID)) refresh();
+      }),
+    ),
+  ];
+}
+
 export type Projects = ReturnType<typeof projects>;
 export function projects(context: Context) {
-  const [view, set] = createSignal<Awaited<ReturnType<typeof read>>>();
+  const [view, set] = createSignal<View>();
   let sequence = 0;
+  let completed = 0;
   let warned = false;
   let timer: ReturnType<typeof setTimeout>;
   const update = async (issued: number) => {
     const attention = await rpc.snoozeAttention({}).catch(() => undefined);
-    if (issued !== sequence || !attention) return;
-    if (attention.idle) {
+    if (issued !== sequence) return;
+    if (!attention || attention.idle) {
+      set(undefined);
       warned = false;
       return;
     }
     const fresh = await read(context).catch(() => undefined);
-    if (issued !== sequence || !fresh) return;
+    if (issued !== sequence) return;
+    completed = issued;
     set(fresh);
+    if (!fresh) return;
     if (attention.wake && !warned)
       context.ui.toast.show({
         variant: "warning",
@@ -34,32 +92,19 @@ export function projects(context: Context) {
   const refresh = () => {
     const issued = ++sequence;
     clearTimeout(timer);
-    set(undefined);
     timer = setTimeout(() => void update(issued), 150);
   };
+  const invalidate = () => {
+    set(undefined);
+    refresh();
+  };
   const rpc = context.client.rpc(api);
-  const off = [
-    rpc.events.on("snoozesChanged", refresh),
-    ...(
-      [
-        "server.connected",
-        "plugin.updated",
-        "session.created",
-        "session.archived",
-        "session.unarchived",
-        "session.metadata.updated",
-        "session.renamed",
-        "session.moved",
-        "session.deleted",
-        "session.forked",
-        "session.revert.staged",
-        "session.revert.cleared",
-        "session.revert.committed",
-      ] as const
-    ).map((type) => context.data.on(type, refresh)),
-  ];
+  const off = [rpc.events.on("snoozesChanged", refresh), ...listen(context, () => untrack(view), refresh, invalidate)];
   refresh();
-  const poll = setInterval(refresh, 55_000);
+  const poll = setInterval(() => {
+    if (completed !== sequence) set(undefined);
+    refresh();
+  }, 55_000);
   onCleanup(() => {
     sequence++;
     clearTimeout(timer);
