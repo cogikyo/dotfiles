@@ -71,46 +71,17 @@ sessions:
 
   # ├─ workspace 2 ──────────────────────────────────────────────────────────────┤
   2: # alternate main workspace
-    leadpier-alt:
-      project: trend/leadpier
-      body:
-        - editor
-        - agents
-      tabs:
-        editor: leadpier
-        agents: agents-all
-
     type:
-      init: true
+      init: false
       command: Vial
       class: Vial
       browser: type
       layout:
         slave: browser
 
-    inkscape:
-      command: inkscape
     obs:
       command: sh -c 'obs & exec kitty --title=obs-recordings --directory ~/media/recordings --session ~/.config/kitty/sessions/recordings.conf'
       class: kitty
-
-    harpoon:
-      project: cogikyo/harpoon
-      body:
-        - editor
-        - agents
-
-    vagari.nvim:
-      project: vagari/nvim
-      body:
-        - editor
-        - agents
-
-    vagari.firefox:
-      project: vagari/firefox
-      body:
-        - editor
-        - agents
 
   # ├─ workspace 3 ──────────────────────────────────────────────────────────────┤
   3: # work
@@ -131,12 +102,6 @@ sessions:
 
   # ├─ workspace 4 ──────────────────────────────────────────────────────────────┤
   4: # personal projects
-    content:
-      project: content
-      body:
-        - editor
-        - agents
-
     cogikyo:
       init: true
       project: cogikyo
