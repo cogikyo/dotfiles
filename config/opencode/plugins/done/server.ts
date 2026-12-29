@@ -11,6 +11,19 @@ import { located } from "../mail/store.ts";
 import { active as assignment, leads, maintainer } from "../sessions/roles.ts";
 import { choice, closes, form, Input } from "./offer.ts";
 import { keep, kept, type Offer as Opened, premature, readback, register, system, withdraw } from "./outcome.ts";
+import {
+  cancelDetach,
+  type Detached,
+  detachFiber,
+  disabled,
+  formGone,
+  type Inventory,
+  sameLocation,
+  shutdown,
+  snapshot,
+  swapped,
+  tick,
+} from "./reload.ts";
 import { resources, track } from "./resources.ts";
 import { binding, type Offer, ready, settle } from "./settle.ts";
 import { asSent, cleanupNote, confirmed, first, ineligible, members, overseer, source, valid } from "./state.ts";
@@ -23,6 +36,7 @@ type Run = {
   pending: Map<string, Entry>;
   scope: Scope.Scope;
   heard: Map<Form.ID, Opened["events"]>;
+  before: Inventory;
 };
 type Entry = Offer & {
   owner: Run;
@@ -35,16 +49,12 @@ type Entry = Offer & {
   open?: { info: Form.Info; signal: Deferred.Deferred<Form.Answer | undefined>; events: Opened["events"] };
   failed?: Form.ID;
   acting?: boolean;
-  detached?: ReturnType<typeof setTimeout>;
+  detached?: Detached;
 };
 
 const OFFERS = Symbol.for("opencode.done.offers");
 const host = globalThis as typeof globalThis & { [OFFERS]?: Map<string, Run["pending"]> };
 const offers = (host[OFFERS] ??= new Map());
-
-function sameLocation(a: Entry["location"], b: Entry["location"]) {
-  return a === b || (a.directory === b.directory && a.workspaceID === b.workspaceID);
-}
 
 function current(run: Run, entry: Entry) {
   return (
@@ -172,6 +182,7 @@ const close = Effect.fn("done.close")(
 const finish = Effect.fn("done.release")(function* (run: Run, entry: Entry) {
   const { sessionID } = entry.context;
   if (entry.owner !== run || run.pending.get(sessionID) !== entry) return;
+  cancelDetach(entry);
   run.pending.delete(sessionID);
   const ended = entry.open ? close(run, entry, entry.open).pipe(Effect.ignore) : Effect.void;
   yield* ended.pipe(Effect.ensuring(Effect.sync(entry.release)));
@@ -180,12 +191,15 @@ const finish = Effect.fn("done.release")(function* (run: Run, entry: Entry) {
 const detach = Effect.fn("done.detach")(function* (run: Run, entry: Entry) {
   if (entry.owner !== run || entry.detached) return;
   if (!current(run, entry) || entry.acting) return yield* finish(run, entry);
-  entry.detached = setTimeout(() => {
-    if (entry.owner !== run) return;
-    entry.detached = undefined;
-    Effect.runFork(finish(run, entry));
-  }, 5000);
-  entry.detached.unref();
+  const shown = entry.open;
+  const owned = () => entry.owner === run;
+  const fail = (cause: Cause.Cause<unknown>) =>
+    Effect.logError("done: detached cleanup failed", { sessionID: entry.context.sessionID, cause });
+  if (!shown) return yield* detachFiber(entry, owned, tick(5000), () => finish(run, entry), fail);
+  const before = yield* snapshot(run.ctx);
+  if (disabled(before, "done")) return yield* finish(run, entry);
+  const wait = Effect.raceAllFirst([swapped(run.ctx, before), formGone(run.api, shown.info), shutdown(run.ctx)]);
+  yield* detachFiber(entry, owned, wait, () => finish(run, entry), fail);
 });
 
 const watch = (run: Run) =>
@@ -300,6 +314,7 @@ const open = Effect.fn("done.open")(function* (run: Run, entry: Entry) {
 });
 
 const resume = Effect.fn("done.resume")(function* (run: Run, entry: Entry) {
+  yield* swapped(run.ctx, run.before);
   const { sessionID } = entry.context;
   const session = yield* run.ctx.session.get({ sessionID }).pipe(Effect.option);
   if (Option.isNone(session) || ineligible(session.value) || !sameLocation(session.value.location, entry.location))
@@ -344,9 +359,18 @@ export default Plugin.define({
   effect: (ctx) =>
     Effect.gen(function* () {
       const file = located(ctx.app.channel);
+      const before = yield* snapshot(ctx);
       const pending: Run["pending"] = offers.get(file) ?? new Map();
       offers.set(file, pending);
-      const run: Run = { ctx, file, api: ctx.session.form, scope: yield* Scope.Scope, pending, heard: new Map() };
+      const run: Run = {
+        ctx,
+        file,
+        api: ctx.session.form,
+        scope: yield* Scope.Scope,
+        pending,
+        heard: new Map(),
+        before,
+      };
       yield* Effect.addFinalizer(() =>
         Effect.forEach(pending.values(), (entry) => detach(run, entry), { discard: true }),
       );
@@ -372,9 +396,8 @@ export default Plugin.define({
         }),
       );
       for (const entry of pending.values()) {
-        if (!entry.detached || !sameLocation(entry.owner.ctx.location, ctx.location)) continue;
-        clearTimeout(entry.detached);
-        entry.detached = undefined;
+        if (!entry.detached || entry.acting || !sameLocation(entry.owner.ctx.location, ctx.location)) continue;
+        cancelDetach(entry);
         entry.owner = run;
         if (entry.open) run.heard.set(entry.open.info.id, entry.open.events);
         yield* start(run, entry, resume(run, entry)).pipe(

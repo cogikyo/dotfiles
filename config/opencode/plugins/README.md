@@ -571,7 +571,9 @@ Continue working, Esc and cancellation dismiss silently.
 Agreement records `wrong: false`. Older outcomes lack the field.
 If the latest stored outcome was wrong, the next check asks what was still open.
 After dismissal, Collab needs a new request or, unless it's a Maintainer, materially updated work.
-A plugin reload keeps queued and open offers when the new plugin takes over within five seconds.
+An open Finished card stays on screen through a plugin reload, and Done handles a reply sent during the reload once.
+A queued offer that hasn't opened yet still expires after five seconds without a replacement plugin.
+On OpenCode upgrades, check that `ctx.plugin.list().data` returns a new array only after setup finishes and that a plugin disabled by a transform error has `state.ref`.
 New input can withdraw an unconfirmed offer without a Done note or an extra turn.
 Withdrawal requires a new request.
 The reply event, if received, must match the stored answer, and `done/settle.ts` checks that the offer still belongs to the same successful turn.
@@ -950,6 +952,10 @@ The result note names the message and says whether it approved a push, deploy, l
 
 Before a card can open, the server saves the offer in plugin KV `offer2/<sessionID>`.
 It removes that record when the offer ends, unless he can [still approve it](#just-send-it), and never saves an answer or approval in it.
+
+An unchanged Publish card keeps its form ID through a plugin reload.
+Publish checks and handles a reply sent during the reload once all plugins finish loading.
+Queued offers still get five seconds for handoff. If no plugin takes over an open card, the server cancels the form and keeps the saved offer as it would on restart.
 
 After a restart, crash or `/reload`, an unanswered card comes back once with the same content.
 It gets a new form ID, because Ganglia ignores an ID it has already seen answered.

@@ -1,6 +1,16 @@
 import type { Form } from "@opencode/schema/form";
-import { Cause, Deferred, Effect, Exit, Predicate } from "effect";
+import { Cause, Deferred, Effect, Exit, Option, Predicate, Stream } from "effect";
 import { isDeepStrictEqual } from "node:util";
+import {
+  cancelDetach,
+  detachFiber,
+  disabled,
+  formGone,
+  sameLocation,
+  snapshot,
+  swapped,
+  tick,
+} from "../done/reload.ts";
 import { ineligible } from "../done/state.ts";
 import { candidates } from "../guard/release.ts";
 import { answer, bound, close } from "./answer.ts";
@@ -9,7 +19,7 @@ import { standing, strayed, valid } from "./history.ts";
 import { drift } from "./landing.ts";
 import { interrupted } from "./ledger.ts";
 import { cardOnly, decide, form } from "./offer.ts";
-import { current, type Entry, invalidate, offers, release, type Run, withdrawn } from "./pending.ts";
+import { current, type Entry, invalidate, offers, release, reply, type Run, withdrawn } from "./pending.ts";
 import { lasts } from "./saved.ts";
 import { approved, kinds } from "./set.ts";
 import { status } from "../sessions/snooze/ledger.ts";
@@ -37,8 +47,9 @@ const mourn = (run: Run, entry: Entry) => {
 
 export const finish = Effect.fn("publish.finish")(function* (run: Run, entry: Entry) {
   if (offers.get(entry.context.sessionID) !== entry || !run.owned.delete(entry)) return;
+  cancelDetach(entry);
   entry.confirmed = false;
-  entry.kept ||= run.closed && !entry.delivered;
+  entry.kept ||= run.closed && !entry.delivered && entry.reason !== "cancelled";
   const { sessionID } = entry.context;
   let lost = false;
   const cleanup = Effect.gen(function* () {
@@ -153,6 +164,7 @@ const prepare = Effect.fn("publish.prepare")(function* (run: Run, entry: Entry) 
 
 const ask = Effect.fn("publish.ask")(function* (run: Run, entry: Entry) {
   const adopted = !!entry.form;
+  yield* swapped(run.ctx, run.before);
   const ready = prepare(run, entry);
   yield* adopted ? ready : Effect.raceFirst(ready, Deferred.await(entry.withdrawal));
   if (!entry.form) {
@@ -169,17 +181,66 @@ const ask = Effect.fn("publish.ask")(function* (run: Run, entry: Entry) {
   yield* settle(run, entry, entry.form, adopted);
 });
 
-export function detach(run: Run, entry: Entry) {
+const watchPublish = (run: Run, entry: Entry, shown: Form.Info) => {
+  const { sessionID } = entry.context;
+  return run.ctx.event.subscribe({ types: ["form.replied", "form.cancelled", "location.shutdown"] }).pipe(
+    Stream.mapEffect((event) =>
+      Effect.sync(() => {
+        if (event.type === "location.shutdown")
+          return event.location && sameLocation(event.location, run.ctx.location) ? ("reload" as const) : undefined;
+        if (event.data.sessionID !== sessionID || event.data.id !== shown.id) return;
+        if (event.type === "form.replied") {
+          if (!event.location || sameLocation(event.location, run.ctx.location))
+            reply(entry, event.data.id, event.created, event.data.answer);
+          return;
+        }
+        if (event.location && sameLocation(event.location, run.ctx.location)) {
+          reply(entry, event.data.id, event.created);
+          return "cancelled" as const;
+        }
+      }),
+    ),
+    Stream.filter((reason): reason is "reload" | "cancelled" => reason !== undefined),
+    Stream.runHead,
+    Effect.flatMap((found) => (Option.isSome(found) ? Effect.succeed(found.value) : Effect.never)),
+    Effect.catch((error) =>
+      Effect.logWarning("publish: detached watch failed", { sessionID, error }).pipe(Effect.andThen(Effect.never)),
+    ),
+  );
+};
+
+export const detach = Effect.fn("publish.detach")(function* (run: Run, entry: Entry) {
+  if (entry.owner !== run || entry.detached) return;
   entry.confirmed = false;
-  entry.detached = setTimeout(() => {
-    if (entry.owner !== run) return;
-    entry.detached = undefined;
-    entry.kept = !entry.delivered;
-    invalidate(entry, "reload");
-    Effect.runFork(finish(run, entry));
-  }, 5000);
-  entry.detached.unref();
-}
+  const shown = entry.form;
+  const owned = () => entry.owner === run;
+  const drop = (reason: "reload" | "cancelled" | "unknown") => {
+    if (reason === "reload") entry.kept = !entry.delivered;
+    invalidate(entry, reason);
+    return finish(run, entry);
+  };
+  const fail = (cause: Cause.Cause<unknown>) =>
+    Effect.logError("publish: detached cleanup failed", { sessionID: entry.context.sessionID, cause });
+  if (!shown) return yield* detachFiber(entry, owned, tick(5000), () => drop("reload"), fail);
+  const before = yield* snapshot(run.ctx);
+  if (disabled(before, "publish")) return yield* drop("reload");
+  const gone = formGone(run.api, shown).pipe(
+    Effect.flatMap((why) => {
+      if (why === "missing") return Effect.succeed("reload" as const);
+      if (why === "changed") return Effect.succeed("unknown" as const);
+      if (Deferred.isDoneUnsafe(entry.signal)) return Effect.succeed("cancelled" as const);
+      return tick(1000).pipe(
+        Effect.map(() => (Deferred.isDoneUnsafe(entry.signal) ? ("cancelled" as const) : ("reload" as const))),
+      );
+    }),
+  );
+  const wait = Effect.raceAllFirst([
+    swapped(run.ctx, before).pipe(Effect.as("reload" as const)),
+    watchPublish(run, entry, shown),
+    gone,
+  ]);
+  yield* detachFiber(entry, owned, wait, drop, fail);
+});
 
 export const start = (run: Run, entry: Entry) => {
   entry.worker = true;
@@ -187,10 +248,13 @@ export const start = (run: Run, entry: Entry) => {
     Effect.onExit((exit) =>
       Effect.suspend(() => {
         if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) && current(entry)) {
-          if (!withdrawn(entry) && !entry.sending && !Deferred.isDoneUnsafe(entry.signal)) {
-            detach(run, entry);
-            return Effect.void;
-          }
+          if (
+            !withdrawn(entry) &&
+            !entry.sending &&
+            !entry.delivered &&
+            !(entry.chat && Deferred.isDoneUnsafe(entry.signal))
+          )
+            return detach(run, entry);
           entry.reason = "reload";
           entry.kept = !entry.delivered;
         }

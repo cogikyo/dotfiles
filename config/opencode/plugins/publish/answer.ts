@@ -13,7 +13,7 @@ export const bound = (entry: Entry, form: string) => ({
   items: entry.rows.map(({ item }) => item),
 });
 
-function detail(run: Run, entry: Entry, info: Form.Info) {
+export function detail(run: Run, entry: Entry, info: Form.Info) {
   const ref = { sessionID: entry.context.sessionID, formID: info.id };
   return Effect.suspend(() => (here(entry) ? run.api.get(ref) : Effect.fail(new Error("Publish session moved.")))).pipe(
     Effect.repeat({

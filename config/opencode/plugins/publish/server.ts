@@ -1,6 +1,7 @@
 import { Plugin } from "@opencode/plugin/effect";
 import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Deferred, Effect, Exit, Option, Schedule, Schema, Scope, Stream } from "effect";
+import { cancelDetach, snapshot } from "../done/reload.ts";
 import { ineligible } from "../done/state.ts";
 import { candidates } from "../guard/release.ts";
 import { atCall, follows } from "../mail/admission.ts";
@@ -275,6 +276,7 @@ export default Plugin.define({
   effect: (ctx) =>
     Effect.gen(function* () {
       const file = located(ctx.app.channel);
+      const before = yield* snapshot(ctx);
       let emit = Effect.void;
       const records = ledger(
         file,
@@ -346,11 +348,12 @@ export default Plugin.define({
         saves: saves(ctx),
         ships: sets,
         typed: new Map(),
+        before,
       };
       yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           run.closed = true;
-          for (const entry of run.owned) if (!entry.detached) detach(run, entry);
+          for (const entry of run.owned) if (!entry.detached) yield* detach(run, entry);
         }),
       );
       yield* tidy.pipe(
@@ -361,13 +364,14 @@ export default Plugin.define({
       for (const entry of offers.values()) {
         if (
           !entry.detached ||
+          entry.sending ||
+          entry.delivered ||
           entry.file !== file ||
           entry.directory !== ctx.location.directory ||
           entry.workspaceID !== ctx.location.workspaceID
         )
           continue;
-        clearTimeout(entry.detached);
-        entry.detached = undefined;
+        cancelDetach(entry);
         if (entry.owner instanceof Set) {
           entry.owner.delete(entry);
           entry.stays = !!entry.restored;

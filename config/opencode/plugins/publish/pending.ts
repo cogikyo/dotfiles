@@ -4,6 +4,7 @@ import type { Form } from "@opencode/schema/form";
 import type { Session } from "@opencode/schema/session";
 import type { Tool } from "@opencode/schema/tool";
 import { Deferred, Effect, type Scope } from "effect";
+import { cancelDetach, type Detached, type Inventory } from "../done/reload.ts";
 import { status } from "../sessions/snooze/ledger.ts";
 import type { Offered } from "./check.ts";
 import type { ledger } from "./ledger.ts";
@@ -22,6 +23,7 @@ export type Run = {
   saves: ReturnType<typeof saves>;
   ships: Ships;
   typed: Map<string, { sessionID: Session.ID; callID: string }>;
+  before: Inventory;
   closed?: boolean;
 };
 
@@ -50,7 +52,7 @@ export type Entry = {
   reason?: Row["reason"];
   cause?: string;
   offered?: boolean;
-  detached?: ReturnType<typeof setTimeout>;
+  detached?: Detached;
   restored?: Saved;
   stays?: boolean;
   kept?: boolean;
@@ -111,6 +113,7 @@ export function onPublishReleased(listener: Listener): () => void {
 export function release(entry: Entry) {
   const { sessionID } = entry.context;
   if (offers.get(sessionID) !== entry) return;
+  cancelDetach(entry);
   offers.delete(sessionID);
   entry.owner.owned.delete(entry);
   for (const listener of listeners)

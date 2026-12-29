@@ -91,6 +91,7 @@ class Host {
   tagGate = Effect.runSync(Deferred.make<void>());
   binding?: string;
   flow?: { links: Record<string, number>; marks: Record<number, string> };
+  plugins = [{ id: "done", state: { status: "active" as const } }];
 
   session = {
     get: ({ sessionID: id }: { sessionID: string }) =>
@@ -163,6 +164,7 @@ class Host {
     const ctx = {
       app: { channel: "test" },
       location: { directory: this.directory },
+      plugin: { list: () => Effect.sync(() => ({ data: this.plugins })) },
       session: this.session,
       rpc: this.rpc,
       storage: {
@@ -195,6 +197,7 @@ class Host {
     process.env.OPENCODE_DB = this.store.file;
     try {
       await run(plugin.effect(ctx as never).pipe(Effect.provideService(Scope.Scope, this.scope)));
+      this.plugins = [...this.plugins];
     } finally {
       if (was === undefined) delete process.env.OPENCODE_DB;
       else process.env.OPENCODE_DB = was;
@@ -297,6 +300,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  host.cache.clear();
   await host.stop();
   host.store.db.close();
   rmSync(host.dir, { recursive: true, force: true });

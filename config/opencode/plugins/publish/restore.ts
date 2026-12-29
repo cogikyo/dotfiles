@@ -2,15 +2,16 @@ import { Agent } from "@opencode/schema/agent";
 import type { Session } from "@opencode/schema/session";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Tool } from "@opencode/schema/tool";
-import { Cause, Deferred, Effect, Option, Schedule } from "effect";
+import { Cause, Deferred, Effect, Exit, Option, Schedule } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { ineligible } from "../done/state.ts";
 import { candidates } from "../guard/release.ts";
 import { status } from "../sessions/snooze/ledger.ts";
 import { sequence } from "../mail/admission.ts";
 import { stopped } from "../sessions/hold.ts";
+import { detail } from "./answer.ts";
 import { unchanged } from "./check.ts";
-import { dropped, lasting, latest, mourned, registration, strayed } from "./history.ts";
+import { dropped, here as atHome, lasting, latest, mourned, registration, strayed } from "./history.ts";
 import { drift } from "./landing.ts";
 import { candidate, cardOnly } from "./offer.ts";
 import {
@@ -22,6 +23,7 @@ import {
   offers,
   onPublishReleased,
   registerOffer,
+  reply,
   type Run,
   tryReserveAdmission,
   withdrawn,
@@ -284,6 +286,29 @@ export const recover = Effect.fn("publish.recover")(function* (run: Run) {
     yield* run.records.load().pipe(Effect.delay(grace), Effect.ignoreCause, Effect.forkIn(run.scope));
 });
 
+const adoptForm = Effect.fn("publish.adoptForm")(function* (run: Run, entry: Entry) {
+  const shown = entry.form;
+  if (!shown || entry.sending) return;
+  const found = yield* Effect.exit(detail(run, entry, shown));
+  if (Exit.isFailure(found)) {
+    if (atHome(entry)) {
+      entry.kept = !entry.delivered;
+      invalidate(entry, "reload");
+    } else invalidate(entry, "session");
+    return;
+  }
+  const formState = found.value;
+  if (!formState) return invalidate(entry, "unknown");
+  if (formState.status === "cancelled") {
+    if (Deferred.isDoneUnsafe(entry.signal) && (yield* Deferred.await(entry.signal)) !== undefined)
+      return invalidate(entry, "unknown");
+    return invalidate(entry, "cancelled");
+  }
+  if (formState.status !== "answered") return;
+  if (!Deferred.isDoneUnsafe(entry.signal)) return reply(entry, shown.id, entry.startedAt, formState.answer);
+  if (!isDeepStrictEqual(yield* Deferred.await(entry.signal), formState.answer)) invalidate(entry, "unknown");
+});
+
 export const adopt = Effect.fn("publish.adopt")(function* (run: Run, entry: Entry) {
   const { sessionID } = entry.context;
   if (withdrawn(entry)) {
@@ -294,19 +319,12 @@ export const adopt = Effect.fn("publish.adopt")(function* (run: Run, entry: Entr
     yield* run.saves
       .write(entry)
       .pipe(Effect.catchCause((cause) => Effect.logError("publish: offer not saved", { sessionID, cause })));
-  const status =
-    entry.form && !entry.sending
-      ? yield* run.api.get({ sessionID, formID: entry.form.id }).pipe(
-          Effect.map(({ state }) => state.status),
-          Effect.orElseSucceed(() => "closed" as const),
-        )
-      : "pending";
   const state = registration(entry);
-  if (state === "gone") invalidate(entry, "session");
-  else if (status !== "pending") {
-    entry.kept = true;
-    invalidate(entry, "reload");
+  if (state === "gone") {
+    invalidate(entry, "session");
+    return yield* finish(run, entry);
   }
+  yield* adoptForm(run, entry);
   if (!current(entry)) return yield* finish(run, entry);
   entry.sequence ??= sequence(run.file, sessionID);
   if (entry.worker || state === "idle") yield* start(run, entry);
