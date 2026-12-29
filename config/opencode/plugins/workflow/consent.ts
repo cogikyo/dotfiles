@@ -93,7 +93,7 @@ type Run = Store & {
   notice: Started;
 };
 type Signal =
-  | { readonly kind: "reply"; readonly answer: Form.Answer; readonly at: number; readonly pickedAt: number }
+  | { readonly kind: "reply"; readonly answer: Form.Answer; readonly at: number }
   | { readonly kind: "cancelled" }
   | { readonly kind: "withdrawn"; readonly reason: Withdraw };
 type Entry = Offer & {
@@ -455,8 +455,8 @@ function onForm(entry: Entry, event: { readonly type: string; readonly created: 
   answered(entry, structuredClone(event.data.answer), event.created);
 }
 
-function answered(entry: Entry, answer: Form.Answer, at: number, pickedAt = at) {
-  Deferred.doneUnsafe(entry.signal, Effect.succeed({ kind: "reply", answer, at, pickedAt }));
+function answered(entry: Entry, answer: Form.Answer, at: number) {
+  Deferred.doneUnsafe(entry.signal, Effect.succeed({ kind: "reply", answer, at }));
 }
 
 function sameLocation(ctx: Plugin.Context, loc: { readonly directory: string; readonly workspaceID?: string }) {
@@ -700,7 +700,7 @@ async function start(
     const shipping = snoozing
       ? `\nProject snoozing. ${warning}`
       : expired && goes.length
-        ? "\nGo choices recorded. Project Snooze ended, so Publish must ask again."
+        ? "\nGo choices recorded. Publish must ask again after Project Snooze, even for later taps on a card open at release."
         : approvals(entry, goes);
     await run.records.send(draft, {
       state: "approved",
@@ -819,7 +819,8 @@ async function remember(run: Run, entry: Entry, pick: Decision, reply: Extract<S
       ? { choice, answeredAt: reply.at, ...(pick.edits && { edits: JSON.stringify(pick.edits) }) }
       : undefined;
   if (pick.kind === "run" && items.length) {
-    await run.ships.choose(draft.sessionID, draft.formID, pick.goes, reply.pickedAt, selection);
+    const opening = await openedAt(run, draft).catch(() => undefined);
+    await run.ships.choose(draft.sessionID, draft.formID, pick.goes, opening?.first ?? 0, selection);
     entry.chosen = pick.goes;
   }
   const saved = {
@@ -1007,11 +1008,13 @@ const close = (run: Run) =>
     for (const entry of run.owned) yield* finish(run, entry);
   }).pipe(Effect.uninterruptible);
 
-const isOpening = Schema.is(Schema.Struct({ formID: Form.ID, at: Schema.Int }));
+const isOpening = Schema.is(
+  Schema.Struct({ formID: Form.ID, at: Schema.Int, reopened: Schema.optionalKey(Schema.Literal(true)) }),
+);
 
 async function openedAt(run: Run, { sessionID, formID }: Review) {
   const card = await run.promise(run.ctx.storage.get(openingKey(sessionID)));
-  if (isOpening(card) && card.formID === formID) return card.at;
+  if (isOpening(card) && card.formID === formID) return { verified: card.at, first: card.reopened ? 0 : card.at };
 }
 
 async function open(run: Run, entry: Entry) {
@@ -1027,6 +1030,7 @@ async function open(run: Run, entry: Entry) {
   )
     return false;
   const at = await run.promise(Clock.currentTimeMillis);
+  const reopened = !!entry.draft.opened;
   const draft = {
     ...entry.draft,
     opened: { idle: SessionMessage.ID.make(current.idle), at },
@@ -1043,7 +1047,9 @@ async function open(run: Run, entry: Entry) {
   if (!isDeepStrictEqual(info, created)) return false;
   const createdAt = Date.now();
   if ((await openedAt(run, draft)) === undefined)
-    await run.promise(run.ctx.storage.set(openingKey(sessionID), { formID: info.id, at: createdAt }));
+    await run.promise(
+      run.ctx.storage.set(openingKey(sessionID), { formID: info.id, at: createdAt, ...(reopened && { reopened }) }),
+    );
   return !!snapshot(run.file, entry);
 }
 
@@ -1186,7 +1192,7 @@ async function agree(run: Run, sessionID: Session.ID, busy: number, { yes, ship 
     throw new Error(
       `Not started. No offered plan is left to start, because none was offered here or you took it back. ${FRESH}`,
     );
-  const shown = await openedAt(run, row);
+  const shown = (await openedAt(run, row))?.verified;
   const vouch = async () => {
     const session = await run.promise(run.ctx.session.get({ sessionID }));
     if (run.closed || running(run, session, sessionID) !== busy || !sameLocation(run.ctx, row))
@@ -1269,7 +1275,7 @@ async function adopt(run: Run, entry: Entry) {
   const starts = !!answer && choose(entry, answer)?.kind === "run";
   if (state?.status === "cancelled" || (answer && (!shown || !starts))) return false;
   entry.open = !!state || starts;
-  if (answer && shown) answered(entry, answer, await run.promise(Clock.currentTimeMillis), shown.at);
+  if (answer && shown) answered(entry, answer, await run.promise(Clock.currentTimeMillis));
   return !run.closed && !!snapshot(run.file, entry);
 }
 

@@ -2487,6 +2487,7 @@ If it cannot safely renew the request, use **Project…** to review the hold.
 Mail, schedules and running work can still start turns.
 New builds, step launches, idle resumes, sessions and Publish wait for release.
 Plan approval still records the choice, but unused Go choices ask again after release.
+Publish asks again even if you tap Go later on a card that first opened at or before release.
 Chat and Unpark leave the project hold intact.
 The server spaces quiet checkpoints at least 30 seconds apart and coordinator wakes at least 20 seconds apart.
 **Check wake peer** means the expected result is unverified. **Check handoff** means a wake needs attention.

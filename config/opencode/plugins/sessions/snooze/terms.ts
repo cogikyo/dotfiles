@@ -105,7 +105,7 @@ export const methods = {
 };
 
 export const warning =
-  "Approval records the plan. Work waits for release. Unused Go choices will ask again, including new ones.";
+  "Approval records the plan. Work waits for release. Publish asks again for unused Go choices, even if you tap an old card after release.";
 export function timing(wake: Wake, name: (id: string) => string) {
   switch (wake.kind) {
     case "manual":
