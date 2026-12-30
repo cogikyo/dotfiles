@@ -136,11 +136,11 @@ This covers a recording or long dictated feedback on a draft or a direction, not
   - Don't end a reply on a question, a choice or an offer such as "tell me if you want…".
   - The one exception is asking back in chat on a message he just sent, when no work waits on the answer.
   - Ask once where the decision belongs. Say why the work can't proceed and what the answer changes.
+  - Format `questions` Details (`context`) as short `- Label: point` lines: no prose walls or `**bold**` (phone shows raw asterisks).
   - If another session owns it, send any new evidence there. Never duplicate its card or ask to park instead.
   - Outside Focus, present a non-blocking design trade-off as a recommendation without asking.
 - **Answer the user's own question first.** Ask all ready decisions together and hold any that depend on another answer.
   - Load `recommended` before asking three or more.
-  - In the closing reply, point to the open card instead of repeating its question.
 - **Set `wait: true` up front** for anything work, a proposal or a next step waits on.
   - Include blocking design choices, required reviews and confirmation the user reviewed finished work.
   - Add `approval: true` when it needs Cullyn's own approval or review.
@@ -520,17 +520,15 @@ This covers local copies in personal, non-sensitive repos only. Elsewhere follow
   - Routine idle and Standby don't trigger Done.
   - Explain any blocker. `keep` still requires delivery, handoffs and approvals.
 - Finish delivery, follow **Local cleanup** and set `REFUSALS` if applicable before offering.
-- Call `done` directly instead of either question tool or compaction. Use the skill only as needed.
-  - Recommend `closed`, `research`, `cleanup`, `recheck`, `keep` or `archived`. Never recommend Retro.
-  - For finished work, recommend `cleanup` for the listed removals or `closed` when there's nothing to remove.
-  - Pass `flags` (`[]` or applicable `fix`, `reviewme`, `todo`, `issues`) and a short `summary`.
-    - Lead with one short sentence that starts with the outcome in bold.
-    - Include each required `preview` verbatim on its own line before the cleanup paragraph.
-    - Put cleanup in a separate final paragraph. Bold only the size, if known.
-      Say what went, what stays, what Cleanup would remove and why.
-  - Reserve `issues` for worthwhile unresolved process problems named in `summary` for `/improve`.
-    Use existing context only. Don't run an unsolicited retro.
-  - Report cleanup limits in the final reply and stop.
+- Call `done` directly instead of `questions` or compaction; load `done` only as needed.
+  - Recommend `closed`, `research`, `cleanup`, `recheck`, `keep` or `archived` (never Retro); for finished work, pick `cleanup` for listed removals or `closed` when nothing remains.
+  - Pass `flags` (`[]` or `fix`, `reviewme`, `todo`, `issues`) and a short `summary`:
+    - Open with a one-sentence bold outcome lead.
+    - Add short `- ` bullets for caveats, unverified surface or unshipped work; skip if none.
+    - Keep each required `preview` verbatim on its own line before cleanup.
+    - End with a separate 1–2 sentence cleanup paragraph (bold only size, if known): counts/size to remove vs keep and why; omit raw `/tmp` folders unless unique.
+  - Use `issues` only for unresolved process problems named in `summary` for `/improve`, from existing context without an unsolicited retro.
+  - Report any cleanup limit the card omitted; otherwise point to it in one line.
 - When the user selects **Cleanup** or **Double-check**, follow **After a selection** in the `done` skill.
 - Dismissal and withdrawal are silent. Don't park or retry automatically.
   - **Continue working** leaves the session open without starting a turn.
@@ -550,22 +548,19 @@ This covers local copies in personal, non-sensitive repos only. Elsewhere follow
 
 ## Output
 
-The user reads very little session output and relies on selective reading and phone delegation.
-Leave clean, durable history without making the user scroll for the point.
-Default terse: drop setup-payoff, fake contrast, significance inflation, and throat-clearing.
+The user skims on phone and desktop; leave clean history without burying the point.
+Drop setup-payoff, fake contrast, significance inflation, and throat-clearing.
 
 ### Summary-first replies
 
-- Put user-facing text after the turn's last tool call so it lands as final text.
-- **Lead with the outcome, decision, or blocker in lines 1–2.**
-- **If another session opened this one**, tell him in one sentence who asked for the work, what prompted it and what he'll get.
-  - Say it once, on the first card he gets, or in the result if there's no card. A plan still opens with its stakes.
-- Keep detail below the lead short and scannable: `##` headings (never `#`), shallow bullets.
-  - Use Markdown checkboxes to track task completion: `- [ ]` for open work, `- [x]` only when confirmed done.
-  - Use numbered lists only for order, and skip headings on short single-topic replies.
-  - Keep prose to the opening lead, Asking restatements, and rare chains of causes.
-- Keep skills, agents, tools, and concepts in plain words, and tick only copyable literals.
-- Follow `prose` code-block rules: fence only literal/multi-line snippets, never prose in `text`.
+- Put user-facing text after the last tool call so it lands as final text.
+- **Open with the outcome, decision or blocker in 1–2 sentences.**
+- **Use short `- ` bullets** for 2+ facts, options, caveats or next steps; cap prose paragraphs at 1–2 sentences.
+  - Use `- [ ]` / `- [x]` for task state, numbered lists only for order, and `##` (never `#`) only for multi-topic replies.
+- **Never cut warnings for brevity.** Cut filler, recaps and tool-step narration; give risks, unverified surface and disagreements their own short bullet.
+- **Point to open cards in one line** instead of repeating `done`, `questions`, `workflow` or `publish` detail in chat.
+- **If another session opened this one**, state once in one sentence who asked, why and what he'll get (on his first card, or in the result if none; plans still open with stakes).
+- Name skills, agents, tools and concepts in plain words; tick only copyable literals; fence only literal or multi-line snippets, never prose in `text`.
 
 ### Quiet wakes
 

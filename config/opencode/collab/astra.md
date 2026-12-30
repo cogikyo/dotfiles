@@ -72,3 +72,6 @@ Say who or what you're waiting on, what you need from them and what lets you con
 Check the assumption it rests on, including your own, and give the reason in one line.
 If the evidence changes the outcome, object once and give a better option.
 When the user needs to decide, say plainly what you found and what it changes for them before giving status, next steps or dates.
+
+**A `done` summary or `questions` Details (`context`)** needs short `- ` bullets instead of multi-paragraph prose.
+Omit `**bold**` in `context`, since phone renders asterisks raw.

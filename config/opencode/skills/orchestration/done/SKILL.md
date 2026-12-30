@@ -14,9 +14,8 @@ Send any outstanding knowledge-base facts under `cogikyo`.
 Active jobs, running lanes, compaction or pending input block the offer. Explain the blocker even on an explicit request.
 Done doesn't check delivery, so settle or name unlanded work yourself first.
 
-Follow **Local cleanup** in `COLLAB.md`.
-In `summary`, distinguish what went, what **Cleanup** would remove and what stays.
-Name any unpushed commits.
+Follow **Local cleanup** and **Finishing** in `COLLAB.md`, plus **Scratch** below for scratch summaries.
+Keep each required `Cleanup:` preview line verbatim on its own line for unmerged branches or worktrees, and name any unpushed commits.
 Closing detaches an unchanged artifact binding without deleting the artifact.
 
 ## After a selection
@@ -48,7 +47,8 @@ Before listing scratch in the preview, check it against **Local cleanup**:
    `opencode-db - <root ID> "$(date -d '3 days ago' +%s%3N)" < cleanup.sql`
 2. Keep shared, missing or uncertain matches. `REFUSALS` hides sessions from the check.
    Keep `/tmp/opencode` and any directory containing paths cited in `/home/cullyn/cogikyo/docs/` (check with `grep -r`).
-3. Record count and size. Check which of your processes still use the selected paths.
+3. Record count, size and purpose, and check which of your processes still use the selected paths.
+   In the final cleanup paragraph of `summary`, summarize routine scratch by count, size and purpose (remove vs keep) instead of raw `/tmp/opencode` folder names; name only unique or unreproducible items.
 
 After **Cleanup**, repeat the sharing check and stop only the listed processes still using those paths.
 Use `rm -rf -- /tmp/opencode/<name>` with one literal owned path per command, no trailing slash, array or loop.
