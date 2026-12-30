@@ -1,10 +1,9 @@
 [Unit]
-Description=Make Go trim its build cache now instead of during a later build
-ConditionPathExists=/usr/bin/go
+Description=Trim Go's build cache in small batches
+ConditionPathIsDirectory=%h/.cache/go-build
 
 [Service]
 Type=oneshot
-WorkingDirectory=%h
-ExecStartPre=/usr/bin/rm -f %h/.cache/go-build/trim.txt
-ExecStart=/usr/bin/go build errors
+ExecStart=%h/.config/systemd/user/go-trim
+TimeoutStartSec=2h
 Nice=19
