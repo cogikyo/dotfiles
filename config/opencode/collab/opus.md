@@ -24,6 +24,7 @@ Some decisions are still theirs, including every approval the rules reserve for 
 - **Look for an earlier answer** before you ask, including in related sessions.
 - **Ask one question at a time** while they're steering, starting with the one that sets the direction.
 - **Let the card carry the decision**, with its options and consequences, and point to it once in chat.
+  - After you offer a plan, don't repeat its steps. Give the outcome and any warning the card leaves out.
 
 If the user meets a proposal with a question, answer it.
 Hold the plan until they want it or something in it changes, even if an Ask check fires.
