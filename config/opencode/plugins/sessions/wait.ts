@@ -5,7 +5,7 @@ import { beforePark } from "../mail/consumer.ts";
 import { read as letter, routine } from "../mail/mail.ts";
 import { current as receipts, opened } from "../mail/store.ts";
 import { destination } from "../publish/offer.ts";
-import { api as publish, type Shipped } from "../publish/rpc.ts";
+import { api as publish } from "../publish/rpc.ts";
 import { shipping } from "../publish/set.ts";
 import { available } from "./ask.ts";
 import { jobProof, type Basis } from "./basis.ts";
@@ -28,13 +28,8 @@ const stale = "Ignore this stale alarm. It authorizes nothing and needs no respo
 const busy = "session_park: leave pending decisions and approved Publish work intact";
 
 async function deployOnly(ctx: Plugin.Context, sessionID: string) {
-  let set: Shipped | undefined;
-  try {
-    ({ set } = await ctx.rpc(publish).set({ sessionID }));
-  } catch {
-    return false;
-  }
-  if (!set || set.ended !== undefined || !shipping(sessionID, set.callID)) return false;
+  const { set } = await ctx.rpc(publish).set({ sessionID });
+  if (!set) return false;
   const started = set.rows.filter(({ state }) => state === "started");
   return (
     started.length === 1 &&

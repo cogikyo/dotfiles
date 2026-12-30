@@ -2684,7 +2684,7 @@ The waiting session's own request to the blocker can stay open.
 Proposals and quiet waits share the quiet-tree, decision and workflow checks.
 Both leave deliberate holds, dismissals, delayed workflows, Publish holds and unfinished goals alone.
 Quiet waits also fail after a Park Change, Double-check or Continue answer since Cullyn's last message, during Project Snooze and while the workflow is frozen or stopped.
-An approved Publish set running blocks quiet waits, except a self-park when the only thing left is one deploy the session still has to run and report.
+An approved Publish set running blocks quiet waits, except a self-park when the only thing left is one deploy the session still has to report.
 A buy, a local landing, a later item in the set, a handoff or an unavailable Publish check still blocks it.
 In a running plan, `step` must be the only ready step and cannot be a `you` step.
 A linked lane's return needs attention unless the lane closed or the parent has since marked the step done, skipped it or sent it back for repair.
