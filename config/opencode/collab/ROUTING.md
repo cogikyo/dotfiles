@@ -32,7 +32,7 @@ Each model's first line sets its default effort; Effort and Agents say when to l
    - **Default:** `high--xhigh`
      - Use `high` for bounded builds, and `xhigh` for open or hard problems.
      - Use `medium--high` for well-specified patches or docs that reconcile multiple sources.
-   - Especially good at design and at problems other models struggle to solve.
+   - Especially good at sign-in scenes and at problems other models struggle to solve.
    - It's excellent at identifying the proper solution, or what's wrong.
    - Its bounded builds hold up about as well as Opus's and finish sooner.
    - It orchestrates badly, so keep Owners and PMs on Opus.
@@ -43,6 +43,8 @@ Each model's first line sets its default effort; Effort and Agents say when to l
 3. **Neon**, `agy/gemini-4-neon`
    - **Default:** `high--xhigh`.
    - Our best troubleshooter, especially for crashes, slowdowns, and stubborn bugs.
+   - Our best at logos and fresh visual ideas, so let it choose the look instead of dictating one.
+     - Have another model cut its words.
    - It reviews well, including security and speed, though it runs slower.
    - Its builds often come back bigger than asked, so cap scope in the brief.
    - It writes densely, but makes good first drafts and reviews docs well.
@@ -205,9 +207,9 @@ Building depends most on context, so the orchestrator picks per task from these 
 > [!INFO] Defaults
 >
 > - **Any eligible model** can build, and the agent below sets the effort.
-> - **Opus:** first choice for `build/owner`, difficult builds, and visual direction.
+> - **Opus:** first choice for `build/owner` and difficult builds.
 >   - Use `high` when the scope is clear, and `xhigh` when it's open or a mistake would be costly.
-> - **Neon:** first choice to fix bugs and performance problems.
+> - **Neon:** first choice for logos, landing pages and other open visual work, and to fix bugs and performance problems.
 > - **Astra:** a strong choice for open design questions and builds with a clear spec.
 >   - Name a check it must pass, since it can stop before the work is finished.
 
