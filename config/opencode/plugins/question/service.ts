@@ -8,7 +8,7 @@ import { frozen, halted } from "../sessions/hold.ts";
 import { inventory } from "../sessions/inventory.ts";
 import { parked } from "../sessions/park.ts";
 import { question as limitCard, waiting as quotaWait } from "../sessions/quota.ts";
-import { runIt, withdraw, type Result } from "../run/runner.ts";
+import { withdraw, type Result } from "../run/runner.ts";
 import { running as activeRuns, spec } from "../run/state.ts";
 import * as tell from "../run/tell.ts";
 import { tag } from "../sessions/tags.ts";
@@ -27,14 +27,16 @@ import {
   releasing,
   row,
   settledAlready,
+  wasStarted,
   type Decision,
+  type Held,
   type Notice,
   type Question,
   type Refusal,
   type Unpark,
 } from "./ledger.ts";
 import * as notice from "./notice.ts";
-import { caps, type Ask, type Row, type Scope, type Terminal, type Via } from "./rpc.ts";
+import { caps, hasRunner, type Ask, type Row, type Scope, type Via } from "./rpc.ts";
 import { drop, keep, ledger, orphans, serial, type Storage, type Upload } from "./store.ts";
 import { archive, spoke } from "./writeups.ts";
 
@@ -230,7 +232,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
       .map((question) => ({
         id: question.id,
         wait: question.wait,
-        approval: question.approval && !question.terminal,
+        approval: question.approval && !hasRunner(question),
         check: question.check,
         flow: "flow" in question.call ? question.call.flow : undefined,
       })),
@@ -273,7 +275,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     });
 
   const undelivered = (reason: string, { description }: notice.Text) =>
-    host.alert("Run result not delivered", `${reason}\n${description}. Its session is closed or deleted.`);
+    host.alert("Result not delivered", `${reason}\n${description}. Its session is closed or deleted.`);
 
   const deliver = async (id: string): Promise<void> => {
     const waiting = await serial<string[]>(`deliver:${id}`, async () => {
@@ -445,7 +447,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
   };
 
   const runs = async () => {
-    const cards = (await book.all()).filter((question) => question.terminal);
+    const cards = (await book.all()).filter(hasRunner);
     return new Map(cards.map(({ id, state }) => [id, state]));
   };
 
@@ -497,8 +499,11 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
       if (owed(question)) throw new Error(`the result of ${id} isn't delivered yet`);
       return;
     }
-    const { session_id, reason, commands } = spec(id);
-    const text = tell.ended({ id, terminal: { command: commands.join("\n") } }, result);
+    const { session_id, reason, commands, secret } = spec(id);
+    const text = tell.ended(
+      { id, ...(secret ? { secret: true } : { terminal: { command: commands.join("\n") } }) },
+      result,
+    );
     const target = await find(session_id);
     const recorded =
       target &&
@@ -516,9 +521,9 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
   /** Closes the books on a run whose folder is gone. One that was answered or dismissed is already settled. */
   const vanished = (id: string) =>
     report(id, (question) => {
-      const started = question.settled?.choices?.includes(runIt) ?? false;
-      if (question.state !== "open" && !started) return;
-      return { text: tell.vanished(question, started), closed: !started };
+      const began = wasStarted(question);
+      if (question.state !== "open" && !began) return;
+      return { text: tell.vanished(question, began), closed: !began };
     });
 
   const settle = (
@@ -539,8 +544,8 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
         const problem = await pages.problem(next);
         if (problem) return { refuse: { type: "bad_answer", message: problem } };
       }
-      const started = question.terminal && question.state === "open" ? await withdraw(id) : undefined;
-      if (started) return settledAlready(await start(question, started.by === "phone" ? "phone" : "tui"));
+      const going = hasRunner(question) && question.state === "open" ? await withdraw(id) : undefined;
+      if (going) return settledAlready(await start(question, going.by === "phone" ? "phone" : "tui"));
       if (next.state === "answered") await keep(id, images);
       const shown = row(next, found.row.title, quiet.read([next]).get(next.asker));
       return { next: await commit(next), changed: true, row: shown };
@@ -585,7 +590,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
   const ask = async (
     asks: readonly Ask[],
     call: Call,
-    run?: { readonly id: string; readonly start: () => Promise<{ terminal: Terminal; digest: string }> },
+    run?: { readonly id: string; readonly start: () => Promise<Held> },
   ) => {
     const chain = await lineage(call.sessionID);
     const asker = { id: call.sessionID, parent: chain[1], root: chain.at(-1) ?? call.sessionID };
@@ -608,7 +613,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
       ? { messageID: call.messageID, callID: call.id, flow: snap }
       : { messageID: call.messageID, callID: call.id };
     const targets = await Promise.all(asks.map((item) => target(item, asker.root)));
-    const held = run && { id: run.id, ...(await run.start()) };
+    const held = run && { id: run.id, held: await run.start() };
     const made = targets.map(({ item, unpark }) => create(item, asker, callInfo, unpark, held));
     const [first, ...rest] = made;
     const told = asker.parent
@@ -640,7 +645,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     await Promise.all(
       all.map(async (question) => {
         if (question.asker === sessionID) {
-          if (question.terminal && question.state === "open") await withdraw(question.id);
+          if (hasRunner(question) && question.state === "open") await withdraw(question.id);
           if (owed(question)) await deliver(question.id);
           await serial(question.id, () => book.remove(question.id));
           await drop(question.id);

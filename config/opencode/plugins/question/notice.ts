@@ -1,5 +1,6 @@
 import type { Question, Unpark } from "./ledger.ts";
 import { told } from "./reading.ts";
+import { hasRunner } from "./rpc.ts";
 
 export type Name = (sessionID: string) => string;
 
@@ -64,7 +65,7 @@ function caveat(question: Question) {
 }
 
 function dismissedApproval(question: Question) {
-  if (!question.approval || question.terminal || question.state !== "closed" || question.settled?.by !== "user")
+  if (!question.approval || hasRunner(question) || question.state !== "closed" || question.settled?.by !== "user")
     return [];
   return [
     "The step this card asked about isn't approved, in Focus or not. Drop it or choose an alternative within your authority.",
@@ -104,6 +105,11 @@ export function forwarded(question: Question, name: Name): Text {
 
 export function closed(question: Question, name: Name): Text {
   const why = question.settled?.why;
+  if (question.secret && question.settled?.by === "user")
+    return {
+      text: `Cullyn dismissed secret card ${quoted(question)}. Nothing was saved. Don't ask for it again, here or any other way.`,
+      description: `Dismissed by Cullyn: ${question.header}`,
+    };
   if (question.settled?.by === "user")
     return {
       text: [
@@ -129,6 +135,7 @@ function flags(question: Question) {
   const marks = [
     ...(question.wait ? ["waits on an answer"] : []),
     ...(question.approval || question.read ? ["Cullyn only"] : []),
+    ...(question.secret ? ["secret card, entered in Lab"] : []),
     ...(question.read ? ["nothing new starts until he answers"] : []),
     ...(question.check ? [`live check ${question.check}`] : []),
     ...(question.reraises ? [`re-raises ${question.reraises}`] : []),

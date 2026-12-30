@@ -1,6 +1,6 @@
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Schema } from "effect";
-import { runIt } from "../run/runner.ts";
+import { enterIt, runIt } from "../run/runner.ts";
 import { caps, card, refusals, settlement, Via, type Ask, type Lost, type Row, type Terminal } from "./rpc.ts";
 
 export const Image = Schema.Struct({ mime: Schema.String, size: Schema.Int, sha256: Schema.String });
@@ -53,7 +53,20 @@ export const Question = Schema.Struct({
   read: Schema.optionalKey(Schema.String),
   settled: Schema.optionalKey(Settled),
   notices: Schema.Array(Notice),
-});
+}).check(
+  Schema.makeFilter(
+    ({ secret, approval, wait, terminal, multiple, options, settled }) =>
+      !secret ||
+      (approval &&
+        wait &&
+        !terminal &&
+        !multiple &&
+        options.some(({ label }) => label === enterIt) &&
+        !settled?.text &&
+        !settled?.images?.length) ||
+      "a secret card needs approval, wait and the runner's option, and holds no command, several picks, text or images",
+  ),
+);
 export type Question = typeof Question.Type;
 
 export type Actor =
@@ -70,6 +83,11 @@ export type Refusal =
   | { readonly type: Kind; readonly message: string };
 export type Decision = { readonly next: Question; readonly changed: boolean } | { readonly refuse: Refusal };
 
+export type Held = { readonly digest: string } & (
+  | { readonly terminal: Terminal; readonly secret?: never }
+  | { readonly secret: true; readonly terminal?: never }
+);
+
 export const mint = () => `qst_${SessionMessage.ID.create().slice(4)}`;
 
 export function create(
@@ -77,7 +95,7 @@ export function create(
   asker: { id: string; parent?: string; root: string },
   call: Question["call"],
   unpark?: Unpark,
-  run?: { id: string; terminal: Terminal; digest: string },
+  run?: { readonly id: string; readonly held: Held },
 ) {
   const held = ask.check !== undefined;
   const approval = held || (ask.approval ?? false);
@@ -98,7 +116,7 @@ export function create(
     approval,
     ...(ask.check ? { check: ask.check } : {}),
     ...(ask.reraises ? { reraises: ask.reraises } : {}),
-    ...(run ? { terminal: run.terminal, digest: run.digest } : {}),
+    ...run?.held,
     ...(unpark ? { unpark } : {}),
     ...(ask.read ? { read: ask.read.link } : {}),
     state: "open",
@@ -138,7 +156,7 @@ export function lost(question: Question): Lost {
   };
 }
 
-const refuse = (type: Kind): Decision => ({ refuse: { type, message: refusals[type] } });
+const refuse = (type: Kind, message: string = refusals[type]): Decision => ({ refuse: { type, message } });
 
 export const settledAlready = (question: Question): { readonly refuse: Refusal } => ({
   refuse: { type: "lost", message: refusals.lost, data: lost(question) },
@@ -152,12 +170,16 @@ export function invalid(question: Question, given: Given) {
   return !question.multiple && choices.length > 1;
 }
 
-/** A run its runner has started. Only the runner can say so, so no answer ever picks Run it. */
+const starts = ({ secret }: Question) => (secret ? enterIt : runIt);
+
+/** A card its runner has started. Only the runner can say so, so no answer ever picks that option. */
 export const begun = (question: Question, via: typeof Via.Type): Question => ({
   ...question,
   state: "answered",
-  settled: { by: "user", via, at: Date.now(), choices: [runIt] },
+  settled: { by: "user", via, at: Date.now(), choices: [starts(question)] },
 });
+
+export const wasStarted = (question: Question) => question.settled?.choices?.includes(starts(question)) ?? false;
 
 export const ran = (question: Question) => question.notices.some(({ state }) => state === "ended");
 
@@ -168,6 +190,7 @@ function commented(question: Question, given: Given): Given {
 }
 
 export function answer(question: Question, actor: Actor, reply: Given, ref?: string): Decision {
+  if (question.secret) return refuse("bad_answer", refusals.secret_answer);
   const given = commented(question, reply);
   if (!user(actor) && actor.by === question.asker) return refuse("own_question");
   if (!user(actor) && (question.approval || question.read)) return refuse("approval_only");
@@ -186,6 +209,7 @@ export function answer(question: Question, actor: Actor, reply: Given, ref?: str
 export function close(question: Question, actor: Actor, why?: string, ref?: string): Decision {
   if ("quota" in question.call && !user(actor)) return refuse("approval_only");
   if (!user(actor) && actor.by !== question.asker && !actor.ancestor) return refuse("not_allowed");
+  if (question.secret && user(actor) && why?.trim()) return refuse("bad_answer", refusals.secret_why);
   if (question.state !== "open") return settledAlready(question);
   if (outdated(question, actor)) return refuse("stale");
   const settled: Settled = { ...stamp(actor, ref), ...(why?.trim() ? { why } : {}) };
@@ -193,6 +217,7 @@ export function close(question: Question, actor: Actor, why?: string, ref?: stri
 }
 
 export function reopen(question: Question): Decision {
+  if (question.secret) return refuse("not_reopenable");
   if (question.state === "open") return { next: question, changed: false };
   if ("quota" in question.call) return refuse("not_reopenable");
   if (question.state === "answered" || question.terminal) return refuse("not_reopenable");

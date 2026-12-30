@@ -2,7 +2,7 @@ import type { Text } from "../question/notice.ts";
 import type { Result } from "./runner.ts";
 import { clean, tail } from "./text.ts";
 
-type Run = { readonly id: string; readonly terminal?: { readonly command: string } };
+type Run = { readonly id: string; readonly terminal?: { readonly command: string }; readonly secret?: true };
 
 function lost({ exit, stop_by, detail }: Result, command: string) {
   if (exit >= 0)
@@ -40,7 +40,52 @@ function outcome(result: Result, commands: readonly string[]) {
   }
 }
 
-export function ended({ id, terminal }: Run, result: Result): Text {
+const retry = "Ask again only if it's still needed.";
+const maybe = "Not sure if the secret was saved";
+const unsure = "Don't retry it or ask for it again. Mail COGICTL with this card's ID to find out.";
+
+function entered({ reason, exit, stop_by }: Result) {
+  if (reason === "exited" && exit === 0)
+    return { state: "saved", next: "Go on with the work that needed it, and never try to read it back." };
+  if (reason === "exited" && exit === 3)
+    return {
+      state: "refused",
+      next: "Nothing was saved, because what he entered failed its check five times. Don't ask again unless he says so.",
+    };
+  if (reason === "exited" && exit === 4)
+    return {
+      state: "refused",
+      next: `Nothing was saved. Either nothing was entered in time or it couldn't be saved just then. ${retry}`,
+    };
+  if (reason === "stopped")
+    return {
+      state: "refused",
+      next:
+        stop_by === "Cullyn"
+          ? "Nothing was saved, because Cullyn stopped it. Don't ask again unless he says so."
+          : `Nothing was saved, because it was stopped first. ${retry}`,
+    };
+  if (reason === "refused") return { state: "refused", next: `Nothing was saved, because it couldn't start. ${retry}` };
+  return { state: "not sure", next: `It may have been saved. ${unsure}` };
+}
+
+function secretEnded(id: string, result: Result): Text {
+  const { state, next } = entered(result);
+  return {
+    text: [
+      `Secret card ${id} ended: ${state}. ${next}`,
+      ...(result.leftover
+        ? [
+            "The temporary token he pasted may still exist in Cloudflare. It must be deleted there, but the one named cogictl stays. Ask him in chat whether it's gone, and never ask for any value.",
+          ]
+        : []),
+    ].join("\n"),
+    description: state === "not sure" ? maybe : `Secret ${state}`,
+  };
+}
+
+export function ended({ id, terminal, secret }: Run, result: Result): Text {
+  if (secret) return secretEnded(id, result);
   const commands = terminal?.command.split("\n") ?? [];
   if (result.reason === "exited") {
     if (result.exit < 0) result = { ...result, reason: "lost", index: result.index || 1 };
@@ -62,9 +107,19 @@ export function ended({ id, terminal }: Run, result: Result): Text {
   };
 }
 
-export const vanished = ({ id }: Run, started: boolean): Text => ({
+const secretVanished = (id: string, started: boolean): Text => ({
   text: started
-    ? `Run ${id} is lost: it may have run. It was not started again. Check what it changed before you ask again.`
-    : `Run ${id} is gone and its card is closed. Nothing ran. Ask again if it's still needed.`,
-  description: "Run lost",
+    ? `Secret card ${id} ended: not sure. It may have been saved. ${unsure}`
+    : `Secret card ${id} is gone and closed. Nothing was saved. ${retry}`,
+  description: started ? maybe : "Secret card lost",
 });
+
+export const vanished = ({ id, secret }: Run, started: boolean): Text =>
+  secret
+    ? secretVanished(id, started)
+    : {
+        text: started
+          ? `Run ${id} is lost: it may have run. It was not started again. Check what it changed before you ask again.`
+          : `Run ${id} is gone and its card is closed. Nothing ran. Ask again if it's still needed.`,
+        description: "Run lost",
+      };

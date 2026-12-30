@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import { createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { offered } from "../publish/item.ts";
 import { headers } from "../publish/offer.ts";
-import { api as questionApi, readLink, type Row as QuestionRow } from "../question/rpc.ts";
+import { api as questionApi, hasRunner, readLink, type Row as QuestionRow } from "../question/rpc.ts";
 import type { Context } from "./source.ts";
 
 export const kinds = ["done", "permission", "publish", "workflow", "park", "read", "question", "stop"] as const;
@@ -24,8 +24,7 @@ type Scan = {
 };
 
 const key = (channel: Channel, { sessionID, id }: Ref) => `${channel}\0${sessionID}\0${id}`;
-const needsAttention = (row: QuestionRow) =>
-  row.state === "open" && (row.blocking || row.approval || row.terminal !== undefined);
+const needsAttention = (row: QuestionRow) => row.state === "open" && (row.blocking || row.approval || hasRunner(row));
 
 export function formKind(form: Ref) {
   const kind = form.metadata?.kind;

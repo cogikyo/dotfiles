@@ -15,7 +15,12 @@ const Saved = Schema.fromJsonString(
   Schema.Struct({ phase: Phase, queued: Schema.optionalKey(Schema.Boolean), told: Schema.optionalKey(Schema.Boolean) }),
 );
 const Spec = Schema.fromJsonString(
-  Schema.Struct({ session_id: Schema.String, reason: Schema.String, commands: Schema.Array(Schema.String) }),
+  Schema.Struct({
+    session_id: Schema.String,
+    reason: Schema.String,
+    commands: Schema.Array(Schema.String),
+    secret: Schema.optionalKey(Schema.String),
+  }),
 );
 
 const read = (id: string, name: string) => readFileSync(path.join(root(), id, name), "utf8");

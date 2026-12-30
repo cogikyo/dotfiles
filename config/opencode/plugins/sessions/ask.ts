@@ -9,7 +9,7 @@ import { checkpoint } from "../compact/park.ts";
 import { members } from "../done/state.ts";
 import { follows, protect, sequence } from "../mail/admission.ts";
 import { opened, place } from "../mail/store.ts";
-import { api as question, type Row } from "../question/rpc.ts";
+import { api as question, hasRunner, type Row } from "../question/rpc.ts";
 import { api as workflow } from "../workflow/rpc.ts";
 import { parse } from "../workflow/parse.ts";
 import type { Flow } from "../workflow/state.ts";
@@ -224,8 +224,7 @@ async function held(ctx: Plugin.Context, file: string, session: Session, review:
   const pending = questions.filter(
     ({ state, settled }) => state === "open" || (state === "closed" && settled?.by === "user"),
   );
-  if (pending.length && (source !== "menu" || pending.some(({ terminal }) => terminal)))
-    return { blocker: "decision", flow };
+  if (pending.length && (source !== "menu" || pending.some(hasRunner))) return { blocker: "decision", flow };
   if (
     questions.some(
       ({ settled }) =>

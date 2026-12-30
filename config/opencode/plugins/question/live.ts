@@ -12,10 +12,14 @@ export const required = (row: Row) => row.wait || row.blocking;
 const DAY = 24 * 60 * 60_000;
 const RETRY_MS = 5_000;
 export const TAP_GUARD_MS = 350;
-const dismissal = {
-  why: "Not important to Cullyn. Decide it yourself if you're allowed to, otherwise leave it. Don't ask again.",
-};
-const runDismissal = { why: "Dismissed. Don't run it another way, and don't ask again." };
+
+function dismissal(row: Row) {
+  if (row.secret) return {};
+  if (row.terminal) return { why: "Dismissed. Don't run it another way, and don't ask again." };
+  return {
+    why: "Not important to Cullyn. Decide it yourself if you're allowed to, otherwise leave it. Don't ask again.",
+  };
+}
 
 export type Group = {
   readonly asker: string;
@@ -168,7 +172,7 @@ function createActions(env: StoreEnv) {
     try {
       const { question } = await vouched(
         {
-          ...(action !== "close" ? reply : row.terminal ? runDismissal : dismissal),
+          ...(action === "close" ? dismissal(row) : reply),
           id: row.id,
           session: row.asker,
           via: "tui" as const,

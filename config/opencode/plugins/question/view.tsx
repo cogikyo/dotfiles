@@ -8,7 +8,7 @@ import { live, required, TAP_GUARD_MS, winnerLabel, type LiveStore, type Receipt
 import { DockPreviews } from "./preview.tsx";
 import { replies, type Replies } from "./quote.ts";
 import { ReturnActions } from "./return.tsx";
-import type { Row } from "./rpc.ts";
+import { hasRunner, type Row } from "./rpc.ts";
 import {
   Action,
   approvalLabel,
@@ -34,7 +34,7 @@ function DockMeta(props: { context: Context; sessionID: string; row: Row }) {
 
   return (
     <>
-      <Show when={props.row.approval && !props.row.terminal}>
+      <Show when={props.row.approval && !hasRunner(props.row)}>
         <text fg={theme().text.feedback.error.base} wrapMode="none">
           {approvalLabel(props.row)}
         </text>
@@ -69,6 +69,12 @@ function DockBody(props: { context: Context; row: Row; details: boolean; maxHeig
             <text fg={secondary(theme())}>{place(term().cwd)}</text>
           </box>
         )}
+      </Show>
+      <Show when={props.row.secret}>
+        <box flexDirection="column" marginTop={1}>
+          <text fg={secondary(theme())}>{`Why, in the agent's words: ${props.row.context}`}</text>
+          <text fg={theme().text.feedback.info.base}>You enter this in Lab. Never type or paste it here.</text>
+        </box>
       </Show>
       <Show when={props.details}>
         <box flexDirection="column" marginTop={1}>
@@ -125,7 +131,7 @@ function DockChoices(props: {
                   context={props.context}
                   choice={roomy() ? "roomy" : "compact"}
                   prefix={prefix()}
-                  label={props.row.terminal && option.label === runIt ? "Open" : inline(option.label, "literal")}
+                  label={optionLabel(props.row, option.label)}
                   primary={!props.row.multiple || chosen()}
                   disabled={busy()}
                   run={() =>
@@ -150,6 +156,11 @@ function DockChoices(props: {
       </scrollbox>
     </Show>
   );
+}
+
+function optionLabel(row: Row, label: string) {
+  if (row.secret) return "Open in Lab";
+  return row.terminal && label === runIt ? "Open" : inline(label, "literal");
 }
 
 const explain = "I'm lost. Load the explain skill and write this up for me to read before anything else.";
@@ -248,7 +259,11 @@ function Dock(props: DockProps) {
         <Pager context={props.context} store={props.store} sessionID={props.sessionID} row={props.row} />
         <box flexGrow={1} />
         <box flexDirection="row" flexWrap="wrap" columnGap={3}>
-          <Show when={props.row.context || props.row.options.some((item) => item.description?.trim())}>
+          <Show
+            when={
+              !props.row.secret && (props.row.context || props.row.options.some((item) => item.description?.trim()))
+            }
+          >
             <Action
               context={props.context}
               label={details() ? "Details ▴" : "Details ▾"}
@@ -263,7 +278,7 @@ function Dock(props: DockProps) {
               run={() => props.replies.reply(props.row)}
             />
           </Show>
-          <Show when={!props.row.terminal}>
+          <Show when={!hasRunner(props.row)}>
             <Armed
               context={props.context}
               arm={lost}
@@ -304,7 +319,8 @@ function receiptSummary(context: Context, receipt: Receipt) {
   const { row } = receipt;
   const settled = row.settled;
   if (!settled) return `${row.header} · ${row.state}`;
-  const detail = settled.why && !row.terminal ? `Dismissed (${settled.why})` : "Dismissed";
+  if (row.secret && settled.by !== "user") return `${row.header} · Closed: ${settled.why ?? "no reason given"}`;
+  const detail = settled.why && !hasRunner(row) ? `Dismissed (${settled.why})` : "Dismissed";
   const external = settled.by !== "user" || settled.via === "phone";
   const by = external ? ` by ${winnerLabel(context, settled.by, settled.via)}` : "";
   return `${row.header} · ${detail}${by}`;
@@ -315,7 +331,7 @@ function ReceiptView(props: { context: Context; store: LiveStore; sessionID: str
   const page = createMemo(() => (props.receipt.kind !== "gone" ? paper(props.receipt.row) : undefined));
   const open = () => props.store.open(props.sessionID);
   const reopenable = () =>
-    props.receipt.kind === "closed" && !props.receipt.row.terminal ? props.receipt.row : undefined;
+    props.receipt.kind === "closed" && !hasRunner(props.receipt.row) ? props.receipt.row : undefined;
 
   return (
     <box flexDirection="row" flexWrap="wrap" columnGap={2} paddingLeft={3} paddingRight={2}>
@@ -414,7 +430,7 @@ function ComposerTop(props: { context: Context; store: LiveStore; sessionID: str
               </text>
             )}
           </Show>
-          <Show when={!target() && !reply.stale() && reply.waiting()[0]}>
+          <Show when={!target() && !reply.stale() && !current().row?.secret && reply.waiting()[0]}>
             {(row) => (
               <box paddingLeft={3}>
                 <Action

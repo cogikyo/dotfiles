@@ -140,6 +140,7 @@ export const card = {
   check: Schema.optionalKey(Check),
   reraises: Schema.optionalKey(Schema.String),
   terminal: Schema.optionalKey(Terminal),
+  secret: Schema.optionalKey(Schema.Literal(true)),
   state: State,
   reopened: Schema.optionalKey(Schema.Number),
 };
@@ -150,6 +151,8 @@ export const Row = Schema.Struct({
   settled: Schema.optionalKey(Settled),
 });
 export type Row = typeof Row.Type;
+
+export const hasRunner = ({ terminal, secret }: Pick<Row, "terminal" | "secret">) => !!terminal || !!secret;
 
 export const Lost = Schema.Struct({
   id: Schema.String,
@@ -170,7 +173,9 @@ export const refusals = {
   stale: "the question was reopened after he answered or dismissed it",
   bad_answer: "an answer needs distinct listed choices, one unless the question takes several, or text or images",
   bad_image: "an image must be a png, jpeg or webp data URI or a file under /tmp/opencode/, of 1 byte to 8 MiB",
-  not_reopenable: "an answered question stays answered, and a closed run stays closed",
+  not_reopenable: "an answered question stays answered, and a closed run or secret card stays closed",
+  secret_answer: "a secret card takes no answer here; Cullyn enters the secret on its page in Lab",
+  secret_why: "a dismissal of a secret card carries no text",
   unconfirmed: "it can't be confirmed as Cullyn's, from his phone or a TUI at his desk",
   own_question: "a session cannot answer its own question",
   approval_only: "only Cullyn may answer an approval or a page he was asked to read",
@@ -231,7 +236,11 @@ export const api = Rpc.define({
       output: portable(One),
       errors: { lost, stale, gone, unconfirmed, bad_answer: portable(Reason), bad_image: portable(Reason) },
     },
-    close: { input: portable(Close), output: portable(One), errors: { lost, stale, gone, unconfirmed } },
+    close: {
+      input: portable(Close),
+      output: portable(One),
+      errors: { lost, stale, gone, unconfirmed, bad_answer: portable(Reason) },
+    },
     /** What a runner checks before it starts: whether its card still waits, and the digest of the spec the card shows. */
     run: {
       input: portable(Schema.Struct({ id: QuestionID })),

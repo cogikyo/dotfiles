@@ -27,6 +27,7 @@ export function starts(tool: string, input: unknown, directory: string, sessionI
   switch (tool) {
     case "publish":
     case "run":
+    case "secret":
       return true;
     case "workflow":
       return ["propose", "change", "yes"].some((key) => given[key] !== undefined);

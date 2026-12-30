@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { open, tint } from "../artifact/link.ts";
 import { inline } from "./inline.ts";
-import { readLabel, readLink, type Row } from "./rpc.ts";
+import { hasRunner, readLabel, readLink, type Row } from "./rpc.ts";
 import { Action, parchment, scroll, type Context } from "./sidebar.tsx";
 
 const icon = { image: "\u{f02e9}", page: "\u{f059f}" };
@@ -9,7 +9,7 @@ const icon = { image: "\u{f02e9}", page: "\u{f059f}" };
 const address = /^https:\/\/lab\.cogikyo\.com\/sessions\/(?:media\/[0-9a-f]{32}|html\/[0-9a-f]{64})$/u;
 
 function previews(row: Row) {
-  if (row.terminal) return [];
+  if (hasRunner(row)) return [];
   const found = new Map<string, string>();
   const page = readLink(row);
   if (page) found.set(page, readLabel);

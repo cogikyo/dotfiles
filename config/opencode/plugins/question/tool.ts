@@ -153,6 +153,7 @@ function marks(row: Row) {
   return [
     row.blocking && "blocking",
     row.approval && "Cullyn only",
+    row.secret && "secret card, entered in Lab",
     row.check && `live check ${row.check}`,
     row.reraises && `re-raises ${row.reraises}`,
   ].filter((item): item is string => Boolean(item));
@@ -432,6 +433,10 @@ export function rpcHandlers(core: Service): {
           return yield* Effect.fail(context.error("lost", refusals.lost, previewLost(result.refuse.data)));
         if ("refuse" in result && result.refuse.type === "stale")
           return yield* Effect.fail(context.error("stale", refusals.stale, { reason: refusals.stale }));
+        if ("refuse" in result && result.refuse.type === "bad_answer")
+          return yield* Effect.fail(
+            context.error("bad_answer", result.refuse.message, { reason: result.refuse.message }),
+          );
         return yield* Effect.fail(context.error("gone", refusals.gone, { id: input.id }));
       }),
     run: ({ id }) => Effect.promise(() => core.run(id)),

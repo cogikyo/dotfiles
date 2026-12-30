@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { system } from "../../done/outcome.ts";
 import { row as question, type Question } from "../../question/ledger.ts";
+import { hasRunner } from "../../question/rpc.ts";
 import { idleSince } from "../../question/store.ts";
 import { running } from "../../run/state.ts";
 import { flowKey } from "../../workflow/review.ts";
@@ -73,7 +74,7 @@ export function survey(db: Database, tasks: Task[], cards: Question[], now: numb
   const idle = idleSince(db, askers);
   const questions = Map.groupBy(cards, (q) => q.root);
   const pending: Member[][] = [];
-  const runs = running(new Set(cards.filter((q) => q.terminal && roots.has(q.root)).map((q) => q.id)));
+  const runs = running(new Set(cards.filter((q) => hasRunner(q) && roots.has(q.root)).map((q) => q.id)));
   const scanned = scan(db, { limit: roots.size }, "main", { roots, runs, client: "lab" }).map((entry) => {
     const { id } = entry;
     const item: Shaped = { ...entry, updated: new Date(entry.updated).toISOString() };

@@ -8,6 +8,7 @@ const patience = 20_000;
 
 export const runIt = "Run it";
 export const mine = "I'll run it myself";
+export const enterIt = "Enter it";
 
 const Result = Schema.Struct({
   index: Schema.Int,
@@ -19,6 +20,7 @@ const Result = Schema.Struct({
   tail: Schema.String,
   cut: Schema.Boolean,
   typed: Schema.Boolean,
+  leftover: Schema.optionalKey(Schema.Boolean),
 });
 export type Result = typeof Result.Type;
 
@@ -35,13 +37,19 @@ const View = Schema.Struct({
 export type View = typeof View.Type;
 
 const Reply = Schema.Struct({ ok: Schema.Boolean, error: Schema.optionalKey(Schema.String) });
-const Opened = Schema.Struct({ cwd: Schema.String, digest: Schema.String });
+const Opened = Schema.Struct({
+  mode: Schema.String,
+  cwd: Schema.String,
+  queued: Schema.Boolean,
+  digest: Schema.String,
+});
 
 type Spec = {
   readonly run: string;
   readonly session_id: string;
   readonly title: string;
   readonly commands: readonly string[];
+  readonly secret?: string;
   readonly reason: string;
   readonly cwd: string;
   readonly expects?: string;

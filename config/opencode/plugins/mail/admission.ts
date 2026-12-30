@@ -10,6 +10,7 @@ import {
 } from "../publish/pending.ts";
 import { holding } from "../publish/saved.ts";
 import { dismissed, Question, releasing } from "../question/ledger.ts";
+import { hasRunner } from "../question/rpc.ts";
 import { namespace } from "../sessions/snooze/key.ts";
 import { tag } from "../sessions/tags.ts";
 import { reviewing } from "../workflow/review.ts";
@@ -67,7 +68,7 @@ export function clearOfCards(db: Database, id: string, scope?: "tree" | "check")
     .some(
       (value) =>
         Schema.is(Question)(value) &&
-        ((scope === "check" && value.terminal && value.state === "open") || waiting(value, tree)),
+        ((scope === "check" && hasRunner(value) && value.state === "open") || waiting(value, tree)),
     );
 }
 

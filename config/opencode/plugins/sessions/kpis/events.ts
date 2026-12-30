@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { Schema } from "effect";
 import { Stored } from "../../done/outcome.ts";
 import type { Question } from "../../question/ledger.ts";
+import { hasRunner } from "../../question/rpc.ts";
 import { humanInput } from "../hold.ts";
 import { namespace } from "../snooze/key.ts";
 
@@ -138,7 +139,7 @@ function notice(data: string): Fact | undefined {
 }
 
 function answer(q: Question): Fact | undefined {
-  if (q.reraises != null || q.check || q.read || q.unpark || q.terminal) return;
+  if (q.reraises != null || q.check || q.read || q.unpark || hasRunner(q)) return;
   if (q.state !== "answered" || q.settled?.by !== "user") return;
   const rec = q.options.filter((item) => item.recommended);
   if (!rec.length || rec.length === q.options.length) return;

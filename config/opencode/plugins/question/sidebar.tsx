@@ -5,7 +5,7 @@ import { tint } from "../artifact/link.ts";
 import { mix } from "../statusline/working.tsx";
 import { inline, type Span } from "./inline.ts";
 import type { Group, LiveStore } from "./live.ts";
-import { readLink, type Row } from "./rpc.ts";
+import { hasRunner, readLink, type Row } from "./rpc.ts";
 
 export type Context = Plugin.Context;
 
@@ -179,12 +179,12 @@ function SidebarRow(props: { context: Context; store: LiveStore; sessionID: stri
           run={() => props.store.select(props.sessionID, props.row.id)}
         />
       </box>
-      <Show when={props.row.terminal}>
+      <Show when={hasRunner(props.row)}>
         <text fg={theme().text.feedback.info.base} wrapMode="none" flexShrink={0}>
           ▸
         </text>
       </Show>
-      <Show when={props.row.approval && !props.row.terminal}>
+      <Show when={props.row.approval && !hasRunner(props.row)}>
         <text fg={theme().text.feedback.error.base} wrapMode="none" flexShrink={0}>
           ◆
         </text>

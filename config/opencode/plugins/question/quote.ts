@@ -1,10 +1,13 @@
 import { TextareaRenderable, type Renderable } from "@opentui/core";
 import { createMemo, createSignal, onCleanup } from "solid-js";
+import { open as browse } from "../artifact/link.ts";
 import { reach, runIt } from "../run/runner.ts";
 import { prompts } from "../statusline/prompt.ts";
 import { required, type LiveStore, type Reply } from "./live.ts";
 import { caps, type Row } from "./rpc.ts";
 import type { Context } from "./sidebar.tsx";
+
+const page = (row: Row) => `https://lab.cogikyo.com/sessions/${row.asker}`;
 
 type Target = Pick<Row, "id" | "header">;
 type Draft = {
@@ -116,7 +119,7 @@ function drafts(context: Context, store: LiveStore, sessionID: string, pending: 
       if (stale() && input.plainText) return;
       switchTo(
         input,
-        row && id && (required(row) || explicit() === id || (attached(row) && input.plainText))
+        row && id && !row.secret && (required(row) || explicit() === id || (attached(row) && input.plainText))
           ? { id, header: row.header }
           : undefined,
       );
@@ -166,6 +169,7 @@ export function replies(context: Context, store: LiveStore, sessionID: string) {
   const warn = (message: string) => context.ui.toast.show({ message, variant: "warning" });
   const send = async (row: Row, choices = store.picked(sessionID, row.id)) => {
     if (pending() || draft.active()?.id !== row.id || row.state !== "open") return;
+    if (row.secret) return browse(context, page(row));
     const input = draft.attached(row) ? draft.editor() : undefined;
     if (draft.attached(row) && !usable(input)) return;
     const snapshot = input && read(input, row.header);
@@ -231,6 +235,7 @@ export function replies(context: Context, store: LiveStore, sessionID: string) {
         if (pending() || event?.repeated) return;
         const row = draft.active();
         if (row && draft.attached(row)) void send(row);
+        else if (row?.secret) warn("Enter the secret in Lab, never here. Hide the card to chat.");
         else if (draft.waiting().length) warn("Reply to or hide the required questions first.");
         else warn("This question is no longer open. Clear the reply to return to chat.");
       },

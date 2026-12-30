@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { Plugin } from "@opencode/plugin";
 import { Option, Schema } from "effect";
-import { api, id as ledgerID, type Row } from "../question/rpc.ts";
+import { api, hasRunner, id as ledgerID, type Row } from "../question/rpc.ts";
 import type { Scanned } from "./idle.ts";
 
 export type Notice = { id: string; at: number; state: string; user: boolean; recent: boolean };
@@ -94,7 +94,7 @@ export const named = (asked: Asked) => `${asked.from === "child" ? "child questi
 
 function kind(row: Row) {
   if (row.check) return "check";
-  if (row.terminal) return "run";
+  if (hasRunner(row)) return "run";
   if (row.approval) return "approval";
   if (row.blocking) return "blocking";
   return row.wait ? "wait" : "advisory";

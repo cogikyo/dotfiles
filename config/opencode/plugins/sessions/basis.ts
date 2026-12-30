@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { open } from "../mail/mail.ts";
 import { current, opened } from "../mail/store.ts";
 import { Question } from "../question/ledger.ts";
-import { Prose, QuestionID } from "../question/rpc.ts";
+import { hasRunner, Prose, QuestionID } from "../question/rpc.ts";
 import type { Step } from "../workflow/parse.ts";
 import { ready, type Flow } from "../workflow/state.ts";
 import { reply } from "./hold.ts";
@@ -124,7 +124,7 @@ function answered(file: string, id: string, { source, quote }: Basis) {
     card.root !== id ||
     card.id !== source ||
     card.state !== "answered" ||
-    card.terminal
+    hasRunner(card)
   )
     return false;
   const answer = card.settled;
