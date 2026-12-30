@@ -33,7 +33,8 @@ Each model's first line sets its default effort; Effort and Agents say when to l
      - Use `high` for bounded builds, and `xhigh` for open or hard problems.
      - Use `medium--high` for well-specified patches or docs that reconcile multiple sources.
    - Especially good at design and at problems other models struggle to solve.
-   - It's excellent at identifying the proper solution, or what's wrong, but somehow fails to implement it properly.
+   - It's excellent at identifying the proper solution, or what's wrong.
+   - Its bounded builds hold up about as well as Opus's and finish sooner.
    - It orchestrates badly, so keep Owners and PMs on Opus.
      - Maintainers already on Astra can stay there.
    - It digests video best, so give `verify/general` the path to any recording the user shares.
@@ -240,7 +241,8 @@ After a repair, recheck seats whose inputs or assumptions changed, keeping requi
 >
 > - **Models:** Opus, Astra, and Neon can each review the others' work, but never their own.
 > - **Neon:** first choice for general review, simplification, profiling, and root cause analysis.
-> - **Astra:** prefer a specific design question over a broad search for blockers.
+> - **Astra:** strict, and its findings usually hold, but it also blocks on things nobody would hit.
+>   - Prefer a specific design question over a broad search for blockers.
 > - **Opus:** a strong choice for well-defined reviews when Neon or Astra did the work.
 > - **Sonnet:** a cheaper stand-in for Opus on routine reviews.
 > - **Extra seat:** on non-sensitive work, add SubQ, as Seats and Councils describes.
