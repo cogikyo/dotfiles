@@ -1,9 +1,12 @@
 # official
 boost
+clevis
 gvfs-smb
+jose
 qemu-user-static
 qemu-user-static-binfmt
 restic
+tpm2-tools
 
 # local
 snapcast
