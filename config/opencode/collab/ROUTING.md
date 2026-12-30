@@ -25,8 +25,12 @@ Each model's first line sets its default effort; Effort and Agents say when to l
 
 1. **Opus**, `claude/claude-opus-5-6`
    - **Default:** `high--xhigh`
-   - Weaknesses and strengths not yet determined.
-   - Likely strongest model, best builder.
+   - Our best orchestrator, so keep Owners and PMs here.
+   - Best for open, autonomous builds (`build/owner`).
+   - Strong at audits and cutting down long drafts.
+   - It can overbuild or get stuck in loops on hard problems.
+     - Cap scope on builds, and hand stuck loops to Neon or Astra.
+   - Fast on well-defined reviews, though noisier than Neon.
 
 2. **Astra**, `openai/gpt-6.3-astra`
    - **Default:** `high--xhigh`
