@@ -1,7 +1,8 @@
 import type { ColorInput } from "@opentui/core";
 import type { Plugin } from "@opencode/plugin/tui";
 import { createSignal, For } from "solid-js";
-import { expiryMS, type ResetKind, type Resets } from "./types.ts";
+import type { ResetKind } from "./types.ts";
+import { displayResets, type UsageView } from "./view.ts";
 
 export const BAR_WIDTH = 10;
 export const DURATION_WIDTH = 7;
@@ -90,15 +91,14 @@ export function Held(props: { context: Plugin.Context; row: HeldRow }) {
   );
 }
 
-export function heldRow(resets: Resets | undefined, now: number): HeldRow | undefined {
+export function heldRow(provider: Pick<UsageView, "id" | "windows" | "resets">, now: number): HeldRow | undefined {
+  const resets = displayResets(provider, now);
   if (!resets) return undefined;
   if (resets.note) return { lead: resets.note, warn: true, duration: "", exact: "" };
-  const live = resets.held.filter((reset) => expiryMS(reset) > now);
-  if (live.length === 0) return undefined;
   const counts = new Map<ResetKind, number>();
-  for (const { kind, count } of live) counts.set(kind, (counts.get(kind) ?? 0) + count);
+  for (const { kind, count } of resets.held) counts.set(kind, (counts.get(kind) ?? 0) + count);
   const lead = [...counts].map(([kind, count]) => `${count} ${kind}`).join(" ");
-  const soonest = live[0].expiresAt;
+  const soonest = resets.held[0].expiresAt;
   return { lead, warn: false, ...(soonest ? formatReset(soonest, now) : { duration: "", exact: "" }) };
 }
 

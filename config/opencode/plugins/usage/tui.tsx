@@ -2,7 +2,7 @@ import type { ModelInfo } from "@opencode/client/promise";
 import { MouseButton, RGBA, type MouseEvent } from "@opentui/core";
 import { Plugin } from "@opencode/plugin/tui";
 import { Option, Schema } from "effect";
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Index, Show } from "solid-js";
 import { hover, spinner } from "../context/section.tsx";
 import { colors } from "../statusline/palette.ts";
 import { mix } from "../statusline/working.tsx";
@@ -193,9 +193,9 @@ function Dashboard(
             />
             <Show when={!(provider.id in props.collapsed)}>
               <Show
-                when={displayRows(provider).windows.length > 0}
+                when={displayRows(provider, props.now).windows.length > 0}
                 fallback={
-                  <For each={displayRows(provider).placeholders}>
+                  <For each={displayRows(provider, props.now).placeholders}>
                     {(label) => (
                       <Row
                         context={props.context}
@@ -210,22 +210,20 @@ function Dashboard(
                   </For>
                 }
               >
-                <For each={displayRows(provider).windows}>
-                  {({ window, scoped }) => (
-                    <Meter context={props.context} window={window} scoped={scoped} now={props.now} />
+                <Index each={displayRows(provider, props.now).windows}>
+                  {(row) => (
+                    <Meter context={props.context} window={row().window} scoped={row().scoped} now={props.now} />
                   )}
-                </For>
+                </Index>
               </Show>
               <Show
-                when={
-                  isTarget(provider.id) && props.overclock.includes(provider.id) && heldRow(provider.resets, props.now)
-                }
+                when={isTarget(provider.id) && props.overclock.includes(provider.id) && heldRow(provider, props.now)}
               >
                 {(row) => <Held context={props.context} row={row()} />}
               </Show>
               <For each={props.providers.filter((guest) => usageProvider(guest.id)?.host === provider.id)}>
                 {(guest) => (
-                  <For each={hosted(guest)}>
+                  <For each={hosted(guest, props.now)}>
                     {({ window, note }) => (
                       <Meter context={props.context} window={window} scoped={false} now={props.now} note={note} />
                     )}
@@ -427,8 +425,8 @@ function Header(props: {
   );
 }
 
-function hosted(guest: Usage): { window: Usage["windows"][number]; note?: string }[] {
-  const { windows, placeholders } = displayRows(guest);
+function hosted(guest: Usage, now: number): { window: Usage["windows"][number]; note?: string }[] {
+  const { windows, placeholders } = displayRows(guest, now);
   if (guest.note) return placeholders.map((label) => ({ window: { label }, note: guest.note }));
   return windows.length
     ? windows.map(({ window }) => ({ window }))
