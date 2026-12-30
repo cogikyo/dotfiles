@@ -1,0 +1,10 @@
+[Unit]
+Description=Make Go trim its build cache now instead of during a later build
+ConditionPathExists=/usr/bin/go
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h
+ExecStartPre=/usr/bin/rm -f %h/.cache/go-build/trim.txt
+ExecStart=/usr/bin/go build errors
+Nice=19

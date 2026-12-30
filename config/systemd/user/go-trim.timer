@@ -1,0 +1,8 @@
+[Unit]
+Description=Trim Go's build cache daily
+
+[Timer]
+OnCalendar=*-*-* 05:40
+
+[Install]
+WantedBy=timers.target
