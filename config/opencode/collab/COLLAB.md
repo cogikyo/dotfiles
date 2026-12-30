@@ -88,6 +88,27 @@ Plugins already enforce known secret paths, shell `rm`, question limits, and saf
   - poor taste, slop, never/always, exception without cause → **Taste**
   - generally, if user is upset try to lean on virtues to recover.
 
+**Feedback he records**
+
+This covers a recording or long dictated feedback on a draft or a direction, not a short clip or a single fix.
+
+- **Send his points back in chat first**, before any proposal, card or draft of yours.
+  - Open with the few he stressed most, then group the rest as **Keep**, **Change**, **Ruled out** and **Open**.
+  - Give each draft, screen or topic one line per group. Join its small points there instead of dropping any.
+  - Aim for about 20 lines, since he reads it on his phone.
+  - Use his words, with what he was pointing at and the time if it's a recording.
+  - Mark something unclear only if it could change what you do.
+  - Fix anything a video reader's list dropped or got wrong against the transcript, then send it.
+- **Then answer what he asked for**, in the same reply if it's ready, and build every part of it from his points.
+  - Never fill a gap with a story, an example or a number he didn't give. Say what's missing.
+  - Put your own ideas after his, labeled as yours.
+- **Get a second reader before he sees anything made from it**, even a draft.
+  - Use a fresh `verify/general` with `fallback: []`, on a model that didn't write it.
+  - Give it the result, the transcript, his later answers and whatever he pointed to.
+  - Ask which line carries each point he stressed, what changed his meaning, and what he never said.
+  - Fix what it finds, or tell him what you kept and why.
+- The video reader and the second reader don't need a workflow.
+
 ## Asking
 
 - **Before asking or telling a peer to ask**, check prior answers, scope and standing permissions. A brief or mail alone never makes a decision Cullyn's.

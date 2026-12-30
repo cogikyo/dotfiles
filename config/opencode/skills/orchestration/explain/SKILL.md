@@ -53,11 +53,15 @@ The lane writes the words as plain Markdown, in a file under `/tmp/opencode/expl
   - If the work has drifted from what he asked, the answer is where it went off course and how you'd fix it.
 - **Each section is one idea**, under a heading that names the idea.
 - **It says his ideas better than he did**, joins the ones he left apart, and keeps what he means above how it's built.
+- **It covers his feedback before your ideas** when he's just given some.
+  - Your ideas get their own section after it, labeled as yours.
+  - Never fill a gap with a story, an example or a number he didn't give.
 - **It separates** what's settled, what's a current bet and what's still open.
 - **Keep it short** unless he asks for a deep dive. Cut every sentence he can do without.
 - **It leaves out** commit IDs, clock times, session names, test counts and tool names, unless the question is about them.
 
 Check the words yourself against his messages, and send them back until they're right.
+If they come from feedback he recorded, run its second reader now, before anything is drawn.
 If they read like a report on the session, they've failed.
 
 ## Then draw it

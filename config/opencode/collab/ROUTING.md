@@ -37,7 +37,8 @@ Each model's first line sets its default effort; Effort and Agents say when to l
    - It orchestrates badly, so keep PMs on Opus.
      - Keep Owners on Opus too unless Usage says otherwise.
      - Maintainers already on Astra can stay there.
-   - It digests video best, so give `verify/general` the path to any recording the user shares, and let it handle the rest.
+   - It digests video best, so give `verify/general` the path to any recording the user shares.
+     - For feedback, ask for a timed transcript, what was on screen and his points ready to send, as **Feedback he records** in `COLLAB.md` describes.
 
 3. **Neon**, `agy/gemini-4-neon`
    - **Default:** `high--xhigh`.
