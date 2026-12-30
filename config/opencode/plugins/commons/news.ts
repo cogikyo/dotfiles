@@ -62,7 +62,8 @@ function rewritten(note: Topic["note"], id: string, since: number, rows: Stored[
     : undefined;
 }
 
-const invited = (row: Stored) => row.kind === "keep" || (row.kind === "join" && row.data.why === "mail");
+const invited = (row: Stored) =>
+  row.kind === "keep" || (row.kind === "join" && (row.data.why === "mail" || row.data.why === "park"));
 
 function cursor({ name, note, posts, members }: Topic, join: number): Version {
   return { topic: name, join, note: note?.seq ?? 0, post: posts[0]?.seq ?? 0, member: Math.max(...members.values()) };

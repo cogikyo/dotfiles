@@ -6,6 +6,7 @@ import { Tool } from "@opencode/schema/tool";
 import { Cause, DateTime, Deferred, Effect, Exit, Option, Scope, Stream } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { tool as cleanupTool, guardReleases } from "../cleanup/tool.ts";
+import { sessionTopics } from "../commons/keeper.ts";
 import { atCall, follows, protect } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
 import { active as assignment, leads, maintainer } from "../sessions/roles.ts";
@@ -111,6 +112,21 @@ const queue = (run: Run) =>
     if (problem) return yield* new Tool.Error({ message: problem });
     const row = source(file, context);
     const proof = row.note && (yield* consent(run.api, file, context, row.note));
+    if (!(row.note?.state === "cleanup" && proof) && (closes(input.recommend) || input.recommend === "cleanup")) {
+      const topics = yield* Effect.tryPromise((signal) => sessionTopics(file, sessionID, signal)).pipe(
+        Effect.timeout("1 second"),
+        Effect.catch((error) =>
+          Effect.logWarning("done: couldn't check kept topics", {
+            sessionID,
+            error: error.cause instanceof Error ? error.cause.message : error.message,
+          }),
+        ),
+      );
+      if (topics?.keeping.length)
+        return yield* new Tool.Error({
+          message: `This session still keeps: ${topics.keeping.map(({ name }) => name).join(", ")}. First hand each over with tools.opencode.board({ keep: { name, to } }) or close it with board({ clear: name }).`,
+        });
+    }
     if (maintainer(assignment(session)) && !proof && !(yield* requested(run, sessionID, row)))
       return yield* new Tool.Error({
         message: "Maintainers stay open unless Cullyn or an overseeing Owner or PM asks for Done.",

@@ -40,7 +40,8 @@ const current = `
     AND m.id = ?3 AND m.type = 'assistant' AND ${completed}
     AND NOT EXISTS (SELECT 1 FROM ${is.inbox})
     AND NOT EXISTS (SELECT 1 FROM session_message newer WHERE newer.session_id = s.id AND newer.seq > m.seq
-      AND newer.type IN ('user', 'synthetic', 'location-switched', 'compaction'))
+      AND newer.type IN ('user', 'synthetic', 'location-switched', 'compaction')
+      AND NOT (newer.type = 'synthetic' AND newer.data ->> '$.metadata.source' IS 'commons'))
     AND (SELECT count(*) FROM session_message i WHERE i.session_id = s.id AND i.seq > m.seq AND i.type = 'idle') = ?5
     AND (?5 = 0 OR (s.idle_outcome = 'succeeded' AND s.time_idle >= s.time_busy AND s.time_suspended IS NULL))`;
 
@@ -73,7 +74,8 @@ const latest = `
   SELECT seq, type, data -> '$.metadata' AS metadata FROM session_message
   WHERE session_id = ?1 AND seq < (SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2 AND type = 'assistant')
     AND (type IN ('user', 'idle', 'location-switched', 'compaction')
-      OR (type = 'synthetic' AND (json_type(data, '$.metadata.source') IS NOT NULL
+      OR (type = 'synthetic' AND data ->> '$.metadata.source' IS NOT 'commons'
+        AND (json_type(data, '$.metadata.source') IS NOT NULL
         OR json_type(data, '$.metadata.instruction.paths') IS NOT 'array')))
   ORDER BY seq DESC LIMIT 1`;
 
@@ -95,11 +97,13 @@ const inputs = `
   SELECT id, seq, type, data -> '$.metadata' AS metadata, data ->> '$.text' AS text,
     (${humanInput("data", "lab")}) AS human,
     coalesce((SELECT p.type FROM session_message p WHERE p.session_id = ?1 AND p.seq < m.seq
-      AND p.type IN ('idle','assistant','user','synthetic') ORDER BY p.seq DESC LIMIT 1), 'idle') = 'idle' AS wake
+      AND p.type IN ('idle','assistant','user','synthetic')
+      AND NOT (p.type = 'synthetic' AND p.data ->> '$.metadata.source' IS 'commons')
+      ORDER BY p.seq DESC LIMIT 1), 'idle') = 'idle' AS wake
   FROM session_message m
   WHERE session_id = ?1 AND seq < (SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2)
     AND (type = 'user' OR (type = 'synthetic' AND data ->> '$.metadata.notice' IS NOT 'restart'
-      AND coalesce(data ->> '$.metadata.source','') NOT IN ('subagent','shell','lanes','revive')
+      AND coalesce(data ->> '$.metadata.source','') NOT IN ('subagent','shell','lanes','revive','commons')
       AND NOT (data ->> '$.metadata.source' IS 'question' AND data ->> '$.metadata.state' IS 'check')
       AND json_type(data, '$.metadata.instruction.paths') IS NOT 'array'
       AND data ->> '$.text' IS NOT ?3 AND data ->> '$.text' IS NOT ?4))
@@ -173,7 +177,8 @@ const original = `
       AND NOT EXISTS (SELECT 1 FROM session_message o WHERE o.session_id = ?1 AND o.seq > m.seq AND o.seq < ?2
         AND o.id != i.id AND (o.type IN ('user', 'idle', 'location-switched', 'compaction')
           OR (o.type = 'assistant' AND o.seq > i.seq)
-          OR (o.type = 'synthetic' AND NOT (o.seq > i.seq AND o.data ->> '$.metadata.source' IS 'mail'
+          OR (o.type = 'synthetic' AND o.data ->> '$.metadata.source' IS NOT 'commons'
+            AND NOT (o.seq > i.seq AND o.data ->> '$.metadata.source' IS 'mail'
             AND o.data ->> '$.metadata.intake' IS NOT 'workflow')))))`;
 
 export function confirmed(

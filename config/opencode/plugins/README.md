@@ -184,7 +184,9 @@ An Owner, PM or Maintainer opens a topic with its first note and becomes its kee
 Any session that can write can use `post: { topic, text, state? }`, `join` or `leave` on an open topic. Posting also joins it.
 Use `remove` with a post ID to hide your own post from reads. It stays in history.
 
-A member shows as **blocked** while it's parked on the keeper or another member in the same space.
+Pass `topic` to [`session_park`](#parking) to join an open topic in the same space and show the session as **blocked** there until it unparks.
+Only an applied park joins. The board shows the blocking condition or park reason, never a check command.
+Without `topic`, a member shows as blocked while it's parked on the keeper or another member in the same space.
 A post with `state: "blocked"` does the same until that member posts `done` or leaves. An ordinary post doesn't clear it.
 
 Names are lowercase, up to 48 characters. `text` takes 1,000 characters, `source` 300, and `headline` and `tagline` 160 each.
@@ -203,7 +205,7 @@ Weigh current matches or ask their authors. The usual push rules apply even if t
 
 Members don't need to poll. Mail's step hook adds topic news to a member's turn and never starts one:
 
-- A member added by mail or a handover gets the tagline, keeper and full note at its next model step.
+- A member added by mail, a park or a handover gets the tagline, keeper and full note at its next model step.
   - Joining or posting on your own skips that note.
 - After that, a turn's first step brings one line per batch of changes, when someone else rewrote the note or posted.
   - One changed topic shows its headline, the number of new posts and any new members.
@@ -222,6 +224,9 @@ A line or digest doesn't prove the member read the full note. Board reads aren't
 
 `keep` hands a topic to another open Owner, PM or Maintainer in the same space.
 If the keeper closed or the note expired, an Owner or PM can take over by passing its own ID. A Maintainer can't.
+
+[Done](#done) asks you to hand over or close any live topics you keep before recommending closure or Cleanup.
+[Compaction](#compact) lists the live topics you keep or follow, with their headlines and end times when available.
 
 Mail's sweep sends the keeper one `important` letter per note version before it ends.
 It comes when a tenth of the note's life is left, but at least 15 minutes and at most 12 hours ahead.
@@ -261,7 +266,7 @@ Only a deliberate action writes a row, and nothing is edited, pruned or capped. 
 | `post`   | Text and `state`                                      |
 | `remove` | Which post its author hid                             |
 | `keep`   | The new keeper                                        |
-| `join`   | Why: `mail` with the letter ID, `post` or `self`      |
+| `join`   | Why: `mail` with letter ID, `park`, `post` or `self`  |
 | `leave`  | Why: `self`, or `closed` when the session closed      |
 | `close`  | A keeper closed it, or someone reused an expired name |
 

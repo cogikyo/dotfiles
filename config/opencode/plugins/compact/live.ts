@@ -5,6 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { Plugin } from "@opencode/plugin";
 import { Schema } from "effect";
+import { sessionTopics } from "../commons/keeper.ts";
 import { type Ledger, flat } from "../mail/mail.ts";
 import { ledger as readLedger, opened } from "../mail/store.ts";
 import { MAX_CHARS } from "../retitle/case.ts";
@@ -158,12 +159,13 @@ export async function build(
       return `Unavailable: ${error instanceof Error ? error.message : JSON.stringify(error)}`;
     });
   const at = Date.now();
-  const [entries, flow, openLanes, scheduled, mail, sessions, repo, standingNotes] = await Promise.all([
+  const [entries, flow, openLanes, scheduled, mail, topics, sessions, repo, standingNotes] = await Promise.all([
     section("history", async () => history(sessionID, file)),
     section("workflow", () => tracked(ctx, sessionID)),
     section("lanes", () => lanes(ctx, sessionID)),
     section("automations", async () => automations(sessionID, file)),
     section("mail", async () => readLedger(sessionID, file)),
+    section("topics", () => sessionTopics(file, sessionID)),
     section("sessions", async () => peers(file)),
     section("git", async () => git((await ctx.session.get({ sessionID })).location.directory)),
     section("standing", () => notes(sessionID)),
@@ -175,6 +177,7 @@ export async function build(
     lanes: openLanes,
     automations: scheduled,
     mail: typeof sessions === "string" ? sessions : screened(mail, sessions.hidden),
+    topics,
     roots: typeof sessions === "string" ? sessions : sessions.roots,
     git: repo,
     history: entries,

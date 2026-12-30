@@ -11,10 +11,10 @@ import { blocked, live, parks, people, type Person, project, type Topic } from "
 type Where = { file: string; space: Space; signal: AbortSignal };
 type Due = { space: Space; topic: string; seq: number };
 
-async function report(here: Where, topic: Topic, visible: Map<string, Person>) {
+function report(here: Where, topic: Topic, visible: Map<string, Person>, blocks: Awaited<ReturnType<typeof parks>>) {
   const { name, note } = topic;
   const { file, space } = here;
-  const waiting = blocked(visible, topic, await parks(here, visible));
+  const waiting = blocked(visible, topic, blocks);
   const posts = topic.posts
     .filter(({ seq }) => seq > (note?.seq ?? 0))
     .map(({ session, at, data }) => ({
@@ -43,20 +43,46 @@ async function report(here: Where, topic: Topic, visible: Map<string, Person>) {
   };
 }
 
-export async function kept(file: string, sessionID: string) {
+async function participation(file: string, sessionID: string, signal: AbortSignal) {
   const session = opened(file, (db) => people(db, [], [sessionID]).get(sessionID));
-  if (!session || session.closed) return [];
-  const signal = AbortSignal.timeout(5000);
-  const space = await classify(session.directory, signal);
+  if (!session || session.closed) return;
+  const space = await classify(session.directory, signal).catch(() => undefined);
+  signal.throwIfAborted();
+  if (!space) return;
   const { topics, visible, now } = current({ file, space, author: sessionID });
-  return Promise.all(
-    [...topics.values()]
-      .filter((topic) => topic.keeper.id === sessionID && live(topic, now))
-      .map((topic) => report({ file, space, signal }, topic, visible)),
-  );
+  const keeping: Topic[] = [];
+  const following: Topic[] = [];
+  for (const topic of [...topics.values()].toSorted((a, b) => b.at - a.at)) {
+    if (!live(topic, now)) continue;
+    if (topic.keeper.id === sessionID) keeping.push(topic);
+    else if (topic.members.has(sessionID)) following.push(topic);
+  }
+  return { here: { file, space, signal }, visible, keeping, following };
 }
 
-function body(item: Awaited<ReturnType<typeof report>>, takeover: boolean) {
+const summary = ({ name, keeper, tagline, note }: Topic) => ({
+  name,
+  keeper: keeper.title ?? keeper.id,
+  headline: note?.data.headline,
+  tagline,
+  until: note?.data.until,
+});
+
+export async function sessionTopics(file: string, sessionID: string, signal = AbortSignal.timeout(5000)) {
+  const topics = await participation(file, sessionID, signal);
+  return { keeping: topics?.keeping.map(summary) ?? [], following: topics?.following.map(summary) ?? [] };
+}
+
+export async function kept(file: string, sessionID: string, signal = AbortSignal.timeout(5000)) {
+  const topics = await participation(file, sessionID, signal);
+  if (!topics?.keeping.length) return [];
+  const { here, visible, keeping } = topics;
+  const blocks = await parks(here, visible);
+  signal.throwIfAborted();
+  return keeping.map((topic) => report(here, topic, visible, blocks));
+}
+
+function body(item: ReturnType<typeof report>, takeover: boolean) {
   const { name, until, posts, letters: mail, waiting } = item;
   const action = takeover
     ? `The keeper closed. Take over with board({ keep: { name: "${name}", to: yourSessionID } }), then renew or close it.`
@@ -67,7 +93,7 @@ function body(item: Awaited<ReturnType<typeof report>>, takeover: boolean) {
     `Read tools.opencode.board({ name: "${name}" }) or board({ history: "${name}" }).`,
     ...waiting.map(
       (row) =>
-        `Waiting: ${row.title ?? row.id}${row.on ? ` on ${row.on}` : ""}${row.condition && row.on ? `: ${row.condition}` : ""}`,
+        `Waiting: ${row.title ?? row.id}${row.on ? ` on ${row.on}` : ""}${row.condition ? `: ${row.condition}` : ""}`,
     ),
     ...posts.map(
       (row) => `${row.state ?? "Post"} from ${row.title ?? row.session}: ${label(row.text) ?? "(see channel)"}`,
@@ -104,7 +130,8 @@ async function remind(box: Receipts, { space, seq, topic: name }: Due, signal: A
   if (topic?.note?.seq !== seq) return;
   const target = recipient(file, topic.keeper);
   if (!target || (await classify(target.directory, signal)) !== space) return;
-  const item = await report({ file, signal, space }, topic, visible);
+  const here = { file, signal, space };
+  const item = report(here, topic, visible, await parks(here, visible));
   if (signal.aborted || !live(topic, Date.now())) return;
   if (inspect(file, (db) => active(db, space, name).at(-1)?.seq) !== events.at(-1)!.seq) return;
   const saved = box.recheck(

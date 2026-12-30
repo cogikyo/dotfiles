@@ -24,7 +24,8 @@ const prompt = `
     AND (SELECT id FROM session_message WHERE session_id = ?1 AND type = 'assistant'
       AND seq > latest.seq ORDER BY seq DESC LIMIT 1) = ?2
     AND NOT EXISTS (SELECT 1 FROM session_message WHERE session_id = ?1 AND seq > latest.seq
-      AND type = 'synthetic' AND (json_type(data, '$.metadata.source') IS NOT NULL
+      AND type = 'synthetic' AND data ->> '$.metadata.source' IS NOT 'commons'
+      AND (json_type(data, '$.metadata.source') IS NOT NULL
         OR json_type(data, '$.metadata.instruction.paths') IS NOT 'array')
       AND (latest.menu AND latest.held AND ${settled("data", "latest.data -> '$.metadata.parkQuestions'")}) IS NOT TRUE)
     AND EXISTS (SELECT 1 FROM session_v2 WHERE id = ?1 AND time_busy > coalesce(time_idle, -1) AND latest.time_created >= time_busy

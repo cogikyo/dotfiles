@@ -58,7 +58,8 @@ const key = (file: string, loc: { directory: string; workspaceID?: string | null
   JSON.stringify([file, loc.directory, loc.workspaceID]);
 const newer = `
   SELECT 1 FROM session_message WHERE session_id=?1 AND time_created>?2
-    AND type IN ('user','synthetic','location-switched','compaction') LIMIT 1`;
+    AND type IN ('user','synthetic','location-switched','compaction')
+    AND NOT (type='synthetic' AND data ->> '$.metadata.source' IS 'commons') LIMIT 1`;
 const saved = `SELECT id, directory, workspace_id AS workspaceID FROM session_v2
   WHERE parent_id IS NULL AND json_type(metadata,'$.parkAsk') IS NOT NULL`;
 

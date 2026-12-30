@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import type { sessionTopics } from "../commons/keeper.ts";
 import { type Ledger, type Mail, type Open, type State, flat, open as outstanding } from "../mail/mail.ts";
 import { excerpt, type Park } from "../sessions/park.ts";
 import { EMPTY, SILENT, START, WORDS, priorTools, type Entry, type History } from "./history.ts";
@@ -10,7 +11,7 @@ const MESSAGE = 8_000;
 const OLDER = 6_000;
 const REPLY = 16_000;
 const MAIL = 6_000;
-const AUTOMATIONS = 4_000;
+const LIST = 4_000;
 const STANDING = 16_000;
 const OPEN = 12;
 const UNFINISHED = 3_000;
@@ -48,6 +49,7 @@ type Facts = {
   lanes: string;
   automations?: readonly Automation[] | string;
   mail: Ledger | string;
+  topics?: Awaited<ReturnType<typeof sessionTopics>> | string;
   roots?: ReadonlyMap<string, Root> | string;
   git: string;
   history: History | string;
@@ -76,6 +78,7 @@ export function render(facts: Facts) {
     `## Lanes\n\n${facts.lanes}`,
     scheduled(facts.automations ?? []),
     mailbox(facts.mail, anchor(facts.notes, facts.history), pending),
+    ...topics(facts.topics),
     ...(peers ? [peers] : []),
     `## Git\n\n${facts.git}`,
   ];
@@ -148,19 +151,32 @@ function scheduled(items: readonly Automation[] | string) {
       item.expiresAt !== undefined && Number.isFinite(item.expiresAt) ? `, expires ${utc(item.expiresAt)}` : "";
     return `- \`${item.id}\` (${item.status}): ${flat(item.name)} — ${item.trigger}${next}${expires}, action ${item.action}`;
   });
+  return `## Automations\n\n${listed(lines, "automations")}`;
+}
+
+function topics(items: Facts["topics"]) {
+  const heading = "## Topics\n\n";
+  if (typeof items === "string") return [heading + short(items, LIST)];
+  if (!items || !(items.keeping.length + items.following.length)) return [];
+  const line = ({ name, headline, tagline, until }: (typeof items.keeping)[number], role: string) =>
+    `- \`${name}\` (${role}${until ? `, until ${stamp(until)}` : ""}): ${flat(headline ?? tagline ?? "channel only")}`;
+  const lines = [
+    ...items.keeping.map((topic) => line(topic, "keeps")),
+    ...items.following.map((topic) => line(topic, `follows, keeper ${flat(topic.keeper)}`)),
+  ];
+  return [heading + listed(lines, "topics")];
+}
+
+function listed(lines: string[], kind: string) {
   const kept: string[] = [];
+  const omitted = (count: number) => (count ? `\n\n[omitted: ${count} more ${kind} to fit the checkpoint budget]` : "");
   for (const [index, entry] of lines.entries()) {
     const rest = lines.length - index - 1;
-    const footer = rest > 0 ? `\n\n[omitted: ${rest} more automations to fit the checkpoint budget]` : "";
-    const candidate = [...kept, entry].join("\n") + footer;
-    if (candidate.length > AUTOMATIONS && kept.length > 0) break;
+    const candidate = [...kept, entry].join("\n") + omitted(rest);
+    if (candidate.length > LIST && kept.length > 0) break;
     kept.push(entry);
   }
-  const dropped = lines.length - kept.length;
-  const body = dropped
-    ? `${kept.join("\n")}\n\n[omitted: ${dropped} more automations to fit the checkpoint budget]`
-    : kept.join("\n");
-  return `## Automations\n\n${body}`;
+  return kept.join("\n") + omitted(lines.length - kept.length);
 }
 
 function anchor(notes: Notes | string, history: History | string): Anchor {

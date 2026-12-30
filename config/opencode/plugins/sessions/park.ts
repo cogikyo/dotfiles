@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { Name } from "../commons/policy.ts";
 
 const Manual = Schema.Struct({ kind: Schema.Literal("manual") });
 const Wait = Schema.Struct({
@@ -138,6 +139,7 @@ export const Asked = Schema.Union([
 export const Park = Schema.Struct({
   why: Schema.String,
   next: Schema.String,
+  topic: Schema.optional(Name),
   note: Schema.optional(Schema.String),
   checkpoint: Schema.optional(Schema.String),
   wake: Wake,
@@ -222,7 +224,7 @@ export function label(wake: Wake, peer?: string) {
   }
 }
 
-function wakes({ wake, at }: Park) {
+function trigger({ wake, at }: Park) {
   switch (wake.kind) {
     case "manual":
       return "Cullyn's word";
@@ -254,6 +256,8 @@ function wakes({ wake, at }: Park) {
       return "related active work worth doing alongside it";
   }
 }
+
+const wakes = (park: Park) => `${trigger(park)}${park.topic ? ` · topic: ${park.topic}` : ""}`;
 
 export const handoff = (park: Park) =>
   `${park.why} · wakes on ${wakes(park)} · next: ${park.next} · resume: ${park.resume}${park.note ? ` · note: ${JSON.stringify(park.note)}` : ""}`;

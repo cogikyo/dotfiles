@@ -1,7 +1,9 @@
 import type { Database } from "bun:sqlite";
+import { flat } from "../mail/mail.ts";
 import { opened } from "../mail/store.ts";
 import { screen } from "../sessions/inventory.ts";
-import { parked, type Wake } from "../sessions/park.ts";
+import { type Park, parked } from "../sessions/park.ts";
+import { prose } from "../sessions/park-detail.ts";
 import { type Assignment, recover } from "../sessions/roles.ts";
 import type { Note, Post, Stored } from "./events.ts";
 import { classify, label, type Space } from "./policy.ts";
@@ -12,8 +14,17 @@ export type Person = {
   closed: boolean;
   directory: string;
   role?: Assignment;
-  block?: Extract<Wake, { kind: "blocked" }>;
+  block?: ReturnType<typeof waitingOn>;
 };
+
+function waitingOn(park?: Park) {
+  if (!park) return;
+  const { topic, wake } = park;
+  const peer = wake.kind === "blocked" ? wake : undefined;
+  if (!peer && !topic) return;
+  const condition = label(peer?.condition ? flat(peer.condition) : topic ? prose(park, park.why) : null);
+  return { topic, on: peer?.on, ...(condition && { condition }) };
+}
 
 export function people(db: Database, events: readonly Stored[], extra: string[] = []) {
   const ids = new Set(extra);
@@ -33,14 +44,13 @@ export function people(db: Database, events: readonly Stored[], extra: string[] 
   for (const { id, title, directory, metadata: raw } of rows) {
     const closed = !roots.has(id);
     const metadata = raw && !closed ? JSON.parse(raw) : undefined;
-    const wake = parked(metadata)?.wake;
     visible.set(id, {
       id,
       title: label(title),
       directory,
       closed,
       role: recover({ id, metadata }),
-      ...(wake?.kind === "blocked" && { block: wake }),
+      block: waitingOn(parked(metadata)),
     });
   }
   return visible;
@@ -114,14 +124,25 @@ export async function parks(
   { file, signal, space }: { file: string; signal: AbortSignal; space: Space },
   visible: Map<string, Person>,
 ) {
-  const waiting = [...visible.values()].flatMap((person) => (person.block ? [{ person, wake: person.block }] : []));
-  const blocks = new Map<string, { on: string; condition?: string }>();
+  const extra = opened(file, (db) => {
+    const ids = db
+      .query<{ id: string }, []>(`SELECT id FROM session_v2
+      WHERE parent_id IS NULL AND time_archived IS NULL AND json_valid(metadata)
+        AND metadata ->> '$.park.topic' IS NOT NULL`)
+      .all()
+      .flatMap(({ id }) => (visible.has(id) ? [] : [id]));
+    return ids.length ? people(db, [], ids).values() : [];
+  });
+  const waiting = [...visible.values(), ...extra].flatMap((person) =>
+    person.block ? [{ person, block: person.block }] : [],
+  );
+  const blocks = new Map<string, { topic?: string; row: Waiting }>();
   if (!waiting.length) return blocks;
   const peers = opened(file, (db) =>
     people(
       db,
       [],
-      waiting.map(({ wake }) => wake.on),
+      waiting.flatMap(({ block }) => block.on ?? []),
     ),
   );
   const places = new Map<string, Promise<boolean>>();
@@ -133,27 +154,32 @@ export async function parks(
       ),
     );
   await Promise.all(
-    waiting.map(async ({ person, wake }) => {
-      const peer = peers.get(wake.on);
-      if (!peer || !(await same(person)) || !(await same(peer))) return;
-      const condition = label(wake.condition ?? null);
-      blocks.set(person.id, { on: peer.id, ...(condition && { condition }) });
+    waiting.map(async ({ person, block: { topic, on, ...details } }) => {
+      if (!(await same(person))) return;
+      const peer = on && peers.get(on);
+      const row: Waiting = { ...member(person), ...details };
+      if (peer && (await same(peer))) row.on = peer.id;
+      if (topic || row.on) blocks.set(person.id, { topic, row });
     }),
   );
   return blocks;
 }
 
+type Waiting = ReturnType<typeof member> & { on?: string; condition?: string };
+
 export function blocked(visible: Map<string, Person>, topic: Topic, blocks: Awaited<ReturnType<typeof parks>>) {
-  const waiting: { id: string; title: string | null; on?: string; condition?: string }[] = [];
+  const waiting: Waiting[] = [];
+  for (const park of blocks.values()) if (park.topic === topic.name) waiting.push(park.row);
   for (const [id, since] of topic.members) {
-    const person = member(visible.get(id)!);
     const park = blocks.get(id);
-    if (park && (park.on === topic.keeper.id || topic.members.has(park.on))) {
-      waiting.push({ ...person, ...park });
+    if (park?.topic === topic.name) continue;
+    const on = park?.row.on;
+    if (park && !park.topic && on && (on === topic.keeper.id || topic.members.has(on))) {
+      waiting.push(park.row);
       continue;
     }
     const last = topic.posts.find((row) => row.session === id && row.seq >= since && row.data.state);
-    if (last?.data.state === "blocked") waiting.push({ ...person, condition: last.data.text });
+    if (last?.data.state === "blocked") waiting.push({ ...member(visible.get(id)!), condition: last.data.text });
   }
   return waiting;
 }

@@ -12,12 +12,13 @@ import { tag } from "./tags.ts";
 type Ask = {
   readonly why?: string;
   readonly next?: string;
+  readonly topic?: Park["topic"];
   readonly note?: string;
   readonly wake?: typeof Asked.Type;
   readonly resume?: boolean;
 };
 
-export function draft({ why, next, note, wake, resume }: Ask) {
+export function draft({ why, next, topic, note, wake, resume }: Ask) {
   const reason = why?.trim() ?? "";
   const step = next?.trim();
   if (!validReason(reason))
@@ -30,6 +31,7 @@ export function draft({ why, next, note, wake, resume }: Ask) {
   return {
     why: reason,
     next: step,
+    ...(topic && { topic }),
     ...(note ? { note } : {}),
     wake: settled,
     resume: resume ?? settled.kind === "usage",

@@ -6,6 +6,7 @@ description: Use for work waits, blockers, dependencies, data soaks, QA holds, a
 # Park
 
 A parked session is set aside on purpose, with a reason and a wake condition.
+Pass `topic` to `session_park` to join an open topic in the same space and show what the session is waiting for.
 Open (`Ctrl+O`) normally lists parked sessions under Parked.
 It shows desk QA under Waiting without clearing the park.
 

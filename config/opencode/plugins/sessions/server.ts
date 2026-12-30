@@ -3,6 +3,8 @@ import { Model } from "@opencode/schema/model";
 import { Effect, Fiber, Option, Schema } from "effect";
 import { fileURLToPath } from "node:url";
 import { isCollab } from "../collab/rules.ts";
+import { requireParkTopic } from "../commons/members.ts";
+import { Name } from "../commons/policy.ts";
 import { checkpoint } from "../compact/park.ts";
 import { api as focus, RootID } from "../focus/rpc.ts";
 import { deciding } from "../mail/admission.ts";
@@ -283,6 +285,9 @@ const ParkInput = Schema.Struct({
     "Short, specific reason shown in Parked. Omit wake instructions and next steps. One line, at most 120 Unicode characters.",
   ),
   next: text("The exact next step when the session comes back."),
+  topic: Schema.optional(
+    Name.annotate({ description: "Open topic in your space to join and show as blocked on while parked." }),
+  ),
   note: text("Optional user note, at most 32 KiB."),
   basis: Schema.optional(
     Basis.annotate({
@@ -342,6 +347,7 @@ const parkDescription = [
   "Load park. Do independent work first. If Cullyn needs to act, ask the real question once at its source, never a Park question instead. Respect holds, open decisions and dismissals.",
   "For everyone else, and for any handoff, quiet waits require resume:true and basis showing why all remaining work needs one prerequisite. A root may wait on one open peer's exact result (blocked), or a time or soak Cullyn agreed to (1 minute to 366 days ahead). A booking by a peer is not agreement.",
   "A job that reports back needs no park. Only Collab can set its own wait to recheck an external job verified running now. Use 1–30 minutes, never a delay, soak or peer wait. Relay the receipt. Do not add another alarm.",
+  "Pass `topic` to join an open topic in the same space and show what the session is waiting for there. Only an applied park joins.",
   "As the assigned Owner, PM or Maintainer, read the direct handoff and sender’s history before accepting its one missing result with handoff. Assignment and status mail alone never qualify.",
   "Apply a fresh Park menu pick directly. Other holds need ask:true, including new dates, freezes and parks of other sessions outside handoff. An Owner or PM parking itself needs it only for a freeze or another kind of wake. Give the reason, exact trigger and next action in plain words without paths, IDs or commands. Never register a script for a proposal or repeat an offer.",
   "An active Owner or PM can end any other session's park with clear, expectedAt and evidence saying why, unless Cullyn stopped that session. That wakes the session once with the reason, so send no extra mail to wake it. For everyone else, live blocked links need matching completed info mail, a non-waking retraction by the blocker with expectedAt and evidence, or Cullyn’s explicit release. Clearing grants no approval. Clearing your own park returns its release notice; follow it now.",
@@ -722,6 +728,7 @@ export default Plugin.define({
           return parkWrite(sessionID, input.wake, async () => {
             const caller = await ctx.session.get({ sessionID: context.sessionID });
             if (caller.parentID) throw new Error("session_park: only top-level sessions can park sessions");
+            if (input.clear && input.topic) throw new Error("session_park: topic goes with parking, not clearing");
             if (input.clear && input.ask) throw new Error("session_park: ask proposes a park, not a release");
             validateHandoff(input, caller.id);
             const session = await ctx.session.get({ sessionID });
@@ -740,7 +747,7 @@ export default Plugin.define({
             if (session.parentID)
               throw new Error(`session_park: ${sessionID} is a child session; only top-level sessions park`);
             const current = tag(session.title);
-            if (current?.flags.includes("refusals") && session.id !== caller.id)
+            if (current?.flags.includes("refusals") && (draft?.topic || session.id !== caller.id))
               throw new Error("session_park: the target is hidden from agents by the refusals flag");
             if (current?.state) throw new Error(`session_park: ${sessionID} is ${current.state}`);
             if (draft) await keepCards("session_park", caller.id, sessionID);
@@ -752,6 +759,7 @@ export default Plugin.define({
               if (!receipt) return { output: { sessionID }, content: `Session ${sessionID} is not parked` };
               return { output: { sessionID, receipt }, content: receipt };
             }
+            if (draft.topic) await requireParkTopic(store, session.id, draft.topic, context);
             if (input.ask) {
               if (draft.wake.kind === "wait") throw new Error("session_park: a work wait needs no offer");
               if (

@@ -2,6 +2,8 @@ import type { Database } from "bun:sqlite";
 import type { Plugin } from "@opencode/plugin";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Option, Schema } from "effect";
+import { warn } from "../commons/events.ts";
+import { kept as keptTopics } from "../commons/keeper.ts";
 import { deciding, ledger as questions, reserve } from "../mail/admission.ts";
 import { located } from "../mail/receipts.ts";
 import { opened } from "../mail/store.ts";
@@ -110,7 +112,7 @@ const since = `
   SELECT 1 FROM mark WHERE (SELECT count(*) FROM later WHERE type = 'idle') <= ?3
     AND NOT EXISTS (SELECT 1 FROM later WHERE ${reply("lab")}
       OR (type != 'idle' AND seq > (SELECT seq FROM ended)
-        AND coalesce(data ->> '$.metadata.source', '') NOT IN ('question', 'done', 'park')
+        AND coalesce(data ->> '$.metadata.source', '') NOT IN ('question', 'done', 'park', 'commons')
         AND json_type(data, '$.metadata.instruction.paths') IS NOT 'array'))`;
 
 const stands = (db: Database, id: string, { message, wait }: Check, ended = 0) =>
@@ -227,8 +229,24 @@ const offers = {
   ],
 };
 
-export function prompt(seat: Due, now: number) {
+async function topics(file: string, id: string, fail: (error: unknown) => void) {
+  try {
+    const all = await keptTopics(file, id, AbortSignal.timeout(1000));
+    if (!all.length) return;
+    const shown = all.slice(0, 6).map(({ name, until, posts, letters, waiting }) => {
+      const end = until === undefined ? "no end date" : `until ${new Date(until).toISOString().slice(0, 16)}Z`;
+      return `\`${name}\` (${end}): ${posts.length} post${posts.length === 1 ? "" : "s"}, ${letters.length} letter${letters.length === 1 ? "" : "s"}, ${waiting.length} blocked`;
+    });
+    if (shown.length < all.length) shown.push(`${all.length - shown.length} more on the board`);
+    return `**Topics you keep:** since each note, ${shown.join("; ")}.`;
+  } catch (error) {
+    warn("quiet check topics", error, (what, err) => fail(new Error(what, { cause: err })));
+  }
+}
+
+export function prompt(seat: Due, now: number, topicLine?: string) {
   const seen = looks.flatMap((look) => (typeof look === "string" ? look : (look(seat) ?? [])));
+  if (topicLine) seen.push(topicLine);
   return [
     `Automatic check, not a message from Cullyn. It approves nothing. This session has been quiet for ${Math.floor((now - seat.quiet) / hour)} hours, so decide what it does next.`,
     "",
@@ -257,22 +275,25 @@ const host = globalThis as typeof globalThis & { [workers]?: Map<string, Site> }
 const sites = (host[workers] ??= new Map());
 
 export function checks(ctx: Plugin.Context, file: string, fail: (error: unknown) => void) {
-  const send = (id: string) =>
-    serial(id, async () => {
+  const send = async ({ id, directory, workspaceID }: Due) => {
+    const desk = await requests({ directory, workspaceID }, id);
+    if (desk?.forms.length || desk?.permissions) return false;
+    const topicLine = await topics(file, id, fail);
+    return serial(id, async () => {
       const release = reserve(file, id);
       if (!release) return false;
       try {
         const now = Date.now();
         const { held, due } = decide(survey(file), now);
         const seat = due.find((item) => item.id === id);
-        if (held || !seat) return false;
+        if (held || !seat || seat.directory !== directory) return false;
         const message = SessionMessage.ID.create();
         const kept = Object.entries(opened(file, load)).filter(([, { at }]) => now - at < 366 * 24 * hour);
         await ctx.storage.set(key, { ...Object.fromEntries(kept), [id]: { at: now, message, wait: seat.wait } });
         await ctx.session.synthetic({
           sessionID: id,
           id: message,
-          text: prompt(seat, now),
+          text: prompt(seat, now, topicLine),
           description: "Quiet check",
           metadata: { source: "park", state: "check" },
           resume: true,
@@ -282,17 +303,16 @@ export function checks(ctx: Plugin.Context, file: string, fail: (error: unknown)
         release();
       }
     });
+  };
 
   const sweep = async () => {
     const now = Date.now();
     if (Object.values(opened(file, load)).some(({ at }) => now - at < gap)) return;
     const { held, due } = decide(survey(file), now);
     if (held) return;
-    for (const { id, directory, workspaceID } of due) {
+    for (const seat of due) {
       try {
-        const desk = await requests({ directory, workspaceID }, id);
-        if (desk?.forms.length || desk?.permissions) continue;
-        if (await send(id)) return;
+        if (await send(seat)) return;
       } catch (error) {
         fail(error);
       }

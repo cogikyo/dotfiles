@@ -1,5 +1,7 @@
 import type { Plugin } from "@opencode/plugin";
 import { isDeepStrictEqual } from "node:util";
+import { warn } from "../commons/events.ts";
+import { joinPark } from "../commons/members.ts";
 import { deciding, protect, reconsider } from "../mail/admission.ts";
 import { beforePark } from "../mail/consumer.ts";
 import { read as letter, routine } from "../mail/mail.ts";
@@ -59,6 +61,7 @@ const inputs = `
     AND seq >= coalesce((SELECT seq FROM anchor), -1)
     AND NOT (type = 'synthetic' AND json_type(data, '$.metadata.source') IS NULL
       AND json_type(data, '$.metadata.instruction.paths') IS 'array')
+    AND NOT (type = 'synthetic' AND json_extract(data, '$.metadata.source') IS 'commons')
     AND NOT (type = 'synthetic' AND json_extract(data, '$.metadata.source') IS 'question'
       AND coalesce(json_extract(data, '$.metadata.state'), '') IN ('check','restated'))
     AND NOT (type = 'synthetic' AND json_type(data, '$.metadata.automation') IS NOT NULL
@@ -353,7 +356,15 @@ export function timers(
         (!("self" in admission) || !(await deployOnly(ctx, session.id)))
       )
         throw new Error(busy);
-      return await schedule(session, draft, admission);
+      const result = await schedule(session, draft, admission);
+      if (result.park.topic) {
+        try {
+          await joinPark(store, session.id, result.park.topic);
+        } catch (error) {
+          warn("park topic join", error, (what, err) => fail(new Error(what, { cause: err })));
+        }
+      }
+      return result;
     } finally {
       release();
     }
