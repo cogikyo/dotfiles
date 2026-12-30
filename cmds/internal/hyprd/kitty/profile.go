@@ -12,16 +12,17 @@ import (
 
 type ProfilePane struct {
 	Pane
-	Windows int
+	Windows  int
+	TabIndex int
 }
 
 func (w OSWindow) ProfilePanes(profile config.TabProfile) map[string]ProfilePane {
 	panes := make(map[string]ProfilePane)
 	for _, def := range profile.Tabs {
 		id := fmt.Sprintf("%d-%s%s", w.ID, profile.Prefix, def.Name)
-		for _, tab := range w.Tabs {
+		for index, tab := range w.Tabs {
 			if i := slices.IndexFunc(tab.Windows, func(p Pane) bool { return p.Env["KITTY_TAB_ID"] == id }); i >= 0 {
-				panes[def.Name] = ProfilePane{tab.Windows[i], len(tab.Windows)}
+				panes[def.Name] = ProfilePane{Pane: tab.Windows[i], Windows: len(tab.Windows), TabIndex: index}
 				break
 			}
 		}

@@ -9,7 +9,7 @@ const runtime = process.env.XDG_RUNTIME_DIR;
 const file = runtime && path.join(runtime, "opencode", "tui", `${process.pid}.json`);
 const interval = 1_000;
 const heartbeat = 60_000;
-const settle = 300;
+const startup = 60;
 
 type Report = {
   readonly session: string | null;
@@ -17,6 +17,8 @@ type Report = {
   readonly tabs: number;
   readonly pending: boolean;
 };
+
+type Drafts = { blind: boolean; places: Record<string, true> };
 
 const place = (route: ReturnType<Plugin.Context["ui"]["router"]["current"]>) =>
   route.type === "session" ? route.sessionID : route.type;
@@ -41,6 +43,57 @@ async function publish(target: string, report: Report) {
   await fs.rename(temp, target);
 }
 
+function trackDrafts(api: Plugin.Context, schedule: () => void) {
+  const [drafts, update] = api.storage.memory<Drafts>("drafts", {
+    initial: { blind: process.uptime() > startup, places: {} },
+  });
+  let here = place(api.ui.router.current());
+  let editors: ReturnType<typeof prompts> = [];
+  const deleted = new Set<string>();
+  const forget = api.data.on("session.deleted", ({ data: { sessionID } }) => {
+    deleted.add(sessionID);
+    update(({ places }) => {
+      delete places[sessionID];
+    });
+    schedule();
+  });
+
+  const note = () => {
+    const live = editors.filter((editor) => !editor.isDestroyed);
+    if (!live.length || deleted.has(here)) return;
+    const unsent = live.some((editor) => editor.plainText.trim() !== "");
+    if (unsent === Object.hasOwn(drafts.places, here)) return;
+    update(({ places }) => {
+      if (unsent) places[here] = true;
+      else delete places[here];
+    });
+    schedule();
+  };
+
+  const detach = () => {
+    for (const editor of editors) editor.off("line-info-change", note);
+  };
+
+  return {
+    read(next: string) {
+      // The plugin API exposes no draft reader, so find prompts in the host render tree.
+      if (here !== next || !editors.length || editors.some((editor) => editor.isDestroyed)) {
+        detach();
+        here = next;
+        editors = prompts(api.renderer.root);
+        for (const editor of editors) editor.on("line-info-change", note);
+      }
+      note();
+      if (Object.keys(drafts.places).length) return true;
+      return drafts.blind || !editors.length ? null : false;
+    },
+    dispose() {
+      detach();
+      forget();
+    },
+  };
+}
+
 export default Plugin.define({
   id: "hyprd-context",
   setup(api) {
@@ -49,8 +102,7 @@ export default Plugin.define({
     let published = "";
     let at = 0;
     let writes = Promise.resolve();
-    let typing: ReturnType<typeof setTimeout> | undefined;
-    let editors: ReturnType<typeof prompts> = [];
+    let scheduled: ReturnType<typeof setTimeout> | undefined;
     const shown = new Map<string, { readonly session: string; readonly location?: LocationRef }>();
 
     // Host routes render undefined form and permission lists as empty via ?? [].
@@ -87,11 +139,9 @@ export default Plugin.define({
     const observe = (): Report => {
       const route = ui.router.current();
       const session = route.type === "session" ? (data.session.root(route.sessionID) ?? route.sessionID) : null;
-      // The plugin API exposes no draft reader, so find prompts in the host render tree.
-      if (editors.length === 0 || editors.some((editor) => editor.isDestroyed)) editors = prompts(renderer.root);
       return {
         session,
-        draft: editors.length === 0 ? null : editors.some((editor) => editor.plainText.trim() !== ""),
+        draft: drafts.read(place(route)),
         tabs: ui.tabs.enabled() ? ui.tabs.list().length : 1,
         pending: pending(route),
       };
@@ -106,26 +156,28 @@ export default Plugin.define({
       writes = writes.then(() => publish(file, report)).catch(() => undefined);
     };
 
-    const keypress = () => {
-      clearTimeout(typing);
-      typing = setTimeout(sync, settle);
+    const schedule = () => {
+      clearTimeout(scheduled);
+      scheduled = setTimeout(sync);
     };
 
+    const drafts = trackDrafts(api, schedule);
     const record = createRoot((dispose) => {
       // Record forms before navigation; partial answers survive in host memory.
       createEffect(() => displayed(ui.router.current()));
-      createEffect(on(() => place(ui.router.current()), sync, { defer: true }));
+      createEffect(on(() => place(ui.router.current()), schedule, { defer: true }));
       return dispose;
     });
     sync();
     const timer = setInterval(sync, interval);
-    renderer.keyInput.on("keypress", keypress);
+    renderer.on("focused_editor", schedule);
     renderer.on("blur", sync);
     return async () => {
+      drafts.dispose();
       record();
       clearInterval(timer);
-      clearTimeout(typing);
-      renderer.keyInput.off("keypress", keypress);
+      clearTimeout(scheduled);
+      renderer.off("focused_editor", schedule);
       renderer.off("blur", sync);
       await writes;
       await fs.rm(file, { force: true });

@@ -172,17 +172,19 @@ hyprd open <kitty-pid> <pane-id> <session-id> <dir>
 hyprd workspaces <kitty-pid> [<dir>...]  # caller's workspace, then each directory's workspace
 ```
 
-OpenCode's [Ctrl-O picker](../../../config/opencode/plugins/README.md#sessions) routes sessions by project workspace.
+OpenCode's [Open and Recent pickers](../../../config/opencode/plugins/README.md#sessions) route sessions by project workspace.
 Both verbs require absolute directories.
 Directory lookup uses the longest configured session project prefix under `~`; `init: true` wins ties, then the lower workspace number.
 Unmatched directories use `open.workspace`, set to 4 in `hyprd.yaml`.
 `workspaces` returns space-separated workspace numbers in argument order, starting with the caller Kitty's workspace.
 
-The picker sends every pick to `open`, which focuses another TUI already showing the session (`focused`), or returns `here` if the caller is on the target workspace.
-Otherwise it reuses or launches that workspace's agents Kitty and fills free tabs in build, drive, plan, learn, scout order; when none is free, it replaces the displayed session in build.
-A zsh tab gets `c --session`; a TUI gets a `navigate` event.
-Hyprd focuses the target before waiting for its report to confirm the switch.
-Success returns `opened <workspace> <tab>`.
+`open` always targets `build` (tab 2) in the project's agents Kitty, even if another tab shows the session.
+From that pane it returns `here` so the picker switches sessions locally.
+From any other pane it sends the target TUI a `navigate` event, focuses the pane and waits for confirmation before returning `opened <workspace> build`.
+
+Hyprd starts the agents Kitty or restores `build` if missing.
+At a login zsh prompt it starts `c --session` in that pane.
+If the tab is split or runs another program, `open` reports an error and leaves the other tabs alone.
 
 Opens share a reservation with recycling, refreshes, and hyprd restarts.
 The daemon has a 50-second deadline against the plugin's 60 seconds, but a stalled Kitty or Hyprland call can still focus a window after the deadline.
@@ -191,8 +193,10 @@ Every 10 minutes, hyprd silently attempts to recycle OpenCode TUIs at least 4 ho
 It closes each eligible TUI and sends ` c --session <id>` to its pane's login zsh, or ` c` for Home when no valid session is selected.
 Manual `recycle` uses the same gates without the age limit; `hyprd opencode status` shows auto results and per-pane skip reasons in `last_auto`.
 
-Recycling skips panes in view or out of view for less than 60 seconds, panes with prompt text, displayed unresolved permissions or forms, previously displayed unresolved forms, multiple OpenCode tabs, or no login zsh.
+Recycling skips panes in view or out of view for less than 60 seconds, panes with unsent prompt text in any session or Home, displayed unresolved permissions or forms, previously displayed unresolved forms, multiple OpenCode tabs, or no login zsh.
 Unknown gate facts and missing or stale TUI reports block recycling.
+If draft tracking first loads more than a minute after the TUI starts, it cannot see earlier hidden drafts.
+Hyprd treats its draft status as unknown until you close that TUI and start a new one.
 The statusline's working animations pause while the pane is out of view.
 
 ### Lock

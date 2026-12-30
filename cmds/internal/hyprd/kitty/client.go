@@ -230,6 +230,17 @@ func (k *Client) moveTabBackward() error {
 		"action", "move_tab_backward").Run()
 }
 
+func (k *Client) MoveTabLeft(ctx context.Context, paneID, steps int) error {
+	match := fmt.Sprintf("id:%d and state:parent_active", paneID)
+	for range steps {
+		if err := exec.CommandContext(ctx, "kitty", "@", "--to", k.socketPath,
+			"action", "--match", match, "move_tab_backward").Run(); err != nil {
+			return fmt.Errorf("move tab for pane %d: %w", paneID, err)
+		}
+	}
+	return nil
+}
+
 // tabIndex returns the position of tabID in the first OS window, or -1 if absent.
 func (k *Client) tabIndex(tabID string) (int, error) {
 	windows, err := k.FullState(context.Background())

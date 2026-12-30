@@ -75,13 +75,6 @@ func (d *Daemon) handleOpen(arg string) string {
 }
 
 func (d *Daemon) open(ctx context.Context, req openRequest) (string, error) {
-	if pane, ok := opencodepkg.Showing(d.views, req.session, req.caller); ok {
-		if err := d.showPane(ctx, pane.KittyPID, pane.PaneID, ""); err != nil {
-			return "", err
-		}
-		return "focused", nil
-	}
-
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -91,10 +84,6 @@ func (d *Daemon) open(ctx context.Context, req openRequest) (string, error) {
 	if ws <= 0 {
 		return "", fmt.Errorf("no workspace for %s; set open.workspace", req.dir)
 	}
-	if ws == d.hypr.WorkspaceForPID(req.caller.KittyPID) {
-		return "here", nil
-	}
-
 	term, pid, ok := d.agentsKitty(ctx, ws)
 	if !ok {
 		if term, pid, err = d.raiseAgents(ctx, ws); err != nil {
@@ -112,25 +101,28 @@ func (d *Daemon) open(ctx context.Context, req openRequest) (string, error) {
 	}
 
 	manager, cwd := kitty.NewManager(d.hypr, d.state), cmp.Or(env["PROJECT_PATH"], home)
-	tab, err := opencodepkg.Choose(ctx, term, profile, func(tab string) error {
+	target, err := opencodepkg.Build(ctx, term, profile, func(tab string) error {
 		_, err := manager.EnsureTab(ctx, pid, name, tab, cwd)
 		return err
 	})
 	if err != nil {
 		return "", err
 	}
+	if pid == req.caller.KittyPID && target.PaneID == req.caller.PaneID {
+		return "here", nil
+	}
 	publish := func(event opencodepkg.Navigate) { d.server.Subs.Notify("navigate", event) }
-	confirm, err := opencodepkg.Open(ctx, pid, tab, req.session, publish)
+	confirm, err := target.Open(ctx, pid, req.session, publish)
 	if err != nil {
 		return "", err
 	}
-	if err := d.showPane(ctx, pid, tab.Pane.ID, tab.Pane.Env["KITTY_TAB_ID"]); err != nil {
+	if err := d.showPane(ctx, pid, target.PaneID, target.TabID); err != nil {
 		return "", err
 	}
 	if err := confirm(); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("opened %d %s", ws, tab.Name), nil
+	return fmt.Sprintf("opened %d %s", ws, opencodepkg.BuildTab), nil
 }
 
 func parseWorkspaces(arg string) (int, []string, error) {

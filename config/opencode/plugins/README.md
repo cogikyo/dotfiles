@@ -2050,6 +2050,8 @@ Each root's clock pauses while Hyprland reports the screen locked and resets whi
 Clocks are dropped when their roots are no longer open.
 
 `hyprd/context.ts` checks the displayed root, prompt text, tab count, and pending input on route changes and each second, publishing changes to `$XDG_RUNTIME_DIR/opencode/tui/<TUI-pid>.json`, with a heartbeat each minute.
+Unsent text in Home or a session you switched away from also blocks recycling.
+If draft tracking first loads late, it can't rule out earlier hidden drafts.
 Pending input covers current permissions and forms plus unresolved forms seen before navigation, whose partial answers remain in host memory.
 It requires `XDG_RUNTIME_DIR` and `KITTY_WINDOW_ID`, records the process `start` time from `/proc/self/stat` and report time `at`, and removes the file on disposal.
 It creates the directory with mode `0700` and the file with mode `0600`, then publishes by atomic rename.
@@ -2069,7 +2071,7 @@ It works from either picker but not other dialogs.
 In Recent, `ctrl+d` deletes and `<leader>r` renames the selection.
 Search covers all closed sessions even before they scroll into view.
 
-Selections in Open and Recent use [`hyprd open`](../../../cmds/cmd/hyprd/README.md#opencode): focus an existing TUI, navigate locally on the target workspace, or open in that workspace's agents Kitty.
+Open and Recent use [`hyprd open`](../../../cmds/cmd/hyprd/README.md#opencode) to reuse the build tab (tab 2) in the project's agents Kitty and switch to its desktop when needed.
 Without Kitty pane identity or a hyprd socket, selections navigate locally; other routing failures show an error toast.
 
 Both pickers group open sessions by the first matching state:
