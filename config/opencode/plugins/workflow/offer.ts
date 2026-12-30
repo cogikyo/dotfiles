@@ -149,8 +149,8 @@ export function submitted(entry: Offer, messages: readonly Message[]) {
   if (index < 0) return;
   const message = messages[index];
   if (message.type !== "assistant" || message.agent !== entry.context.agent) return;
-  const tools = message.content?.filter((part) => part.type === "tool" && !part.executed);
-  if (tools?.length !== 1 || !matches(entry, tools[0])) return;
+  const last = message.content?.findLast((part) => part.type === "tool");
+  if (!last || !matches(entry, last)) return;
   if (submittedPlan(message, entry.context.id) === entry.after.source) return index;
 }
 
@@ -172,12 +172,19 @@ export function matches(entry: Offer, part: Part) {
   );
 }
 
-function followup(message: Message) {
+function followup(message: Message, previous: Message | undefined) {
+  if (message.type === "synthetic" && message.metadata == null)
+    return (
+      previous?.type === "assistant" &&
+      !previous.content?.some((part) => part.type === "tool" || (part.type === "text" && part.text?.trim()))
+    );
   return (
     message.type === "assistant" &&
     message.agent === "collab" &&
-    !message.content?.some(
-      (part) => part.type === "tool" || (part.type === "text" && part.text && fences(part.text).length > 0),
+    !message.content?.some((part) =>
+      part.type === "tool"
+        ? part.name !== "workflow" || !isDeepStrictEqual(part.state?.input, {})
+        : part.type === "text" && part.text && fences(part.text).length > 0,
     )
   );
 }
@@ -194,7 +201,7 @@ function followups(entry: Offer, messages: readonly Message[]) {
   let mailed = false;
   let woken = false;
   let turn = false;
-  for (const message of messages) {
+  for (const [index, message] of messages.entries()) {
     if (control(message) || late(entry, message) || (turn && working(message))) continue;
     if (message.type === "synthetic" && wakes(entry.context.sessionID, message.metadata)) {
       woken = turn = resumed = mailed = true;
@@ -210,7 +217,7 @@ function followups(entry: Offer, messages: readonly Message[]) {
     else if (message.type === "idle" && (turn || message.outcome === "succeeded")) {
       idle = message.id;
       turn = false;
-    } else if (!followup(message)) return;
+    } else if (!followup(message, messages[index - 1])) return;
   }
   return { idle, mailed, resumed, woken };
 }
@@ -373,6 +380,14 @@ export type Note = {
 };
 
 export const INTERRUPTED_NOTICE = "Workflow review interrupted. Not started. Ask for a fresh review.";
+
+export function unopenedNote(): Note {
+  return {
+    state: "interrupted",
+    description: "Workflow card never opened",
+    text: "The workflow card never opened, so the user hasn't seen the plan. Nothing started. Handle anything newer first. If the plan still fits, propose it in full once more in a lone workflow call and end the turn.",
+  };
+}
 
 export function interruptedNote(): Note {
   return {

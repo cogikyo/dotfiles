@@ -240,6 +240,7 @@ export function reviews(
           state: note.state,
           formID: row.formID,
           callID: row.callID,
+          ...(note.state === "interrupted" && note.resume !== false && { reason: "unopened" }),
           ...(note.said && { said: note.said }),
         },
         ...(note.resume === false && { resume: false }),

@@ -3204,6 +3204,20 @@ No other action authorizes execution:
 - **Feedback** requests a fresh proposal. It sends no local picks.
   On older cards without the picker, **Edit models** still requests changes and a clear yes without model changes can count as [chat](#a-yes-in-chat).
 
+### If the card never opens
+
+The proposal must be the last tool call in its message.
+The card still opens if OpenCode asks for a reply after an empty response or Collab checks `workflow({})` in a later message.
+Another tool call, a new `workflow` fence or an answer to a different question can prevent the card from opening.
+
+If the turn succeeds but the card never opens, Workflow wakes Collab once to say the user hasn't seen the plan.
+Only this `interrupted` notice carries `reason: "unopened"`.
+Another lost card can't wake Collab until the user writes in that session, including from Lab, or answers a workflow card there.
+Ending a turn or compacting the session doesn't reset the limit.
+
+A stop, failure, reload or restart doesn't trigger this wake.
+Neither does a newer user message or plan, a closed or parked session, or a session hold.
+
 ### Recovering a review
 
 `workflow/consent.ts` saves the latest review in plugin KV `review/<root>` before exposing the form.
@@ -3232,7 +3246,7 @@ A saved start reply that had not taken effect starts the plan once after a resta
 New cards save the start he picked and when he pressed it. A recovered start on an old Focus card counts from recovery.
 If the server stops before an answer is saved, the card comes back and nothing starts.
 
-A review that cannot come back is **interrupted**, which does not wake the root.
+If recovery can't restore a review, it marks it **interrupted** without waking the root.
 After a verified edited start, only those exact choices can recover. If they can't, ask for a fresh review.
 For an unanswered card, say yes in chat or ask for a fresh review.
 Recovery records verified non-start choices without resuming the session, so ask to continue after an interrupted Double-check or change request.

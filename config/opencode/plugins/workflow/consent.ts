@@ -13,7 +13,7 @@ import { digest, goable, yes as grant, type Item } from "../publish/item.ts";
 import { atCall, follows, protect } from "../mail/admission.ts";
 import { beforeOffer } from "../mail/consumer.ts";
 import { opened } from "../mail/store.ts";
-import { barred, frozen, humanInput, humanUser } from "../sessions/hold.ts";
+import { barred, frozen, humanInput, humanUser, reply as userReply } from "../sessions/hold.ts";
 import { content } from "../sessions/query.ts";
 import { status as project } from "../sessions/snooze/ledger.ts";
 import { warning } from "../sessions/snooze/terms.ts";
@@ -35,6 +35,7 @@ import {
   submitted,
   submittedPlan,
   trace,
+  unopenedNote,
   vet,
   wakes,
   withdrawnNote,
@@ -106,7 +107,7 @@ type Entry = Offer & {
   signal: Deferred.Deferred<Signal>;
   ready: Latch.Latch;
   open: boolean;
-  worker?: boolean;
+  worker?: "opening" | "recovering" | "reviewing";
   withdrawn?: Withdraw;
 };
 
@@ -340,9 +341,11 @@ function history(file: string, row: Review) {
     const messages: Message[] = rows.map(({ message }) => JSON.parse(message));
     const call = messages.findIndex((message) => message.id === messageID);
     if (call < 0) return;
-    if (messages.slice(call + 1).some((message) => message.type === "location-switched" || proposed(message)))
-      return "superseded";
-    return { messages, call, quiet: !!ready && !compacting && !queued };
+    const later = messages.slice(call + 1);
+    if (later.some((message) => message.type === "location-switched" || proposed(message))) return "superseded";
+    const idle = !!ready && !compacting;
+    const succeeded = idle && later.find((message) => message.type === "idle")?.outcome === "succeeded";
+    return { messages, call, quiet: idle && !queued, succeeded };
   });
 }
 
@@ -435,6 +438,7 @@ function onEvent(
   }
   if (event.type === "session.inbox.enqueued") {
     const { sessionID, inboxID, item } = event.data;
+    if (item.type === "synthetic" && !entry.draft.opened) return;
     const input: Input = { id: inboxID, type: item.type, metadata: item.payload.metadata };
     if (expected(sessionID, input) || late(entry, input)) return;
     if (item.type === "user" && fromUser(inboxID, input.metadata)) return drop(entry, "user");
@@ -573,6 +577,26 @@ function lapsed(row: Review, otherwise: Result["state"], answer?: Result["state"
 const answerOf = (choice: Decision | undefined) =>
   choice && choice.kind !== "run" ? choiceNote(choice).state : undefined;
 
+const wakeLimit = `
+  SELECT type = 'synthetic' AND data ->> '$.metadata.state' = 'interrupted' AS woken
+  FROM session_message WHERE session_id = ? AND seq < ? AND (
+    ${userReply("lab")}
+    OR (type = 'synthetic' AND data ->> '$.metadata.source' = 'workflow' AND (
+      data ->> '$.metadata.state' IN ('approved', 'blocked', 'delayed', 'dismissed', 'recheck', 'revise')
+      OR (data ->> '$.metadata.state' = 'interrupted' AND data ->> '$.metadata.reason' = 'unopened'))))
+  ORDER BY seq DESC LIMIT 1`;
+
+function canSend(run: Run, { sessionID, sequence }: Draft, note: Note, seen: { quiet: boolean; succeeded: boolean }) {
+  if (note.resume === false) return seen.quiet;
+  if (run.closed) return false;
+  if (note.state !== "interrupted") return true;
+  if (!seen.succeeded) return false;
+  return opened(
+    run.file,
+    (db) => !db.query<{ woken: number }, [string, number]>(wakeLimit).get(sessionID, sequence)?.woken,
+  );
+}
+
 async function tell(run: Run, entry: Entry | Draft, note: Note, interrupted = false) {
   const draft = "draft" in entry ? entry.draft : entry;
   if (draft.edits !== undefined) {
@@ -592,8 +616,7 @@ async function tell(run: Run, entry: Entry | Draft, note: Note, interrupted = fa
   const valid = await allowed(run, entry);
   const seen = valid ? history(run.file, draft) : undefined;
   if (seen === "superseded") return run.records.save(lapsed(draft, "superseded", note.state));
-  if (!seen || (note.resume === false ? !seen.quiet : run.closed))
-    return run.records.save({ ...row, delivery: "silent" });
+  if (!seen || !canSend(run, draft, note, seen)) return run.records.save({ ...row, delivery: "silent" });
   if (note.state !== "interrupted" && (!("draft" in entry) || submitted(entry, seen.messages) === undefined))
     return run.records.save({ ...ref(draft), state: "interrupted", delivery: "silent" });
   await run.records
@@ -984,6 +1007,8 @@ async function settle(run: Run, entry: Entry, settlement: Settlement, note?: Not
   if (position === "superseded" || entry.withdrawn === "user" || entry.withdrawn === "replaced")
     return run.records.save(lapsed(entry.draft, "superseded", answer));
   if (!valid || entry.withdrawn === "gone") return run.records.save(lapsed(entry.draft, "interrupted", answer));
+  if (entry.worker === "opening" && !state && (!signal || signal.kind === "withdrawn"))
+    return tell(run, entry, unopenedNote());
   if (position !== "current") return tell(run, entry, interruptedNote());
   return recordChoice(run, entry, recovered(entry, state, signal), note);
 }
@@ -1045,6 +1070,7 @@ async function open(run: Run, entry: Entry) {
   entry.open = true;
   const info = native(entry);
   const created = await run.promise(run.api.create(structuredClone(info)));
+  entry.worker = "reviewing";
   if (!isDeepStrictEqual(info, created)) return false;
   const createdAt = Date.now();
   if ((await openedAt(run, draft)) === undefined)
@@ -1104,8 +1130,8 @@ function timely(entry: Entry, at: number) {
   return entry.draft.opened && Number.isSafeInteger(at) && at >= entry.draft.opened.at;
 }
 
-const startWorker = (run: Run, entry: Entry) => {
-  entry.worker = true;
+const startWorker = (run: Run, entry: Entry, phase: "opening" | "recovering") => {
+  entry.worker = phase;
   return review(run, entry).pipe(
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
@@ -1391,7 +1417,7 @@ const recoverOnce = (run: Run, root: string) =>
     const live = yield* Effect.tryPromise(() =>
       run.serial(root, async () => reconcile(run, root, await run.records.read(root))),
     );
-    if (live) yield* startWorker(run, live);
+    if (live) yield* startWorker(run, live, "recovering");
   });
 
 const retryRecovery = (run: Run, root: string, cause: unknown): Effect.Effect<void> =>
@@ -1442,7 +1468,7 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
             .wait({ sessionID })
             .pipe(Effect.andThen(recoverRoot(run, sessionID)), Effect.ignoreCause, Effect.forkIn(scope));
         } else if (entry.worker) entry.ready.openUnsafe();
-        else yield* startWorker(run, entry);
+        else yield* startWorker(run, entry, "opening");
       }),
     );
   });
@@ -1467,8 +1493,11 @@ export const consent = Effect.fn("workflow.consent")(function* (ctx: Plugin.Cont
           if (run.closed) throw new Error("Workflow review is unavailable.");
           const previous = await run.records.read(sessionID);
           checkReplacement(run.file, previous, context.messageID, busy);
-          const open = previous?.state === "pending" && !edited(run.file, previous) ? previous.source : undefined;
-          const source = latest(input.propose, open);
+          const shown =
+            previous?.state === "pending" && previous.opened && !edited(run.file, previous)
+              ? previous.source
+              : undefined;
+          const source = latest(input.propose, shown);
           const summary = await routePlan(sessionID, source);
           const { directory, workspaceID } = session.location;
           const draft: Draft = {
