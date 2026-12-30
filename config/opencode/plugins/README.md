@@ -585,6 +585,7 @@ Only Cleanup lets Collab skip the next form by calling `done` with `recommend: "
 The server verifies the note against the original call and answered form at queue time and again at successful idle.
 The host retains settled forms for 10 minutes.
 The server skips automatic closure if proof expires or input, mail, compaction or idle intervenes.
+Mail held behind the card arrives just before the note and doesn't void the tap, unless a turn already ran on it.
 Even a lane or shell result after Cleanup requires a new card.
 At tagging, a verified automatic close combines flags from both calls and removes duplicates.
 An eligible call without proof queues an ordinary offer and inherits no flags from the original call.

@@ -435,6 +435,15 @@ test("Cleanup followed by explicit closed survives reload and instruction notice
   });
 });
 
+test("mail held behind the card doesn't void the Cleanup tap", async () => {
+  await host.resume();
+  host.store.db.run(`
+    UPDATE session_message SET seq = 4 WHERE id = 'msg_note';
+    INSERT INTO session_message VALUES ('msg_mail', 'ses_owner', 3, 'synthetic', '{"metadata":{"source":"mail"}}');
+  `);
+  expect((await host.next()).content).toContain("without another offer");
+});
+
 test("automatic close keeps original issues, deduplicates flags and leaves the follow-up input intact", async () => {
   host.title = "[REFUSALS] Work";
   await host.resume("cleanup", { ...input, flags: ["fix", "issues"] });

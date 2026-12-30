@@ -164,13 +164,17 @@ export function first(file: string, { sessionID, messageID }: Tool.Context, sinc
   return opened(file, (db) => !db.query(checked).get(sessionID, messageID, since));
 }
 
+// Mail held behind the card arrives with the tap, after the idle and just before the note.
 const original = `
   SELECT json_extract(p.value, '$.state.input') AS input FROM session_message m, json_each(${content("m")}) p
   WHERE m.session_id = ?1 AND m.id = ?3 AND m.type = 'assistant' AND m.seq < ?2 AND ${completed}
-    AND (SELECT count(*) FROM session_message i WHERE i.session_id = ?1 AND i.seq > m.seq AND i.seq < ?2
-      AND i.type IN ('user', 'synthetic', 'idle', 'location-switched', 'compaction')) = 1
     AND EXISTS (SELECT 1 FROM session_message i WHERE i.session_id = ?1 AND i.seq > m.seq AND i.seq < ?2
-      AND i.type = 'idle' AND json_extract(i.data, '$.outcome') = 'succeeded')`;
+      AND i.type = 'idle' AND json_extract(i.data, '$.outcome') = 'succeeded'
+      AND NOT EXISTS (SELECT 1 FROM session_message o WHERE o.session_id = ?1 AND o.seq > m.seq AND o.seq < ?2
+        AND o.id != i.id AND (o.type IN ('user', 'idle', 'location-switched', 'compaction')
+          OR (o.type = 'assistant' AND o.seq > i.seq)
+          OR (o.type = 'synthetic' AND NOT (o.seq > i.seq AND o.data ->> '$.metadata.source' IS 'mail'
+            AND o.data ->> '$.metadata.intake' IS NOT 'workflow')))))`;
 
 export function confirmed(
   file: string,
