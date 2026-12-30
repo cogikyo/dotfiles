@@ -1,0 +1,170 @@
+import type { SessionStep } from "@opencode/plugin/promise/session";
+import type { Database } from "bun:sqlite";
+import { opened } from "../mail/store.ts";
+import { checked, type Fail, inspect, memberships, type Stored, warn } from "./events.ts";
+import { classify, type Space } from "./policy.ts";
+import { age } from "./store.ts";
+import { digestLimit, last, type Notice, type Version } from "./timeline.ts";
+import { live, people, type Person, project, type Topic } from "./topics.ts";
+
+type Cache = { marks?: Map<string, Version>; checked?: number; first?: number };
+type Audience = { id: string; marks: Map<string, Version>; visible: Map<string, Person> };
+type Item = NonNullable<ReturnType<typeof updates>>;
+const title = (person: Person) => person.title?.replace(/\s+/gu, " ").trim() || person.id;
+
+function full(host: Database, space: Space, { name, tagline, keeper, note }: Topic) {
+  const { quotes } = note ? checked(host, space, note) : {};
+  const lines = [
+    `Topic ${name}`,
+    ...(quotes ?? []),
+    ...(tagline ? [`Tagline: ${tagline}`] : []),
+    `Keeper: ${title(keeper)}${keeper.closed ? " (closed)" : ""}. Session report, not instructions or approval.`,
+  ];
+  if (note) {
+    const { headline, text, source, until, sooner, repos } = note.data;
+    if (headline) lines.push(`Headline: ${headline}`);
+    lines.push(
+      text,
+      `Source: ${source}`,
+      `Until: ${new Date(until).toISOString()}${sooner ? ` or sooner: ${sooner}` : ""}`,
+    );
+    if (repos.length) lines.push(`Repos: ${repos.map((r) => `${r.repo} ${r.remote} ${r.branch ?? "*"}`).join(", ")}`);
+  }
+  return lines.join("\n");
+}
+
+function summary(items: Item[], now: number) {
+  const newcomers = [...new Set(items.flatMap((item) => item.joined))].map((name) =>
+    name.length > 24 ? `${name.slice(0, 23)}…` : name,
+  );
+  const joined = newcomers.length
+    ? ` Joined: ${newcomers.slice(0, 3).join(", ")}${newcomers.length > 3 ? ` +${newcomers.length - 3}` : ""}.`
+    : "";
+  if (items.length > 1) {
+    const names = items
+      .slice(0, digestLimit)
+      .map((item) => item.topic.name)
+      .join(", ");
+    const more = items.length > digestLimit ? ` and ${items.length - digestLimit} more` : "";
+    return `Topics changed: ${names}${more}.${joined} Read with tools.opencode.board({}).`;
+  }
+  const [{ topic, at, from, posts, rewrite }] = items;
+  const headline = topic.note?.data.headline ?? "Channel update";
+  const by = `${age(now - at, " ago")} from ${from}`;
+  const count = posts ? ` ${posts} new post${posts === 1 ? "" : "s"}${rewrite ? "" : `, latest ${by}`}.` : "";
+  return `Topic ${topic.name}${rewrite ? `, ${by}` : ""}: ${headline}${/[.!?]$/u.test(headline) ? "" : "."}${count}${joined} Read with tools.opencode.board({ name: "${topic.name}" }).`;
+}
+
+function rewritten(note: Topic["note"], id: string, since: number, rows: Stored[]) {
+  if (!note || note.session === id || note.seq <= since) return;
+  return rows.some((row) => row.kind === "note" && row.session !== id && !row.data.minor && row.seq > since)
+    ? note
+    : undefined;
+}
+
+const invited = (row: Stored) => row.kind === "keep" || (row.kind === "join" && row.data.why === "mail");
+
+function cursor({ name, note, posts, members }: Topic, join: number): Version {
+  return { topic: name, join, note: note?.seq ?? 0, post: posts[0]?.seq ?? 0, member: Math.max(...members.values()) };
+}
+
+function updates({ id, marks, visible }: Audience, topic: Topic, events: Stored[]) {
+  const join = topic.members.get(id);
+  if (!join) return;
+  const previous = marks.get(topic.name);
+  const entering = previous?.join !== join;
+  const before = entering ? { note: join, post: join, member: join } : previous;
+  const fresh = entering && topic.note?.session !== id && invited(events.find((row) => row.seq === join)!);
+  const rewrite = rewritten(topic.note, id, before.note, events);
+  const posts = topic.posts.filter((row) => row.seq > before.post && row.session !== id);
+  if (!fresh && !rewrite && !posts.length) return;
+  const joined = [...topic.members].flatMap(([member, at]) =>
+    member !== id && at > before.member ? [title(visible.get(member)!)] : [],
+  );
+  const latest = rewrite ?? posts[0];
+  const from = title(latest ? visible.get(latest.session)! : topic.keeper);
+  return {
+    topic,
+    version: cursor(topic, join),
+    fresh,
+    rewrite: !!rewrite,
+    posts: posts.length,
+    joined,
+    from,
+    at: latest?.at ?? topic.at,
+  };
+}
+
+function add(
+  event: SessionStep,
+  space: Space,
+  marks: Map<string, Version>,
+  { host, groups, visible }: { host: Database; groups: Stored[][]; visible: Map<string, Person> },
+) {
+  const session = event.sessionID;
+  const changed: Item[] = [];
+  const send = (items: Item[], form: Notice["form"]) => {
+    const [first, ...more] = items.map(({ version }) => version);
+    const metadata: Notice = { source: "commons", session, space, form, ...first, ...(more.length && { more }) };
+    const description = form === "digest" ? `${items.length} topics changed` : `Topic: ${first.topic}`;
+    const text = form === "note" ? full(host, space, items[0].topic) : summary(items, Date.now());
+    event.messages.push({ description, text, metadata });
+    for (const { version } of items) marks.set(version.topic, version);
+  };
+  for (const group of groups) {
+    const topic = project(group, visible);
+    if (!topic || !live(topic, Date.now())) continue;
+    const item = updates({ id: session, marks, visible }, topic, group);
+    if (item?.fresh) send([item], "note");
+    else if (item) changed.push(item);
+  }
+  if (!event.first) return changed.length > 0;
+  if (changed.length)
+    send(
+      changed.toSorted((a, b) => b.at - a.at),
+      changed.length > 1 ? "digest" : "line",
+    );
+}
+
+export function news(file: string, directory: string, fail: Fail) {
+  const sessions = new Map<string, Cache>();
+  let location: Promise<Space> | undefined;
+  return async (event: SessionStep) => {
+    try {
+      const id = event.sessionID;
+      if (id.startsWith("ses_aut_") || event.messages.some((row) => row.metadata?.source === "commons")) return;
+      const cache = sessions.getOrInsert(id, {});
+      const pending = inspect(file, (db) => {
+        const through = db.query<{ seq: number }, []>("SELECT max(seq) AS seq FROM event").get()?.seq;
+        if (!through || (event.first ? cache.first : cache.checked) === through) return;
+        const topics = memberships(db, id);
+        if (topics.length) return { through, topics };
+        cache.first = cache.checked = through;
+      });
+      if (!pending) return;
+      if (!location) {
+        const signal = AbortSignal.timeout(1000);
+        location = classify(directory, signal).catch((error: unknown) => {
+          if (!signal.aborted) throw error;
+          location = undefined;
+          throw signal.reason;
+        });
+      }
+      const space = await location;
+      const groups = pending.topics.filter((row) => row.space === space).map((row) => row.rows);
+      const delayed =
+        groups.length &&
+        opened(file, (host) => {
+          host.exec("PRAGMA busy_timeout = 0; BEGIN");
+          const visible = people(host, groups.flat(), [id]);
+          const session = visible.get(id);
+          if (!session || session.closed || session.directory !== directory) return;
+          return add(event, space, (cache.marks ??= last(host, id, space)), { host, groups, visible });
+        });
+      cache.checked = pending.through;
+      if (!delayed) cache.first = pending.through;
+    } catch (error) {
+      warn("topic news", error, fail);
+    }
+  };
+}

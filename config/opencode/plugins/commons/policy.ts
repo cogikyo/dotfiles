@@ -5,13 +5,14 @@ import { confine, expand, located, tilde, within } from "../guard/paths.ts";
 import { attended, personal, plain } from "../guard/policy.ts";
 import { locate } from "../guard/push.ts";
 import { exec } from "../guard/release.ts";
-import { Prose } from "../question/rpc.ts";
+import { Line, Prose } from "../question/rpc.ts";
 
 const secret =
   /:\/\/[^/\s]+@|-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|\bBearer\s+\S+|(?:password|api[_-]?key|secret|token)["']?\s*[:=]\s*\S|\b(?:ghp_|github_pat_|sk-)[\w-]{24,}/iu;
 const clean = Schema.makeFilter((value: string) => !secret.test(value) || "Leave credentials out.");
 export const Name = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9._-]{0,47}$/u), clean);
 export const text = (max: number) => Prose(max).check(clean);
+export const line = (max: number) => Line(max).check(clean);
 export const Offset = Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)));
 
 export const strict = <S extends Schema.ConstraintDecoder<unknown>>(schema: S) =>
@@ -22,7 +23,33 @@ export function label(title: string | null) {
 }
 
 export const Space = Schema.Literals(["work", "personal"]);
-type Space = typeof Space.Type;
+export type Space = typeof Space.Type;
+
+function words(name: string) {
+  return name
+    .split(/[._-]+/u)
+    .map((word) =>
+      word
+        .replace(/ies$/u, "y")
+        .replace(/(ch|sh|ss|x|z)es$/u, "$1")
+        .replace(/(?<!s)s$/u, ""),
+    )
+    .toSorted()
+    .join("-");
+}
+
+function oneEdit(a: string, b: string) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  return a.slice(i + Number(a.length >= b.length)) === b.slice(i + Number(b.length >= a.length));
+}
+
+const compact = (s: string) => s.replaceAll(/[._-]/gu, "");
+
+export function similar(a: string, b: string) {
+  return oneEdit(compact(a), compact(b)) || oneEdit(words(a), words(b));
+}
 
 async function checkout(directory: string, signal: AbortSignal): Promise<{ dir: string; space: Space }> {
   const source = expand(directory);

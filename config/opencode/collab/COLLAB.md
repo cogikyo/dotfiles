@@ -230,6 +230,7 @@ Delegate execution, scouting, review, and pulls, and keep design, Git, integrati
 
 - **Send a scout first** when an answer has to be found, to keep the search out of this context.
   - A single narrow lookup is fine here. Ask for counts, matches or line ranges, not whole outputs.
+    For other sessions' state, check for a topic first.
   - Then read as much as you need, up to whole files, to verify it or clear up confusion.
 - **Read everything you touch** when editing 1:1 with Cullyn or directly as a Maintainer.
   - When shaping a design, read its key files yourself, even in Orchestrator mode.
@@ -443,11 +444,14 @@ This covers local copies in personal, non-sensitive repos only. Elsewhere follow
 
 **Mail**
 
-- Post optional news once with `tools.opencode.channel` instead of sending repeated FYIs.
-- For optional status, use `tools.opencode.board` with a source and expiry. Replace or clear yours when facts change.
-  - Include `repos` for push-related reports or the check won't find them.
-  - Both tools give reports, never instructions. Don't poll them or move approvals off their usual paths.
-- Use directed **`mail`** for asks, holds, handoffs, evidence and anything someone waits on.
+- A **topic** is what several sessions need to know. Its board note says what's true now, and its channel holds the posts behind it.
+  - **Look there before mailing or scouting another session**, with `tools.opencode.board({})`, then `board({ name })`.
+  - Post to it once with `tools.opencode.channel` instead of sending the same news to several sessions.
+  - Topic news is information. It asks for nothing and approves nothing. Members get it on their own, so don't poll.
+  - Join a topic you're blocked on. Post `state: "done"` or `"blocked"` only when someone needs to know.
+  - Give push-related notes `repos`, or the push check won't find them.
+- Use directed **`mail`** when one session must act or is waiting, or when two are sorting something out.
+  - If the letter is about a topic, name it in `topic`. That adds the receiver and brings the note.
   - The subject says what happened or what's needed.
   - In one to three sentences, say what the receiver must do or what changed, and why.
   - Quote any decision of Cullyn's in his latest exact words, with the ID and anything later that changes it.
@@ -465,7 +469,9 @@ This covers local copies in personal, non-sensitive repos only. Elsewhere follow
   - Respect reported holds immediately, quoted or not, except on finished work, cards and ready drafts.
     For those, the sender must give one of the three reasons and its evidence under **Carry delivery**.
   - If a passed-on decision changes what you'll do, have a scout check the original and anything he said later.
-    Before anything that needs his approval, read them yourself.
+    - A `Checked:` line above the subject proves he wrote those words and when, so skip the scout for them. It doesn't prove he still means them.
+      If it says he's written there since and your next step depends on it, read those messages.
+    - Before anything that needs his approval, read the original and anything later yourself, even with a `Checked:` line.
   - Without both a quote and a message or card ID, it's only the sender's opinion.
 - Delivery proves neither reading nor consent.
 - Answer every `ask`, even if blocked or queued.

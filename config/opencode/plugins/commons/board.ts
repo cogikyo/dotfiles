@@ -1,59 +1,101 @@
 import { Schema } from "effect";
+import { RootID } from "../focus/rpc.ts";
 import { opened } from "../mail/store.ts";
-import { screen } from "../sessions/inventory.ts";
-import { label, Name, Offset, overlaps, Push, Repo, resolve, Scope, strict, text } from "./policy.ts";
-import { type Access, byline, day, load, page, result, save, stamp } from "./store.ts";
+import { maintainer, standsBy } from "../sessions/roles.ts";
+import { append, checked, Distinct, fields, Headline, type Note, Quotes, Tagline } from "./events.ts";
+import { classify, Name, Offset, overlaps, Push, Repo, resolve, Scope, similar, strict } from "./policy.ts";
+import { type Access, age, byline, current, day, history, page, result, type View, write } from "./store.ts";
+import { Entry, Heard, heard } from "./timeline.ts";
+import { blocked, live, member, parks, people, type Topic } from "./topics.ts";
 
-const cap = 256;
-const fields = { name: Name, text: text(1000), source: text(300), sooner: Schema.optionalKey(text(200)) };
 const Draft = Schema.Struct({
   ...fields,
+  name: Name,
+  tagline: Schema.optionalKey(Tagline),
+  distinct: Schema.optionalKey(Distinct),
+  headline: Schema.optionalKey(Headline),
   until: Schema.Union([Schema.Int, Schema.String.check(Schema.isMaxLength(64))]),
   repos: Schema.optionalKey(Schema.Array(Repo).check(Schema.isBetweenLength(1, 6))),
+  minor: Schema.optionalKey(Schema.Boolean),
 });
-const Entry = Schema.Struct({ ...stamp, ...fields, until: Schema.Int, repos: Schema.Array(Scope) });
-type Entry = typeof Entry.Type;
-const decode = Schema.decodeUnknownSync(Schema.Array(Entry).check(Schema.isMaxLength(cap)));
+type Draft = typeof Draft.Type;
 
 export const Input = strict(
   Schema.Struct({
     name: Schema.optionalKey(Name),
     push: Schema.optionalKey(Push),
+    history: Schema.optionalKey(Name),
     offset: Offset,
     post: Schema.optionalKey(Draft),
+    keep: Schema.optionalKey(Schema.Struct({ name: Name, to: RootID })),
     clear: Schema.optionalKey(Name),
   }).check(
     Schema.makeFilter(
-      (value) => !(value.post || value.clear) || Object.keys(value).length === 1 || "Pass post or clear alone.",
+      (value) =>
+        !(value.post || value.clear || value.keep) ||
+        Object.keys(value).length === 1 ||
+        "Pass post, keep or clear alone.",
     ),
-    Schema.makeFilter(({ name, push }) => !name || !push || "Read by name or by push."),
+    Schema.makeFilter(
+      (value) => [value.name, value.push, value.history].filter(Boolean).length < 2 || "Read by name, push or history.",
+    ),
   ),
 );
 
 const none = "none posted, which doesn’t mean clear";
-export const Output = Schema.Struct({
-  ...result,
-  status: Schema.Literals([
-    "posted",
-    "posted with overlap",
-    "cleared",
-    "not found",
-    "current advisories",
-    none,
-    "couldn't check",
-  ]),
-  rows: Schema.Array(
-    Schema.Struct({
-      ...byline,
-      ...fields,
-      until: Schema.String,
-      repos: Schema.Array(Repo),
-      state: Schema.Literals(["current", "expired"]),
-    }),
+const state = Schema.Literals(["current", "expired"]);
+const advisory = Schema.Struct({
+  ...byline,
+  ...fields,
+  name: Name,
+  until: Schema.String,
+  repos: Schema.Array(Repo),
+  state,
+});
+const memberFields = { id: RootID, title: Schema.NullOr(Schema.String) };
+const summary = Schema.Struct({
+  name: Name,
+  tagline: Schema.optionalKey(Tagline),
+  keeper: Schema.Struct({ ...memberFields, closed: Schema.Boolean }),
+  headline: Schema.optionalKey(Headline),
+  age: Schema.String,
+  until: Schema.optionalKey(Schema.String),
+  state,
+  members: Schema.Int,
+  blocked: Schema.Int,
+  newPosts: Schema.Int,
+  note: Schema.optionalKey(Schema.Struct({ ...advisory.fields, seq: Schema.Int, quotes: Quotes })),
+  followers: Schema.optionalKey(Schema.Array(Schema.Struct({ ...memberFields, heard: Schema.optionalKey(Heard) }))),
+  waiting: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        ...memberFields,
+        on: Schema.optionalKey(RootID),
+        condition: Schema.optionalKey(Schema.String),
+      }),
+    ),
   ),
 });
+export const Output = Schema.Union([
+  Schema.Struct({
+    ...result,
+    status: Schema.Literals([
+      "posted",
+      "posted with overlap",
+      "cleared",
+      "kept",
+      "not found",
+      "current advisories",
+      none,
+      "couldn't check",
+    ]),
+    rows: Schema.Array(advisory),
+  }),
+  Schema.Struct({ ...result, status: Schema.Literals(["topics", "topic"]), rows: Schema.Array(summary) }),
+  Schema.Struct({ ...result, status: Schema.Literal("history"), rows: Schema.Array(Entry) }),
+]);
 
-function expiry(until: (typeof Draft.Type)["until"], now: number) {
+function expiry(until: Draft["until"], now: number) {
   const issue = "Give until as an ISO time with zone or Unix ms, in the future and at most seven days away.";
   let end;
   try {
@@ -65,73 +107,170 @@ function expiry(until: (typeof Draft.Type)["until"], now: number) {
   return end;
 }
 
-function intersects(a: Entry, b: Entry) {
-  if (!a.repos.length && !b.repos.length) return a.name === b.name;
-  return a.repos.some((one) => b.repos.some((two) => overlaps(one, two)));
-}
-
-function view({ file, author }: Access, stored: readonly Entry[]) {
-  const ids = new Set(stored.map((row) => row.author));
-  ids.add(author);
-  const { roots } = opened(file, (db) => screen(db, ids));
-  if (!roots.has(author)) throw new Error("Board unavailable to this session.");
-  const now = Date.now();
-  const rows = stored.filter((row) => roots.has(row.author) && row.until > now - day);
-  const show = ({ at, until, repos, ...row }: Entry): (typeof Output.Type)["rows"][number] => ({
-    ...row,
-    title: label(roots.get(row.author)!.title),
+function report({ visible, now }: View, { topic: name, session: author, at, data }: Note): typeof advisory.Type {
+  const { text, source, sooner, until, repos } = data;
+  return {
+    name,
+    author,
+    title: visible.get(author)!.title,
+    text,
+    source,
+    ...(sooner && { sooner }),
     at: new Date(at).toISOString(),
     until: new Date(until).toISOString(),
     state: until > now ? "current" : "expired",
     repos: repos.map(({ key, ...repo }) => repo),
-  });
-  return { rows, now, show };
+  };
 }
 
-async function reports(here: Access, input: typeof Input.Type): Promise<typeof Output.Type> {
-  const { author, space, signal } = here;
-  const { name, post, clear, offset } = input;
-  const push = input.push && (await resolve(input.push, space, signal));
-  const repos = await Promise.all((post?.repos ?? []).map((repo) => resolve(repo, space, signal)));
-  const current = view(here, await load(here, decode));
-  if (post || clear) {
-    const kept = current.rows.filter((row) => row.author !== author || row.name !== (post?.name ?? clear));
-    if (!post) {
-      if (kept.length === current.rows.length) return page(space, "not found", []);
-      await save(here, kept);
-      return page(space, "cleared", []);
-    }
-    if (kept.length === cap) {
-      const oldest = kept.reduce((a, b) => (a.until < b.until ? a : b));
-      if (oldest.until > current.now)
-        throw new Error(`Board full (${cap} entries). Clear or replace one of your entries.`);
-      kept.splice(kept.indexOf(oldest), 1);
-    }
-    const added = { ...post, author, at: current.now, until: expiry(post.until, current.now), repos };
-    kept.unshift(added);
-    await save(here, kept);
-    const { rows, now, show } = view(here, kept);
-    const others = rows.filter((row) => row.author !== author && row.until > now && intersects(added, row));
-    const { next, ...receipt } = page(
-      space,
-      others.length ? "posted with overlap" : "posted",
-      [added, ...others].map(show),
+function matches(view: View, scopes: readonly (typeof Scope.Type)[], except?: string) {
+  return [...view.topics.values()]
+    .flatMap(({ note }) =>
+      note &&
+      note.session !== except &&
+      note.data.until > view.now &&
+      note.data.repos.some((a) => scopes.some((b) => overlaps(a, b)))
+        ? [note]
+        : [],
+    )
+    .toSorted((a, b) => b.seq - a.seq)
+    .map((row) => report(view, row));
+}
+
+function opening(view: View, name: string, distinct?: string) {
+  if (!standsBy(view.actor.role)) throw new Error("Only an active Owner, PM or Maintainer can open a topic.");
+  if (view.events.some((event) => event.topic === name)) throw new Error("Topic unavailable.");
+  const near = [...view.topics.values()].find((other) => live(other, view.now) && similar(other.name, name));
+  if (near && !distinct)
+    throw new Error(
+      `Similar topic: ${near.name} — ${near.tagline ?? "no tagline yet"}. Use it or add distinct explaining the difference.`,
     );
+}
+
+function post(here: Access, draft: Draft, repos: readonly (typeof Scope.Type)[]) {
+  const { space, author: session } = here;
+  const { name, tagline, distinct, headline, until, repos: inputs, ...body } = draft;
+  return write(here, (view, db) => {
+    const { topics, now: at } = view;
+    const topic = topics.get(name);
+    if (topic && topic.keeper.id !== session)
+      throw new Error("Only the keeper can rewrite the note. Use channel.post for discussion.");
+    if (!topic) opening(view, name, distinct);
+    if (!headline)
+      throw new Error("Add headline to post. Also add tagline for a new topic or one missing its tagline.");
+    const stamp = { space, topic: name, session, at };
+    const data = { ...body, headline, until: expiry(until, at), repos };
+    if (!topic?.tagline) {
+      if (!tagline) throw new Error("Add tagline to post to say what this topic covers.");
+      if (view.reusable.has(name)) append(db, { ...stamp, kind: "close", data: { why: "expired" } });
+      append(db, { ...stamp, kind: "open", data: { tagline, ...(distinct && { distinct }) } });
+    } else if (tagline && tagline !== topic.tagline)
+      throw new Error("This topic already has a tagline. Omit tagline when rewriting the note.");
+    const added = { ...stamp, kind: "note" as const, data };
+    const seq = append(db, added);
+    const others = matches(view, repos, session).filter((row) => row.name !== name);
+    const { next, ...receipt } = page(space, others.length ? "posted with overlap" : "posted", [
+      report(view, { ...added, seq }),
+      ...others,
+    ]);
     return receipt;
-  }
-  const matches = current.rows.filter(
-    (row) => (!name || row.name === name) && (!push || row.repos.some((repo) => overlaps(push, repo))),
+  });
+}
+
+async function transfer(here: Access, name: string, to?: string) {
+  const { file, space, signal, author: session } = here;
+  const target = to && opened(file, (host) => people(host, [], [to]).get(to));
+  const issue = "Give the session ID of an active Owner, PM or Maintainer in this space.";
+  if (to && (!target || !standsBy(target.role) || (await classify(target.directory, signal)) !== space))
+    throw new Error(issue);
+  return write(
+    here,
+    ({ topics, visible, actor, now: at }, db) => {
+      const topic = topics.get(name);
+      if (!topic) return page(space, "not found", []);
+      const { keeper } = topic;
+      const taking =
+        (keeper.closed || !live(topic, at)) && to === session && standsBy(actor.role) && !maintainer(actor.role);
+      if (keeper.id !== session && !taking)
+        throw new Error(
+          "Only the keeper can hand over or clear. If it closed or the note expired, an Owner or PM can use keep with its own ID.",
+        );
+      const stamp = { space, topic: name, session, at };
+      if (to && target) {
+        const next = visible.get(to);
+        if (!next || !standsBy(next.role) || next.directory !== target.directory) throw new Error(issue);
+        if (keeper.id !== to) append(db, { ...stamp, kind: "keep", data: { to } });
+        return page(space, "kept", []);
+      }
+      append(db, { ...stamp, kind: "close", data: {} });
+      return page(space, "cleared", []);
+    },
+    to ? [to] : [],
   );
-  const live = matches.filter((row) => row.until > current.now);
-  const expired = matches.filter((row) => row.until <= current.now);
-  return page(space, live.length ? "current advisories" : none, [...live, ...expired].map(current.show), offset);
+}
+
+function details(here: Access, view: View, topic: Topic) {
+  const { note } = topic;
+  return opened(here.file, (host) => {
+    host.run("BEGIN");
+    const latest = heard(host, here.space, topic);
+    const followers = [];
+    for (const id of topic.members.keys()) {
+      const last = latest.get(id);
+      followers.push({ ...member(view.visible.get(id)!), ...(last && { heard: last }) });
+    }
+    return {
+      followers,
+      ...(note && { note: { ...report(view, note), seq: note.seq, ...checked(host, here.space, note) } }),
+    };
+  });
+}
+
+async function list(here: Access, name?: string, offset?: number) {
+  const view = current(here);
+  const { now } = view;
+  const blocks = await parks(here, view.visible);
+  const topics = [...view.topics.values()]
+    .filter((topic) => !name || name === topic.name)
+    .toSorted((a, b) => Number(live(b, now)) - Number(live(a, now)) || b.at - a.at);
+  const rows: (typeof summary.Type)[] = [];
+  for (const topic of topics) {
+    const { note, tagline, keeper, members, posts } = topic;
+    const waiting = blocked(view.visible, topic, blocks);
+    rows.push({
+      name: topic.name,
+      ...(tagline && { tagline }),
+      keeper: { ...member(keeper), closed: keeper.closed },
+      ...(note?.data.headline && { headline: note.data.headline }),
+      age: age(now - topic.at),
+      state: live(topic, now) ? "current" : "expired",
+      ...(note && { until: new Date(note.data.until).toISOString() }),
+      members: members.size,
+      blocked: waiting.length,
+      newPosts: posts.filter((row) => row.seq > (note?.seq ?? 0)).length,
+      ...(name && { ...details(here, view, topic), waiting }),
+    });
+  }
+  return page(here.space, name ? "topic" : "topics", rows, offset);
 }
 
 export async function run(here: Access, input: typeof Input.Type): Promise<typeof Output.Type> {
-  if (!input.push) return reports(here, input);
-  try {
-    return await reports(here, input);
-  } catch {
-    return page(here.space, "couldn't check", []);
+  const { space, signal } = here;
+  if (input.push) {
+    try {
+      const scope = await resolve(input.push, space, signal);
+      const rows = matches(current(here), [scope]);
+      return page(space, rows.length ? "current advisories" : none, rows, input.offset);
+    } catch {
+      return page(space, "couldn't check", []);
+    }
   }
+  if (input.history) return history(here.file, space, input.history, input.offset);
+  if (input.clear) return transfer(here, input.clear);
+  if (input.keep) return transfer(here, input.keep.name, input.keep.to);
+  if (input.post) {
+    const repos = await Promise.all((input.post.repos ?? []).map((repo) => resolve(repo, space, signal)));
+    return post(here, input.post, repos);
+  }
+  return list(here, input.name, input.offset);
 }

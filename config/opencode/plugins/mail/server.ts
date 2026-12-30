@@ -2,11 +2,15 @@ import { realpathSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 import { Plugin } from "@opencode/plugin";
 import { Effect, Fiber, Schema } from "effect";
+import { warn } from "../commons/events.ts";
+import { reminders } from "../commons/keeper.ts";
+import { join } from "../commons/members.ts";
+import { news } from "../commons/news.ts";
 import { card } from "./admission.ts";
 import { field } from "./field.ts";
 import { connect, decisions, type Guards } from "./host.ts";
 import { Input, Notice } from "./letter.ts";
-import { Receipts, type Request } from "./receipts.ts";
+import { Receipts, type Request, topicAddress } from "./receipts.ts";
 import { api } from "./rpc.ts";
 import { parked, preview, status } from "./status.ts";
 import { current, located, mailbox } from "./store.ts";
@@ -95,7 +99,11 @@ export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards) 
       status: async ({ rootIDs }) => status(box, rootIDs),
     });
     await rpc;
-    await ctx.session.hook("experimental.step", runtime.step);
+    const topics = news(file, ctx.location.directory, fail);
+    await ctx.session.hook("experimental.step", async (event) => {
+      await runtime.step(event);
+      await topics(event);
+    });
     await Promise.all(
       (["context", "compaction", "generate"] as const).map((name) =>
         ctx.session.hook(name, async (event) => {
@@ -117,9 +125,17 @@ export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards) 
         options: { codemode: false },
         execute: async (input, context) => {
           if ("automation" in context && context.automation) throw new Error("mail: use mail_notice in an automation");
+          const here = input.topic ? await topicAddress(file, context.sessionID, input, context.signal) : undefined;
           return attached(file, context, async (owner) => {
-            const sent = owner.post(context, input);
+            const sent = owner.post(context, input, here);
             const { mail } = sent;
+            if (here && input.topic && sent.fresh) {
+              try {
+                join(file, here.space, input.topic, mail);
+              } catch (error) {
+                warn("topic membership", error, fail);
+              }
+            }
             owner.received?.(mail.to);
             return {
               content: `Received ${mail.level} ${mail.kind} mail ${mail.id} for "${mail.recipient}" (${mail.to}); ${await delivery(file, sent, fail, owner.feedback)}`,
@@ -151,7 +167,13 @@ export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards) 
         },
       });
     });
-    return runtime.close;
+    const controller = new AbortController();
+    const sweep = reminders(box, controller.signal, fail);
+    return async () => {
+      controller.abort();
+      await sweep;
+      await runtime.close();
+    };
   } catch (error) {
     await runtime.close();
     throw error;

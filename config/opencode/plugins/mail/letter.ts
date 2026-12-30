@@ -1,5 +1,6 @@
 import { Schema, SchemaTransformation } from "effect";
 import { isDeepStrictEqual } from "node:util";
+import { Name } from "../commons/policy.ts";
 import { parked } from "../sessions/park.ts";
 import { confirms, flat, kinds, type Ledger, type Letter, levels, type Mail, open, routine } from "./mail.ts";
 
@@ -10,7 +11,7 @@ export const trimmed = (description: string, ...checks: Parameters<typeof Schema
 
 const content = {
   // Writers aiming for 80 miss by a few characters, and refusing the letter makes them send the whole body again.
-  subject: trimmed("One line of at most 80 characters.", Schema.isMaxLength(100), Schema.isPattern(/^[^\r\n]*$/u)),
+  subject: trimmed("One line of at most 80 characters.", Schema.isMaxLength(100), Schema.isPattern(/^.*$/u)),
   body: trimmed(
     "Plain text of at most 4000 characters. Put large artifacts in files and reference them by absolute path.",
     Schema.isMaxLength(4000),
@@ -32,6 +33,12 @@ export const Input = Schema.Struct({
     description: "info: shares something and expects no reply. ask: needs a reply from the target.",
   }),
   ...content,
+  topic: Schema.optionalKey(
+    Name.annotate({
+      description:
+        "Name of the open board topic this letter is about. Both sessions must be in the same work or personal space. Sending adds both as members. New members get its note.",
+    }),
+  ),
   replyTo: Schema.optional(
     trimmed(
       "ID of the incoming mail from the target that this answers. Omit it when following up on mail you sent.",

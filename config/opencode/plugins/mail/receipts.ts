@@ -2,12 +2,15 @@ import { Database, SQLiteError } from "bun:sqlite";
 import { closeSync, openSync, realpathSync, statSync } from "node:fs";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Schema } from "effect";
+import { requireTopic } from "../commons/members.ts";
+import { classify as spaceOf, type Space } from "../commons/policy.ts";
 import { screen } from "../sessions/inventory.ts";
 import { parked, proofName, waitName } from "../sessions/park.ts";
 import { matches, projectResult } from "../sessions/snooze/proof.ts";
 import { retag, tag } from "../sessions/tags.ts";
 import { classify, Input, matchesInput, Notice, type Route, type Routing } from "./letter.ts";
 import { flat, type Ledger, type Letter, leveled, type Mail, plain, read, source, Status } from "./mail.ts";
+import { checkedQuotes } from "./quotes.ts";
 import { bounded, exists, history, historyLimit, opened } from "./store.ts";
 import { caps, type Load, type Refusal } from "./rpc.ts";
 import { bodyHash, late, observe, reconcile, restore } from "./transcript.ts";
@@ -49,6 +52,7 @@ const schema = `
   CREATE INDEX IF NOT EXISTS late ON receipt(host, recipient) WHERE late>0;
   CREATE INDEX IF NOT EXISTS unread ON receipt(host, recipient) WHERE status NOT IN ('delivered','abandoned');
   CREATE INDEX IF NOT EXISTS replies ON receipt(host, sender, recipient, json_extract(mail,'$.replyTo'));
+  CREATE INDEX IF NOT EXISTS by_topic ON receipt(host,mail ->> '$.topicSpace',mail ->> '$.topic') WHERE mail ->> '$.topic' IS NOT NULL;
   CREATE UNIQUE INDEX IF NOT EXISTS wake ON receipt(host, recipient) WHERE status IN ('waking','queued');
   DROP TABLE IF EXISTS triage;
   CREATE TABLE IF NOT EXISTS verdict (host TEXT NOT NULL, id TEXT NOT NULL, park INTEGER NOT NULL,
@@ -96,6 +100,7 @@ export type Recovery = { inspect: boolean; sweep: boolean };
 const unpack = (row: Row): Receipt => ({ ...row, mail: leveled<Mail>(JSON.parse(row.mail)) });
 export const origin = (call: Call) => JSON.stringify([call.sessionID, call.messageID, call.id]);
 export const requestOrigin = (sender: string, generation: string | number) => JSON.stringify([sender, generation]);
+const reminderOrigin = (note: number) => JSON.stringify(["commons", note]);
 export const requested = (row: Receipt) => row.route === "request" || row.route === "snooze";
 export const completion = (row: Receipt) => row.route === "completion" || row.route === "result";
 export const exact = (row: Receipt) => requested(row) || completion(row);
@@ -188,6 +193,21 @@ function destination(
   const { why, next } = unopened(db, address, hidden);
   throw new Error(`mail: recipient ${address} ${why}; ${next}`);
 }
+
+export async function topicAddress(file: string, from: string, input: typeof Input.Type, signal: AbortSignal) {
+  const { directory, to, receiver } = opened(file, (db) => {
+    db.run("BEGIN");
+    const visible = screen(db, [from, input.to]);
+    if (!visible.roots.has(from)) throw new Error("mail: unavailable topic sender");
+    const id = destination(db, input, from, visible);
+    return { directory: root(db, from).directory, to: id, receiver: root(db, id).directory };
+  });
+  const space = await spaceOf(directory, signal);
+  if (receiver !== directory && (await spaceOf(receiver, signal)) !== space)
+    throw new Error("mail: a topic needs both sessions in the same space. Omit topic to send without it.");
+  return { directory, to, receiver, space };
+}
+type Address = Awaited<ReturnType<typeof topicAddress>>;
 
 function retry(row: Receipt, input: typeof Input.Type, request?: Request) {
   if (row.status === "abandoned") throw new Error("mail: abandoned Park request");
@@ -301,9 +321,9 @@ export class Receipts {
     return this.post(call, input).mail;
   }
 
-  post(call: Call, input: typeof Input.Type) {
+  post(call: Call, input: typeof Input.Type, here?: Address) {
     if (!call.messageID || !call.id) throw new Error("mail: missing sender call");
-    return this.save(call.sessionID, origin(call), decode(input));
+    return this.save(call.sessionID, origin(call), decode(input), here);
   }
 
   notice({ sessionID, messageID, automation }: Run, input: typeof Notice.Type) {
@@ -344,6 +364,42 @@ export class Receipts {
       };
       this.insert({ key, address: sessionID, directory: target.directory }, mail, { route: "notice" });
       return { receipt: mail.id, duplicate: false };
+    });
+  }
+
+  reminded(note: number) {
+    return !!this.db.query("SELECT 1 FROM receipt WHERE host=? AND origin=?").get(this.host, reminderOrigin(note));
+  }
+
+  recheck(
+    note: number,
+    sessionID: string,
+    here: { directory: string; space: Space },
+    input: { topic: string; body: string },
+  ) {
+    return this.atomic((db) => {
+      if (this.reminded(note) || !screen(db, [sessionID]).roots.has(sessionID)) return;
+      const target = root(db, sessionID);
+      if (target.directory !== here.directory || !located(target)) return;
+      const key = reminderOrigin(note);
+      this.capacity(db, sessionID, "info");
+      const mail: Mail = {
+        source,
+        kind: "info",
+        level: "important",
+        id: SessionMessage.ID.create(),
+        sent: Date.now(),
+        from: sessionID,
+        to: sessionID,
+        sender: "Board reminder",
+        recipient: target.name,
+        subject: `Review ${input.topic} before it expires`,
+        topic: input.topic,
+        topicSpace: here.space,
+        body: input.body,
+      };
+      this.insert({ key, address: sessionID, directory: target.directory }, mail, { route: "info" });
+      return mail.id;
     });
   }
 
@@ -405,7 +461,8 @@ export class Receipts {
     if (count + old.count >= capacity - (reserved ? 0 : control)) throw new Error("mail: inbox full; not received");
   }
 
-  private save(from: string, key: string, input: typeof Input.Type, request?: Request) {
+  private save(from: string, key: string, input: typeof Input.Type, context?: Request | Address) {
+    const request = context && "condition" in context ? context : undefined;
     const result = this.atomic((db) => {
       const existing = this.db
         .query<Row, [string, string]>("SELECT * FROM receipt WHERE host=? AND origin=?")
@@ -424,8 +481,15 @@ export class Receipts {
       const caller = root(db, from);
       const target = root(db, to);
       if (!located(target)) throw new Error("mail: target location unavailable");
+      const here = context && "space" in context ? context : undefined;
+      if (input.topic) {
+        if (!here || here.directory !== caller.directory || here.to !== to || here.receiver !== target.directory)
+          throw new Error("mail: check the topic from both sessions' current directories");
+        requireTopic(this.host, db, here.space, input.topic);
+      }
       const draft: Omit<Mail, "level"> = {
         ...input,
+        ...(input.topic && here && { topicSpace: here.space }),
         source,
         id: SessionMessage.ID.create(),
         from,
@@ -450,7 +514,12 @@ export class Receipts {
           .get(this.host, from, to, input.replyTo!)
       )
         throw new Error("mail: this project request already has a result");
-      const mail: Mail = { ...draft, level: input.level ?? (route.route === "info" ? "standard" : "important") };
+      const quotes = checkedQuotes(db, input.body, { from, to });
+      const mail: Mail = {
+        ...draft,
+        level: input.level ?? (route.route === "info" ? "standard" : "important"),
+        ...(quotes.length && { quotes }),
+      };
       if (route.route === "completion" && !this.issued(mail.replyTo!, route.at, route.condition))
         throw new Error("mail: request does not match this Park generation");
       this.capacity(db, to, route.route);

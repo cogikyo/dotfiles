@@ -20,6 +20,11 @@ Titles and progress mail go stale.
 Before you order work around a claim, check the branch, or send a scout into the transcript.
 For routine monitoring, use a script before a model.
 
+Open a **topic** when several sessions need the same facts, and use mail between two.
+The Owner decides what its note says and you run its channel. Without an Owner, do both.
+If you keep it, rewrite the note when facts change (`minor: true` for a typo), and hand it over or close it before you close.
+When a reminder comes, look for what the note missed, then renew or close it.
+
 ## Order and conflicts
 
 Settle file and branch conflicts. Send scope and product questions to the Owner.

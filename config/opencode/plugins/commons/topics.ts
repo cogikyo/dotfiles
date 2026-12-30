@@ -1,0 +1,159 @@
+import type { Database } from "bun:sqlite";
+import { opened } from "../mail/store.ts";
+import { screen } from "../sessions/inventory.ts";
+import { parked, type Wake } from "../sessions/park.ts";
+import { type Assignment, recover } from "../sessions/roles.ts";
+import type { Note, Post, Stored } from "./events.ts";
+import { classify, label, type Space } from "./policy.ts";
+
+export type Person = {
+  id: string;
+  title: string | null;
+  closed: boolean;
+  directory: string;
+  role?: Assignment;
+  block?: Extract<Wake, { kind: "blocked" }>;
+};
+
+export function people(db: Database, events: readonly Stored[], extra: string[] = []) {
+  const ids = new Set(extra);
+  for (const event of events) {
+    ids.add(event.session);
+    if (event.kind === "keep") ids.add(event.data.to);
+  }
+  const { hidden, roots } = screen(db, ids);
+  type Row = { id: string; title: string | null; directory: string; metadata: string | null };
+  const rows = db
+    .query<Row, [string]>(`SELECT id,title,directory,
+    json_object('sessionRole',metadata -> '$.sessionRole','park',metadata -> '$.park') AS metadata
+    FROM session_v2 WHERE parent_id IS NULL AND json_type(metadata,'$.automation') IS NULL
+      AND id IN (SELECT value FROM json_each(?))`)
+    .all(JSON.stringify([...ids].filter((id) => !hidden.has(id))));
+  const visible = new Map<string, Person>();
+  for (const { id, title, directory, metadata: raw } of rows) {
+    const closed = !roots.has(id);
+    const metadata = raw && !closed ? JSON.parse(raw) : undefined;
+    const wake = parked(metadata)?.wake;
+    visible.set(id, {
+      id,
+      title: label(title),
+      directory,
+      closed,
+      role: recover({ id, metadata }),
+      ...(wake?.kind === "blocked" && { block: wake }),
+    });
+  }
+  return visible;
+}
+
+export type Topic = {
+  name: string;
+  at: number;
+  tagline?: string;
+  keeper: Person;
+  note?: Note;
+  major?: number;
+  posts: Post[];
+  members: Map<string, number>;
+};
+
+function activity(rows: Stored[], visible: Map<string, Person>) {
+  const members = new Map<string, number>();
+  const posts = new Map<number, Post>();
+  let major: number | undefined;
+  for (const row of rows) {
+    if (row.kind === "remove") {
+      posts.delete(row.data.seq);
+      continue;
+    }
+    const id = row.kind === "keep" ? row.data.to : row.session;
+    const person = visible.get(id);
+    if (!person) continue;
+    if (row.kind === "note" && (!row.data.minor || major === undefined)) major = row.seq;
+    if (row.kind === "post") posts.set(row.seq, row);
+    if (row.kind === "leave") members.delete(id);
+    else if (!person.closed) members.getOrInsert(id, row.seq);
+  }
+  return { major, members, posts: [...posts.values()].toReversed() };
+}
+
+export function project(rows: Stored[], visible: Map<string, Person>): Topic | undefined {
+  if (!rows.length) return;
+  const open = rows.findLast((row) => row.kind === "open");
+  const note = rows.findLast((row) => row.kind === "note");
+  const keep = rows.findLast((row) => row.kind === "keep");
+  const keeper = visible.get(keep?.data.to ?? (open ?? note ?? rows[0]).session);
+  if (!keeper || (note && !visible.has(note.session))) return;
+  const participation = activity(rows, visible);
+  return {
+    name: rows[0].topic,
+    at: note?.at ?? participation.posts[0]?.at ?? rows[0].at,
+    tagline: open && visible.has(open.session) ? open.data.tagline : undefined,
+    keeper,
+    note,
+    ...participation,
+  };
+}
+
+export function projectAll(events: Stored[], visible: Map<string, Person>) {
+  const topics = new Map<string, Topic>();
+  for (const [name, rows] of Map.groupBy(events, (row) => row.topic)) {
+    const topic = project(rows, visible);
+    if (topic) topics.set(name, topic);
+  }
+  return topics;
+}
+
+export function live(topic: Topic, now: number) {
+  return !topic.note || topic.note.data.until > now;
+}
+
+export const member = ({ id, title }: Person) => ({ id, title });
+
+export async function parks(
+  { file, signal, space }: { file: string; signal: AbortSignal; space: Space },
+  visible: Map<string, Person>,
+) {
+  const waiting = [...visible.values()].flatMap((person) => (person.block ? [{ person, wake: person.block }] : []));
+  const blocks = new Map<string, { on: string; condition?: string }>();
+  if (!waiting.length) return blocks;
+  const peers = opened(file, (db) =>
+    people(
+      db,
+      [],
+      waiting.map(({ wake }) => wake.on),
+    ),
+  );
+  const places = new Map<string, Promise<boolean>>();
+  const same = ({ directory }: Person) =>
+    places.getOrInsertComputed(directory, () =>
+      classify(directory, signal).then(
+        (area) => area === space,
+        () => false,
+      ),
+    );
+  await Promise.all(
+    waiting.map(async ({ person, wake }) => {
+      const peer = peers.get(wake.on);
+      if (!peer || !(await same(person)) || !(await same(peer))) return;
+      const condition = label(wake.condition ?? null);
+      blocks.set(person.id, { on: peer.id, ...(condition && { condition }) });
+    }),
+  );
+  return blocks;
+}
+
+export function blocked(visible: Map<string, Person>, topic: Topic, blocks: Awaited<ReturnType<typeof parks>>) {
+  const waiting: { id: string; title: string | null; on?: string; condition?: string }[] = [];
+  for (const [id, since] of topic.members) {
+    const person = member(visible.get(id)!);
+    const park = blocks.get(id);
+    if (park && (park.on === topic.keeper.id || topic.members.has(park.on))) {
+      waiting.push({ ...person, ...park });
+      continue;
+    }
+    const last = topic.posts.find((row) => row.session === id && row.seq >= since && row.data.state);
+    if (last?.data.state === "blocked") waiting.push({ ...person, condition: last.data.text });
+  }
+  return waiting;
+}

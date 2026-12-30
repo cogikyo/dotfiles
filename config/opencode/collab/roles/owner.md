@@ -50,6 +50,11 @@ Add another only when a separate set of sessions needs its own ordering or keeps
 You coordinate your PMs yourself, so never put one over another.
 Without a PM, you set the order, settle conflicts and make sure the work lands.
 
+Open a **topic** when several sessions need the same facts, and use mail between two.
+You decide what its note says and the PM runs its channel. Without a PM, do both.
+If you keep it, rewrite the note when facts change (`minor: true` for a typo), and hand it over or close it before you close.
+When a reminder comes, look for what the note missed, then renew or close it.
+
 Give each Maintainer a boundary: the goal it keeps going, and what it can settle without you.
 Assign and clear roles with `session_role`.
 
