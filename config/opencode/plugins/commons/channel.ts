@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { opened } from "../mail/store.ts";
-import { append, checked, draft, ID, type Post, Quotes } from "./events.ts";
-import { Name, Offset, strict, text } from "./policy.ts";
+import { append, checked, draft, ID, look, type Post, Quotes } from "./events.ts";
+import { display, Name, Offset, shown, strict, text } from "./policy.ts";
 import { type Access, byline, current, page, pageSize, result, type View, write } from "./store.ts";
 import { live } from "./topics.ts";
 
@@ -31,6 +31,7 @@ export const Output = Schema.Struct({
   rows: Schema.Array(
     Schema.Struct({
       ...byline,
+      ...shown,
       topic: Name,
       id: Schema.optionalKey(PostID),
       text: Schema.optionalKey(Schema.String),
@@ -40,10 +41,11 @@ export const Output = Schema.Struct({
   ),
 });
 
-function show({ visible }: View, { session: author, topic, at, data, seq }: Post, latest = false) {
+function show({ visible, topics }: View, { session: author, topic, at, data, seq }: Post, latest = false) {
   return {
     author,
     topic,
+    ...display(topic, topics.get(topic)!.kind),
     at: new Date(at).toISOString(),
     title: visible.get(author)!.title,
     ...(!latest && { ...data, id: data.id ?? seq }),
@@ -72,7 +74,7 @@ function change(here: Access, { post, remove, join, leave }: typeof Input.Type) 
     }
     if (!found || !live(found, at))
       throw new Error(
-        "No open topic. Ask its keeper to renew it or open one with board.post: name, tagline, headline, text, source and until.",
+        "No open topic. Ask its keeper to renew it or open one with board.post: name, kind, tagline, headline, text, source and until.",
       );
     if (!found.members.has(session)) append(db, { ...stamp, kind: "join", data: { why: post ? "post" : "self" } });
     if (!post) return page(space, "joined", []);
@@ -103,9 +105,11 @@ export async function run(here: Access, input: typeof Input.Type): Promise<typeo
       offset,
     );
   const matches = rows.map((row) => show(view, row));
-  return opened(here.file, (host) => {
+  const found = opened(here.file, (host) => {
     for (let i = offset; i < Math.min(rows.length, offset + pageSize); i++)
       Object.assign(matches[i], checked(host, here.space, rows[i]));
     return page(here.space, "posts", matches, offset);
   });
+  look(here, "channel", topic && view.topics.has(topic) ? [topic] : found.rows.map((row) => row.topic));
+  return found;
 }

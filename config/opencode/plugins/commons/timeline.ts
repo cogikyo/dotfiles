@@ -79,10 +79,16 @@ export function last(host: Database, id: string, space: Space) {
   return marks;
 }
 
-function* traces(host: Database, space: Space, topic: string, ids: Iterable<string>) {
-  const query = host.query<Trace, [string]>(`${handed} ORDER BY m.seq`);
+export function* traces(
+  host: Database,
+  space: Space,
+  topic: string,
+  ids: Iterable<string>,
+  range = [-1, Number.MAX_SAFE_INTEGER],
+) {
+  const query = host.query<Trace, [string, number, number]>(`${handed} AND m.seq>? AND m.seq<=? ORDER BY m.seq`);
   for (const session of ids) {
-    for (const row of query.iterate(session)) {
+    for (const row of query.iterate(session, range[0], range[1])) {
       const first = marker(row, session, space);
       if (!first) continue;
       const item =
@@ -101,18 +107,31 @@ export function heard(host: Database, space: Space, topic: Topic) {
   return latest;
 }
 
-export function letters(file: string, space: Space, topic: string, since = 0) {
+export function receipts(
+  file: string,
+  space: Space,
+  topic: string,
+  { since, timeout }: { since: number; timeout: number },
+) {
   const path = mailbox(file);
   if (!existsSync(path)) return [];
-  return opened(path, (db) =>
-    db
-      .query<Letter, [string, string, string, number]>(`
-    SELECT id,sender AS "from",recipient AS "to",mail ->> '$.subject' AS subject,mail ->> '$.sent' AS sent,
+  return opened(path, (db) => {
+    db.run(`PRAGMA busy_timeout=${timeout}`);
+    return db
+      .query<Letter & { origin: string; directory: string; automation: number }, [string, string, string, number]>(`
+    SELECT id,origin,directory,json_type(mail,'$.automation') IS NOT NULL AS automation,
+      sender AS "from",recipient AS "to",mail ->> '$.subject' AS subject,mail ->> '$.sent' AS sent,
       CASE WHEN status='delivered' THEN delivered END AS delivered
     FROM receipt WHERE host=? AND mail ->> '$.topicSpace'=? AND mail ->> '$.topic'=? AND mail ->> '$.sent'>=?
       AND status<>'abandoned' ORDER BY seq`)
       .all(realpathSync(file), space, topic, since)
-      .filter(({ subject }) => label(subject) !== null),
+      .filter(({ subject }) => label(subject) !== null);
+  });
+}
+
+export function letters(file: string, space: Space, topic: string, since = 0) {
+  return receipts(file, space, topic, { since, timeout: 2000 }).map(
+    ({ origin, directory, automation, ...data }) => data,
   );
 }
 

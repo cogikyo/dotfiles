@@ -19,11 +19,21 @@ export const strict = <S extends Schema.ConstraintDecoder<unknown>>(schema: S) =
   Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(schema, { parseOptions: { onExcessProperty: "error" } }));
 
 export function label(title: string | null) {
-  return title && !secret.test(title) ? title.slice(0, 160) : null;
+  return title && !secret.test(title) ? title.slice(0, 160).toWellFormed() : null;
 }
 
 export const Space = Schema.Literals(["work", "personal"]);
 export type Space = typeof Space.Type;
+export const Kind = Schema.Literals(["board", "channel"]);
+export const shown = { kind: Kind, label: Schema.String };
+
+export function display(name: string, kind: typeof Kind.Type) {
+  const parts = name.split(/[._-]+/u).filter(Boolean);
+  return {
+    kind,
+    label: kind === "channel" ? `#${parts.join("_")}` : parts.map((s) => s[0].toUpperCase() + s.slice(1)).join(" "),
+  };
+}
 
 function words(name: string) {
   return name

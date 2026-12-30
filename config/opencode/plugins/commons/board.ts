@@ -2,15 +2,41 @@ import { Schema } from "effect";
 import { RootID } from "../focus/rpc.ts";
 import { opened } from "../mail/store.ts";
 import { maintainer, standsBy } from "../sessions/roles.ts";
-import { append, checked, Distinct, fields, Headline, type Note, Quotes, Tagline } from "./events.ts";
-import { classify, Name, Offset, overlaps, Push, Repo, resolve, Scope, similar, strict } from "./policy.ts";
-import { type Access, age, byline, current, day, history, page, result, type View, write } from "./store.ts";
+import { append, checked, Distinct, fields, Headline, look, type Note, Quotes, Tagline } from "./events.ts";
+import {
+  classify,
+  display,
+  Kind,
+  Name,
+  Offset,
+  overlaps,
+  Push,
+  Repo,
+  resolve,
+  Scope,
+  shown,
+  similar,
+  strict,
+} from "./policy.ts";
+import {
+  type Access,
+  age,
+  byline,
+  current,
+  day,
+  history,
+  page,
+  result as envelope,
+  type View,
+  write,
+} from "./store.ts";
 import { Entry, Heard, heard } from "./timeline.ts";
 import { blocked, live, member, parks, people, type Topic } from "./topics.ts";
 
 const Draft = Schema.Struct({
   ...fields,
   name: Name,
+  kind: Schema.optionalKey(Kind),
   tagline: Schema.optionalKey(Tagline),
   distinct: Schema.optionalKey(Distinct),
   headline: Schema.optionalKey(Headline),
@@ -46,6 +72,7 @@ const none = "none posted, which doesn’t mean clear";
 const state = Schema.Literals(["current", "expired"]);
 const advisory = Schema.Struct({
   ...byline,
+  ...shown,
   ...fields,
   name: Name,
   until: Schema.String,
@@ -54,6 +81,7 @@ const advisory = Schema.Struct({
 });
 const memberFields = { id: RootID, title: Schema.NullOr(Schema.String) };
 const summary = Schema.Struct({
+  ...shown,
   name: Name,
   tagline: Schema.optionalKey(Tagline),
   keeper: Schema.Struct({ ...memberFields, closed: Schema.Boolean }),
@@ -78,7 +106,7 @@ const summary = Schema.Struct({
 });
 export const Output = Schema.Union([
   Schema.Struct({
-    ...result,
+    ...envelope,
     status: Schema.Literals([
       "posted",
       "posted with overlap",
@@ -91,8 +119,8 @@ export const Output = Schema.Union([
     ]),
     rows: Schema.Array(advisory),
   }),
-  Schema.Struct({ ...result, status: Schema.Literals(["topics", "topic"]), rows: Schema.Array(summary) }),
-  Schema.Struct({ ...result, status: Schema.Literal("history"), rows: Schema.Array(Entry) }),
+  Schema.Struct({ ...envelope, status: Schema.Literals(["topics", "topic"]), rows: Schema.Array(summary) }),
+  Schema.Struct({ ...envelope, status: Schema.Literal("history"), rows: Schema.Array(Entry) }),
 ]);
 
 function expiry(until: Draft["until"], now: number) {
@@ -107,10 +135,15 @@ function expiry(until: Draft["until"], now: number) {
   return end;
 }
 
-function report({ visible, now }: View, { topic: name, session: author, at, data }: Note): typeof advisory.Type {
+function report(
+  { visible, now, topics }: View,
+  { topic: name, session: author, at, data }: Note,
+  kind = topics.get(name)!.kind,
+): typeof advisory.Type {
   const { text, source, sooner, until, repos } = data;
   return {
     name,
+    ...display(name, kind),
     author,
     title: visible.get(author)!.title,
     text,
@@ -137,40 +170,46 @@ function matches(view: View, scopes: readonly (typeof Scope.Type)[], except?: st
     .map((row) => report(view, row));
 }
 
-function opening(view: View, name: string, distinct?: string) {
+function posting(view: View, { name, kind, distinct }: Draft) {
+  const topic = view.topics.get(name);
+  if (topic) {
+    if (topic.keeper.id !== view.actor.id)
+      throw new Error("Only the keeper can rewrite the note. Use channel.post for discussion.");
+    if (kind && kind !== topic.kind) throw new Error("A topic's kind can't change. Omit kind on a rewrite.");
+    return topic;
+  }
   if (!standsBy(view.actor.role)) throw new Error("Only an active Owner, PM or Maintainer can open a topic.");
   if (view.events.some((event) => event.topic === name)) throw new Error("Topic unavailable.");
+  if (!kind) throw new Error('Add kind to open a topic: "board" for a notice or "channel" for ongoing discussion.');
   const near = [...view.topics.values()].find((other) => live(other, view.now) && similar(other.name, name));
   if (near && !distinct)
     throw new Error(
       `Similar topic: ${near.name} — ${near.tagline ?? "no tagline yet"}. Use it or add distinct explaining the difference.`,
     );
+  return { kind, tagline: undefined };
 }
 
 function post(here: Access, draft: Draft, repos: readonly (typeof Scope.Type)[]) {
   const { space, author: session } = here;
-  const { name, tagline, distinct, headline, until, repos: inputs, ...body } = draft;
+  const { name, kind: requested, tagline, distinct, headline, until, repos: inputs, ...body } = draft;
   return write(here, (view, db) => {
-    const { topics, now: at } = view;
-    const topic = topics.get(name);
-    if (topic && topic.keeper.id !== session)
-      throw new Error("Only the keeper can rewrite the note. Use channel.post for discussion.");
-    if (!topic) opening(view, name, distinct);
+    const { now: at } = view;
+    const { kind, tagline: existing } = posting(view, draft);
     if (!headline)
       throw new Error("Add headline to post. Also add tagline for a new topic or one missing its tagline.");
     const stamp = { space, topic: name, session, at };
     const data = { ...body, headline, until: expiry(until, at), repos };
-    if (!topic?.tagline) {
+    if (!existing) {
       if (!tagline) throw new Error("Add tagline to post to say what this topic covers.");
       if (view.reusable.has(name)) append(db, { ...stamp, kind: "close", data: { why: "expired" } });
-      append(db, { ...stamp, kind: "open", data: { tagline, ...(distinct && { distinct }) } });
-    } else if (tagline && tagline !== topic.tagline)
+      append(db, { ...stamp, kind: "open", data: { kind, tagline, ...(distinct && { distinct }) } });
+    } else if (tagline && tagline !== existing)
       throw new Error("This topic already has a tagline. Omit tagline when rewriting the note.");
     const added = { ...stamp, kind: "note" as const, data };
     const seq = append(db, added);
     const others = matches(view, repos, session).filter((row) => row.name !== name);
     const { next, ...receipt } = page(space, others.length ? "posted with overlap" : "posted", [
-      report(view, { ...added, seq }),
+      report(view, { ...added, seq }, kind),
       ...others,
     ]);
     return receipt;
@@ -239,6 +278,7 @@ async function list(here: Access, name?: string, offset?: number) {
     const waiting = blocked(view.visible, topic, blocks);
     rows.push({
       name: topic.name,
+      ...display(topic.name, topic.kind),
       ...(tagline && { tagline }),
       keeper: { ...member(keeper), closed: keeper.closed },
       ...(note?.data.headline && { headline: note.data.headline }),
@@ -251,7 +291,9 @@ async function list(here: Access, name?: string, offset?: number) {
       ...(name && { ...details(here, view, topic), waiting }),
     });
   }
-  return page(here.space, name ? "topic" : "topics", rows, offset);
+  const result = page(here.space, name ? "topic" : "topics", rows, offset);
+  if (name && result.rows.length) look(here, "board", [name]);
+  return result;
 }
 
 export async function run(here: Access, input: typeof Input.Type): Promise<typeof Output.Type> {
@@ -260,12 +302,22 @@ export async function run(here: Access, input: typeof Input.Type): Promise<typeo
     try {
       const scope = await resolve(input.push, space, signal);
       const rows = matches(current(here), [scope]);
-      return page(space, rows.length ? "current advisories" : none, rows, input.offset);
+      const result = page(space, rows.length ? "current advisories" : none, rows, input.offset);
+      look(
+        here,
+        "push",
+        result.rows.map((row) => row.name),
+      );
+      return result;
     } catch {
       return page(space, "couldn't check", []);
     }
   }
-  if (input.history) return history(here.file, space, input.history, input.offset);
+  if (input.history) {
+    const result = history(here.file, space, input.history, input.offset);
+    if (result.rows.length) look(here, "board", [input.history]);
+    return result;
+  }
   if (input.clear) return transfer(here, input.clear);
   if (input.keep) return transfer(here, input.keep.name, input.keep.to);
   if (input.post) {

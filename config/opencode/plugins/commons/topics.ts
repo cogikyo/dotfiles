@@ -6,7 +6,7 @@ import { type Park, parked } from "../sessions/park.ts";
 import { prose } from "../sessions/park-detail.ts";
 import { type Assignment, recover } from "../sessions/roles.ts";
 import type { Note, Post, Stored } from "./events.ts";
-import { classify, label, type Space } from "./policy.ts";
+import { classify, type Kind, label, type Space } from "./policy.ts";
 
 export type Person = {
   id: string;
@@ -23,7 +23,7 @@ function waitingOn(park?: Park) {
   const peer = wake.kind === "blocked" ? wake : undefined;
   if (!peer && !topic) return;
   const condition = label(peer?.condition ? flat(peer.condition) : topic ? prose(park, park.why) : null);
-  return { topic, on: peer?.on, ...(condition && { condition }) };
+  return { topic, on: peer?.on, since: park.at, ...(condition && { condition }) };
 }
 
 export function people(db: Database, events: readonly Stored[], extra: string[] = []) {
@@ -37,7 +37,7 @@ export function people(db: Database, events: readonly Stored[], extra: string[] 
   const rows = db
     .query<Row, [string]>(`SELECT id,title,directory,
     json_object('sessionRole',metadata -> '$.sessionRole','park',metadata -> '$.park') AS metadata
-    FROM session_v2 WHERE parent_id IS NULL AND json_type(metadata,'$.automation') IS NULL
+    FROM session_v2 WHERE parent_id IS NULL AND id NOT GLOB 'ses_aut_*' AND json_type(metadata,'$.automation') IS NULL
       AND id IN (SELECT value FROM json_each(?))`)
     .all(JSON.stringify([...ids].filter((id) => !hidden.has(id))));
   const visible = new Map<string, Person>();
@@ -58,6 +58,7 @@ export function people(db: Database, events: readonly Stored[], extra: string[] 
 
 export type Topic = {
   name: string;
+  kind: typeof Kind.Type;
   at: number;
   tagline?: string;
   keeper: Person;
@@ -95,10 +96,12 @@ export function project(rows: Stored[], visible: Map<string, Person>): Topic | u
   const keeper = visible.get(keep?.data.to ?? (open ?? note ?? rows[0]).session);
   if (!keeper || (note && !visible.has(note.session))) return;
   const participation = activity(rows, visible);
+  const opening = open && visible.has(open.session) ? open.data : undefined;
   return {
     name: rows[0].topic,
+    kind: opening?.kind ?? (!note && participation.posts.length ? "channel" : "board"),
     at: note?.at ?? participation.posts[0]?.at ?? rows[0].at,
-    tagline: open && visible.has(open.session) ? open.data.tagline : undefined,
+    tagline: opening?.tagline,
     keeper,
     note,
     ...participation,
@@ -154,7 +157,7 @@ export async function parks(
       ),
     );
   await Promise.all(
-    waiting.map(async ({ person, block: { topic, on, ...details } }) => {
+    waiting.map(async ({ person, block: { topic, on, since, ...details } }) => {
       if (!(await same(person))) return;
       const peer = on && peers.get(on);
       const row: Waiting = { ...member(person), ...details };
@@ -165,7 +168,7 @@ export async function parks(
   return blocks;
 }
 
-type Waiting = ReturnType<typeof member> & { on?: string; condition?: string };
+type Waiting = ReturnType<typeof member> & { on?: string; condition?: string; since?: number };
 
 export function blocked(visible: Map<string, Person>, topic: Topic, blocks: Awaited<ReturnType<typeof parks>>) {
   const waiting: Waiting[] = [];

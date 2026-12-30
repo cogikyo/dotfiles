@@ -5,7 +5,7 @@ import { closeSync, existsSync, openSync, realpathSync, statSync } from "node:fs
 import { RootID } from "../focus/rpc.ts";
 import { checkedQuotes } from "../mail/quotes.ts";
 import { opened } from "../mail/store.ts";
-import { line, Name, Repo, Scope, Space, text } from "./policy.ts";
+import { Kind, line, Name, Repo, Scope, Space, text } from "./policy.ts";
 
 export const Tagline = line(160);
 export const Headline = line(160);
@@ -29,7 +29,10 @@ function event<const K extends string, D extends Schema.Top>(kind: K, data: D) {
 
 function events<R extends typeof Repo | typeof Scope>(repo: R) {
   return Schema.Union([
-    event("open", Schema.Struct({ tagline: Tagline, distinct: Schema.optionalKey(Distinct) })),
+    event(
+      "open",
+      Schema.Struct({ kind: Schema.optionalKey(Kind), tagline: Tagline, distinct: Schema.optionalKey(Distinct) }),
+    ),
     event(
       "note",
       Schema.Struct({
@@ -59,6 +62,8 @@ export type Stored = typeof Stored.Type;
 export type Note = Extract<Stored, { kind: "note" }>;
 export type Post = Extract<Stored, { kind: "post" }>;
 type Proposed = { [K in Stored["kind"]]: Omit<Extract<Stored, { kind: K }>, "seq"> }[Stored["kind"]];
+export const How = Schema.Literals(["board", "channel", "push"]);
+export type Look = { topic: string; session: string; at: number; how: typeof How.Type };
 
 const participant = `iif(kind='keep' AND json_valid(data), data ->> '$.to', session)`;
 const membership = `kind NOT IN ('close','remove')`;
@@ -71,17 +76,24 @@ const schema = `
   CREATE INDEX IF NOT EXISTS by_kind ON event(space,topic,kind);
   CREATE INDEX IF NOT EXISTS by_member ON event(${participant},space,topic) WHERE ${membership};
   CREATE INDEX IF NOT EXISTS by_end ON event(data ->> '$.until') WHERE kind='note' AND json_valid(data);
+  CREATE TABLE IF NOT EXISTS look(
+    space TEXT NOT NULL, topic TEXT NOT NULL, session TEXT NOT NULL, at INTEGER NOT NULL, how TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS by_look ON look(space,topic,at);
+  CREATE TABLE IF NOT EXISTS recording(start INTEGER NOT NULL);
+  INSERT INTO recording SELECT unixepoch('subsec')*1000 WHERE NOT EXISTS (SELECT 1 FROM recording);
 `;
 
 export const path = (file: string) => `${realpathSync(file)}.commons.db`;
+const written = new WeakSet<Database>();
 
 export function append(db: Database, row: Proposed) {
   const { space, topic, at, kind, session, data } = row;
-  return Number(
-    db
-      .query("INSERT INTO event(space,topic,at,kind,session,data) VALUES(?,?,?,?,?,?)")
-      .run(space, topic, at, kind, session, JSON.stringify(data)).lastInsertRowid,
-  );
+  const result = db
+    .query("INSERT INTO event(space,topic,at,kind,session,data) VALUES(?,?,?,?,?,?)")
+    .run(space, topic, at, kind, session, JSON.stringify(data));
+  written.add(db);
+  return Number(result.lastInsertRowid);
 }
 
 const logged = new Set<string>();
@@ -174,6 +186,22 @@ async function legacy(storage: Plugin.Context["storage"], space: Space) {
   return rows;
 }
 
+type Emit = () => Promise<void>;
+declare global {
+  var commonsListeners: Map<string, Set<Emit>> | undefined;
+}
+const listeners = (globalThis.commonsListeners ??= new Map());
+
+export function listen(file: string, emit: Emit) {
+  const target = path(file);
+  const group = listeners.getOrInsertComputed(target, () => new Set<Emit>());
+  group.add(emit);
+  return () => {
+    group.delete(emit);
+    if (!group.size) listeners.delete(target);
+  };
+}
+
 export function change<T>(file: string, run: (db: Database) => T) {
   const target = path(file);
   const before = statSync(target);
@@ -185,7 +213,27 @@ export function change<T>(file: string, run: (db: Database) => T) {
     throw new Error("commons: WAL required");
   const result = db.transaction(() => run(db)).immediate();
   if (!same(statSync(target))) throw new Error("commons: store replaced during write");
+  if (written.has(db))
+    for (const emit of listeners.get(target) ?? [])
+      void emit().catch(() => console.error("commons: change notification failed"));
   return result;
+}
+
+export function look(
+  { file, space, author }: { file: string; space: Space; author: string },
+  how: Look["how"],
+  names: string[],
+) {
+  if (!names.length) return;
+  try {
+    change(file, (db) => {
+      const save = db.query("INSERT INTO look(space,topic,session,at,how) VALUES(?,?,?,?,?)");
+      const now = Date.now();
+      for (const topic of new Set(names)) save.run(space, topic, author, now, how);
+    });
+  } catch (error) {
+    warn("lookup", error, () => console.error("commons: lookup not recorded"));
+  }
 }
 
 export function store(file: string, storage: Plugin.Context["storage"]) {

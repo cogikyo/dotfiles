@@ -84,10 +84,7 @@ export async function access<T>(
 
 type Reader = Pick<Access, "file" | "space" | "author" | "child">;
 
-function view(host: Database, { author, child }: Reader, events: Stored[], extra: string[] = []) {
-  host.run("BEGIN");
-  if (child && screen(host, [child]).hidden.has(child)) throw new Error("Topics unavailable to this session.");
-  const now = Date.now();
+export function recent(events: Stored[], now: number) {
   const reusable = new Set<string>();
   for (const row of events) {
     if (row.kind !== "note") continue;
@@ -95,6 +92,14 @@ function view(host: Database, { author, child }: Reader, events: Stored[], extra
     else reusable.delete(row.topic);
   }
   const rows = events.filter((row) => !reusable.has(row.topic));
+  return { rows, reusable };
+}
+
+function view(host: Database, { author, child }: Reader, events: Stored[], extra: string[] = []) {
+  host.run("BEGIN");
+  if (child && screen(host, [child]).hidden.has(child)) throw new Error("Topics unavailable to this session.");
+  const now = Date.now();
+  const { rows, reusable } = recent(events, now);
   const visible = people(host, rows, [author, ...extra]);
   const actor = visible.get(author);
   if (!actor || actor.closed) throw new Error("Topics unavailable to this session.");
