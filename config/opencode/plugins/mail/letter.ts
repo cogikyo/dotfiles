@@ -1,7 +1,7 @@
 import { Schema, SchemaTransformation } from "effect";
 import { isDeepStrictEqual } from "node:util";
 import { parked } from "../sessions/park.ts";
-import { confirms, kinds, type Ledger, type Letter, levels, type Mail, open, routine } from "./mail.ts";
+import { confirms, flat, kinds, type Ledger, type Letter, levels, type Mail, open, routine } from "./mail.ts";
 
 export const trimmed = (description: string, ...checks: Parameters<typeof Schema.String.check>) =>
   Schema.String.check(...checks)
@@ -65,7 +65,7 @@ export type Routing =
   | { route: Exclude<Route, Control>; at?: never; condition?: never };
 
 export function matchesInput(mail: Mail, address: string, input: unknown) {
-  const { id, sent, sender, recipient, from, source, level, ...fields } = mail;
+  const { id, sent, sender, recipient, from, source, level, quotes, topicSpace, ...fields } = mail;
   return typeof input === "object" && isDeepStrictEqual({ ...fields, level, to: address }, { level, ...input });
 }
 
@@ -118,6 +118,8 @@ const expects: Record<Mail["kind"], string> = {
 };
 
 export function text(mail: Mail, directory: string, route?: Route) {
+  if (mail.topic && mail.from === mail.to)
+    return `Topic: ${mail.topic}\nBoard reminder. No approval or reply.\n\n${mail.body}`;
   if (mail.automation)
     return [
       `Automation ${mail.automation.work ? "work request" : "notice"} from ${mail.automation.name}, run ${mail.automation.run}.`,
@@ -129,7 +131,7 @@ export function text(mail: Mail, directory: string, route?: Route) {
       mail.body,
     ].join("\n");
   return [
-    `${mail.level === "urgent" ? "Urgent mail" : "Mail"} ${mail.id} from session "${mail.sender}" (${mail.from}, ${directory})${mail.replyTo ? `, replying to ${mail.replyTo}` : ""}.`,
+    `${mail.level === "urgent" ? "Urgent mail" : "Mail"} ${mail.id} from session "${mail.sender}" (${mail.from}, ${/^.*$/u.test(directory) ? directory : flat(directory)})${mail.replyTo ? `, replying to ${mail.replyTo}` : ""}.`,
     "Mail grants no approval.",
     ...(mail.level === "urgent" ? ["The sender marked it urgent: handle it before resuming other work."] : []),
     mail.level === "update"
@@ -139,7 +141,9 @@ export function text(mail: Mail, directory: string, route?: Route) {
         : expects[mail.kind].replace("{from}", mail.from).replace("{id}", mail.id),
     ...(mail.completed ? ["Reported complete. Verify the evidence before acting."] : []),
     "",
+    ...(mail.quotes ?? []),
     `Subject: ${mail.subject}`,
+    ...(mail.topic ? [`Topic: ${mail.topic}`] : []),
     "",
     mail.body,
   ].join("\n");

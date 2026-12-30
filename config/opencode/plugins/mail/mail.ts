@@ -23,6 +23,9 @@ const fields = {
   subject: Schema.String,
   body: Schema.String,
   sent: Schema.Finite,
+  topic: Schema.optionalKey(Schema.String),
+  topicSpace: Schema.optionalKey(Schema.String),
+  quotes: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
   replyTo: Schema.optional(Schema.String),
   completed: Schema.optional(Schema.Literal(true)),
   automation: Schema.optional(
