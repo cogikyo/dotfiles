@@ -2171,8 +2171,9 @@ Only the runner settles it as answered, when he starts saving, so an answered ro
 The ledger refuses every answer, every reopening, and any text on his dismissal.
 A session can still close its own card with a reason.
 
-After a reload, a save that ended as not sure closes the row instead, because the runner's saved state alone doesn't prove he started it.
-The desk then shows "Closed: Not sure if the secret was saved", not "Dismissed".
+A card can end before he starts it, when `cogictl` stops offering it or `ganglia-lab` is updated. The row then closes, and the desk shows "Closed: Secret not saved".
+After a reload, a save that ended as not sure closes the row too, because the runner's saved state alone doesn't prove he started it.
+The desk shows "Closed: Not sure if the secret was saved", not "Dismissed".
 
 The result is a notice in words fixed in `run/tell.ts`, and nothing the runner prints reaches the session:
 

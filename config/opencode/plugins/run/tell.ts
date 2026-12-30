@@ -41,10 +41,14 @@ function outcome(result: Result, commands: readonly string[]) {
 }
 
 const retry = "Ask again only if it's still needed.";
-const maybe = "Not sure if the secret was saved";
+const titles = {
+  saved: "Secret saved",
+  refused: "Secret not saved",
+  "not sure": "Not sure if the secret was saved",
+} as const;
 const unsure = "Don't retry it or ask for it again. Mail COGICTL with this card's ID to find out.";
 
-function entered({ reason, exit, stop_by }: Result) {
+function entered({ reason, exit, stop_by }: Result): { state: keyof typeof titles; next: string } {
   if (reason === "exited" && exit === 0)
     return { state: "saved", next: "Go on with the work that needed it, and never try to read it back." };
   if (reason === "exited" && exit === 3)
@@ -80,7 +84,7 @@ function secretEnded(id: string, result: Result): Text {
           ]
         : []),
     ].join("\n"),
-    description: state === "not sure" ? maybe : `Secret ${state}`,
+    description: titles[state],
   };
 }
 
@@ -111,7 +115,7 @@ const secretVanished = (id: string, started: boolean): Text => ({
   text: started
     ? `Secret card ${id} ended: not sure. It may have been saved. ${unsure}`
     : `Secret card ${id} is gone and closed. Nothing was saved. ${retry}`,
-  description: started ? maybe : "Secret card lost",
+  description: started ? titles["not sure"] : "Secret card lost",
 });
 
 export const vanished = ({ id, secret }: Run, started: boolean): Text =>
