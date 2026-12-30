@@ -2063,6 +2063,7 @@ Disposal reports loss of focus.
 ## Sessions
 
 **`ctrl+o` (Open)** lists open roots across projects. Even a search excludes closed sessions.
+You can search and open a title from the TUI's memory while workflow, mail and other details load.
 **`ctrl+r` (Recent)** lists this directory's sessions, including closed ones.
 It works from either picker but not other dialogs.
 In Recent, `ctrl+d` deletes and `<leader>r` renames the selection.

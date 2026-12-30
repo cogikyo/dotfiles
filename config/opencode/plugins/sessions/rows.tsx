@@ -1,5 +1,5 @@
 import type { DialogSelectOption } from "@opencode/plugin/tui/context";
-import { RGBA, TextAttributes } from "@opentui/core";
+import { RGBA, TextAttributes, type Renderable } from "@opentui/core";
 import { Effect } from "effect";
 import path from "node:path";
 import { createEffect, createMemo, createSignal, Match, onCleanup, Switch, untrack, type JSX } from "solid-js";
@@ -290,7 +290,13 @@ export function idle(list: Session[], rank: Rank, now: number) {
     const category = `Idle · ${label}`;
     return order(assigned.get(role) ?? [], rank, idleSince).map((session) => {
       const since = idleSince(session);
-      return { category, session, age: timeAgo(since, now), footerColor: pressure(now - since, ages) };
+      return {
+        group: "Idle" as const,
+        category,
+        session,
+        age: timeAgo(since, now),
+        footerColor: pressure(now - since, ages),
+      };
     });
   });
 }
@@ -301,7 +307,7 @@ export function parkedRows(list: Session[], rank: Rank) {
     return park && parkLabels[park.wake.kind];
   });
   return [...new Set(Object.values(parkLabels))].flatMap((label) =>
-    (byLabel.get(label) ?? []).map((session) => ({ category: `Parked · ${label}`, session })),
+    (byLabel.get(label) ?? []).map((session) => ({ group: "Parked" as const, category: `Parked · ${label}`, session })),
   );
 }
 
@@ -426,9 +432,10 @@ type Markers = {
   near?: Near;
   limits: Limited;
   lit: (sessionID: string) => void;
+  highlight: (node: Renderable) => void;
 };
 
-export const rows = ({ width, mailed, near, limits, lit }: Markers) =>
+export const rows = ({ width, mailed, near, limits, lit, highlight }: Markers) =>
   function row(context: Context, session: Session, current: boolean, note: Footer): Option<string> {
     const theme = () => dialog(context);
     const text = title(session);
@@ -450,7 +457,7 @@ export const rows = ({ width, mailed, near, limits, lit }: Markers) =>
       const active = color === focused;
       if (active) lit(session.id);
       setSelected(active);
-      return (
+      const mark = (
         <Mark
           context={context}
           sessionID={session.id}
@@ -460,6 +467,7 @@ export const rows = ({ width, mailed, near, limits, lit }: Markers) =>
           lead={note.decision}
         />
       );
+      return active ? <box ref={highlight}>{mark}</box> : mark;
     };
     const state = tag(session.title)?.state;
     const fade = (color: RGBA) => (near?.(session) === false ? mix(color, theme().background.base, FADE) : color);

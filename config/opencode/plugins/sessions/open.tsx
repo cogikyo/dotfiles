@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { DialogSelectOption, DialogSelectOptions } from "@opencode/plugin/tui/context";
-import { CliRenderEvents, InputRenderable, InputRenderableEvents, type Renderable } from "@opentui/core";
+import { CliRenderEvents } from "@opentui/core";
 import { batch, createEffect, createMemo, createRoot, createSignal, onCleanup, untrack } from "solid-js";
 import { desks, show, type Desks } from "../hyprd/open.ts";
 import { glyphs } from "../lanes/label.ts";
@@ -33,9 +33,10 @@ import {
   type Picker,
   type Rank,
 } from "./rows.tsx";
-import { message, sessions, type Context, type Session } from "./source.ts";
+import { message, type Context, type Session } from "./source.ts";
+import { search } from "./search.ts";
 import { cycle, summary, words } from "./triage.ts";
-import { tag, title } from "./tags.ts";
+import { title } from "./tags.ts";
 
 const WEEK = 7 * 1440 * 60_000;
 const PAGE = 50;
@@ -147,30 +148,6 @@ function spot(context: Context, route: ReturnType<Context["ui"]["router"]["curre
   });
 }
 
-function searching({ renderer }: Context) {
-  const [active, setActive] = createSignal(false);
-  let input: InputRenderable | undefined;
-  const cleared = (query: string) => {
-    if (!query) setActive(false);
-  };
-  const typed = (query: string) => {
-    if (query) setActive(true);
-  };
-  const attach = (focused: Renderable | null) => {
-    if (input || !(focused instanceof InputRenderable)) return;
-    input = focused;
-    input.prependListener(InputRenderableEvents.INPUT, cleared);
-    input.on(InputRenderableEvents.INPUT, typed);
-  };
-  renderer.on(CliRenderEvents.FOCUSED_RENDERABLE, attach);
-  onCleanup(() => {
-    renderer.off(CliRenderEvents.FOCUSED_RENDERABLE, attach);
-    input?.off(InputRenderableEvents.INPUT, cleared);
-    input?.off(InputRenderableEvents.INPUT, typed);
-  });
-  return active;
-}
-
 function local(context: Context, session: Session, age: string) {
   const label = worktree(context, session);
   return { footer: `${label ? `${label} · ` : ""}${age}` };
@@ -197,7 +174,7 @@ async function remove(picker: Picker, session: Session) {
 }
 
 async function rename(picker: Picker, session: Session) {
-  const { context, source } = picker;
+  const { context } = picker;
   const value = await context.ui.dialog.prompt({
     title: "Rename session",
     placeholder: "Session title",
@@ -207,19 +184,18 @@ async function rename(picker: Picker, session: Session) {
   if (!next) return;
   try {
     await context.client.session.update({ sessionID: session.id, title: next });
-    source.rename(session.id, next);
   } catch (error) {
     context.ui.toast.show({ message: `Failed to rename session: ${message(error)}`, variant: "error" });
   }
 }
 
-function edits(picker: Picker, find: (sessionID: string) => Session | undefined) {
+function edits(picker: Picker) {
   return [
     {
       bind: "ctrl+d",
       title: "delete",
       onTrigger: (sessionID: string) => {
-        const session = find(sessionID);
+        const session = picker.source.find(sessionID);
         if (session) void remove(picker, session);
       },
     },
@@ -227,54 +203,114 @@ function edits(picker: Picker, find: (sessionID: string) => Session | undefined)
       bind: "<leader>r",
       title: "rename",
       onTrigger: (sessionID: string) => {
-        const session = find(sessionID);
+        const session = picker.source.find(sessionID);
         if (session) void rename(picker, session);
       },
     },
   ];
 }
 
+function createExtras(picker: Picker, kind: Kind, all: () => Session[], live: () => Session[]) {
+  const { context, source } = picker;
+  const needs = watch(context, all, picker.pending.roots);
+  const [ready, setReady] = createSignal(false);
+  const paint = () => setReady(true);
+  context.renderer.once(CliRenderEvents.FRAME, paint);
+  onCleanup(() => context.renderer.off(CliRenderEvents.FRAME, paint));
+  const roots = createMemo(() => live().map(({ id }) => id));
+  const directories = () => live().map((session) => session.location.directory);
+  const data = createMemo(() => {
+    if (!ready()) return;
+    return untrack(() => {
+      picker.pending.refresh();
+      void context.data.project.sync().catch(() => undefined);
+      const mail = inbox(context);
+      const priority = urgency(needs, mail);
+      const desk = kind === "open" ? seats(context, priority, directories) : undefined;
+      return {
+        mail,
+        near: desk?.near,
+        rank: desk?.rank ?? (() => priority),
+        linked: links(context, kind === "open" ? live : all, source.load),
+        limits: limited(context, roots),
+        marker: flows(context, roots),
+        interrupted: reviews(context, roots),
+        stops: stopped(context, roots),
+      };
+    });
+  });
+  const fallback = urgency(needs, () => undefined);
+  return {
+    needs,
+    mailed: (id: string) => data()?.mail(id),
+    near: (session: Session) => data()?.near?.(session),
+    limits: (id: string) => !!data()?.limits(id),
+    linked: () => data()?.linked(),
+    rank: () => data()?.rank() ?? fallback,
+    marker: (id: string) => data()?.marker(id),
+    interrupted: (id: string) => data()?.interrupted(id),
+    stops: (id: string) => data()?.stops(id),
+  };
+}
+
+function preview(list: Entry[], size: number, lit?: string, current?: string) {
+  const from = lit ?? (list[0]?.category === "Waiting" ? undefined : current);
+  const at = list.findIndex(({ session }) => session.id === from);
+  const offset = Math.max(0, Math.min(at - Math.floor(size / 2), list.length - size));
+  return list.slice(offset, offset + size);
+}
+
+type Entry = {
+  category: string;
+  session: Session;
+  age?: string;
+  footerColor?: Footer["footerColor"];
+  group?: Group;
+};
+
+function sameTarget(before: Session, now: Session | undefined, kind: Kind) {
+  return (
+    now?.id === before.id &&
+    now.time.created === before.time.created &&
+    !now.parentID &&
+    now.location.directory === before.location.directory &&
+    (kind === "recent" || eligible(now))
+  );
+}
+
 export async function open(picker: Picker, kind: Kind) {
   const { context, source } = picker;
   const release = picker.hold(kind);
-  const [pick, close, lookup] = createRoot((dispose) => {
+  const [pick, close] = createRoot((dispose) => {
     const route = context.ui.router.current();
     const current = route.type === "session" ? context.data.session.root(route.sessionID) : undefined;
     const here = kind === "recent" ? spot(context, route) : undefined;
     const scoped = (session: Session) => {
-      if (!here) return !tag(session.title)?.state;
+      if (!here) return eligible(session);
       const scope = here();
       if (!scope || session.location.directory !== scope.directory) return false;
       return !scope.projectID || session.projectID === scope.projectID;
     };
-    const all = () => sessions(context, source.loaded());
-    const find = (sessionID: string) => all().find((session) => session.id === sessionID);
+    const all = createMemo(source.loaded);
     void source.load();
-    picker.pending.refresh();
-    const needs = watch(context, source.loaded, picker.pending.roots);
-    const mailed = inbox(context);
-    const fallback = urgency(needs, mailed);
-    void context.data.project.sync().catch(() => undefined);
     const list = createMemo(() => all().filter(scoped));
-    const live = createMemo(() => list().filter((session) => !tag(session.title)?.state));
-    const linked = links(context, here ? all : live, source.load);
+    const live = createMemo(() => (here ? list().filter(eligible) : list()));
+    const { needs, mailed, near, limits, linked, rank, marker, interrupted, stops } = createExtras(
+      picker,
+      kind,
+      all,
+      live,
+    );
     const count = (id: string) => (here ? 0 : (linked()?.counts.get(id) ?? 0));
     const [width, setWidth] = createSignal(context.renderer.width);
-    const resize = () => setWidth(context.renderer.width);
+    const [height, setHeight] = createSignal(context.renderer.height);
+    const resize = () =>
+      batch(() => {
+        setWidth(context.renderer.width);
+        setHeight(context.renderer.height);
+      });
     context.renderer.on("resize", resize);
     onCleanup(() => context.renderer.off("resize", resize));
-    const seated = here
-      ? undefined
-      : seats(context, fallback, () => live().map((session) => session.location.directory));
-    const rank = seated?.rank ?? (() => fallback);
-    const limits = limited(context, () => live().map((session) => session.id));
-    const marker = flows(context, () => live().map((session) => session.id));
-    const interrupted = reviews(context, () =>
-      live()
-        .filter(eligible)
-        .map((session) => session.id),
-    );
-    const stops = stopped(context, () => live().map((session) => session.id));
     const halted = (session: Session) =>
       !parked(session.metadata) && context.data.session.status(session.id) !== "running" && !!stops(session.id);
     const [filter, setFilter] = createSignal<Decision>();
@@ -290,15 +326,25 @@ export async function open(picker: Picker, kind: Kind) {
     const present = createMemo(() =>
       kinds.filter((name) => list().some((session) => decisions(session)?.counts[name])),
     );
-    const searched = here ? searching(context) : () => false;
     const [anchor, setAnchor] = createSignal(current);
     let edge = new Set<string>();
     let lit: string | undefined;
+    let target = current ?? "";
+    const {
+      active: searched,
+      full,
+      moved,
+      highlight,
+    } = search(context, !!here, () => {
+      lit = undefined;
+    });
+    const chosen = () => moved() || (lit !== undefined && lit !== target);
     const row = rows({
       width,
       mailed,
-      near: seated?.near,
+      near,
       limits,
+      highlight,
       lit: (sessionID) => {
         lit = sessionID;
         if (edge.has(sessionID)) queueMicrotask(() => setAnchor(sessionID));
@@ -389,9 +435,11 @@ export async function open(picker: Picker, kind: Kind) {
         return "Waiting";
       };
       const sorted = Map.groupBy(live().filter(keep), sort);
-      const closed = list()
-        .filter((session) => tag(session.title)?.state && keep(session))
-        .toSorted((a, b) => b.time.updated - a.time.updated);
+      const closed = here
+        ? list()
+            .filter((session) => !eligible(session) && keep(session))
+            .toSorted((a, b) => b.time.updated - a.time.updated)
+        : [];
       const start = Math.max(
         0,
         closed.findIndex(({ id }) => id === anchor()),
@@ -407,47 +455,37 @@ export async function open(picker: Picker, kind: Kind) {
           ageWidth = Math.max(ageWidth, timeAgo(session.time.updated, now).length);
       }
       for (const session of closed) ageWidth = Math.max(ageWidth, timeAgo(session.time.updated, now).length);
-      return [
-        ...groups.flatMap((group) => {
-          const members = sorted.get(group) ?? [];
-          if (group === "Idle") {
-            return idleRows.map(({ category, session, age, footerColor }) => {
-              const flow = marker(session.id);
-              const mark = flow && `workflow ${flow.done}/${flow.total}`;
-              return option(category, session, { age, ageWidth, footerColor, mark });
-            });
-          }
-          if (group === "Parked") {
-            return parkedRows(members, by).map(({ category, session }) =>
-              option(category, session, {
-                ...parkNote(group, session),
-                age: timeAgo(session.time.updated, now),
-                ageWidth,
-              }),
-            );
-          }
-          const ranked = order(members, by);
-          const listed =
-            group === "Waiting"
-              ? ranked.toSorted((a, b) => weight(a) - weight(b) || count(b.id) - count(a.id))
-              : ranked;
-          return listed.map((session) =>
-            option(group, session, {
-              ...(reviewing.has(session.id) ? review : parkNote(group, session)),
-              age: timeAgo(session.time.updated, now),
-              ageWidth,
-            }),
-          );
-        }),
-        ...drawn.map((session) => option("Closed", session, { age: timeAgo(session.time.updated, now), ageWidth })),
-      ];
+      const entries = groups.flatMap<Entry>((group) => {
+        const members = sorted.get(group) ?? [];
+        if (group === "Idle") return idleRows;
+        if (group === "Parked") return parkedRows(members, by);
+        const ranked = order(members, by);
+        if (group === "Waiting") ranked.sort((a, b) => weight(a) - weight(b) || count(b.id) - count(a.id));
+        return ranked.map((session) => ({ session, category: group, group }));
+      });
+      for (const session of drawn) entries.push({ session, category: "Closed" });
+      const size = Math.max(20, Math.floor(height() / 2));
+      const visible = searched() || full() ? entries : preview(entries, size, chosen() ? lit : undefined, current);
+      return visible.map(({ category, session, group, age, footerColor }) => {
+        const flow = group === "Idle" && marker(session.id);
+        return option(category, session, {
+          ...(reviewing.has(session.id) ? review : group && parkNote(group, session)),
+          age: age ?? timeAgo(session.time.updated, now),
+          ageWidth,
+          footerColor,
+          mark: flow ? `workflow ${flow.done}/${flow.total}` : undefined,
+        });
+      });
     });
-    const focus = createMemo<string>((held) => {
-      if (here || (lit !== undefined && lit !== held)) return held;
+    const focus = createMemo(() => {
+      if (here || searched() || chosen()) return target;
       const [first] = options();
-      if (first?.category === "Waiting") return first.value;
-      return options().some(({ value }) => value === held) ? held : (first?.value ?? held);
-    }, current ?? "");
+      target =
+        first?.category !== "Waiting" && current && options().some(({ value }) => value === current)
+          ? current
+          : (first?.value ?? current ?? "");
+      return target;
+    });
     const triage = [
       {
         bind: "tab",
@@ -464,7 +502,7 @@ export async function open(picker: Picker, kind: Kind) {
         title: "Expand",
         onTrigger: (sessionID: string) =>
           untrack(() => {
-            const session = find(sessionID);
+            const session = source.find(sessionID);
             if (!session || total(decisions(session)) < 2) return;
             setOpened((known) => {
               const next = new Set(known);
@@ -491,16 +529,27 @@ export async function open(picker: Picker, kind: Kind) {
       get current() {
         return focus();
       },
-      actions: here ? [...edits(picker, find), ...triage] : triage,
+      actions: here ? [...edits(picker), ...triage] : triage,
     };
     const selected = here ? context.ui.dialog.select(menu) : browse(picker, menu, linked);
     if (here) context.ui.dialog.set({ size: "large" });
-    return [selected, dispose, find] as const;
+    return [selected, dispose] as const;
   });
   const sessionID = await pick;
-  const directory = sessionID ? lookup(sessionID)?.location.directory : undefined;
+  const session = sessionID ? source.find(sessionID) : undefined;
   release();
   close();
-  if (!sessionID) return;
-  await show(context.ui, sessionID, directory);
+  if (!sessionID || !session || (kind === "open" && !eligible(session))) return;
+  const mine = picker.claim();
+  try {
+    const fresh = await context.client.session.get({ sessionID });
+    if (!mine()) return;
+    if (!sameTarget(session, fresh, kind) || !sameTarget(session, source.find(sessionID), kind)) {
+      context.ui.toast.show({ message: "Session moved or closed. Pick it again.", variant: "warning" });
+      return;
+    }
+    await show(context.ui, sessionID, fresh.location.directory);
+  } catch (error) {
+    if (mine()) context.ui.toast.show({ title: "Could not open session", message: message(error), variant: "error" });
+  }
 }
