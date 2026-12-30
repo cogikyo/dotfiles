@@ -10,6 +10,7 @@ import { handoff } from "../sessions/handoff.ts";
 import { frozen } from "../sessions/hold.ts";
 import { leads, recover, standsBy } from "../sessions/roles.ts";
 import { status as project } from "../sessions/snooze/ledger.ts";
+import { tool as secretTool } from "../run/secret.ts";
 import { tool as runTool } from "../run/tool.ts";
 import { watcher } from "../run/watch.ts";
 import { api as sessions, refusal } from "../sessions/rpc.ts";
@@ -524,6 +525,7 @@ export default Plugin.define({
             }),
         });
         editor.add(runTool(ctx, core, runs.adopt));
+        editor.add(secretTool(ctx, core, runs.adopt, file));
         editor.add({
           name: "question_list",
           description: listDescription,
