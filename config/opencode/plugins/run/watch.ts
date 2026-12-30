@@ -1,5 +1,5 @@
 import type { Service } from "../question/service.ts";
-import { call, resume, watch, withdraw, type View } from "./runner.ts";
+import { call, resume, starter, watch, withdraw, type View } from "./runner.ts";
 import { kept, runs, saved } from "./state.ts";
 
 const young = 60_000;
@@ -22,9 +22,8 @@ export function watcher(core: Service, fail: (what: string, error: unknown) => v
 
   /** Copies a run into the ledger. Its result is acknowledged only once it's out of this process's hands. */
   const record = async (id: string, view: View) => {
-    // A restarted runner says `lost` because of a file agents can write to, so that alone is no answer from him.
-    if (view.by && view.phase !== "offered" && view.phase !== "lost")
-      await core.starting(id, view.by === "phone" ? "phone" : "tui");
+    const via = starter(view);
+    if (via) await core.starting(id, via);
     if (!over(view) || !view.result || view.told) return;
     if (!receipts.has(id)) {
       await core.ended(id, view.result);

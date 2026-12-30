@@ -36,6 +36,12 @@ const View = Schema.Struct({
 });
 export type View = typeof View.Type;
 
+// A restarted runner says `lost` because of a file agents can write to, so that alone is no answer from him.
+export function starter({ phase, by }: View) {
+  if (!by || phase === "offered" || phase === "lost") return;
+  return by === "phone" ? "phone" : "tui";
+}
+
 const Reply = Schema.Struct({ ok: Schema.Boolean, error: Schema.optionalKey(Schema.String) });
 const Opened = Schema.Struct({
   mode: Schema.String,

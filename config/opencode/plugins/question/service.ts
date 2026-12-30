@@ -8,7 +8,7 @@ import { frozen, halted } from "../sessions/hold.ts";
 import { inventory } from "../sessions/inventory.ts";
 import { parked } from "../sessions/park.ts";
 import { question as limitCard, waiting as quotaWait } from "../sessions/quota.ts";
-import { withdraw, type Result } from "../run/runner.ts";
+import { starter, withdraw, type Result, type View } from "../run/runner.ts";
 import { running as activeRuns, spec } from "../run/state.ts";
 import * as tell from "../run/tell.ts";
 import { tag } from "../sessions/tags.ts";
@@ -464,27 +464,38 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
       if (question?.state === "open") await start(question, via);
     });
 
+  const conclude = async (question: Question, { text, closed }: { text: notice.Text; closed: boolean }) => {
+    const told = {
+      id: SessionMessage.ID.make(`msg_${question.id.slice(4)}`),
+      to: question.asker,
+      ...text,
+      delivered: false,
+      state: "ended",
+      by: "run",
+    } as const;
+    const settled = { by: question.asker, at: Date.now(), why: text.description };
+    const next: Question = {
+      ...question,
+      ...(closed ? { state: "closed", settled } : {}),
+      notices: [...question.notices, told],
+    };
+    await book.save(next);
+    after(next);
+    return next;
+  };
+
+  const overtaken = async (question: Question, view: View) => {
+    const via = starter(view);
+    if (via) return start(question, via);
+    if (!view.result) throw new Error("the run can't be taken back");
+    return conclude(question, { text: tell.ended(question, view.result), closed: true });
+  };
+
   const report = (id: string, write: (question: Question) => { text: notice.Text; closed: boolean } | undefined) =>
     serial(id, async () => {
       const question = await book.load(id);
       const said = question && !ran(question) && write(question);
-      if (!question || !said) return;
-      const told = {
-        id: SessionMessage.ID.make(`msg_${id.slice(4)}`),
-        to: question.asker,
-        ...said.text,
-        delivered: false,
-        state: "ended",
-        by: "run",
-      } as const;
-      const settled = { by: question.asker, at: Date.now(), why: said.text.description };
-      const next: Question = {
-        ...question,
-        ...(said.closed ? { state: "closed", settled } : {}),
-        notices: [...question.notices, told],
-      };
-      await book.save(next);
-      after(next);
+      if (question && said) await conclude(question, said);
     });
 
   /** Resolves once the session has the result, or Cullyn knows that it can't. */
@@ -545,7 +556,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
         if (problem) return { refuse: { type: "bad_answer", message: problem } };
       }
       const going = hasRunner(question) && question.state === "open" ? await withdraw(id) : undefined;
-      if (going) return settledAlready(await start(question, going.by === "phone" ? "phone" : "tui"));
+      if (going) return settledAlready(await overtaken(question, going));
       if (next.state === "answered") await keep(id, images);
       const shown = row(next, found.row.title, quiet.read([next]).get(next.asker));
       return { next: await commit(next), changed: true, row: shown };
