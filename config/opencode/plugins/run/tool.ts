@@ -5,6 +5,7 @@ import { statSync } from "node:fs";
 import path from "node:path";
 import { expand } from "../guard/paths.ts";
 import { review } from "../guard/review.ts";
+import { entry } from "../guard/secrets.ts";
 import { mint } from "../question/ledger.ts";
 import { caps, Line } from "../question/rpc.ts";
 import type { Service } from "../question/service.ts";
@@ -26,7 +27,7 @@ const Input = Schema.Struct({
   }),
   expects: Schema.optionalKey(Schema.String).annotate({
     description:
-      "What he will have to type or answer, and any secret the output will show. Leave it out when nothing is.",
+      "What he will have to type or answer, never a secret to enter, and any secret the output will show. Leave it out when nothing is.",
   }),
   insist: Schema.optionalKey(Line(200)).annotate({
     description:
@@ -35,7 +36,7 @@ const Input = Schema.Struct({
 });
 
 const description = [
-  "Ask Cullyn to run commands, from his phone or his desk. He can watch, type passwords and answers, and stop it. Use it for anything that needs root or his input, and the shell for everything else.",
+  "Ask Cullyn to run commands, from his phone or his desk. He can watch, type his `sudo` password and answers, and stop it. Use it for anything that needs root, his passkey or his answers, `secret` for any token, key or password he must hand over, and the shell for everything else.",
   "It opens a card and returns its ID at once. Keep working: his answer and the result arrive as notices, so never poll or call it again for the same commands.",
   "When every command is `sudo` and plain words, he approves the whole set with one passkey tap and none of them can read input. Otherwise the commands run in one shell terminal, and each `sudo` inside asks him for its own tap.",
   'Run a script directly, `sudo ./fix.sh` and not `sudo sh fix.sh`, so root runs exactly the file he approved. Its `$0` is then `/proc/self/fd/3`, so find its folder with `dirname "$(readlink -f "$0")"`.',
@@ -64,7 +65,8 @@ async function screened(commands: readonly string[], agent: string, cwd: string)
       if ("problem" in result) return [{ text: `\`${command}\`: ${result.problem}`, raise: result.raise }];
       if (result.push || result.merges?.length)
         return [{ text: `\`${command}\` pushes or lands commits; use \`publish\` or the shell instead` }];
-      return [];
+      const asks = entry(command);
+      return asks ? [{ text: `\`${command}\`: ${asks.problem}`, raise: asks.raise }] : [];
     }),
   );
   return found.flat();

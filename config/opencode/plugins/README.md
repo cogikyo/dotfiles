@@ -594,7 +594,7 @@ If the copy is missing or predates those filenames, run `cogictl preview` again 
 Report a failed save.
 After an interruption, repeating `keep` with the same link, files and work folder preserves the original entry.
 
-**While a read card is open**, `question/server.ts` refuses the asker's `publish`, `run`, `build/*` subagents, new or changed workflow plans, and edits outside `/tmp/opencode/` except to its own standing file.
+**While a read card is open**, `question/server.ts` refuses the asker's `publish`, `run`, `secret`, `build/*` subagents, new or changed workflow plans, and edits outside `/tmp/opencode/` except to its own standing file.
 Shell commands, reads, scouts, reviews, mail and lanes already running go on.
 Any answer or dismissal ends the hold, and so does closing the session.
 A session has one open read card at a time, so asking a new one closes the earlier one.
@@ -622,7 +622,7 @@ If the save fails, the card doesn't open.
 It sends the folder to the trash and leaves just the page ID and date in `.removed/PAGE_ID.json`, so Lab knows to delete its copy.
 Deleting the folder by hand won't tell Lab.
 
-**Explain**, on every card but a run, sends a fixed sentence as his answer that asks for such a write-up.
+**Explain**, on every card but a run or a secret, sends a fixed sentence as his answer that asks for such a write-up.
 In the TUI it takes a second press, as **× Dismiss** does, and a draft reply stays in the composer.
 
 ### Legacy form
@@ -2073,7 +2073,8 @@ Shell writes (`cp`, `tee`, `>`) are not covered.
 ## Run
 
 `run` asks Cullyn to run 1 to 8 commands, from his phone or his desk, and returns a [question card](#question-cards) ID at once.
-Use it for anything that needs root or his input, and `shell` for the rest.
+Use it for anything that needs root, his passkey or his answers, and `shell` for the rest.
+For a token, key or password he has to hand over, use [`secret`](#secret-cards).
 Only top-level sessions can call it; a child returns the commands to its parent as a blocker.
 If it fails before it asks for root, there is no second root tool: the agent reports the failure, and Cullyn can still use `sudo` in his own terminal.
 
@@ -2100,13 +2101,16 @@ Opening the card uses up that refusal, so asking again starts over.
 If permission is denied or the card can't open, the refusal still counts.
 Refusals stay in memory through a plugin reload, and a restart forgets them.
 
-Agents can insist on three kinds of command, and every other refusal is final and doesn't mention `insist`:
+Agents can insist on four kinds of command, and every other refusal is final and doesn't mention `insist`:
 
 - `systemctl` starting, stopping, restarting, reloading, killing or resetting `cardrun-*`, `ganglia-*` and `turnkey*` units by name.
 - `pkill` or `pgrep` with `-f` and one pattern, and `pkill` or `killall` on one of those units.
 - `rm` on absolute or `~/` paths that aren't, don't hold and don't sit inside anything hidden from agents.
+- `cogictl` and `dctl` commands listed in `guard/secrets.ts`, which prompt him for a secret.
+  - `run` refuses these, names [`secret`](#secret-cards), and says to ask COGICTL if that refuses too.
+  - The shell doesn't, since it can't prompt him. A script that prompts isn't caught.
 
-The whole command must match a shape in `guard/legible.ts`, with only plain `sudo` in front, and one final refusal makes the whole list final.
+The whole command must match a shape in `guard/legible.ts` or `guard/secrets.ts`, with only plain `sudo` in front, and one final refusal makes the whole list final.
 
 ### Answering a run card
 
@@ -2150,6 +2154,52 @@ That version can't deliver a result, and a card still open there would never set
 ~/.local/state/cogictl/organs/ganglia.lab/bin/cardrun list
 ```
 
+### Secret cards
+
+`secret({ receiver, reason })` asks Cullyn for a secret only he can supply, and returns a card ID at once.
+`receiver` is a name on `cogictl`'s list, and `reason` is one line on why it's needed now.
+Only top-level sessions can call it, and it uses the `run` permission.
+It refuses a session tagged `REFUSALS`, and any fork of one, because Lab doesn't show those.
+The secret goes from his browser through `cardrun` to `cogictl`, so it never enters OpenCode.
+
+The tool runs `/usr/local/bin/cogictl secret offer` first, and opens no card if that refuses or `cardrun`'s queue is full.
+He enters the secret on the session's page in Lab.
+At the desk, the card shows **Open in Lab** and **Dismiss**, and takes no text.
+
+The row has `secret: true` and no `terminal`.
+Only the runner settles it as answered, when he starts saving, so an answered row doesn't mean the secret was saved.
+The ledger refuses every answer, every reopening, and any text on his dismissal.
+A session can still close its own card with a reason.
+
+After a reload, a save that ended as not sure closes the row instead, because the runner's saved state alone doesn't prove he started it.
+The desk then shows "Closed: Not sure if the secret was saved", not "Dismissed".
+
+The result is a notice in words fixed in `run/tell.ts`, and nothing the runner prints reaches the session:
+
+- **Saved:** the work that needed it can go on.
+- **Refused:** nothing was saved, and the notice says whether to ask again.
+- **Not sure:** it may have been saved. The session doesn't retry, and mails COGICTL.
+- **Dismissed:** nothing was saved, and the session doesn't ask again.
+
+If a pasted Cloudflare token might still exist, the notice says to delete it in Cloudflare, and to ask him in chat whether it's gone.
+
+> [!IMPORTANT] Remove the opener before going back to an older plugin
+>
+> A version without secret cards drops the marker, stores text typed on the row and lets him reopen it.
+
+1. Ship a version without `run/secret.ts` and its two lines in `question/server.ts`. Keep everything else, so open cards still settle and refuse text.
+2. End the open cards, and wait until `cardrun list` prints nothing.
+3. Wait until Lab has stored a state with no secret rows. Settled ones stay listed for 24 hours.
+4. Wait until the ledger holds no secret rows. It keeps settled ones for seven days, and an older version would reopen one by ID. This must print `{"n":0}`:
+
+   ```sh
+   opencode-db "SELECT count(*) AS n FROM kv WHERE key GLOB 'plugin:*:q/*' AND json_extract(value, '$.secret') = 1"
+   ```
+
+   The count leaves out sessions tagged `REFUSALS` after they asked, so also wait eight days from the last secret card's close.
+
+5. Load the older version.
+
 ## Retitle
 
 Use `<leader>s` (`/retitle`) to generate a new root title, or `<leader>shift+r` (`/caps`) to pin in caps or unpin with a fresh Title Case title.
@@ -2184,7 +2234,7 @@ The root title heads each notice except mail.
 The body takes the first line with a letter or digit from the reply, first question, permission action or error.
 Idle reminders have no body.
 
-- [Run cards](#run) notify immediately. Other questions wait for idle.
+- [Run](#run) and [secret](#secret-cards) cards notify immediately. Other questions wait for idle.
 - Successful children send their own lane notice, using the agent name for one-shots.
   A root woken by successful lanes skips duplicate completion if no user message started the turn and the TUI saw its start.
   Failed or cancelled lanes and turns woken only by other notices still notify.
