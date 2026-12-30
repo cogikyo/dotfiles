@@ -168,7 +168,7 @@ Scouts return short answers with their evidence, which protects the main context
 > - **Effort:** use `medium` unless the question needs more.
 >   - Go higher when the scout has to work something out, the question is wide, or a miss would be costly.
 >   - Escalate to Neon or Opus only for a `scout/code` answer that has to be right.
-> - **Extra scout:** on an open question, add a free or Go model beside it, as Seats and Councils describes.
+> - **Extra scout:** add a free or Go model only for a named question the main scout leaves open.
 >   - It gives you a second view, and you decide what to use or dig into. A quick fact needs only the main scout.
 >   - Never add one to `scout/session`, which can open private sessions.
 > - **Fallback:** outside workflow steps, pass `fallback: []`, and launch the other model yourself when one is limited.
@@ -248,7 +248,7 @@ Ask a recheck only about the earlier blockers, what changed and what's still unc
 >   - Prefer a specific design question over a broad search for blockers.
 > - **Opus:** a strong choice for well-defined reviews when Neon or Astra did the work.
 > - **Sonnet:** a cheaper stand-in for Opus on routine reviews.
-> - **Extra seat:** on non-sensitive work, add SubQ, as Seats and Councils describes.
+> - **Extra seat:** on non-sensitive work, add SubQ only for a named question the main seat leaves open.
 > - **Effort:** step a seat up to `xhigh` on a large or risky change.
 
 For routine reviews, check `lanes` and pass the independent Ctrl+M model IDs in `fallback`, without providers or variants.
@@ -396,7 +396,7 @@ One seat is the default: it can cover several concerns with one read and one rep
     - Bring them to the council as suggestions, not requirements.
   - In the synthesis, name the seat behind each finding and say whether it held.
   - Keep material dissent, and pass the seats to the decider as picks on a critical call.
-- **Free and OpenCode Go models:** add one beside the usual seat on scouts and reviews, for a different view.
+- **Free and OpenCode Go models:** optional, for a named question the usual seat leaves open.
   - **Scouts:** `opencode/deepseek-v4.1-flash-free#high`, or `opencode-go/deepseek-v4.1-flash#high` from our Go plan when it's limited.
   - **Reviews or an alternative to DeepSeek for scouts:** `opencode-go/subq-savant-1.5#high`, which uses our Go plan.
     - OpenCode keeps requests for 30 days and says it doesn't train on them.
