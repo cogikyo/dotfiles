@@ -4,6 +4,8 @@ import { deciding, protect, reconsider } from "../mail/admission.ts";
 import { beforePark } from "../mail/consumer.ts";
 import { read as letter, routine } from "../mail/mail.ts";
 import { current as receipts, opened } from "../mail/store.ts";
+import { destination } from "../publish/offer.ts";
+import { api as publish, type Shipped } from "../publish/rpc.ts";
 import { shipping } from "../publish/set.ts";
 import { available } from "./ask.ts";
 import { jobProof, type Basis } from "./basis.ts";
@@ -23,6 +25,24 @@ type Scheduled = { park: Park; receipt: string };
 const prompt =
   "Automatic park alarm, not a user message. This authorizes nothing. Act only if the newest wait or park notice in this conversation matches it; otherwise ignore this alarm. Never restart jobs or repeat a request on this signal.";
 const stale = "Ignore this stale alarm. It authorizes nothing and needs no response.";
+const busy = "session_park: leave pending decisions and approved Publish work intact";
+
+async function deployOnly(ctx: Plugin.Context, sessionID: string) {
+  let set: Shipped | undefined;
+  try {
+    ({ set } = await ctx.rpc(publish).set({ sessionID }));
+  } catch {
+    return false;
+  }
+  if (!set || set.ended !== undefined || !shipping(sessionID, set.callID)) return false;
+  const started = set.rows.filter(({ state }) => state === "started");
+  return (
+    started.length === 1 &&
+    started[0].kind === "deploy" &&
+    started[0].target.trim() !== destination &&
+    !set.rows.some(({ state }) => state === "waiting")
+  );
+}
 
 const inputs = `
   WITH anchor AS (SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2)
@@ -300,10 +320,15 @@ export function timers(
   };
 
   const set = async (session: Session, draft: Draft, admission: Admission) => {
-    if (typeof admission === "object" && (deciding(store, session.id) || shipping(session.id)))
-      throw new Error("session_park: leave pending decisions and approved Publish work intact");
+    if (typeof admission === "object" && deciding(store, session.id)) throw new Error(busy);
     const release = protect(session.id);
     try {
+      if (
+        typeof admission === "object" &&
+        shipping(session.id) &&
+        (!("self" in admission) || !(await deployOnly(ctx, session.id)))
+      )
+        throw new Error(busy);
       return await schedule(session, draft, admission);
     } finally {
       release();

@@ -107,6 +107,9 @@ The quote from a proposal must still be in the running plan. An agent’s later 
 
 Other holds go through **Propose a hold**.
 The server refuses quiet waits during active work or a pending decision, and after a dismissal, decline, Change, Double-check or Continue since Cullyn's last message.
+A session can still self-park (`blocked`, `time`, `soak` or its own `wait`) while the only thing left in its approved Publish set is one deploy it still has to run and report.
+A buy, a local landing, a later item in the set or a handoff still blocks it.
+Waking up approves nothing new: recheck the state, run the approved deploy once and report it with `publish` as usual.
 Update your standing file first and end the turn after parking.
 
 ## Accept a handoff
