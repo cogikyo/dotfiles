@@ -46,8 +46,9 @@ export const spec = (id: string) => Schema.decodeUnknownSync(Spec)(read(id, "spe
 const busy = ({ phase, told }: { phase: Phase; told?: boolean }) => phase !== "offered" && !told;
 
 /** Runs from the moment they start until their session has the result. */
-export function running() {
+export function running(allowed?: ReadonlySet<string>) {
   return runs().flatMap(({ id }) => {
+    if (allowed && !allowed.has(id)) return [];
     const found = saved(id);
     if (!found || !busy(found)) return [];
     return [{ id, sessionID: spec(id).session_id }];

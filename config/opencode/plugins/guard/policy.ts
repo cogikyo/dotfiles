@@ -1109,7 +1109,7 @@ function carded(parsed: ReturnType<typeof parsePush>, { place, repo }: Work) {
   );
 }
 
-function workplace({ args, cwd }: Reading, roots = attended): Work | undefined {
+export function workplace({ args, cwd }: Pick<Reading, "args" | "cwd">, roots = attended): Work | undefined {
   for (const place of locate(args, cwd).places) {
     if (place === undefined) continue;
     const real = located(place);

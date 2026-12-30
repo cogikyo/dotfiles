@@ -2246,6 +2246,33 @@ Only `questions` and `workflow` retain inputs, and only those two and `mail` ret
 For a `live` newest reply, read `GET /api/session/{id}/message/{messageID}` because storage can lag.
 Unknown sessions return `missing`; hidden sessions and those with a deleted ancestor return `refusals`.
 
+### KPI file
+
+`kpis` counts how much supervision agents need, for Lab's Dashboard.
+Costello calls it every 5 minutes, and it answers within 25 seconds or fails on its own.
+`sessions/kpis/` saves session IDs, times and outcomes in `${XDG_STATE_HOME:-~/.local/state}/opencode/kpis.db`, never titles or message text.
+It leaves out hidden sessions, forks, automations and anything under `~/LeadPier` or `~/trend`.
+
+> [!CAUTION] Don't delete `kpis.db`
+>
+> - OpenCode keeps no history of holds, parks and waits, so Turnaround and Idle would start over.
+> - Question cards older than 7 days are gone from OpenCode, so ★ would lose them too.
+
+- **Events** are his answers, first plan and close picks, and repair rounds, read per session from a saved position.
+- **Spans** are each open task's status over time, from the same classifier as the `idle` query.
+  - More than 11 minutes between calls counts as unsampled, never as idle.
+- **A period** is sent only if recording covers all of it.
+- **Rows** older than 61 days are deleted.
+
+All reading happens in a separate process.
+Only live forms and permissions are checked in OpenCode's server, one session member at a time with a break before each.
+
+> [!IMPORTANT] Keep reads out of the server
+>
+> A full `survey` in the server froze every session for over a second.
+
+After changing a KPI's meaning, raise `version` in the reply and restart that KPI's `since`.
+
 ### Step table
 
 `sessions/steps.ts` keeps one row per OpenCode assistant step or Grok CLI turn in `${XDG_STATE_HOME:-~/.local/state}/opencode/steps.db`.

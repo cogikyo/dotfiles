@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -62,16 +63,16 @@ const subtree = `
   GROUP BY tree.top
   HAVING NOT MAX(session.time_busy IS NOT NULL AND (session.time_idle IS NULL OR session.time_busy > session.time_idle))`;
 
-export function idleSince(file: string, askers: ReadonlySet<string>): ReadonlyMap<string, number> {
+export function idleSince(file: string | Database, askers: ReadonlySet<string>): ReadonlyMap<string, number> {
   if (!askers.size) return new Map();
-  return new Map(
-    opened(file, (db) =>
+  const read = (db: Database) =>
+    new Map(
       db
         .query<{ top: string; since: number }, [string]>(subtree)
         .all(JSON.stringify([...askers]))
         .map(({ top, since }) => [top, since] as const),
-    ),
-  );
+    );
+  return typeof file === "string" ? opened(file, read) : read(file);
 }
 
 const folder = () =>

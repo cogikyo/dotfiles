@@ -22,6 +22,7 @@ import { applyDefault, modelChanged, newRole } from "./defaults.ts";
 import { opener } from "./handoff.ts";
 import { inventory, waits } from "./inventory.ts";
 import { Resolution, Resolve, resolve } from "./issues.ts";
+import { readKpis } from "./kpis.ts";
 import { read } from "./messages.ts";
 import { catalog, models, orchestratorDefault, select, setModel, setOrchestratorDefault } from "./model.ts";
 import { notices, parkNotice } from "./notices.ts";
@@ -515,6 +516,10 @@ export default Plugin.define({
         );
         return reply;
       },
+      kpis: (_, context) =>
+        readKpis(store, controller.signal, context.signal).catch(() =>
+          context.error("unavailable", "sessions: KPIs unavailable", {}),
+        ),
       park: requests(ctx, store, asks),
       unpark: unparks.request,
       setTitle: rename(ctx, store),

@@ -7,9 +7,9 @@ const kinds = (label: string, column: string, known: string[], from: string) =>
   `(SELECT group_concat(DISTINCT reason ORDER BY reason) FROM (SELECT '${label} ' ||
     iif(${column} IN (${list(known)}), ${column}, 'other') AS reason FROM ${from}))`;
 
-export function reasons(session: string, schema: string) {
+export function reasons(session: string, schema: string, active = running()) {
   const is = activity(session, schema);
-  const runs = list(running().map((run) => run.sessionID));
+  const runs = list(active.map((run) => run.sessionID));
   return `concat_ws(',', iif(${is.busy}, 'busy'), iif(${is.suspended}, 'suspended'),
     iif(${is.compacting}, 'compacting'), iif(${session}.id IN (${runs}), 'run'),
     ${kinds("queued", "type", ["user", "synthetic", "compaction", "move"], is.inbox)},

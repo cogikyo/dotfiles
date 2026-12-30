@@ -154,7 +154,27 @@ export function providerStats(file: string, steps: string, now = Date.now()): Pr
 const Reply = Schema.Union([ProviderStats, Schema.Struct({ error: Schema.String })]);
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Reply));
 
-export async function readStats<A extends object>(
+type Probe<T> = (input: T, signal: AbortSignal) => Promise<unknown>;
+
+function channel<T>(probe: Probe<T>, signal: AbortSignal) {
+  const end = new AbortController();
+  const stop = () => end.abort();
+  const pending = AbortSignal.any([signal, end.signal]);
+  return {
+    onDisconnect: stop,
+    onExit: stop,
+    ipc(input: T, child: Bun.ReadableSubprocess) {
+      if (pending.aborted || child.killed) return;
+      void probe(input, pending)
+        .then((reply) => !pending.aborted && !child.killed && child.send(reply))
+        .catch(() => {
+          if (!pending.aborted && !child.killed) child.kill();
+        });
+    },
+  };
+}
+
+export async function readStats<A extends object, T = never>(
   store: string,
   signal: AbortSignal,
   job: {
@@ -163,22 +183,26 @@ export async function readStats<A extends object>(
     timeout: number;
     steps?: string;
     args?: string[];
+    probe?: Probe<T>;
     decode: (text: string) => Option.Option<A | { error: string }>;
   },
 ) {
   const deadline = AbortSignal.timeout(job.timeout);
+  const active = AbortSignal.any([signal, deadline]);
+  const ipc = job.probe && channel(job.probe, active);
   const proc = Bun.spawn([process.execPath, fileURLToPath(job.url), store, job.steps ?? "", ...(job.args ?? [])], {
     env: { ...process.env, BUN_BE_BUN: "1" },
     stdout: "pipe",
     stderr: "pipe",
+    ...ipc,
     killSignal: "SIGKILL",
-    signal: AbortSignal.any([signal, deadline]),
+    signal: active,
   });
   const [stdout, stderr] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
     proc.exited,
-  ]);
+  ]).finally(ipc?.onExit);
   if (proc.signalCode && signal.aborted) throw new Error(`${job.name} aborted by the caller`);
   if (proc.signalCode && deadline.aborted) throw new Error(`${job.name} timed out after ${job.timeout / 1000}s`);
   if (proc.signalCode) throw new Error(`${job.name} killed by ${proc.signalCode}`);

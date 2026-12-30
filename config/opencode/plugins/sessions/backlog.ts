@@ -13,7 +13,7 @@ export type Shaped = Omit<Scanned, "updated"> & { updated: string };
 const SCOPED = 32;
 type Ref = { sessionID: string; metadata?: Readonly<Record<string, unknown>> };
 type Live = { forms: readonly Ref[]; permissions: number } | "unloaded" | "failed";
-type Found = { live: Live[]; flow: Flow | undefined | null; outcome?: Stored | "failed"; ledger: Read };
+export type Found = { live: Live[]; flow: Flow | undefined | null; outcome?: Stored | "failed"; ledger: Read };
 
 const call = Schema.is(Schema.Struct({ messageID: Schema.String, id: Schema.String }));
 const open = (episode?: Episode) => episode?.state === "open" || episode?.state === "queued";
@@ -31,12 +31,18 @@ function kind(episode: Episode) {
   return episode.tool === "question" || episode.tool === "finished" ? "question" : undefined;
 }
 
-async function look({ id, directory, workspace }: Member): Promise<Live> {
+export async function look({ id, directory, workspace }: Member): Promise<Live> {
   try {
     return (await requests({ directory, workspaceID: workspace }, id)) ?? "unloaded";
   } catch {
     return "failed";
   }
+}
+
+export function formRef({ sessionID, metadata }: Ref): Ref {
+  const tool = metadata?.tool;
+  if (!call(tool)) return { sessionID };
+  return { sessionID, metadata: { kind: metadata?.kind, tool: { messageID: tool.messageID, id: tool.id } } };
 }
 
 function owns(form: Ref, row: Shaped, episode: Episode) {
@@ -146,12 +152,13 @@ export function judge(row: Shaped, found: Found) {
   };
 }
 
+export function doneRef({ id, finish }: Shaped) {
+  if (finish?.tool === "done" && open(finish) && finish.call)
+    return { sessionID: id, messageID: message(finish), callID: finish.call };
+}
+
 async function gather(ctx: Plugin.Context, row: Shaped, all: Read, scoped: boolean): Promise<Found> {
-  const { finish } = row;
-  const ref =
-    finish?.tool === "done" && open(finish) && finish.call
-      ? { sessionID: row.id, messageID: message(finish), callID: finish.call }
-      : undefined;
+  const ref = doneRef(row);
   const [live, flow, outcome, ledger] = await Promise.all([
     Promise.all(row.members.map(look)),
     ctx

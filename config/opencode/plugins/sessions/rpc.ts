@@ -162,6 +162,33 @@ export const Dashboard = Schema.Struct({
 });
 export type Dashboard = typeof Dashboard.Type;
 
+const Series = Schema.Array(Count);
+const Rate = Schema.Struct({ k: Series, n: Series, out: Count });
+const Duration = Schema.Struct({
+  n: Series,
+  mid: Schema.Array(Schema.Int.check(Schema.isGreaterThanOrEqualTo(-1))),
+  median: Schema.optional(Count),
+  out: Count,
+});
+const phases = <S extends Schema.Constraint>(phase: S) =>
+  Schema.Struct({ now: Schema.optional(phase), prev: Schema.optional(phase) });
+const rate = phases(Rate);
+const Metrics = Schema.Struct({
+  star: rate,
+  workflow: rate,
+  done: rate,
+  repair: rate,
+  turnaround: phases(Duration),
+  idle: rate,
+});
+export const Kpis = Schema.Struct({
+  version: Schema.Literal(1),
+  observed_at: Schema.String,
+  since: Schema.Record(Schema.Literals(["star", "workflow", "done", "repair", "turnaround", "idle"]), Schema.String),
+  windows: Schema.Array(Schema.Struct({ period: Schema.Literals(["8h", "24h", "7d", "30d"]), kpis: Metrics })),
+});
+export type Kpis = typeof Kpis.Type;
+
 const Change = Schema.Struct({
   sessionID: RootID,
   title: Schema.optional(Schema.String),
@@ -347,6 +374,11 @@ export const api = Rpc.define({
     dashboard: {
       input: Schema.toStandardSchemaV1(Schema.Struct({})),
       output: Schema.toStandardSchemaV1(Dashboard),
+    },
+    kpis: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({})),
+      output: Schema.toStandardSchemaV1(Kpis),
+      errors: { unavailable: rejected },
     },
     park: {
       input: Schema.toStandardSchemaV1(Request),

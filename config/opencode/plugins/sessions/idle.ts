@@ -1,11 +1,11 @@
 import type { Database } from "bun:sqlite";
 import { Option, Schema } from "effect";
+import type { running } from "../run/state.ts";
 import { halts, holds, humanInput } from "./hold.ts";
 import { told, type Notice } from "./ledger.ts";
 import { decided, landing, noted, settlers } from "./notes.ts";
 import { parked } from "./park.ts";
 import { reasons } from "./live.ts";
-import type { Reader } from "./query.ts";
 import { eligible, recover } from "./roles.ts";
 import { reader as stopped } from "./stops.ts";
 import { tag } from "./tags.ts";
@@ -116,11 +116,11 @@ const roster = `
     idle_outcome AS outcome, revert IS NOT NULL AS revert
   FROM session_v2 WHERE parent_id IS NULL AND time_archived IS NULL ORDER BY id`;
 
-const family = (raw: string) => `
+const family = (raw: string, active?: ReturnType<typeof running>) => `
   WITH RECURSIVE tree(id) AS (
     SELECT ?1 UNION SELECT child.id FROM session_v2 AS child JOIN tree ON child.parent_id = tree.id
   )
-  SELECT s.id, s.directory, s.workspace_id AS workspace, s.time_idle AS idle, ${reasons("s", raw)} AS reasons
+  SELECT s.id, s.directory, s.workspace_id AS workspace, s.time_idle AS idle, ${reasons("s", raw, active)} AS reasons
   FROM tree JOIN session_v2 AS s ON s.id = tree.id`;
 
 const calls = `
@@ -136,9 +136,9 @@ const calls = `
     AND json_extract(c.value, '$.type') = 'tool' AND json_extract(c.value, '$.name') IN (${named})
   ORDER BY 1, 4`;
 
-const inputs = `
+const inputs = (client?: "lab") => `
   SELECT id, seq, time_created AS created, type,
-    (${humanInput("data")}) AS human,
+    (${humanInput("data", client)}) AS human,
     json_extract(data, '$.metadata.source') AS source,
     json_extract(data, '$.metadata.state') AS state,
     json_extract(data, '$.metadata.callID') AS call,
@@ -248,8 +248,8 @@ function cleanup(draft: Draft, messages: readonly Input[]) {
   return prior?.source === "done" && prior.state === "cleanup";
 }
 
-function episodes(db: Database, id: string) {
-  const messages = db.query<Input, [string]>(inputs).all(id);
+function episodes(db: Database, id: string, client?: "lab") {
+  const messages = db.query<Input, [string]>(inputs(client)).all(id);
   const notes = messages.filter((input) => input.type === "synthetic" && input.source && settles.has(input.source));
   const drafts = db
     .query<Call, [string]>(calls)
@@ -287,7 +287,10 @@ function episodes(db: Database, id: string) {
   return { finish: shape(finish), hold: shape(hold), gaps, spoke: spoke?.created };
 }
 
-function assigned(row: Root, metadata: Readonly<Record<string, unknown>> | null): Scanned["role"] | undefined {
+export function assigned(
+  row: Pick<Root, "id" | "title">,
+  metadata: Readonly<Record<string, unknown>> | null,
+): Scanned["role"] | undefined {
   if (metadata?.sessionRole === undefined) return "none";
   const assignment = recover({ id: row.id, title: row.title ?? undefined, metadata });
   if (!assignment) return "invalid";
@@ -331,17 +334,17 @@ function flags(
 
 function evidence(
   db: Database,
-  raw: string,
+  query: { tree: string; client?: "lab" },
   found: NonNullable<ReturnType<typeof candidate>>,
   stops: ReturnType<typeof stopped>,
 ): Scanned {
   const { row, metadata, role } = found;
   const tree = db
-    .query<Member & { idle: number | null; reasons: string }, [string]>(family(raw))
+    .query<Member & { idle: number | null; reasons: string }, [string]>(query.tree)
     .all(row.id)
     .map(({ reasons: active, idle, ...member }) => ({ member, idle, active: active ? active.split(",") : [] }));
   const park = metadata?.park === undefined ? undefined : parked(metadata)?.wake.kind;
-  const { finish, hold, gaps, spoke } = episodes(db, row.id);
+  const { finish, hold, gaps, spoke } = episodes(db, row.id, query.client);
   const members = new Set(tree.map(({ member }) => member.id));
   const notices = told(db, row.id, members, spoke);
   const idle = Math.max(...tree.flatMap((member) => member.idle ?? []));
@@ -370,13 +373,19 @@ function evidence(
   };
 }
 
-export const scan: Reader = (db, args, raw) => {
+export function scan(
+  db: Database,
+  args: { offset?: number | null; limit: number },
+  raw: string,
+  scope?: { roots: ReadonlySet<string>; runs: ReturnType<typeof running>; client: "lab" },
+) {
   const offset = args.offset ?? 0;
   const stops = stopped(db);
   return db
     .query<Root, []>(roster)
     .all()
+    .filter((row) => !scope || scope.roots.has(row.id))
     .flatMap((row) => candidate(row) ?? [])
     .slice(offset, offset + args.limit)
-    .map((found) => evidence(db, raw, found, stops));
-};
+    .map((found) => evidence(db, { tree: family(raw, scope?.runs), client: scope?.client }, found, stops));
+}
