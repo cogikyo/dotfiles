@@ -21,6 +21,8 @@ It shows desk QA under Waiting without clearing the park.
 > Park yourself without review only under **Quiet waits**.
 > For other holds, including a new delay, soak or freeze, use `session_park` with `ask: true`.
 > Never park to make a session look done.
+> When nothing is left to do, don't park in case Cullyn needs the session later, unless he asks for it.
+> Follow **Finishing** in `COLLAB.md` instead, or **Standby** as an assigned Owner, PM or Maintainer.
 > Never park finished work, or work you can start, behind a booked time, another session's card or another release, unless you need that release's code.
 
 An assigned Owner or PM can't be parked, except by its own work wait or an earlier park that stayed when it took the role.
