@@ -44,6 +44,7 @@ Stopping after the cut leaves a plain default, and plain is still slop.
 
 - Say in one sentence which real thing the work is about.
 - Draw from that thing: its shape, its material, how it moves.
+- If the idea is a real film, photo or scan that should come apart under touch, load `living-pictures`.
 - Let the idea become the whole screen, even one people open every day.
 - Make the content and the controls part of the drawing, instead of a list beside it.
 - Let the drawing carry the facts, so its sizes and movement mean something.
