@@ -9,7 +9,7 @@ import { tool as cleanupTool, guardReleases } from "../cleanup/tool.ts";
 import { atCall, follows, protect } from "../mail/admission.ts";
 import { located } from "../mail/store.ts";
 import { active as assignment, leads, maintainer } from "../sessions/roles.ts";
-import { choice, closes, form, Input } from "./offer.ts";
+import { choice, closes, form, Input, summaryProblem } from "./offer.ts";
 import { keep, kept, type Offer as Opened, premature, readback, register, system, withdraw } from "./outcome.ts";
 import {
   cancelDetach,
@@ -107,6 +107,8 @@ const queue = (run: Run) =>
     const busy = DateTime.toEpochMillis(session.time.busy);
     if (!asSent(file, context, input))
       return yield* new Tool.Error({ message: "Call done again with only recommend, flags and summary." });
+    const problem = summaryProblem(input.summary);
+    if (problem) return yield* new Tool.Error({ message: problem });
     const row = source(file, context);
     const proof = row.note && (yield* consent(run.api, file, context, row.note));
     if (maintainer(assignment(session)) && !proof && !(yield* requested(run, sessionID, row)))
@@ -383,7 +385,7 @@ export default Plugin.define({
         editor.add({
           name: "done",
           description:
-            "Offer Finished after reviewing commits, worktrees and scratch. Maintainers need a request from Cullyn or their overseeing Owner or PM. Recommend keep if you have a concrete reason to stay open and give it in summary. Cleanup and Double-check resume here. Retro closes and starts a fresh review in ~/dotfiles unless REFUSALS protects this session. Use issues to suggest a retro. After Cleanup, recommend closed in the same turn to close without another offer.",
+            "Offer Finished after reviewing commits, worktrees and scratch. Shape summary as a 1-sentence bold lead, short `- ` bullets for caveats/gaps, and a separate 1–2 sentence cleanup line with bold size (<=700 chars outside `Cleanup:` previews; omit raw `/tmp` folder lists unless unique). Maintainers need a request from Cullyn or their overseeing Owner or PM. Recommend keep with a concrete reason in summary. Cleanup and Double-check resume here; Retro closes and starts a fresh review in ~/dotfiles unless REFUSALS protects this session. Use issues to suggest a retro. After Cleanup, recommend closed in the same turn to close without another offer.",
           input: Input,
           options: { codemode: false, permission: "question" },
           execute: queue(run),

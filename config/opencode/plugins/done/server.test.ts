@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { retag, revise, tag, type Change } from "../sessions/tags.ts";
-import { Input } from "./offer.ts";
+import { form, Input, summaryProblem } from "./offer.ts";
 import plugin from "./server.ts";
 
 const sessionID = "ses_owner";
@@ -321,6 +321,38 @@ test("the native tool accepts only a bounded summary, known recommendation and d
   expect(Schema.toJsonSchemaDocument(Input, { onExcessProperty: "error" }).schema.additionalProperties).toBe(false);
 });
 
+test("done enforces summary cap and prose-wall rules while preserving pre-reload Cleanup consent", async () => {
+  const exact700 = `${Array.from({ length: 7 }, () => `- ${"a".repeat(97)}`).join("\n")}a`;
+  expect(Array.from(exact700).length).toBe(700);
+  expect(summaryProblem(`${exact700} https://example.com/${"x".repeat(200)}`)).toBeUndefined();
+  expect(
+    summaryProblem(
+      `**Landed.**\n\n- Checked\n\n${"Cleanup: archive and remove .worktrees/a (2 files). Merged.\n".repeat(15)}\nScratch **0 B** left.`,
+    ),
+  ).toBeUndefined();
+  expect(summaryProblem(`Cleanup: ${"a".repeat(261)}`)).toContain("270-character paragraph");
+  expect(summaryProblem(`${"a".repeat(261)}\n- Checked`)).toContain("261-character paragraph");
+  expect(summaryProblem("One.\n\nTwo.\n\nThree.")).toContain("3 prose paragraphs without a list");
+
+  const over = { ...input, summary: `${exact700}a` };
+  host.store.db.run(
+    "UPDATE session_part SET data = json_set(data, '$.state.input', json(?)) WHERE message_id = 'msg_done'",
+    [JSON.stringify(over)],
+  );
+  expect(await host.offer(over).catch(String)).toContain("701 non-preview characters");
+  expect(host.forms).toEqual([]);
+
+  const legacy: Input = { ...input, summary: "a".repeat(800) };
+  await host.resume();
+  const [info] = host.forms;
+  host.storeForm(form(call, legacy, info.id), { status: "answered", answer: { q0: "cleanup" } });
+  host.store.db.run(
+    "UPDATE session_part SET data = json_set(data, '$.state.input', json(?)) WHERE message_id = 'msg_done'",
+    [JSON.stringify(legacy)],
+  );
+  expect((await host.next()).content).toContain("without another offer");
+});
+
 test("the handoff is root-only, single-use and carries tool origin", async () => {
   host.child = true;
   expect(await host.offer().catch(String)).toContain("top-level");
@@ -387,7 +419,7 @@ for (const answer of silent) {
 
 for (const [state, text] of Object.entries({
   cleanup:
-    "remove only the leftovers listed in the Finished summary under the done skill, then call done with recommend closed before this turn ends; it closes without another offer.",
+    "remove only the approved worktrees/branches and scratch covered by the Finished summary under the done skill, then call done with recommend closed before this turn ends; it closes without another offer.",
   recheck: "Double-check the original ask. Scout for unfinished work, then offer Done again if ready.",
 })) {
   test(`${state}: one resume, no action on a duplicate reply or idle without another done call`, async () => {
@@ -814,6 +846,7 @@ test("closes only finished lanes, detaches only this binding and hands off uncer
   const { content } = await host.offer();
   expect(content).not.toContain("/repo/.worktrees/task");
   expect(content).toContain(checkout);
+  expect(content).toContain("Mention only any limit the card left out; otherwise end chat in one line.");
   expect(content).not.toContain("unrelated");
   await run(host.idle({ sessionID, background: [] }));
   await host.finish();

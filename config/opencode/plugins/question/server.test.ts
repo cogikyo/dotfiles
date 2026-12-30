@@ -738,4 +738,38 @@ describe("questions tool", () => {
     expect(Object.keys(parameters?.properties ?? {})).toEqual(["ask", "answer", "close", "list", "read", "keep"]);
     expect(JSON.stringify(parameters)).not.toContain("allOf");
   });
+
+  test("validates context cap, prose walls and bold markup without false-positiving on code or read markers", async () => {
+    const world = host("context-shape");
+    const instance = await load(world);
+    const ask = (extra: object) => instance.askLedger(id(), extra);
+
+    const exact650 = `${Array.from({ length: 6 }, () => `- ${"a".repeat(105)}`).join("\n")}aaa`;
+    expect(Array.from(exact650).length).toBe(650);
+    expect(
+      await ask({
+        context: `${exact650} https://example.com/${"x".repeat(200)} ![shot](https://example.com/${"y".repeat(200)}.png)`,
+      }),
+    ).toMatchObject({ content: expect.stringMatching(/^Asked /) });
+    expect(
+      await ask({
+        context: `${"a".repeat(130)}\n\n${"b".repeat(130)}\n\n[Read this first](https://lab.cogikyo.com/sessions/html/${"a".repeat(64)})`,
+      }),
+    ).toMatchObject({ content: expect.stringMatching(/^Asked /) });
+    expect(
+      await ask({
+        context: "Check `src/**/*.ts` and `lib/**/*.ts`.\n\n````md\n**allowed in fence**\n````",
+      }),
+    ).toMatchObject({ content: expect.stringMatching(/^Asked /) });
+
+    expect(await ask({ context: `${exact650}a` }).catch(String)).toContain("651 non-URL characters (limit 650)");
+    expect(await ask({ context: `${"a".repeat(261)}\n- Checked` }).catch(String)).toContain(
+      "261-character paragraph (limit 260)",
+    );
+    expect(
+      await ask({ context: `${"a".repeat(80)}\n\n${"b".repeat(80)}\n\n${"c".repeat(80)}` }).catch(String),
+    ).toContain("3 prose paragraphs without a list");
+    expect(await ask({ context: "See **https://example.com/a**" }).catch(String)).toContain("- Label: point");
+    expect(await ask({ context: "Updated `src/**/*.ts` for **`done`**." }).catch(String)).toContain("raw asterisks");
+  });
 });

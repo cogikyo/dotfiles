@@ -311,5 +311,5 @@ export const resources = Effect.fn("done.resources")(function* (
     after = page.next;
   } while (after);
   if (left.size)
-    return `This session used these worktrees or scratch folders, and they still exist: ${text([...left])}${left.size > 5 ? " and more" : ""}. Report what remains.`;
+    return `This session used these worktrees or scratch folders, and they still exist: ${text([...left])}${left.size > 5 ? " and more" : ""}. Mention only any limit the card left out; otherwise end chat in one line.`;
 });

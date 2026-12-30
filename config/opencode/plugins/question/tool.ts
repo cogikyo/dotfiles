@@ -3,16 +3,96 @@ import { Effect, Schema } from "effect";
 import { confirmed, type Claim } from "./confirm.ts";
 import { reading } from "./reading.ts";
 import { answer, close, order, previewLost, previewRow, reopen } from "./ledger.ts";
-import { api, Ask, caps, Choices, Prose, QuestionID, Read, refusals, Row, State, Text } from "./rpc.ts";
+import { api, Ask, caps, Choices, Prose, QuestionID, Read, readLabel, refusals, Row, State, Text } from "./rpc.ts";
 import { DAY, type Call, type Service, type Settled, type Viewed } from "./service.ts";
 import { BadImage, images, uploaded, type Upload } from "./store.ts";
+
+const maxContext = 650;
+const maxParagraph = 260;
+const maxProseTotal = 240;
+const bulletLine = /^\s*(?:[-*]|\d+\.)\s/u;
+const readMark = new RegExp(
+  String.raw`(?:^|\n)\[${readLabel}\]\(https://lab\.cogikyo\.com/sessions/html/[0-9a-f]{64}\)\s*$`,
+  "u",
+);
+
+function stripLinks(text: string) {
+  return text
+    .replace(/!\[[^\]\n]*\]\([^)\n]*\)/gu, "")
+    .replace(/\[([^\]\n]*)\]\(https?:\/\/[^)\n]*\)/gu, "$1")
+    .replace(/https?:\/\/\S+/gu, "");
+}
+
+function longestProseRun(blocks: readonly string[]) {
+  let longest = 0;
+  for (const block of blocks) {
+    let run: string[] = [];
+    const flush = () => {
+      if (!run.length) return;
+      longest = Math.max(longest, Array.from(stripLinks(run.join("\n")).trim()).length);
+      run = [];
+    };
+    for (const row of block.split("\n")) {
+      if (bulletLine.test(row)) flush();
+      else run.push(row);
+    }
+    flush();
+  }
+  return longest;
+}
+
+function hasBold(text: string) {
+  let found = false;
+  Bun.markdown.render(
+    text,
+    {
+      code: () => "",
+      codespan: () => "",
+      strong: () => {
+        found = true;
+        return "";
+      },
+    },
+    { noHtmlBlocks: true, noHtmlSpans: true, tables: false, tasklists: false, strikethrough: true, autolinks: false },
+  );
+  return found;
+}
+
+function validateContext(header: string, context: string) {
+  const normalized = context.replace(/\r\n/gu, "\n").replace(readMark, "");
+  const size = Array.from(
+    stripLinks(normalized)
+      .replace(/\n{3,}/gu, "\n\n")
+      .trim(),
+  ).length;
+  const rawBlocks = normalized.split(/\n[ \t]*\n+/u).filter((block) => block.trim() !== "");
+  const blocks = rawBlocks
+    .map((raw) => ({
+      text: stripLinks(raw).trim(),
+      bullet: raw.split("\n").some((row) => bulletLine.test(row)),
+    }))
+    .filter((block) => block.text !== "" || block.bullet);
+  const hasBullet = blocks.some((block) => block.bullet);
+  const prose = blocks.filter((block) => !block.bullet);
+  const longest = longestProseRun(rawBlocks);
+  const problems: string[] = [];
+  if (size > maxContext) problems.push(`\`context\` has ${size} non-URL characters (limit ${maxContext})`);
+  if (longest > maxParagraph) problems.push(`\`context\` has a ${longest}-character paragraph (limit ${maxParagraph})`);
+  if (prose.length >= 3 && !hasBullet && size > maxProseTotal)
+    problems.push(`\`context\` has ${prose.length} prose paragraphs without a list`);
+  if (hasBold(context)) problems.push("`context` uses `**bold**`, which renders as raw asterisks in Details");
+  if (problems.length)
+    throw new Error(
+      `questions: ${problems.join("; ")} (on "${header}"). Keep Details <=${maxContext} non-URL chars, break prose walls into short plain \`- Label: point\` lines, and omit \`**bold**\`.`,
+    );
+}
 
 export const Input = Schema.Struct({
   ask: Schema.optionalKey(
     Schema.Array(Ask)
       .check(Schema.isMinLength(1), Schema.isMaxLength(caps.asks))
       .annotate({
-        description: `Open 1 to ${caps.asks} independent cards. Use a short sidebar header (≤${caps.header}). Lead text (≤${caps.text}) with one short, self-contained question in plain language about the desired outcome. Don't ask Cullyn to diagnose the cause. Text and labels alone must show the target, scope, consequences and material risk days later. In options (≤${caps.options}; required for approval and check), give each real outcome a short, distinct action label. For yes/no decisions without read, include a choice to decline or keep what's there. Hide leaves the card open. Dismiss closes it without answering or approving. Details shows context (≤${caps.context}) for a brief reason, evidence and where to review it, and description for trade-offs. Optional: multiple, wait (set true up front for a required answer), approval (set true for Cullyn alone to decide), check (ready or verdict for an attended live check; implies wait and approval), reraises (the qst_ ID this one asks again), unpark (the choice that restarts a parked session, and that session's ID), read (a write-up with at most one next step and no multiple).`,
+        description: `Open 1 to ${caps.asks} independent cards. Use a short sidebar header (≤${caps.header}). Lead text (≤${caps.text}) with one short, self-contained question in plain language about the desired outcome. Don't ask Cullyn to diagnose the cause. Text and labels alone must show the target, scope, consequences and material risk days later. In options (≤${caps.options}; required for approval and check), give each real outcome a short, distinct action label. For yes/no decisions without read, include a choice to decline or keep what's there. Hide leaves the card open. Dismiss closes it without answering or approving. Details shows context (≤${maxContext} non-URL chars; short plain \`- Label: point\` lines, no prose walls or \`**bold**\`) for a brief reason, evidence and where to review it, and description for trade-offs. Optional: multiple, wait (set true up front for a required answer), approval (set true for Cullyn alone to decide), check (ready or verdict for an attended live check; implies wait and approval), reraises (the qst_ ID this one asks again), unpark (the choice that restarts a parked session, and that session's ID), read (a write-up with at most one next step and no multiple).`,
       }),
   ),
   answer: Schema.optionalKey(
@@ -104,11 +184,13 @@ function outcome(result: Settled, id: string, done: string) {
 
 function validateAsks(asks: NonNullable<Input["ask"]>) {
   const missingOptions = asks.filter((item) => (item.approval || item.check !== undefined) && !item.options?.length);
-  if (!missingOptions.length) return;
-  const headers = missingOptions.map((item) => `"${item.header}"`).join(", ");
-  throw new Error(
-    `questions: approval and live-check questions require at least one selectable option in \`options\` (exactly one with \`read\`; missing on ${headers}); neither desktop nor phone submits free-text chat as approval. Label each choice with what happens next and retry.`,
-  );
+  if (missingOptions.length) {
+    const headers = missingOptions.map((item) => `"${item.header}"`).join(", ");
+    throw new Error(
+      `questions: approval and live-check questions require at least one selectable option in \`options\` (exactly one with \`read\`; missing on ${headers}); neither desktop nor phone submits free-text chat as approval. Label each choice with what happens next and retry.`,
+    );
+  }
+  for (const item of asks) validateContext(item.header, item.context);
 }
 
 function validateUnparks(asks: NonNullable<Input["ask"]>) {
