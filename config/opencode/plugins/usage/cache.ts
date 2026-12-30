@@ -10,11 +10,12 @@ export type CachedProviderUsage = {
   failedAt?: number;
   account?: string | null;
   backoffUntil?: number;
+  inactive?: boolean;
   usage?: ProviderUsage;
   error?: string;
 };
 
-export type ProviderCacheIssue = "missing" | "unreadable" | "malformed" | "error" | "stale" | "unknown";
+export type ProviderCacheIssue = "missing" | "unreadable" | "malformed" | "error" | "stale" | "unknown" | "inactive";
 
 export type CachedUsageWindow = UsageWindow & {
   postReset: boolean;
@@ -48,6 +49,7 @@ const Cache = Schema.Struct({
   failedAt: Schema.optional(Schema.Finite),
   account: Schema.optional(Schema.NullOr(Schema.NonEmptyString)),
   backoffUntil: Schema.optional(Schema.Finite),
+  inactive: Schema.optional(Schema.Boolean),
   usage: Schema.optional(
     Usage.mapFields((fields) => ({
       ...fields,
@@ -98,6 +100,7 @@ export async function inspectProviderCache(
     return unknownCache(error instanceof SyntaxError || error instanceof Malformed ? "malformed" : "unreadable");
   }
   if (!cache) return unknownCache("missing");
+  if (cache.inactive) return unknownCache("inactive");
 
   const { fetchedAt, error, account } = cache;
   if (fetchedAt !== undefined && (fetchedAt < 0 || fetchedAt > now + MAX_FUTURE_SKEW_MS)) {

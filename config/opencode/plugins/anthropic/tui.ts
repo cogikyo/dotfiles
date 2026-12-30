@@ -44,7 +44,12 @@ export default Plugin.define({
         });
       }
       context.ui.model.variant.set(model.variant);
-      if (claude?.capped)
+      if (claude?.inactive)
+        context.ui.toast.show({
+          variant: "warning",
+          message: "All Claude accounts are inactive; sign in to an active subscription",
+        });
+      else if (claude?.capped)
         context.ui.toast.show({
           variant: "warning",
           message: `All Claude accounts are capped for ${model.modelID}; using ${claude.account.label}, which reopens first`,

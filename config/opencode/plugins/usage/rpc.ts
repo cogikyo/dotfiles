@@ -101,7 +101,15 @@ const NonNegativeMS = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const PositiveMS = Schema.Finite.check(Schema.isGreaterThan(0));
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
-export const StatusIssue = Schema.Literals(["missing", "unreadable", "malformed", "error", "stale", "unknown"]);
+export const StatusIssue = Schema.Literals([
+  "missing",
+  "unreadable",
+  "malformed",
+  "error",
+  "stale",
+  "unknown",
+  "inactive",
+]);
 export type StatusIssue = typeof StatusIssue.Type;
 
 export const StatusProjection = Schema.Struct({

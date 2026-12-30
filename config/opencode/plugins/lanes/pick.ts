@@ -45,7 +45,15 @@ type Listed = Parameters<typeof missing>[0][number] & {
 
 type Room = { label: string; left: number; reset?: number };
 
-type Reading = { ref: Ref; spent?: string; reset?: number; room?: Room; unsure?: string; notes: string[] };
+type Reading = {
+  ref: Ref;
+  spent?: string;
+  inactive?: boolean;
+  reset?: number;
+  room?: Room;
+  unsure?: string;
+  notes: string[];
+};
 
 export const routing = path.join(import.meta.dirname, "..", "..", "collab", "ROUTING.md");
 
@@ -107,13 +115,22 @@ async function claude(ref: Ref, models?: readonly Listed[]): Promise<Reading> {
     ({ id }) => (!only || id === only) && (!models || !missing(models, { ...ref, providerID: id })),
   );
   if (!list.length) return { ref, spent: `no account lists ${format(ref)}`, notes: [] };
-  const stale = list
+  const active = list.filter((account) => !account.inactive);
+  if (!active.length) {
+    return {
+      ref,
+      spent: only ? `${only} is inactive` : "every Claude account is inactive",
+      inactive: true,
+      notes: [],
+    };
+  }
+  const stale = active
     .filter((account) => account.age !== undefined && account.age > staleAfter)
     .map((account) => `${account.id} ${age(account.age!)}`);
   const notes = stale.length ? [`lanes: Claude usage is stale (${stale.join(", ")}); skipping those readings.`] : [];
-  const [account] = ranked(list);
+  const [account] = ranked(active);
   if (!account) {
-    const first = list.toSorted((a, b) => reopens(a) - reopens(b))[0];
+    const first = active.toSorted((a, b) => reopens(a) - reopens(b))[0];
     const at = when(reopens(first), now);
     return {
       ref: { ...ref, providerID: first.id },
@@ -223,7 +240,7 @@ export async function candidate(models: readonly Listed[], choice: Candidate, ta
     return { open: reading.spent ? undefined : reading.ref };
   }
   const eligible = (await survey(ref.id, Date.now(), hourly)).filter(
-    (account) => !missing(listed, { ...ref, providerID: account.id }),
+    (account) => !account.inactive && !missing(listed, { ...ref, providerID: account.id }),
   );
   const [account] = ranked(eligible, "root");
   return {
@@ -319,13 +336,19 @@ async function choose(
   if (!first) return { model: format(ref) };
   if (!first.spent) return chosen(first);
   let why = first.spent;
+  let inactive = first.inactive;
   if (accounts.has(ref.providerID) && !fixed) {
     const other = await claude({ ...ref, providerID: pool }, models);
     if (!other.spent) return chosen(other, [`lanes: ${why}; using ${format(other.ref)}.`]);
     why = other.spent;
+    inactive = other.inactive;
   }
   const next = await nextChild(ref, models, new Set([ref.id]), fallback);
-  if (!next) return { error: `lanes: ${format(ref)} is capped: ${why}. No permitted fallback is open.` };
+  if (!next) {
+    return {
+      error: `lanes: ${format(ref)} ${inactive ? "is inactive" : "is capped"}: ${why}. No permitted fallback is open.`,
+    };
+  }
   return { model: format(next), note: `lanes: ${why}; using ${format(next)}.` };
 }
 

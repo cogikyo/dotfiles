@@ -51,6 +51,17 @@ export function providerStatus(
   now = Date.now(),
   overclock?: boolean,
 ): StatusProvider {
+  if (view.issue === "inactive") {
+    return {
+      id: provider.id,
+      label: provider.label,
+      ...(provider.host ? { host: provider.host } : {}),
+      fresh: false,
+      issue: "inactive",
+      staleAfterMS: provider.staleAfterMS,
+      windows: [],
+    };
+  }
   const fetchedAt = isoTime(view.fetchedAt);
   const staleAt = view.fetchedAt !== undefined ? isoTime(view.fetchedAt + provider.staleAfterMS) : undefined;
   const resets = view.resets ? statusResets(view.resets, now) : undefined;
@@ -156,6 +167,7 @@ export async function renderUsageStatus(now = Date.now()) {
 }
 
 export function renderProviderStatus(label: string, view: ProviderCacheView, now = Date.now(), overclock?: boolean) {
+  if (view.issue === "inactive") return `${label} [inactive]`;
   const fetched = view.fetchedAt ? new Date(view.fetchedAt).toISOString() : "?";
   const windows = view.windows.length
     ? view.windows.map((window) => renderWindow(view, window, now)).join("; ")

@@ -9,7 +9,12 @@ export type UsageView = Pick<ProviderUsage, "id" | "label" | "resets" | "note" |
   readonly placeholders?: ReadonlyArray<string>;
 };
 
+export function isInactiveProvider(provider: Pick<UsageView, "windows" | "note" | "noteKind">) {
+  return provider.windows.length === 0 && provider.note === "inactive" && provider.noteKind === "info";
+}
+
 export function displayRows(provider: UsageView, now = Date.now()) {
+  if (isInactiveProvider(provider)) return { windows: [], placeholders: [] as readonly string[] };
   const failedUnits = provider.noteKind === "error" && provider.windows.some((window) => window.units);
   const windows = failedUnits ? [] : rows(provider.id, provider.windows, now);
   const placeholders = provider.placeholders?.length

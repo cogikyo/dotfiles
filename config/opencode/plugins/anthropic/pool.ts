@@ -1,6 +1,12 @@
 import { inspectProviderCache, type ProviderCacheView } from "../usage/cache.ts";
 import { byPace, pace, type Pace } from "../usage/pace.ts";
 import { claudeAccounts } from "./accounts.ts";
+import {
+  inspectClaudeAccounts,
+  type ClaudeAccountState,
+  type InactiveReason,
+  type InspectOptions,
+} from "./inactive.ts";
 
 export const staleAfter = 10 * 60_000;
 export const quotaDelay = 30_000;
@@ -10,6 +16,8 @@ export type Availability = {
   id: string;
   age?: number;
   known: boolean;
+  inactive: boolean;
+  inactiveReason?: InactiveReason;
   capped: number[];
   reset?: number;
   weekly: number;
@@ -74,7 +82,25 @@ function applicable(raw: ProviderCacheView["windows"], modelID: string, hourly: 
     }));
 }
 
-async function availability(id: string, modelID: string, now = Date.now(), hourly = 100): Promise<Availability> {
+async function availability(
+  id: string,
+  modelID: string,
+  now = Date.now(),
+  hourly = 100,
+  state?: ClaudeAccountState,
+): Promise<Availability> {
+  if (state !== undefined && !state.active) {
+    return {
+      id,
+      age: undefined,
+      known: false,
+      inactive: true,
+      inactiveReason: state.reason,
+      capped: [],
+      reset: undefined,
+      weekly: Infinity,
+    };
+  }
   const view = await inspectProviderCache(id, staleAfter, now);
   const { ageMS: age, issue } = view;
   const windows = applicable(view.windows, modelID, hourly);
@@ -90,6 +116,7 @@ async function availability(id: string, modelID: string, now = Date.now(), hourl
     id,
     age,
     known: complete,
+    inactive: false,
     capped: live === undefined ? full : [...full, live],
     reset: !issue && reset >= (live ?? now) ? reset : undefined,
     weekly: weekly?.reset ?? Infinity,
@@ -98,8 +125,15 @@ async function availability(id: string, modelID: string, now = Date.now(), hourl
   };
 }
 
-export function survey(modelID: string, now = Date.now(), hourly: Record<string, number> = {}) {
-  return Promise.all(ids.map((id) => availability(id, modelID, now, hourly[id])));
+export async function survey(
+  modelID: string,
+  now = Date.now(),
+  hourly: Record<string, number> = {},
+  inspect?: InspectOptions,
+) {
+  const states =
+    !inspect && process.env.OPENCODE_SESSION_ID ? undefined : await inspectClaudeAccounts({ ...inspect, now });
+  return Promise.all(ids.map((id) => availability(id, modelID, now, hourly[id], states?.get(id))));
 }
 
 export const reopens = (account: Availability) => Math.max(...account.capped);
@@ -117,12 +151,12 @@ const byReset = (a: Availability, b: Availability) => reopens(a) - reopens(b);
 
 export function anchor(list: Availability[], serving: Availability) {
   if (main(serving)) return serving.id;
-  return list.filter(main).toSorted(byReset)[0]?.id ?? serving.id;
+  return list.filter((account) => !account.inactive && main(account)).toSorted(byReset)[0]?.id ?? serving.id;
 }
 
 export function ranked(list: Availability[], target: "root" | "child" = "child", compare = automatic) {
   return list
-    .filter((account) => !account.capped.length)
+    .filter((account) => !account.inactive && !account.capped.length)
     .toSorted((a, b) => (target === "root" && main(b) - main(a)) || compare(a, b));
 }
 
@@ -134,11 +168,17 @@ export async function pick(
 ) {
   const byID = new Map<string, ClaudeAccount>(accounts.map((account) => [account.id, account]));
   const list = (await survey(modelID)).filter((usage) => byID.has(usage.id));
+  const active = list.filter((usage) => !usage.inactive);
   const compare = mode === "launch" ? automatic : manual;
-  const available = ranked(list, "root", compare);
+  const available = ranked(active, "root", compare);
   const open = available.find((usage) => usage.id === previous) ?? available[0];
-  const usage = open ?? list.toSorted(byReset)[0];
-  return { account: byID.get(usage.id)!, anchor: anchor(list, usage), capped: !open };
+  const usage = open ?? active.toSorted(byReset)[0] ?? list[0];
+  return {
+    account: byID.get(usage.id)!,
+    anchor: anchor(active, usage),
+    capped: !open && active.length > 0,
+    inactive: active.length === 0,
+  };
 }
 
 export async function capped(response: Response, id: string, modelID: string, now = Date.now()) {

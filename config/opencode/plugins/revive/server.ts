@@ -141,7 +141,8 @@ async function dispatch(run: Run, { listener, entry, modelID }: Target, switched
     if (!current()) return claim(entry, false);
     if (!available) return;
     if (inspect(run.file, entry)?.model !== entry.model) return;
-    if (accounts && !accounts.some(({ id, capped }) => !capped.length && usable(id))) return claim(entry, false);
+    if (accounts && !accounts.some(({ id, capped, inactive }) => !inactive && !capped.length && usable(id)))
+      return claim(entry, false);
   } catch {
     run.fail("final inspection");
     await claim(entry, false);

@@ -144,7 +144,7 @@ export async function invite() {
 
 async function full({ id }: ClaudeAccount) {
   const surveys = await Promise.all([opus, simulator].map((model) => survey(parse(model).id)));
-  return surveys.flat().some((usage) => usage.id === id && usage.capped.length > 0);
+  return surveys.flat().some((usage) => usage.id === id && (usage.inactive || usage.capped.length > 0));
 }
 
 export async function guard() {

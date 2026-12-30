@@ -19,6 +19,7 @@ import { fingerprinting, type Sections } from "./fingerprint.ts";
 import { type Draft, freezing } from "./freeze.ts";
 import { sign } from "./headers.ts";
 import { keeping } from "./held.ts";
+import { isOAuthNotAllowed, recordOAuthBlocked } from "./inactive.ts";
 import { all, type Availability, cap, capped, ranked, recordLimit, reopens, staleAfter, survey } from "./pool.ts";
 
 const lifetime = { "5m": 5 * 60_000, "1h": 60 * 60_000 };
@@ -31,6 +32,7 @@ const coordinators = new Map(all.map((account) => [account.configDir, new Creden
 type Account = {
   id: string;
   main: boolean;
+  configDir: string;
   loginCommand: string;
   credentials: Credentials;
   excluded: Map<string, Set<string>>;
@@ -55,7 +57,7 @@ type Signed = Built & {
   build: (account: Account) => Built;
 };
 
-type Route = { top: boolean; fixed: boolean; tried: Set<Account>; login?: Account };
+type Route = { top: boolean; fixed: boolean; tried: Set<Account>; login?: Account; inactive?: Account };
 
 type Turn = { sessionID: Session.ID; model: Model.Ref; kind: string };
 type Info = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
@@ -86,6 +88,14 @@ const stopped = (id: string) =>
     429,
     "rate_limit_error",
     `${id} is capped. The user pinned this step to that account. Ask them before switching.`,
+    { "x-should-retry": "false" },
+  );
+
+const inactiveError = (id: string) =>
+  apiError(
+    401,
+    "authentication_error",
+    `${id} is inactive (signed out, OAuth disabled, or duplicate org). Switch accounts or sign in to an active subscription.`,
     { "x-should-retry": "false" },
   );
 
@@ -142,6 +152,7 @@ export default Plugin.define({
         {
           id,
           main,
+          configDir,
           loginCommand,
           credentials: coordinators.get(configDir)!,
           excluded: new Map(),
@@ -167,8 +178,9 @@ export default Plugin.define({
     const open = (list: Availability[], top: boolean) =>
       ranked(list, top ? "root" : "child").map(({ id }) => registry.get(id)!);
 
-    const unavailable = (route: Route, account: Account, kind: Failure) => {
+    const unavailable = (route: Route, account: Account, kind: Failure | "inactive") => {
       if (kind === "login") route.login ??= account;
+      if (kind === "inactive") route.inactive ??= account;
       log(
         Effect.logWarning("anthropic: account unavailable", {
           providerID: account.id,
@@ -179,7 +191,11 @@ export default Plugin.define({
     };
 
     const exhausted = (route: Route, own: Account) =>
-      route.login ? failure(route.login, "login") : failure(own, "transient");
+      route.login
+        ? failure(route.login, "login")
+        : route.inactive
+          ? inactiveError(route.inactive.id)
+          : failure(own, "transient");
 
     const saves = async (own: Account, sessionID: Session.ID) =>
       own.main ||
@@ -221,9 +237,25 @@ export default Plugin.define({
       const { sessionID } = turn;
       const list = await survey(model);
       const choices = open(list, route.top);
-      if (route.fixed && !choices.includes(own)) return stopped(own.id);
+      if (route.fixed && !choices.includes(own)) {
+        const ownState = list.find(({ id }) => id === own.id);
+        if (ownState?.inactive) {
+          return ownState.inactiveReason === "signed_out" ? failure(own, "login") : inactiveError(own.id);
+        }
+        return stopped(own.id);
+      }
       if (!choices.length) {
-        const reset = Math.min(...list.map(reopens));
+        const active = list.filter((account) => !account.inactive);
+        if (!active.length) {
+          const ownState = list.find(({ id }) => id === own.id);
+          const signedOut =
+            ownState?.inactiveReason === "signed_out"
+              ? ownState
+              : list.find((account) => account.inactiveReason === "signed_out");
+          if (signedOut) return failure(registry.get(signedOut.id) ?? own, "login");
+          return inactiveError(own.id);
+        }
+        const reset = Math.min(...active.map(reopens));
         if (turn.kind === "primary" && !turn.request.signal.aborted)
           recordLimit(sessionID, Number.isFinite(reset) ? reset : Date.now() + staleAfter);
         return apiError(429, "rate_limit_error", "Every Claude account is capped.");
@@ -427,14 +459,31 @@ export default Plugin.define({
               }),
             );
           };
-          const settle = async (target: Signed, token: string, response: Response): Promise<Response | Failure> => {
+          const settle = async (
+            target: Signed,
+            token: string,
+            response: Response,
+          ): Promise<Response | Failure | "inactive"> => {
             const { account } = target;
+            const oauthBlocked = async (res: Response, currentToken: string) => {
+              if (res.status !== 401 && res.status !== 403) return false;
+              const text = await res
+                .clone()
+                .text()
+                .catch(() => "");
+              if (!isOAuthNotAllowed(text)) return false;
+              await recordOAuthBlocked(account.id, account.configDir, currentToken);
+              await res.body?.cancel();
+              return true;
+            };
+            if (await oauthBlocked(response, token)) return "inactive";
             if (response.status === 401) {
               await response.body?.cancel();
               const next = await account.credentials.renew(token);
               if (typeof next === "string") return next;
               token = next.accessToken;
               response = await send(target, token);
+              if (await oauthBlocked(response, token)) return "inactive";
             }
             if (response.status === 401) {
               await response.body?.cancel();

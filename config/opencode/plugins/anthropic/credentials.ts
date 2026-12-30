@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { Effect } from "effect";
+import { isOAuthNotAllowed } from "./inactive.ts";
 
 const lockDir = path.join(os.homedir(), ".local", "share", "opencode");
 const lockTTL = 120_000;
@@ -334,7 +335,8 @@ export class Credentials {
       return stored;
     }
     const { code, signal, killed, stdout, stderr } = output;
-    const login = !stored || terminal.test(`${stdout}\n${stderr}`);
+    const combined = `${stdout}\n${stderr}`;
+    const login = !stored || terminal.test(combined) || isOAuthNotAllowed(combined);
     if (!login && code === 0 && this.fresh(current)) {
       this.skipped = current.accessToken;
       this.schedule(current);

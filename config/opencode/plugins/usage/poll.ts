@@ -8,6 +8,7 @@ import {
   type CachedProviderUsage,
 } from "./cache.ts";
 import { declaredWindows, type ProviderAdapter, type ProviderUsage } from "./types.ts";
+import { isInactiveProvider } from "./view.ts";
 
 export async function refresh(adapter: ProviderAdapter, force = false) {
   const cache = await readProviderCache(adapter.id);
@@ -35,6 +36,16 @@ async function fetchAndCache(adapter: ProviderAdapter, force: boolean) {
   }
 
   if (usage.note === "429") return recordError(adapter, previous, "429");
+
+  if (isInactiveProvider(usage)) {
+    const cache = {
+      inactive: true,
+      usage: { id: adapter.id, label: adapter.label, windows: [], note: "inactive", noteKind: "info" },
+      backoffUntil: Date.now() + Math.min(adapter.poll.minFetchIntervalMS, 60_000),
+    } satisfies CachedProviderUsage;
+    await writeProviderCache(adapter.id, cache).catch(() => undefined);
+    return cachedUsage(adapter, cache);
+  }
 
   if (usage.windows.length === 0 && !isInformationalNote(usage)) {
     return recordError(adapter, previous, usage.note || "unavailable");
@@ -91,6 +102,10 @@ async function recordError(adapter: ProviderAdapter, previous: CachedProviderUsa
 
 export function cachedUsage(adapter: ProviderAdapter, cache: CachedProviderUsage): ProviderUsage {
   const { id, label, placeholders } = adapter;
+
+  if (cache.inactive) {
+    return { id, label, windows: [], note: "inactive", noteKind: "info" };
+  }
 
   if (cache.usage?.windows.length) {
     const cached = { ...cache.usage, windows: declaredWindows(cache.usage, placeholders) };

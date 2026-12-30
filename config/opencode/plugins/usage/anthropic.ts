@@ -1,6 +1,11 @@
-import fs from "node:fs/promises";
-import path from "node:path";
 import { claudeAccounts } from "../anthropic/accounts.ts";
+import {
+  inspectClaudeAccounts,
+  isOAuthNotAllowed,
+  recordOAuthBlocked,
+  type ClaudeCredentials,
+  type InspectOptions,
+} from "../anthropic/inactive.ts";
 import { usageProviders, type UsageProviderSpec } from "./providers.ts";
 import { run } from "./run.ts";
 import { HOUR_MS, normalizePercent, num, record, str, tally, text, WEEK_MS, type Json } from "./types.ts";
@@ -13,11 +18,30 @@ const USAGE_URL = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_
 const CLI_VERSION = /^(\d+\.\d+\.\d+)\b/;
 const FALLBACK_VERSION = "2.1.335";
 
-export const anthropicUsage = createUsage(usageProviders.anthropic, claudeAccounts.trend.configDir);
-export const anthropicPersonalUsage = createUsage(usageProviders.anthropicPersonal, claudeAccounts.cogikyo.configDir);
-export const anthropicCullynUsage = createUsage(usageProviders.anthropicCullyn, claudeAccounts.cullyn.configDir);
+export const anthropicUsage = createAnthropicUsage(usageProviders.anthropic, claudeAccounts.trend.configDir);
+export const anthropicPersonalUsage = createAnthropicUsage(
+  usageProviders.anthropicPersonal,
+  claudeAccounts.cogikyo.configDir,
+);
+export const anthropicCullynUsage = createAnthropicUsage(
+  usageProviders.anthropicCullyn,
+  claudeAccounts.cullyn.configDir,
+);
 
-function createUsage({ id, label, staleAfterMS }: UsageProviderSpec, configDir: string): ProviderAdapter {
+type AnthropicUsageDeps = {
+  inspect?: InspectOptions;
+  fetch?: typeof fetch;
+  cliVersion?: () => Promise<string>;
+};
+
+export function createAnthropicUsage(
+  { id, label, staleAfterMS }: UsageProviderSpec,
+  configDir: string,
+  deps: AnthropicUsageDeps = {},
+): ProviderAdapter {
+  const doFetch = deps.fetch ?? fetch;
+  const getVersion = deps.cliVersion ?? cliVersion;
+
   return {
     id,
     label,
@@ -32,31 +56,43 @@ function createUsage({ id, label, staleAfterMS }: UsageProviderSpec, configDir: 
   };
 
   async function load(): Promise<ProviderUsage> {
-    const credentials = await readCredentials(configDir);
-    if (!credentials?.accessToken) return usage([], "no auth");
-    if (isExpired(credentials.expiresAt)) return usage([], "expired");
-    return fetchUsage(credentials.accessToken);
+    const states = await inspectClaudeAccounts(deps.inspect);
+    const state = states.get(id);
+    if (!state || !state.active) return inactiveUsage();
+    if (isExpired(state.credentials.expiresAt)) return usage([], "expired");
+    return fetchUsage(state.credentials);
   }
 
   function usage(windows: UsageWindow[], note?: string): ProviderUsage {
     return { id, label, windows, note };
   }
 
-  async function fetchUsage(token: string): Promise<ProviderUsage> {
-    const response = await fetch(USAGE_URL, {
+  function inactiveUsage(): ProviderUsage {
+    return { id, label, windows: [], note: "inactive", noteKind: "info" };
+  }
+
+  async function fetchUsage(credentials: ClaudeCredentials): Promise<ProviderUsage> {
+    const response = await doFetch(USAGE_URL, {
       method: "GET",
       redirect: "error",
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${credentials.accessToken}`,
         Accept: "application/json",
         "Content-Type": "application/json",
-        "User-Agent": `claude-cli/${await cliVersion()} (external, cli)`,
+        "User-Agent": `claude-cli/${await getVersion()} (external, cli)`,
         "anthropic-beta": "oauth-2025-04-20",
         "anthropic-version": "2023-06-01",
       },
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
-    if (!response.ok) return usage([], `${response.status}`);
+    if (!response.ok) {
+      const body = await response.text().catch(() => "");
+      if (isOAuthNotAllowed(body)) {
+        await recordOAuthBlocked(id, configDir, credentials.accessToken);
+        return inactiveUsage();
+      }
+      return usage([], `${response.status}`);
+    }
 
     const payload = record(await response.json()) ?? {};
     const windows = usageWindows(payload);
@@ -100,21 +136,6 @@ function heldGrant(grant: Json | undefined): HeldReset | undefined {
   const left = num(grant?.resets_left);
   if (!grant || grant.paused === true || left === undefined || left <= 0) return undefined;
   return { kind: grant.gives_back_weekly === true ? "fable" : "full", count: left, expiresAt: str(grant.ends_at) };
-}
-
-async function readCredentials(configDir: string) {
-  const file = path.join(configDir, ".credentials.json");
-  const root = await fs
-    .readFile(file, "utf8")
-    .then((content) => record(JSON.parse(content)))
-    .catch(() => undefined);
-  if (!root) return undefined;
-  const oauth = record(root.claudeAiOauth) ?? root;
-  const expiresAt = oauth.expiresAt;
-  return {
-    accessToken: str(oauth.accessToken),
-    expiresAt: typeof expiresAt === "string" || typeof expiresAt === "number" ? expiresAt : undefined,
-  };
 }
 
 function isExpired(expiresAt: string | number | undefined) {
