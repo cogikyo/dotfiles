@@ -43,9 +43,9 @@ Each model's first line sets its default effort; Effort and Agents say when to l
 3. **Neon**, `agy/gemini-4-neon`
    - **Default:** `high--xhigh`.
    - Our best troubleshooter, especially for crashes, slowdowns, and stubborn bugs.
-   - It builds well and tends toward simpler results, though it runs slower.
-   - It can refactor from light suggestions, so cap scope in the brief.
-   - It can run wordy, but writes good first drafts and reviews docs well.
+   - It reviews well, including security and speed, though it runs slower.
+   - Its builds often come back bigger than asked, so cap scope in the brief.
+   - It writes densely, but makes good first drafts and reviews docs well.
 
 4. **Sonnet**, `claude/claude-sonnet-5-6`
    - **Default:** `medium--xhigh`.
@@ -206,7 +206,7 @@ Building depends most on context, so the orchestrator picks per task from these 
 > - **Any eligible model** can build, and the agent below sets the effort.
 > - **Opus:** first choice for `build/owner`, difficult builds, and visual direction.
 >   - Use `high` when the scope is clear, and `xhigh` when it's open or a mistake would be costly.
-> - **Neon:** first choice to fix bugs and performance problems. Also strong at design.
+> - **Neon:** first choice to fix bugs and performance problems.
 > - **Astra:** a strong choice for open design questions and builds with a clear spec.
 >   - Name a check it must pass, since it can stop before the work is finished.
 
@@ -415,7 +415,7 @@ Each provider trips on different things, so the fix is usually another provider.
 - **Anthropic** blocks any agent whose context holds exploit or bypass detail.
   - That has hit builders, the decider, and root sessions, not only reviews.
   - Rerun on Astra, or on Neon for a security review.
-- **Gemini** has not refused yet, so Neon is the fallback for security review.
+- **Gemini** rarely refuses, so Neon is the fallback for security review.
 
 ## Usage
 
