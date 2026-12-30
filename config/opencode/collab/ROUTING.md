@@ -475,6 +475,7 @@ Child lanes keep their resume rules under Lanes.
 
 For a new PM, set `model` in `session_create` to `<account>/claude-opus-5-6#xhigh` so the first turn runs on Opus.
 Use an account from `tools.opencode.models`, not the `claude/` lane alias.
+For a new Contributor with routine work, set the same model at `#high`.
 When an existing session becomes a PM, use `session_model` to set Opus.
 
 - **Effort:** leave it alone when the user picked it.
