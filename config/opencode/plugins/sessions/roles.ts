@@ -167,6 +167,13 @@ export function recover(session: Session) {
   return assignment?.root === session.id ? assignment : undefined;
 }
 
+export function taskRole(session: Session): "task" | "none" | "invalid" | undefined {
+  if (session.metadata?.sessionRole === undefined) return "none";
+  const assignment = recover(session);
+  if (!assignment) return "invalid";
+  return kind(assignment) === "task" ? "task" : undefined;
+}
+
 export function active(session: LiveSession) {
   return eligible(session) && !session.id.startsWith("ses_aut_") ? recover(session) : undefined;
 }

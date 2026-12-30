@@ -20,6 +20,7 @@ const open = (episode?: Episode) => episode?.state === "open" || episode?.state 
 const message = (episode: Episode) => episode.ref.split("#")[0];
 const unchecked = new Set(["not loaded", "ledger partial"]);
 const flags = [
+  ["aside", "set aside"],
   ["frozen", "session hold"],
   ["halted", "stopped by Cullyn"],
   ["proposal", "park proposal"],
@@ -95,13 +96,15 @@ type Verdict = {
   questions: readonly Asked[];
 };
 
+export const working = (row: Shaped) => row.activity.length > 0 && !(row.queued && (row.park || row.aside));
+
 function status(row: Shaped, { waiting, gaps, finish, hold, questions }: Verdict) {
   if (row.halted) return "held";
-  if (row.activity.length) return "active";
+  if (working(row)) return "active";
   if (waiting) return "waiting";
   if (gaps.some((gap) => !unchecked.has(gap))) return "unknown";
   if (row.park) return "parked";
-  if (row.frozen || [finish, hold, ...questions].some((item) => item?.state === "held")) return "held";
+  if (row.aside || row.frozen || [finish, hold, ...questions].some((item) => item?.state === "held")) return "held";
   if ((finish && finish.state !== "answered") || hold || questions.some(({ state }) => state !== "open"))
     return "unresolved";
   return gaps.length ? "unknown" : "quiet";

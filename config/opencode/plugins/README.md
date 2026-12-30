@@ -2083,6 +2083,8 @@ Both pickers group open sessions by the first matching state:
 - **Parked:** other [parks](#parking), including desktop QA in Recent.
   Work waits and set times show as **Scheduled**. Search matches the kind, reason and recheck time.
 - **Idle:** updated less than seven days ago. An unfinished workflow shows progress.
+  Sessions with `metadata.origin` equal to `"telegram"` stay out of Idle until searched.
+- **Set aside:** otherwise idle Contributors and unassigned sessions whose latest Publish or Workflow answer was a decline.
 - **Stale:** seven days or older. PM reassesses or respawns these manually, except Owners and PMs may stay idle.
 - **Snoozing:** quiet members of a [Project Snooze](#project-snooze), even after coordination mail.
 

@@ -173,23 +173,45 @@ export function limited(context: Context, parents: () => readonly string[]): Lim
 
 type Halt = Omit<Stop, "root">;
 export type Stopped = (sessionID: string) => Halt | undefined;
+export type SetAside = (sessionID: string) => boolean;
 
 const RETRY = 2_000;
 
-export function stopped(context: Context, ids: () => readonly string[]): Stopped {
-  const [found, setFound] = createSignal<ReadonlyMap<string, Halt>>(new Map());
+type RootEvent =
+  | "session.inbox.enqueued"
+  | "session.inbox.delivered"
+  | "session.inbox.cancelled"
+  | "session.execution.failed"
+  | "session.execution.succeeded"
+  | "session.execution.interrupted"
+  | "session.agent.selected"
+  | "session.metadata.updated"
+  | "session.revert.staged"
+  | "session.revert.committed"
+  | "session.revert.cleared"
+  | "session.archived"
+  | "session.unarchived"
+  | "session.deleted";
+
+function byRoot<T>(
+  context: Context,
+  ids: () => readonly string[],
+  load: (roots: readonly string[]) => Promise<ReadonlyMap<string, T>>,
+  events: readonly RootEvent[],
+): (sessionID: string) => T | undefined {
+  const [found, setFound] = createSignal<ReadonlyMap<string, T>>(new Map());
   const roots = sorted(ids);
   const issued = new Map<string, number>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
   let serial = 0;
   let done = false;
   const owned = (list: readonly string[], mine: number) => list.filter((id) => issued.get(id) === mine);
-  const show = (list: readonly string[], value: (id: string) => Halt | undefined = () => undefined) =>
+  const show = (list: readonly string[], by?: ReadonlyMap<string, T>) =>
     setFound((known) => {
       const map = new Map(known);
       for (const id of list) {
-        const next = value(id);
-        if (next) map.set(id, next);
+        const next = by?.get(id);
+        if (next !== undefined) map.set(id, next);
         else map.delete(id);
       }
       return map;
@@ -198,27 +220,20 @@ export function stopped(context: Context, ids: () => readonly string[]): Stopped
     if (done || !list.length) return;
     const mine = ++serial;
     for (const id of list) issued.set(id, mine);
-    context.client
-      .rpc(sessions)
-      .stops({ roots: list })
-      .then(
-        (stops) => {
-          if (done) return;
-          const by = new Map(stops.map(({ root, ...stop }) => [root, stop]));
-          return show(owned(list, mine), (id) => by.get(id));
-        },
-        () => {
-          const lost = owned(list, mine);
-          if (done || !lost.length) return;
-          show(lost);
-          if (!retry) return;
-          const timer = setTimeout(() => {
-            timers.delete(timer);
-            read(owned(lost, mine), false);
-          }, RETRY);
-          timers.add(timer);
-        },
-      );
+    load(list).then(
+      (by) => !done && show(owned(list, mine), by),
+      () => {
+        const lost = owned(list, mine);
+        if (done || !lost.length) return;
+        show(lost);
+        if (!retry) return;
+        const timer = setTimeout(() => {
+          timers.delete(timer);
+          read(owned(lost, mine), false);
+        }, RETRY);
+        timers.add(timer);
+      },
+    );
   };
   createEffect(() => {
     const current = new Set(roots());
@@ -239,22 +254,7 @@ export function stopped(context: Context, ids: () => readonly string[]): Stopped
     context.data.on("server.connected", all),
     context.data.on("plugin.updated", all),
     context.data.on("session.renamed", renamed),
-    ...(
-      [
-        "session.inbox.delivered",
-        "session.execution.failed",
-        "session.execution.succeeded",
-        "session.execution.interrupted",
-        "session.agent.selected",
-        "session.metadata.updated",
-        "session.revert.staged",
-        "session.revert.committed",
-        "session.revert.cleared",
-        "session.archived",
-        "session.unarchived",
-        "session.deleted",
-      ] as const
-    ).map((type) => context.data.on(type, one)),
+    ...events.map((type) => context.data.on(type, one)),
   ];
   onCleanup(() => {
     done = true;
@@ -262,6 +262,58 @@ export function stopped(context: Context, ids: () => readonly string[]): Stopped
     timers.forEach(clearTimeout);
   });
   return (sessionID) => found().get(sessionID);
+}
+
+const stopEvents: readonly RootEvent[] = [
+  "session.inbox.delivered",
+  "session.execution.failed",
+  "session.execution.succeeded",
+  "session.execution.interrupted",
+  "session.agent.selected",
+  "session.metadata.updated",
+  "session.revert.staged",
+  "session.revert.committed",
+  "session.revert.cleared",
+  "session.archived",
+  "session.unarchived",
+  "session.deleted",
+];
+
+export const stopped = (context: Context, ids: () => readonly string[]): Stopped =>
+  byRoot(
+    context,
+    ids,
+    (roots) =>
+      context.client
+        .rpc(sessions)
+        .stops({ roots })
+        .then((stops) => new Map(stops.map(({ root, ...stop }) => [root, stop]))),
+    stopEvents,
+  );
+
+const asideEvents: readonly RootEvent[] = [
+  "session.inbox.enqueued",
+  "session.inbox.delivered",
+  "session.inbox.cancelled",
+  "session.metadata.updated",
+  "session.revert.committed",
+  "session.archived",
+  "session.unarchived",
+  "session.deleted",
+];
+
+export function setAside(context: Context, ids: () => readonly string[]): SetAside {
+  const has = byRoot(
+    context,
+    ids,
+    (roots) =>
+      context.client
+        .rpc(sessions)
+        .aside({ roots })
+        .then((hits) => new Map(hits.map((id) => [id, true] as const))),
+    asideEvents,
+  );
+  return (sessionID) => !!has(sessionID);
 }
 
 export const running = (context: Context, sessionID: string) =>

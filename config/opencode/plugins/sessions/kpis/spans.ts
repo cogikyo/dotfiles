@@ -5,7 +5,7 @@ import { idleSince } from "../../question/store.ts";
 import { running } from "../../run/state.ts";
 import { flowKey } from "../../workflow/review.ts";
 import { readFlow } from "../../workflow/state.ts";
-import { doneRef, judge, type Found, type Shaped } from "../backlog.ts";
+import { doneRef, judge, working, type Found, type Shaped } from "../backlog.ts";
 import { scan, type Episode, type Member } from "../idle.ts";
 import { namespace } from "../snooze/key.ts";
 import { active, read } from "../snooze/ledger.ts";
@@ -93,7 +93,7 @@ export function survey(db: Database, tasks: Task[], cards: Question[], now: numb
       ledger: { rows, omitted: 0 },
       outcome: ref && outcome(db, id, ref.messageID, ref.callID),
     };
-    const decided = item.halted || item.activity.length || judge(item, found).status === "waiting";
+    const decided = item.halted || working(item) || judge(item, found).status === "waiting";
     const index = decided ? -1 : pending.push(item.members.filter((m) => !closed.has(m.id))) - 1;
     return { item, found, index };
   });

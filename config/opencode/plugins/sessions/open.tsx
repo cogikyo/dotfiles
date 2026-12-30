@@ -10,7 +10,7 @@ import { browse, links } from "./links.ts";
 import { detail } from "./park-detail.ts";
 import { glyph, parked, tone } from "./park.ts";
 import { kinds, lead, tally, total, type Kind as Decision } from "./pending.ts";
-import { eligible } from "./roles.ts";
+import { eligible, taskRole } from "./roles.ts";
 import {
   idle,
   inbox,
@@ -22,6 +22,7 @@ import {
   requestMarks,
   rows,
   running,
+  setAside,
   stable,
   stopped,
   timeAgo,
@@ -41,7 +42,7 @@ import { title } from "./tags.ts";
 const WEEK = 7 * 1440 * 60_000;
 const PAGE = 50;
 const review = { tag: { text: glyphs("review").role!, color: roles.review! }, notice: "Workflow review interrupted" };
-const groups = ["Waiting", "Running", "Idle", "Parked", "Stale", "Snoozing"] as const;
+const groups = ["Waiting", "Running", "Idle", "Set aside", "Parked", "Stale", "Snoozing"] as const;
 type Group = (typeof groups)[number];
 
 let last: Desks | undefined;
@@ -236,6 +237,7 @@ function createExtras(picker: Picker, kind: Kind, all: () => Session[], live: ()
         marker: flows(context, roots),
         interrupted: reviews(context, roots),
         stops: stopped(context, roots),
+        aside: setAside(context, roots),
       };
     });
   });
@@ -250,6 +252,7 @@ function createExtras(picker: Picker, kind: Kind, all: () => Session[], live: ()
     marker: (id: string) => data()?.marker(id),
     interrupted: (id: string) => data()?.interrupted(id),
     stops: (id: string) => data()?.stops(id),
+    aside: (id: string) => !!data()?.aside(id),
   };
 }
 
@@ -295,7 +298,7 @@ export async function open(picker: Picker, kind: Kind) {
     void source.load();
     const list = createMemo(() => all().filter(scoped));
     const live = createMemo(() => (here ? list().filter(eligible) : list()));
-    const { needs, mailed, near, limits, linked, rank, marker, interrupted, stops } = createExtras(
+    const { needs, mailed, near, limits, linked, rank, marker, interrupted, stops, aside } = createExtras(
       picker,
       kind,
       all,
@@ -415,6 +418,10 @@ export async function open(picker: Picker, kind: Kind) {
       const now = Date.now();
       const by = rank();
       const reviewing = new Set<string>();
+      const resting = (session: Session): Group => {
+        const role = taskRole(session);
+        return (role === "task" || role === "none") && aside(session.id) ? "Set aside" : "Idle";
+      };
       const sort = (session: Session): Group => {
         const project = picker.projects(session.id);
         if (needs(session.id) || halted(session) || project?.root.recovery || project?.group?.phase === "proposed")
@@ -427,10 +434,10 @@ export async function open(picker: Picker, kind: Kind) {
             reviewing.add(session.id);
             return "Waiting";
           }
-          return project.root.out ? "Idle" : "Snoozing";
+          return project.root.out ? resting(session) : "Snoozing";
         }
         if (now - session.time.updated >= WEEK) return "Stale";
-        if (!interrupted(session.id)) return "Idle";
+        if (!interrupted(session.id)) return resting(session);
         reviewing.add(session.id);
         return "Waiting";
       };
@@ -446,7 +453,11 @@ export async function open(picker: Picker, kind: Kind) {
       );
       const drawn = searched() ? closed : closed.slice(0, start + PAGE);
       edge = new Set(drawn.length < closed.length ? drawn.slice(-10).map(({ id }) => id) : []);
-      const idleRows = idle(sorted.get("Idle") ?? [], by, now);
+      const idleRows = idle(
+        (sorted.get("Idle") ?? []).filter((session) => searched() || session.metadata?.origin !== "telegram"),
+        by,
+        now,
+      );
       let ageWidth = 3;
       for (const { age } of idleRows) ageWidth = Math.max(ageWidth, age.length);
       for (const group of groups) {
@@ -467,7 +478,7 @@ export async function open(picker: Picker, kind: Kind) {
       const size = Math.max(20, Math.floor(height() / 2));
       const visible = searched() || full() ? entries : preview(entries, size, chosen() ? lit : undefined, current);
       return visible.map(({ category, session, group, age, footerColor }) => {
-        const flow = group === "Idle" && marker(session.id);
+        const flow = (group === "Idle" || group === "Set aside") && marker(session.id);
         return option(category, session, {
           ...(reviewing.has(session.id) ? review : group && parkNote(group, session)),
           age: age ?? timeAgo(session.time.updated, now),

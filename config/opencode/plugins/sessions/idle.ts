@@ -1,12 +1,13 @@
 import type { Database } from "bun:sqlite";
 import { Option, Schema } from "effect";
 import type { running } from "../run/state.ts";
+import { reader as setAside } from "./aside.ts";
 import { halts, holds, humanInput } from "./hold.ts";
 import { told, type Notice } from "./ledger.ts";
 import { decided, landing, noted, settlers } from "./notes.ts";
 import { parked } from "./park.ts";
 import { reasons } from "./live.ts";
-import { eligible, recover } from "./roles.ts";
+import { eligible, taskRole } from "./roles.ts";
 import { reader as stopped } from "./stops.ts";
 import { tag } from "./tags.ts";
 
@@ -42,6 +43,8 @@ export type Scanned = {
   updated: number;
   role: "task" | "none" | "invalid" | "unknown";
   activity: string[];
+  queued: boolean;
+  aside: boolean;
   park?: string;
   frozen: boolean;
   halted: boolean;
@@ -120,7 +123,7 @@ const family = (raw: string, active?: ReturnType<typeof running>) => `
   WITH RECURSIVE tree(id) AS (
     SELECT ?1 UNION SELECT child.id FROM session_v2 AS child JOIN tree ON child.parent_id = tree.id
   )
-  SELECT s.id, s.directory, s.workspace_id AS workspace, s.time_idle AS idle, ${reasons("s", raw, active)} AS reasons
+  SELECT s.id, s.directory, s.workspace_id AS workspace, s.time_idle AS idle, s.doorbell, ${reasons("s", raw, active)} AS reasons
   FROM tree JOIN session_v2 AS s ON s.id = tree.id`;
 
 const calls = `
@@ -291,10 +294,8 @@ export function assigned(
   row: Pick<Root, "id" | "title">,
   metadata: Readonly<Record<string, unknown>> | null,
 ): Scanned["role"] | undefined {
-  if (metadata?.sessionRole === undefined) return "none";
-  const assignment = recover({ id: row.id, title: row.title ?? undefined, metadata });
-  if (!assignment) return "invalid";
-  return assignment.role === "contributor" && assignment.term === "task" ? "task" : undefined;
+  if (metadata?.origin === "telegram") return undefined;
+  return taskRole({ id: row.id, title: row.title ?? undefined, metadata });
 }
 
 function candidate(row: Root) {
@@ -320,29 +321,41 @@ function remarks(row: Root, metadata: Readonly<Record<string, unknown>> | null |
 
 function flags(
   db: Database,
-  { row, metadata }: NonNullable<ReturnType<typeof candidate>>,
+  { row, metadata, role }: NonNullable<ReturnType<typeof candidate>>,
   park: string | undefined,
-  stops: ReturnType<typeof stopped>,
+  read: { stops: ReturnType<typeof stopped>; aside: ReturnType<typeof setAside> },
 ) {
   return {
+    aside: (role === "task" || role === "none") && read.aside(row.id),
     frozen: holds(db, { id: row.id, metadata }),
     halted: !!halts(db, { id: row.id, metadata }),
     proposal: metadata?.parkAsk !== undefined,
-    stopped: !park && !!stops(row.id),
+    stopped: !park && !!read.stops(row.id),
   };
 }
+
+const rootSynthetic = (tree: readonly { member: Member; doorbell: number; active: string[] }[], id: string) =>
+  tree.some(
+    ({ member, doorbell, active }) =>
+      member.id === id && !doorbell && active.length === 1 && active[0] === "queued synthetic",
+  ) && tree.every(({ member, active }) => member.id === id || active.length === 0);
 
 function evidence(
   db: Database,
   query: { tree: string; client?: "lab" },
   found: NonNullable<ReturnType<typeof candidate>>,
-  stops: ReturnType<typeof stopped>,
+  read: { stops: ReturnType<typeof stopped>; aside: ReturnType<typeof setAside> },
 ): Scanned {
   const { row, metadata, role } = found;
   const tree = db
-    .query<Member & { idle: number | null; reasons: string }, [string]>(query.tree)
+    .query<Member & { idle: number | null; doorbell: number; reasons: string }, [string]>(query.tree)
     .all(row.id)
-    .map(({ reasons: active, idle, ...member }) => ({ member, idle, active: active ? active.split(",") : [] }));
+    .map(({ reasons: active, idle, doorbell, ...member }) => ({
+      member,
+      idle,
+      doorbell,
+      active: active ? active.split(",") : [],
+    }));
   const park = metadata?.park === undefined ? undefined : parked(metadata)?.wake.kind;
   const { finish, hold, gaps, spoke } = episodes(db, row.id, query.client);
   const members = new Set(tree.map(({ member }) => member.id));
@@ -355,8 +368,9 @@ function evidence(
     updated: row.updated,
     role,
     activity: [...new Set(tree.flatMap(({ active }) => active))],
+    queued: rootSynthetic(tree, row.id),
     ...(park && { park }),
-    ...flags(db, found, park, stops),
+    ...flags(db, found, park, read),
     notes: remarks(row, metadata, role),
     gaps: [
       ...(metadata === undefined ? ["metadata unreadable"] : []),
@@ -380,12 +394,12 @@ export function scan(
   scope?: { roots: ReadonlySet<string>; runs: ReturnType<typeof running>; client: "lab" },
 ) {
   const offset = args.offset ?? 0;
-  const stops = stopped(db);
+  const read = { stops: stopped(db), aside: setAside(db) };
   return db
     .query<Root, []>(roster)
     .all()
     .filter((row) => !scope || scope.roots.has(row.id))
     .flatMap((row) => candidate(row) ?? [])
     .slice(offset, offset + args.limit)
-    .map((found) => evidence(db, { tree: family(raw, scope?.runs), client: scope?.client }, found, stops));
+    .map((found) => evidence(db, { tree: family(raw, scope?.runs), client: scope?.client }, found, read));
 }

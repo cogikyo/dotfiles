@@ -300,6 +300,10 @@ export const api = Rpc.define({
       input: Schema.toStandardSchemaV1(Schema.Struct({ roots: Schema.Array(Schema.String) })),
       output: Schema.toStandardSchemaV1(Schema.Array(Stop)),
     },
+    aside: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({ roots: Schema.Array(Schema.String) })),
+      output: Schema.toStandardSchemaV1(Schema.Array(Schema.String)),
+    },
     opening: {
       input: Schema.toStandardSchemaV1(Schema.Struct({ root: Schema.String, idle: Schema.String })),
       output: Schema.toStandardSchemaV1(Schema.NullOr(Schema.Boolean)),

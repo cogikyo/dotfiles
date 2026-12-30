@@ -10,6 +10,7 @@ import { cancel, nextSweep } from "../mail/backstop.ts";
 import { located, opened } from "../mail/store.ts";
 import { shipping } from "../publish/set.ts";
 import { alignment } from "./align.ts";
+import { aside } from "./aside.ts";
 import { carded, events, proposals } from "./ask.ts";
 import { Basis } from "./basis.ts";
 import { type Shaped, survey } from "./backlog.ts";
@@ -484,6 +485,7 @@ export default Plugin.define({
       setRole: async (change) => (await assign(change)).saved,
       limited: async ({ roots }) => limited(store, roots),
       stops: async ({ roots }) => stops(store, roots),
+      aside: async ({ roots }) => aside(store, roots),
       opening: async ({ root, idle }) => opening(store, root, idle),
       waits: async () => waits(store),
       catalog: () => catalog(ctx),
