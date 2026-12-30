@@ -25,12 +25,12 @@ Each model's first line sets its default effort; Effort and Agents say when to l
 
 1. **Opus**, `claude/claude-opus-5-6`
    - **Default:** `high--xhigh`
-     - With lots of headroom, try `max` for hard tool-heavy builds or innovative UI work from a visual reference.
    - Weaknesses and strengths not yet determined.
    - Likely strongest model, best builder.
 
 2. **Astra**, `openai/gpt-6.3-astra`
-   - **Default:** `xhigh`
+   - **Default:** `high--xhigh`
+     - Use `high` for bounded builds, and `xhigh` for open or hard problems.
      - Use `medium--high` for well-specified patches or docs that reconcile multiple sources.
    - Especially good at design and at problems other models struggle to solve.
    - It's excellent at identifying the proper solution, or what's wrong, but somehow fails to implement it properly.
@@ -88,7 +88,7 @@ Usage a lower effort saves goes to other threads, so always try to fit each laun
   - Higher effort runs slower, so hold back while quick iteration is expected.
 - **Keep a lane's effort** on resume, unless the task changed enough to be worth a cache rewrite.
   - Changing effort invalidates a lane's cache, so the next request rewrites it.
-- Use **`max`** only on request, for a matching Dashboard note or where the model's entry recommends it.
+- Use **`max`** only on request or for a matching Dashboard note.
 - **`low`** rarely pays off, but could be useful in a minority of cases.
 
 ## Stakes
@@ -164,8 +164,7 @@ Scouts return short answers with their evidence, which protects the main context
 >
 > - **Ask one small question**, with its bounds, the evidence you need, and a stopping point.
 > - **Main scout:** `claude/claude-sonnet-5-6` or `agy/gemini-helium`, whichever has more room.
-> - **Effort:** pick `medium` to `xhigh` for each question, weighing cost, speed and how much reasoning it takes.
->   - Use `medium` for mail, including its `Look into:` lines, and for other plain lookups.
+> - **Effort:** use `medium` unless the question needs more.
 >   - Go higher when the scout has to work something out, the question is wide, or a miss would be costly.
 >   - Escalate to Neon or Opus only for a `scout/code` answer that has to be right.
 > - **Extra scout:** on an open question, add a free or Go model beside it, as Seats and Councils describes.
@@ -205,7 +204,7 @@ Building depends most on context, so the orchestrator picks per task from these 
 >
 > - **Any eligible model** can build, and the agent below sets the effort.
 > - **Opus:** first choice for `build/owner`, difficult builds, and visual direction.
->   - Often use `xhigh` for substantial builds with a clear scope.
+>   - Use `high` when the scope is clear, and `xhigh` when it's open or a mistake would be costly.
 > - **Neon:** first choice to fix bugs and performance problems. Also strong at design.
 > - **Astra:** a strong choice for open design questions and builds with a clear spec.
 >   - Name a check it must pass, since it can stop before the work is finished.
