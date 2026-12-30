@@ -34,9 +34,9 @@ function isWorkflowEnd(part: Part): part is ToolPart {
 }
 
 export function recovery(sessionID: string, park?: Park, standby = false) {
-  if (park)
+  if (park && park.check === undefined)
     return `Quiet checkpoint for \`${sessionID}\`. This is not a wake or approval. Follow the current hold and new input, not the saved park. Only on real release load \`recommended\` and verify standing, mail, evidence and approvals before resuming.`;
-  if (standby)
+  if (park || standby)
     return `Standby checkpoint for \`${sessionID}\`: handle the new input first, working from the saved handoff under Standing. Before acting, read any mail listed under Open mail or Mail since, and check what you act on against live state. Skip the recap and background scout; load \`recommended\` only if the handoff and live state disagree.`;
   return `Compaction finished. This session is \`${sessionID}\`. Load the \`recommended\` skill and follow it.`;
 }

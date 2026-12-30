@@ -122,7 +122,7 @@ const At = Schema.Union([Schema.Finite, Schema.String]);
 export const Asked = Schema.Union([
   Manual,
   Schema.Struct({ kind: Schema.Literal("wait"), at: Schema.optional(At) }),
-  Schema.Struct({ kind: Schema.Literal("time"), at: At }),
+  Schema.Struct({ kind: Schema.Literal("time"), at: Schema.optional(At) }),
   Schema.Struct({ kind: Schema.Literal("soak"), at: At }),
   Usage,
   Schema.Struct({ ...Blocking, condition: Schema.String }),
@@ -143,6 +143,7 @@ export const Park = Schema.Struct({
   wake: Wake,
   resume: Schema.Boolean,
   at: Schema.Finite,
+  check: Schema.optional(Schema.Finite),
   by: Schema.String,
 });
 export type Park = typeof Park.Type;
@@ -260,7 +261,11 @@ export const handoff = (park: Park) =>
 export const line = (park: Park) =>
   park.wake.kind === "wait"
     ? `Waiting: ${park.why} · ${wakes(park)} · next: ${park.next}`
-    : `Parked: ${handoff(park)}. Stay parked and handle mail without resuming the work. If mail shows this park is over, check it and clear the park first.`;
+    : `Parked: ${handoff(park)}. ${
+        park.check === undefined
+          ? "Stay parked and handle mail without resuming the work. If mail shows this park is over, check it and clear the park first."
+          : `The next turn ends this park, whatever starts it. Otherwise the server checks this session again ${when(park.check, park.at)}.`
+      }`;
 
 const EXCERPT = 500;
 const characters = new Intl.Segmenter();

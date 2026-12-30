@@ -19,7 +19,7 @@ import { loaded, waiting, type opener } from "./handoff.ts";
 import { frozen, halts, reply } from "./hold.ts";
 import { Asked, parked, Park } from "./park.ts";
 import { blocker, type Handoff, StoppedBlocker } from "./proof.ts";
-import { eligible, leads } from "./roles.ts";
+import { eligible } from "./roles.ts";
 import { tag } from "./tags.ts";
 import type { timers } from "./wait.ts";
 import { draft } from "./wake.ts";
@@ -136,10 +136,9 @@ const host = globalThis as typeof globalThis & {
 const occupied = ({ id, active }: ReturnType<typeof members>[number]) =>
   active || host[publishOffers]?.has(id) || host[workflowOffers]?.has(id);
 
-function valid(session: Session, check?: Prerequisite) {
+function valid(session: Session) {
   return (
     eligible(session) &&
-    (check?.wake.kind === "wait" || !leads(session)) &&
     !session.id.startsWith("ses_aut_") &&
     !session.metadata?.automation &&
     !session.revert &&
@@ -253,7 +252,7 @@ function deciding(file: string, session: Session) {
 
 export async function available(ctx: Plugin.Context, file: string, session: Session, review: Review = {}) {
   const { offering, accepted, resume, check } = review;
-  if (!valid(session, check)) return false;
+  if (!valid(session)) return false;
   if (check && deciding(file, session)) return false;
   if (resume && frozen(file, session)) return false;
   const sessionID = session.id;

@@ -36,8 +36,11 @@ export function draft({ why, next, note, wake, resume }: Ask) {
   };
 }
 
-export async function build(input: Ask, by: string) {
-  const park = draft(input);
+export async function build({ wake: asked, ...input }: Ask, by: string, wait?: number) {
+  const now = Date.now();
+  const check = wait === undefined ? undefined : now + wait;
+  const undated = check !== undefined && asked?.kind === "time" && asked.at === undefined;
+  const park = draft({ ...input, wake: undated ? { kind: "time", at: check } : asked });
   const settled = park.wake;
   if (settled.kind === "usage") {
     const provider = (await readUsageStatus()).providers.find(({ id }) => id === settled.provider);
@@ -45,7 +48,7 @@ export async function build(input: Ask, by: string) {
       throw new Error(`session_park: usage provider "${settled.provider}" has no weekly window, so it can never wake`);
   }
   const wake = "at" in settled ? { ...settled, at: Math.ceil(settled.at) } : settled;
-  return { ...park, wake, at: Date.now(), by };
+  return { ...park, wake, at: now, by, ...(check !== undefined && { check }) };
 }
 
 function settle(wake: typeof Asked.Type): Exclude<Wake, { kind: "wait" }> | { kind: "wait"; at: number } {
@@ -70,6 +73,8 @@ function settle(wake: typeof Asked.Type): Exclude<Wake, { kind: "wait" }> | { ki
   if (wake.kind === "check" && !wake.command.trim())
     throw new Error("session_park: check needs an authorized read-only test");
   if (wake.kind !== "time" && wake.kind !== "soak" && wake.kind !== "wait") return wake;
+  if (wake.kind === "time" && wake.at === undefined)
+    throw new Error("session_park: give the date in `wake.at`. Only an Owner or PM can leave it out, to park itself");
   const now = Date.now();
   const value = wake.at ?? now + 30 * 60_000;
   const at = typeof value === "number" ? value : Date.parse(value);

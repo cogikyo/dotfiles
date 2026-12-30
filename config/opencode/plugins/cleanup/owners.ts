@@ -191,7 +191,7 @@ export function roster(file: string) {
         (${is.busy} OR ${is.compacting} OR ${is.suspended} OR EXISTS (SELECT 1 FROM ${is.jobs})
           OR EXISTS (SELECT 1 FROM ${is.inbox} AND NOT (type IS 'synthetic' AND payload ->> '$.metadata.source' IS 'done'
             AND coalesce(payload ->> '$.metadata.state','') IN ('closed','research','archived')))) AS active,
-        r.metadata -> '$.park' IS NOT NULL OR r.revert IS NOT NULL AS held,
+        r.metadata -> '$.park' IS NOT NULL AND r.metadata -> '$.park.check' IS NULL OR r.revert IS NOT NULL AS held,
         CASE WHEN s.id = f.root AND (r.metadata -> '$.parkHold' IS NOT NULL OR r.metadata -> '$.workflowStop' IS NOT NULL)
           THEN json_object('parkHold',r.metadata -> '$.parkHold','workflowStop',r.metadata -> '$.workflowStop') END AS metadata
       FROM family f JOIN session_v2 s ON s.id=f.id JOIN session_v2 r ON r.id=f.root

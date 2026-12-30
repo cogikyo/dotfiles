@@ -252,29 +252,32 @@ export async function register(
   ctx: Plugin.Context,
   file: string,
   id: string,
-  { wake, at }: Pick<Park, "wake" | "at">,
+  { wake, at, check }: Pick<Park, "wake" | "at" | "check">,
 ): Promise<Wake> {
   if (wake.kind === "blocked") {
     if (!wake.condition) throw new Error("session_park: blocked needs a completion condition");
     await blocker(ctx, file, id, wake.on);
+    const lasting = check !== undefined;
     const request = await send(ctx, file, id, {
-      generation: { at, condition: wake.condition },
+      generation: { at, condition: wake.condition, ...(lasting && { lasting }) },
       to: wake.on,
       kind: "info",
       subject: notify.subject,
       body: [
         `${notify.lead}${JSON.stringify(wake.condition)}`,
-        "Check the sender's current park before replying; ignore this request if it no longer matches.",
-        "Within existing approvals only, verify this exact result. When met, send info mail back with replyTo set to this mail ID, completed: true, and evidence in body.",
+        lasting
+          ? "Keep this promise even if the sender's park ends, because it can park on the same result again without asking twice."
+          : "Check the sender's current park before replying; ignore this request if it no longer matches.",
+        `Within existing approvals only, verify this exact result. When met, send info mail back with replyTo set to this mail ID, completed: true, and evidence in body.${lasting ? " If that's refused because the park ended, send it without completed." : ""}`,
         "Do not acknowledge. Omit completed for progress, failure or uncertainty. Keep this promise and mail ID in standing notes until settled.",
       ].join("\n"),
     });
     return { ...wake, request: request.id };
   }
   if (wake.kind === "dependency") {
-    if (wake.human && wake.automation === undefined) return wake;
-    const check = lookup(file, id, wake);
-    if (wake.human || check?.status !== "active" || check.runs || !check.due || check.due <= Date.now())
+    if ((wake.human || check !== undefined) && wake.automation === undefined) return wake;
+    const proof = lookup(file, id, wake);
+    if (wake.human || proof?.status !== "active" || proof.runs || !proof.due || proof.due <= Date.now())
       throw new Error(
         "session_park: use a fresh self-owned Park proof code automation for this condition, a blocked peer, or human:true for Cullyn's explicit signal",
       );
@@ -368,11 +371,17 @@ function checked(file: string, id: string, park: Park, inputs: Input[]) {
 }
 
 export function returned(park: Park, source: string) {
-  const recovery =
-    park.wake.kind !== "wait" && park.checkpoint
-      ? ` Load \`recommended\` and follow Park release once for ${park.checkpoint} (parked at ${park.at}), even if the checkpoint is missing.`
+  const repeat =
+    park.check !== undefined && park.wake.kind === "blocked"
+      ? ` If you still need that result from ${park.wake.on}, park with the same \`condition\`, word for word, so an unanswered request isn't sent twice.`
       : "";
-  return `Park cleared by ${source}: ${handoff(park)}. Check new input, evidence and standing holds first.${recovery} This grants no approval and lifts no release freeze. ${
+  const recovery =
+    park.check !== undefined
+      ? " Read your standing notes too. This needs no **Park release** review."
+      : park.wake.kind !== "wait" && park.checkpoint
+        ? ` Load \`recommended\` and follow Park release once for ${park.checkpoint} (parked at ${park.at}), even if the checkpoint is missing.`
+        : "";
+  return `Park cleared by ${source}: ${handoff(park)}. Check new input, evidence and standing holds first.${recovery}${repeat} This grants no approval and lifts no release freeze. ${
     park.resume
       ? "Resume only the approved next step if still applicable."
       : "Bring next back to Cullyn; do not start it without approval. Workflow steps stay held until his input or until he starts a workflow."

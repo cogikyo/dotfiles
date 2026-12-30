@@ -10,6 +10,7 @@ import {
 } from "../publish/pending.ts";
 import { holding } from "../publish/saved.ts";
 import { dismissed, Question, releasing } from "../question/ledger.ts";
+import { namespace } from "../sessions/snooze/key.ts";
 import { tag } from "../sessions/tags.ts";
 import { reviewing } from "../workflow/review.ts";
 import { opened } from "./store.ts";
@@ -38,7 +39,7 @@ export const waiting = (question: Question, tree?: Database) =>
     return !!target && !tag(target.title ?? undefined)?.state;
   });
 
-const ledger = `plugin:${Buffer.from("question", "utf16le").swap16().toString("hex")}:q/*`;
+export const ledger = `${namespace("question")}q/*`;
 
 export const openDecision = (db: Database, root: string) =>
   !!admission(root) ||

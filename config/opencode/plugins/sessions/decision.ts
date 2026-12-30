@@ -85,7 +85,9 @@ function picked(row: ReturnType<typeof instruction>, wake: Park["wake"]) {
   return choice === kind || choice === "custom" || (choice === "check" && wake.kind === "dependency");
 }
 
-export function admitted(file: string, turn: Turn, target: string, wake: Awaited<ReturnType<typeof build>>["wake"]) {
+type Admitting = { target: string; lead: boolean; wake: Awaited<ReturnType<typeof build>>["wake"] };
+
+export function admitted(file: string, turn: Turn, { target, lead, wake }: Admitting) {
   if (turn.sessionID !== target) throw new Error(refusal);
   const row = instruction(file, turn);
   if (wake.kind === "wait") {
@@ -96,6 +98,13 @@ export function admitted(file: string, turn: Turn, target: string, wake: Awaited
   const timed = wake.kind === "time" || wake.kind === "soak";
   if (timed && !ahead(wake.at)) throw new Error("session_park: set a park time 1 minute to 366 days ahead.");
   if (picked(row, wake)) return row?.held ? "hold" : "direct";
+  if (lead) {
+    if (wake.kind === "blocked" || wake.kind === "time" || wake.kind === "dependency")
+      return { self: turn.messageID, own: true as const };
+    throw new Error(
+      "session_park: an Owner or PM parks itself with blocked, time or dependency. Use ask:true for any other hold.",
+    );
+  }
   if (timed || wake.kind === "blocked") return { self: turn.messageID };
   throw new Error(refusal);
 }

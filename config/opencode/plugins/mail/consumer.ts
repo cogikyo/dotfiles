@@ -14,7 +14,7 @@ import type { Load, Loaded, Refusal } from "./rpc.ts";
 import { current as inbox, locate, place } from "./store.ts";
 import { rest, type Rest, starts } from "./timing.ts";
 import { incarnation, message, type Message, waking } from "./transcript.ts";
-import { brakes, type Gate, spend, workWait, woken } from "./verdicts.ts";
+import { brakes, type Gate, shelved, spend, workWait, woken } from "./verdicts.ts";
 
 export type Location = { directory: string; workspaceID?: string | null };
 type Desk = {
@@ -45,6 +45,7 @@ type Step = {
 type Plan = { row: Receipt; original?: string; phase?: number };
 type Drain = { events: Set<string>; done: Promise<void>; recovery: Recovery };
 type Cold = { at: string; id: string };
+type Parking = { self?: string; own?: true };
 type Review = { messageID: string; letters: Set<string> };
 
 declare global {
@@ -82,7 +83,7 @@ function pendingReview(file: string, sessionID: string, messageID: string, inclu
     const desk = here && owner(box, here);
     if (!here || !desk || !currentCall(db, sessionID, messageID, here)) return;
     const metadata = JSON.parse(here.metadata ?? "{}");
-    if (metadata.park !== undefined && !workWait(sessionID, metadata)) return;
+    if (shelved(sessionID, metadata) && !workWait(sessionID, metadata)) return;
     const { hidden } = screen(
       db,
       pending.map(({ mail }) => mail.from),
@@ -102,13 +103,13 @@ function defer({ name, messageID, letters }: Review & { name: string }, reason: 
   throw new Error(reason);
 }
 
-export function beforePark(file: string, sessionID: string, wake: ParkWake, messageID?: string) {
+export function beforePark(file: string, sessionID: string, wake: ParkWake, { self: messageID, own }: Parking) {
   if (!messageID) return;
   const review = pendingReview(
     file,
     sessionID,
     messageID,
-    (mail) => mail.level !== "update" || (wake.kind === "blocked" && wake.on === mail.from && !!mail.replyTo),
+    (mail) => own || mail.level !== "update" || (wake.kind === "blocked" && wake.on === mail.from && !!mail.replyTo),
   );
   if (!review || review.parkHold) return;
   defer(
@@ -265,7 +266,7 @@ function undelivered({ box, host }: Consumer, db: Database, mail: Mail, location
   const { roots, hidden } = screen(db, [sessionID, from]);
   if (!roots.has(sessionID) || !roots.has(from) || !located(location)) return false;
   const { metadata } = root(db, from);
-  if (metadata.park !== undefined || halted(db, from) || holds(db, { id: from, metadata })) return false;
+  if (shelved(from, metadata) || halted(db, from) || holds(db, { id: from, metadata })) return false;
   if (
     host.guard({ sessionID, location }, true) !== "clear" ||
     !host.clearOfCards(db, sessionID, "tree") ||
@@ -281,7 +282,7 @@ function obstacle(consumer: Consumer, db: Database, mail: Mail) {
   const here = db.query<State, [string, number]>(state).get(id, 0);
   if (!here || here.claimed || here.user || here.other || releasing(here)) return;
   const metadata = JSON.parse(here.metadata ?? "{}");
-  if (here.settled || metadata.park !== undefined || here.notes) return;
+  if (here.settled || shelved(id, metadata) || here.notes) return;
   if (halted(db, id) || holds(db, { id, metadata }) || db.query(handoff).get(id)) return;
   if (!undelivered(consumer, db, mail, here)) return;
   return stalled(consumer.box, db, mail);
@@ -407,7 +408,7 @@ function loadGuard(db: Database, host: Host, here: State, row: Receipt): Refusal
   const metadata: Record<string, unknown> = JSON.parse(here.metadata ?? "{}");
   const guard = host.guard({ sessionID, location: here }, true);
   const waiting = workWait(sessionID, metadata);
-  if (metadata.park !== undefined && !waiting) return "mail_held";
+  if (shelved(sessionID, metadata) && !waiting) return "mail_held";
   if (guard === "unknown") return "mail_unready";
   if (guard !== "clear" || metadata.parkAsk !== undefined || db.query(handoff).get(sessionID)) return "mail_decision";
   if (waiting && row.route === "notice") return "mail_notice";

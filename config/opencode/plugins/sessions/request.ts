@@ -13,7 +13,7 @@ import { opener } from "./handoff.ts";
 import { frozen, halts } from "./hold.ts";
 import { inventory } from "./inventory.ts";
 import type { Park } from "./park.ts";
-import { active, eligible, leads, maintainer, stayOpen } from "./roles.ts";
+import { active, eligible, maintainer } from "./roles.ts";
 import type { api, Request, Routed } from "./rpc.ts";
 import { stamp, terms, type Terms } from "./terms.ts";
 import { draft } from "./wake.ts";
@@ -122,7 +122,6 @@ async function assess(ctx: Plugin.Context, store: string, session: Session, inpu
   if (session.parentID) return { refuse: "child_session", why: "is a child session; only roots park" };
   if (inventory(store).hidden.has(session.id))
     return { refuse: "refusals", why: "is hidden from agents by the refusals flag" };
-  if (leads(session)) return { refuse: "stale", why: `is an Owner or PM. ${stayOpen}` };
   const issue = stale(ctx, store, session, input.at);
   if (issue) return { refuse: "stale", why: issue };
   const { blocker, flow, questions } = await obstacle(ctx, store, session);

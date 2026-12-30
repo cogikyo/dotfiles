@@ -18,7 +18,8 @@ const span = new RegExp(
 );
 const date = /^(\d{4})-(\d{2})-(\d{2})(?:[t ](\d{2}):(\d{2}))?$/u;
 
-export const ahead = (at: number, now = Date.now()) => at >= now + MINUTE && at <= now + 366 * DAY;
+export const furthest = 366 * DAY;
+export const ahead = (at: number, now = Date.now()) => at >= now + MINUTE && at <= now + furthest;
 
 const picked: Partial<Record<Menu, string>> = {
   manual: "Manual",

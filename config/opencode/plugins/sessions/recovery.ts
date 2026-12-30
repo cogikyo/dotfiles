@@ -159,7 +159,7 @@ async function handoff(store: string, event: SessionContext, lead: boolean) {
     const text = [
       `Quota stopped ${metadata.childID} on ${format(child)}. Check lanes, writes, tools and outstanding work before resuming only the remaining work.`,
       "Honor user pins and council seats. Exclude every actual builder model from review. Never replay partial steps or duplicate a writer.",
-      `If no safe choice remains, continue independent work and explain the quota block. ${lead ? "Stay open. A quota reset is not a running job." : "For a confirmed reset that blocks everything, load park. Propose the time with ask:true unless Cullyn already agreed to it."}`,
+      `If no safe choice remains, continue independent work and explain the quota block. ${lead ? "If a confirmed reset blocks everything, park this session until then." : "For a confirmed reset that blocks everything, load park. Propose the time with ask:true unless Cullyn already agreed to it."}`,
     ].join(" ");
     const message = messages[i];
     messages[i] = { ...message, content: [...message.content, { type: "text", text: `\n\n${text}` }] };

@@ -48,12 +48,12 @@ import {
   RoleInput,
   roles,
   sameRole,
-  stayOpen,
   Term,
   unchanged,
 } from "./roles.ts";
 import { api, limits, type Change, type Limit, type Saved } from "./rpc.ts";
 import { requests } from "./request.ts";
+import { backoff, checks } from "./quiet.ts";
 import { readProviderStats } from "./stats.ts";
 import { projects } from "./snooze/server.ts";
 import { idleGroups } from "./snooze/roster.ts";
@@ -284,11 +284,16 @@ const ParkInput = Schema.Struct({
   ),
   next: text("The exact next step when the session comes back."),
   note: text("Optional user note, at most 32 KiB."),
-  basis: Schema.optional(Basis.annotate({ description: "Required for a quiet wait, self-park or handoff only." })),
+  basis: Schema.optional(
+    Basis.annotate({
+      description:
+        "Required for a quiet wait, self-park or handoff only. An Owner or PM parking itself needs it only for `wait`.",
+    }),
+  ),
   handoff: Schema.optional(
     Schema.String.check(Schema.isPattern(/^msg_[A-Za-z0-9]+$/u)).annotate({
       description:
-        "Only for an assigned Owner, PM or Maintainer accepting a specific result from a session that isn't an Owner or PM. ID of the direct mail from the waiting session. Set blocked.on to yourself. Never combine with ask or clear.",
+        "Only for an assigned Owner, PM or Maintainer accepting a specific result. ID of the direct mail from the waiting session. Set blocked.on to yourself. Never combine with ask or clear.",
     }),
   ),
   expectedAt: Schema.optional(
@@ -300,11 +305,11 @@ const ParkInput = Schema.Struct({
   wake: Schema.optional(
     Asked.annotate({
       description:
-        "When it comes back: wait (any result or optional `at` 1–30 minutes ahead, default 30), manual (ready work deferred), time or soak (`at` as ISO string or ms epoch), usage (`provider` usage ID), blocked (`on` session ID and `condition`; sends the completion request), qa (`on` desk or phone), check (authorized read-only `command`, optional `cwd`; PM verifies), dependency (`on` exact condition and `automation` ID or `human:true` for Cullyn's signal), review (`on` who or what is reviewing, when someone other than Cullyn checks the work; Cullyn, an Owner or a PM clears it), work, personal, or backburner.",
+        "When it comes back: wait (any result or optional `at` 1–30 minutes ahead, default 30), manual (ready work deferred), time or soak (`at` as ISO string or ms epoch; an Owner or PM with no work left can park itself with `time` and no `at`), usage (`provider` usage ID), blocked (`on` session ID and `condition`; sends the completion request), qa (`on` desk or phone), check (authorized read-only `command`, optional `cwd`; PM verifies), dependency (`on` exact condition and `automation` ID or `human:true` for Cullyn's signal; an Owner or PM parking itself needs only `on`), review (`on` who or what is reviewing, when someone other than Cullyn checks the work; Cullyn, an Owner or a PM clears it), work, personal, or backburner.",
     }),
   ),
   resume: flag(
-    "Pass true for an unchanged, approved next step. Required for a quiet wait or handoff. False freezes work until Cullyn’s input. Defaults to true only for usage.",
+    "Pass true for an unchanged, approved next step. Required for a quiet wait or handoff. False freezes work until Cullyn’s input. Defaults to true only for usage, or when an Owner or PM parks itself.",
   ),
   clear: Schema.optional(Schema.Literal(true).annotate({ description: "Remove the park instead of setting one." })),
 });
@@ -332,12 +337,13 @@ function validateHandoff(input: typeof ParkInput.Type, caller: string) {
 
 const parkDescription = [
   "Park a top-level session with a reason, the exact next step, and a wake condition, or unpark it with `clear: true`.",
-  "Owners and PMs can't be parked, even with ask or a handoff. They stay idle, or offer to close when the work is done. Their own `wait` still works. Giving a parked session either role ends its park and wakes it once, unless Cullyn stopped it or it has a staged undo.",
+  "An Owner or PM can park itself with blocked, time or dependency, without `basis` or a card. It can't while a card is open or its project is snoozed, or over a park, freeze or stop from Cullyn. Mail still reaches it as if it were idle, and any new turn ends that park. If nothing wakes it, the server checks it again after 24 hours, then 48, then 96, doubling each time. Use the real trigger when there is one: blocked for a session, time for a date.",
+  "Making a parked session an Owner or PM ends its park and wakes it once, unless Cullyn stopped it or it has a staged undo.",
   "Load park. Do independent work first. If Cullyn needs to act, ask the real question once at its source, never a Park question instead. Respect holds, open decisions and dismissals.",
-  "Quiet waits and handoffs require resume:true and basis showing why all remaining work needs one prerequisite. A root may wait on one open peer's exact result (blocked), or a time or soak Cullyn agreed to (1 minute to 366 days ahead). A booking by a peer is not agreement.",
+  "For everyone else, and for any handoff, quiet waits require resume:true and basis showing why all remaining work needs one prerequisite. A root may wait on one open peer's exact result (blocked), or a time or soak Cullyn agreed to (1 minute to 366 days ahead). A booking by a peer is not agreement.",
   "A job that reports back needs no park. Only Collab can set its own wait to recheck an external job verified running now. Use 1–30 minutes, never a delay, soak or peer wait. Relay the receipt. Do not add another alarm.",
   "As the assigned Owner, PM or Maintainer, read the direct handoff and sender’s history before accepting its one missing result with handoff. Assignment and status mail alone never qualify.",
-  "Apply a fresh Park menu pick directly. Other holds, including new dates, freezes and parks of other sessions outside handoff, need ask:true. Give the reason, exact trigger and next action in plain words without paths, IDs or commands. Never register a script for a proposal or repeat an offer.",
+  "Apply a fresh Park menu pick directly. Other holds need ask:true, including new dates, freezes and parks of other sessions outside handoff. An Owner or PM parking itself needs it only for a freeze or another kind of wake. Give the reason, exact trigger and next action in plain words without paths, IDs or commands. Never register a script for a proposal or repeat an offer.",
   "An active Owner or PM can end any other session's park with clear, expectedAt and evidence saying why, unless Cullyn stopped that session. That wakes the session once with the reason, so send no extra mail to wake it. For everyone else, live blocked links need matching completed info mail, a non-waking retraction by the blocker with expectedAt and evidence, or Cullyn’s explicit release. Clearing grants no approval. Clearing your own park returns its release notice; follow it now.",
   "Only top-level sessions can call it; refuses closed, archived, research, and other REFUSALS sessions.",
 ].join(" ");
@@ -453,7 +459,6 @@ export default Plugin.define({
         const assigned = { ...session, metadata };
         const changed = newRole(assigned, current);
         if (changed) delete metadata.roleModel;
-        if (leads(assigned)) delete metadata.parkAsk;
         const moved = await write(proposed);
         if (moved !== "followed") return moved;
         if (changed) await applyDefault(ctx, assigned).catch(fail);
@@ -469,9 +474,10 @@ export default Plugin.define({
         if (by) reachable(sessionID, by.id);
         const result = await save(change, under);
         if (result !== "saved") return { saved: result };
+        if (change.current && change.current.role !== "contributor") return { saved: result };
         const notice = await unparks.assigned(sessionID, by).catch((error: unknown) => {
           fail(error);
-          return "Couldn't finish ending its park. Set the same role again to retry.";
+          return "Couldn't finish ending its park. Clear it with `session_park`.";
         });
         return { saved: result, park: notice };
       });
@@ -718,7 +724,12 @@ export default Plugin.define({
             if (caller.parentID) throw new Error("session_park: only top-level sessions can park sessions");
             if (input.clear && input.ask) throw new Error("session_park: ask proposes a park, not a release");
             validateHandoff(input, caller.id);
-            const draft = input.clear ? undefined : await build(input, caller.id);
+            const session = await ctx.session.get({ sessionID });
+            const lead = !input.ask && leads(session);
+            const resume = input.resume ?? (lead && sessionID === caller.id ? true : undefined);
+            const draft = input.clear
+              ? undefined
+              : await build({ ...input, resume }, caller.id, lead ? backoff(store, sessionID) : undefined);
             if (
               draft?.wake.kind === "wait" &&
               (sessionID !== caller.id || context.agent !== "collab" || ("automation" in context && context.automation))
@@ -726,14 +737,12 @@ export default Plugin.define({
               throw new Error("session_park: only Collab can set its own wait");
             if ("automation" in context && context.automation)
               throw new Error("session_park: automation code cannot park or clear sessions");
-            const session = await ctx.session.get({ sessionID });
             if (session.parentID)
               throw new Error(`session_park: ${sessionID} is a child session; only top-level sessions park`);
             const current = tag(session.title);
             if (current?.flags.includes("refusals") && session.id !== caller.id)
               throw new Error("session_park: the target is hidden from agents by the refusals flag");
             if (current?.state) throw new Error(`session_park: ${sessionID} is ${current.state}`);
-            if (draft && draft.wake.kind !== "wait" && leads(session)) throw new Error(`session_park: ${stayOpen}`);
             if (draft) await keepCards("session_park", caller.id, sessionID);
             if (!draft) {
               const receipt = await unparks.clear(caller, session, {
@@ -756,7 +765,7 @@ export default Plugin.define({
             const admission =
               input.handoff !== undefined
                 ? { handoff: input.handoff }
-                : admitted(store, context, sessionID, draft.wake);
+                : admitted(store, context, { target: sessionID, lead, wake: draft.wake });
             const { park, receipt } = await parking.set(
               session,
               admission === "hold" ? { ...draft, resume: false } : draft,
@@ -934,12 +943,14 @@ export default Plugin.define({
     })().catch(fail);
     asks.start();
     const stopProjects = project.start();
+    const stopChecks = checks(ctx, store, fail).start();
     rearm();
     void unparks.adopt().catch(fail);
     void posted.sweep(store).catch(fail);
     return () => {
       controller.abort();
       stopProjects();
+      stopChecks();
       asks.close();
       aligned.close();
     };

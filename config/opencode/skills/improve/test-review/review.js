@@ -91,7 +91,7 @@ function bounded(path) {
 async function assigned() {
   const [session] = await rows(
     `SELECT title,
-       json_type(metadata, '$.park') IS NOT NULL OR revert IS NOT NULL OR time_suspended IS NOT NULL AS held
+       (json_type(metadata, '$.park') IS NOT NULL AND json_type(metadata, '$.park.check') IS NULL) OR revert IS NOT NULL OR time_suspended IS NOT NULL AS held
      FROM session_v2 WHERE id = ? AND id NOT GLOB 'ses_aut_*' AND directory = ? AND parent_id IS NULL AND workspace_id IS NULL
        AND coalesce(agent, 'collab') = 'collab' AND time_archived IS NULL AND json_type(metadata, '$.closed') IS NULL
        AND json_extract(metadata, '$.sessionRole.role') = 'owner'

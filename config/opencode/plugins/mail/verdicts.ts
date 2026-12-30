@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { halts } from "../sessions/hold.ts";
 import { screen } from "../sessions/inventory.ts";
 import { type Park, parked, waitInput } from "../sessions/park.ts";
+import { leads } from "../sessions/roles.ts";
 import type { Case, Judge, Judged, Verdict } from "./judge.ts";
 import { levels, type Mail, read, routine } from "./mail.ts";
 import { recall } from "./recall.ts";
@@ -33,11 +34,16 @@ export function workWait(id: string, metadata: Metadata) {
   );
 }
 
+export function shelved(id: string, metadata: Metadata) {
+  if (metadata.park === undefined) return false;
+  return parked(metadata)?.wake.kind === "wait" || !leads({ id, metadata, time: {} });
+}
+
 const spoken = `
   SELECT -(coalesce(max(seq),-1)+1) AS phase FROM session_message WHERE session_id=? AND type='assistant'`;
 
 export function phase(db: Database, id: string, metadata: Metadata) {
-  if (metadata.park !== undefined) return parked(metadata)?.at;
+  if (shelved(id, metadata)) return parked(metadata)?.at;
   return db.query<{ phase: number }, [string]>(spoken).get(id)!.phase;
 }
 
@@ -82,8 +88,12 @@ function receiver(store: Database, id: string) {
   const row = store.query<{ metadata: string | null }, [string]>("SELECT metadata FROM session_v2 WHERE id=?").get(id);
   const metadata: Metadata = JSON.parse(row?.metadata ?? "{}");
   if (halts(store, { id, metadata })) return;
-  const starts = metadata.park === undefined || workWait(id, metadata);
-  return { park: parked(metadata), at: phase(store, id, metadata), starts };
+  const held = shelved(id, metadata);
+  return {
+    park: held ? parked(metadata) : undefined,
+    at: phase(store, id, metadata),
+    starts: !held || workWait(id, metadata),
+  };
 }
 
 function unjudged(box: Receipts, store: Database, now: number) {

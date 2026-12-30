@@ -3,7 +3,7 @@ import { expiry } from "../anthropic/held.ts";
 import { parked, type Park } from "../sessions/park.ts";
 import { active, claude, standsBy } from "../sessions/roles.ts";
 import type { Mail } from "./mail.ts";
-import { phase, workWait } from "./verdicts.ts";
+import { phase, shelved, workWait } from "./verdicts.ts";
 
 const minute = 60_000;
 const lead = 5 * minute;
@@ -18,9 +18,10 @@ export function rest(db: Database, id: string): Rest {
     .query<Row, [string]>("SELECT title, metadata, model ->> '$.providerID' AS provider FROM session_v2 WHERE id=?")
     .get(id);
   const metadata = JSON.parse(row?.metadata ?? "{}");
-  if (!row || metadata.park !== undefined)
+  const park = parked(metadata);
+  if (!row || shelved(id, metadata))
     return {
-      park: parked(metadata),
+      park,
       phase: row ? phase(db, id, metadata) : undefined,
       held: !workWait(id, metadata),
       expires: 0,
@@ -29,6 +30,7 @@ export function rest(db: Database, id: string): Rest {
   const cached = !!row.provider && claude.has(row.provider);
   const standing = standsBy(active({ id, title: row.title ?? undefined, metadata, time: {} }));
   return {
+    park,
     phase: phase(db, id, metadata),
     held: false,
     expires: (cached && expiry(db, id)) || 0,

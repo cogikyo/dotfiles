@@ -7,19 +7,20 @@ import { current as receipts, opened } from "../mail/store.ts";
 import { destination } from "../publish/offer.ts";
 import { api as publish } from "../publish/rpc.ts";
 import { shipping } from "../publish/set.ts";
-import { available } from "./ask.ts";
+import { available, quiet } from "./ask.ts";
 import { jobProof, type Basis } from "./basis.ts";
 import { line, parked, proofName, reminder, timeName, waitInput, waitName, type Park, type Wake } from "./park.ts";
 import { hold, owns } from "./hold.ts";
+import { standing } from "./quiet.ts";
 import { accept, activeProof, blocker, cutoff, register, returned, settling, verified } from "./proof.ts";
-import { active, eligible, leads, standsBy, stayOpen } from "./roles.ts";
+import { active, eligible, leads, standsBy } from "./roles.ts";
 import type { Wake as Release } from "./unpark.ts";
 import { serial } from "./writes.ts";
 import type { build } from "./wake.ts";
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
 type Draft = Awaited<ReturnType<typeof build>>;
-type Admission = "direct" | "confirmed" | (({ self: string } | { handoff: string }) & { basis?: Basis });
+type Admission = "direct" | "confirmed" | (({ self: string; own?: true } | { handoff: string }) & { basis?: Basis });
 type Scheduled = { park: Park; receipt: string };
 
 const prompt =
@@ -63,7 +64,7 @@ const inputs = `
     AND NOT (type = 'synthetic' AND json_type(data, '$.metadata.automation') IS NOT NULL
       AND json_extract(data, '$.metadata.source') IN ('mail', 'mail-repeat'))
     AND NOT (type = 'synthetic' AND json_extract(data, '$.metadata.source') IS 'park'
-      AND coalesce(json_extract(data, '$.metadata.state'), '') NOT IN ('change', 'recheck', 'continued', 'released'))
+      AND coalesce(json_extract(data, '$.metadata.state'), '') NOT IN ('change', 'recheck', 'continued', 'released', 'check'))
   ORDER BY seq DESC LIMIT iif(EXISTS (SELECT 1 FROM anchor), -1, 1)`;
 
 const position = "SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2";
@@ -98,6 +99,11 @@ const timerOf = (park?: Park) => (park && "timer" in park.wake ? park.wake.timer
 const owned = (id: string, park: Park) => !!park.checkpoint?.startsWith(`msg_park_${id}_`);
 
 const allowed = (session: Session) => eligible(session) && !session.revert;
+
+type Terms = { wake: { kind: string; at?: number }; check?: number };
+const scheduled = ({ wake, check }: Terms) => wake.kind === "time" && wake.at === check;
+
+const passed = (session: Session, park?: Park) => park?.check !== undefined && (session.time.busy ?? 0) > park.at;
 
 const arrived = (park: Park) =>
   `Wait result arrived: ${park.why} · next: ${park.next}. Check the new input first. This notice authorizes nothing.`;
@@ -221,6 +227,7 @@ export function timers(
       throw new Error(
         "session_park: quiet waits and handoffs require resume:true for an unchanged, approved next step. A freeze needs Park review.",
       );
+    if ("own" in admission && wake.kind !== "wait") return { resume, offering: session.time.busy, lead: true };
     const { basis } = admission;
     if (!basis)
       throw new Error(
@@ -234,9 +241,19 @@ export function timers(
     return { resume, accepted, check: { basis, wake, handoff } };
   };
 
+  const clearance = (id: string, draft: Draft) => {
+    const { bar, planned } = standing(store, id);
+    if (bar) throw new Error(`session_park: not parked, because ${bar}. Leave that in place and end the turn.`);
+    if (planned && scheduled(draft))
+      throw new Error(
+        "session_park: this session's plan is still running. Finish or end it, or park on what it waits for: a session, or a date in `at`.",
+      );
+  };
+
   const schedule = async (session: Session, draft: Draft, admission: Admission): Promise<Scheduled> => {
     const { park: old, parkAsk, lapsed, waitInput: anchor, parkReturn, ...rest } = session.metadata ?? {};
-    const { wake } = draft;
+    const { check: next, ...terms } = draft;
+    const { wake } = terms;
     const previous = parked(session.metadata);
     const prior = previous?.wake;
     const lapses = prior?.kind === "wait" ? prior.lapses : typeof lapsed === "number" ? lapsed : 0;
@@ -252,12 +269,16 @@ export function timers(
     }
     const [latest] = read(session.id);
     const rules = await review(session, draft, admission);
-    const ready = async () => (await available(ctx, store, session, rules)) && read(session.id)[0]?.id === latest?.id;
+    const ready = async () =>
+      (await (rules.lead ? quiet : available)(ctx, store, session, rules)) && read(session.id)[0]?.id === latest?.id;
     if (rules.check && !(await ready()))
       throw new Error("session_park: leave active work, existing holds, open decisions and dismissals intact");
+    if (rules.lead && !(await ready()))
+      throw new Error(
+        "session_park: something in this session's tree is still running, or a form is open. Its result starts a turn, so there's no need to park.",
+      );
     if (wake.kind !== "wait") {
       if (!eligible(session)) throw new Error("session_park: cannot park a closed session");
-      if (leads(session)) throw new Error(`session_park: ${stayOpen}`);
       if (
         wake.kind === "dependency" &&
         wake.automation &&
@@ -267,15 +288,21 @@ export function timers(
         throw new Error("session_park: use a new automation for a new park");
       const check =
         typeof admission === "object" && "self" in admission
-          ? () => beforePark(store, session.id, wake, admission.self)
+          ? () => {
+              if (rules.lead) clearance(session.id, draft);
+              beforePark(store, session.id, wake, admission);
+            }
           : undefined;
       check?.();
       const { accepted } = rules;
       const at = Math.max(draft.at, (previous?.at ?? 0) + 1);
+      const recheck: Pick<Park, "check"> = typeof admission === "object" && next !== undefined ? { check: next } : {};
+      const registered = await register(ctx, store, session.id, { wake, at, ...recheck });
       const park = {
-        ...draft,
+        ...terms,
+        ...recheck,
         at,
-        wake: await arm(session, await register(ctx, store, session.id, { wake, at })),
+        wake: scheduled({ wake, ...recheck }) ? registered : await arm(session, registered),
         checkpoint: `msg_park_${session.id}_${crypto.randomUUID()}`,
       };
       let receipt = line(park);
@@ -284,7 +311,7 @@ export function timers(
           const peer = await blocker(ctx, store, session.id, wake.on);
           if (admission !== "direct" && ((accepted && !standsBy(active(peer))) || !(await ready())))
             throw new Error("session_park: the handoff or target changed before parking");
-          if (peer.metadata?.park !== undefined && parked(peer.metadata)?.wake.kind !== "wait")
+          if (!leads(peer) && peer.metadata?.park !== undefined && parked(peer.metadata)?.wake.kind !== "wait")
             receipt += " The other session is parked too. It won't see this request until it unparks.";
         }
         const metadata = {
@@ -299,17 +326,19 @@ export function timers(
         const { request, condition } = park.wake;
         if (receipts(store)?.abandon({ sessionID: session.id, at, condition }, request)) throw error;
         const fresh = await ctx.session.get({ sessionID: session.id });
-        if (!isDeepStrictEqual(parked(fresh.metadata), park))
+        if (!isDeepStrictEqual(parked(fresh.metadata), park)) {
+          if (park.check !== undefined) throw error;
           throw new Error("session_park: park save unconfirmed. Check parked before retrying; do not mail again.", {
             cause: error,
           });
+        }
       }
       if (park.wake.kind === "blocked") reconsider(park.wake.on);
       return { park, receipt };
     }
     if (!latest || (latest.timer && !(waitInput(anchor) && anchor.id === latest.id)))
       throw new Error("session_park: cannot start a wait without current input or from a stale alarm");
-    const park = { ...draft, wake: { ...wake, timer: await alarm(session, waitName, wake.at), lapses } };
+    const park = { ...terms, wake: { ...wake, timer: await alarm(session, waitName, wake.at), lapses } };
     await write(session, { ...rest, park, waitInput: { id: latest.id } });
     return { park, receipt: line(park) };
   };
@@ -380,6 +409,9 @@ export function timers(
     }
     if (options.wake) rest.parkWake = options.wake;
     await write(session, rest, { title: options.title });
+    const ends = current?.check !== undefined && !options.user && !options.fork;
+    if (ends && current.wake.kind === "blocked" && current.wake.request)
+      receipts(store)?.withdraw(current.wake.request);
     return notice;
   };
 
@@ -409,11 +441,13 @@ export function timers(
       await write(session, { ...rest, waitInput: { id: latest.id, notice: parkReturn } });
       return parkReturn;
     }
-    if (!latest || latest.id === anchor?.id) return park ? reminder(park) : latest && anchor?.notice;
+    const ended = passed(session, park);
+    if (!ended && (!latest || latest.id === anchor?.id)) return park ? reminder(park) : latest && anchor?.notice;
     const fresh = pending.filter(({ id }) => id !== anchor?.id);
     if (park && park.wake.kind !== "wait" && owned(session.id, park)) {
       const human = fresh.filter((input) => input.human).map((input) => input.seq);
-      const source = human.length ? "user input" : allowed(session) && verified(store, session.id, park, fresh);
+      const proof = human.length ? "user input" : allowed(session) && verified(store, session.id, park, fresh);
+      const source = proof || (ended && "a new turn");
       if (source === settling) return settling;
       if (!source) return [latest.timer && stale, reminder(park)].filter(Boolean).join("\n");
       const notice = returned(park, source);
@@ -424,7 +458,7 @@ export function timers(
         ...rest,
         ...hold(park, session.id, seq),
         parkHandoff: handoff,
-        waitInput: { id: latest.id, notice },
+        ...(latest && { waitInput: { id: latest.id, notice } }),
       });
       return notice;
     }
@@ -449,6 +483,7 @@ export function timers(
     const park = parked(session.metadata);
     if (!park || !timed(park.wake) || !owned(id, park) || !eligible(session)) return sweep(id);
     const { wake } = park;
+    if (scheduled(park) && leads(session)) return sweep(id);
     if (wake.at <= Date.now()) return sweep(id, wake.timer);
     const due = alarms(id).filter((alarm) => alarm.due === Math.ceil(wake.at));
     const timer = (due.find((alarm) => alarm.id === wake.timer) ?? due[0])?.id;

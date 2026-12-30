@@ -18,7 +18,7 @@ import { current, located, mailbox } from "./store.ts";
 const description = [
   "Send a message to the agent in another top-level session. Only open ones can send or receive mail.",
   "Pick `level` by what the target must do. urgent interrupts its turn, so it's rare. important is for anything it must act on that can wait until that turn ends. Both wake an idle target now. standard and update can each wake one once a small model's check finds that it needs the letter now. standard also keeps its scheduled wakes, such as shortly before the prompt cache expires. update is for things nobody has to act on. Waiting mail joins the start of the next turn.",
-  "A parked target wakes only if a small model finds that a letter needs action before the park ends or brings a result it waits for.",
+  "A parked target wakes only if a small model finds that a letter needs action before the park ends or brings a result it waits for. A parked Owner or PM gets mail as if it were idle.",
   "Open decisions hold mail, but urgent mail gets past a Workflow or Publish card and leaves it open. The receipt names any card holding the letter. A receipt confirms storage only, not delivery, reading or approval.",
   "Use ask only when your work depends on the reply. Answer each ask with replyTo set to its mail ID; a follow-up to your own mail omits it.",
   "Say in one to three sentences what the target must do or what changed, and why. Quote any decision of Cullyn's in his latest exact words, with its message or card ID and anything he said later that changes it. If there's more to find out, end with a `Look into:` line naming exact commits, files or IDs. Never send mail that only acknowledges. Settle a shared instruction before fanning it out, and only to affected owners. Close a session only after its final handoff.",
@@ -148,7 +148,7 @@ export async function install(ctx: Plugin.Context, fail: Fail, guards?: Guards) 
         name: "mail_notice",
         description: [
           "Code automations only. Save one notice per run for the owning session's next turn without waking it.",
-          "Set work: true only to request actual work. It can wake an eligible idle owner once, not bypass a decision or Park. No reply, approval, Park proof or release.",
+          "Set work: true only to request actual work. It can wake an eligible idle owner once, not bypass a decision or Park. A parked Owner or PM counts as idle. No reply, approval, Park proof or release.",
           "The first receipt wins, including text and work. On duplicate: true, return without new state so the next run can derive any missing lines again. Do not replace the notice.",
         ].join(" "),
         input: Notice,

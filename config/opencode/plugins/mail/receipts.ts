@@ -16,7 +16,7 @@ import { caps, type Load, type Refusal } from "./rpc.ts";
 import { bodyHash, late, observe, reconcile, restore } from "./transcript.ts";
 import { audit, roster, windowed } from "./archive.ts";
 import { rest, starts } from "./timing.ts";
-import { brakes, woken } from "./verdicts.ts";
+import { brakes, shelved, woken } from "./verdicts.ts";
 
 const settling = `status IN ('step','waking','queued') OR late=${late.sweep} OR
   (status='delivered' AND unseen=1 AND repeat IS NOT NULL AND repeatID IS NULL)`;
@@ -67,7 +67,7 @@ const capacity = caps.unread;
 const control = 8;
 const page = 32;
 type Call = { sessionID: string; messageID: string; id: string };
-export type Request = { sessionID: string; at: number; condition: string; project?: string };
+export type Request = { sessionID: string; at: number; condition: string; project?: string; lasting?: true };
 type Run = { sessionID: string; messageID: string; automation?: { id: string } };
 export type Row = {
   seq: number;
@@ -99,6 +99,14 @@ export type Recovery = { inspect: boolean; sweep: boolean };
 
 const unpack = (row: Row): Receipt => ({ ...row, mail: leveled<Mail>(JSON.parse(row.mail)) });
 export const origin = (call: Call) => JSON.stringify([call.sessionID, call.messageID, call.id]);
+const renewal = `
+  UPDATE receipt SET generation=?5 WHERE seq=(
+    SELECT seq FROM receipt r WHERE host=?1 AND sender=?2 AND recipient=?3 AND route='request'
+      AND (mail ->> '$.body'=?4 OR bodyHash=?6) AND status NOT IN ('abandoned','ambiguous') AND NOT EXISTS (
+        SELECT 1 FROM receipt WHERE host=?1 AND sender=?3 AND recipient=?2 AND status<>'abandoned'
+          AND json_extract(mail,'$.replyTo')=r.id)
+    ORDER BY seq DESC LIMIT 1) RETURNING id`;
+
 export const requestOrigin = (sender: string, generation: string | number) => JSON.stringify([sender, generation]);
 const reminderOrigin = (note: number) => JSON.stringify(["commons", note]);
 export const requested = (row: Receipt) => row.route === "request" || row.route === "snooze";
@@ -407,12 +415,30 @@ export class Receipts {
     if (!request.condition.trim() || request.condition.length > 3000 || !Number.isSafeInteger(request.at))
       throw new Error("mail: invalid Park generation");
     const { to, subject, body } = input;
+    const kept = request.lasting && this.renew(request, input);
+    if (kept) return kept;
     return this.save(
       request.sessionID,
       requestOrigin(request.sessionID, request.project ?? request.at),
       decode({ to, subject, body, kind: "info" }),
       request,
     ).mail;
+  }
+
+  private renew({ sessionID, at }: Request, { to, body }: Pick<Mail, "to" | "body">) {
+    return this.atomic((db) => {
+      const row = this.db
+        .query<{ id: string }, [string, string, string, string, number, string]>(renewal)
+        .get(this.host, sessionID, to, body, at, bodyHash(body));
+      return row && this.find(row.id, db)?.mail;
+    });
+  }
+
+  withdraw(id: string) {
+    this.db.run(
+      "UPDATE receipt SET route='info',generation=NULL,condition=NULL WHERE host=? AND id=? AND route='request'",
+      [this.host, id],
+    );
   }
 
   issued(id: string, generation: number, condition: string) {
@@ -524,7 +550,7 @@ export class Receipts {
         throw new Error("mail: request does not match this Park generation");
       this.capacity(db, to, route.route);
       this.insert({ key, address: input.to, directory: caller.directory }, mail, route);
-      return { mail, fresh: true, park: parked(target.metadata) };
+      return { mail, fresh: true, park: shelved(to, target.metadata) ? parked(target.metadata) : undefined };
     });
     if (result instanceof Error) throw result;
     return result;

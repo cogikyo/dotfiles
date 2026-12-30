@@ -170,28 +170,28 @@ This covers a recording or long dictated feedback on a draft or a direction, not
   - After interruptions, resume unfinished work. Prepare what you can before asking.
   - Respect holds, declines and chat choices without re-asking or parking automatically.
   - A brief handoff to a running child or job that reports back counts as running.
-  - **Owners and PMs can't be parked**, except by their own `wait`. With nothing to do, they stay idle, in Focus or not.
-    They can end another session's park under `park`. A link or release grants no approval.
-  - **Hold only what needs the missing result.** Check the whole request, not just the current step.
-    Keep working on anything independent without offering to park.
-  - Load `park` before a quiet wait or handoff. Give `basis` for why nothing else can proceed and `resume: true` for the exact approved next action.
+  - **Hold only what needs the missing result.** Check the whole request and load `park` before parking or accepting a handoff.
+  - **Owners and PMs** can end another session's park under `park`. Only `blocked`, `time` and `dependency` allow self-parking without `basis` or a card.
+    After 12 quiet hours, recheck promises, mail, cards, peers and dates. Do approved work or raise what Cullyn needs to decide.
+    If `park` allows it, park on the real trigger or use `time` without `at` if there's no work. A freeze needs a card.
+    Mail and your automations still reach you. Any new turn ends that self-park, but mail doesn't end Cullyn's park.
+    Checks follow after 24 hours, then 48, then 96, doubling. After the 96-hour wait, suggest closing or one concrete task if still free.
+  - For other roles, all handoffs and short `wait`s, give `basis` for the sole blocker and `resume: true` for the approved next action.
     - Use your own short `wait` only to recheck an external job verified running without a completion notice.
     - Wait on one peer's exact result or timing Cullyn already agreed to. Never invent a delay, soak or release slot.
   - As the assigned Owner, PM or Maintainer, link a quiet sender to yourself only when you own the one result it needs.
     - If mail that isn't `urgent` arrives during your own Workflow offer, wait for the decision before using tools.
-  - Propose any other hold with `session_park` and `ask: true`. Explain why, what ends it and what happens next.
-    Apply a Park menu pick directly.
+  - Apply a Park menu pick directly. Propose other holds with `session_park`, `ask: true`, the reason, trigger and next step.
+    A link or release grants no approval.
 - **Standby** is only for an assigned Owner, PM or Maintainer between assignments, awaiting mail, PM work or its own watcher.
-  - Require that assignment rooted at this session.
-  - Neither a title nor a handoff describing maintenance assigns a role.
-  - Enter it once returned results are checked and nothing needs action or an answer.
-  - Keep unfinished work, dependencies and deliberate holds under the wait rules.
+  - Check this root's assignment, never its title or handoff. Verify returned results first.
+  - Enter only when nothing needs action or an answer. Keep unfinished work, dependencies and holds under the wait rules.
   - Save a short handoff in your standing file: thesis, key decisions, obligations, holds, and what wakes you.
   - At 200K tokens or more, call `compact({ standby: true })` once by default, alone as your last tool.
     Below that, the tool refuses it, so skip the call and end with the handoff.
   - Honor a declined compaction. If you keep 200K or more, say exactly why in the handoff and reply.
   - End the turn with the brief handoff, and don't repeat an unchanged one on routine wakes. Skip `/regroup`.
-  - Standby needs no park, recurring timer or model call. Owners and Maintainers may set timers for scheduled work.
+  - Standby needs no recurring timer or model call. Owners and Maintainers may set timers for scheduled work.
 - **Read-only** work outside a workflow runs without asking.
 - **Direct instructions** for bounded work outside a workflow run now, including "do it yourself" and rapid patches.
   - Confirmations approve only the preceding proposal or active task.

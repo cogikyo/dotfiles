@@ -8,7 +8,7 @@ import { atCall, deciding, follows, protect, reconsider, reserve, waiting } from
 import * as store from "../mail/store.ts";
 import { handoff } from "../sessions/handoff.ts";
 import { frozen } from "../sessions/hold.ts";
-import { leads, recover, standsBy, stayOpen } from "../sessions/roles.ts";
+import { leads, recover, standsBy } from "../sessions/roles.ts";
 import { status as project } from "../sessions/snooze/ledger.ts";
 import { tool as runTool } from "../run/tool.ts";
 import { watcher } from "../run/watch.ts";
@@ -46,7 +46,7 @@ const instructions = (hold: boolean, lead: boolean) =>
     "- A partial dependency stops only the work that needs it. If Cullyn must act, explain why and ask once where the decision belongs. Use the existing card or dedicated gate. Other sessions wait for the result without asking again.",
     "- A job that reports back needs no park. Load `park` before waiting. A quiet wait needs `resume:true` and `basis` proving why all remaining work must wait. Use `wait` only for a short recheck of an external job verified running now. Never poll or add a second alarm.",
     lead
-      ? `- ${stayOpen} To wait on another session, stay idle; its reply can wake this session.`
+      ? "- An Owner or PM can stay idle, or park itself with `session_park` when everything left waits on one session, date or event. That needs no `basis` or card, but it can't park while a card is open. Mail reaches it either way."
       : "- Use `blocked` only for one peer’s exact result, `time` or `soak` only for agreed timing. Propose a new delay, freeze or other hold with `session_park` and `ask:true`. Give the reason, trigger and next action. Apply a Park menu pick as chosen.",
     `- ${lead ? "" : "A peer-control hold needs `blocked` or `dependency`, not a wait alarm. "}Only an assigned Owner, PM or Maintainer may stand by between assignments for mail, PM work or its own watcher.`,
     "- If finished, run `done` under the Finishing rules. Do not reopen a settled decision or offer closure during a hold.",
