@@ -72,6 +72,7 @@ Each model's first line sets its default effort; Effort and Agents say when to l
 
 8. **Grok 4.7**, `cursor/grok-4.7` or `xai/grok-4.7`
    - **Default:** `high`. Use it directly only on councils, but discount what it says.
+     - On Cursor it can repeat one tool call without end, so stop a seat that keeps compacting.
    - For X search, web scouts and verifiers call `x` instead of running on Grok.
      - When xAI is capped, tell web scouts to skip `x`.
 
