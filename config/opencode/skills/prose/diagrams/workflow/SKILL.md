@@ -162,6 +162,8 @@ Denied permission and missing approval return a blocker unless an approved permi
 
 Mark the rejecting gate failed and call `workflow({ repair: [n…] })` for its repair targets before relaunching them.
 This spends the gate's repair round and reopens the targets and all downstream steps, whose evidence must be renewed.
+After a small repair to Land work, the builder's before-and-after check and your read of the diff can close a `review/` step that already ran.
+Run it again for Ship work, a redesign or a conflicted rebase.
 When the rounds run out, `verify/decide` picks what happens next, or Cullyn in Focus.
 After a yes to more rounds, raise the gate's `max` with `workflow({ change })`.
 

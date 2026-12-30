@@ -235,7 +235,10 @@ Reviewers judge work and change nothing.
 `review/general` reviews most changes alone, and names a focused review when a change needs depth.
 Ask for findings that change the outcome for a real caller, and pass only those on.
 Tell Neon which findings to fix and which to skip, or it implements the whole list.
-After a repair, recheck seats whose inputs or assumptions changed, keeping required seats intact.
+After a small repair to Land work, the builder's before-and-after check and your read of the diff are enough.
+Give a redesign or a conflicted rebase a fresh reviewer.
+On Ship work, recheck seats whose inputs or assumptions changed, keeping required seats intact.
+Ask a recheck only about the earlier blockers, what changed and what's still uncertain.
 
 > [!INFO] Defaults
 >
@@ -344,7 +347,7 @@ A one-shot is an unnamed child that reports once.
 - **Lane:** every writing child, plus read-only work you'll come back to.
   - Make a review a lane only when it will recheck repairs in a build and review loop.
 - **One-shot:** scouts, verifiers, and most reviews, including `review/critic`.
-  - If a one-shot review finds a blocker, resume it by session ID to recheck the fix.
+  - When a one-shot review's blocker needs a recheck, resume it by session ID.
   - A scout is never a lane, since stale context bends its next answer.
 - **Session:** work that needs its own owner and its own conversation with the user.
   - When you aren't sure yet, start with a lane, and spin it off if its report shows it needs one.
@@ -359,7 +362,8 @@ Resume a lane when the work needs what it already knows, and start fresh when it
 - **Start fresh** for a different owner, an unrelated concern, or independence from earlier rounds.
   - Quick fixes go to `build/patch` or a small fresh lane, not a large lane with an old cache.
 - **Mind a lane's size** before resuming it, since a big lane often does better as a fresh one.
-  - Past roughly 200K, prefer a fresh lane with a brief over compacting the old one.
+  - Past roughly 150K, start a new task in a fresh lane with a brief.
+  - Resume the big one only for work that needs its history.
 - **Quota switches** keep the lane and its context.
   - A workflow step's lane can change Claude accounts, but never its model or effort on its own.
   - Change the plan if every account for it is capped.
