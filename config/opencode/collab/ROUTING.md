@@ -34,8 +34,7 @@ Each model's first line sets its default effort; Effort and Agents say when to l
      - Use `medium--high` for well-specified patches or docs that reconcile multiple sources.
    - Especially good at design and at problems other models struggle to solve.
    - It's excellent at identifying the proper solution, or what's wrong, but somehow fails to implement it properly.
-   - It orchestrates badly, so keep PMs on Opus.
-     - Keep Owners on Opus too unless Usage says otherwise.
+   - It orchestrates badly, so keep Owners and PMs on Opus.
      - Maintainers already on Astra can stay there.
    - It digests video best, so give `verify/general` the path to any recording the user shares.
      - For feedback, ask for a timed transcript, what was on screen and his points ready to send, as **Feedback he records** in `COLLAB.md` describes.
@@ -421,19 +420,6 @@ Each provider trips on different things, so the fix is usually another provider.
 
 A cap is a fact to weigh against the task's stakes and the reset time.
 
-> [!IMPORTANT] Temporary, remove by Jan 2: use up the Astra allowance on both OpenAI accounts before each refill.
->
-> - Cogikyo and Trend refill about once a day, around 4 PM Pacific or earlier.
->   Unused allowance is lost.
-> - Pick it **first for builds, deep reads and design drafts**, ahead of this page's other defaults.
-> - Give it **big jobs with a check it must pass**, and skip busywork.
-> - Run independent approved work in parallel on Astra lanes, within existing lane limits.
->   Owners and PMs keep enough of it under way across their sessions.
-> - Owners and Contributors may run on Astra. PMs stay on Opus.
-> - Astra never reviews its own build.
-> - Send security reviews to Neon or Opus, never Astra.
-> - Approvals and private-repo rules don't change.
-
 > [!IMPORTANT] When the overclock line names a provider, treat its pools as spare.
 >
 > - Prefer its models when fit is close, at the role's usual effort and seat count.
@@ -497,6 +483,5 @@ When an existing session becomes a PM, use `session_model` to set Opus.
   - Restore it when substantive work arrives, and mention either change.
   - Suggest lower effort when usage is tight, without describing the quota.
 - **Models:** suggest another model through `questions` when you keep missing or the user is frustrated.
-  - Keep PMs on Opus. Otherwise suggest Opus for Astra, and Neon or Astra for Opus.
-  - Suggest Astra for Owners only when Usage allows it.
+  - Keep Owners and PMs on Opus. Otherwise suggest Opus for Astra, and Neon or Astra for Opus.
   - Never switch away from your default on your own.
