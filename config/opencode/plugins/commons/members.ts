@@ -130,7 +130,7 @@ function close(db: Database, session: string) {
 }
 
 export async function watch(ctx: Plugin.Context, store: Store, signal: AbortSignal) {
-  for await (const event of ctx.event.subscribe({ types: ["session.renamed"], signal })) {
+  for await (const event of ctx.event.subscribe({ types: ["session.renamed", "session.archived"], signal })) {
     if (signal.aborted) return;
     const { location, data } = event;
     if (
@@ -138,7 +138,7 @@ export async function watch(ctx: Plugin.Context, store: Store, signal: AbortSign
       (location.directory !== ctx.location.directory || location.workspaceID !== ctx.location.workspaceID)
     )
       continue;
-    if (!tag(data.title)?.state) continue;
+    if (event.type !== "session.archived" && !tag(event.data.title)?.state) continue;
     try {
       await store.prepare();
       change(store.file, (db) => close(db, data.sessionID));

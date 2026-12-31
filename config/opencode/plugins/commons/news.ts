@@ -1,5 +1,6 @@
 import type { SessionStep } from "@opencode/plugin/promise/session";
 import type { Database } from "bun:sqlite";
+import { canNotify } from "../mail/consumer.ts";
 import { opened } from "../mail/store.ts";
 import { checked, type Fail, inspect, memberships, type Stored, warn } from "./events.ts";
 import { classify, type Space } from "./policy.ts";
@@ -102,7 +103,7 @@ function updates({ id, marks, visible, alerts }: Audience, topic: Topic, events:
   const from = title(latest ? visible.get(latest.session)! : topic.keeper);
   return {
     topic: remaining,
-    version: cursor(remaining, join),
+    version: { ...cursor(remaining, join), note: remaining.note?.seq ?? before.note },
     fresh,
     rewrite: !!rewrite,
     posts: posts.length,
@@ -140,7 +141,7 @@ function add(
     if (item?.fresh) send([item], "note");
     else if (item) changed.push(item);
   }
-  if (!event.first) return changed.length > 0;
+  if (!event.first) return;
   if (changed.length)
     send(
       changed.toSorted((a, b) => b.at - a.at),
@@ -181,8 +182,8 @@ export function news(file: string, directory: string, fail: Fail) {
       }
       const space = await location;
       const groups = pending.topics.filter((row) => row.space === space).map((row) => row.rows);
-      const delayed =
-        groups.length &&
+      if (groups.length && !(await canNotify(file, id))) return;
+      if (groups.length)
         opened(file, (host) => {
           host.exec("PRAGMA busy_timeout = 0; BEGIN");
           const visible = people(host, groups.flat(), [id]);
@@ -196,7 +197,7 @@ export function news(file: string, directory: string, fail: Fail) {
           });
         });
       cache.checked = pending.through;
-      if (!delayed) cache.first = pending.through;
+      if (event.first) cache.first = pending.through;
     } catch (error) {
       warn("topic news", error, fail);
     }

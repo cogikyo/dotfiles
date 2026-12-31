@@ -1,7 +1,7 @@
 import { SessionMessage } from "@opencode/schema/session-message";
 import type { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
-import { flat } from "../mail/mail.ts";
+import { batchLimit, flat } from "../mail/mail.ts";
 import { current as mailbox, opened } from "../mail/store.ts";
 import { bodyHash, incarnation, waking } from "../mail/transcript.ts";
 import { audience, recipients, subscriptions, type Target } from "./controls.ts";
@@ -11,7 +11,7 @@ import type { Access, View } from "./store.ts";
 import { live, people, project } from "./topics.ts";
 
 const minute = 60_000;
-const limits = { topic: 10 * minute, window: 60 * minute, hourly: 4, receivers: 20 };
+const limits = { topic: 10 * minute, window: 60 * minute, hourly: 4, receivers: 20, depth: 3 };
 const processStart = incarnation(process.pid);
 const ringing = "delivered IS NULL AND (loudness<>'quiet' OR attempt IS NOT NULL)";
 type Item = { row: Note | Post; target: Target; author: string };
@@ -23,15 +23,31 @@ export type Notice = {
   metadata: { source: "commons"; form: "alert"; session: string; alert: string };
 };
 
+function depth(db: Database, { session, space, topic, at }: Note | Post) {
+  return db
+    .query<{ depth: number }, [string, string, string, number]>(
+      `SELECT 1+coalesce(max(a.depth),0) AS depth FROM alert a JOIN event e ON e.seq=a.seq
+     WHERE a.session=? AND e.space=? AND e.topic=? AND a.rung>?`,
+    )
+    .get(session, space, topic, at - limits.window)!.depth;
+}
+
 function budget(db: Database, session: string, now: number) {
   const recent = db
     .query<{ space: Space; topic: string; rung: number }, [string, number]>(
       `SELECT space,topic,rung FROM alert a JOIN event e ON e.seq=a.seq WHERE a.session=? AND rung>?`,
     )
     .all(session, now - limits.window);
-  return ({ space, topic }: Note | Post) => {
+  const reach = db.query<{ topic: number; author: number }, [string, string, string, string, number]>(
+    `SELECT count(DISTINCT a.session) FILTER (WHERE e.space=?1 AND e.topic=?2) AS topic,
+      count(DISTINCT a.session) FILTER (WHERE e.session=?3) AS author
+      FROM alert a JOIN event e ON e.seq=a.seq WHERE a.session<>?4 AND a.rung>?5`,
+  );
+  return ({ space, topic, session: author }: Note | Post) => {
     if (recent.length >= limits.hourly) return false;
     if (recent.some((row) => row.space === space && row.topic === topic && row.rung > now - limits.topic)) return false;
+    const counts = reach.get(space, topic, author, session, now - limits.topic)!;
+    if (counts.topic >= limits.receivers || counts.author >= limits.receivers) return false;
     recent.push({ space, topic, rung: now });
     return true;
   };
@@ -49,24 +65,27 @@ export async function prepare(here: Access, name: string, to: readonly string[] 
     throw new Error("Tag other visible, open top-level sessions in this space.");
   return (view: View, db: Database, row: Note | Post, life: number) => {
     const events = view.events.filter((event) => event.topic === name && event.seq >= life);
-    for (const { session } of subscriptions(events, row.at)) {
-      const person = view.visible.get(session);
-      if (person && !person.closed && visible.get(session)?.directory !== person.directory)
-        throw new Error("Topic audience changed. Try posting again.");
-    }
     for (const [id, before] of eligible) {
       const person = view.visible.get(id);
       if (!person || person.closed || before.directory !== person.directory) eligible.delete(id);
     }
     if (to.some((id) => !eligible.has(id))) throw new Error("Tag target unavailable.");
-    const save = db.query("INSERT INTO alert(session,seq,life,loudness) VALUES(?,?,?,?)");
+    const unverified = new Set<string>();
+    for (const { session } of subscriptions(events, row.at)) {
+      const person = view.visible.get(session);
+      if (!person || person.closed || visible.get(session)?.directory === person.directory) continue;
+      eligible.set(session, { ...person, space });
+      unverified.add(session);
+    }
+    const save = db.query("INSERT INTO alert(session,seq,life,loudness,depth) VALUES(?,?,?,?,?)");
+    const level = depth(db, row);
     let loud = 0;
     const reach = audience(row, events, eligible).map(({ session, loudness }) => {
       if (loudness !== "quiet") {
-        if (loud >= limits.receivers || !budget(db, session, row.at)(row)) loudness = "quiet";
+        if (level > limits.depth || loud >= limits.receivers || !budget(db, session, row.at)(row)) loudness = "quiet";
         else loud++;
       }
-      save.run(session, row.seq, life, loudness);
+      save.run(session, row.seq, life, loudness, level);
       return { session, loudness };
     });
     if (loud)
@@ -74,7 +93,7 @@ export async function prepare(here: Access, name: string, to: readonly string[] 
         const box = mailbox(file);
         for (const { session, loudness } of reach) if (loudness !== "quiet") box?.alert?.(session);
       });
-    return row.data.level || to.length ? { reach } : {};
+    return row.data.level || to.length ? { reach: reach.filter(({ session }) => !unverified.has(session)) } : {};
   };
 }
 
@@ -132,8 +151,9 @@ function confirm(db: Database, host: Database, session: string, batch: Attempt) 
     pulse(db, { ...item, session, act: "alert", at: found.at, ...(effect && !overtaken && { effect }) });
   db.run(
     `UPDATE alert SET delivered=?1,attempt=NULL,floor=NULL,claimant=NULL,started=NULL,digest=NULL,
-    rung=CASE WHEN rung IS NOT NULL THEN max(rung,?1) END WHERE session=?2 AND attempt=?3`,
-    [found.at, session, attempt],
+    effect=CASE WHEN NOT ?4 THEN effect END,
+    rung=CASE WHEN rung IS NOT NULL AND NOT ?4 THEN max(rung,?1) END WHERE session=?2 AND attempt=?3`,
+    [found.at, session, attempt, Number(!!overtaken)],
   );
   return true;
 }
@@ -148,16 +168,17 @@ function recover(db: Database, host: Database, session: string, first: boolean) 
   for (const batch of attempts) {
     if (confirm(db, host, session, batch)) continue;
     const { attempt, claimant, started, floor, wake } = batch;
-    if (!first || host.query("SELECT 1 FROM session_inbox WHERE session_id=? AND id=?").get(session, attempt)) continue;
+    if (host.query("SELECT 1 FROM session_inbox WHERE session_id=? AND id=?").get(session, attempt)) continue;
     if (claimant === process.pid && waking.has(attempt)) continue;
     const alive = claimant === process.pid || (started && started === incarnation(claimant));
+    if (wake && alive && claimant !== process.pid) continue;
     if (
-      alive &&
-      !(wake && claimant === process.pid) &&
-      !host.query("SELECT 1 FROM session_message WHERE session_id=? AND seq>?").get(session, floor)
+      !wake &&
+      (!first ||
+        (alive && !host.query("SELECT 1 FROM session_message WHERE session_id=? AND seq>?").get(session, floor)))
     )
       continue;
-    db.run("UPDATE alert SET attempt=NULL,effect=NULL,loudness='quiet' WHERE session=? AND attempt=?", [
+    db.run("UPDATE alert SET attempt=NULL,effect=NULL,rung=NULL,loudness='quiet' WHERE session=? AND attempt=?", [
       session,
       attempt,
     ]);
@@ -177,7 +198,7 @@ export function pending(file: string, session: string, step?: { first: boolean }
   if (!status) return;
   if (status.claimed)
     status = change(file, (db) => {
-      opened(file, (host) => recover(db, host, session, !!step?.first));
+      opened(file, (host) => host.transaction(() => recover(db, host, session, !!step?.first))());
       return check(db);
     });
   if (status.through && (!status.claimed || step?.first)) return status;
@@ -250,12 +271,29 @@ function render(host: Database, { row, target, author }: Item) {
   const { cause } = target;
   const reason = cause.kind === "tag" ? "You were tagged" : `You subscribed: ${flat(cause.reason)}`;
   const level = data.level ? `${data.level}: ${flat(data.why!)}` : "standard";
-  const headline = kind === "note" && data.headline ? `${data.headline}: ` : "";
+  const headline = kind === "note" && data.headline ? `${flat(data.headline)}: ` : "";
   return [
     `Topic ${topic}, ${kind} ${seq} from ${author} · ${level} · ${reason}`,
     ...(checked(host, row.space, row).quotes ?? []),
-    `${headline}${data.text}`,
+    `> ${headline}${data.text.replace(/\r\n|[\r\n\u2028\u2029]/gu, "\n> ")}`,
   ].join("\n");
+}
+
+function group(host: Database, items: Item[]) {
+  const lines = ["Commons reports. They ask for nothing and approve nothing."];
+  const more = (n: number) =>
+    `${n} more. Find the topics with tools.opencode.board({}), then read tools.opencode.board({ history: name }).`;
+  let room = batchLimit.characters - lines[0].length;
+  for (const item of items.slice(0, batchLimit.letters)) {
+    const text = render(host, item);
+    const rest = items.length - lines.length;
+    room -= text.length + 2;
+    if (room < (rest ? more(rest).length + 2 : 0)) break;
+    lines.push(text);
+  }
+  const omitted = items.length - (lines.length - 1);
+  if (omitted) lines.push(more(omitted));
+  return lines.join("\n\n");
 }
 
 export type Request = {
@@ -266,7 +304,7 @@ export type Request = {
   effect?: Effect;
 };
 
-export function claim(file: string, input: Request, admit: (host: Database) => number | undefined) {
+export function claim(file: string, input: Request, admit: (host: Database) => number | "wait" | undefined) {
   const { session, effect } = input;
   return change(file, (db) =>
     opened(file, (host) => {
@@ -289,14 +327,12 @@ export function claim(file: string, input: Request, admit: (host: Database) => n
       const alert = SessionMessage.ID.create();
       const message: Notice = {
         description: batch.length === 1 ? `Topic alert: ${batch[0].row.topic}` : `${batch.length} topic alerts`,
-        text: [
-          "Commons reports. They ask for nothing and approve nothing.",
-          ...batch.map((item) => render(host, item)),
-        ].join("\n\n"),
+        text: group(host, batch),
         metadata: { source: "commons", form: "alert", alert, session },
       };
       host.exec("COMMIT; BEGIN");
       const floor = admit(host);
+      if (floor === "wait") return;
       if (floor === undefined) {
         for (const { row } of batch)
           db.run("UPDATE alert SET loudness='quiet' WHERE session=? AND seq=?", [session, row.seq]);

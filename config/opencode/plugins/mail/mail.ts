@@ -7,6 +7,7 @@ type Data = Plugin.Context["data"]["session"];
 type Message = ReturnType<Data["message"]["list"]>[number];
 
 export const source = "mail";
+export const batchLimit = { letters: 12, characters: 24_000 };
 export const kinds = ["info", "ask"] as const;
 export const levels = ["urgent", "important", "standard", "update"] as const;
 export const envelope = { closed: "\u{f01ee}", open: "\u{f01ef}" };

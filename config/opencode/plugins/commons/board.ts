@@ -48,6 +48,7 @@ import {
   current,
   day,
   history,
+  localSubscriptions,
   page,
   result as envelope,
   type View,
@@ -335,11 +336,14 @@ async function transfer(here: Access, name: string, to?: string) {
   );
 }
 
-function details(here: Access, view: Reading, topic: Topic) {
+async function details(here: Access, view: Reading, topic: Topic) {
   const { note } = topic;
-  const events = view.events.filter((row) => row.topic === topic.name && row.seq >= topic.life);
+  const events = await localSubscriptions(
+    here,
+    view.events.filter((row) => row.topic === topic.name && row.seq >= topic.life),
+  );
   const marks = feedback(events, view.visible);
-  const alerts = inspect(here.file, (db) => effects(db, view.visible, { space: here.space, life: topic.life }));
+  const alerts = inspect(here.file, (db) => effects(db, view.visible, topic.life));
   const { levels, subscribers } = audit(events, view.visible, alerts);
   return opened(here.file, (host) => {
     host.run("BEGIN");
@@ -384,7 +388,7 @@ async function list(here: Access, name?: string, offset?: number) {
       blocked: waiting.length,
       newPosts: posts.filter((row) => row.seq > (note?.seq ?? 0)).length,
       ...(!name && topic.name === "urgent" && view.rank && { rank: view.rank }),
-      ...(name && { ...details(here, view, topic), waiting }),
+      ...(name && { ...(await details(here, view, topic)), waiting }),
     });
   }
   const item = rows[0];
@@ -427,7 +431,7 @@ export async function run(here: Access, input: typeof Input.Type): Promise<typeo
     }
   }
   if (input.history) {
-    const result = history(here.file, space, input.history, input.offset);
+    const result = await history(here, input.history, input.offset);
     if (result.rows.length) look(here, "board", [input.history]);
     return result;
   }

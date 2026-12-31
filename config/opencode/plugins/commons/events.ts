@@ -130,16 +130,17 @@ const schema = `
     id INTEGER PRIMARY KEY AUTOINCREMENT, space TEXT NOT NULL, topic TEXT NOT NULL, life INTEGER NOT NULL,
     at INTEGER NOT NULL, act TEXT NOT NULL, session TEXT NOT NULL, peer TEXT, effect TEXT
   );
-  CREATE INDEX IF NOT EXISTS by_effect ON pulse(life) WHERE effect IS NOT NULL;
   CREATE INDEX IF NOT EXISTS by_time ON pulse(at);
   CREATE TABLE IF NOT EXISTS alert(
     session TEXT NOT NULL, seq INTEGER NOT NULL, life INTEGER NOT NULL, loudness TEXT NOT NULL,
     attempt TEXT, floor INTEGER, claimant INTEGER, started TEXT, digest TEXT, effect TEXT, rung INTEGER,
-    delivered INTEGER, PRIMARY KEY(session,seq)
+    delivered INTEGER, depth INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(session,seq)
   );
   CREATE INDEX IF NOT EXISTS ringing ON alert(session) WHERE delivered IS NULL AND (loudness<>'quiet' OR attempt IS NOT NULL);
   CREATE INDEX IF NOT EXISTS waiting ON alert(session,seq) WHERE delivered IS NULL;
   CREATE INDEX IF NOT EXISTS bells ON alert(session,rung) WHERE rung IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS recent_bells ON alert(rung) WHERE rung IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS effects ON alert(life) WHERE delivered IS NOT NULL AND effect IS NOT NULL;
   CREATE TABLE IF NOT EXISTS mailed(id TEXT PRIMARY KEY);
 `;
 
@@ -153,6 +154,7 @@ type Pulse = Pick<Stored, "space" | "topic" | "at" | "session"> & { life: number
   );
 
 export function pulse(db: Database, row: Pulse) {
+  if (row.space !== "personal") return;
   const { space, topic, life, at, act, session } = row;
   const peer = act === "mail" ? row.to : act === "alert" ? row.from : row.peer;
   const effect = act === "alert" ? row.effect : undefined;
@@ -173,7 +175,7 @@ export function append(db: Database, row: Proposed) {
   const result = db
     .query(`INSERT INTO ${table}(seq,space,topic,at,kind,session,data) VALUES(?,?,?,?,?,?,?)`)
     .run(seq, space, topic, at, kind, session, JSON.stringify(data));
-  written.add(db);
+  if (space === "personal") written.add(db);
   return Number(result.lastInsertRowid);
 }
 
@@ -348,6 +350,8 @@ export function store(file: string, storage: Storage) {
       if (db.query("SELECT 1 FROM sqlite_schema WHERE name='by_member' AND instr(sql,?)=0").get(membership))
         db.exec("DROP INDEX by_member");
       db.exec(schema);
+      if (!db.query("SELECT 1 FROM pragma_table_info('alert') WHERE name='depth'").get())
+        db.exec("ALTER TABLE alert ADD COLUMN depth INTEGER NOT NULL DEFAULT 1");
       const seen = db.query(
         `SELECT 1 FROM event WHERE space=? AND topic=? AND kind=? AND session=? AND at=? AND data=?`,
       );

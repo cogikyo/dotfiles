@@ -46,10 +46,14 @@ export const ledger = `${namespace("question")}q/*`;
 
 export function alertHeld(db: Database, file: string, id: string, metadata: Record<string, unknown>) {
   if (metadata.park !== undefined || metadata.parkReturn !== undefined || holds(db, { id, metadata })) return true;
-  if (snooze(file, id).held) return true;
+  return snooze(file, id).held || approval(db, id);
+}
+
+export function approval(db: Database, id: string) {
   return !!db
     .query(`SELECT 1 FROM kv WHERE key GLOB ? AND value ->> '$.root'=? AND value ->> '$.state'='open'
-    AND (value ->> '$.approval' OR value ->> '$.secret' OR json_type(value,'$.terminal') IS NOT NULL) LIMIT 1`)
+    AND (value ->> '$.approval' OR value ->> '$.secret' OR json_type(value,'$.terminal') IS NOT NULL
+      OR json_type(value,'$.read') IS NOT NULL) LIMIT 1`)
     .get(ledger, id);
 }
 

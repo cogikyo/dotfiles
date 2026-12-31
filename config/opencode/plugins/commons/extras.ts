@@ -17,26 +17,27 @@ function activity(
   window: { through: number; now: number },
 ) {
   const { through, now } = window;
-  const entries = db.query<Act, [number, number]>(
-    "SELECT id,space,topic,life,at,act,session,peer FROM pulse WHERE id<=? AND id>? ORDER BY id DESC",
+  const entries = db.query<Act, [number]>(
+    "SELECT id,space,topic,life,at,act,session,peer FROM pulse WHERE id<=? ORDER BY id DESC",
   );
-  let since = db
+  const expired = db
     .query<{ since: number }, [number, number]>(
       "SELECT coalesce(min(id)-1,?1) AS since FROM pulse INDEXED BY by_time WHERE id<=?1 AND at>=?2",
     )
     .get(through, now - day)!.since;
   const rows: Entry[] = [];
-  for (const { space, at, peer, ...row } of entries.iterate(through, since)) {
-    if (at < now - day) continue;
+  let since = 0;
+  for (const { space, at, peer, ...row } of entries.iterate(through)) {
     if (space !== "personal" || lives.get(row.topic) !== row.life || !visible.has(row.session)) continue;
     if (peer && !visible.has(peer)) continue;
-    if (rows.length === 200) {
+    if (row.id <= expired || rows.length === 200) {
       since = row.id;
       break;
     }
-    rows.push({ ...row, at: new Date(at).toISOString(), ...(row.act === "mail" && peer && { to: peer }) });
+    if (at >= now - day)
+      rows.push({ ...row, at: new Date(at).toISOString(), ...(row.act === "mail" && peer && { to: peer }) });
   }
-  return { through, since, rows: rows.toReversed() };
+  return { through, since: rows.length ? since : through, rows: rows.toReversed() };
 }
 
 type Cut = { at: number; rows: unknown[]; item: unknown };
@@ -69,7 +70,7 @@ export function extend(db: Database, cards: Card[], source: Source) {
     const life = opening(rows).seq;
     lives.set(card.name, life);
     const current = rows.filter((row) => row.seq >= life);
-    const alerts = effects(db, visible, { space: "personal", life, through: source.through });
+    const alerts = effects(db, visible, life);
     const { levels, subscribers } = audit(current, visible, alerts);
     subscribers.rows.length = Math.min(100, subscribers.rows.length);
     track(

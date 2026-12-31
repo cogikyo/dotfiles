@@ -9,12 +9,12 @@ import { halted, holds } from "../sessions/hold.ts";
 import type { Wake as ParkWake } from "../sessions/park.ts";
 import { leads } from "../sessions/roles.ts";
 import { passiveResult } from "../sessions/snooze/proof.ts";
-import { alertHeld, deciding, openDecision, type clearOfCards } from "./admission.ts";
+import { alertHeld, approval, deciding, openDecision, type clearOfCards } from "./admission.ts";
 import { control } from "./control.ts";
-import { levels, type Mail, routine } from "./mail.ts";
+import { batchLimit as limit, levels, type Mail, routine } from "./mail.ts";
 import { exact, located, type Outcome, type Receipt, type Receipts, type Recovery, root, urgent } from "./receipts.ts";
 import type { Load, Loaded, Refusal } from "./rpc.ts";
-import { current as inbox, locate, place } from "./store.ts";
+import { current as inbox, locate, opened, place } from "./store.ts";
 import { rest, type Rest, starts } from "./timing.ts";
 import { incarnation, message, type Message, waking } from "./transcript.ts";
 import { brakes, type Gate, shelved, spend, workWait, woken } from "./verdicts.ts";
@@ -65,7 +65,8 @@ const signals = (globalThis.mailSignals ??= new Set());
 const cold = (globalThis.mailCold ??= new Map<string, Cold>());
 const reviewing = (globalThis.mailBeforePark ??= new Map<string, Review>());
 const started = incarnation(process.pid);
-const key = (box: Receipts, location: Location) => JSON.stringify([box.host, location.directory, location.workspaceID]);
+const key = (box: Pick<Receipts, "host">, location: Location) =>
+  JSON.stringify([box.host, location.directory, location.workspaceID]);
 const queue = (box: Receipts, id: string) => JSON.stringify(["mail", box.host, id]);
 
 const currentCall = (db: Database, sessionID: string, messageID: string, here: State) =>
@@ -210,7 +211,6 @@ const projection = `
     time_suspended IS NOT NULL AS claimed,
     iif(metadata ->> '$.parkWake.by' = s.id, metadata ->> '$.parkWake.at', NULL) AS owed,
     time_idle IS NULL AND time_busy IS NULL OR idle_outcome = 'succeeded' AS settled,
-    time_idle IS NULL AND idle_outcome IS NULL OR idle_outcome = 'succeeded' AS successful,
     coalesce((SELECT max(seq) FROM session_message WHERE session_id=?1),-1) AS floor,
     coalesce((SELECT seq FROM event_sequence WHERE aggregate_id=?1),-1) AS through,
     coalesce((SELECT max(seq) FROM session_message WHERE session_id=?1 AND type='assistant'),-1) AS assistant,
@@ -229,7 +229,6 @@ type State = Location & {
   claimed: number;
   owed: number | null;
   settled: number | null;
-  successful: number | null;
   floor: number;
   through: number;
   assistant: number;
@@ -294,11 +293,16 @@ function obstacle(consumer: Consumer, db: Database, mail: Mail) {
   return stalled(consumer.box, db, mail);
 }
 
-function boundary(db: Database, sessionID: string, step: boolean) {
+function eligible(db: Database, sessionID: string, step: boolean) {
   const here = db.query<State, [string, number]>(state).get(sessionID, Number(step));
   if (!here || !located(here) || halted(db, sessionID)) return;
-  if (!step && (here.claimed || releasing(here) || !here.settled || here.other)) return;
   if (db.query(handoff).get(sessionID)) return;
+  return here;
+}
+
+function boundary(db: Database, sessionID: string, step: boolean) {
+  const here = eligible(db, sessionID, step);
+  if (here && !step && (here.claimed || releasing(here) || !here.settled || here.other)) return;
   return here;
 }
 
@@ -310,7 +314,6 @@ const context = `
     LEFT JOIN session_message kept ON kept.session_id=c.session_id AND kept.id=c.data ->> '$.metadata.keepID'
     WHERE c.session_id=?1 AND c.type='compaction' AND c.data ->> '$.status'='completed' ORDER BY c.seq DESC LIMIT 1
   ), 0)`;
-const limit = { letters: 12, characters: 24_000 };
 
 function batch(plans: Plan[], shown: Receipt[]) {
   const fresh = plans.filter((plan) => !plan.original).slice(0, Math.max(0, limit.letters - shown.length));
@@ -324,6 +327,20 @@ async function clear(desk: Desk, sessionID: string) {
   if (permissions.length || forms.some(({ metadata }) => metadata?.kind !== "workflow" && metadata?.kind !== "publish"))
     return;
   return forms.length ? "review" : "clear";
+}
+
+export async function canNotify(file: string, id: string) {
+  const here = place(id, file);
+  const registered = here && desks.get(key({ host: file }, here));
+  if (!registered?.size) return false;
+  const results = await Promise.all([...registered].map((desk) => clear(desk, id)));
+  if (!results.every((result) => result === "clear") || deciding(file, id)) return false;
+  return opened(
+    file,
+    (db) =>
+      !approval(db, id) &&
+      !db.query("SELECT 1 FROM session_v2 WHERE id=? AND json_type(metadata,'$.parkAsk') IS NOT NULL").get(id),
+  );
 }
 
 const descendants = `
@@ -586,20 +603,30 @@ export class Consumer implements Gate {
   private alertBoundary(db: Database, target: Target, busy: boolean) {
     const { box, host } = this;
     const { sessionID, location } = target;
-    const here = boundary(db, sessionID, busy);
-    if (!here || !here.successful || key(box, here) !== key(box, location)) return;
-    if (here.claimed || releasing(here) || here.user || here.other) return;
+    const here = eligible(db, sessionID, busy);
+    if (!here || key(box, here) !== key(box, location) || (!busy && !here.settled)) return;
     if (alertHeld(db, box.host, sessionID, JSON.parse(here.metadata ?? "{}"))) return;
     if (host.guard(target, true) !== "clear" || !host.clearOfCards(db, sessionID, "tree")) return;
     if (!screen(db, [sessionID]).roots.has(sessionID)) return;
+    if (here.user || here.other || (!busy && (here.claimed || releasing(here)))) return "wait";
+    if (
+      here.notes &&
+      db
+        .query(`SELECT 1 FROM session_inbox WHERE session_id=? AND type='synthetic'
+      AND json_type(payload,'$.metadata.jobID') IS NOT NULL`)
+        .get(sessionID)
+    )
+      return "wait";
     return here;
   }
 
   private async alertDesk(target: Target, busy: boolean, step: boolean, interrupt: boolean) {
     const { box, host } = this;
     const { sessionID, location } = target;
-    if (!box.snapshot((db) => this.alertBoundary(db, target, busy))) return;
+    const state = box.snapshot((db) => this.alertBoundary(db, target, busy));
+    if (!state) return;
     const desk = owner(box, location);
+    if (state === "wait") return !desk || (await clearTree(this, sessionID, desk)) ? "wait" : undefined;
     if (busy && !(step && interrupt)) return desk && (await clearTree(this, sessionID, desk)) ? "wait" : undefined;
     if (desk) return desk;
     if (step || desks.has(key(box, location)) || !(await host.cold(target))) return;
@@ -626,7 +653,7 @@ export class Consumer implements Gate {
     if (!space) return quiet();
     const input = { session: sessionID, through, directory, space };
     if (desk !== "opening") return serial(sessionID, () => this.ring(target, desk, input, step));
-    if (step) {
+    if (step && (await canNotify(file, sessionID))) {
       const notice = alerts.claim(file, input, (db) => {
         const next = db.query<State & { busy: number }, [string]>(loading).get(sessionID);
         if (next?.busy && key(box, next) === key(box, here)) return next.floor;
@@ -651,6 +678,7 @@ export class Consumer implements Gate {
         if (!current) return;
         for (const [id, child] of current) if (loaded.get(id) !== child) return;
         const here = this.alertBoundary(db, target, !!step);
+        if (here === "wait") return here;
         steer = !!here?.notes;
         return here?.floor;
       });

@@ -129,10 +129,11 @@ export function noteVersion(view: View, topic: Topic, seq: number) {
 type Scope = { name: string; post?: typeof PostID.Type };
 type Settings = { reason: string; levels?: Subscription["data"]["levels"]; bell?: boolean };
 
-function discussion(topic: Topic, events: Stored[], scope: Scope) {
+function discussion(topic: Topic, { events, visible }: View, scope: Scope) {
   if (!scope.post) return;
   const root = "reason" in scope ? findPost(topic, scope.post) : storedPost(events, scope.name, scope.post);
-  if (!root || root.data.reply) throw new Error("Give the first post in an open discussion.");
+  if (!root || !visible.has(root.session) || root.data.reply)
+    throw new Error("Give the first post in an open discussion.");
   return root;
 }
 
@@ -141,11 +142,12 @@ export function follow(here: Access, scope: Scope | (Scope & Settings)) {
   const { name: topic } = scope;
   return write(
     here,
-    ({ topics, now: at, events }, db) => {
+    (view, db) => {
+      const { topics, now: at, events } = view;
       const found = topics.get(topic);
       if (!found || !live(found, at)) throw new Error("No open topic.");
       const settings = "reason" in scope ? scope : undefined;
-      const root = discussion(found, events, scope);
+      const root = discussion(found, view, scope);
       const stamp = { space, session, topic, at };
       const data = root ? { post: root.seq } : {};
       if (settings) {
@@ -202,24 +204,13 @@ export function mark(here: Access, action: Action) {
   );
 }
 
-export function effects(
-  db: Database,
-  visible: Visible,
-  {
-    space,
-    life,
-    through = Number.MAX_SAFE_INTEGER,
-  }: {
-    space: Space;
-    life: number;
-    through?: number;
-  },
-) {
+export function effects(db: Database, visible: Visible, life: number) {
   const counts = { woke: 0, interrupted: 0 };
-  const rows = db.query<{ session: string; peer: string; effect: "woke" | "interrupted" }, [string, number, number]>(
-    "SELECT session,peer,effect FROM pulse WHERE space=? AND life=? AND id<=? AND effect IS NOT NULL",
+  const rows = db.query<{ session: string; peer: string; effect: "woke" | "interrupted" }, [number]>(
+    `SELECT a.session,e.session AS peer,a.effect FROM alert a JOIN event e ON e.seq=a.seq
+      WHERE a.life=? AND a.delivered IS NOT NULL AND a.effect IS NOT NULL`,
   );
-  for (const row of rows.iterate(space, life, through)) {
+  for (const row of rows.iterate(life)) {
     if (!visible.has(row.session) || !visible.has(row.peer)) continue;
     counts[row.effect]++;
   }

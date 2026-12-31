@@ -127,7 +127,32 @@ export async function write<T>(
   );
 }
 
-export function history(file: string, space: Space, topic: string, offset = 0) {
-  const events = inspect(file, (db) => read(db, space, topic));
+export async function localSubscriptions({ file, space, signal }: Access, events: Stored[]) {
+  const ids = new Set(
+    events.filter((row) => row.kind === "subscribe" || row.kind === "unsubscribe").map((row) => row.session),
+  );
+  if (!ids.size) return events;
+  const sessions = opened(file, (host) => people(host, [], [...ids]));
+  const places = new Set([...sessions.values()].map((person) => person.directory));
+  await Promise.all(
+    [...places].map(async (directory) => {
+      if ((await classify(directory, signal).catch(() => undefined)) !== space) places.delete(directory);
+    }),
+  );
+  signal.throwIfAborted();
+  const current = opened(file, (host) => people(host, [], [...ids]));
+  return events.filter(({ kind, session }) => {
+    if (kind !== "subscribe" && kind !== "unsubscribe") return true;
+    const directory = sessions.get(session)?.directory;
+    return directory && places.has(directory) && current.get(session)?.directory === directory;
+  });
+}
+
+export async function history(here: Access, topic: string, offset = 0) {
+  const { file, space } = here;
+  const events = await localSubscriptions(
+    here,
+    inspect(file, (db) => read(db, space, topic)),
+  );
   return page(space, "history", timeline(file, space, topic, events), offset);
 }
