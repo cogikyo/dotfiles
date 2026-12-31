@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { RootID } from "../focus/rpc.ts";
-import { opened } from "../mail/store.ts";
+import { reader } from "../mail/store.ts";
 import { maintainer, standsBy } from "../sessions/roles.ts";
 import * as channel from "./channel.ts";
 import { prepare } from "./alerts.ts";
@@ -56,6 +56,8 @@ import {
 } from "./store.ts";
 import { Entry, Heard, heard } from "./timeline.ts";
 import { blocked, canRank, live, member, parks, people, ranking, type Topic } from "./topics.ts";
+
+const opened = reader("commons-board");
 
 const Draft = Schema.Struct({
   ...fields,

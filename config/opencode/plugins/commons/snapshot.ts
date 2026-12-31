@@ -3,6 +3,7 @@ import { lstatSync } from "node:fs";
 import path from "node:path";
 import { within } from "../guard/paths.ts";
 import { attended } from "../guard/policy.ts";
+import { timed } from "../mail/reads.ts";
 import { maintainer } from "../sessions/roles.ts";
 import { serial } from "../sessions/writes.ts";
 import { type Audience, counts, recording } from "./counts.ts";
@@ -29,14 +30,16 @@ async function place(directory: string, signal: AbortSignal) {
 }
 
 async function audience(host: Database, signal: AbortSignal): Promise<Audience> {
-  const rows = host
-    .query<{ id: string; at: number }, []>("SELECT id,time_updated AS at FROM session_v2 WHERE parent_id IS NULL")
-    .all();
+  const rows = timed("snapshot-roots", () =>
+    host
+      .query<{ id: string; at: number }, []>("SELECT id,time_updated AS at FROM session_v2 WHERE parent_id IS NULL")
+      .all(),
+  );
   const visible: Visible = new Map();
   for (let i = 0; i < rows.length; i += 200) {
     signal.throwIfAborted();
     const ids = rows.slice(i, i + 200).map(({ id }) => id);
-    for (const [id, person] of people(host, [], ids)) visible.set(id, person);
+    for (const [id, person] of timed("snapshot-people", () => people(host, [], ids))) visible.set(id, person);
     await Bun.sleep(0);
   }
   const dirs = [...new Set([...visible.values()].map((person) => person.directory))];
@@ -69,33 +72,43 @@ type Cursor = { through: number; marks: Mark[] };
 type Cache = { seq: number; rows: Stored[]; cursors: Map<string, Cursor>; key?: string; card?: Card };
 
 async function marks(host: Database, first: Stored, session: string, cached?: Cursor) {
-  const through = host
-    .query<{ seq: number | null }, [string]>(
-      "SELECT max(seq) AS seq FROM session_message WHERE session_id=? AND type='synthetic'",
-    )
-    .get(session)!.seq;
+  const through = timed(
+    "snapshot-marks",
+    () =>
+      host
+        .query<{ seq: number | null }, [string]>(
+          "SELECT max(seq) AS seq FROM session_message WHERE session_id=? AND type='synthetic'",
+        )
+        .get(session)!.seq,
+  );
   if (through === null) return { through: -1, marks: [] };
   if (cached && (cached.through > through || cached.marks.some((mark) => mark.form === "note" && mark.seen === null)))
     cached = undefined;
   if (cached?.through === through) return cached;
   let after =
     cached?.through ??
-    (host
-      .query<{ seq: number }, [string, number]>(
-        "SELECT seq FROM session_message WHERE session_id=? AND time_created>=? ORDER BY time_created LIMIT 1",
-      )
-      .get(session, first.at)?.seq ?? through + 1) - 1;
+    (timed(
+      "snapshot-marks",
+      () =>
+        host
+          .query<{ seq: number }, [string, number]>(
+            "SELECT seq FROM session_message WHERE session_id=? AND time_created>=? ORDER BY time_created LIMIT 1",
+          )
+          .get(session, first.at)?.seq,
+    ) ?? through + 1) - 1;
   const rows = cached?.marks.slice() ?? [];
   while (after < through) {
-    const end =
-      host
-        .query<{ seq: number }, [string, number, number]>(
-          "SELECT seq FROM session_message WHERE session_id=? AND type='synthetic' AND seq>? AND seq<=? ORDER BY seq LIMIT 1 OFFSET 63",
-        )
-        .get(session, after, through)?.seq ?? through;
-    for (const { item, at, form, seen } of traces(host, space, first.topic, [session], [after, end]))
-      if (item.join >= first.seq) rows.push({ session, item, at, form, seen });
-    after = end;
+    after = timed("snapshot-marks", () => {
+      const end =
+        host
+          .query<{ seq: number }, [string, number, number]>(
+            "SELECT seq FROM session_message WHERE session_id=? AND type='synthetic' AND seq>? AND seq<=? ORDER BY seq LIMIT 1 OFFSET 63",
+          )
+          .get(session, after, through)?.seq ?? through;
+      for (const { item, at, form, seen } of traces(host, space, first.topic, [session], [after, end]))
+        if (item.join >= first.seq) rows.push({ session, item, at, form, seen });
+      return end;
+    });
     await Bun.sleep(0);
   }
   return { through, marks: rows };
@@ -348,8 +361,16 @@ export function snapshot(file: string) {
   const lock = Symbol("commons.snapshot");
   async function run(signal: AbortSignal) {
     signal.throwIfAborted();
-    using host = new Database(file, { readonly: true });
-    host.run("PRAGMA busy_timeout=0");
+    using host = timed("snapshot-open", () => {
+      const db = new Database(file, { readonly: true });
+      try {
+        db.run("PRAGMA busy_timeout=0");
+        return db;
+      } catch (error) {
+        db.close();
+        throw error;
+      }
+    });
     const who = await audience(host, signal);
     const { visible } = who;
     const { events: all, through } = await load(file, cache, signal);

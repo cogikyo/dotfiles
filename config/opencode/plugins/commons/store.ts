@@ -2,7 +2,7 @@ import type { Plugin } from "@opencode/plugin";
 import type { ToolContext } from "@opencode/plugin/promise/tool";
 import type { Database } from "bun:sqlite";
 import { Schema } from "effect";
-import { opened } from "../mail/store.ts";
+import { reader } from "../mail/store.ts";
 import { included } from "../sessions/choices.ts";
 import { screen } from "../sessions/inventory.ts";
 import { automated } from "../sessions/roles.ts";
@@ -10,6 +10,8 @@ import { active, change, inspect, read, type Store, type Stored } from "./events
 import { classify, Offset, Space } from "./policy.ts";
 import { timeline } from "./timeline.ts";
 import { people, projectAll } from "./topics.ts";
+
+const opened = reader("commons-store");
 
 export const day = 86_400_000;
 export function age(ms: number, suffix = "") {

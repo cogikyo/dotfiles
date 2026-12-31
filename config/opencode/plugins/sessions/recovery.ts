@@ -5,7 +5,7 @@ import type { SessionContext, SessionRetry } from "@opencode/plugin/promise/sess
 import { Fiber, Schema } from "effect";
 import { limited, quotaDelay } from "../anthropic/pool.ts";
 import { alternatives, candidate, format, nextChild, policy, pooled, restrict, type Ref } from "../lanes/pick.ts";
-import { opened } from "../mail/store.ts";
+import { reader } from "../mail/store.ts";
 import { interrupted } from "../openai/pool.ts";
 import { mint } from "../question/ledger.ts";
 import { api as questions } from "../question/rpc.ts";
@@ -22,6 +22,8 @@ import { tag } from "./tags.ts";
 import type { releases } from "./unpark.ts";
 import { Changed, resumable, type timers } from "./wait.ts";
 import { serial } from "./writes.ts";
+
+const opened = reader("sessions-recovery");
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
 type Failure = Pick<SessionRetry["error"], "type" | "message" | "status" | "retryAfterMs">;
