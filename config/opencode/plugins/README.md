@@ -497,7 +497,8 @@ So `question.answer` and `question.close` take an optional `at`, the Unix ms whe
 If the card was reopened after `at`, they fail with `stale` and the card stays open.
 A settled card still fails with `lost`, and without `at` the reopen time isn't checked.
 
-Answers arrive as notices. First answer wins.
+Answers arrive as notices, except on [usage limit cards](#quota-recovery), which control the wait directly.
+First answer wins.
 A parent can `answer` a child's ordinary card by ID with `choices` or `text`.
 Sessions cannot answer their own cards or approvals, and a session's answer grants no approval.
 Read chat first on the next turn. If it clearly answers an ordinary question, use `close` with `id` and `why` on your own or a descendant's card.
@@ -2350,7 +2351,8 @@ A newer event invalidates the retry even if the title looks unchanged.
 `sessions/server.ts` also exposes `tools.opencode.session_model` to switch a top-level session's stored model to a `provider/model#variant` ref.
 It validates the ref against available models and starts no turn. [Mail](#mail) has separate wake rules.
 With a [default model](#default-model) saved, a busy session or one with a staged undo switches once that settles.
-Only top-level sessions can call it; it refuses child sessions and other sessions flagged `REFUSALS`.
+Only top-level sessions can call it.
+It refuses child sessions, other sessions flagged `REFUSALS` and sessions waiting for a [usage reset](#quota-recovery).
 
 Lab's `setModel` accepts any listed model and defaults to its own variant if omitted.
 For `claude` it uses the [in-session picker](#anthropic), restricted to accounts listing both.
@@ -2542,7 +2544,7 @@ The table is created without raising `version`, so older plugin code still opens
 Apply on the Dashboard saves one default model for every open top-level Collab session.
 Until the first Apply, nothing is saved and every session keeps its model.
 
-- **Idle sessions** switch right away, and no turn starts.
+- **Idle sessions** switch right away. Only a session [waiting for a usage reset](#quota-recovery) starts a turn.
   One whose folder isn't loaded yet switches when it loads.
 - **Busy sessions** finish the current reply and every queued one on the old model, then switch.
 - **New sessions and forks** start on the default.
@@ -2552,10 +2554,12 @@ Until the first Apply, nothing is saved and every session keeps its model.
 - **A session with a staged undo** switches after the undo is cleared or committed.
 
 A session stays put while the default has no open account, and the switch is tried again at its next prompt or idle.
-[Quota recovery](#quota-recovery) can still move a session.
-It returns to the default once that has room again.
-Claude and OpenAI caps are tracked live, but other providers' caps come from the usage cache, where a stale reading would send every turn back to a spent model.
-So on those providers it also stays off the failed model until the reported reset, or for 10 minutes if none was given.
+[Switching on a usage limit card](#quota-recovery) leaves the default in place.
+The session can return to it once it has room again.
+The failed model stays out of automatic selection until the reported reset, or for 10 minutes after switching if none was given.
+It can return sooner if it completes a turn or a fresh usage reading shows room.
+To allow for reporting delays, the reading must come at least two minutes after the plugin marked the model unavailable.
+The plugin saves this deadline under `reply-defaults/limits/` so a restart can't erase it.
 A later Apply or pick of that model overrides the wait.
 Role defaults don't apply to these sessions while a default is saved.
 
@@ -2640,13 +2644,34 @@ For a session the default doesn't cover, such as one running another agent, `set
 
 ### Quota recovery
 
-After [Claude account failover](anthropic/README.md#usage-caps-and-failover) or [OpenAI login selection](#openai-guard), `sessions/recovery.ts` handles confirmed rate and usage limits on primary Collab and child requests.
-Only children try the same Claude model on Cursor before the shared queue.
-When switching models, recovery retries the same step on the first available `xhigh` pick in `sessions/picks.ts`, skipping models that failed this turn.
-For Claude, root recovery prefers Cogikyo and Cullyn, then Trend below 90% of its 5-hour limit.
-Children use [lane restrictions](#lanes) and stay in the same session and workflow step.
-It preserves pinned sessions and user changes to the model or variant.
-It stops the model switch if the failed step already produced text or called a tool.
+**A top-level Collab session waits on its current model** after a confirmed usage limit.
+[Claude account failover](anthropic/README.md#usage-caps-and-failover) and [OpenAI login selection](#openai-guard) still run first, automatically, on the same model.
+The **Usage limit** [question card](#question-cards) recommends the session's default if it's an open alternative, then follows the `xhigh` queue in `sessions/picks.ts`.
+Only Cullyn can answer.
+
+- **Switch** continues this session now, even if pinned or partway through a step.
+  This choice doesn't change its saved model preference.
+- **Wait**, dismissal and leaving the card open all keep the wait without starting a turn.
+- **Changing the model** in the picker or through the Dashboard also continues the session.
+  A change to effort or account alone leaves it waiting.
+
+`sessions/recovery.ts` reads the reset from `agy`'s notice when available, otherwise from spent usage windows and live account caps.
+It sets a [wait alarm](#work-waits) about a minute after the reset.
+If the reset time is unknown, the card says so.
+A retry delay alone cannot set a wake time.
+
+When no alternative is open, the plugin rechecks at the first known pick reset before that alarm.
+The recheck can open a card without starting a turn.
+If no alternative has a known reset time, the card offers only **Wait**.
+If a pick closes before a tap arrives, the plugin checks the queue again and discards that choice.
+Agents can't switch the session or clear its usage wait.
+
+Restarting, sending a message, stopping or closing the session ends the wait and closes its card.
+An old answer can't switch a later wait.
+The restart notice lists tool calls from the failed step so Collab can check what already ran and continue only unfinished, approved work.
+Another limit can set another alarm without using up the three work rechecks.
+New input takes priority. A stop, hold, freeze or Project Snooze prevents automatic continuation.
+Pending input, an existing park or a running child prevents a new wait.
 
 An [OpenAI guard](#openai-guard) interrupt first reaches the host as a transport read failure.
 The host retries on the same model, so Astra stays on Astra when another login has room.
@@ -2666,23 +2691,9 @@ Short bursts keep the host's retry policy.
 For `agy`, both `RESOURCE_EXHAUSTED` with code 429 and `Individual quota reached.` qualify.
 A refusal or a reply that mentions a limit does not.
 
-**Outside Claude and OpenAI**, a root waits instead of switching if the limit resets in **60 minutes or less**.
-For a longer wait it tries the queue, unless the model is pinned or the failed step already produced text or called a tool.
-If it can't switch, it waits however long the reset takes.
-The reset comes from `agy`'s notice when available, otherwise from the model's spent windows in the fresh usage cache.
-A retry delay alone cannot set a wake time.
-
-Every role gets a [wait alarm](#work-waits) about a minute after that reset.
-Collab continues on the model selected when the alarm fires, even if the default changed during the wait.
-The notice lists tool calls from the failed step so Collab can check what already ran and continue only unfinished, approved work.
-Another limit can set another alarm without using up the three work rechecks.
-New input takes priority. A stop, hold or freeze cancels automatic continuation.
-Pending input, an existing park or a running child prevents a new alarm.
-
-**For Claude, OpenAI or an unknown reset**, recovery tries the queue first.
-If no pick remains, a failed root with no pending input, running children, text or tool calls since the last input can [park](#parking) until the first known reset in the queue.
-An Owner or PM gets a `wait` alarm. Other roles show as due in `parked` at the reset and need someone to release them.
-
+**Children still switch automatically** within [lane restrictions](#lanes), in the same session and workflow step.
+They try the same Claude model on Cursor before the shared queue, skipping models that failed this turn.
+Pins, user changes to the model or effort, text and tool calls on the failed step all prevent a switch.
 If a child cannot switch safely, the host sends its usual error report to the parent.
 The context hook asks the parent to check prior work before continuing.
 Recovery never parks or replaces a child.
@@ -3031,11 +3042,11 @@ No plugin runs commands or code from park data.
 
 A user message without `metadata.automation`, including `/regroup`, clears only that session's park.
 A dated `time` or `soak` park set through `session_park` or the menu arms one native `Park time` alarm at `wake.at` in `sessions/wait.ts`.
-An undated `time` park uses the server's quiet check instead. An automatic [quota park](#quota-recovery) arms no `Park time` alarm.
+An undated `time` park uses the server's quiet check instead.
 When the plugin verifies that alarm's delivery at or after `at` by its own clock, the park clears as "time reached" and the session gets a turn; `resume: false` leaves a session hold.
 An earlier Run now is ignored.
 On startup, reopen and unarchive, the plugin checks the host's alarm records: such a park still ahead keeps or adopts its matching alarm or gets a new one, and the session's extra `Park time` alarms are deleted.
-It never arms a quota park or re-arms an overdue one, which stays parked for PM.
+It never re-arms an overdue one, which stays parked for PM.
 A fork drops `park` from the new session.
 
 Release grants no approval and leaves release freezes intact.

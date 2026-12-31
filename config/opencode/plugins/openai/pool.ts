@@ -525,6 +525,7 @@ export async function survey(logins: { spec: Spec; account?: string }[] = [{ spe
           account,
           label: spec.label,
           open: !spec.protected,
+          roomAt: undefined,
           left: 0,
           tightest: undefined,
           reset: undefined,
@@ -534,9 +535,11 @@ export async function survey(logins: { spec: Spec; account?: string }[] = [{ spe
       const matched = view.account === account && spec.id === state.spec.id;
       if (matched) cached(state, view, spec);
       const room = capacity(state, spec.staleAfterMS);
-      const weekly = room.open && room.tightest ? state.windows.get("W") : undefined;
+      const roomAt = room.open && room.tightest ? state.checked : undefined;
+      const weekly = roomAt ? state.windows.get("W") : undefined;
       return {
         ...room,
+        roomAt,
         id: state.spec.id,
         account,
         label: state.spec.label,

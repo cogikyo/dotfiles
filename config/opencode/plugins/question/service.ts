@@ -7,6 +7,7 @@ import { opened } from "../mail/store.ts";
 import { frozen, halted } from "../sessions/hold.ts";
 import { inventory } from "../sessions/inventory.ts";
 import { parked } from "../sessions/park.ts";
+import { question as limitCard, waiting as quotaWait } from "../sessions/quota.ts";
 import { runIt, withdraw, type Result } from "../run/runner.ts";
 import { running as activeRuns, spec } from "../run/state.ts";
 import * as tell from "../run/tell.ts";
@@ -231,7 +232,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
         wait: question.wait,
         approval: question.approval && !question.terminal,
         check: question.check,
-        flow: question.call.flow,
+        flow: "flow" in question.call ? question.call.flow : undefined,
       })),
     ...activeRuns()
       .filter((run) => run.sessionID === sessionID)
@@ -246,6 +247,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
   };
 
   const plan = async (question: Question): Promise<Notice[]> => {
+    if ("quota" in question.call) return [];
     const by = question.settled?.by ?? "user";
     if (by === question.asker) return [];
     const via = question.settled?.via;
@@ -399,6 +401,41 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     after(next);
     return next;
   };
+
+  const quota = (sessionID: string, id: string) =>
+    serial<{ choice?: string }>(id, async () => {
+      const card = await book.load(id);
+      if (card && (card.asker !== sessionID || !("quota" in card.call))) return {};
+      const session = await find(sessionID);
+      const input = session && quotaWait(session)?.input;
+      if (!input || input.offer?.id !== id || closed(session) || refusing(session)) {
+        if (card?.state === "open")
+          await commit({
+            ...card,
+            state: "closed",
+            settled: { by: sessionID, at: Date.now(), why: "The usage wait ended." },
+          });
+        return {};
+      }
+      if (!card) {
+        const ask = limitCard(input);
+        if (ask)
+          await commit({
+            ...create(ask, { id: sessionID, root: sessionID }, { messageID: input.quota, quota: true }),
+            id,
+          });
+        return {};
+      }
+      const { settled } = card;
+      const choice = settled?.choices?.[0];
+      return card.call.messageID === input.quota &&
+        card.state === "answered" &&
+        settled?.by === "user" &&
+        settled.via &&
+        choice
+        ? { choice }
+        : {};
+    });
 
   const start = async (question: Question, via: typeof Via.Type) => {
     const next = begun(question, via);
@@ -670,6 +707,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     await Promise.all(
       all.map(async (question) => {
         const { id } = question;
+        if ("quota" in question.call && question.state === "open") return quota(question.asker, id);
         const reachable = live.has(id);
         const old =
           (question.state !== "open" || !reachable) &&
@@ -701,6 +739,7 @@ export function service(host: Host, file: string, emit: Emit, fail: Fail) {
     keepPage: pages.keep,
     spoke: (question: Question) => spoke(file, question).length > 0,
     settle,
+    quota,
     run,
     runs,
     starting,

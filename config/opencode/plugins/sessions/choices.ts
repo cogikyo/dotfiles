@@ -62,6 +62,8 @@ function write(name: string, data: unknown) {
   renameSync(temp, name);
 }
 
+export const storage = { file, read, write };
+
 export function saved() {
   try {
     return read(file("global.json"), decode);

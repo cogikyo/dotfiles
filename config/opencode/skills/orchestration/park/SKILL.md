@@ -356,7 +356,6 @@ For a suspected hold, follow **Propose a hold** on that session.
 `tools.opencode.parked` lists parked sessions with `{ kind?, due? }` filters.
 It returns `{ rows }`; each row carries the `park` record, whether it is `due`, and a short `because` to relay.
 PM skips `wait` rows entirely; their own alarms handle them.
-An automatic quota park has no alarm, so once due it waits for someone to release it.
 Treat a watcher notice as a reason to re-read the current row and verify the condition.
 `check` rows are never due there.
 On a reminder, review the full test, directory and authority against trusted source, then use the normal guarded shell.

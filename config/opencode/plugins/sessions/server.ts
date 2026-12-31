@@ -33,7 +33,7 @@ import { Asked, kinds, Park, parked, proofName, waitAlarm } from "./park.ts";
 import { settling } from "./proof.ts";
 import { render } from "./query.ts";
 import { readReach } from "./reach.ts";
-import { recovery, terminal } from "./recovery.ts";
+import { continuations, questionChange, recovery, terminal } from "./recovery.ts";
 import { rename } from "./rename.ts";
 import {
   active,
@@ -230,7 +230,7 @@ const ModelOutput = Schema.Struct({ sessionID: Schema.String, model: Schema.Stri
 
 const modelDescription = [
   "Switch a top-level session's stored model, validated against available models.",
-  "Starts no turn. Refuses child sessions and other sessions flagged REFUSALS.",
+  "Starts no turn. Refuses child sessions, sessions waiting for usage to reset and other sessions flagged REFUSALS.",
   "Only top-level sessions can call it.",
 ].join(" ");
 
@@ -375,7 +375,7 @@ const ParkedOutput = Schema.Struct({
 const parkedDescription = [
   "List parked top-level sessions with whether each wake is due and one line saying why.",
   "Due: time and soak once `at` passes; usage when the provider's weekly windows are all spare or overclock is on; blocked when the blocker closed or is gone; qa desk while the desktop is unlocked.",
-  "A due dependency is a repair alert only. Never clear it on this signal. Wait parks have their own alarm; never wake them here. Manual, work, personal, backburner, qa phone, check, and review parks are never due here. Load park before clearing: verify closed blockers, never assume success, and review check commands for authorization and safety.",
+  "A due dependency is a repair alert only. Never clear it on this signal. Never wake wait parks here. Manual, work, personal, backburner, qa phone, check, and review parks are never due here. Load park before clearing: verify closed blockers, never assume success, and review check commands for authorization and safety.",
   "For work or personal, require Cullyn's explicit signal matching the kind and any scope in `why`. Review matches together per the park skill.",
   "Reconsider manual parks at review, wait for confirmation of a dependency, and raise backburner work only when worth pairing with active work.",
 ].join(" ");
@@ -799,6 +799,7 @@ export default Plugin.define({
       });
     });
     const quota = await recovery(ctx, store, fail);
+    const restarts = continuations(ctx, store, { parking, unparks }, fail);
     await ctx.session.hook("experimental.idle", async ({ sessionID, background }) => {
       await aligned.idle(sessionID);
       if (background.length) return;
@@ -821,8 +822,8 @@ export default Plugin.define({
           )
             throw new Error("Park proof cancelled before admission: no matching active hold");
         }
-        if (waitAlarm(automation) && (await parking.stop(session)))
-          throw new Error("Wait alarm cancelled before prompt admission: session closed, archived or undo staged");
+        if (waitAlarm(automation) && (await parking.stop(session, automation.id)))
+          throw new Error("Wait alarm cancelled before prompt admission: no matching active wait");
         await aligned.prompt(sessionID);
         await applyDefault(ctx, session).catch(fail);
       };
@@ -869,6 +870,7 @@ export default Plugin.define({
       for await (const event of ctx.event.subscribe({
         types: [
           ...events,
+          "rpc.question.changed",
           "session.inbox.enqueued",
           "session.created",
           "session.model.selected",
@@ -885,6 +887,10 @@ export default Plugin.define({
         ],
         signal: controller.signal,
       })) {
+        if (questionChange(event)) {
+          if (event.location.directory === ctx.location.directory) void restarts.resume(event.data.root, event.data.id);
+          continue;
+        }
         asks.receive(event);
         aligned.receive(event);
         if (
@@ -895,8 +901,13 @@ export default Plugin.define({
           continue;
         if (event.type === "session.deleted") {
           const { sessionID } = event.data;
+          restarts.cancel(sessionID);
           void serial(sessionID, () => posted.forget(sessionID));
           continue;
+        }
+        if (event.type === "session.metadata.updated") {
+          restarts.cancel(event.data.sessionID);
+          if (event.data.metadata.waitInput) void restarts.resume(event.data.sessionID);
         }
         if (
           offerEvent(event) ||
@@ -910,6 +921,7 @@ export default Plugin.define({
         if (event.type === "session.model.selected") {
           const { sessionID } = event.data;
           void serial(sessionID, async () => modelChanged(ctx, await ctx.session.get({ sessionID }))).catch(fail);
+          void restarts.resume(sessionID);
           continue;
         }
         if (event.type === "session.forked") {
@@ -953,10 +965,12 @@ export default Plugin.define({
     const stopProjects = project.start();
     const stopChecks = checks(ctx, store, fail).start();
     rearm();
+    if (ctx.location) void restarts.adopt().catch(fail);
     void unparks.adopt().catch(fail);
     void posted.sweep(store).catch(fail);
     return () => {
       controller.abort();
+      restarts.close();
       stopProjects();
       stopChecks();
       asks.close();

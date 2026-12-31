@@ -16,6 +16,7 @@ export type Availability = {
   id: string;
   age?: number;
   known: boolean;
+  roomAt?: number;
   inactive: boolean;
   inactiveReason?: InactiveReason;
   capped: number[];
@@ -116,6 +117,7 @@ async function availability(
     id,
     age,
     known: complete,
+    roomAt: complete && !full.length && !live ? view.fetchedAt : undefined,
     inactive: false,
     capped: live === undefined ? full : [...full, live],
     reset: !issue && reset >= (live ?? now) ? reset : undefined,

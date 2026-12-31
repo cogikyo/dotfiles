@@ -51,6 +51,7 @@ type Reading = {
   inactive?: boolean;
   reset?: number;
   room?: Room;
+  roomAt?: number;
   unsure?: string;
   notes: string[];
 };
@@ -67,7 +68,7 @@ const free = (ref?: Ref) => Boolean(ref && freeRoutes.has(route(ref)));
 
 const pinned = (ref?: Ref) => ref && (accounts.has(ref.providerID) || free(ref));
 
-const pooled = (providerID: string) => (accounts.has(providerID) ? pool : providerID);
+export const pooled = (providerID: string) => (accounts.has(providerID) ? pool : providerID);
 
 export async function restrict(
   store: string,
@@ -142,7 +143,13 @@ async function claude(ref: Ref, models?: readonly Listed[]): Promise<Reading> {
   }
   const room = account.headroom && { ...account.headroom, label: `${account.id} ${account.headroom.label}` };
   const why = doubt(await inspectProviderCache(account.id, staleAfter), staleAfter);
-  return { ref: { ...ref, providerID: account.id }, room, unsure: why && `${account.id} usage ${why}`, notes };
+  return {
+    ref: { ...ref, providerID: account.id },
+    room,
+    roomAt: account.roomAt,
+    unsure: why && `${account.id} usage ${why}`,
+    notes,
+  };
 }
 
 async function windowed(
@@ -179,13 +186,17 @@ async function windowed(
     };
   const gaps = required.filter((tag) => windows.find((window) => window.label === tag)?.usedPercent === undefined);
   if (gaps.length) return { ...open(`has no ${gaps.join("/")} window`), room: tightest };
-  return { ref, room: tightest, notes: [] };
+  const roomAt = tightest && !view.issue && !windows.some((window) => window.postReset) ? view.fetchedAt : undefined;
+  return { ref, room: tightest, roomAt, notes: [] };
 }
 
 function cursor(ref: Ref) {
   const window = own.test(ref.id) ? "C" : "O";
   return windowed(usageProviders.cursor, ref, [window], window);
 }
+
+const latestRoom = (list: readonly { roomAt?: number }[]) =>
+  Math.max(0, ...list.map((entry) => entry.roomAt ?? 0)) || undefined;
 
 async function openai(ref: Ref): Promise<Reading> {
   const list = await codex();
@@ -195,8 +206,9 @@ async function openai(ref: Ref): Promise<Reading> {
     return { ref, spent: `no OpenAI login is open${resetting(reset)}`, reset, notes: [] };
   }
   const { label, left, tightest } = best;
-  if (!tightest) return { ref, notes: [`lanes: ${label} usage is unknown; treating it as open.`] };
-  return { ref, room: { label: `${label} ${tightest.label}`, left, reset: tightest.reset }, notes: [] };
+  const roomAt = latestRoom(list);
+  if (!tightest) return { ref, roomAt, notes: [`lanes: ${label} usage is unknown; treating it as open.`] };
+  return { ref, roomAt, room: { label: `${label} ${tightest.label}`, left, reset: tightest.reset }, notes: [] };
 }
 
 const readers: Partial<Record<string, (ref: Ref) => Promise<Reading>>> = {
@@ -233,7 +245,7 @@ export async function candidate(models: readonly Listed[], choice: Candidate, ta
   if (unavailable(listed, ref)) return {};
   if (ref.providerID !== pool) {
     const reading = accounts.has(providerID) ? await claude(ref, listed) : await readers[providerID]?.(ref);
-    return { open: reading?.spent ? undefined : ref, reset: reading?.reset };
+    return { open: reading?.spent ? undefined : ref, reset: reading?.reset, roomAt: reading?.roomAt };
   }
   if (target === "child") {
     const reading = await claude(ref, listed);
@@ -246,14 +258,17 @@ export async function candidate(models: readonly Listed[], choice: Candidate, ta
   return {
     open: account && { ...ref, providerID: rootAccount(eligible, account) },
     serving: account?.id,
-    reset: earliest(eligible),
+    roomAt: latestRoom(eligible),
+    reset: earliest(eligible.map((item) => ({ reset: reopens(item) }))),
   };
 }
 
 export async function alternatives(models: readonly Listed[], tried: ReadonlySet<string>, target: "root" | "child") {
-  const choices = await Promise.all(picks.map((choice) => candidate(models, choice, target)));
+  const choices = await Promise.all(
+    picks.filter(({ modelID }) => !tried.has(modelID)).map((choice) => candidate(models, choice, target)),
+  );
   return {
-    open: choices.flatMap(({ open }) => (open && !tried.has(open.id) ? [open] : [])),
+    open: choices.flatMap(({ open, roomAt }) => (open ? [{ model: open, roomAt }] : [])),
     reset: earliest(choices),
   };
 }
@@ -284,7 +299,7 @@ export async function nextChild(
   );
   if (spare && !(await cursor(spare)).spent) return spare;
   const { open } = await alternatives(models, tried, "child");
-  return open.find(({ id }) => fallback.includes(id));
+  return open.find(({ model }) => fallback.includes(model.id))?.model;
 }
 
 async function options(models: readonly Listed[], skip: readonly Ref[]) {

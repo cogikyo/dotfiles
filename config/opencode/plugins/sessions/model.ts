@@ -21,6 +21,7 @@ import {
   saved,
 } from "./choices.ts";
 import { picks, pool } from "./picks.ts";
+import { waiting } from "./quota.ts";
 import type { api, Apply, Choice } from "./rpc.ts";
 import { tag } from "./tags.ts";
 import { serial } from "./writes.ts";
@@ -168,6 +169,8 @@ export async function select(
     const session = await ctx.session.get({ sessionID });
     if (session.parentID) return refuse("child_session", `${sessionID} is a child session; lanes route child models`);
     if (hidden(source, session)) return refuse("refusals", `${sessionID} is hidden from agents by the refusals flag`);
+    if ("caller" in source && waiting(session))
+      return refuse("stale", "Only Cullyn can switch a session waiting for a usage reset.");
     const list = (await ctx.model.list()).data;
     const selected = await target(list);
     if ("reason" in selected) return selected;

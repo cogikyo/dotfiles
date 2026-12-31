@@ -351,14 +351,12 @@ test.each(["stop", "steer", "manual", "pin", "policy"])(
   },
 );
 
-test("Collab roots retain their own queue and pins, with Trend as the last Claude account", async () => {
-  const { ctx, retry, switched, session } = await harness("collab", []);
+test("Collab roots stop for a decision whether pinned or not", async () => {
+  db.run("CREATE TABLE kv(key TEXT, value TEXT)");
+  const { retry, switched, session } = await harness("collab", []);
   session.metadata.pinned = true;
-  expect(await Effect.runPromise(retry())).toEqual({ retry: true, delay: 1000 });
+  expect(await Effect.runPromise(retry())).toEqual({ retry: false });
   session.metadata.pinned = false;
-  expect(await Effect.runPromise(retry())).toEqual({ retry: true, delay: 0 });
-  session.model = fable;
-  ctx.model.list = async () => ({ data: [{ ...catalog[2], providerID: "anthropic" }] });
-  expect(await Effect.runPromise(retry())).toEqual({ retry: true, delay: 0 });
-  expect(switched).toEqual([opus, { ...opus, providerID: "anthropic" }]);
+  expect(await Effect.runPromise(retry())).toEqual({ retry: false });
+  expect(switched).toEqual([]);
 });

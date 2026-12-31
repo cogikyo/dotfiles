@@ -27,7 +27,8 @@ import {
 import { enter, leave, listening, load, loaded, place, stalled } from "./locations.ts";
 import { checkDefault } from "./model.ts";
 import { astra, pool } from "./picks.ts";
-import { cooling, terminal } from "./recovery.ts";
+import { blocked, cooling } from "./quota.ts";
+import { terminal } from "./recovery.ts";
 import { claude } from "./roles.ts";
 import { serial } from "./writes.ts";
 
@@ -86,8 +87,9 @@ type Models = Parameters<typeof candidate>[0];
 type Wanted = { model: Ref; selectedAt: number };
 
 async function room(models: Models, { model, selectedAt }: Wanted, providerID = model.providerID) {
-  const { open, serving } = await candidate(models, { providerID, modelID: model.id, variant: model.variant }, "root");
-  return open && !cooling(open, selectedAt) ? { ref: open, serving: serving ?? open.providerID } : undefined;
+  const { id: modelID, variant } = model;
+  const { open, serving, roomAt } = await candidate(models, { providerID, modelID, variant }, "root");
+  return open && !cooling(open, selectedAt, roomAt) ? { ref: open, serving: serving ?? open.providerID } : undefined;
 }
 
 async function placed(models: Models, choice: Default, on?: Ref) {
@@ -144,6 +146,7 @@ async function align(ctx: Plugin.Context, sessionID: string, ending = false) {
     const session = await ctx.session.get({ sessionID });
     if (!managed(ctx, session)) return;
     const target = await observe(ctx, choice, session, assigned);
+    if (blocked(ctx, session, target.selectedAt)) return;
     if (session.revert || (!ending && busy(session)) || current()?.revision !== choice.revision) return;
     return { ...session, target };
   };

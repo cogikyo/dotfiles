@@ -1,40 +1,36 @@
 import { isDeepStrictEqual } from "node:util";
-import type { OpenCodeEvent, SessionExecutionFailed } from "@opencode/client/promise";
+import type { OpenCodeEvent } from "@opencode/client/promise";
 import type { Plugin } from "@opencode/plugin";
 import type { SessionContext, SessionRetry } from "@opencode/plugin/promise/session";
 import { Fiber, Schema } from "effect";
-import { all, limited, quotaDelay } from "../anthropic/pool.ts";
-import { alternatives, candidate, format, nextChild, policy, restrict, type Ref } from "../lanes/pick.ts";
+import { limited, quotaDelay } from "../anthropic/pool.ts";
+import { alternatives, candidate, format, nextChild, policy, pooled, restrict, type Ref } from "../lanes/pick.ts";
 import { opened } from "../mail/store.ts";
 import { interrupted } from "../openai/pool.ts";
+import { mint } from "../question/ledger.ts";
+import { api as questions } from "../question/rpc.ts";
 import { Time } from "../usage/rpc.ts";
-import { assign, settled } from "./choices.ts";
+import { assign, busy, current as saved, explicit, resolved, settled } from "./choices.ts";
 import { recordRecovery } from "./defaults.ts";
-import { waitInput } from "./park.ts";
-import { pool } from "./picks.ts";
+import { validReason, waitInput } from "./park.ts";
+import { picks, pool } from "./picks.ts";
 import { content } from "./query.ts";
-import { leads } from "./roles.ts";
+import { closedUntil, completed, cooling, exhausted, key, switchTo, waiting } from "./quota.ts";
+import { active, defaultModel, kind, leads } from "./roles.ts";
 import { limit } from "./rpc.ts";
 import { tag } from "./tags.ts";
-import { resumable, type timers } from "./wait.ts";
-import { build } from "./wake.ts";
+import type { releases } from "./unpark.ts";
+import { Changed, resumable, type timers } from "./wait.ts";
 import { serial } from "./writes.ts";
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
 type Failure = Pick<SessionRetry["error"], "type" | "message" | "status" | "retryAfterMs">;
 type Turn = { input?: string; tried: Set<string>; primary?: Ref; attempt?: number };
-type Blocked = { input: string; busy: number; model: Ref; reset: number; error: Failure };
 type Message = { id?: string; role: string; metadata?: unknown; content: readonly unknown[] };
 
-declare global {
-  var sessionCooldowns: Map<string, { at: number; until: number }> | undefined;
-}
-
-const cooldown = 10 * 60_000;
-const cooldowns = (globalThis.sessionCooldowns ??= new Map());
-const metered = new Set<string>(["openai", ...all.map(({ id }) => id)]);
-const key = ({ providerID, id }: Ref) => format({ providerID, id });
 const valid = Schema.is(Time);
+const unavailable = Schema.is(Schema.Struct({ type: Schema.Literal("rpc.unavailable") }));
+type FailureEvent = { created: number; durable: { seq: number }; data: { sessionID: string; error: Failure } };
 
 function announced(message: string, now: number) {
   const parts = /\bResets in (?=\d)(?:(\d+)d\s*)?(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?\.?$/u.exec(message);
@@ -44,20 +40,13 @@ function announced(message: string, now: number) {
   if (valid(at)) return at;
 }
 
-async function resetAt(ctx: Plugin.Context, { providerID, id }: Ref, error: Failure, at: number) {
-  if (metered.has(providerID) || providerID === pool) return;
+async function resetAt(models: Parameters<typeof candidate>[0], { providerID, id }: Ref, error: Failure, at: number) {
   if (providerID === "agy") {
     const reset = announced(error.message, at);
     if (reset !== undefined) return reset;
   }
-  const { data } = await ctx.model.list({ types: ["chat"] });
-  const { reset } = await candidate(data, { providerID, modelID: id }, "root");
+  const { reset } = await candidate(models, { providerID: pooled(providerID), modelID: id }, "root");
   if (valid(reset) && reset > at) return reset;
-}
-
-export function cooling(model: Ref, chosenAt: number) {
-  const held = cooldowns.get(key(model));
-  return held !== undefined && held.at > chosenAt && held.until > Date.now();
 }
 
 export const terminal = [
@@ -78,7 +67,7 @@ function confirmed(sessionID: string, model: Ref, error: Failure) {
   if (error.type !== "provider.rate-limit" && error.type !== "provider.quota") return true;
   if (error.status === 401 || error.status === 403) return false;
   if (error.type === "provider.quota") return true;
-  if (all.some(({ id }) => id === model.providerID)) return limited(sessionID);
+  if (pooled(model.providerID) === pool) return limited(sessionID);
   return (error.retryAfterMs ?? 0) > quotaDelay;
 }
 
@@ -95,15 +84,23 @@ function eligible(session: Session) {
   );
 }
 
-function current(session: Session, model: Ref, agent = "collab") {
+function root(session: Session) {
+  return (
+    !session.parentID &&
+    session.metadata?.automation === undefined &&
+    (session.agent ?? "collab") === "collab" &&
+    eligible(session)
+  );
+}
+
+function current(session: Session, model: Ref, agent: string) {
   const selected = session.model;
-  if (session.parentID ? agent === "collab" || !selected || session.time.busy === undefined : agent !== "collab")
-    return false;
-  if ((session.agent ?? "collab") !== agent) return false;
+  if (!session.parentID || !selected || session.time.busy === undefined || session.agent !== agent) return false;
   return (
     eligible(session) &&
-    (!session.parentID || session.metadata?.pinned !== true) &&
-    (!selected || (selected.providerID === model.providerID && settled(selected, model)))
+    session.metadata?.pinned !== true &&
+    selected.providerID === model.providerID &&
+    settled(selected, model)
   );
 }
 
@@ -134,9 +131,9 @@ const safety = `${lineage}, input AS (
   WHERE input.type != 'idle' AND (?2 IS NOT NULL OR json_extract(input.data, '$.metadata.automation') IS NULL OR input.id = ?4)
     AND NOT EXISTS (SELECT 1 FROM hidden)
     AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1)
+    AND (s.parent_id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM session_v2 WHERE parent_id = ?1 AND time_suspended IS NOT NULL))
     AND (CASE WHEN ?2 IS NULL THEN s.time_suspended IS NOT NULL
-      ELSE s.time_suspended IS NULL AND ?2 = (SELECT max(seq) FROM session_message WHERE session_id = ?1 AND type != 'model-switched')
-        AND NOT EXISTS (SELECT 1 FROM session_v2 WHERE parent_id = ?1 AND time_suspended IS NOT NULL) END)`;
+      ELSE s.time_suspended IS NULL AND ?2 = (SELECT max(seq) FROM session_message WHERE session_id = ?1 AND type != 'model-switched') END)`;
 
 function inspect(store: string, id: string, session?: Session, failed?: number) {
   const anchor = session?.metadata?.waitInput;
@@ -188,64 +185,96 @@ async function handoff(store: string, event: SessionContext, lead: boolean) {
   }
 }
 
-const failed = `
+const reply = `
   SELECT id AS message, data ->> '$.model.id' AS id, data ->> '$.model.providerID' AS providerID
-  FROM session_message WHERE session_id = ?1 AND type = 'assistant' AND data ->> '$.agent' = 'collab'
-    AND seq = (SELECT max(seq) FROM session_message WHERE session_id = ?1 AND seq < ?2 AND type != 'model-switched')
+  FROM session_message WHERE session_id = ?1 AND type = 'assistant'
+    AND seq = (SELECT max(seq) FROM session_message WHERE session_id = ?1 AND seq < ?2 AND type != 'model-switched')`;
+
+const failure = `${reply} AND data ->> '$.agent' = 'collab'
     AND data ->> '$.error.type' = ?3 AND data ->> '$.error.message' = ?4`;
+
+type Models = Awaited<ReturnType<Plugin.Context["model"]["list"]>>["data"];
+function label(step: Ref, models: Models) {
+  const name =
+    picks.find(({ modelID }) => modelID === step.id)?.label ??
+    models.find(({ id, providerID }) => id === step.id && providerID === step.providerID)?.name;
+  return name && validReason(`${name} reached its usage limit`) ? name : "This model";
+}
+
+async function offer(session: Session, step: Ref, models: Models, reset?: number) {
+  const choices = await alternatives(models, new Set([step.id]), "root");
+  let next = choices.reset;
+  const open: string[] = [];
+  for (const { model, roomAt } of choices.open) {
+    const capped = closedUntil(model, 0, roomAt);
+    if (!capped) open.push(model.id);
+    else next = Math.min(next ?? Infinity, capped);
+  }
+  if (!open.length && next) {
+    if (!reset || next < reset) return { offerAt: next };
+    return {};
+  }
+  const choice = saved();
+  const role = active(session);
+  const preferred = choice
+    ? resolved(choice, session.id, explicit(session)).model.id
+    : role && defaultModel(kind(role)).modelID;
+  const first = preferred ? open.indexOf(preferred) : -1;
+  if (first > 0) open.unshift(...open.splice(first, 1));
+  return { offer: { id: mint(), model: label(step, models), open } };
+}
 
 async function parkBlocked(
   ctx: Plugin.Context,
   store: string,
   parking: ReturnType<typeof timers>,
-  event: SessionExecutionFailed,
-  pending?: Blocked,
+  event: FailureEvent,
+  retry = true,
 ) {
   const { sessionID, error } = event.data;
   const session = await ctx.session.get({ sessionID });
-  if (session.parentID || session.outcome !== "failed" || !eligible(session)) return;
-  if (session.time.busy === undefined || session.time.busy > event.created || (session.agent ?? "collab") !== "collab")
-    return;
-  if (!pending) {
-    const step = opened(store, (db) =>
-      db
-        .query<Ref & { message: string }, [string, number, string, string]>(failed)
-        .get(sessionID, event.durable.seq, error.type, error.message),
-    );
-    if (!step || !confirmed(sessionID, step, error)) return;
-    const reset = await resetAt(ctx, step, error, event.created);
-    if (reset === undefined) return;
-    const park = await build(
-      {
-        why: `${step.id} reached its usage limit`,
-        next: "Check what already ran before continuing the approved work. Do not repeat finished tool calls",
-        wake: { kind: "wait", at: Math.max(reset + 60_000, Date.now() + 61_000) },
-        resume: true,
-      },
-      sessionID,
-    );
-    const input = inspect(store, sessionID, session, event.durable.seq);
-    if (input && resumable(store, session))
-      await parking.set(session, { ...park, restart: { id: input.id, quota: step.message } }, "direct");
-    return;
-  }
-  if (!current(session, pending.model) || session.time.busy !== pending.busy || session.metadata?.pinned === true)
-    return;
-  const { reset } = pending;
-  const lead = leads(session);
-  const park = await build(
-    {
-      why: "Quota blocked all available fallback models",
-      next: `Check which model reopened. Resume the approved work from ${pending.input} where ${format(pending.model)} stopped, without repeating completed steps.`,
-      wake: lead ? { kind: "wait", at: Math.max(reset, Date.now() + 61_000) } : { kind: "time", at: reset },
-      resume: true,
-    },
-    sessionID,
+  if (!root(session) || session.outcome !== "failed") return;
+  if (session.time.busy === undefined || session.time.busy > event.created) return;
+  const step = opened(store, (db) =>
+    db
+      .query<Ref & { message: string }, [string, number, string, string]>(failure)
+      .get(sessionID, event.durable.seq, error.type, error.message),
   );
-  const last = inspect(store, sessionID, session, event.durable.seq);
-  if (last?.id !== pending.input || last.partial || reset <= Date.now()) return;
-  if (lead) await parking.set(session, park, "direct");
-  else await ctx.session.update({ sessionID, metadata: { ...session.metadata, park } });
+  if (!step || !confirmed(sessionID, step, error)) return;
+  const { data } = await ctx.model.list({ types: ["chat"] });
+  const reset = await resetAt(data, step, error, event.created);
+  const options = await offer(session, step, data, reset);
+  const input = inspect(store, sessionID, session, event.durable.seq);
+  if (!input || !resumable(store, session)) return;
+  const at = Date.now();
+  exhausted(step, event.created, reset);
+  try {
+    await parking.set(
+      session,
+      {
+        why: `${label(step, data)} reached its usage limit`,
+        next: "Check what already ran before continuing the approved work. Do not repeat finished tool calls",
+        wake: {
+          kind: "wait",
+          ...(reset && { at: Math.max(reset + 60_000, at + 61_000) }),
+          ...(options.offerAt && { offerAt: options.offerAt }),
+        },
+        resume: true,
+        by: sessionID,
+        at,
+        restart: {
+          id: input.id,
+          quota: step.message,
+          ...(reset && { reset }),
+          ...(options.offer && { offer: options.offer }),
+        },
+      },
+      "direct",
+    );
+  } catch (cause) {
+    if (!retry || !(cause instanceof Changed)) throw cause;
+    await parkBlocked(ctx, store, parking, event, false);
+  }
 }
 
 function attempt(run: Turn, event: SessionRetry) {
@@ -295,10 +324,138 @@ function tried(run: Turn, input: string, model: Ref) {
   return run.tried.add(model.id);
 }
 
+const stoppedAt = `${lineage}
+  SELECT data ->> '$.model.id' AS id, data ->> '$.model.providerID' AS providerID
+  FROM session_message WHERE session_id = ?1 AND id = ?2 AND type = 'assistant'
+    AND NOT EXISTS (SELECT 1 FROM hidden)
+    AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1)
+    AND NOT EXISTS (SELECT 1 FROM session_message newer WHERE newer.session_id = ?1
+      AND newer.seq > session_message.seq AND newer.type NOT IN ('idle', 'model-switched'))`;
+
+export const questionChange = (event: OpenCodeEvent): event is Extract<OpenCodeEvent, { type: `rpc.${string}` }> =>
+  event.type === "rpc.question.changed";
+
+export function continuations(
+  ctx: Plugin.Context,
+  store: string,
+  { parking, unparks }: { parking: ReturnType<typeof timers>; unparks: ReturnType<typeof releases> },
+  fail: (error: unknown) => void,
+) {
+  let closed = false;
+  const alarms = new Map<string, ReturnType<typeof setTimeout>>();
+  const cancel = (id: string) => {
+    clearTimeout(alarms.get(id));
+    alarms.delete(id);
+  };
+  const recheck = (id: string, at: number) => {
+    if (closed) return;
+    cancel(id);
+    const timer = setTimeout(
+      () => {
+        alarms.delete(id);
+        void resume(id);
+      },
+      Math.min(2_147_483_647, Math.max(0, at - Date.now())),
+    );
+    timer.unref();
+    alarms.set(id, timer);
+  };
+  const resume = (sessionID: string, card?: string) =>
+    serial(sessionID, async () => {
+      if (closed) return;
+      const session = await ctx.session.get({ sessionID });
+      const wait = waiting(session);
+      if (!wait || session.parentID || (card && wait.input.offer?.id !== card)) return;
+      if (await parking.stop(session)) return;
+      const { park, input } = wait;
+      const interruptedAt = (now: Session) =>
+        now.outcome === "failed" &&
+        !busy(now) &&
+        !now.revert &&
+        waiting(now)?.park.at === park.at &&
+        resumable(store, now) &&
+        opened(store, (db) => db.query<Ref, [string, string]>(stoppedAt).get(sessionID, input.quota));
+      const failed = interruptedAt(session);
+      if (!failed) return;
+      if (session.model && key(session.model) !== key(failed)) {
+        exhausted(failed, Date.now(), input.reset);
+        return unparks.switched(session, park.at);
+      }
+      const refresh = async (models: Models) => {
+        const next = await offer(session, failed, models, input.reset);
+        const fresh = await ctx.session.get({ sessionID });
+        if (!interruptedAt(fresh) || (fresh.model && key(fresh.model) !== key(failed))) return;
+        const { offer: old, ...anchor } = input;
+        if (park.wake.kind !== "wait") return;
+        const { offerAt: due, ...wake } = park.wake;
+        await ctx.session.update({
+          sessionID,
+          metadata: {
+            ...fresh.metadata,
+            park: { ...park, wake: { ...wake, ...(next.offerAt && { offerAt: next.offerAt }) } },
+            waitInput: { ...anchor, ...(next.offer && { offer: next.offer }) },
+          },
+        });
+      };
+      const models = () => ctx.model.list({ types: ["chat"], location: session.location }).then(({ data }) => data);
+      if (wait.offerAt) {
+        if (wait.offerAt > Date.now()) return recheck(sessionID, wait.offerAt);
+        return refresh(await models());
+      }
+      if (!input.offer) return;
+      const { choice } = await ctx.rpc(questions).quota({ sessionID, id: input.offer.id });
+      const pick = picks.find(({ label }) => switchTo(label) === choice);
+      if (!pick) return;
+      const data = await models();
+      const { open, roomAt } = await candidate(data, pick, "root");
+      if (!open || cooling(open, 0, roomAt)) return refresh(data);
+      const before = await ctx.session.get({ sessionID });
+      if (!interruptedAt(before) || (before.model && key(before.model) !== key(failed))) return;
+      await assign(ctx, sessionID, open);
+      const after = await ctx.session.get({ sessionID });
+      if (after.model && settled(after.model, open) && interruptedAt(after)) await recordRecovery(ctx, after, open);
+    }).catch((error: unknown) => (unavailable(error) ? recheck(sessionID, Date.now() + 1000) : fail(error)));
+
+  const adopt = async () => {
+    const rows = opened(store, (db) =>
+      db
+        .query<
+          { id: string; seq: number | null; created: number; error: string | null },
+          [string, string | null, number]
+        >(`
+      SELECT s.id, i.seq, i.time_created AS created, i.data -> '$.error' AS error
+      FROM session_v2 s LEFT JOIN session_message i ON i.session_id=s.id AND i.type='idle'
+        AND i.seq=(SELECT max(seq) FROM session_message WHERE session_id=s.id AND type='idle')
+      WHERE s.parent_id IS NULL AND s.directory = ?1 AND s.workspace_id IS ?2 AND (
+        (s.metadata ->> '$.park.wake.kind' = 'wait' AND s.metadata ->> '$.waitInput.quota' IS NOT NULL)
+        OR (s.idle_outcome='failed' AND s.time_idle>=?3 AND s.metadata -> '$.park' IS NULL))`)
+        .all(ctx.location.directory, ctx.location.workspaceID ?? null, Date.now() - 5 * 60_000),
+    );
+    await Promise.all(
+      rows.map(async ({ id, seq, created, error: raw }) => {
+        const error: Failure | null = raw && JSON.parse(raw);
+        if (seq && error && limit(error)) {
+          await serial(id, () =>
+            parkBlocked(ctx, store, parking, { created, durable: { seq }, data: { sessionID: id, error } }),
+          ).catch(fail);
+        }
+        await resume(id);
+      }),
+    );
+  };
+  return {
+    resume,
+    adopt,
+    cancel,
+    close: () => {
+      closed = true;
+      for (const id of alarms.keys()) cancel(id);
+    },
+  };
+}
+
 export async function recovery(ctx: Plugin.Context, store: string, fail: (error: unknown) => void) {
   const runs = new WeakMap<Fiber.Fiber<unknown, unknown>, Turn>();
-  const blocked = new Map<string, Blocked>();
-  const list = () => ctx.model.list({ types: ["chat"] }).then(({ data }) => data);
 
   await ctx.session.hook("model.request", ({ kind, model }) => {
     const fiber = Fiber.getCurrent();
@@ -312,46 +469,11 @@ export async function recovery(ctx: Plugin.Context, store: string, fail: (error:
     const fiber = Fiber.getCurrent();
     if (!fiber) return;
     const run = runs.get(fiber);
-    const { sessionID, error, model } = event;
     if (!run || !attempt(run, event)) return;
     if (event.agent !== "collab") return retryChild(ctx, store, event, run);
-    const before = await ctx.session.get({ sessionID });
-    const input = inspect(store, sessionID, before);
-    if (!input) return;
-    tried(run, input.id, model);
-    const now = Date.now();
-    const same = await resetAt(ctx, model, error, now);
-    const wait = same !== undefined && same - now <= 60 * 60_000;
-    const choices =
-      input.partial || wait || before.metadata?.pinned === true
-        ? undefined
-        : await alternatives(await list(), run.tried, "root");
-    await serial(sessionID, async () => {
-      const session = await ctx.session.get({ sessionID });
-      const busy = session.time.busy;
-      if (
-        busy === undefined ||
-        !current(session, model) ||
-        fiber.pollUnsafe() ||
-        inspect(store, sessionID, session)?.id !== input.id
-      )
-        return;
-      const pinned = session.metadata?.pinned === true;
-      if (pinned && same === undefined) return;
-      const next = pinned ? undefined : choices?.open[0];
-      if (next) {
-        await assign(ctx, sessionID, next);
-        const at = Date.now();
-        if (!metered.has(model.providerID))
-          cooldowns.set(key(model), { at, until: at + (error.retryAfterMs || cooldown) });
-        event.decision = { retry: true, delay: 0 };
-        await recordRecovery(ctx, session, next);
-        return;
-      }
+    const session = await ctx.session.get({ sessionID: event.sessionID });
+    if (root(session) && inspect(store, event.sessionID, session) && resumable(store, session))
       event.decision = { retry: false };
-      if (same === undefined && choices?.reset !== undefined)
-        blocked.set(sessionID, { input: input.id, busy, model, reset: choices.reset, error });
-    });
   };
   await ctx.session.hook("retry", (event) => retry(event).catch(fail));
 
@@ -359,14 +481,17 @@ export async function recovery(ctx: Plugin.Context, store: string, fail: (error:
     notify: (session: Session, event: SessionContext) =>
       eligible(session) && handoff(store, event, leads(session)).catch(fail),
     settle: (event: Extract<OpenCodeEvent, { type: (typeof terminal)[number] }>) => {
-      const { sessionID } = event.data;
-      const pending = blocked.get(sessionID);
-      blocked.delete(sessionID);
+      if (event.type === "session.execution.succeeded")
+        return async () => {
+          const model = opened(store, (db) =>
+            db
+              .query<Ref, [string, number]>(`${reply} AND data ->> '$.error' IS NULL`)
+              .get(event.data.sessionID, event.durable.seq),
+          );
+          if (model) completed(model, event.created);
+        };
       if (event.type !== "session.execution.failed" || !limit(event.data.error)) return;
-      const match =
-        pending && event.data.error.type === pending.error.type && event.data.error.message === pending.error.message;
-      return (parking: ReturnType<typeof timers>) =>
-        parkBlocked(ctx, store, parking, event, match ? pending : undefined);
+      return (parking: ReturnType<typeof timers>) => parkBlocked(ctx, store, parking, event);
     },
   };
 }

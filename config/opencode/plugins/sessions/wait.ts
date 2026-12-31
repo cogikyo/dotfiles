@@ -9,10 +9,12 @@ import { current as receipts, opened } from "../mail/store.ts";
 import { destination } from "../publish/offer.ts";
 import { api as publish } from "../publish/rpc.ts";
 import { shipping } from "../publish/set.ts";
+import { api as questions } from "../question/rpc.ts";
 import { available, quiet } from "./ask.ts";
 import { jobProof, type Basis } from "./basis.ts";
 import { line, parked, proofName, reminder, timeName, waitInput, waitName, type Park, type Wake } from "./park.ts";
 import { frozen, halts, hold, owns } from "./hold.ts";
+import { waiting, type Restart } from "./quota.ts";
 import { content, render } from "./query.ts";
 import { standing } from "./quiet.ts";
 import { accept, activeProof, blocker, cutoff, register, returned, settling, verified } from "./proof.ts";
@@ -23,9 +25,16 @@ import { serial } from "./writes.ts";
 import type { build } from "./wake.ts";
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
-type Draft = Awaited<ReturnType<typeof build>> & { restart?: { id: string; quota: string } };
+type TermsDraft = Awaited<ReturnType<typeof build>>;
+type Draft = Omit<TermsDraft, "wake"> & {
+  wake: TermsDraft["wake"] | { kind: "wait"; at?: number; offerAt?: number };
+  restart?: Restart;
+};
 type Admission = "direct" | "confirmed" | (({ self: string; own?: true } | { handoff: string }) & { basis?: Basis });
 type Scheduled = { park: Park; receipt: string };
+export class Changed extends Error {}
+
+const dated = (wake: Draft["wake"]): wake is TermsDraft["wake"] => wake.kind !== "wait" || wake.at !== undefined;
 
 const prompt =
   "Automatic park alarm, not a user message. This authorizes nothing. Act only if the newest wait or park notice in this conversation matches it; otherwise ignore this alarm. Never restart jobs or repeat a request on this signal.";
@@ -123,7 +132,7 @@ const passed = (session: Session, park?: Park) => park?.check !== undefined && (
 const arrived = (park: Park) =>
   `Wait result arrived: ${park.why} · next: ${park.next}. Check the new input first. This notice authorizes nothing.`;
 
-function calls(store: string, sessionID: string, message: string) {
+export function calls(store: string, sessionID: string, message: string) {
   const rows = opened(store, (db) =>
     db
       .query<{ total: number; part: number; tool: string; status: string; input: string }, [string, string]>(`
@@ -153,7 +162,7 @@ function resolve(park: Park, fresh: Input[], quota?: string) {
   const { timer, lapses } = park.wake;
   const result = fresh.find((input) => !input.timer);
   const trigger = result ?? fresh.find((input) => input.timer === timer);
-  if (!trigger || (quota && !result && Date.now() < park.wake.at)) return;
+  if (!trigger || (quota && !result && (park.wake.at === undefined || Date.now() < park.wake.at))) return;
   const latest = fresh[0];
   const reason = result
     ? arrived(park)
@@ -213,13 +222,20 @@ export function timers(
   const arm = async (session: Session, wake: Wake): Promise<Wake> =>
     timed(wake) ? { ...wake, timer: await alarm(session, timeName, wake.at) } : wake;
 
-  const stop = async (session: Session) => {
-    if (allowed(session)) return false;
+  const dismiss = async (session: Session) => {
+    const id = waiting(session)?.input.offer?.id;
+    if (id) await ctx.rpc(questions).quota({ sessionID: session.id, id }).catch(fail);
+  };
+
+  const stop = async (session: Session, alarmID?: string) => {
     const current = parked(session.metadata);
+    if (allowed(session) && (!waiting(session) || resumable(store, session)))
+      return alarmID !== undefined && (current?.wake.kind !== "wait" || current.wake.timer !== alarmID);
     if (current?.wake.kind === "wait") {
       const { park, waitInput: anchor, lapsed, ...metadata } = session.metadata ?? {};
       await remove(session.id, current);
       await ctx.session.update({ sessionID: session.id, metadata });
+      await dismiss(session);
     } else if (!eligible(session)) {
       await remove(session.id, current);
       if (current && timed(current.wake) && current.wake.timer) {
@@ -254,7 +270,7 @@ export function timers(
               !isDeepStrictEqual(fresh.revert, session.revert))) ||
           !isDeepStrictEqual(session.metadata, fresh.metadata)
         )
-          throw new Error("session_park: session changed while scheduling; check its current state before parking");
+          throw new Changed("session_park: session changed while scheduling; check its current state before parking");
       }
       check?.();
       await ctx.session.update({ sessionID, metadata, title });
@@ -264,10 +280,12 @@ export function timers(
       throw error;
     }
     await remove(sessionID, previous, timerOf(next)).catch(fail);
+    if (previous?.wake.kind === "wait") await dismiss(session);
   };
 
   const review = async (session: Session, { wake, resume, by }: Draft, admission: Admission) => {
     if (typeof admission === "string") return { resume };
+    if (!dated(wake)) throw new Error(jobProof);
     if (!resume)
       throw new Error(
         "session_park: quiet waits and handoffs require resume:true for an unchanged, approved next step. A freeze needs Park review.",
@@ -383,7 +401,10 @@ export function timers(
     }
     if (!restart && (!latest || (latest.timer && !(waitInput(anchor) && anchor.id === latest.id))))
       throw new Error("session_park: cannot start a wait without current input or from a stale alarm");
-    const park = { ...terms, wake: { ...wake, timer: await alarm(session, waitName, wake.at), lapses } };
+    const park: Park = {
+      ...terms,
+      wake: { ...wake, lapses, ...(wake.at !== undefined && { timer: await alarm(session, waitName, wake.at) }) },
+    };
     await write(session, { ...rest, park, waitInput: restart ?? { id: latest.id } });
     return { park, receipt: line(park) };
   };

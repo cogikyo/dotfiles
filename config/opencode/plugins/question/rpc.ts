@@ -241,6 +241,10 @@ export const api = Rpc.define({
       input: portable(Schema.Struct({ root: Schema.String, why: Text(caps.why) })),
       output: portable(Schema.Struct({})),
     },
+    quota: {
+      input: portable(Schema.Struct({ sessionID: Schema.String, id: QuestionID })),
+      output: portable(Schema.Struct({ choice: Schema.optionalKey(Schema.String) })),
+    },
     reopen: {
       input: portable(Reopen),
       output: portable(One),

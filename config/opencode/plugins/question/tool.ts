@@ -377,6 +377,7 @@ export function rpcHandlers(core: Service): {
   readonly close: Handler<"close">;
   readonly run: Handler<"run">;
   readonly abandon: Handler<"abandon">;
+  readonly quota: Handler<"quota">;
   readonly reopen: Handler<"reopen">;
 } {
   return {
@@ -435,6 +436,7 @@ export function rpcHandlers(core: Service): {
       }),
     run: ({ id }) => Effect.promise(() => core.run(id)),
     abandon: ({ root, why }) => Effect.promise(() => core.abandon(root, why)).pipe(Effect.as({})),
+    quota: ({ sessionID, id }) => Effect.promise(() => core.quota(sessionID, id)),
     reopen: (input, context) =>
       Effect.gen(function* () {
         if (yield* unsent(input))

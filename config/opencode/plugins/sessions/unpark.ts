@@ -6,13 +6,14 @@ import { opened } from "../mail/store.ts";
 import { hiddenRoot } from "./choices.ts";
 import { frozen, halts } from "./hold.ts";
 import { inventory } from "./inventory.ts";
+import { waiting } from "./quota.ts";
 import { parked, type Park } from "./park.ts";
 import { release } from "./proof.ts";
 import { missing } from "./request.ts";
 import { active, eligible, kind, leads, roles } from "./roles.ts";
 import type { api, Unpark } from "./rpc.ts";
 import { retag, title } from "./tags.ts";
-import type { timers } from "./wait.ts";
+import { calls, resumable, type timers } from "./wait.ts";
 import { serial } from "./writes.ts";
 
 type Session = Awaited<ReturnType<Plugin.Context["session"]["get"]>>;
@@ -26,6 +27,7 @@ export const Wake = Schema.Struct({
   held: Schema.Boolean,
   text: Schema.String,
   yields: Schema.optional(Schema.Boolean),
+  quota: Schema.optional(Schema.Boolean),
   at: Schema.optional(Schema.Finite),
 });
 export type Wake = typeof Wake.Type;
@@ -92,7 +94,7 @@ export function releases(
     if (!wake) return;
     const { id, from, parkedAt, held, text, yields } = wake;
     const owed = eligible(session) && session.metadata?.park === undefined && !delivered(sessionID, parkedAt);
-    if (owed && !(yields && stopped(session))) {
+    if (owed && !(yields && stopped(session)) && (!wake.quota || (!session.revert && resumable(store, session)))) {
       if (from && (hiddenRoot(store, from) || hiddenRoot(store, sessionID)))
         throw new Error("session_park: the park ended, but its wake is unsent, because one of the sessions is hidden");
       await ctx.session.synthetic({
@@ -122,9 +124,20 @@ export function releases(
     if (!eligible(session) || park?.at !== parkedAt) return "is closed or no longer in that park";
     if (session.revert) return "has a staged undo";
     const held = frozen(store, session);
-    const text = notice(park, ending);
+    const message = waiting(session)?.input.quota;
+    const text = notice(park, ending) + (message ? calls(store, sessionID, message) : "");
     const id = SessionMessage.ID.create();
-    const wake = { id, by: sessionID, from, parkedAt, held, text, yields: !own, at: Date.now() };
+    const wake = {
+      id,
+      by: sessionID,
+      from,
+      parkedAt,
+      held,
+      text,
+      yields: !own,
+      at: Date.now(),
+      ...(message && { quota: true }),
+    };
     const evidence = role ? `${by} made this session ${role}` : `${by} unparked it`;
     await parking.clear(session, { evidence: from ? undefined : evidence, wake });
     await finish(await ctx.session.get({ sessionID }));
@@ -132,6 +145,7 @@ export function releases(
   };
 
   const clear = async (caller: Session, session: Session, { expectedAt, evidence, requested }: Clear) => {
+    if (waiting(session)) throw new Error("session_park: only Cullyn can end a usage wait early");
     const { id, metadata } = session;
     const peer = id !== caller.id;
     const lead = peer && leads(caller);
@@ -216,5 +230,11 @@ export function releases(
     );
   };
 
-  return { request, clear, assigned, adopt };
+  return {
+    request,
+    clear,
+    assigned,
+    adopt,
+    switched: (session: Session, at: number) => end(session, at, { by: "The model change" }),
+  };
 }

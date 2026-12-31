@@ -4,10 +4,11 @@ import { Name } from "../commons/policy.ts";
 const Manual = Schema.Struct({ kind: Schema.Literal("manual") });
 const Wait = Schema.Struct({
   kind: Schema.Literal("wait"),
-  at: Schema.Finite,
-  timer: Schema.String,
+  at: Schema.optionalKey(Schema.Finite),
+  timer: Schema.optionalKey(Schema.String),
+  offerAt: Schema.optionalKey(Schema.Finite),
   lapses: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-});
+}).check(Schema.makeFilter(({ at, timer }) => (at === undefined) === (timer === undefined)));
 const alarm = { at: Schema.Finite, timer: Schema.optional(Schema.String) };
 const Time = Schema.Struct({ kind: Schema.Literal("time"), ...alarm });
 const Soak = Schema.Struct({ kind: Schema.Literal("soak"), ...alarm });
@@ -189,7 +190,8 @@ function clock(at: number, now = Date.now()) {
   return date.toDateString() === new Date(now).toDateString() ? date.toTimeString().slice(0, 5) : when(at, now);
 }
 
-const rechecks = (at: number, now?: number) => `rechecks ${clock(at, now)} or on any result`;
+const rechecks = (at?: number, now?: number) =>
+  at === undefined ? "usage reset time unknown" : `rechecks ${clock(at, now)} or on any result`;
 
 export function waitLabel(why: string, at: number, width: number) {
   const suffix = ` · ${clock(at)}`;

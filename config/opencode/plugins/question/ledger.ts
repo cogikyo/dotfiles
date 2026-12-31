@@ -44,11 +44,10 @@ export type Unpark = typeof Unpark.Type;
 
 export const Question = Schema.Struct({
   ...card,
-  call: Schema.Struct({
-    messageID: Schema.String,
-    callID: Schema.String,
-    flow: Schema.optionalKey(FlowSnapshot),
-  }),
+  call: Schema.Union([
+    Schema.Struct({ messageID: Schema.String, callID: Schema.String, flow: Schema.optionalKey(FlowSnapshot) }),
+    Schema.Struct({ messageID: Schema.String, quota: Schema.Literal(true) }),
+  ]),
   digest: Schema.optionalKey(Schema.String),
   unpark: Schema.optionalKey(Unpark),
   read: Schema.optionalKey(Schema.String),
@@ -82,7 +81,7 @@ export function create(
 ) {
   const held = ask.check !== undefined;
   const approval = held || (ask.approval ?? false);
-  const { flow, ...meta } = call;
+  const { flow, ...meta } = { flow: undefined, ...call };
   return {
     id: run?.id ?? mint(),
     asker: asker.id,
@@ -185,6 +184,7 @@ export function answer(question: Question, actor: Actor, reply: Given, ref?: str
 }
 
 export function close(question: Question, actor: Actor, why?: string, ref?: string): Decision {
+  if ("quota" in question.call && !user(actor)) return refuse("approval_only");
   if (!user(actor) && actor.by !== question.asker && !actor.ancestor) return refuse("not_allowed");
   if (question.state !== "open") return settledAlready(question);
   if (outdated(question, actor)) return refuse("stale");
@@ -194,6 +194,7 @@ export function close(question: Question, actor: Actor, why?: string, ref?: stri
 
 export function reopen(question: Question): Decision {
   if (question.state === "open") return { next: question, changed: false };
+  if ("quota" in question.call) return refuse("not_reopenable");
   if (question.state === "answered" || question.terminal) return refuse("not_reopenable");
   const { settled: _, ...rest } = question;
   return { next: { ...rest, state: "open", reopened: Date.now() }, changed: true };
