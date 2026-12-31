@@ -1,0 +1,10 @@
+[Unit]
+Description=Check one slice of Costello's Go build cache every ten minutes
+ConditionHost=costello
+
+[Timer]
+OnCalendar=*:03/10
+Unit=go-trim.service
+
+[Install]
+WantedBy=timers.target

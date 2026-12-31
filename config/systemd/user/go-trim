@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ $# == 0 && $(uname -n) == costello ]]; then
+  exec ionice -c3 python3 -I -u "$0.py"
+fi
+
 cache=${1:-$HOME/.cache/go-build}
 stats=/sys/fs/btrfs/$(findmnt -no UUID -T "$cache")/commit_stats
 unused=(! -newermt "@$(($(date +%s) - 5 * 86400 - 3600))")
