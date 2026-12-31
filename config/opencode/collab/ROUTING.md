@@ -25,7 +25,7 @@ Each model's first line sets its default effort; Effort and Agents say when to l
 
 1. **Opus**, `claude/claude-opus-5-6`
    - **Default:** `high--xhigh`
-   - Our best orchestrator, so keep Owners and PMs here.
+   - Keep Owners and PMs here.
    - Best for open, autonomous builds (`build/owner`).
    - Strong at audits and cutting down long drafts.
    - It can overbuild or get stuck in loops on hard problems.
@@ -39,8 +39,7 @@ Each model's first line sets its default effort; Effort and Agents say when to l
    - Especially good at sign-in scenes and at problems other models struggle to solve.
    - It's excellent at identifying the proper solution, or what's wrong.
    - Its bounded builds hold up about as well as Opus's and finish sooner.
-   - It orchestrates badly, so keep Owners and PMs on Opus.
-     - Maintainers already on Astra can stay there.
+   - Maintainers already on Astra can stay there.
    - It digests video best, so give `verify/general` the path to any recording the user shares.
      - For feedback, ask for a timed transcript, what was on screen and his points ready to send, as **Feedback he records** in `COLLAB.md` describes.
 
@@ -157,7 +156,7 @@ Focused roles make the most efficient use of context.
 Pick the agent for the job, then the model from its family's defaults.
 Effort comes from the model's default, unless the family or a note under the agent sets its own.
 
-Opus runs most sessions, so let Astra and Neon build often.
+Let Astra and Neon build often.
 Mixing builders spreads usage, adds variety, and leaves an independent model to review.
 Keep Opus for the most important builds, especially when the approach is still open.
 
@@ -346,7 +345,6 @@ Native reads stay off hidden secrets.
 ## Lanes
 
 A lane is a temporary session inside yours: a named child that keeps its context between rounds.
-It also puts Astra or Neon on repeated work, since Opus runs most sessions.
 A one-shot is an unnamed child that reports once.
 
 **Lane, one-shot, or session:**
