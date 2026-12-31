@@ -52,9 +52,8 @@ Keep one coherent cross-file behavior together even when it touches many files.
 
 1. Stage a whole file only when every changed hunk belongs to the story.
 2. For mixed files, apply a reviewed patch with `git apply --cached`; attended Collab may also use `git add -p` when explicitly authorized.
-3. Review all coverage this session added to the staged diff, including expansions in existing files.
-   - Verify the evidence for each addition under `COLLAB.md` Checks and keep only the minimum.
-   - Exclude unsupported additions from the commit without deleting unrelated work.
+3. If this session added or expanded tests, load `tests` to review them in the staged diff.
+   - Exclude additions that fail the standard without deleting unrelated work.
 4. Confirm from `git diff --cached --stat`, plus the staged hunks of any split file, that the index contains exactly one complete story.
 5. Commit the reviewed index without pathspecs so partial staging remains authoritative.
 

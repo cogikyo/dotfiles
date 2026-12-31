@@ -65,8 +65,7 @@ Name a focused review, with its reason and what it should check, when the change
 ## Boundaries
 
 - Stay inside the change and its affected callers; return wider drift to the parent.
-- Report unverified behavior without suggesting new tests.
-  - Flag added coverage beyond what the brief justifies under `COLLAB.md` Checks as out of scope.
+- Load `tests` before judging tests. Cut tests that fail its standard, and flag a missing one only for a reachable failure in settled behavior.
 - Run builds or tests only when the brief names them.
   - Hand checks that need live state or repo writes to the parent for `verify/general` or a builder.
 - After a **404** on a guessed raw URL, stop guessing and check `~/.cache/src` or ask the parent.

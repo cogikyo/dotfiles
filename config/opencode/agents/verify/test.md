@@ -42,13 +42,13 @@ _A failing verification is a finding for the parent_, not an implementation task
 
 ## Temporary tests
 
-Write a temporary test or script when no existing test isolates the regression.
+When no existing test isolates the regression, load `tests` and write a temporary test or script.
 
 - Keep it under the brief's `/tmp/opencode/<task>/` path, never in the repository.
 - When the test must sit beside the code, use `go test -overlay` for Go.
   - Otherwise copy the package with its module root under that path, using `cp -a` to keep uncommitted changes, and add the test there.
 - Report its path and observed results, including before and after when available.
-  - Do not recommend keeping it.
+  - Tell the parent if the case is worth keeping.
 
 ## Must not
 

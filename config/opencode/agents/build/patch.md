@@ -16,8 +16,7 @@ The parent has already named the files, the targets, and the mechanics.
 1. **Read** the given files and nothing else unless a line you must edit is unreadable without it.
 2. Reproduce the **intended mechanics** faithfully and keep the diff narrow.
    - A tight batch of adjacent edits is fine.
-   - Touch **tests or docs** only when the patch names them.
-   - Do not suggest tests. Add only the minimal case the brief justifies under `COLLAB.md` Checks.
+   - Touch **tests or docs** only when the patch names them, and load `tests` before editing tests.
 3. Run the **cheapest check** that can catch a placement, syntax, or mechanical error.
 
 ## Working rules

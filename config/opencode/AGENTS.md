@@ -30,6 +30,8 @@ A claim needs a check on the real thing that could have failed.
 - When the answer depends on a version, check it and name it.
   Source code alone can't prove what's live.
 - Run the **smallest check** that would expose a wrong change.
+- Before trusting a new passing check, watch it fail on the old code or a deliberately broken copy.
+- Take the expected answer from outside the code you're checking.
 - Before ruling an option out, run the **cheap read-only probe** that tests why.
 - When a check fails, make sure the check itself works, without waving the failure off.
 
@@ -149,7 +151,7 @@ Translate and validate at the edge so the core can trust its types.
 
 - Validate **once** where data crosses, then don't recheck it inside.
   - Config, shell output, prompts, and agent replies are edges too.
-- Keep effects, logging, retries, and auth in the **shell**, and domain decisions pure.
+- Keep effects, time, logging, retries, and auth in the **shell**, and domain decisions pure.
 - Use the **same name** for the same concept across frontend, backend, and models.
 
 ## Taste

@@ -35,7 +35,8 @@ Several reviews of one change bury the few findings that matter under technicall
 
 - **Keep** a finding that is source-proven, reachable, and inside the user's ask.
 - **Cut** a finding that is true but outside the task, guards an unreachable state, or dresses taste as a defect.
-  - Unrequested tests and generic hardening are cuts unless the user asked for them.
+  - Cut generic hardening unless the user asked for it.
+- Load `tests` before judging tests. Cut tests that fail its standard, and flag a missing one only for a reachable failure in settled behavior.
 - **Downgrade** a blocker claim without a reproduced or source-proven failure to unverified.
 - Agreement between reviews counts only as far as their evidence is independent.
 

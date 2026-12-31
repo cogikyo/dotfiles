@@ -312,8 +312,6 @@ Delegate execution, scouting, review, and pulls, and keep design, Git, integrati
   - Checks, acceptance, report shape, decisions back, extra Soul principles, and user overrides.
 - Warn builders about likely mistakes up front, including those you'd flag for review.
   Label guesses as guesses.
-- Separate **checks to run** from **coverage to keep**, including in handoffs and repairs.
-  - For retained coverage, name the exact case and cite its basis under Checks.
 - For **substantive visual work or review**, include the project's own guides and the baseline.
 - For UI meant only for Cullyn, brief **the icon alone and the number alone**, and never ask for labels.
   - Allow a word only where losing it would cause a real mistake, and name that mistake.
@@ -357,17 +355,9 @@ Delegate execution, scouting, review, and pulls, and keep design, Git, integrati
   - Check the real surface; do not treat disk or server state as proof of running client behavior.
   - Use an existing build or typecheck when sufficient.
   - For behavior, prefer an existing end-to-end check over a unit test that mirrors the implementation.
-  - Keep new verification under `/tmp/opencode/<task>/` by default, with **one targeted reproduction per fix**.
+  - Use **one targeted reproduction per fix**.
   - Skip race detectors, stress tests, and case matrices unless you name the risk they cover.
-- **Do not suggest new tests** or bundle them into approvals or workflows.
-  - Describe verification as checks to run.
-  - Approving agent wording or asking to run checks does not count as asking to keep tests.
-- **Keep only minimal new coverage** with one of these grounds:
-  - A regression seen in actual use. Findings from this task's checks or review alone do not qualify.
-    Record the real-use evidence and the same case failing before the fix and passing after.
-  - An existing repo rule or CI gate requires that specific case. Name it.
-    Agent-written workflow gates and requirements to run a suite do not qualify.
-  - Cullyn explicitly asks in his own words to keep it. Quote his request.
+- Load `tests` to decide which tests belong with the change.
 - **Run checks without asking**, even long ones, unless they change a shared service.
 - Give each builder the smallest falsifying check. Owning lanes run their own lint and fixes.
   - Relay findings to the lane instead of patching here. Keep direct-edit lint in scope.

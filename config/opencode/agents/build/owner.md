@@ -56,9 +56,7 @@ Collab sees the text of a turn you end to wait, so say in one line what you're w
 
 ## Working rules
 
-- Keep new checks in scratch by default. Do not suggest permanent tests.
-  - Keep only the minimal case the brief justifies with evidence under `COLLAB.md` Checks.
-  - For a user request, require Cullyn's own words asking to keep the case.
+- Load `tests` before writing or keeping a test.
 - Add no comments, since `build/scribe` owns them; fix or delete any comment your change makes wrong in the same edit.
 - Load `prose` and the subskills it names before editing docs.
 - Leave unrelated failures alone.
