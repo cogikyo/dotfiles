@@ -10,7 +10,7 @@ import path from "node:path";
 import { api as artifact } from "../artifact/rpc.ts";
 import { api as lanes } from "../lanes/rpc.ts";
 import { MAX_WORDS, tokens } from "../retitle/case.ts";
-import { starting } from "../sessions/align.ts";
+import { placement, starting } from "../sessions/align.ts";
 import { inventory } from "../sessions/inventory.ts";
 import { split, type State, tag } from "../sessions/tags.ts";
 import { api as workflow } from "../workflow/rpc.ts";
@@ -145,6 +145,7 @@ function retro({ ctx, file, offer, current }: Run) {
     const latest = yield* source;
     if (latest.blocked) return `${label} created but not started: ${latest.blocked}`;
     attempt = { stage: "startup", retroID: created.id };
+    yield* Effect.tryPromise(() => placement(ctx.location, created));
     yield* ctx.session.synthetic({
       sessionID: created.id,
       resume: true,

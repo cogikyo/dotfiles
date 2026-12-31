@@ -481,15 +481,18 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
 
 ### Session models
 
-An explicit top-level session pick overrides the saved Dashboard default until the next Apply.
-The Dashboard default overrides role defaults, which in turn override the model preferences above.
+An explicit top-level pick, including `model` at launch, wins until the next Dashboard Apply.
+For a new session, the plugin checks the newest matching map rule, then the role's saved baseline, then PM Opus or `prefer`.
+Next come the Dashboard default, role defaults and the model preferences above, in that order.
 After a cap moves the session, the plugin restores the default once that provider has usage again, unless the user picked the model.
 Child lanes keep their resume rules under Lanes.
 
-For a new PM, set `model` in `session_create` to `<account>/claude-opus-5-6#xhigh` so the first turn runs on Opus.
-Use an account from `tools.opencode.models`, not the `claude/` lane alias.
-For a new Contributor with routine work, set the same model at `#high`.
-When an existing session becomes a PM, use `session_model` to set Opus.
+For a new PM, pass its `role` to `session_create` and leave out `model`. The plugin starts it on Opus `xhigh`.
+For a new Contributor with routine work, pass `prefer: "<account>/claude-opus-5-6#high"`, using an account from `tools.opencode.models`.
+Both give way to the user's choice for new sessions.
+Set `model` only for a pick he made or one this job needs, because it beats that choice.
+When a session becomes a PM, the plugin moves it to Opus unless an explicit pick or a matching map rule applies.
+Without a Dashboard default, a configured PM role default can replace Opus.
 
 - **Effort:** leave it alone when the user picked it.
   - Lower unpinned effort only for a sustained mail-only stretch.

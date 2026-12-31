@@ -10,9 +10,11 @@ import {
   busy,
   current,
   type Default,
+  globalWrite,
   hiddenRoot,
   identify,
   managed,
+  move,
   observe,
   OpenAIPin,
   remember,
@@ -121,11 +123,9 @@ export async function orchestratorDefault(alignment: Alignment, roots: readonly 
     active: true as const,
     ...globalChoice(choice),
     ...(account && { account }),
-    next: Object.fromEntries(sessions.map(({ id, launch }) => [id, next(resolved(choice, id, launch))])),
+    next: Object.fromEntries(sessions.map(({ id }) => [id, next(resolved(choice, id))])),
   };
 }
-
-const write = Symbol.for("opencode.sessions.default");
 
 export async function setOrchestratorDefault(
   ctx: Plugin.Context,
@@ -139,7 +139,7 @@ export async function setOrchestratorDefault(
   const ref = { providerID, id: modelID, ...(variant ? { variant } : {}) };
   const selected = checkDefault((await ctx.model.list({ types: ["chat"] })).data, ref);
   if ("reason" in selected) return context.error(selected.reason, `sessions: ${selected.text}`, {});
-  return serial(write, async () => {
+  return serial(globalWrite, async () => {
     const before = saved();
     if (before === null || expectedRevision !== (before?.revision ?? "") || generation === expectedRevision)
       return context.error("stale", "sessions: the root default changed", {});
@@ -177,20 +177,21 @@ export async function select(
     const { ref, intent = ref } = selected;
     const refusal = lacks(list, ref);
     if (refusal) return refusal;
-    const choice = managed(ctx, session) ? current() : undefined;
-    const chosen = choice && (await observe(ctx, choice, session));
-    if ("store" in source) {
-      const revision = chosen?.revision ?? "";
-      const { expectedRevision = source.supported() ? "" : revision } = source;
-      if (expectedRevision !== revision) return refuse("stale", `${sessionID} has a different model choice now`);
-    }
-    if (choice) {
-      remember(ctx, choice, sessionID, intent);
-      if (busy(session) || session.revert) return { session, ref };
-    }
-    await ctx.session.switchModel({ sessionID: session.id, model: ref });
-    if (choice && intent.providerID === pool && !accounts.has(ref.providerID)) await observe(ctx, choice, session, ref);
-    return { session, ref };
+    return serial(globalWrite, async () => {
+      const fresh = await ctx.session.get({ sessionID });
+      const choice = managed(ctx, fresh) ? current() : undefined;
+      const chosen = choice && (await observe(ctx, choice, fresh));
+      if ("store" in source) {
+        const revision = chosen?.revision ?? "";
+        const { expectedRevision = source.supported() ? "" : revision } = source;
+        if (expectedRevision !== revision) return refuse("stale", `${sessionID} has a different model choice now`);
+      }
+      if (choice) {
+        remember(choice, sessionID, intent);
+        if (!busy(fresh) && !fresh.revert) await move(ctx, choice, fresh, ref);
+      } else await ctx.session.switchModel({ sessionID, model: ref });
+      return { session, ref };
+    });
   });
 }
 

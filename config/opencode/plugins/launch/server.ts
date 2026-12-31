@@ -23,8 +23,10 @@ const Input = Schema.Struct({
     description: "Primary agent ID. Omit to use the configured default primary agent.",
   }),
   model: Schema.optional(Schema.Trim.check(Schema.isNonEmpty())).annotate({
-    description:
-      "`provider/model#variant`; omit `#variant` for the default. Omit for the saved default model, or this session's model if none is saved.",
+    description: "Pin `provider/model#variant` over the user's model rules. Omit `#variant` for the default effort.",
+  }),
+  prefer: Schema.optional(Schema.Trim.check(Schema.isNonEmpty())).annotate({
+    description: "Unpinned `provider/model#variant` to use unless a rule or the PM standard applies.",
   }),
   role: Schema.optional(Birth).annotate({
     description:
@@ -44,7 +46,7 @@ const Output = Schema.Struct({
 });
 
 const description = [
-  "Create a new top-level session in a directory, on the given model, else the saved default, else this session's model, and optionally send its first message to start a turn.",
+  "Create a top-level session and optionally send its first message. Omit model for the user's role rule, then PM Opus xhigh or prefer, then the Dashboard default or this session's model.",
   "Load the spinoff skill first. Only Owners and PMs can open one without the user's yes, and they tell the user about each one.",
   "Unless requested is true, the new session only reads and plans, and can't open others, until the user runs its plan.",
   "The new session is independent of this one: it is not a lane and it runs unattended until the user opens it.",
@@ -120,8 +122,11 @@ export default Plugin.define({
             if (agent.mode === "subagent" || agent.hidden)
               throw new Error(`session_create: ${input.agent} is not a selectable primary agent`);
           }
-          const model = input.model ? await available(ctx, "session_create", input.model) : caller.model;
+          if (input.model && input.prefer) throw new Error("session_create: pass model or prefer, not both");
           const born = input.role && birth(input.role, input.title, caller, context);
+          const pm = born?.sessionRole.role === "coordinator";
+          const pick = input.model ?? input.prefer;
+          const model = pick ? await available(ctx, "session_create", pick) : caller.model;
           const title = born?.title ?? input.title;
           if (generation !== dispatch(file, caller.id))
             throw new Error("Project hold changed. Recheck before opening a session.");
@@ -134,6 +139,8 @@ export default Plugin.define({
             metadata: {
               origin: context.sessionID,
               ...(input.model ? { pinned: true } : {}),
+              ...(input.prefer && { prefer: input.prefer }),
+              ...(pm && { pmSince: Date.now() }),
               ...(input.requested ? {} : { unasked: true }),
               ...(born && { sessionRole: born.sessionRole }),
             },

@@ -85,6 +85,80 @@ export const ProviderID = Schema.String.check(Schema.isPattern(/^[a-z0-9._-]{1,6
 const Count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
 const USD = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
+const revision = Next.fields.revision;
+export const CommandID = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9._:-]{1,128}$/u));
+export const SwitchRole = Schema.Literals(["owner", "coordinator", "task", "ongoing", "unassigned"]);
+export type SwitchRole = typeof SwitchRole.Type;
+export const Scope = Schema.Literals(["owner", "coordinator", "task", "ongoing", "all"]);
+export const Member = Schema.Struct({
+  sessionID: RootID,
+  expectedRevision: revision,
+  role: SwitchRole,
+  allowPM: Schema.optional(Schema.Boolean),
+});
+const pair = { ...model, variant: Schema.String };
+const forNew = Schema.Array(SwitchRole).check(Schema.makeFilter((roles) => new Set(roles).size === roles.length));
+export const Batch = Schema.Struct({
+  commandID: CommandID,
+  defaultRevision: revision,
+  switchRevision: revision,
+  ...pair,
+  scope: Scope,
+  sessions: Schema.Array(Member).check(
+    Schema.isMaxLength(256),
+    Schema.makeFilter((rows) => new Set(rows.map((row) => row.sessionID)).size === rows.length),
+  ),
+  forNew: Schema.optional(forNew),
+  returnAfter: Schema.optional(Schema.Literals(["1h", "6h", "1d"])),
+}).check(
+  Schema.makeFilter(
+    ({ sessions, scope, forNew }) =>
+      scope === "all" || (sessions.every(({ role }) => role === scope) && !forNew?.some((role) => role !== scope)),
+  ),
+);
+export type Batch = typeof Batch.Type;
+export const Undo = Schema.Struct({ commandID: CommandID, switchID: CommandID });
+export type Undo = typeof Undo.Type;
+export const Phase = Schema.Literals(["applying", "active", "undoing", "undone"]);
+const record = Schema.Struct({
+  ...pair,
+  id: CommandID,
+  scope: Scope,
+  forNew,
+  phase: Phase,
+  at: Count,
+  returnAt: Schema.optional(Count),
+  pending: Count,
+  moved: Count,
+  waiting: Count,
+  superseded: Count,
+  skipped: Schema.Struct({ changed: Count, gone: Count, pm: Count, unavailable: Count }),
+});
+const placement = Schema.Struct({
+  revision,
+  switch: Schema.optional(CommandID),
+  held: Schema.optional(Schema.Literals(["busy", "undo"])),
+});
+const Switches = Schema.Struct({
+  defaultRevision: revision,
+  revision,
+  waitFor: Schema.Array(Schema.Struct(pair)),
+  records: Schema.Array(record),
+  next: Schema.Record(Schema.String, placement),
+});
+export type Switches = typeof Switches.Type;
+const done = Schema.toStandardSchemaV1(Schema.Struct({ done: Schema.Literal(true) }));
+const switchErrors = {
+  default_changed: rejected,
+  switches_changed: rejected,
+  model_unavailable: rejected,
+  variant_unavailable: rejected,
+  provider_refused: rejected,
+  nothing_to_switch: rejected,
+  history_full: rejected,
+  not_undoable: rejected,
+};
+
 export const Stop = Schema.Struct({ root: Schema.String, since: Schema.Finite, returned: Count });
 export type Stop = typeof Stop.Type;
 
@@ -315,6 +389,22 @@ export const api = Rpc.define({
     models: {
       input: Schema.toStandardSchemaV1(Schema.Struct({})),
       output: Schema.toStandardSchemaV1(Schema.Array(Pick)),
+    },
+    modelSwitches: {
+      input: Schema.toStandardSchemaV1(
+        Schema.Struct({ roots: Schema.optional(Schema.Array(RootID)), switchID: Schema.optional(CommandID) }),
+      ),
+      output: Schema.toStandardSchemaV1(Schema.NullOr(Switches)),
+    },
+    switchModels: {
+      input: Schema.toStandardSchemaV1(Batch),
+      output: done,
+      errors: switchErrors,
+    },
+    undoModels: {
+      input: Schema.toStandardSchemaV1(Undo),
+      output: done,
+      errors: switchErrors,
     },
     catalog: {
       input: Schema.toStandardSchemaV1(Schema.Struct({})),

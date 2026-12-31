@@ -1,4 +1,5 @@
 import type { Plugin } from "@opencode/plugin";
+import { Model } from "@opencode/schema/model";
 import { candidate, format, type Ref } from "../lanes/pick.ts";
 import { assign, managed } from "./choices.ts";
 import { blocked, cooling } from "./quota.ts";
@@ -42,12 +43,20 @@ export async function applyDefault(ctx: Plugin.Context, session: Session) {
   if (!role || blocked(ctx, session)) return;
   const fallback = session.metadata?.roleModel;
   const current = selected(session);
+  const prefer =
+    !session.fork && typeof session.metadata?.prefer === "string"
+      ? Model.Ref.parse(session.metadata.prefer)
+      : undefined;
   const target = defaultModel(role);
-  if (onDefault(target, session.model) || (fallback !== undefined && fallback !== current))
+  const preferred = role !== "coordinator" && prefer;
+  if (
+    (preferred ? current === key(preferred) : onDefault(target, session.model)) ||
+    (fallback !== undefined && fallback !== current)
+  )
     return record(ctx, session, true);
 
   const { data } = await ctx.model.list({ types: ["chat"] });
-  const { open, roomAt } = await candidate(data, target, "root");
+  const { open, roomAt } = await candidate(data, preferred ? { ...preferred, modelID: preferred.id } : target, "root");
   if (fallback !== undefined && (!open || cooling(open, 0, roomAt))) return;
 
   const sessionID = session.id;

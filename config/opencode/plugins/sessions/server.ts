@@ -17,7 +17,7 @@ import { carded, events, proposals } from "./ask.ts";
 import { Basis } from "./basis.ts";
 import { type Shaped, survey } from "./backlog.ts";
 import { saveCalls, type Refresh } from "./calls.ts";
-import { hiddenRoot } from "./choices.ts";
+import { current as savedDefault, hiddenRoot } from "./choices.ts";
 import { measure } from "./context.ts";
 import { readDashboard } from "./dashboard.ts";
 import { admitted, requestedClear } from "./decision.ts";
@@ -60,6 +60,7 @@ import { readProviderStats } from "./stats.ts";
 import { projects } from "./snooze/server.ts";
 import { idleGroups } from "./snooze/roster.ts";
 import { opening, stops } from "./stops.ts";
+import { switching } from "./switches.ts";
 import { flags, reopen, retag, revise, same, states, tag, title } from "./tags.ts";
 import { releases } from "./unpark.ts";
 import { timers } from "./wait.ts";
@@ -425,6 +426,7 @@ export default Plugin.define({
     const parking = timers(ctx, store, fail, project.handBack);
     const asks = proposals(ctx, store, parking, fail);
     const aligned = alignment(ctx, store, fail, log);
+    const switches = switching(ctx, store, aligned, fail);
     const unparks = releases(ctx, store, parking, fail);
     const posted = notices(ctx.storage, fail, parkNotice);
     const controller = new AbortController();
@@ -451,7 +453,9 @@ export default Plugin.define({
       try {
         if (!next) {
           delete metadata.roleModel;
+          delete metadata.pmSince;
           const moved = current || under ? await write() : "followed";
+          if (current && moved === "followed") await aligned.role(sessionID);
           return moved === "followed" ? "saved" : moved;
         }
         const name = roleName(change, under);
@@ -464,10 +468,17 @@ export default Plugin.define({
           metadata.sessionOrder = sessionOrder;
         const assigned = { ...session, metadata };
         const changed = newRole(assigned, current);
-        if (changed) delete metadata.roleModel;
+        if (changed) {
+          delete metadata.roleModel;
+          if (next.role === "coordinator" && savedDefault()) metadata.pmSince = Date.now();
+          else delete metadata.pmSince;
+        }
         const moved = await write(proposed);
         if (moved !== "followed") return moved;
-        if (changed) await applyDefault(ctx, assigned).catch(fail);
+        if (changed) {
+          await aligned.role(sessionID);
+          await applyDefault(ctx, assigned).catch(fail);
+        }
         return "saved";
       } catch (error) {
         fail(error);
@@ -494,6 +505,7 @@ export default Plugin.define({
     };
     const rpc = await ctx.rpc.register(api, {
       ...project.handlers,
+      ...switches.handlers,
       setRole: async (change) => (await assign(change)).saved,
       limited: async ({ roots }) => limited(store, roots),
       stops: async ({ roots }) => stops(store, roots),
@@ -963,6 +975,7 @@ export default Plugin.define({
     })().catch(fail);
     asks.start();
     const stopProjects = project.start();
+    const stopSwitches = switches.start();
     const stopChecks = checks(ctx, store, fail).start();
     rearm();
     if (ctx.location) void restarts.adopt().catch(fail);
@@ -972,6 +985,7 @@ export default Plugin.define({
       controller.abort();
       restarts.close();
       stopProjects();
+      stopSwitches();
       stopChecks();
       asks.close();
       aligned.close();
