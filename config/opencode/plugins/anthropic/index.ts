@@ -111,7 +111,10 @@ async function pinnedResponse(response: Response, id: string, model: string | un
 async function detectVersion() {
   if (process.env.ANTHROPIC_CLI_VERSION) return Effect.void;
   try {
-    const { stdout } = await promisify(execFile)("claude", ["--version"], { timeout: 3000 });
+    const { stdout } = await promisify(execFile)("claude", ["--version"], {
+      timeout: 3000,
+      env: { ...process.env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
+    });
     const version = stdout.trim().split(/\s+/)[0];
     if (!/^\d+\.\d+\.\d+/.test(version)) throw new Error(`unexpected output ${JSON.stringify(stdout.trim())}`);
     process.env.ANTHROPIC_CLI_VERSION = version;

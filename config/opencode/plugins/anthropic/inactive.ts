@@ -133,6 +133,7 @@ export async function readOrgIdFromCli(configDir: string): Promise<string | unde
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     CLAUDE_CONFIG_DIR: configDir,
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     BROWSER: "false",
     TERM: "xterm-256color",
     SSH_CONNECTION: "127.0.0.1 50000 127.0.0.1 22",

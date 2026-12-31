@@ -104,7 +104,10 @@ export function createAnthropicUsage(
 let version: Promise<string> | undefined;
 
 function cliVersion() {
-  version ??= run(["claude", "--version"]).then(
+  version ??= run(["claude", "--version"], {
+    ...process.env,
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+  }).then(
     ({ output, code }) => (code === 0 && CLI_VERSION.exec(output)?.[1]) || FALLBACK_VERSION,
     () => FALLBACK_VERSION,
   );

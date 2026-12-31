@@ -295,7 +295,11 @@ export class Credentials {
   private async run() {
     const cwd = path.join(os.tmpdir(), "opencode");
     mkdirSync(cwd, { recursive: true });
-    const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CONFIG_DIR: this.account.configDir };
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      CLAUDE_CONFIG_DIR: this.account.configDir,
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    };
     for (const key of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]) delete env[key];
     this.log(Effect.logInfo("anthropic: CLI recovery started", { file: this.file }));
     return this.exec(
