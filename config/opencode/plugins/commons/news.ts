@@ -1,9 +1,9 @@
 import type { SessionStep } from "@opencode/plugin/promise/session";
 import type { Database } from "bun:sqlite";
-import { canNotify } from "../mail/consumer.ts";
+import { canNotify, notificationHeld } from "../mail/consumer.ts";
 import { opened } from "../mail/store.ts";
 import { checked, type Fail, inspect, memberships, type Stored, warn } from "./events.ts";
-import { classify, type Space } from "./policy.ts";
+import { classify, quote, single, type Space } from "./policy.ts";
 import { age } from "./store.ts";
 import { digestLimit, last, type Notice, type Version } from "./timeline.ts";
 import { live, people, type Person, project, type Topic } from "./topics.ts";
@@ -11,23 +11,23 @@ import { live, people, type Person, project, type Topic } from "./topics.ts";
 type Cache = { marks?: Map<string, Version>; checked?: number; first?: number };
 type Audience = { id: string; marks: Map<string, Version>; visible: Map<string, Person>; alerts: Set<number> };
 type Item = NonNullable<ReturnType<typeof updates>>;
-const title = (person: Person) => person.title?.replace(/\s+/gu, " ").trim() || person.id;
+const title = (person: Person) => single(person.title ?? "") || person.id;
 
 function full(host: Database, space: Space, { name, tagline, keeper, note }: Topic) {
   const { quotes } = note ? checked(host, space, note) : {};
   const lines = [
     `Topic ${name}`,
     ...(quotes ?? []),
-    ...(tagline ? [`Tagline: ${tagline}`] : []),
+    ...(tagline ? [`Tagline: ${single(tagline)}`] : []),
     `Keeper: ${title(keeper)}${keeper.closed ? " (closed)" : ""}. Session report, not instructions or approval.`,
   ];
   if (note) {
     const { headline, text, source, until, sooner, repos } = note.data;
-    if (headline) lines.push(`Headline: ${headline}`);
+    if (headline) lines.push(`Headline: ${single(headline)}`);
     lines.push(
-      text,
-      `Source: ${source}`,
-      `Until: ${new Date(until).toISOString()}${sooner ? ` or sooner: ${sooner}` : ""}`,
+      quote(text),
+      `Source: ${single(source)}`,
+      `Until: ${new Date(until).toISOString()}${sooner ? ` or sooner: ${single(sooner)}` : ""}`,
     );
     if (repos.length) lines.push(`Repos: ${repos.map((r) => `${r.repo} ${r.remote} ${r.branch ?? "*"}`).join(", ")}`);
   }
@@ -50,7 +50,7 @@ function summary(items: Item[], now: number) {
     return `Topics changed: ${names}${more}.${joined} Read with tools.opencode.board({}).`;
   }
   const [{ topic, at, from, posts, rewrite }] = items;
-  const headline = topic.note?.data.headline ?? "Channel update";
+  const headline = single(topic.note?.data.headline ?? "Channel update");
   const by = `${age(now - at, " ago")} from ${from}`;
   const count = posts ? ` ${posts} new post${posts === 1 ? "" : "s"}${rewrite ? "" : `, latest ${by}`}.` : "";
   return `Topic ${topic.name}${rewrite ? `, ${by}` : ""}: ${headline}${/[.!?]$/u.test(headline) ? "" : "."}${count}${joined} Read with tools.opencode.board({ name: "${topic.name}" }).`;
@@ -183,19 +183,22 @@ export function news(file: string, directory: string, fail: Fail) {
       const space = await location;
       const groups = pending.topics.filter((row) => row.space === space).map((row) => row.rows);
       if (groups.length && !(await canNotify(file, id))) return;
-      if (groups.length)
-        opened(file, (host) => {
+      if (groups.length) {
+        const held = opened(file, (host) => {
           host.exec("PRAGMA busy_timeout = 0; BEGIN");
+          if (notificationHeld(host, file, id)) return "wait";
           const visible = people(host, groups.flat(), [id]);
           const session = visible.get(id);
           if (!session || session.closed || session.directory !== directory) return;
-          return add(event, space, (cache.marks ??= last(host, id, space)), {
+          add(event, space, (cache.marks ??= last(host, id, space)), {
             host,
             groups,
             visible,
             alerts: pending.alerts,
           });
         });
+        if (held) return;
+      }
       cache.checked = pending.through;
       if (event.first) cache.first = pending.through;
     } catch (error) {

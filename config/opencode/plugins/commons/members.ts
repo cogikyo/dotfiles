@@ -1,6 +1,6 @@
 import type { Plugin } from "@opencode/plugin";
 import type { ToolContext } from "@opencode/plugin/promise/tool";
-import type { Database } from "bun:sqlite";
+import { type Database, SQLiteError } from "bun:sqlite";
 import type { Receipts } from "../mail/receipts.ts";
 import { opened } from "../mail/store.ts";
 import { tag } from "../sessions/tags.ts";
@@ -129,6 +129,19 @@ function close(db: Database, session: string) {
   }
 }
 
+async function leave(store: Store, session: string, signal: AbortSignal, delay = 0) {
+  try {
+    await store.prepare();
+    change(store.file, (db) => close(db, session));
+  } catch (error) {
+    if (error instanceof SQLiteError && error.code?.startsWith("SQLITE_BUSY")) {
+      setTimeout(() => {
+        if (!signal.aborted) void leave(store, session, signal, Math.min(1000, 25 + 2 * delay));
+      }, delay);
+    } else console.error("commons: leave failed", error instanceof Error ? error.name : "unknown");
+  }
+}
+
 export async function watch(ctx: Plugin.Context, store: Store, signal: AbortSignal) {
   for await (const event of ctx.event.subscribe({ types: ["session.renamed", "session.archived"], signal })) {
     if (signal.aborted) return;
@@ -139,11 +152,6 @@ export async function watch(ctx: Plugin.Context, store: Store, signal: AbortSign
     )
       continue;
     if (event.type !== "session.archived" && !tag(event.data.title)?.state) continue;
-    try {
-      await store.prepare();
-      change(store.file, (db) => close(db, data.sessionID));
-    } catch (error) {
-      console.error("commons: leave failed", error instanceof Error ? error.name : "unknown");
-    }
+    await leave(store, data.sessionID, signal);
   }
 }

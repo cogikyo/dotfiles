@@ -244,12 +244,17 @@ async function topics() {
   const pulses = () =>
     inspect(box.host, (db) =>
       db
-        .query<{ act: string; effect: string | null; at: number }, []>(
-          "SELECT act,effect,at FROM pulse WHERE act IN ('alert','mail') ORDER BY id",
-        )
+        .query<{ act: string; at: number }, []>("SELECT act,at FROM pulse WHERE act IN ('alert','mail') ORDER BY id")
         .all(),
     );
-  return { ...world, peer, author, open, post, subscribe, busy, step, pulses };
+  const effects = () =>
+    inspect(box.host, (db) =>
+      db
+        .query<{ effect: string | null }, []>("SELECT effect FROM alert WHERE delivered IS NOT NULL")
+        .all()
+        .map((row) => row.effect),
+    );
+  return { ...world, peer, author, open, post, subscribe, busy, step, pulses, effects };
 }
 
 for (const [bell, level, loudness] of [
@@ -278,7 +283,8 @@ for (const [bell, level, loudness] of [
       expect(messages[0].metadata?.source).toBe("commons");
       expect(messages[0].text).toContain("My deploy depends on this");
       if (level) expect(messages[0].text).toContain("Earlier cutoff");
-      expect(pulses().map((row) => row.effect)).toEqual([woke ? "woke" : mid.length ? "interrupted" : null]);
+      expect(pulses()).toHaveLength(1);
+      expect(world.effects()).toEqual([woke ? "woke" : mid.length ? "interrupted" : null]);
       expect(await step(true)).toHaveLength(0);
     });
   }
@@ -312,7 +318,7 @@ test("pending input delays a bell until the first clear step, even after a faile
   expect(await world.step(false)).toHaveLength(0);
   world.db.run("DELETE FROM session_inbox");
   expect(await world.step(false)).toHaveLength(1);
-  expect(world.pulses()[0].effect).toBe("interrupted");
+  expect(world.effects()).toEqual(["interrupted"]);
 });
 
 test("alert text cannot forge a checked quote or another alert", async () => {
@@ -358,8 +364,8 @@ test("a Workflow card admits urgent topic mail but leaves bell alerts and member
   await consumer.sweep();
   const row = box.db.query<{ delivered: number }, []>("SELECT delivered FROM receipt").get()!;
   expect(pulses()).toEqual([
-    { act: "mail", effect: null, at: row.delivered },
-    { act: "alert", effect: null, at: expect.any(Number) },
+    { act: "mail", at: row.delivered },
+    { act: "alert", at: expect.any(Number) },
   ]);
 });
 
@@ -386,7 +392,7 @@ test("a burst rings once; topic and receiver limits turn further interrupts into
   await interrupt("four");
   expect(await step(true)).toHaveLength(1);
   expect(pulses()).toHaveLength(7);
-  expect(pulses().filter((row) => row.effect)).toHaveLength(4);
+  expect(world.effects().filter(Boolean)).toHaveLength(4);
 });
 
 for (const arrived of [false, true]) {
@@ -409,7 +415,8 @@ for (const arrived of [false, true]) {
     await next.sweep();
     expect(wakes).toHaveLength(1);
     expect(await step(true, next)).toHaveLength(arrived ? 0 : 1);
-    expect(pulses().map((row) => row.effect)).toEqual([arrived ? "woke" : null]);
+    expect(pulses()).toHaveLength(1);
+    expect(world.effects()).toEqual([arrived ? "woke" : null]);
   });
 }
 
@@ -448,5 +455,6 @@ test("turning the bell off quiets a queued post; removing or leaving and rejoini
   await consumer.sweep();
   expect(wakes).toHaveLength(0);
   expect(await step(true)).toHaveLength(1);
-  expect(pulses().map(({ effect }) => effect)).toEqual([null]);
+  expect(pulses()).toHaveLength(1);
+  expect(world.effects()).toEqual([null]);
 });

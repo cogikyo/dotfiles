@@ -148,7 +148,7 @@ export function register(box: Receipts, location: Location, desk: Desk) {
   };
 }
 
-function owner(box: Receipts, location: Location) {
+function owner(box: Pick<Receipts, "host">, location: Location) {
   const owners = desks.get(key(box, location));
   return owners?.size === 1 ? owners.values().next().value : undefined;
 }
@@ -333,13 +333,22 @@ export async function canNotify(file: string, id: string) {
   const here = place(id, file);
   const registered = here && desks.get(key({ host: file }, here));
   if (!registered?.size) return false;
-  const results = await Promise.all([...registered].map((desk) => clear(desk, id)));
-  if (!results.every((result) => result === "clear") || deciding(file, id)) return false;
-  return opened(
-    file,
-    (db) =>
-      !approval(db, id) &&
-      !db.query("SELECT 1 FROM session_v2 WHERE id=? AND json_type(metadata,'$.parkAsk') IS NOT NULL").get(id),
+  const loaded = opened(file, (db) => children(db, { host: file }, id));
+  if (!loaded) return false;
+  const checks = [...registered].map((desk) => clear(desk, id));
+  for (const [child, desk] of loaded) checks.push(clear(desk, child));
+  return (
+    (await Promise.all(checks)).every((result) => result === "clear") &&
+    opened(file, (db) => !notificationHeld(db, file, id))
+  );
+}
+
+export function notificationHeld(db: Database, file: string, id: string) {
+  return (
+    deciding(file, id) ||
+    approval(db, id) ||
+    !!db.query("SELECT 1 FROM session_v2 WHERE id=? AND json_type(metadata,'$.parkAsk') IS NOT NULL").get(id) ||
+    !!db.query(handoff).get(id)
   );
 }
 
@@ -349,7 +358,7 @@ const descendants = `
   )
   SELECT id, directory, workspace_id AS workspaceID FROM session_v2 WHERE id IN tree AND id<>?1`;
 
-function children(db: Database, box: Receipts, sessionID: string) {
+function children(db: Database, box: Pick<Receipts, "host">, sessionID: string) {
   const loaded = new Map<string, Desk>();
   for (const child of db.query<Location & { id: string }, [string]>(descendants).iterate(sessionID)) {
     const desk = owner(box, child);
@@ -606,10 +615,11 @@ export class Consumer implements Gate {
     const here = eligible(db, sessionID, busy);
     if (!here || key(box, here) !== key(box, location) || (!busy && !here.settled)) return;
     if (alertHeld(db, box.host, sessionID, JSON.parse(here.metadata ?? "{}"))) return;
-    if (host.guard(target, true) !== "clear" || !host.clearOfCards(db, sessionID, "tree")) return;
+    if (!host.clearOfCards(db, sessionID, "tree")) return;
     if (!screen(db, [sessionID]).roots.has(sessionID)) return;
     if (here.user || here.other || (!busy && (here.claimed || releasing(here)))) return "wait";
     if (
+      busy &&
       here.notes &&
       db
         .query(`SELECT 1 FROM session_inbox WHERE session_id=? AND type='synthetic'
@@ -623,6 +633,7 @@ export class Consumer implements Gate {
   private async alertDesk(target: Target, busy: boolean, step: boolean, interrupt: boolean) {
     const { box, host } = this;
     const { sessionID, location } = target;
+    if (host.guard(target, true) !== "clear") return;
     const state = box.snapshot((db) => this.alertBoundary(db, target, busy));
     if (!state) return;
     const desk = owner(box, location);
@@ -655,6 +666,7 @@ export class Consumer implements Gate {
     if (desk !== "opening") return serial(sessionID, () => this.ring(target, desk, input, step));
     if (step && (await canNotify(file, sessionID))) {
       const notice = alerts.claim(file, input, (db) => {
+        if (notificationHeld(db, file, sessionID)) return "wait";
         const next = db.query<State & { busy: number }, [string]>(loading).get(sessionID);
         if (next?.busy && key(box, next) === key(box, here)) return next.floor;
       });
@@ -669,10 +681,12 @@ export class Consumer implements Gate {
     const release = host.reserve({ ...target, route: "alert", urgent: false });
     if (!release) return quiet();
     try {
+      if (host.guard(target, true) !== "clear") return quiet();
       const loaded = await clearTree(this, sessionID, desk);
       if (!loaded) return quiet();
       let steer = false;
       const notice = alerts.claim(box.host, { ...input, effect: step ? "interrupted" : "woke" }, (db) => {
+        if (notificationHeld(db, box.host, sessionID)) return "wait";
         if (owner(box, location) !== desk) return;
         const current = children(db, box, sessionID);
         if (!current) return;

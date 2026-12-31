@@ -128,7 +128,7 @@ const schema = `
   INSERT INTO recording SELECT unixepoch('subsec')*1000 WHERE NOT EXISTS (SELECT 1 FROM recording);
   CREATE TABLE IF NOT EXISTS pulse(
     id INTEGER PRIMARY KEY AUTOINCREMENT, space TEXT NOT NULL, topic TEXT NOT NULL, life INTEGER NOT NULL,
-    at INTEGER NOT NULL, act TEXT NOT NULL, session TEXT NOT NULL, peer TEXT, effect TEXT
+    at INTEGER NOT NULL, act TEXT NOT NULL, session TEXT NOT NULL, peer TEXT
   );
   CREATE INDEX IF NOT EXISTS by_time ON pulse(at);
   CREATE TABLE IF NOT EXISTS alert(
@@ -150,17 +150,16 @@ const written = new WeakSet<Database>();
 type Pulse = Pick<Stored, "space" | "topic" | "at" | "session"> & { life: number } & (
     | { act: "post" | "comment" | "note" | "react" | "vote" | "subscribe" | "unsubscribe"; peer?: string }
     | { act: "mail"; to: string }
-    | { act: "alert"; from: string; effect?: "woke" | "interrupted" }
+    | { act: "alert"; from: string }
   );
 
 export function pulse(db: Database, row: Pulse) {
   if (row.space !== "personal") return;
   const { space, topic, life, at, act, session } = row;
   const peer = act === "mail" ? row.to : act === "alert" ? row.from : row.peer;
-  const effect = act === "alert" ? row.effect : undefined;
   const result = db
-    .query("INSERT INTO pulse(space,topic,life,at,act,session,peer,effect) VALUES(?,?,?,?,?,?,?,?)")
-    .run(space, topic, life, at, act, session, peer ?? null, effect ?? null);
+    .query("INSERT INTO pulse(space,topic,life,at,act,session,peer) VALUES(?,?,?,?,?,?,?)")
+    .run(space, topic, life, at, act, session, peer ?? null);
   written.add(db);
   return Number(result.lastInsertRowid);
 }

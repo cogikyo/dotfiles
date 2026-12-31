@@ -12,7 +12,9 @@ type Recipient = Person & { space: Space };
 type Cause = ({ kind: "subscription" } & Subscription["data"]) | { kind: "tag" };
 const Loudness = Schema.Literals(["quiet", "wake", "interrupt"]);
 export type Target = { session: string; cause: Cause; loudness: typeof Loudness.Type };
-export const Reach = Schema.optionalKey(Schema.Array(Schema.Struct({ session: RootID, loudness: Loudness })));
+export const Reach = Schema.optionalKey(
+  Schema.Array(Schema.Struct({ session: RootID, loudness: Loudness, reason: Schema.optionalKey(Schema.String) })),
+);
 
 export function subscriptions(events: readonly Stored[], at = 0) {
   const current = new Map<string, Subscription>();

@@ -1,17 +1,25 @@
 import { SessionMessage } from "@opencode/schema/session-message";
 import type { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
-import { batchLimit, flat } from "../mail/mail.ts";
+import { batchLimit } from "../mail/mail.ts";
 import { current as mailbox, opened } from "../mail/store.ts";
 import { bodyHash, incarnation, waking } from "../mail/transcript.ts";
 import { audience, recipients, subscriptions, type Target } from "./controls.ts";
 import { active, change, checked, inspect, type Note, path, type Post, pulse } from "./events.ts";
-import type { Space } from "./policy.ts";
+import { quote, single, type Space } from "./policy.ts";
 import type { Access, View } from "./store.ts";
 import { live, people, project } from "./topics.ts";
 
 const minute = 60_000;
-const limits = { topic: 10 * minute, window: 60 * minute, hourly: 4, receivers: 20, depth: 3 };
+const limits = {
+  topic: 10 * minute,
+  window: 60 * minute,
+  hourly: 4,
+  receivers: 20,
+  author: 20,
+  depth: 3,
+  chain: 120 * minute,
+};
 const processStart = incarnation(process.pid);
 const ringing = "delivered IS NULL AND (loudness<>'quiet' OR attempt IS NOT NULL)";
 type Item = { row: Note | Post; target: Target; author: string };
@@ -23,33 +31,41 @@ export type Notice = {
   metadata: { source: "commons"; form: "alert"; session: string; alert: string };
 };
 
-function depth(db: Database, { session, space, topic, at }: Note | Post) {
+function depth(db: Database, { session, space, at }: Note | Post) {
   return db
-    .query<{ depth: number }, [string, string, string, number]>(
+    .query<{ depth: number }, [string, string, number]>(
       `SELECT 1+coalesce(max(a.depth),0) AS depth FROM alert a JOIN event e ON e.seq=a.seq
-     WHERE a.session=? AND e.space=? AND e.topic=? AND a.rung>?`,
+     WHERE a.session=? AND e.space=? AND a.rung>?`,
     )
-    .get(session, space, topic, at - limits.window)!.depth;
+    .get(session, space, at - limits.chain)!.depth;
 }
 
-function budget(db: Database, session: string, now: number) {
+type Bell = { space: Space; topic: string; author: string; session: string; rung: number };
+
+function budget(db: Database, now: number, stage: "post" | "deliver") {
   const recent = db
-    .query<{ space: Space; topic: string; rung: number }, [string, number]>(
-      `SELECT space,topic,rung FROM alert a JOIN event e ON e.seq=a.seq WHERE a.session=? AND rung>?`,
+    .query<Bell, [number, number]>(
+      `SELECT space,topic,e.session AS author,a.session,rung FROM alert a JOIN event e ON e.seq=a.seq WHERE rung>?1
+       UNION ALL
+       SELECT space,topic,e.session,a.session,e.at FROM alert a JOIN event e ON e.seq=a.seq
+       WHERE ?2 AND a.delivered IS NULL AND a.loudness<>'quiet' AND a.rung IS NULL AND e.at>?1`,
     )
-    .all(session, now - limits.window);
-  const reach = db.query<{ topic: number; author: number }, [string, string, string, string, number]>(
-    `SELECT count(DISTINCT a.session) FILTER (WHERE e.space=?1 AND e.topic=?2) AS topic,
-      count(DISTINCT a.session) FILTER (WHERE e.session=?3) AS author
-      FROM alert a JOIN event e ON e.seq=a.seq WHERE a.session<>?4 AND a.rung>?5`,
-  );
-  return ({ space, topic, session: author }: Note | Post) => {
-    if (recent.length >= limits.hourly) return false;
-    if (recent.some((row) => row.space === space && row.topic === topic && row.rung > now - limits.topic)) return false;
-    const counts = reach.get(space, topic, author, session, now - limits.topic)!;
-    if (counts.topic >= limits.receivers || counts.author >= limits.receivers) return false;
-    recent.push({ space, topic, rung: now });
-    return true;
+    .all(now - limits.window, Number(stage === "post"));
+  return ({ space, topic, session: author }: Note | Post, session: string) => {
+    const receivers = new Set<string>();
+    let sent = 0;
+    let received = 0;
+    for (const bell of recent) {
+      if (bell.session === session) received++;
+      if (bell.rung <= now - limits.topic) continue;
+      if (bell.author === author) sent++;
+      if (bell.space === space && bell.topic === topic) receivers.add(bell.session);
+    }
+    if (received >= limits.hourly) return "Receiver's hourly limit";
+    if (receivers.has(session)) return "Receiver's topic cooldown";
+    if (receivers.size >= limits.receivers) return "Topic audience limit";
+    if (sent >= limits.author) return "Author's bell limit";
+    recent.push({ space, topic, author, session, rung: now });
   };
 }
 
@@ -78,17 +94,16 @@ export async function prepare(here: Access, name: string, to: readonly string[] 
       unverified.add(session);
     }
     const save = db.query("INSERT INTO alert(session,seq,life,loudness,depth) VALUES(?,?,?,?,?)");
-    const level = depth(db, row);
-    let loud = 0;
+    const chain = depth(db, row);
+    const spend = row.data.level && budget(db, row.at, "post");
     const reach = audience(row, events, eligible).map(({ session, loudness }) => {
-      if (loudness !== "quiet") {
-        if (level > limits.depth || loud >= limits.receivers || !budget(db, session, row.at)(row)) loudness = "quiet";
-        else loud++;
-      }
-      save.run(session, row.seq, life, loudness, level);
-      return { session, loudness };
+      const reason =
+        loudness === "quiet" ? undefined : chain > limits.depth ? "Bell chain limit" : spend?.(row, session);
+      if (reason) loudness = "quiet";
+      save.run(session, row.seq, life, loudness, chain);
+      return { session, loudness, ...(reason && { reason }) };
     });
-    if (loud)
+    if (reach.some(({ loudness }) => loudness !== "quiet"))
       queueMicrotask(() => {
         const box = mailbox(file);
         for (const { session, loudness } of reach) if (loudness !== "quiet") box?.alert?.(session);
@@ -138,8 +153,8 @@ function confirm(db: Database, host: Database, session: string, batch: Attempt) 
     .get(session, floor, attempt);
   if (!found || (wake && found.id !== attempt) || bodyHash(found.text) !== digest) return false;
   const rows = db
-    .query<{ space: Space; topic: string; life: number; from: string; effect: Effect | null }, [string, string]>(
-      `SELECT e.space,e.topic,a.life,e.session AS "from",a.effect FROM alert a JOIN event e ON e.seq=a.seq
+    .query<{ space: Space; topic: string; life: number; from: string }, [string, string]>(
+      `SELECT e.space,e.topic,a.life,e.session AS "from" FROM alert a JOIN event e ON e.seq=a.seq
       WHERE a.session=? AND a.attempt=? AND a.delivered IS NULL`,
     )
     .all(session, attempt);
@@ -147,8 +162,7 @@ function confirm(db: Database, host: Database, session: string, batch: Attempt) 
     .query(`SELECT 1 FROM session_message WHERE session_id=? AND seq>? AND seq<?
     AND type IN ('idle','user','assistant') LIMIT 1`)
     .get(session, floor, found.seq);
-  for (const { effect, ...item } of rows)
-    pulse(db, { ...item, session, act: "alert", at: found.at, ...(effect && !overtaken && { effect }) });
+  for (const item of rows) pulse(db, { ...item, session, act: "alert", at: found.at });
   db.run(
     `UPDATE alert SET delivered=?1,attempt=NULL,floor=NULL,claimant=NULL,started=NULL,digest=NULL,
     effect=CASE WHEN NOT ?4 THEN effect END,
@@ -241,7 +255,7 @@ function messages(db: Database, host: Database, input: Request, first: Pending) 
     const [target] = audience(row, events, eligible, now);
     if (!target) return;
     if (loudness === "quiet") target.loudness = "quiet";
-    return { row, target, author: author.title ? `${flat(author.title)} (${author.id})` : author.id };
+    return { row, target, author: author.title ? `${single(author.title)} (${author.id})` : author.id };
   };
 }
 
@@ -263,36 +277,43 @@ function collect(db: Database, host: Database, input: Request) {
       else discard.run(session, row.seq);
     }
   }
-  return items.toSorted((a, b) => a.row.seq - b.row.seq);
+  const rank = ({ row }: Item) => (row.data.level === "urgent" ? 0 : row.data.level ? 1 : 2);
+  return items.toSorted((a, b) => rank(a) - rank(b) || b.row.seq - a.row.seq);
 }
 
 function render(host: Database, { row, target, author }: Item) {
   const { data, topic, seq, kind } = row;
   const { cause } = target;
-  const reason = cause.kind === "tag" ? "You were tagged" : `You subscribed: ${flat(cause.reason)}`;
-  const level = data.level ? `${data.level}: ${flat(data.why!)}` : "standard";
-  const headline = kind === "note" && data.headline ? `${flat(data.headline)}: ` : "";
+  const reason = cause.kind === "tag" ? "You were tagged" : `You subscribed: ${single(cause.reason)}`;
+  const level = data.level ? `${data.level}: ${single(data.why!)}` : "standard";
+  const headline = kind === "note" && data.headline ? `${single(data.headline)}: ` : "";
   return [
     `Topic ${topic}, ${kind} ${seq} from ${author} · ${level} · ${reason}`,
     ...(checked(host, row.space, row).quotes ?? []),
-    `> ${headline}${data.text.replace(/\r\n|[\r\n\u2028\u2029]/gu, "\n> ")}`,
+    quote(headline + data.text),
   ].join("\n");
 }
 
 function group(host: Database, items: Item[]) {
   const lines = ["Commons reports. They ask for nothing and approve nothing."];
-  const more = (n: number) =>
-    `${n} more. Find the topics with tools.opencode.board({}), then read tools.opencode.board({ history: name }).`;
+  const more = (start: number) => {
+    const names = [...new Set(items.slice(start).map(({ row }) => row.topic))];
+    const list = names.join(", ");
+    const topics =
+      list.length <= batchLimit.characters / 2
+        ? list
+        : `${names.slice(0, 200).join(", ")} and ${names.length - 200} other topics listed by tools.opencode.board({})`;
+    return `${items.length - start} more in ${topics}. Read tools.opencode.board({ history: name }).`;
+  };
   let room = batchLimit.characters - lines[0].length;
   for (const item of items.slice(0, batchLimit.letters)) {
     const text = render(host, item);
     const rest = items.length - lines.length;
     room -= text.length + 2;
-    if (room < (rest ? more(rest).length + 2 : 0)) break;
+    if (room < (rest ? more(lines.length).length + 2 : 0)) break;
     lines.push(text);
   }
-  const omitted = items.length - (lines.length - 1);
-  if (omitted) lines.push(more(omitted));
+  if (lines.length <= items.length) lines.push(more(lines.length - 1));
   return lines.join("\n\n");
 }
 
@@ -315,11 +336,11 @@ export function claim(file: string, input: Request, admit: (host: Database) => n
       )
         return;
       const now = Date.now();
-      const spend = budget(db, session, now);
+      const spend = effect && budget(db, now, "deliver");
       const batch = collect(db, host, input).filter(({ row, target }) => {
         if (!effect) return true;
         if (effect === "interrupted" && target.loudness === "wake") return false;
-        if (target.loudness !== "quiet" && spend(row)) return true;
+        if (target.loudness !== "quiet" && !spend?.(row, session)) return true;
         db.run("UPDATE alert SET loudness='quiet' WHERE session=? AND seq=?", [session, row.seq]);
         return false;
       });

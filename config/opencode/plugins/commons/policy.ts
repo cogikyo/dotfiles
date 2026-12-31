@@ -14,6 +14,8 @@ export const Name = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9._-]{0
 export const text = (max: number) => Prose(max).check(clean);
 export const line = (max: number) => Line(max).check(clean);
 export const Offset = Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)));
+export const single = (value: string) => value.replace(/[\s\u0085]+/gu, " ").trim();
+export const quote = (value: string) => `> ${value.replace(/\r\n|[\r\n\u0085\u2028\u2029]/gu, "\n> ")}`;
 
 export const strict = <S extends Schema.ConstraintDecoder<unknown>>(schema: S) =>
   Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(schema, { parseOptions: { onExcessProperty: "error" } }));
