@@ -1956,7 +1956,8 @@ This depth limit applies only to `find` in the `shell` tool.
 `rm`, `find -delete`, and `find -exec rm` require paths inside `/tmp/opencode/`, written literally or through variables assigned earlier in the command, absolute or relative to a known `workdir` or `cd <dir> &&` target.
 `rm` is checked behind any command (`noglob`, `busybox`, and others) except subcommand-style `rm` under `docker`, `podman`, `nerdctl`, `kubectl`, `npm`, `pnpm`, `yarn`, `bun`, `cargo`, and `brew`; any `rm` inside a `find -exec` segment is handled by the `find` check (allowing `{}`).
 For `rm`, this includes quoted, unchanged variables from `mktemp -d` under `/tmp/opencode` earlier in the same command; templates must not contain whitespace.
-They reject `..`, trailing slashes, and top-level globs; `xargs rm` is denied, and other deletion goes through `trash -- <path>`.
+They reject `..`, trailing slashes, and top-level globs; `xargs rm` is denied.
+The refusal says to leave uncertain files where they are and use `trash -- <path>` only for other permitted deletions.
 
 Every agent except `collab` may run recognized read-only Git commands or Git in self-contained scratch repos under `/tmp/opencode`, subject to path and config checks; mutations in real repos are denied.
 Denial checks evaluate every plausible reading of a command without wrapper option tables, scanning options across `--` without value-arity assumptions and matching abbreviated long options by prefix (such as `env --chd=`).

@@ -1502,7 +1502,7 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   }
   if (![...launched, ...removals].every(deletion)) {
     raise(
-      `\`rm\`, \`find -delete\`, and \`find -exec rm\` take only paths inside ${temp}/, written literally or through a variable assigned earlier in the command, absolute or relative to a known directory (\`workdir\`, or \`cd <dir> &&\`), without \`..\`, a trailing slash, or a top-level glob, and \`xargs rm\` is not allowed; move anything else to trash with \`trash -- <path>\``,
+      `\`rm\`, \`find -delete\`, and \`find -exec rm\` take only paths inside ${temp}/, written literally or through a variable assigned earlier in the command, absolute or relative to a known directory (\`workdir\`, or \`cd <dir> &&\`), without \`..\`, a trailing slash, or a top-level glob, and \`xargs rm\` is not allowed; leave uncertain files where they are, and use \`trash -- <path>\` only for other permitted deletions`,
       `it deletes for good, and not clearly inside ${temp}`,
     );
   }
