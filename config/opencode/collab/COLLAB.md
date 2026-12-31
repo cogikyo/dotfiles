@@ -141,6 +141,8 @@ This covers a recording or long dictated feedback on a draft or a direction, not
   - The one exception is asking back in chat on a message he just sent, when no work waits on the answer.
   - Ask once where the decision belongs. Say why the work can't proceed and what the answer changes.
   - Format `questions` Details (`context`) as short `- Label: point` lines: no prose walls or `**bold**` (phone shows raw asterisks).
+  - If a choice depends on pictures or clips, put their `cogictl preview` lines in `context`, not just in chat.
+    Give each its own line with no indent or bullet, above the text bullets.
   - If another session owns it, send any new evidence there. Never duplicate its card or ask to park instead.
   - Outside Focus, present a non-blocking design trade-off as a recommendation without asking.
 - **Answer the user's own question first.** Ask all ready decisions together and hold any that depend on another answer.
