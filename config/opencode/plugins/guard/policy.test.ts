@@ -218,6 +218,35 @@ describe("git push policy", () => {
   });
 });
 
+test("find checks deletion and depth against every starting path after options", () => {
+  const scratch = "/tmp/opencode/task";
+  const deletion = "take only paths inside /tmp/opencode/";
+  const depth = "requires `-maxdepth 2`";
+  for (const [command, cwd, refusal] of [
+    ["find -- /home/user/x -delete", scratch, deletion],
+    ["find -D tree -D stat -L /home/user/x -delete", scratch, deletion],
+    ["find -O$LEVEL /home/user/x -delete", scratch, deletion],
+    ["find 2>/dev/null -- /home/user/x -delete", scratch, deletion],
+    ["find '>' /home/user/x -delete", scratch, deletion],
+    ["find -${OPT:-L} /home/user/x -delete", scratch, deletion],
+    ["find '!x' /home/user/x -delete", scratch, deletion],
+    ["find -- /home/user/x -exec rm {} +", scratch, deletion],
+    ["find . -exec find -- /home/user/x -delete ';'", scratch, deletion],
+    [`find -- ${scratch}/a -delete`, home],
+    [`find -H -D tree -P -O2 ${scratch}/a -delete`, home],
+    ["find -delete", scratch],
+    ["find -delete", home, deletion],
+    ["find -- / -name x", home, depth],
+    ["find -- / -maxdepth 2", home],
+    ["find '(x' / -name x", home, depth],
+    ["find -${OPT:-L} / -name x", home, depth],
+  ] as const) {
+    const { problems } = inspect(command, "build/general", cwd);
+    if (refusal) expect(problems.join("\n"), command).toContain(refusal);
+    else expect(problems, command).toEqual([]);
+  }
+});
+
 describe("opencode api policy", () => {
   test("denies every server API call, including the role RPC, and points at the session tools", () => {
     for (const command of [

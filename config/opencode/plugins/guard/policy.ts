@@ -642,17 +642,30 @@ function confined({ words, base }: { words: string[]; base: string | undefined }
   });
 }
 
+function findPaths(args: string[]) {
+  let at = 0;
+  while (at < args.length) {
+    if (/^-[HLPO]/u.test(args[at])) at++;
+    else if (args[at] === "-D") at += 2;
+    else break;
+  }
+  if (args[at] === "--") at++;
+  const roots: string[] = [];
+  for (; at < args.length; at++) {
+    const arg = args[at];
+    if (arg === "(" || arg === "!" || (arg.startsWith("-") && arg !== "-" && !expansion.test(arg))) break;
+    roots.push(arg);
+  }
+  return roots.length > 0 ? roots : ["."];
+}
+
 function sweep(args: string[], dir: string | undefined): boolean {
   const execs = segments(args, dir);
   if (!execs.every(confined)) return false;
   const removes = execs.some(({ words }) => words.some((word) => path.basename(word) === "rm"));
   if (!removes && !args.includes("-delete")) return true;
-  let at = 0;
-  while (at < args.length && /^-[HLPO]/u.test(args[at])) at++;
-  if (args[at] === "-D") at += 2;
-  const roots: string[] = [];
-  while (at < args.length && !/^[-(!,)]/u.test(args[at])) roots.push(args[at++]);
-  return (roots.length > 0 ? roots : ["."]).every((root) => removable(root, dir));
+  const roots = new Set([...findPaths(args), ...findPaths(argv(args))]);
+  return roots.values().every((root) => removable(root, dir));
 }
 
 function broadFind({ command, dir }: Launch) {
@@ -663,16 +676,7 @@ function broadFind({ command, dir }: Launch) {
     const depth = args[limit + 1];
     if (!/^\d+$/u.test(depth) || Number(depth) <= 2) return false;
   }
-  let at = 1;
-  while (at < args.length) {
-    if (/^-[HLPO]/u.test(args[at])) at++;
-    else if (args[at] === "-D") at += 2;
-    else break;
-  }
-  if (args[at] === "--") at++;
-  const roots: string[] = [];
-  while (at < args.length && !/^[-(!,)]/u.test(args[at])) roots.push(args[at++]);
-  return (roots.length > 0 ? roots : ["."]).some((root) => {
+  return findPaths(args.slice(1)).some((root) => {
     const target = literalPath(root, dir);
     if (target === undefined) return false;
     try {
