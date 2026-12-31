@@ -179,7 +179,9 @@ export class Agy implements LanguageModelV3 {
     const notice = transcript.notices.at(-1);
     if (notice)
       throw failure(
-        notice.includes("RESOURCE_EXHAUSTED") ? "insufficient_quota" : "invalid_request",
+        notice.startsWith("⚠ RESOURCE_EXHAUSTED (code 429):") || notice.startsWith("⚠ Individual quota reached.")
+          ? "insufficient_quota"
+          : "invalid_request",
         `agy agent gave up on ${this.modelId}: ${notice}`,
       );
     throw failure(

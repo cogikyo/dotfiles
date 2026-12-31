@@ -2642,7 +2642,7 @@ For a session the default doesn't cover, such as one running another agent, `set
 
 After [Claude account failover](anthropic/README.md#usage-caps-and-failover) or [OpenAI login selection](#openai-guard), `sessions/recovery.ts` handles confirmed rate and usage limits on primary Collab and child requests.
 Only children try the same Claude model on Cursor before the shared queue.
-Recovery retries the same step on the first available `xhigh` pick in `sessions/picks.ts`, skipping models that failed this turn.
+When switching models, recovery retries the same step on the first available `xhigh` pick in `sessions/picks.ts`, skipping models that failed this turn.
 For Claude, root recovery prefers Cogikyo and Cullyn, then Trend below 90% of its 5-hour limit.
 Children use [lane restrictions](#lanes) and stay in the same session and workflow step.
 It preserves pinned sessions and user changes to the model or variant.
@@ -2663,13 +2663,26 @@ Native usage and quota errors qualify directly.
 The OpenAI guard's local 429 carries `insufficient_quota`, which the host reports as `provider.quota` even without a retry delay.
 For a rate-limit error, Claude must have exhausted account failover, or another provider must have asked for a delay longer than 30 seconds.
 Short bursts keep the host's retry policy.
-For `agy`, only the explicit `RESOURCE_EXHAUSTED` notice with code 429 qualifies; a refusal does not.
+For `agy`, both `RESOURCE_EXHAUSTED` with code 429 and `Individual quota reached.` qualify.
+A refusal or a reply that mentions a limit does not.
 
-If no pick remains, a failed root can [park](#parking) until the first known reset from a fresh, capped usage window, with `resume: true`.
-This park sets no alarm: at the reset it only shows as due in `parked`, and someone must release it.
-An Owner or PM gets a work `wait` until that reset instead, which has its own alarm.
+**Outside Claude and OpenAI**, a root waits instead of switching if the limit resets in **60 minutes or less**.
+For a longer wait it tries the queue, unless the model is pinned or the failed step already produced text or called a tool.
+If it can't switch, it waits however long the reset takes.
+The reset comes from `agy`'s notice when available, otherwise from the model's spent windows in the fresh usage cache.
 A retry delay alone cannot set a wake time.
-Pending input, running children, and text or tools since the last input prevent automatic parking.
+
+Every role gets a [wait alarm](#work-waits) about a minute after that reset.
+Collab continues on the model selected when the alarm fires, even if the default changed during the wait.
+The notice lists tool calls from the failed step so Collab can check what already ran and continue only unfinished, approved work.
+Another limit can set another alarm without using up the three work rechecks.
+New input takes priority. A stop, hold or freeze cancels automatic continuation.
+Pending input, an existing park or a running child prevents a new alarm.
+
+**For Claude, OpenAI or an unknown reset**, recovery tries the queue first.
+If no pick remains, a failed root with no pending input, running children, text or tool calls since the last input can [park](#parking) until the first known reset in the queue.
+An Owner or PM gets a `wait` alarm. Other roles show as due in `parked` at the reset and need someone to release them.
+
 If a child cannot switch safely, the host sends its usual error report to the parent.
 The context hook asks the parent to check prior work before continuing.
 Recovery never parks or replaces a child.

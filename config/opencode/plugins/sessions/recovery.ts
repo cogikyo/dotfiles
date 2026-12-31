@@ -4,16 +4,19 @@ import type { Plugin } from "@opencode/plugin";
 import type { SessionContext, SessionRetry } from "@opencode/plugin/promise/session";
 import { Fiber, Schema } from "effect";
 import { all, limited, quotaDelay } from "../anthropic/pool.ts";
-import { alternatives, format, nextChild, policy, restrict, type Ref } from "../lanes/pick.ts";
+import { alternatives, candidate, format, nextChild, policy, restrict, type Ref } from "../lanes/pick.ts";
 import { opened } from "../mail/store.ts";
 import { interrupted } from "../openai/pool.ts";
-import { assign } from "./choices.ts";
+import { Time } from "../usage/rpc.ts";
+import { assign, settled } from "./choices.ts";
 import { recordRecovery } from "./defaults.ts";
+import { waitInput } from "./park.ts";
+import { pool } from "./picks.ts";
 import { content } from "./query.ts";
 import { leads } from "./roles.ts";
 import { limit } from "./rpc.ts";
 import { tag } from "./tags.ts";
-import type { timers } from "./wait.ts";
+import { resumable, type timers } from "./wait.ts";
 import { build } from "./wake.ts";
 import { serial } from "./writes.ts";
 
@@ -31,6 +34,26 @@ const cooldown = 10 * 60_000;
 const cooldowns = (globalThis.sessionCooldowns ??= new Map());
 const metered = new Set<string>(["openai", ...all.map(({ id }) => id)]);
 const key = ({ providerID, id }: Ref) => format({ providerID, id });
+const valid = Schema.is(Time);
+
+function announced(message: string, now: number) {
+  const parts = /\bResets in (?=\d)(?:(\d+)d\s*)?(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?\.?$/u.exec(message);
+  if (!parts) return;
+  const [days, hours, minutes, seconds] = parts.slice(1).map((value) => Number(value ?? 0));
+  const at = now + (((days * 24 + hours) * 60 + minutes) * 60 + seconds) * 1000;
+  if (valid(at)) return at;
+}
+
+async function resetAt(ctx: Plugin.Context, { providerID, id }: Ref, error: Failure, at: number) {
+  if (metered.has(providerID) || providerID === pool) return;
+  if (providerID === "agy") {
+    const reset = announced(error.message, at);
+    if (reset !== undefined) return reset;
+  }
+  const { data } = await ctx.model.list({ types: ["chat"] });
+  const { reset } = await candidate(data, { providerID, modelID: id }, "root");
+  if (valid(reset) && reset > at) return reset;
+}
 
 export function cooling(model: Ref, chosenAt: number) {
   const held = cooldowns.get(key(model));
@@ -51,8 +74,7 @@ function confirmed(sessionID: string, model: Ref, error: Failure) {
     )
   )
     return false;
-  if (model.providerID === "agy")
-    return error.message.startsWith(`agy agent gave up on ${model.id}: ⚠ RESOURCE_EXHAUSTED (code 429):`);
+  if (model.providerID === "agy" && error.type !== "provider.quota") return false;
   if (error.type !== "provider.rate-limit" && error.type !== "provider.quota") return true;
   if (error.status === 401 || error.status === 403) return false;
   if (error.type === "provider.quota") return true;
@@ -80,11 +102,8 @@ function current(session: Session, model: Ref, agent = "collab") {
   if ((session.agent ?? "collab") !== agent) return false;
   return (
     eligible(session) &&
-    session.metadata?.pinned !== true &&
-    (!selected ||
-      (selected.id === model.id &&
-        selected.providerID === model.providerID &&
-        (selected.variant ?? "default") === (model.variant ?? "default")))
+    (!session.parentID || session.metadata?.pinned !== true) &&
+    (!selected || (selected.providerID === model.providerID && settled(selected, model)))
   );
 }
 
@@ -112,19 +131,22 @@ const safety = `${lineage}, input AS (
       AND EXISTS (SELECT 1 FROM json_each(${content("m")}) WHERE json_extract(value, '$.type') != 'reasoning')
   ) AS partial
   FROM input JOIN session_v2 s ON s.id = ?1
-  WHERE input.type != 'idle' AND json_extract(input.data, '$.metadata.automation') IS NULL
+  WHERE input.type != 'idle' AND (?2 IS NOT NULL OR json_extract(input.data, '$.metadata.automation') IS NULL OR input.id = ?4)
     AND NOT EXISTS (SELECT 1 FROM hidden)
     AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = ?1)
     AND (CASE WHEN ?2 IS NULL THEN s.time_suspended IS NOT NULL
-      ELSE s.time_suspended IS NULL AND ?2 = (SELECT max(seq) FROM session_message WHERE session_id = ?1)
+      ELSE s.time_suspended IS NULL AND ?2 = (SELECT max(seq) FROM session_message WHERE session_id = ?1 AND type != 'model-switched')
         AND NOT EXISTS (SELECT 1 FROM session_v2 WHERE parent_id = ?1 AND time_suspended IS NOT NULL) END)`;
 
-const inspect = (store: string, id: string, failed?: number) =>
-  opened(store, (db) =>
+function inspect(store: string, id: string, session?: Session, failed?: number) {
+  const anchor = session?.metadata?.waitInput;
+  const resumed = waitInput(anchor) && anchor.quota && anchor.notice ? anchor.id : null;
+  return opened(store, (db) =>
     db
-      .query<{ id: string; partial: number }, [string, number | null, string]>(safety)
-      .get(id, failed ?? null, interrupted),
+      .query<{ id: string; partial: number }, [string, number | null, string, string | null]>(safety)
+      .get(id, failed ?? null, interrupted, resumed),
   );
+}
 
 const report = `${lineage}
   SELECT json_extract(a.data, '$.model.providerID') AS providerID, json_extract(a.data, '$.model.id') AS id,
@@ -166,29 +188,62 @@ async function handoff(store: string, event: SessionContext, lead: boolean) {
   }
 }
 
+const failed = `
+  SELECT id AS message, data ->> '$.model.id' AS id, data ->> '$.model.providerID' AS providerID
+  FROM session_message WHERE session_id = ?1 AND type = 'assistant' AND data ->> '$.agent' = 'collab'
+    AND seq = (SELECT max(seq) FROM session_message WHERE session_id = ?1 AND seq < ?2 AND type != 'model-switched')
+    AND data ->> '$.error.type' = ?3 AND data ->> '$.error.message' = ?4`;
+
 async function parkBlocked(
   ctx: Plugin.Context,
   store: string,
   parking: ReturnType<typeof timers>,
-  { pending, event }: { pending: Blocked; event: SessionExecutionFailed },
+  event: SessionExecutionFailed,
+  pending?: Blocked,
 ) {
-  const { sessionID } = event.data;
+  const { sessionID, error } = event.data;
   const session = await ctx.session.get({ sessionID });
+  if (session.parentID || session.outcome !== "failed" || !eligible(session)) return;
+  if (session.time.busy === undefined || session.time.busy > event.created || (session.agent ?? "collab") !== "collab")
+    return;
+  if (!pending) {
+    const step = opened(store, (db) =>
+      db
+        .query<Ref & { message: string }, [string, number, string, string]>(failed)
+        .get(sessionID, event.durable.seq, error.type, error.message),
+    );
+    if (!step || !confirmed(sessionID, step, error)) return;
+    const reset = await resetAt(ctx, step, error, event.created);
+    if (reset === undefined) return;
+    const park = await build(
+      {
+        why: `${step.id} reached its usage limit`,
+        next: "Check what already ran before continuing the approved work. Do not repeat finished tool calls",
+        wake: { kind: "wait", at: Math.max(reset + 60_000, Date.now() + 61_000) },
+        resume: true,
+      },
+      sessionID,
+    );
+    const input = inspect(store, sessionID, session, event.durable.seq);
+    if (input && resumable(store, session))
+      await parking.set(session, { ...park, restart: { id: input.id, quota: step.message } }, "direct");
+    return;
+  }
+  if (!current(session, pending.model) || session.time.busy !== pending.busy || session.metadata?.pinned === true)
+    return;
+  const { reset } = pending;
   const lead = leads(session);
   const park = await build(
     {
       why: "Quota blocked all available fallback models",
       next: `Check which model reopened. Resume the approved work from ${pending.input} where ${format(pending.model)} stopped, without repeating completed steps.`,
-      wake: lead
-        ? { kind: "wait", at: Math.max(pending.reset, Date.now() + 61_000) }
-        : { kind: "time", at: pending.reset },
+      wake: lead ? { kind: "wait", at: Math.max(reset, Date.now() + 61_000) } : { kind: "time", at: reset },
       resume: true,
     },
     sessionID,
   );
-  if (!current(session, pending.model) || session.time.busy !== pending.busy || session.outcome !== "failed") return;
-  const last = inspect(store, sessionID, event.durable.seq);
-  if (last?.id !== pending.input || last.partial || pending.reset <= Date.now()) return;
+  const last = inspect(store, sessionID, session, event.durable.seq);
+  if (last?.id !== pending.input || last.partial || reset <= Date.now()) return;
   if (lead) await parking.set(session, park, "direct");
   else await ctx.session.update({ sessionID, metadata: { ...session.metadata, park } });
 }
@@ -260,12 +315,17 @@ export async function recovery(ctx: Plugin.Context, store: string, fail: (error:
     const { sessionID, error, model } = event;
     if (!run || !attempt(run, event)) return;
     if (event.agent !== "collab") return retryChild(ctx, store, event, run);
-    const input = inspect(store, sessionID);
+    const before = await ctx.session.get({ sessionID });
+    const input = inspect(store, sessionID, before);
     if (!input) return;
     tried(run, input.id, model);
-    const { open, reset } = input.partial
-      ? { open: [], reset: undefined }
-      : await alternatives(await list(), run.tried, "root");
+    const now = Date.now();
+    const same = await resetAt(ctx, model, error, now);
+    const wait = same !== undefined && same - now <= 60 * 60_000;
+    const choices =
+      input.partial || wait || before.metadata?.pinned === true
+        ? undefined
+        : await alternatives(await list(), run.tried, "root");
     await serial(sessionID, async () => {
       const session = await ctx.session.get({ sessionID });
       const busy = session.time.busy;
@@ -273,10 +333,12 @@ export async function recovery(ctx: Plugin.Context, store: string, fail: (error:
         busy === undefined ||
         !current(session, model) ||
         fiber.pollUnsafe() ||
-        inspect(store, sessionID)?.id !== input.id
+        inspect(store, sessionID, session)?.id !== input.id
       )
         return;
-      const [next] = open;
+      const pinned = session.metadata?.pinned === true;
+      if (pinned && same === undefined) return;
+      const next = pinned ? undefined : choices?.open[0];
       if (next) {
         await assign(ctx, sessionID, next);
         const at = Date.now();
@@ -287,7 +349,8 @@ export async function recovery(ctx: Plugin.Context, store: string, fail: (error:
         return;
       }
       event.decision = { retry: false };
-      if (reset !== undefined) blocked.set(sessionID, { input: input.id, busy, model, reset, error });
+      if (same === undefined && choices?.reset !== undefined)
+        blocked.set(sessionID, { input: input.id, busy, model, reset: choices.reset, error });
     });
   };
   await ctx.session.hook("retry", (event) => retry(event).catch(fail));
@@ -299,14 +362,11 @@ export async function recovery(ctx: Plugin.Context, store: string, fail: (error:
       const { sessionID } = event.data;
       const pending = blocked.get(sessionID);
       blocked.delete(sessionID);
-      if (
-        !pending ||
-        event.type !== "session.execution.failed" ||
-        event.data.error.type !== pending.error.type ||
-        event.data.error.message !== pending.error.message
-      )
-        return;
-      return (parking: ReturnType<typeof timers>) => parkBlocked(ctx, store, parking, { pending, event });
+      if (event.type !== "session.execution.failed" || !limit(event.data.error)) return;
+      const match =
+        pending && event.data.error.type === pending.error.type && event.data.error.message === pending.error.message;
+      return (parking: ReturnType<typeof timers>) =>
+        parkBlocked(ctx, store, parking, event, match ? pending : undefined);
     },
   };
 }

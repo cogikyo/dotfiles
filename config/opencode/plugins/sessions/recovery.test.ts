@@ -7,6 +7,7 @@ import { format, pick, policy, restrict, type Ref } from "../lanes/pick.ts";
 import { writeProviderCache } from "../usage/cache.ts";
 import { recovery } from "./recovery.ts";
 import { picks } from "./picks.ts";
+import { timers } from "./wait.ts";
 
 const astra = { providerID: "openai", id: "gpt-6.3-astra", variant: "xhigh" };
 const neon = { providerID: "agy", id: "gemini-4-neon", variant: "xhigh" };
@@ -205,24 +206,66 @@ async function harness(agent = "build/general", laneFallback: unknown = allowed)
 }
 
 test("a failed primary switches in place and exhausts the queue without parking a child", async () => {
-  const { api, switched, retry } = await harness();
+  const { api, switched, retry, session } = await harness();
   await Effect.runPromise(
     Effect.gen(function* () {
       expect(yield* retry()).toEqual({ retry: true, delay: 0 });
       expect(yield* retry(3)).toEqual({ retry: true, delay: 0 });
       expect(yield* retry(4)).toEqual({ retry: true, delay: 0 });
-      expect(
-        yield* retry(5, {
-          type: "provider.rate-limit",
-          message: `agy agent gave up on ${neon.id}: ⚠ RESOURCE_EXHAUSTED (code 429): quota`,
-        }),
-      ).toEqual({ retry: false });
+      expect(yield* retry(5)).toEqual({ retry: false });
     }),
   );
   expect(switched).toEqual([opus, astra, neon]);
-  expect(
-    api.settle({ type: "session.execution.failed", data: { sessionID: "child", error: quota } } as never),
-  ).toBeUndefined();
+  Object.assign(session, { outcome: "failed" });
+  const settle = api.settle({ type: "session.execution.failed", data: { sessionID: "child", error: quota } } as never);
+  await settle?.({
+    set: () => {
+      throw new Error("parked a child");
+    },
+  } as never);
+});
+
+test("Neon's Dec 30 quota notice restarts Collab a minute after reset", async () => {
+  const { api, ctx, retry, session, switched } = await harness("collab");
+  session.model = neon;
+  db.run(`UPDATE session_v2 SET parent_id = NULL; CREATE TABLE kv(key TEXT, value TEXT)`);
+  const error = {
+    type: "provider.quota",
+    message:
+      "agy agent gave up on gemini-4-neon: ⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 34m0s.",
+  };
+  const alarms: number[] = [];
+  const host = {
+    session: { ...ctx.session, update: async () => {} },
+    experimental: {
+      automation: {
+        create: async ({ trigger }: { trigger: { at: string } }) => {
+          alarms.push(Date.parse(trigger.at));
+          return { id: "aut_reset" };
+        },
+      },
+    },
+  };
+  expect(await Effect.runPromise(retry(2, error))).toEqual({ retry: false });
+  expect(switched).toEqual([]);
+  const created = Date.now() - 10_000;
+  Object.assign(session, { outcome: "failed", location: { directory: dir } });
+  db.run(`UPDATE session_v2 SET time_suspended = NULL;
+    INSERT INTO session_message VALUES
+      ('reply','child','assistant','${JSON.stringify({ agent: "collab", model: neon, error })}',2),
+      ('idle','child','idle','${JSON.stringify({ error })}',3)`);
+  const park = api.settle({
+    type: "session.execution.failed",
+    created,
+    data: { sessionID: session.id, error },
+    durable: { seq: 3 },
+  } as never);
+  await park?.(
+    timers(host as never, `${dir}/db`, (cause) => {
+      throw cause;
+    }),
+  );
+  expect(alarms).toEqual([created + 35 * 60_000]);
 });
 
 test("a switch recorded after the retried assistant still hands exhaustion back to the parent", async () => {

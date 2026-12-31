@@ -168,7 +168,9 @@ export const proofName = "Park proof";
 export const timeName = "Park time";
 export const waitAlarm = Schema.is(Schema.Struct({ name: Schema.Literal(waitName), id: Schema.String }));
 export const parkAlarm = Schema.is(Schema.Struct({ name: Schema.Literals([waitName, timeName]), id: Schema.String }));
-export const waitInput = Schema.is(Schema.Struct({ id: Schema.String, notice: Schema.optional(Schema.String) }));
+export const waitInput = Schema.is(
+  Schema.Struct({ id: Schema.String, notice: Schema.optional(Schema.String), quota: Schema.optional(Schema.String) }),
+);
 
 const DAY = 24 * 60 * 60_000;
 
