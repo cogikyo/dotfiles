@@ -12,11 +12,21 @@ For message dates, bound both ends of session_message.time_created (Unix ms).
 Extracting the date from JSON skips the index. Join parts by message_id.
 Example: opencode-db "SELECT count(*) FROM session_message WHERE time_created BETWEEN (unixepoch('now') - 3600) * 1000 AND unixepoch('now') * 1000"`;
 
-function duration(value: string) {
+export function duration(value: string) {
   const match = /^(\d+)(ms|s|m)$/u.exec(value);
   const ms = match && Number(match[1]) * (match[2] === "m" ? 60_000 : match[2] === "s" ? 1000 : 1);
   if (!ms || ms > 600_000) throw new Error("--timeout must be a positive duration up to 10m (ms, s, m)");
   return ms;
+}
+
+export async function timed<T>(ms: number, message: string, read: () => T) {
+  const deadline = new Worker(new URL("./deadline.ts", import.meta.url), { workerData: { ms, message } });
+  try {
+    await once(deadline, "message");
+    return read();
+  } finally {
+    await deadline.terminate();
+  }
 }
 
 async function main(args: string[]) {
@@ -33,18 +43,16 @@ async function main(args: string[]) {
   const source = args.shift();
   if (!source) throw new Error(usage);
   const sql = source === "-" ? await Bun.stdin.text() : source;
-  const deadline = new Worker(new URL("./deadline.ts", import.meta.url), { workerData: { ms, timeout } });
-  try {
-    await once(deadline, "message");
-    stream(located("latest"), sql, args, scan);
-  } finally {
-    await deadline.terminate();
-  }
+  await timed(ms, `opencode-db: timed out after ${timeout}; output is incomplete`, () =>
+    stream(located("latest"), sql, args, scan),
+  );
 }
 
-try {
-  await main(process.argv.slice(2));
-} catch (error) {
-  console.error(`opencode-db: ${error instanceof Error ? error.message : String(error)}; output may be incomplete`);
-  process.exitCode = 1;
+if (import.meta.main) {
+  try {
+    await main(process.argv.slice(2));
+  } catch (error) {
+    console.error(`opencode-db: ${error instanceof Error ? error.message : String(error)}; output may be incomplete`);
+    process.exitCode = 1;
+  }
 }

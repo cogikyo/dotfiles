@@ -476,6 +476,10 @@ export function run(path: string, args: Query, read: Reader) {
   });
 }
 
+export function snapshot<T>(path: string, read: (db: Database, raw: string, redact: (text: string) => string) => T) {
+  return guarded(path, (db, _, redact) => read(db, store, redact));
+}
+
 export function stream(path: string, sql: string, params: string[], scan: boolean) {
   guarded(path, (db, _hidden, redact) => {
     for (const row of select(db, sql, params, scan)) {

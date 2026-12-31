@@ -757,6 +757,15 @@ The tool result lists folders that still exist. A path alone never proves owners
 The plugin detaches an unchanged artifact binding without deleting the artifact.
 Collab handles [scratch](../skills/orchestration/done/SKILL.md#scratch) and its processes separately.
 
+### Scratch sharing
+
+`done/scratch.ts` saves visible session IDs, row stamps and top-level scratch folder names in `${XDG_STATE_HOME:-~/.local/state}/opencode/scratch/scratch.db`.
+You can delete `scratch.db` when no check is running. The next check rebuilds it.
+It drops hidden, deleted and inactive sessions.
+It reuses names when the session identity, event counter, update time and message and part IDs still match.
+When the counter advances it compares row IDs, update times and byte lengths before reading tool inputs again.
+It always rereads recent rows and unfinished calls, and reads the whole session if the counter is missing or goes backwards.
+
 ### Local cleanup
 
 Top-level Collab uses `cleanup` under [Local cleanup](../collab/COLLAB.md#local-cleanup).

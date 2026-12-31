@@ -43,8 +43,9 @@ Tell the user if the tool queues another form instead. Never close via `session_
 
 Before listing scratch in the preview, check it against **Local cleanup**:
 
-1. Check sharing with [cleanup.sql](cleanup.sql) unchanged, from this skill's folder in the shell. It can take a minute.
-   `opencode-db - <root ID> "$(date -d '3 days ago' +%s%3N)" < cleanup.sql`
+1. Run `~/.config/opencode/plugins/done/scratch.ts <root ID>` to check sharing among sessions active in the last three days.
+   After a timeout, rerun the check. Each run resumes where the last one left off.
+   Keep the scratch after three timeouts or any other failure.
 2. Keep shared, missing or uncertain matches. `REFUSALS` hides sessions from the check.
    Keep `/tmp/opencode` and any directory containing paths cited in `/home/cullyn/cogikyo/docs/` (check with `grep -r`).
 3. Record count, size and purpose, and check which of your processes still use the selected paths.
