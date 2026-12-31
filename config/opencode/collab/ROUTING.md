@@ -481,18 +481,17 @@ The line uses launch names: `claude` for every Anthropic account, or the IDs tha
 
 ### Session models
 
-An explicit top-level pick, including `model` at launch, wins until the next Dashboard Apply.
-For a new session, the plugin checks the newest matching map rule, then the role's saved baseline, then PM Opus or `prefer`.
-Next come the Dashboard default, role defaults and the model preferences above, in that order.
-After a cap moves the session, the plugin restores the default once that provider has usage again, unless the user picked the model.
+An explicit top-level pick, including `model` at launch, beats rules and defaults until the next Dashboard Apply.
+With a Dashboard default, a new session takes the newest matching map rule, then PM Opus or `prefer`, then that default; role defaults don't run.
+Without one, role defaults (with `prefer` ahead for non-PMs) beat the model preferences above; a configured PM role default replaces Opus.
+After a cap moves the session, the plugin restores its target model once that provider has usage again, unless the user picked the model.
 Child lanes keep their resume rules under Lanes.
 
 For a new PM, pass its `role` to `session_create` and leave out `model`. The plugin starts it on Opus `xhigh`.
-For a new Contributor with routine work, pass `prefer: "<account>/claude-opus-5-6#high"`, using an account from `tools.opencode.models`.
+For a new Contributor with routine work, pass `prefer: "<account>/claude-opus-5-6#high"`, using an account from `tools.opencode.models`, not the `claude/` lane alias.
 Both give way to the user's choice for new sessions.
 Set `model` only for a pick he made or one this job needs, because it beats that choice.
-When a session becomes a PM, the plugin moves it to Opus unless an explicit pick or a matching map rule applies.
-Without a Dashboard default, a configured PM role default can replace Opus.
+When a session becomes a PM, the plugin moves it to Opus unless an explicit pick, a map switch, or a matching map rule applies.
 
 - **Effort:** leave it alone when the user picked it.
   - Lower unpinned effort only for a sustained mail-only stretch.
