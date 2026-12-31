@@ -86,7 +86,9 @@ export function* traces(
   ids: Iterable<string>,
   range = [-1, Number.MAX_SAFE_INTEGER],
 ) {
-  const query = host.query<Trace, [string, number, number]>(`${handed} AND m.seq>? AND m.seq<=? ORDER BY m.seq`);
+  const query = host.query<Trace, [string, number, number]>(
+    `${handed} AND likely(m.seq>?) AND m.seq<=? ORDER BY m.seq`,
+  );
   for (const session of ids) {
     for (const row of query.iterate(session, range[0], range[1])) {
       const first = marker(row, session, space);
