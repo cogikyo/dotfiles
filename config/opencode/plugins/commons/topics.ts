@@ -39,8 +39,8 @@ export function people(db: Database, events: readonly Stored[], extra: string[] 
   const rows = db
     .query<Row, [string]>(`SELECT id,title,directory,
     json_object('sessionRole',metadata -> '$.sessionRole','park',metadata -> '$.park') AS metadata
-    FROM session_v2 WHERE parent_id IS NULL AND id NOT GLOB 'ses_aut_*' AND json_type(metadata,'$.automation') IS NULL
-      AND id IN (SELECT value FROM json_each(?))`)
+    FROM session_v2 WHERE parent_id IS NULL AND id IN (SELECT value FROM json_each(?))
+      AND id NOT GLOB 'ses_aut_*' AND json_type(metadata,'$.automation') IS NULL`)
     .all(JSON.stringify([...ids].filter((id) => !hidden.has(id))));
   const visible = new Map<string, Person>();
   for (const { id, title, directory, metadata: raw } of rows) {
