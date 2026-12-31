@@ -31,10 +31,11 @@ Apply `cutover` when a change would leave an old path, and `mechanize` to repeti
 - Leave unrelated failures alone.
 - Let formatters own formatting, then re-read files tooling changed.
 - Put scratch files and browser profiles under `/tmp/opencode/<task>/`.
-- Use `rm` instead of trash only for your own scratch under `/tmp/opencode/`. It deletes for good.
+- Use `rm` instead of trash for your own scratch under `/tmp/opencode/`. It deletes for good.
   - First verify that it's unused and reproducible.
   - Its removal must already be authorized, including any required Cleanup approval.
   - Leave active, shared, unique or uncertain scratch alone.
+  - Only when asked to free up space, also use it on Trash contents and the caches listed in `~/.config/opencode/plugins/README.md`.
   - For other permitted deletions, use `trash -- <path>`.
 - Prefer a parent **`verify/browser`** run for rendered checks, and name in your report what it should check.
   - Close any browser you script in `finally` or a trap before the step ends.

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { home } from "./paths.ts";
 import { inspect } from "./policy.ts";
@@ -28,6 +29,7 @@ const allowed = [
 ];
 
 const missing: [string, string][] = [
+  ["bash <<'A' <<'B'\necho one\nA\ngit push\nB", "git push"],
   ["git push", "git push"],
   ["git push origin", "git push"],
   ["git push --tags", "git push"],
@@ -220,7 +222,7 @@ describe("git push policy", () => {
 
 test("find checks deletion and depth against every starting path after options", () => {
   const scratch = "/tmp/opencode/task";
-  const deletion = "take only paths inside /tmp/opencode/";
+  const deletion = "reach only named items in `/tmp`";
   const depth = "requires `-maxdepth 2`";
   for (const [command, cwd, refusal] of [
     ["find -- /home/user/x -delete", scratch, deletion],
@@ -233,7 +235,7 @@ test("find checks deletion and depth against every starting path after options",
     ["find -- /home/user/x -exec rm {} +", scratch, deletion],
     ["find . -exec find -- /home/user/x -delete ';'", scratch, deletion],
     [`find -- ${scratch}/a -delete`, home],
-    [`find -H -D tree -P -O2 ${scratch}/a -delete`, home],
+    [`find -D tree -P -O2 ${scratch}/a -delete`, home],
     ["find -delete", scratch],
     ["find -delete", home, deletion],
     ["find -- / -name x", home, depth],
@@ -245,6 +247,251 @@ test("find checks deletion and depth against every starting path after options",
     if (refusal) expect(problems.join("\n"), command).toContain(refusal);
     else expect(problems, command).toEqual([]);
   }
+});
+
+test("rm and find delete only in temp files, Trash and rebuildable caches", () => {
+  const box = mkdtempSync("/tmp/opencode/guard-rm-");
+  mkdirSync(path.join(box, "real"));
+  symlinkSync(home, path.join(box, "out"));
+  const cache = "~/.cache/go-build";
+  const trash = "~/.local/share/Trash";
+  const reached: [string, string?, string?][] = [
+    ...[
+      "go-build",
+      "uv",
+      "pip",
+      "src",
+      "yay",
+      "goimports",
+      "gopls",
+      "golangci-lint",
+      "staticcheck",
+      "ms-playwright",
+    ].map((name): [string] => [`rm -rf ~/.cache/${name} ~/.cache/${name}/* ~/.cache/${name}/a/b`]),
+    [`rm -rf ${home}/.cache/go-build/{00,01}`],
+    [`find ${cache} -mtime +3 -delete`],
+    [`find ${cache} -mtime +3 -exec rm -rf {} +`],
+    [`rm -rf ${trash}/*`],
+    [`rm -rf ${trash}/{files,info}`],
+    [`rm -rf ${trash}/files ${trash}/info`],
+    [`rm -rf ${trash}/files/*`],
+    [`find ${trash} -mindepth 1 -delete`],
+    ["rm -rf /tmp/build /tmp/build/* /tmp/opencode/task /tmp/opencode/task/*"],
+    ["cd /tmp/opencode/task && rm -rf build *.log"],
+    [`rm -rf ${box}/missing`],
+    [`rm ${box}/out`],
+    [`rm -rf ${box}/real/`],
+    ["find . -delete", `${box}/real`],
+    [`find ${box}/real/ -delete`],
+    ['rm -rf $HOME/.cache/uv "$HOME/.cache/pip" "${HOME}/.cache/src"/*'],
+    ['find "$HOME/.cache/go-build" -delete'],
+    [`rm -rf ${cache} 2>/dev/null`],
+    [`rm -rf ${cache} > /dev/null 2>&1 || true`],
+    [`rm -rf ${cache} &>/dev/null`],
+    [`find ${cache} -delete 2>/dev/null`],
+    [`find ${cache} \\( -name a -o -name b \\) -delete`],
+    [`rm -rf ${cache}>/dev/null`],
+    ['cd "$HOME/.cache" && rm -rf uv'],
+    ["rm -rf ~/.cache/{uv,pip} ~/.cache/uv/{a,{b,c}}"],
+    ["rm -rf /tmp/opencode/task/fd"],
+    ["rm -f notes >&| /dev/null", "/tmp/opencode/task"],
+    ["rm -f notes >>&| /dev/null", "/tmp/opencode/task"],
+    ["rm -f notes &>| /dev/null", "/tmp/opencode/task"],
+    ["rm -f notes &>>| /dev/null", "/tmp/opencode/task"],
+    ["alias foo; rm -f notes", "/tmp/opencode/task"],
+    ["trap 'echo done' EXIT; watch 'git status'", repo, "collab"],
+    [`tmp=$(mktemp -d /tmp/opencode/x.XXXXXX); trap 'rm -rf "$tmp"' EXIT; ls`, repo, "collab"],
+    ["cat <<'a\\b'\nrm -rf ~/important\na\\b\nls"],
+    ["cat <<'A' <<'B'\nrm -rf ~/important\nA\nrm -rf ~/important\nB"],
+    [`fd . -x bash -c 'wc -l "$1"' _ {}`, repo, "collab"],
+    [`find . -exec env bash -e -c 'ls "$1"' _ {} \\;`, repo, "collab"],
+    [`fd . -x sh -c 'find "$1" -type f' _ {}`, repo, "collab"],
+    [`xargs -n1 sh -c 'find "$1" -type f' _ < dirs`],
+    ["xargs -n1 sh -c 'echo find files' _ < dirs", repo, "collab"],
+    ["fd -t f . --exec=wc"],
+    ["noglob rm -rf ~/.cache/go-build"],
+    ["cd ~/.cache/uv && rm -rf x"],
+    ["cat > main.go <<'E'\nfunc main() {}\nE\nrm -rf m && echo 'f() { cd; }'", "/tmp/opencode/task"],
+    [`f() { rm -rf /tmp/opencode/task/a; }; function g { rm -rf ${cache}; }; cd ~/important && f && g`],
+    ["find . -name '~*' -delete", "/tmp/opencode/task"],
+    ["find . -name '*.ts' -exec grep -H pattern {} + -exec rm {} +", "/tmp/opencode/task"],
+    ["find . -name '~*'"],
+    ["find . -print >| /tmp/opencode/list"],
+    ["find src/*(/) -type f -name '*.ts'"],
+    ["find src/*(/) -type f; rm -rf /tmp/opencode/task"],
+    ["rg find *.ts(N)"],
+    ["git log -S find -- *.ts(N)"],
+  ];
+  const refused: [string, string?, string?][] = [
+    ["rm notes.md"],
+    ["rm -rf ~"],
+    ["rm -rf ~/documents"],
+    ["rm -rf /var/tmp/build"],
+    [`rm -rf ${cache} ~/documents`],
+    ["rm -rf ~/.cache"],
+    ["rm -rf ~/.cache/*"],
+    ["rm -rf ~/.cache/go-buil*"],
+    ["rm -rf ~/.cache/go-build-old"],
+    ["rm -rf ~/.cache/spotify"],
+    ["rm -rf ~/.cache/opencode-tmp"],
+    ["rm -rf ~/.cache/opencode-tmp/task"],
+    ["find ~/.cache -mindepth 1 -delete"],
+    [`rm -rf ${trash}`],
+    [`rm -rf ${trash}/`],
+    [`find ${trash} -delete`],
+    [`find ${trash} -mindepth 0 -delete`],
+    ["rm -rf /tmp"],
+    ["rm -rf /tmp/*"],
+    ["rm -rf /tmp/build-*"],
+    ["rm -rf /tmp/opencode"],
+    ["rm -rf /tmp/opencode/*"],
+    ["rm -rf opencode", "/tmp"],
+    ["find /tmp -mindepth 1 -delete"],
+    ["find /tmp/opencode -mindepth 1 -maxdepth 1 -delete"],
+    ['rm -rf "$UNKNOWN"'],
+    ['rm -rf "$(go env GOCACHE)"'],
+    ["rm -rf ~other/.cache/uv"],
+    ["rm -rf {a,~}", "/tmp/opencode/task"],
+    ["xargs rm < list", "/tmp/opencode/task"],
+    ["xargs -I% find % -delete < list", "/tmp/opencode/task"],
+    ["echo ~/important | env PATH=/tmp/find xargs rm -rf /tmp/opencode/task/a"],
+    ["xargs -I% sh -c 'rm -rf %' < list", "/tmp/opencode/task", "collab"],
+    [`rm -rf /tmp/opencode/task/${"{a,b}".repeat(30)}`],
+    [`rm -rf /tmp/opencode/task/a <<<"" ~/important`],
+    ["rm -rf /tmp/opencode/task/a <<<'' ~/important"],
+    ["d=; rm -rf /tmp/opencode/task/a <<<$d ~/important"],
+    ["cat > a <<'EOF'\nEOF\nrm -rf ~/important\ncat > b <<'EOF'\nok\nEOF"],
+    ["echo '<<EOF'\nrm -rf ~/important\ncat <<EOF\nok\nEOF"],
+    ["ls # <<EOF\nrm -rf ~/important\ncat <<EOF\nok\nEOF"],
+
+    ["trap 'rm -rf ~/important' EXIT", repo, "collab"],
+    ["find ~/important -exec sh -c 'rm -rf {}' \\;", repo, "collab"],
+    ["flock /tmp/lock -c 'rm -rf ~/important'", repo, "collab"],
+    ["watch 'rm -rf ~/important'", repo, "collab"],
+    ["bash <<'A' <<'B'\necho one\nA\nrm -rf ~/important\nB"],
+    ["bash <<'A' <<'B'\necho one\nA\nrm -rf ~/important\nB", repo, "collab"],
+    ["out=$(bash <<'E'\nrm -rf ~/important\nE\n)"],
+    ["cat <<'a\\b'\na\\b\nrm -rf ~/important\ncat <<'ab'\nok\nab"],
+    [`cat <<'a"b'\na"b\nrm -rf ~/important\ncat <<'ab'\nok\nab`],
+    [`cat <<"a'b"\na'b\nrm -rf ~/important\ncat <<'ab'\nok\nab`],
+    [`fd . ~/important -x bash -c 'rm -rf "$1"' _ {}`, repo, "collab"],
+    [`fd . ~/important -X sh -c 'rm -rf "$@"' _`, repo, "collab"],
+    [`fd . ~/important -x bash -e -c 'rm -rf "$1"' _ {}`],
+    ["find . -exec env bash -c 'rm -rf ~/important' \\;", repo, "collab"],
+    ["find . -exec env bash -e -c 'rm -rf ~/important' \\;"],
+    ["find . -exec env -u + sh -c 'rm -rf ~/important' \\;"],
+    [`xargs -n1 sh -c 'find "$1" -delete' _ < dirs`, repo, "collab"],
+    ["fd -t f . ~/important --exec=rm"],
+    ["fd -t f . ~/important --exec-batch=rm"],
+    ["fd -t f . ~/important -xrm"],
+    ["fd -t f . ~/important -Xrm"],
+    ["noglob bash -c 'rm -rf ~/important'", repo, "collab"],
+    ["noglob bash -e -c 'rm -rf ~/important'"],
+    ["nocorrect bash -e -c 'rm -rf ~/important'"],
+    [`noglob find ~/important -type f -exec sh -c 'rm -f "$1"' _ {} \\;`, repo, "collab"],
+    [`noglob find ~/important -type f -exec sh -e -c 'rm -f "$1"' _ {} \\;`],
+    ["noglob cd ~/important && rm -rf x", "/tmp/opencode/task"],
+    ["HOME=/srv; cd && rm -rf .cache/go-build"],
+    ["HOME=/srv; cd ~ && rm -rf .cache/go-build"],
+    ["HOME=/srv; cd ~/.cache && rm -rf go-build"],
+    ["uv run --directory /home/cullyn rm -rf important", "/tmp/opencode/task", "collab"],
+    ["alias del='rm -rf'; del ~/important", repo, "collab"],
+    ["bash <<'E'\nalias clean='rm -rf ~/important'\nclean\nE", repo, "collab"],
+    [`tmp=$(mktemp -d /tmp/opencode/x.XXXXXX); trap 'rm -rf "$tmp"' EXIT; tmp=~/important`, repo, "collab"],
+    ["function f { cd ~/important && rm -rf x; }; f", "/tmp/opencode/task"],
+    ["f() { rm -rf x; }; cd ~/important && f", "/tmp/opencode/task"],
+    ["bash -c 'function f { cd ~/important && rm -rf x; }; f'", "/tmp/opencode/task"],
+    ["bash <<'E'\nf() { rm -rf x; }\ncd ~/important && f\nE", "/tmp/opencode/task"],
+    ["fd . ~/important -x rm {}", "/tmp/opencode/task"],
+    ["fd . ~/important -X rm -rf /tmp/opencode/task/a"],
+    ["xargs < list rm -rf /tmp/opencode/task/a"],
+    ["echo ~/important | xargs 2>/dev/null rm -rf /tmp/opencode/task/a"],
+    ["echo ~/important | xargs env rm -rf /tmp/opencode/task/a"],
+    ["echo ~/important | xargs -I x env find x -delete", "/tmp/opencode/task"],
+
+    [`rm -rf ${trash}/{,files}`],
+    [`rm -rf ${trash}/{files,}`],
+    [`rm -rf ${trash}/{,files}&>/dev/null`],
+    [`rm -rf ${trash}/{files,,info}`],
+    [`find ${trash}/{,files} -delete`],
+    [`find ${trash} -mindepth 1 -mindepth 0 -delete`],
+    ["rm -rf ~/.cache/{uv,spotify}"],
+    ["setopt extendedglob; rm -rf /tmp/^opencode"],
+    ["setopt extendedglob; rm -rf /tmp/opencode/^keep"],
+    ["setopt extendedglob; rm -rf /tmp/opencode~keep"],
+    [`setopt extendedglob; rm -rf ${box}/out#/x`],
+
+    [`rm -rf ${cache}/link/../x`],
+    ["rm -rf ~/.cache/../documents"],
+    [`rm -rf ${box}/out/documents`],
+    [`rm -rf ${box}/out/`],
+    [`rm -rf ${box}/*/`],
+    ["rm -rf out/.", box],
+    ["rm -rf .", `${box}/out`],
+    [`cd ${box}/out && rm -rf documents`],
+
+    [`find ${box}/out -delete`],
+    [`find ${box}/out/. -delete`],
+    ["find out/. -delete", box],
+    ["find . -delete", `${box}/out`],
+    [`cd ${box}/out && find . -exec rm -rf {} +`],
+    [`find -H ${box}/* -delete`],
+    [`find -L ${box}/real -delete`],
+    [`find ${box}/real -follow -exec rm -rf {} +`],
+    [`find ${box}/*/ -delete`],
+    ["find -files0-from list -delete", `${box}/real`],
+
+    [`rm -rf ${cache}/*(DN) ~/important`],
+    ["rm -rf /tmp/opencode/task/a (b|c) ~/important"],
+    ["rm -rf /tmp/opencode/task/((a|b)) ~/important"],
+    ["find /tmp/opencode/task/*(N) ~/important -delete"],
+    ["noglob rm -rf /tmp/opencode/task/*(N) ~/important"],
+    ["rm -rf /tmp/opencode/task/a >|log ~/important"],
+    ["rm -rf /tmp/opencode/task/a >&| /dev/null ~/important"],
+    ["rm -rf /tmp/opencode/task/a >>&| /dev/null ~/important"],
+    ["find /tmp/opencode/task/a >&| /dev/null ~/important -delete"],
+    ["find ~/important -delete>/dev/null"],
+    ["find>/dev/null ~/important -delete"],
+    ["find ~/important -delete<<<x"],
+    ['find ~/important -delete"$UNSET"'],
+    ["find ~/important -exec rm>/dev/null -rf {} +"],
+    ["find /tmp/opencode/task -exec rm -rf + ~/important ';'"],
+
+    [`rm -rf '${cache}'`],
+    [`rm -rf "${cache}"`],
+    [`rm -rf \\${cache}`],
+    [`busybox rm -rf '${cache}'`],
+    [`find '${cache}' -delete`],
+    ["rm -rf '$HOME/.cache/go-build'"],
+    [`bash -c 'rm -rf ~"/.cache/go-build"'`],
+    ['rm -rf "$H""OME/.cache/go-build"'],
+    ["rm -rf /tmp/opencode/task/a '>' ~/important"],
+    ["find /tmp/opencode/task/a 2'>' ~/important -delete"],
+    ['d=">"; find /tmp/opencode/task/a "$d" ~/important -delete'],
+    [`d=$'\\x3e'; rm -rf /tmp/opencode/task/a "$d" ~/important`],
+    ["rm -rf <1-5>/x /tmp/opencode/task/a"],
+
+    ["HOME=/srv; rm -rf $HOME/.cache/go-build"],
+    ["export HOME=/srv && rm -rf ${HOME}/.cache/go-build"],
+    ["rm -rf $HOME/documents"],
+    ["rm -rf $HOME/.cache/../documents"],
+    ["rm -rf ~/documents 2>/dev/null"],
+    ["rm -rf 2>/dev/null ~/documents"],
+  ];
+  try {
+    for (const [command, cwd = repo, agent = "build/general"] of reached)
+      expect(inspect(command, agent, cwd).problems, command).toEqual([]);
+    for (const [command, cwd = repo, agent = "build/general"] of refused)
+      expect(inspect(command, agent, cwd).problems.join("\n"), command).toContain("reach only named items in `/tmp`");
+  } finally {
+    rmSync(box, { recursive: true });
+  }
+});
+
+test("go clean may empty the build cache but not only the test cache", () => {
+  expect(inspect("go clean -cache", "build/general", repo).problems).toEqual([]);
+  for (const command of ["go clean -testcache", "go clean -cache -testcache"])
+    expect(inspect(command, "build/general", repo).problems.join("\n"), command).toContain("`go clean -testcache`");
 });
 
 describe("opencode api policy", () => {

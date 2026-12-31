@@ -1953,10 +1953,31 @@ The guard refuses a local `find` if any starting path resolves to `/` or `/tmp/o
 It skips paths it can't resolve, such as a relative path after `cd` in a subshell.
 This depth limit applies only to `find` in the `shell` tool.
 
-`rm`, `find -delete`, and `find -exec rm` require paths inside `/tmp/opencode/`, written literally or through variables assigned earlier in the command, absolute or relative to a known `workdir` or `cd <dir> &&` target.
-`rm` is checked behind any command (`noglob`, `busybox`, and others) except subcommand-style `rm` under `docker`, `podman`, `nerdctl`, `kubectl`, `npm`, `pnpm`, `yarn`, `bun`, `cargo`, and `brew`; any `rm` inside a `find -exec` segment is handled by the `find` check (allowing `{}`).
-For `rm`, this includes quoted, unchanged variables from `mktemp -d` under `/tmp/opencode` earlier in the same command; templates must not contain whitespace.
-They reject `..`, trailing slashes, and top-level globs; `xargs rm` is denied.
+`rm`, `find -delete`, and `find -exec rm` reach only these places:
+
+- **Temp files:** named items in `/tmp` and `/tmp/opencode`, and anything below them.
+  - Globs directly in either folder are refused.
+- **Trash:** anything inside `~/.local/share/Trash`, including `Trash/*` and `find ~/.local/share/Trash -mindepth 1 -delete`.
+  - The Trash folder itself stays.
+- **Caches:** `go-build`, `uv`, `pip`, `src`, `yay`, `goimports`, `gopls`, `golangci-lint`, `staticcheck` and `ms-playwright` in `~/.cache`, whole or in part.
+
+The guard reads the command text without running it. It checks every delete it finds there and refuses paths it can't work out.
+It's a static check with limits: it doesn't read saved or sourced scripts, or see links made earlier in the same command.
+
+- **Paths** can be literal, start with `~/`, `$HOME/` or `"$HOME/…"`, or use variables assigned earlier in the command.
+  - They're absolute or relative to a known `workdir` or `cd <dir> &&` target.
+    Relative paths are refused if the command defines a function or alias.
+  - Quoted, unchanged variables from `mktemp -d` under `/tmp/opencode` also work for `rm`, if the template has no whitespace.
+  - A quoted `~`, a literal, unexpanded `$HOME`, `..` and zsh patterns such as `*(N)` are refused.
+  - If the command names `HOME` any other way, such as setting it, `~/`, `$HOME` and relative paths after a bare `cd` are refused.
+- **Links** in parent folders are resolved first, and so is each folder `find` starts from.
+  - `rm <link>` removes only the link, but a trailing slash needs a real folder.
+  - A deleting `find` can't use `-H`, `-L`, `-follow` or `-files0-from`.
+- **Wrappers** such as `env`, `noglob` and `busybox` are read through, and a delete run by `xargs` or `fd` is refused.
+  - `sh -c` scripts run by `xargs`, `fd` or `find -exec` are read for deletes too.
+  - Scripts that `collab` hands to `trap`, `watch`, `flock`, `alias` and the like are checked too.
+  - `rm` as a subcommand of `docker`, `podman`, `nerdctl`, `kubectl`, `npm`, `pnpm`, `yarn`, `bun`, `cargo` or `brew` is exempt.
+
 The refusal says to leave uncertain files where they are and use `trash -- <path>` only for other permitted deletions.
 
 Every agent except `collab` may run recognized read-only Git commands or Git in self-contained scratch repos under `/tmp/opencode`, subject to path and config checks; mutations in real repos are denied.
@@ -2036,11 +2057,13 @@ It's an early refusal and not a boundary, since a shell can always spell a comma
 It adds the same pointer when shell output says sudo needed a terminal or a password.
 
 For every agent, it denies shell assignments of `GOCACHE` or `GOMODCACHE`, or of `XDG_CACHE_HOME` on a `go` command, since a per-task Go cache starts every build cold.
+`go clean -cache` is allowed, but `go clean -testcache` isn't.
 For every agent and tool, it rejects inputs naming nonexistent default XDG user dirs relocated by `user-dirs.dirs`, except fields used to find or fix stale references and `subagent` prompts, and lists the configured dirs in the denial.
 Use `x` for X search, `tools.opencode.sessions` inside `execute` for history, `session_create` for new sessions, and `session_role` for session roles.
 Prefer `workdir`; V2 resolves each remaining `cd` argument against it, so chained relative changes can cause false external-directory prompts.
 The `context`, `compaction`, and `generate` hooks describe parallel calls and the single zsh shell environment, including temporary files under `/tmp/opencode/`.
-They tell agents to use `rm` only for their own unused, reproducible scratch there once its removal is authorized, and `trash -- <path>` for other permitted deletions.
+They tell agents to use `rm` for their own unused, reproducible scratch once its removal is authorized, and for Trash and the listed caches only when asked to free up space.
+Other permitted deletions go through `trash -- <path>`.
 
 ### Restricted reads and web access
 

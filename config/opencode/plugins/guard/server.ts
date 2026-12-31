@@ -6,7 +6,7 @@ import path from "node:path";
 import { check, fetchPublic, formats, type Request } from "./fetch.ts";
 import { forgeRequest, serverReason, serverWrite } from "./forge.ts";
 import { screen, temp } from "./paths.ts";
-import { publicWeb, redeemReason, redeemRequest } from "./policy.ts";
+import { publicWeb, reach, redeemReason, redeemRequest } from "./policy.ts";
 import { guard } from "./release.ts";
 import { review, text } from "./review.ts";
 import { blocked, hinted, prompts } from "./sudo.ts";
@@ -61,7 +61,7 @@ function describe(event: { agent: string; tools: Record<string, { description: s
       webfetch.description = `${webfetch.description} To fetch several URLs, batch them as parallel webfetch calls in one message${scripts}.`;
     }
     if (!shell) return;
-    shell.description = `${shell.description} Calls in one message run in parallel, so read a command's output file in a later message. The shell is zsh: an unquoted \`$var\` expands to one word, so pass lists as arrays. Write temporary files under \`${temp}/\`. \`rm\` works only on paths inside it and deletes for good. Use \`rm\` instead of trash for your own scratch there, but only after you've verified that it's unused and reproducible and that its removal is already authorized, including any required Cleanup approval. Leave active, shared, unique or uncertain scratch alone. For other permitted deletions, use \`trash -- <path>\`.`;
+    shell.description = `${shell.description} Calls in one message run in parallel, so read a command's output file in a later message. The shell is zsh: an unquoted \`$var\` expands to one word, so pass lists as arrays. Write temporary files under \`${temp}/\`. \`rm\` deletes for good and reaches ${reach}. Use it instead of trash for your own scratch, but only once you've verified that it's unused and reproducible and that its removal is already authorized, including any required Cleanup approval. Leave active, shared, unique or uncertain scratch alone. Use it on those caches and Trash only when you're asked to free up space. For other permitted deletions, use \`trash -- <path>\`.`;
   });
 }
 

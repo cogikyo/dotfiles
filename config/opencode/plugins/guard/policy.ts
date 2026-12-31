@@ -8,6 +8,9 @@ import { absent, brain, expand, firefox, home, located, screen, temp, tilde, wit
 import {
   argv,
   type Command,
+  defined,
+  feeders,
+  finish,
   flags,
   type Handoffs,
   type Launch,
@@ -600,46 +603,109 @@ function targets(args: string[]) {
   return [...flagged.filter((arg) => arg === "-" || !arg.startsWith("-")), ...rest];
 }
 
-function removable(operand: string, cwd: string | undefined) {
-  if (/[$`]/u.test(operand) || /^[~=]/u.test(operand) || operand.endsWith("/") || operand.includes("..")) return false;
-  if (path.isAbsolute(operand) && operand.split("/").includes(".")) return false;
-  if (!path.isAbsolute(operand) && cwd === undefined) return false;
-  const target = path.resolve(cwd ?? "/", operand);
-  const dir = path.dirname(target);
-  if (/[*?[{]/u.test(dir)) return false;
+const trash = path.join(home, ".local/share/Trash");
+const rebuildable = [
+  "go-build",
+  "uv",
+  "pip",
+  "src",
+  "yay",
+  "goimports",
+  "gopls",
+  "golangci-lint",
+  "staticcheck",
+  "ms-playwright",
+];
+const rooms: { dir: string; whole?: boolean; contents?: boolean }[] = [
+  { dir: temp },
+  { dir: "/tmp" },
+  { dir: trash, contents: true },
+  ...rebuildable.map((name) => ({ dir: path.join(home, ".cache", name), whole: true, contents: true })),
+];
+export const reach = `only named items in \`/tmp\` and \`${temp}\`, anything inside \`${tilde(trash)}\`, and these \`~/.cache\` folders: ${rebuildable.map((name) => `\`${name}\``).join(", ")}`;
+const wild = /[*?[^#~]/u;
+
+function disposable(real: string, contents: boolean) {
+  const room = rooms.find(({ dir }) => within(real, dir));
+  return room !== undefined && (real !== room.dir || Boolean(contents ? room.contents : room.whole));
+}
+
+function aimed(word: string, cwd: string | undefined) {
+  if (/[$`{]|\.\.|^[~=]/u.test(word)) return undefined;
+  if (path.isAbsolute(word)) return path.resolve(word);
+  return cwd === undefined ? undefined : path.resolve(cwd, word);
+}
+
+function spread(word: string): string[] {
+  if (word.split(",").length > 32) return ["$"];
+  let words = [word];
+  while (words.length <= 256) {
+    const next = words.flatMap((item) => {
+      const [, before, choices, after] = /^(.*?)\{([^{}]*,[^{}]*)\}(.*)$/su.exec(item) ?? [];
+      return choices === undefined ? [item] : choices.split(",").map((choice) => before + choice + after);
+    });
+    if (next.length === words.length) return words;
+    words = next;
+  }
+  return ["$"];
+}
+
+function removable(word: string, cwd: string | undefined) {
+  const target = aimed(word, cwd);
+  if (target === undefined) return false;
+  const { dir, base } = path.parse(target);
+  if (wild.test(dir)) return false;
+  if (/(?:^|\/)\.?$/u.test(word) && !lstatSync(target).isDirectory()) return false;
+  const real = located(dir);
+  return wild.test(base) ? disposable(real, true) : disposable(path.join(real, base), false);
+}
+
+function sweepable(word: string, cwd: string | undefined, contents: boolean) {
+  if (wild.test(word)) return removable(word, cwd);
+  const target = aimed(word, cwd);
+  return target !== undefined && disposable(located(target), contents);
+}
+
+function fed(words: readonly string[]) {
+  return words.some((word) => feeders.has(path.basename(word)));
+}
+
+function deletion({ command, dir, words = [], fed: piped }: Launch) {
+  const [name, ...rest] = command;
+  const args = argv(rest);
+  if (name !== "rm" && (name !== "find" || !erases(args))) return true;
+  if (piped || fed(words.slice(0, -command.length))) return false;
   try {
-    const real = located(dir);
-    return within(real, temp) && !(real === temp && /[*?[{]/u.test(path.basename(target)));
+    if (name === "find") return sweep(args, dir);
+    const files = targets(args).flatMap(spread);
+    return files.length > 0 && files.every((file) => removable(file, dir));
   } catch {
     return false;
   }
 }
 
-function deletion({ command, dir }: Launch) {
-  const [name, ...args] = command;
-  if (name === "rm") {
-    const files = targets(args);
-    return files.length > 0 && files.every((file) => removable(file, dir));
-  }
-  if (name === "xargs") return !wrapped(command).some((word) => path.basename(word) === "rm");
-  return name !== "find" || sweep(args, dir);
-}
-
 function segments(args: string[], dir: string | undefined) {
   return args.flatMap((arg, at) => {
     if (!runners.has(arg)) return [];
-    const end = args.findIndex((word, after) => after > at && (word === ";" || word === "+"));
     const base = arg === "-exec" || arg === "-ok" ? dir : undefined;
-    return [{ words: args.slice(at + 1, end < 0 ? undefined : end), base }];
+    return [{ words: args.slice(at + 1, finish(args, at)), base }];
   });
 }
 
 function confined({ words, base }: { words: string[]; base: string | undefined }): boolean {
   return words.every((word, at) => {
     const name = path.basename(word);
-    if (name === "find") return sweep(words.slice(at + 1), base);
-    return name !== "rm" || targets(words.slice(at + 1)).every((file) => file === "{}" || removable(file, base));
+    const rest = words.slice(at + 1);
+    if ((name === "rm" || name === "find") && fed(words.slice(0, at))) return false;
+    if (name === "find") return deletion({ command: ["find", ...rest], dir: base });
+    const files = name === "rm" ? targets(rest).flatMap(spread) : [];
+    return files.every((file) => file === "{}" || removable(file, base));
   });
+}
+
+function unexecuted(args: string[]): string[] {
+  const at = args.findIndex((arg) => runners.has(arg));
+  return at < 0 ? args : [...args.slice(0, at), ...unexecuted(args.slice(finish(args, at) + 1))];
 }
 
 function findPaths(args: string[]) {
@@ -659,13 +725,22 @@ function findPaths(args: string[]) {
   return roots.length > 0 ? roots : ["."];
 }
 
-function sweep(args: string[], dir: string | undefined): boolean {
-  const execs = segments(args, dir);
-  if (!execs.every(confined)) return false;
-  const removes = execs.some(({ words }) => words.some((word) => path.basename(word) === "rm"));
-  if (!removes && !args.includes("-delete")) return true;
-  const roots = new Set([...findPaths(args), ...findPaths(argv(args))]);
-  return roots.values().every((root) => removable(root, dir));
+function erases(args: string[]) {
+  return (
+    args.some((arg) => /^-(?:delete$|\{|d.*[$`{])/u.test(arg)) ||
+    segments(args, undefined).some(({ words }) => words.some((word) => path.basename(word) === "rm"))
+  );
+}
+
+function sweep(args: string[], dir: string | undefined) {
+  const own = unexecuted(args);
+  if (own.some((arg) => /^-(?:[HL]|follow|files0-from)$/u.test(arg))) return false;
+  if (!segments(args, dir).every(confined)) return false;
+  const depths = own.flatMap((arg, at) => (arg === "-mindepth" ? [own[at + 1]] : []));
+  const contents = depths.length > 0 && depths.every((depth) => /^[1-9]\d*$/u.test(depth));
+  return findPaths(args)
+    .flatMap(spread)
+    .every((start) => sweepable(start, dir, contents));
 }
 
 function broadFind({ command, dir }: Launch) {
@@ -1025,7 +1100,7 @@ function recaches({ command: [name, ...args], env = [] }: Launch) {
 
 const counted = /^--?(?:test\.)?count(?:=|$)/u;
 const narrowed = /^--?(?:test\.)?(?:run|bench|fuzz)(?:=|$)/u;
-const wipes = /^--?(?:test)?cache(?:=|$)/u;
+const wipes = /^--?testcache(?:=|$)/u;
 
 function goflags(words: readonly string[]) {
   return words.flatMap((word) => (word.startsWith("GOFLAGS=") ? word.slice(8).split(/[\s'"]+/u) : []));
@@ -1329,7 +1404,7 @@ type Reading = Invocation & { head: boolean; hidden: boolean; remote?: true };
 function readings(launched: Launch[], local: boolean, handoffs: Handoffs = false) {
   const calls: Reading[] = [];
   const removals: Launch[] = [];
-  for (const { command, dir, words: whole } of launched) {
+  for (const { command, dir, words: whole, fed: piped } of launched) {
     const scripts = remote(command);
     if (scripts.length > 0) {
       for (const script of scripts)
@@ -1352,6 +1427,7 @@ function readings(launched: Launch[], local: boolean, handoffs: Handoffs = false
       continue;
     }
     const words = argv(command);
+    const origin = [...(whole?.slice(0, -command.length) ?? []), ...words];
     const subs = new Set<number>();
     let handed = false;
     const data = inert(words);
@@ -1385,9 +1461,9 @@ function readings(launched: Launch[], local: boolean, handoffs: Handoffs = false
         calls.push({ args: rest, cwd: dir, local, head: at === 0, hidden });
         if (relay && (at === 0 || deep)) calls.push({ args: relay, cwd: undefined, local, head: false, hidden: true });
       } else if (base === "find") {
-        removals.push({ command: ["find", ...words.slice(at + 1)], dir });
+        removals.push({ command: ["find", ...words.slice(at + 1)], dir, words: origin, fed: piped });
       } else if (base === "rm" && !subs.has(at) && !swept(words, at) && !exempt(words, at))
-        removals.push({ command: ["rm", ...words.slice(at + 1)], dir });
+        removals.push({ command: ["rm", ...words.slice(at + 1)], dir, words: origin, fed: piped });
     });
   }
   return { calls, removals };
@@ -1421,7 +1497,6 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
   if (owner)
     for (const read of [launches, respaced])
       searches.push(readings(read(source, workdir, {}, "unseen"), trust && !launched.some(strays), "unseen").calls);
-  const removals = [...primary.removals, ...respace.removals];
   const found = new Set<string>();
   const soft = new Map<string, string>();
   const raise = (reason: string, line: string) => {
@@ -1500,10 +1575,18 @@ export function inspect(source: string, agent: string | undefined, workdir: stri
       "a shell here reads its script from stdin, a pipe, or a device the guard cannot see; pass the script with `-c` or a heredoc instead",
     );
   }
-  if (![...launched, ...removals].every(deletion)) {
+  const strict = launches(source, workdir, {}, "unseen", {
+    home: /\bHOME\b/u.test(source.replace(/\$HOME\b|\$\{HOME\}/gu, "")) ? undefined : home,
+  });
+  const adrift = strict.some(
+    ({ command: [name, ...rest], command }) =>
+      command === defined || name === "function" || (name === "alias" && rest.some((arg) => arg.includes("="))),
+  );
+  const placed = adrift ? strict.map((launch) => ({ ...launch, dir: undefined })) : strict;
+  if (![...placed, ...readings(placed, trust).removals].every(deletion)) {
     raise(
-      `\`rm\`, \`find -delete\`, and \`find -exec rm\` take only paths inside ${temp}/, written literally or through a variable assigned earlier in the command, absolute or relative to a known directory (\`workdir\`, or \`cd <dir> &&\`), without \`..\`, a trailing slash, or a top-level glob, and \`xargs rm\` is not allowed; leave uncertain files where they are, and use \`trash -- <path>\` only for other permitted deletions`,
-      `it deletes for good, and not clearly inside ${temp}`,
+      `\`rm\`, \`find -delete\`, and \`find -exec rm\` reach ${reach}; write each path plainly: literal, from \`~/\` or \`$HOME/\`, or through a variable assigned earlier in the command, absolute or relative to a known directory (\`workdir\`, or \`cd <dir> &&\`, but not in a command that defines a function or alias), without \`..\`, a quoted \`~\`, \`(…)\` patterns or links that lead elsewhere; a trailing slash needs a real folder, \`find\` can't use \`-H\`, \`-L\`, \`-follow\` or \`-files0-from\`, and \`xargs\` or \`fd\` can't run a delete; leave uncertain files where they are, and use \`trash -- <path>\` only for other permitted deletions`,
+      `it deletes for good, and not clearly inside temp files, caches or Trash`,
     );
   }
   if ([...launched, ...spaced].some(broadFind)) {

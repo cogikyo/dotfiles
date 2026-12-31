@@ -8,6 +8,7 @@ export type Launch = {
   dirs?: ReadonlySet<string>;
   env?: readonly string[];
   guess?: Guess;
+  fed?: boolean;
   words?: readonly string[]; // the simple command this came from, shared by its wrapper and target
 };
 type Guess = { wrapper: string; flag: string };
@@ -20,10 +21,11 @@ type Context = {
   known: Record<string, string>;
   handoffs: Handoffs;
   paths?: { base: string; dirs: Set<string> };
+  strict?: { home?: string; temps?: ReadonlyMap<string, string>; bodies?: (string | undefined)[] };
 };
 type Scope = Context & {
   dir: string | undefined;
-  bodies: string[];
+  bodies: (string | undefined)[];
   dynamic: ReadonlySet<number>;
   temporary: ReadonlyMap<number, string>;
   literal?: boolean;
@@ -37,12 +39,23 @@ export const opaque: Command = [""];
 export const streamed: Command = [""];
 export const redirection = ">";
 export const unseen: Command = [""];
+export const defined: Command = [""];
 const bare: Command = [""];
 const assignment = /^([A-Za-z_]\w*)\+?=/u;
 const binding = /^[A-Za-z_]\w*=/u;
 const redirect = /^(?:\d+|\{[A-Za-z_]\w*\})?(?:[<>]|&>)/u;
 const heredoc =
   /(<<-?\s*)(['"]?)((?<=')[^'\n]+|(?<=")[^"\n]+|(?<!['"])[^\s;&|()<>'"\\]+)\2([^\n]*)\n([\s\S]*?)\n\s*\3[ \t]*(?=\n|$)/gu;
+const opening = /<<(-?)[ \t]*((?:\\[^\n]|'[^'\n]*'|"[^"\n]*"|[^\s;&|()<>'"\\`$\uE000])+)/uy;
+const bareToken =
+  /\\[\s\S]|\$'(?:\\[\s\S]|[^'\\])*'|'[^']*'|\$?\(\(?|<<<|(?<![^\s;&|()])#[^\n]*|[^\\$'"`()<#\s;&|]+|[\s\S]/uy;
+const quotedToken = /\\[\s\S]|\$\(\(?|[^\\$"`]+|[\s\S]/uy;
+const nullary = /\(\s*\)/uy;
+const range = /<\d*-\d*>/uy;
+export const feeders = new Set(["xargs", "fd"]);
+const unreadable: Command = ["rm"];
+const modifiers = new Set(["noglob", "nocorrect"]);
+const deleters = new Set(["rm", "find"]);
 const marker = /^0?<<-?\uE000(\d+)$/u;
 const inert = new Set(["cd", "chdir", "echo", "true", "false", "test", "[", "pwd", ":", "printf"]);
 const builtins = new Set(
@@ -119,10 +132,11 @@ export function launches(
   dir?: string,
   known: Record<string, string> = {},
   handoffs: Handoffs = true,
+  strict?: Context["strict"],
 ): Launch[] {
-  const blind = walk(source, dir, { depth: 0, resolve: false, known, handoffs });
+  const blind = walk(source, dir, { depth: 0, resolve: false, known, handoffs, strict });
   if (!source.includes("$") || !steady(source, blind)) return blind;
-  return walk(source, dir, { depth: 0, resolve: true, known, handoffs });
+  return walk(source, dir, { depth: 0, resolve: true, known, handoffs, strict });
 }
 
 export function literalLaunches(source: string, dir: string, handoffs: boolean) {
@@ -191,17 +205,20 @@ function unquote(word: string) {
 
 function walk(source: string, dir: string | undefined, context: Context): Launch[] {
   if (context.depth > maxDepth) return [{ command: opaque, dir }];
-  const bodies: string[] = [];
+  const written: string[] = [];
+  const bodies = context.strict ? (context.strict.bodies ?? []) : written;
   const unquoted: string[] = [];
-  const prepared = unheredoc(source, bodies, unquoted);
+  const prepared = context.strict ? unwritten(source, bodies, unquoted) : unheredoc(source, written, unquoted);
   const lexer = new Lexer(prepared, context).run();
-  const inner = { ...context, depth: context.depth + 1 };
+  const strict = context.strict && { ...context.strict, bodies, temps: lexer.lasting(context.strict.temps) };
+  const inner = { ...context, depth: context.depth + 1, strict };
   const launched = [
     ...lexer.redirects.flatMap(({ segment, word }): Launch[] => {
       const target = lexer.segments[segment][word + 1];
       return target === undefined ? [] : [{ command: [redirection, target], dir, dirs: context.paths?.dirs }];
     }),
     ...expansions(lexer, inner),
+    ...(lexer.defines ? [{ command: defined, dir }] : []),
     ...unquoted.flatMap((body) => walk(`: "${body.replaceAll('"', '\\"')}"`, undefined, inner)),
   ];
   let here = dir;
@@ -223,7 +240,7 @@ function walk(source: string, dir: string | undefined, context: Context): Launch
     }
     if (step.moved) {
       const clean = navigators.has(words[0]) && lexer.levels[index] === 0 && op === "&&" && !/\|/u.test(before);
-      here = clean ? destination(words, here) : undefined;
+      here = clean ? destination(words, here, context.strict ? context.strict.home : home) : undefined;
       after = undefined;
     }
     if (breaks.has(op)) here = after;
@@ -243,9 +260,9 @@ function expansions({ subs, sums, hidden }: Lexer, context: Context): Launch[] {
   ];
 }
 
-function destination([name, ...args]: string[], base: string | undefined) {
+function destination([name, ...args]: string[], base: string | undefined, start: string | undefined) {
   if (name === "popd") return undefined;
-  if (args.length === 0) return name === "cd" || name === "chdir" ? home : undefined;
+  if (args.length === 0) return name === "cd" || name === "chdir" ? start : undefined;
   const [to] = args;
   if (args.length > 1 || to === "" || /^[~+-]/u.test(to) || /[$`*?[{]/u.test(to)) return undefined;
   if (to.split("/").includes("..")) return undefined;
@@ -357,6 +374,66 @@ function unheredoc(source: string, bodies: string[], unquoted: string[]) {
   });
 }
 
+function unwritten(source: string, bodies: (string | undefined)[], unquoted: string[]) {
+  const nest: string[] = [];
+  const pending: { index: number; dash: string; end: string; raw: string }[] = [];
+  let prepared = "";
+  let at = 0;
+  while (at < source.length) {
+    const top = nest.at(-1);
+    opening.lastIndex = at;
+    const start = top === '"' || nest.includes("((") ? null : opening.exec(source);
+    if (start) {
+      const [whole, dash, raw] = start;
+      const index = bodies.push(undefined) - 1;
+      pending.push({ index, dash, end: unmarked(raw), raw });
+      prepared += `<<${dash}\uE000${index}`;
+      at += whole.length;
+      continue;
+    }
+    const tokens = top === '"' ? quotedToken : bareToken;
+    tokens.lastIndex = at;
+    const token = tokens.exec(source)?.[0] ?? source[at];
+    prepared += token;
+    at += token.length;
+    if (token === "\n" && top !== '"') {
+      for (const { index, dash, end, raw } of pending.splice(0)) {
+        const rest = source.slice(at);
+        const last = new RegExp(`^${dash && "\\t*"}${RegExp.escape(end)}$`, "mu").exec(rest);
+        if (!last) continue;
+        const body = rest.slice(0, last.index).replace(/\n$/u, "");
+        bodies[index] = body;
+        if (end === raw) unquoted.push(body);
+        at += last.index + last[0].length + 1;
+      }
+    } else if (token === '"' || token === "`") {
+      if (top === token) nest.pop();
+      else nest.push(token);
+    } else if (token.endsWith("((") && !token.startsWith("\\")) nest.push("((", "(");
+    else if (token === "(" || token === "$(") nest.push("(");
+    else if (token === ")" && top?.startsWith("(")) nest.pop();
+  }
+  return prepared;
+}
+
+function unmarked(word: string) {
+  return word.replace(
+    /'([^']*)'|"([^"]*)"|\\(.)/gu,
+    (_, single?: string, double?: string, escaped?: string) =>
+      single ?? double?.replace(/\\([\\"$`])/gu, "$1") ?? escaped ?? "",
+  );
+}
+
+function scripts(words: string[], start: number, scope: Scope, fed: boolean) {
+  const dir = fed || words.some((word) => word === "-execdir" || word === "-okdir") ? undefined : scope.dir;
+  return words.flatMap((word, at) => {
+    if (at < start || !shells.has(path.basename(word))) return [];
+    const { next, script } = interpreter(words, at + 1);
+    if (!script || words[next] === undefined) return [];
+    return walk(words[next], dir, scope).map((launch) => (fed ? { ...launch, fed } : launch));
+  });
+}
+
 function peel(words: string[], scope: Scope, from: Start[] = [{ at: 0 }]) {
   const launched: Launch[] = [];
   const leaves: { index: number; dir: string | undefined }[] = [];
@@ -385,6 +462,11 @@ function peel(words: string[], scope: Scope, from: Start[] = [{ at: 0 }]) {
       ...(env.length ? { env } : {}),
       ...(guess ? { guess } : {}),
     });
+    if (scope.strict && (feeders.has(name) || name === "find"))
+      launched.push(...scripts(words, index + 1, { ...scope, dir }, feeders.has(name)));
+    if (scope.strict && name === "fd")
+      for (const run of values(scan(words, index + 1), ["x", "X", "exec", "exec-batch"]))
+        launched.push({ command: [path.basename(run)], dir, fed: true });
     if (scope.paths) {
       const next = literalDestination(command, dir);
       const base = literalDestination(command, scope.paths.base);
@@ -441,6 +523,14 @@ function writes(words: string[], dir: string | undefined): Launch[] {
   });
 }
 
+export function finish(args: string[], start: number) {
+  const end = args.findIndex(
+    (word, at) =>
+      at > start && (word === ";" || (word === "+" && args[at - 1] === "{}" && args[start].startsWith("-exec"))),
+  );
+  return end < 0 ? args.length : end;
+}
+
 function nested(words: string[], index: number, scope: Scope, covered = new Set<number>()): Launch[] {
   const name = path.basename(words[index]);
   const start = index + 1;
@@ -462,7 +552,9 @@ function nested(words: string[], index: number, scope: Scope, covered = new Set<
   }
   return args.flatMap((arg, at) => {
     if (!runners.has(arg)) return [];
-    const end = args.findIndex((word, after) => after > at && (word === ";" || word === "+"));
+    const end = scope.strict
+      ? finish(args, at)
+      : args.findIndex((word, after) => after > at && (word === ";" || word === "+"));
     const inner = args[at + 1];
     const dir = arg === "-exec" || arg === "-ok" ? scope.dir : undefined;
     if (!shells.has(path.basename(inner ?? "")))
@@ -631,6 +723,7 @@ function unwrap(words: string[], index: number, scope: Scope, launched: Launch[]
     if (devices.test(argv(words.slice(start))[0] ?? "")) stdin(words, start, scope, launched);
     return [];
   }
+  if (scope.strict && modifiers.has(name)) return [{ at: start }];
   if (name === "command") {
     const { next, found } = options(words, start, { short: "", long: [] });
     return found.some((option) => option.flag === "v" || option.flag === "V") ? undefined : [{ at: next }];
@@ -665,6 +758,9 @@ function values(found: Option[], names: string[], shape = /^/u) {
 }
 
 function stdin(words: string[], start: number, scope: Scope, launched: Launch[]) {
+  const inputs = words.slice(start).filter((word) => /^0?<</u.test(word));
+  const lost = inputs.some((word) => marker.test(word) && scope.bodies[Number(marker.exec(word)?.[1])] === undefined);
+  if (scope.strict && (inputs.length > 1 || lost)) launched.push({ command: unreadable, dir: scope.dir });
   for (let at = start; at < words.length; at++) {
     const word = words[at];
     const body = marker.exec(word)?.[1];
@@ -716,15 +812,18 @@ class Lexer {
   readonly subs: string[] = [];
   readonly sums: string[] = [];
   hidden = false;
+  defines = false;
   private bound = 0;
   private word = "";
   private open = false;
+  private start = 0;
   private at = 0;
   readonly ops: string[] = [];
   readonly levels: number[] = [0];
   private readonly vars: Map<string, string>;
   private readonly resolve: boolean;
   private readonly paths: boolean;
+  private readonly strict: Context["strict"];
   private joined = false;
   private blocks = 0;
   private parens = 0;
@@ -736,11 +835,12 @@ class Lexer {
 
   constructor(
     private readonly source: string,
-    { resolve, known, paths }: Context,
+    { resolve, known, paths, strict }: Context,
     private readonly math = false,
   ) {
     this.resolve = resolve;
     this.paths = paths !== undefined;
+    this.strict = strict;
     this.vars = new Map(Object.entries(known));
   }
 
@@ -763,6 +863,17 @@ class Lexer {
       !this.hidden &&
       !this.dynamic[0].size
     );
+  }
+
+  lasting(temps: ReadonlyMap<string, string> = new Map()) {
+    const { source } = this;
+    const once = [...this.dirs].filter(([name]) => {
+      const uses = new RegExp(String.raw`\$(?:${name}\b|\{${name}\})`, "gu");
+      const others = source.replace(uses, "").match(new RegExp(String.raw`(?<![\w/.-])${name}(?![\w/.-])`, "gu"));
+      const first = source.search(uses);
+      return others?.length === 1 && (first < 0 || source.indexOf(`${name}=`) < first);
+    });
+    return new Map([...temps, ...once]);
   }
 
   private split(char: string) {
@@ -811,10 +922,12 @@ class Lexer {
     const match = reference.exec(this.source);
     const name = match?.[1] ?? match?.[2];
     if (name === undefined || !match) return false;
-    const value = !this.resolve || specials.test(name) ? undefined : this.vars.get(name);
+    const settled = name === "HOME" ? this.strict?.home : undefined;
+    const value = settled ?? (!this.resolve || specials.test(name) ? undefined : this.vars.get(name));
     const whole = this.word === "";
     this.take(value ?? match[0], value === undefined);
-    if (quoted && whole && value === undefined) this.referenced = this.dirs.get(name);
+    if (whole && value === undefined)
+      this.referenced = (quoted && this.resolve ? this.dirs.get(name) : undefined) ?? this.strict?.temps?.get(name);
     this.at = reference.lastIndex;
     return true;
   }
@@ -830,6 +943,7 @@ class Lexer {
 
   private step() {
     const char = this.source[this.at];
+    if (!this.open) this.start = this.at;
     if (char === "\\") return this.escape();
     if (char === "'") {
       const end = until(this.source.indexOf("'", this.at + 1), this.source);
@@ -845,8 +959,9 @@ class Lexer {
     }
     if (this.substitution()) return;
     if (this.comment()) return;
+    if (this.strict && this.unsplit(this.strict)) return;
     if (this.arithmetic(this.at)) return this.split(";");
-    if (this.paths && (char === "<" || char === ">") && this.redirect()) return;
+    if ((this.paths || this.strict) && (char === "<" || char === ">") && this.redirect()) return;
     this.at++;
     if (char === "&" && (/[<>]/u.test(this.source[this.at - 2] ?? "") || this.source[this.at] === ">")) {
       return this.take(char);
@@ -854,6 +969,36 @@ class Lexer {
     if (/[\n;&|()]/u.test(char)) return this.split(char);
     if (/\s/u.test(char)) return this.flush();
     this.take(char, char === "$");
+  }
+
+  private unsplit({ home: base }: NonNullable<Context["strict"]>) {
+    const { source, at } = this;
+    nullary.lastIndex = at;
+    this.defines ||= nullary.test(source) && !this.word.endsWith("=");
+    range.lastIndex = at;
+    if (range.test(source)) {
+      this.take("$");
+      this.at = range.lastIndex;
+      return true;
+    }
+    const redirects = /[<>]/u.test(source[at]) && !/^(?:\d+|&)$/u.test(this.word);
+    if (this.open && (redirects || source.startsWith("&>", at))) {
+      this.flush();
+      return true;
+    }
+    if (!this.open && base !== undefined && source.startsWith("~/", at)) {
+      this.take(base);
+      this.at++;
+      return true;
+    }
+    if (source[at] !== "(" || !this.segments.at(-1)?.some((word) => deleters.has(path.basename(word)))) return false;
+    const end = closing(source, at + 1);
+    const body = source.slice(at + 1, end);
+    if (!body.trim()) return false;
+    this.subs.push(body);
+    this.take("$()", true);
+    this.at = end + 1;
+    return true;
   }
 
   private escape() {
@@ -900,7 +1045,7 @@ class Lexer {
       return false;
     }
     const created =
-      this.resolve && /^[A-Za-z_]\w*=$/u.test(this.word)
+      (this.resolve || this.strict) && /^[A-Za-z_]\w*=$/u.test(this.word)
         ? temporary(this.source.slice(start + (this.source[start] === "`" ? 1 : 2), end))
         : undefined;
     this.take("$()", true);
@@ -930,14 +1075,15 @@ class Lexer {
   }
 
   private redirect() {
-    const op = /^[<>]+[&|]?/u.exec(this.source.slice(this.at))?.[0];
+    const op = (this.strict ? /^[<>]+&?\|?/u : /^[<>]+[&|]?/u).exec(this.source.slice(this.at))?.[0];
     if (op === undefined) return false;
     if (!op.startsWith("<<")) {
       if (!/^\d*$/u.test(this.word) && this.word !== "&") this.flush();
+      if (!this.open) this.start = this.at;
       const segment = this.segments.length - 1;
       this.redirects.push({ segment, word: this.segments[segment].length });
     }
-    this.take(op);
+    this.take(this.strict ? op.replace(/&?\|$/u, "") : op);
     this.at += op.length;
     if (!op.startsWith("<<")) this.flush();
     return true;
@@ -955,6 +1101,11 @@ class Lexer {
     if (this.open) {
       const index = this.segments.length - 1;
       const at = this.segments[index].length;
+      if (this.strict && redirect.test(this.word)) {
+        const raw = this.source.slice(this.start, this.at);
+        if (!redirect.test(raw)) this.word = `$${this.word}`;
+        else if (this.word.endsWith("<<<") && /["'$`]/u.test(raw)) this.word += "$";
+      }
       if (this.uncertain) this.dynamic[index].add(at);
       if (this.referenced !== undefined) this.temporary[index].set(at, this.referenced);
       if (this.created !== undefined) this.creations[index].set(at, this.created);
