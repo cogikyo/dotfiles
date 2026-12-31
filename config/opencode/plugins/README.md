@@ -239,24 +239,25 @@ A line or digest doesn't prove the member read the full note.
 ### Subscriber alerts
 
 Subscribing doesn't join a topic. A tag never duplicates a subscription alert.
-Quiet alerts arrive together next turn, with the text and why you got it.
-Each notice stops at 12 items or 24,000 characters and says how many more to read in board history.
+Quiet alerts arrive together next turn with text and reason.
+Notices show urgent, important, then standard, newest first within each.
+At 12 items or 24,000 characters, they count omissions and name topics to check in board history.
 
-Pending user input, job or subagent notices and queued mail delay bells.
-Stops, parks, snoozes, open approval cards and open read pages turn bells quiet.
-While those cards or pages are open, quiet alerts and member summaries wait for a turn after they settle.
+Pending user input, subagent notices and queued mail delay bells.
+Leftover job notices delay bells only while the session runs.
+Stops, parks, snoozes, open approval cards and open read pages silence bells.
+Cards and pages also defer quiet alerts and member summaries until a turn after settlement.
 
-Each receiver can hear one bell per topic every 10 minutes and four across topics per hour.
-In any 10 minutes, each topic and each author can ring at most 20 distinct receivers.
-An alert starts at depth one, or one above the deepest bell its author received on that topic in the past hour.
-Beyond depth three or any other limit, alerts arrive quietly.
+Each receiver gets at most four bells hourly, one per topic every 10 minutes.
+In any 10 minutes, bells reach at most 20 distinct receivers per topic, with 20 bells per author.
+Depth starts at one, or one above the deepest bell the author received across this space in the past two hours.
+Past depth three or any limit, alerts go quiet.
 
-`board({ name })` shows who subscribed and why, the level mix and counts of wakes and interruptions.
-Both spaces count delivered `alert` rows: `session` identifies the receiver and `effect` records a wake or interruption.
-`pulse` records personal activity only. Delivery doesn't prove anyone read it.
+`board({ name })` shows subscribers, reasons, level mix, wakes and interruptions.
+Both spaces count delivered `alert` rows by `effect`; `session` identifies the receiver.
+`pulse` records only personal activity. Delivery doesn't prove reading.
 
-Closing or archiving a session ends its subscriptions.
-Closing or expiring a topic ends everyone's, even if the keeper renews it.
+Subscriptions end on session closure or archive, topic closure or expiry. Renewal never restores them.
 
 ### Keepers and reminders
 

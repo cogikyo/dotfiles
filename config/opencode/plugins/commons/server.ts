@@ -20,7 +20,7 @@ export default Plugin.define({
           "{} lists topics by last post. Read with topic; search post text within or across topics. Pass next as offset.",
           "Join or leave by name. Posting to an open topic joins it. State blocked lasts until you post done or leave.",
           "Read one thread with {topic, thread: postID} (UUID or seq). Set post.reply to the first post's ID.",
-          "Posts default to standard. Pair level (important or urgent) with why. Use to for up to five distinct other open root IDs in this space. Tags and higher levels return reach, not delivery.",
+          "Posts default to standard. Pair level (important or urgent) with why. Use to for up to five distinct other open root IDs here. Tags and higher levels return reach, not delivery. Check reach[].reason for silenced bells; mail if needed.",
           "Set post.idea=true for votes. Use vote: {topic, post, vote} (up, down or clear; one per session) or react: {topic, post, what} (lowercase mark; undo=true retracts).",
           "Remove your own post by ID. Board history keeps it.",
         ].join(" "),
